@@ -110,6 +110,13 @@ async function targetBranch(
   return status.branch;
 }
 
+// A refused final activation leaves the already-provisioned tree and verification in place.
+class WorktreeActivationRefused extends ApiError {
+  public constructor() {
+    super("RUN_ACTIVE", "A coding run is still active.", 409);
+  }
+}
+
 type CheckoutWriteResult = "applied" | "retired-before-write" | "retired-after-write";
 
 async function bindWorktree(
@@ -141,12 +148,14 @@ async function bindWorktree(
     return result.stage === "provision" ? "retired-before-write" : "retired-after-write";
   // The server's own refusal keeps its code: a running or unconfirmed-recovery run is a different
   // cause from a workspace lock another actor holds, and each has its own way out.
-  if (result.code === "RUN_ACTIVE")
+  if (result.code === "RUN_ACTIVE") {
+    if (result.stage === "activate") throw new WorktreeActivationRefused();
     throw new ApiError("RUN_ACTIVE", "A coding run is still active.", 409);
+  }
   throw new Error(`WORKTREE_BIND_${result.stage}`);
 }
 
-export type WorkbenchLocationSelection =
+type WorkbenchLocationSelection =
   | { readonly kind: "repository"; readonly root: string }
   | { readonly kind: "branch"; readonly root: string | null; readonly branch: string }
   | {
@@ -539,8 +548,9 @@ function reportBindingAttemptFailure(
       gitClientOperation: { operation: "checkout-selection", outcome: "discarded-failed" },
     });
     const slot = attempt.owner.scope.workbenchSlot;
-    if (phase === "write") reconcileSlotAfterRetiredWorkspaceWrite(slot, { ok: false, error });
-    if (phase === "refresh") reconcileSlotAfterRetiredWorkspaceWrite(slot, { ok: true });
+    if (phase === "refresh" || error instanceof WorktreeActivationRefused)
+      reconcileSlotAfterRetiredWorkspaceWrite(slot, { ok: true });
+    else if (phase === "write") reconcileSlotAfterRetiredWorkspaceWrite(slot, { ok: false, error });
     return undefined;
   }
   reportBindingFailure(error, correlationId);
@@ -606,9 +616,9 @@ interface BindingAttemptState {
   readonly retryRefresh: () => void;
 }
 
-// A binding previously read as ready keeps its selection from automatically moving the pointer
-// back after somebody else changed it. A write's failure/handled state has a narrower owner.
-function matchesReadyBinding(
+// A matching settled binding, including a read-only hold, keeps the selection from automatically
+// moving the pointer back after somebody else changed it. A write's failure/handled state has a narrower owner.
+function matchesObservedBinding(
   previous: BindingAttemptOwner | null,
   current: BindingAttemptOwner,
 ): boolean {
@@ -623,44 +633,48 @@ function matchesReadyBinding(
 function selectionStillNeedsAttempt(
   attempt: BindingAttemptProgress,
   input: LocationInput,
-  previouslyReady: boolean,
+  previouslyObserved: boolean,
 ): boolean {
   const intent = input.selectionIntent;
   const alreadyHandled = attempt.handled && (intent === undefined || intent === attempt.intent);
   return (
     !alreadyHandled &&
-    !(previouslyReady && intent === undefined) &&
+    !(previouslyObserved && intent === undefined) &&
     attempt.failure === null &&
     selectionCanBind(input)
   );
 }
 
+interface BindingAttemptStepState {
+  readonly attempt: BindingAttemptProgress;
+  readonly setAttempt: BindingAttempt["setAttempt"];
+  readonly latest: BindingAttempt["latest"];
+  readonly previouslyObserved: RefObject<BindingAttemptOwner | null>;
+  readonly settleIntent: BindingAttempt["settleIntent"];
+  readonly activationTrigger: BindingAttempt["activationTrigger"];
+}
+
 function useRunBindingAttempt(
   selection: LocationSelection,
-  ready: boolean,
-  state: {
-    readonly attempt: BindingAttemptProgress;
-    readonly setAttempt: BindingAttempt["setAttempt"];
-    readonly latest: BindingAttempt["latest"];
-    readonly previouslyReady: RefObject<BindingAttemptOwner | null>;
-    readonly settleIntent: BindingAttempt["settleIntent"];
-    readonly activationTrigger: BindingAttempt["activationTrigger"];
-  },
+  readiness: BindingReadiness,
+  state: BindingAttemptStepState,
 ): void {
   const { owner, input } = selection;
-  const { attempt, setAttempt, latest, previouslyReady, settleIntent, activationTrigger } = state;
+  const { observed, ready } = readiness;
+  const { attempt, setAttempt, latest, previouslyObserved, settleIntent, activationTrigger } =
+    state;
   const inFlight = useRef(false);
   useEffect(() => {
-    if (ready) {
-      previouslyReady.current = owner;
-      if (attempt.owner === owner && attempt.failure !== null)
+    if (observed) {
+      previouslyObserved.current = owner;
+      if (ready && attempt.owner === owner && attempt.failure !== null)
         setAttempt((current) => (current === attempt ? { ...current, failure: null } : current));
       return;
     }
     if (inFlight.current || input.root === null) return;
     const progress = attempt.owner === owner ? attempt : IDLE_BINDING_ATTEMPT;
-    const wasReady = matchesReadyBinding(previouslyReady.current, owner);
-    if (!selectionStillNeedsAttempt(progress, input, wasReady)) return;
+    const wasObserved = matchesObservedBinding(previouslyObserved.current, owner);
+    if (!selectionStillNeedsAttempt(progress, input, wasObserved)) return;
     inFlight.current = true;
     setAttempt({
       ...progress,
@@ -676,11 +690,12 @@ function useRunBindingAttempt(
   }, [
     owner,
     input,
+    observed,
     ready,
     attempt,
     setAttempt,
     latest,
-    previouslyReady,
+    previouslyObserved,
     settleIntent,
     activationTrigger,
   ]);
@@ -688,13 +703,13 @@ function useRunBindingAttempt(
 
 function useBindingAttempt(
   input: LocationInput,
-  ready: boolean,
+  readiness: BindingReadiness,
   owner: BindingAttemptOwner,
   settleIntent: BindingAttempt["settleIntent"],
 ): BindingAttemptState {
   const stableInput = useStableLocationInput(input);
   const [attempt, setAttempt] = useState(IDLE_BINDING_ATTEMPT);
-  const previouslyReady = useRef<BindingAttemptOwner | null>(null);
+  const previouslyObserved = useRef<BindingAttemptOwner | null>(null);
   const latest = useRef<LocationSelection | null>(null);
   useLayoutEffect(() => {
     latest.current = { owner, input: stableInput };
@@ -704,18 +719,18 @@ function useBindingAttempt(
   }, [owner, stableInput]);
   const progress = attempt.owner === owner ? attempt : IDLE_BINDING_ATTEMPT;
   const { refresh, workspaceError, branchError, activationTrigger } = input;
-  useRunBindingAttempt({ owner, input: stableInput }, ready, {
+  useRunBindingAttempt({ owner, input: stableInput }, readiness, {
     attempt,
     setAttempt,
     latest,
-    previouslyReady,
+    previouslyObserved,
     settleIntent,
     activationTrigger,
   });
   const isCurrent = useCallback((): boolean => latest.current?.owner === owner, [owner]);
   const retry = useCallback((): void => {
     if (!isCurrent()) return;
-    previouslyReady.current = null;
+    previouslyObserved.current = null;
     setAttempt({ ...IDLE_BINDING_ATTEMPT, owner });
     if (workspaceError || branchError) void refresh();
   }, [branchError, isCurrent, owner, refresh, workspaceError]);
@@ -725,7 +740,7 @@ function useBindingAttempt(
   return {
     pending: progress.pending,
     failure: currentBindingFailure(progress.failure, stableInput),
-    handled: progress.handled || matchesReadyBinding(previouslyReady.current, owner),
+    handled: progress.handled || matchesObservedBinding(previouslyObserved.current, owner),
     isCurrent,
     retry,
     retryRefresh,
@@ -823,14 +838,18 @@ function useUnboundSelection(root: string | null): {
   return { unbound: state !== null && state.root === root && state.unbound, recheck };
 }
 
-function selectionReady(input: LocationInput): boolean {
-  return (
+interface BindingReadiness {
+  readonly observed: boolean;
+  readonly ready: boolean;
+}
+
+function bindingReadiness(input: LocationInput): BindingReadiness {
+  const observed =
     input.locationsPending !== true &&
     !input.workspaceLoading &&
     !input.workspaceError &&
-    input.workspaceHold === undefined &&
-    selectedBindingReady(input)
-  );
+    selectedBindingReady(input);
+  return { observed, ready: observed && input.workspaceHold === undefined };
 }
 
 function locationRetries(
@@ -893,8 +912,9 @@ export function useWorkbenchExecutionLocation(
     (): BindingAttemptOwner => ({ scope: choice.owner, key }),
     [choice.owner, key],
   );
-  const ready = selectionReady(input);
-  const attempt = useBindingAttempt(input, ready, owner, choice.settled);
+  const readiness = bindingReadiness(input);
+  const { ready } = readiness;
+  const attempt = useBindingAttempt(input, readiness, owner, choice.settled);
   const pending =
     attempt.pending ||
     input.locationsPending === true ||

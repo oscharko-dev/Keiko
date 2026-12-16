@@ -3,15 +3,27 @@
 // the bound active root only changes once the post-mutation reload lands, and errors are surfaced
 // without dropping the previous binding.
 
-import { act, renderHook, waitFor, type RenderHookResult } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  type RenderHookResult,
+} from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceBinding, WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
+import { GIT_REPOSITORY_SUMMARY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/git-repository-summary";
 import { WORKBENCH_SLOT_HEADER } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { useActiveWorkspaceState } from "./useActiveWorkspaceState";
 import {
   useWorkbenchExecutionLocation,
   type WorkbenchExecutionLocationState,
 } from "../widgets/coding-workbench/useWorkbenchExecutionLocation";
+import { CodingWorkbenchSetup } from "../widgets/coding-workbench/CodingWorkbenchSetup";
+import { clearProjectRequestForTests } from "@/lib/api";
 import { useCodingTaskSession } from "../widgets/coding-workbench/useCodingTaskSession";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import { notifyCodingAppSessionEstablished } from "@/lib/coding-app-session-client";
@@ -108,39 +120,100 @@ type WorktreeBindWrite = "provision" | "verify" | "activate";
 
 function parkedWorkbenchBinding(pauseAt: WorktreeBindWrite): {
   readonly entered: Promise<void>;
-  readonly resume: () => void;
+  readonly resume: (response?: Response) => void;
   readonly writes: readonly WorktreeBindWrite[];
+  readonly activeReads: () => number;
 } {
   const entered = deferred<void>();
-  const resume = deferred<void>();
+  const resume = deferred<Response | undefined>();
   const writes: WorktreeBindWrite[] = [];
   const pending = { active: null, instances: [] };
+  let activeReads = 0;
+  clearProjectRequestForTests();
   const mutation = async (stage: WorktreeBindWrite, body: unknown): Promise<Response> => {
     writes.push(stage);
     if (stage === pauseAt) {
       entered.resolve(undefined);
-      await resume.promise;
+      return (await resume.promise) ?? json(body);
     }
     return json(body);
   };
   vi.stubGlobal("fetch", (url: string, init?: RequestInit): Promise<Response> => {
     const method = requestMethod(init);
-    if (url === "/api/projects") return Promise.resolve(json({ projects: [] }));
+    const setup = responseForTestSetup(url);
+    if (setup !== undefined) return Promise.resolve(setup);
+    if (url === "/api/task-workspaces/active" && method === "GET") activeReads += 1;
     if (url === "/api/task-workspaces/active" && method === "DELETE")
       return Promise.resolve(json({ active: null }));
-    if (method === "POST") {
-      const proposed = instance("worktree-proposed", "/wt/worktree-proposed");
-      if (url === "/api/task-workspaces")
-        return mutation("provision", { instance: proposed, created: true });
-      if (url === "/api/task-workspaces/reconciliation")
-        return mutation("verify", {
-          report: { entries: [{ workspaceId: proposed.workspaceId, status: "healthy" }] },
-        });
-      if (url === "/api/task-workspaces/active") return mutation("activate", {});
-    }
+    const write = method === "POST" ? parkedWorkspaceWrite(url, mutation) : undefined;
+    if (write !== undefined) return write;
     return workspaceReadResponse(pending, url, method) ?? Promise.resolve(json({}, 404));
   });
-  return { entered: entered.promise, resume: (): void => resume.resolve(undefined), writes };
+  return {
+    entered: entered.promise,
+    resume: (response): void => resume.resolve(response),
+    writes,
+    activeReads: () => activeReads,
+  };
+}
+
+function parkedWorkspaceWrite(
+  url: string,
+  mutation: (stage: WorktreeBindWrite, body: unknown) => Promise<Response>,
+): Promise<Response> | undefined {
+  const proposed = instance("worktree-proposed", "/wt/worktree-proposed");
+  if (url === "/api/task-workspaces")
+    return mutation("provision", { instance: proposed, created: true });
+  if (url === "/api/task-workspaces/reconciliation")
+    return mutation("verify", {
+      report: { entries: [{ workspaceId: proposed.workspaceId, status: "healthy" }] },
+    });
+  if (url === "/api/task-workspaces/active") return mutation("activate", {});
+  return undefined;
+}
+
+function responseForTestSetup(url: string): Response | undefined {
+  if (url === "/api/projects")
+    return json({
+      projects: ["/chosen", "/another"].map((path) => ({
+        path,
+        available: true,
+        workspaceAvailable: true,
+      })),
+    });
+  if (url.startsWith("/api/git/branches?"))
+    return json({ available: true, branches: [{ name: "main", current: true }] });
+  if (url.startsWith("/api/git/summary?"))
+    return json({
+      schemaVersion: GIT_REPOSITORY_SUMMARY_SCHEMA_VERSION,
+      root: "/chosen",
+      available: true,
+      state: "available",
+      branch: "main",
+      detached: false,
+      ahead: 0,
+      behind: 0,
+      stagedCount: 0,
+      unstagedCount: 0,
+      untrackedCount: 0,
+      conflictedCount: 0,
+      clean: true,
+      remotes: [],
+      truncated: false,
+    });
+  return undefined;
+}
+
+function SlotBackedSetup({ root }: { readonly root: string }): ReactNode {
+  const workspace = useActiveWorkspaceState();
+  return (
+    <CodingWorkbenchSetup
+      selectedRoot={root}
+      selectedBaseBranch="main"
+      refreshWorkspace={workspace.refresh}
+      runtimePosture="verified"
+    />
+  );
 }
 
 // Content-free reconciliation report for the routed active workspace (F-09b: every active binding
@@ -1434,6 +1507,51 @@ describe("useActiveWorkspaceState", () => {
         expect(result.current.location.error).toBe(false);
       },
     );
+
+    it.each(["unhealthy", "rejected"] as const)(
+      "refreshes the current slot for a retired Setup provision after %s verification",
+      async (outcome) => {
+        const { entered, resume, writes, activeReads } = parkedWorkbenchBinding("verify");
+        const view = render(<SlotBackedSetup root="/chosen" />);
+        const button = screen.getByRole("button", { name: "Bind workspace" });
+        await waitFor(() => expect(button).toBeEnabled());
+        fireEvent.click(button);
+        await waitFor(() => expect(writes).toContain("verify"));
+        await entered;
+
+        view.rerender(<SlotBackedSetup root="/another" />);
+        const readsBefore = activeReads();
+        const response =
+          outcome === "unhealthy"
+            ? json({
+                report: { entries: [{ workspaceId: "worktree-proposed", status: "drifted" }] },
+              })
+            : json({ error: { code: "UNAVAILABLE", message: "read failed" } }, 503);
+        await act(async () => resume(response));
+
+        expect(writes).toEqual(["provision", "verify"]);
+        expect(activeReads()).toBe(readsBefore + 1);
+      },
+    );
+
+    it("refreshes the current slot after an old final activation refuses its already-provisioned tree", async () => {
+      const { entered, resume, writes, activeReads } = parkedWorkbenchBinding("activate");
+      const { result, rerender } = renderHook((root) => useHeldCheckout(root, "worktree"), {
+        initialProps: "/repo",
+      });
+      act(() => {
+        result.current.location.requestSelection({ kind: "repository", root: "/chosen" });
+        rerender("/chosen");
+      });
+      await entered;
+      act(() => rerender("/another"));
+      const readsBefore = activeReads();
+      await act(async () => resume(json({ error: { code: "RUN_ACTIVE", message: "held" } }, 409)));
+
+      expect(writes).toEqual(["provision", "verify", "activate"]);
+      expect(activeReads()).toBe(readsBefore + 1);
+      expect(result.current.location.error).toBe(false);
+    });
 
     it.each(["re-pair", "newer workspace mutation"] as const)(
       "stops an active workspace provision before its next write after %s",

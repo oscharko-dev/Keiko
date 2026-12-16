@@ -183,6 +183,8 @@ async function verifyAndActivate(
   if (retiredBeforeVerify !== undefined) return retiredBeforeVerify;
   try {
     const report = await reconcileTaskWorkspaces({ root, ...scope });
+    const retiredBeforeActivate = retiredBinding(target, "activate");
+    if (retiredBeforeActivate !== undefined) return retiredBeforeActivate;
     const entry = report.entries.find((item) => item.workspaceId === workspaceId);
     if (entry?.status !== "healthy") {
       // The same closed, content-free verdict the restore path names. Without it a repair that
@@ -196,11 +198,11 @@ async function verifyAndActivate(
       return { ok: false, stage: "verify" };
     }
   } catch (error) {
+    const retiredDuringVerify = retiredBinding(target, "verify");
+    if (retiredDuringVerify !== undefined) return retiredDuringVerify;
     warnBindStage("verify", error);
     return boundedBindFailure("verify", error);
   }
-  const retiredBeforeActivate = retiredBinding(target, "activate");
-  if (retiredBeforeActivate !== undefined) return retiredBeforeActivate;
   try {
     await setActiveTaskWorkspace({ workspaceId, requestedBy, ...scope });
     return { ok: true };

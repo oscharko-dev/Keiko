@@ -430,6 +430,38 @@ describe("workspace selection during a Coding hold", () => {
 });
 
 describe("workbench execution location restoration", () => {
+  it("remembers a matching held checkout before an external branch move without verifying it", async () => {
+    mocks.selectLocalCheckout.mockResolvedValue({});
+    const initial = {
+      ...heldCheckout,
+      workspaceHold: "retained-undo" as "retained-undo" | undefined,
+    };
+    const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+      initialProps: initial,
+    });
+    expect(result.current.ready).toBe(false);
+    expect(mocks.selectLocalCheckout).not.toHaveBeenCalled();
+
+    const external = {
+      ...initial,
+      workspaceHold: undefined,
+      activeInstance: { ...initial.activeInstance, taskBranch: "external" },
+    };
+    await act(async () => rerender(external));
+
+    expect(result.current.ready).toBe(false);
+    expect(mocks.selectLocalCheckout).not.toHaveBeenCalled();
+    act(() => {
+      result.current.requestSelection({ kind: "branch", root: external.root, branch: "chosen" });
+      rerender({ ...external, branch: "chosen" });
+    });
+    await waitFor(() =>
+      expect(mocks.selectLocalCheckout).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ branch: "chosen" }),
+      ),
+    );
+  });
+
   it("does not revert an external branch change on active-workspace refresh", async () => {
     const initial = {
       root: "/repo",
