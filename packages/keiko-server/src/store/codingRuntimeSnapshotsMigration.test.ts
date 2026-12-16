@@ -3,7 +3,7 @@
 // rebuild must not cascade-delete the child's rows: the runner switches foreign keys off around the
 // flagged migration and checks them before the commit.
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MIGRATIONS, runMigrations, SCHEMA_VERSION } from "./schema.js";
 
@@ -25,17 +25,27 @@ function v80Database(): DatabaseSync {
   return databaseAtVersion(80);
 }
 
-function databaseAtVersion(version: number): DatabaseSync {
+function openMigrationDatabase(): DatabaseSync {
   const db = new DatabaseSync(":memory:");
   databases.push(db);
   db.exec("PRAGMA foreign_keys = ON");
+  return db;
+}
+
+function databaseAtVersion(version: number): DatabaseSync {
+  const db = openMigrationDatabase();
   for (const migration of MIGRATIONS) {
     if (migration.version > version) break;
     db.exec(migration.sql);
     migration.apply?.(db);
   }
-  db.exec(`PRAGMA user_version = ${String(version)};
-    INSERT INTO projects (path, name, created_at, last_opened_at) VALUES ('/fixture','Fixture',1,1);
+  db.exec(`PRAGMA user_version = ${String(version)}`);
+  seedRunAndReceipt(db);
+  return db;
+}
+
+function seedRunAndReceipt(db: DatabaseSync): void {
+  db.exec(`INSERT INTO projects (path, name, created_at, last_opened_at) VALUES ('/fixture','Fixture',1,1);
     INSERT INTO chats (id, project_path, title, selected_model, created_at, updated_at)
       VALUES ('chat-1','/fixture','Fixture','model',1,1);
     INSERT INTO chat_messages (id, chat_id, role, content, timestamp)
@@ -55,7 +65,6 @@ function databaseAtVersion(version: number): DatabaseSync {
         'configured-mcp', ?, 'server', 'write', 'success', 'correlation', 'settled', 'succeeded',
         1, 3, 'coding', 'run-1', 'session', 'native-message', 'call', ?, ?, ?)`,
   ).run(...["a", "b", "c", "d", "e", "f"].map((value) => value.repeat(64)));
-  return db;
 }
 
 function settle(db: DatabaseSync, cause: string): void {
@@ -419,6 +428,43 @@ describe("V97 native resource run causes (#4682)", () => {
 });
 
 describe("the persisted Wake fence reason", () => {
+  it.each(["fresh", "v101"] as const)(
+    "installs the final closed reason directly on a %s store",
+    (source) => {
+      const db = source === "fresh" ? openMigrationDatabase() : databaseAtVersion(101);
+      const exec = vi.spyOn(db, "exec");
+      try {
+        runMigrations(db);
+        const statements = exec.mock.calls.flat();
+        expect(
+          statements.filter((sql) => sql.includes("ADD COLUMN fresh_session_reason TEXT")),
+        ).toHaveLength(1);
+        expect(statements.join("\n")).not.toContain("fresh_session_reason_v102");
+      } finally {
+        exec.mockRestore();
+      }
+
+      if (source === "fresh") seedRunAndReceipt(db);
+      const upgraded = databaseAtVersion(102);
+      runMigrations(upgraded);
+      for (const query of [
+        "SELECT type, name, sql FROM sqlite_schema WHERE tbl_name = 'coding_runtime_snapshots' ORDER BY name",
+        "SELECT * FROM coding_runtime_snapshots WHERE run_id = 'run-1'",
+        "SELECT * FROM chat_tool_mutations WHERE coding_run_id = 'run-1'",
+      ]) {
+        expect(db.prepare(query).all()).toEqual(upgraded.prepare(query).all());
+      }
+      const reason = db.prepare(
+        "UPDATE coding_runtime_snapshots SET fresh_session_reason = ? WHERE run_id = 'run-1'",
+      );
+      expect(reason.run("wake-predecessor-fenced").changes).toBe(1);
+      expect(() => reason.run("unsupported-wake-reason")).toThrow(/CHECK constraint/u);
+      expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: SCHEMA_VERSION });
+      expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
+      expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    },
+  );
+
   it("adds the closed reason to v102 without losing runs or dependent receipts", () => {
     const db = databaseAtVersion(102);
     const reason = db.prepare(
