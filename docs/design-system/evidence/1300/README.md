@@ -890,3 +890,9 @@ run also covers the merge with #4698. All four original producers passed in the 
 (Node 26.13.1) on a clean checkout of the signed head the records name. No stylesheet of the shared
 shell, fixture or producer changed with #4709. The checked-in PNGs retain their original capture
 provenance.
+
+## Window help merged with connected PDFs — 2026-12-16 (#4656)
+
+The epic branch took over #4760 from `dev`. All four original producers passed in the Linux gates
+image (Node 26.13.1) on a clean checkout of the signed merge commit the records name. The checked-in
+PNGs retain their original capture provenance.

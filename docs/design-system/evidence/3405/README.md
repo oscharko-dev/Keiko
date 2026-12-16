@@ -1426,3 +1426,9 @@ The optional widget catalogs lost the captions of the help screenshots, and four
 in words what their picture showed. The nine Chromium cases passed in the Linux gates image with Node
 26.13.1. The three records were renewed from a clean clone of `88758bd84`, which also contains the
 merge with #4698. The committed captures were kept.
+
+## Window help merged with connected PDFs — 2026-12-16 (#4656)
+
+The epic branch took over #4760 from `dev`. The nine Chromium cases passed in the Linux gates image
+with Node 26.13.1. The three records were renewed from a clean clone of the merge commit `ebbed8539`.
+The committed captures were kept.
