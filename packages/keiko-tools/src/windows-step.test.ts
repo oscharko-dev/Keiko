@@ -1205,7 +1205,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
   });
 
   it.each(["stop", "wall-time"] as const)(
-    "releases a queued slot and both Windows copies when %s interrupts fresh custody",
+    "prepares one Windows copy after receiving the slot, then releases it when %s interrupts custody",
     async (end) => {
       vi.useFakeTimers();
       const h = harness();
@@ -1214,6 +1214,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
       let prepareCount = 0;
       let discardCount = 0;
       let releaseCount = 0;
+      let slotGranted = false;
       let freshSignal: AbortSignal | undefined;
       let finish!: () => void;
       const preparing = new Promise<void>((resolve) => {
@@ -1230,6 +1231,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
             acquire: () =>
               new Promise((resolve) => {
                 setTimeout(() => {
+                  slotGranted = true;
                   resolve({
                     kill: () => "succeeded",
                     release: (): void => {
@@ -1243,10 +1245,8 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
             ...supervisor,
             prepare: async (signal) => {
               prepareCount++;
-              if (prepareCount === 2) {
-                freshSignal = signal;
-                await preparing;
-              }
+              freshSignal = signal;
+              if (slotGranted) await preparing;
               return {
                 acquire: supervisor.acquire,
                 discard: (): Promise<void> => {
@@ -1260,9 +1260,11 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
       );
       const refusal = run.catch((error: unknown) => error);
       try {
-        await vi.advanceTimersByTimeAsync(25);
-        expect(prepareCount).toBe(2);
-        expect(h.released()).toBe(1);
+        await vi.advanceTimersByTimeAsync(24);
+        expect(prepareCount).toBe(0);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(prepareCount).toBe(1);
+        expect(h.released()).toBe(0);
         if (end === "stop") abort.abort();
         else {
           await vi.advanceTimersByTimeAsync(14);

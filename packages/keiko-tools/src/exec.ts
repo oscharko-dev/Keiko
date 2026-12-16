@@ -1219,6 +1219,9 @@ interface SpawnTarget {
     | undefined;
 }
 
+// Planning admits the policy, executable and cwd. Windows custody starts only with a reserved slot.
+type SpawnPlan = SpawnTarget | { readonly prepareStep: () => SpawnTarget | Promise<SpawnTarget> };
+
 /** One command's wall-time. Only the asynchronous Windows step opts into pre-spawn timing. */
 class WindowsStepDeadline {
   private readonly start = globalThis.performance.now();
@@ -1387,7 +1390,7 @@ function resolveSpawnTarget(
   executable: HostExecutable,
   cwd: string,
   deadline: WindowsStepDeadline,
-): SpawnTarget | Promise<SpawnTarget> {
+): SpawnPlan {
   switch (deps.policy.network) {
     case "inherit":
       if (deps.policy.filesystem === "execution-root") {
@@ -1437,7 +1440,7 @@ function resolveIsolatedSpawnTarget(
   executable: HostExecutable,
   cwd: string,
   deadline: WindowsStepDeadline,
-): SpawnTarget | Promise<SpawnTarget> {
+): SpawnPlan {
   const platform = deps.platform ?? process.platform;
   const probed = deps.sandboxAvailability ?? probeBackends(deps.processEnv, platform);
   // The Windows backend is exactly the presence of the pinned supervisor (#4496).
@@ -1452,17 +1455,7 @@ function resolveIsolatedSpawnTarget(
       platform,
       executionHome,
     });
-    if (executionHome === undefined) return target;
-    if (target instanceof Promise) {
-      return target.then(
-        (prepared) => ({ ...prepared, executionHome }),
-        (error: unknown) => {
-          releaseExecutionHome(deps, cwd, executionHome);
-          throw error;
-        },
-      );
-    }
-    return { ...target, executionHome };
+    return executionHome === undefined ? target : { ...target, executionHome };
   } catch (error) {
     releaseExecutionHome(deps, cwd, executionHome);
     throw error;
@@ -1499,7 +1492,8 @@ function releaseExecutionHome(
 }
 
 // What a target prepared before its run started: the execution home and the supervisor copy.
-function releaseSpawnTarget(deps: RunCommandDeps, cwd: string, target: SpawnTarget): void {
+function releaseSpawnTarget(deps: RunCommandDeps, cwd: string, target: SpawnPlan): void {
+  if ("prepareStep" in target) return;
   releaseExecutionHome(deps, cwd, target.executionHome);
   target.windowsStep?.release();
 }
@@ -1515,7 +1509,7 @@ function planIsolatedSpawnTarget(
     readonly platform: NodeJS.Platform;
     readonly executionHome: string | undefined;
   },
-): SpawnTarget | Promise<SpawnTarget> {
+): SpawnPlan {
   const { availability, executionHome, platform } = host;
   const decision = planIsolatedRun(
     {
@@ -1552,20 +1546,28 @@ function windowsStepTarget(
   decision: Extract<ReturnType<typeof planIsolatedRun>, { kind: "wrapped" }>,
   cwd: string,
   deadline: WindowsStepDeadline,
-): SpawnTarget | Promise<SpawnTarget> {
+): SpawnPlan {
   const supervisor = deps.windowsStepSupervisor;
   if (supervisor === undefined) {
     throw new CommandDeniedError("the Windows step supervisor is unavailable", input.command);
   }
-  if (supervisor.prepare === undefined) {
-    return bindWindowsStepTarget(input, deps, executable, decision, supervisor);
+  const prepare = supervisor.prepare;
+  if (prepare === undefined) {
+    return {
+      prepareStep: () => bindWindowsStepTarget(input, deps, executable, decision, supervisor),
+    };
   }
-  return prepareWindowsStepTarget(input, deps, cwd, deadline, supervisor.prepare, (prepared) =>
-    bindWindowsStepTarget(input, deps, hostExecutable(input, deps), decision, {
-      ...supervisor,
-      acquire: prepared.acquire,
-    }),
-  );
+  // An ordinary verification shares one wall clock across slot wait, custody and execution.
+  deadline.beginPreparation();
+  return {
+    prepareStep: () =>
+      prepareWindowsStepTarget(input, deps, cwd, deadline, prepare, (prepared) =>
+        bindWindowsStepTarget(input, deps, hostExecutable(input, deps), decision, {
+          ...supervisor,
+          acquire: prepared.acquire,
+        }),
+      ),
+  };
 }
 
 async function prepareWindowsStepTarget(
@@ -1578,7 +1580,8 @@ async function prepareWindowsStepTarget(
 ): Promise<SpawnTarget> {
   let prepared: PreparedWindowsStepSupervisorCopy | undefined;
   try {
-    prepared = await prepare(deadline.beginPreparation());
+    deadline.check();
+    prepared = await prepare(deadline.signal);
     deadline.check();
     // Custody waits on Windows subprocesses. No workspace or toolchain grant can cross that wait.
     if (resolveCwd(deps, input.cwd) !== cwd) {
@@ -2740,29 +2743,28 @@ function prepareRun(
 // CommandCancelledError on abort; otherwise resolves a redacted, byte-capped CommandResult. All
 // failure paths are Promise rejections — the function never throws synchronously.
 export function runCommand(input: RunCommandInput, deps: RunCommandDeps): Promise<CommandResult> {
+  let deadline: WindowsStepDeadline | undefined;
   try {
-    const deadline = new WindowsStepDeadline(
+    const runDeadline = new WindowsStepDeadline(
       input.signal,
       input.timeoutMs ?? deps.policy.defaultTimeoutMs,
       deps.windowsStepPreparationTimeoutMs,
     );
+    deadline = runDeadline;
     if (input.signal.aborted) throw new CommandCancelledError("command cancelled before spawn");
     validateRunCommandInput(input, deps);
     const executable = hostExecutable(input, deps);
     const cwd = resolveCwd(deps, input.cwd);
-    const target = resolveSpawnTarget(input, deps, executable, cwd, deadline);
-    if (target instanceof Promise) {
-      return target
-        .then((prepared) => admitSpawnTarget(input, deps, prepared, cwd, deadline))
-        .catch((error: unknown) => {
-          throw asError(error, "command execution failed");
-        })
-        .finally(() => {
-          deadline.disarmPreparation();
-        });
-    }
-    return admitSpawnTarget(input, deps, target, cwd, deadline);
+    const target = resolveSpawnTarget(input, deps, executable, cwd, runDeadline);
+    return admitSpawnTarget(input, deps, target, cwd, runDeadline)
+      .catch((error: unknown) => {
+        throw asError(error, "command execution failed");
+      })
+      .finally(() => {
+        runDeadline.disarmPreparation();
+      });
   } catch (error) {
+    deadline?.disarmPreparation();
     return Promise.reject(asError(error, "command execution failed"));
   }
 }
@@ -2770,7 +2772,7 @@ export function runCommand(input: RunCommandInput, deps: RunCommandDeps): Promis
 function admitSpawnTarget(
   input: RunCommandInput,
   deps: RunCommandDeps,
-  target: SpawnTarget,
+  target: SpawnPlan,
   cwd: string,
   deadline: WindowsStepDeadline,
 ): Promise<CommandResult> {
@@ -2784,38 +2786,33 @@ function admitSpawnTarget(
     throw error;
   }
   if (capacity === undefined || immediate !== undefined) {
-    return startRun(input, deps, target, cwd, immediate, deadline);
+    return startAdmittedRun(input, deps, target, cwd, immediate, deadline);
   }
-  return acquireWindowsSlot(input.command, deps, capacity, deadline)
-    .then(
-      (reservation) => startRunAfterWait(input, deps, target, cwd, reservation, deadline),
-      (error: unknown) => {
-        releaseSpawnTarget(deps, cwd, target);
-        throw error;
-      },
-    )
-    .catch((error: unknown) => {
-      throw asError(error, "command execution failed");
-    });
+  return acquireWindowsSlot(input.command, deps, capacity, deadline).then(
+    (reservation) => startRunAfterWait(input, deps, target, cwd, reservation, deadline),
+    (error: unknown) => {
+      releaseSpawnTarget(deps, cwd, target);
+      throw error;
+    },
+  );
 }
 
-// A queued run may wait up to the slot allowance, so the host executable, cwd and spawn target
-// resolved before the wait are stale at spawn: the binary may have been replaced or the workspace
-// directory removed meanwhile. They are resolved and validated again with the slot in hand; a
-// refusal then releases the slot and what the first target held.
+// Host executable, cwd and policy checks done before a queue wait cannot authorize the
+// later spawn. Revalidate and resolve them again with the slot in hand before starting custody.
 function startRunAfterWait(
   input: RunCommandInput,
   deps: RunCommandDeps,
-  staleTarget: SpawnTarget,
+  staleTarget: SpawnPlan,
   staleCwd: string,
   reservation: WindowsTerminationReservation,
   deadline: WindowsStepDeadline,
 ): Promise<CommandResult> {
   let cwd: string;
-  let target: SpawnTarget | Promise<SpawnTarget>;
+  let target: SpawnPlan;
   try {
     releaseSpawnTarget(deps, staleCwd, staleTarget);
     deadline.check();
+    validateRunCommandInput(input, deps);
     const executable = hostExecutable(input, deps);
     cwd = resolveCwd(deps, input.cwd);
     target = resolveSpawnTarget(input, deps, executable, cwd, deadline);
@@ -2823,11 +2820,34 @@ function startRunAfterWait(
     reservation.release();
     throw error;
   }
+  return startAdmittedRun(input, deps, target, cwd, reservation, deadline);
+}
+
+function startAdmittedRun(
+  input: RunCommandInput,
+  deps: RunCommandDeps,
+  plan: SpawnPlan,
+  cwd: string,
+  acquired: WindowsTerminationReservation | undefined,
+  deadline: WindowsStepDeadline,
+): Promise<CommandResult> {
+  if (!("prepareStep" in plan)) return startRun(input, deps, plan, cwd, acquired, deadline);
+
+  let reservation = acquired;
+  let target: SpawnTarget | Promise<SpawnTarget>;
+  try {
+    reservation ??= reserveWindowsTermination(input, deps);
+    deadline.check();
+    target = plan.prepareStep();
+  } catch (error) {
+    reservation?.release();
+    throw error;
+  }
   if (target instanceof Promise) {
     return target.then(
       (prepared) => startRun(input, deps, prepared, cwd, reservation, deadline),
       (error: unknown) => {
-        reservation.release();
+        reservation?.release();
         throw error;
       },
     );
