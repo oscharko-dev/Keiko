@@ -34,6 +34,7 @@ import {
   qualify,
   sign,
   verify,
+  verifyQualificationProvenance,
 } from "../opencode-runtime-approval.mjs";
 
 const roots = [];
@@ -826,6 +827,74 @@ describe("opencode-runtime-approval", () => {
       expect(() => readFileSync(proof.path)).toThrow();
     }
     expect(seen[2].bytes).toEqual(attested.qualification);
+  });
+
+  it.each([
+    { label: "the last unpatched release", version: "2.101.0", status: 0, supported: false },
+    { label: "the patched minimum", version: "2.102.0", status: 0, supported: true },
+    { label: "a later stable release", version: "2.103.1", status: 0, supported: true },
+    { label: "a prerelease banner", version: "2.102.0-rc.1", status: 0, supported: false },
+    { label: "an unknown version banner", version: "unknown", status: 0, supported: false },
+    { label: "a failed version probe", version: "2.102.0", status: 1, supported: false },
+  ])("checks $label before trusting the verifier or opening the owner key", async (fixture) => {
+    const owner = deps();
+    keygen(owner);
+    const packageDir = runtimePackage();
+    const receipt = join(packageDir, "qualification.json");
+    write(receipt, qualified(packageDir, owner).qualification);
+    const executable = "/trusted/tools/gh";
+    const events = [];
+    const signer = {
+      ...owner,
+      verifyQualificationProvenance: (snapshot, shippingCommit) =>
+        verifyQualificationProvenance(snapshot, shippingCommit, {
+          resolveExecutable: (name) => {
+            expect(name).toBe("gh");
+            return executable;
+          },
+          run: (path, args) => {
+            expect(path).toBe(executable);
+            if (args[0] === "--version") {
+              events.push("version");
+              return {
+                status: fixture.status,
+                stdout: "gh version " + fixture.version + " (2026-09-30)\n",
+              };
+            }
+            events.push("attestation");
+            expect(args).toContain(
+              "oscharko-dev/Keiko/.github/workflows/opencode-runtime-qualification.yml",
+            );
+            return { status: 0 };
+          },
+        }),
+      readKey: () => {
+        events.push("owner key");
+        return owner.readKey();
+      },
+    };
+    const argv = [
+      "sign",
+      packageDir,
+      "--upstream-version",
+      OPTIONS.upstreamVersion,
+      "--commit",
+      OPTIONS.commit,
+      "--raw-schema-sha256",
+      OPTIONS.rawSchemaSha256,
+      "--protocol-surface-sha256",
+      OPTIONS.protocolSurfaceSha256,
+      "--qualification",
+      receipt,
+    ];
+    const signPackage = () => main(argv, signer, () => undefined);
+    if (fixture.supported) {
+      await expect(signPackage()).resolves.toBe(0);
+      expect(events).toEqual(["version", "attestation", "owner key"]);
+    } else {
+      await expect(signPackage()).rejects.toThrow(/GitHub CLI 2\.102\.0/u);
+      expect(events).toEqual(["version"]);
+    }
   });
 
   it("trusts only the hosted qualification workflow at the exact shipping revision", () => {

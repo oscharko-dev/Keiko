@@ -77,6 +77,8 @@ const QUALIFICATION_SCHEMA = 3;
 const MAX_QUALIFICATION_BYTES = 64 * 1024;
 const QUALIFICATION_REPOSITORY = "oscharko-dev/Keiko";
 const QUALIFICATION_WORKFLOW = `${QUALIFICATION_REPOSITORY}/.github/workflows/opencode-runtime-qualification.yml`;
+// GHSA-wjmr-j3rp-mh2g and GHSA-4mq3-hpgx-9cx8 fix exact signer path and source-ref matching.
+const MINIMUM_ATTESTATION_GH_VERSION = [2, 102, 0];
 const SHIPPING_VERSION = /^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/u;
 const SERVER_ROOT = join(REPO_ROOT, "packages", "keiko-server");
 const SUITE_ROOT = join(SERVER_ROOT, "src", "coding-runtime");
@@ -437,11 +439,46 @@ export function qualificationProvenanceArguments(path, shippingCommit, sourceRef
   ];
 }
 
-function verifyQualificationProvenance(path, shippingCommit) {
+function supportsExactAttestationIdentity(output) {
+  if (typeof output !== "string") return false;
+  const [banner] = output.split(/\r?\n/u, 1);
+  const match =
+    /^gh version (0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?: \(\d{4}-\d{2}-\d{2}\))?$/u.exec(
+      banner ?? "",
+    );
+  if (match === null) return false;
+  const version = match.slice(1).map(Number);
+  if (!version.every(Number.isSafeInteger)) return false;
+  const difference = version.findIndex(
+    (part, index) => part !== MINIMUM_ATTESTATION_GH_VERSION[index],
+  );
+  return difference === -1 || version[difference] > MINIMUM_ATTESTATION_GH_VERSION[difference];
+}
+
+export function verifyQualificationProvenance(
+  path,
+  shippingCommit,
+  { resolveExecutable = resolveHostExecutable, run = spawnSync } = {},
+) {
   const { version } = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
   if (typeof version !== "string" || !SHIPPING_VERSION.test(version)) return false;
+  const executable = resolveExecutable("gh");
+  const versionProbe = run(executable, ["--version"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    timeout: 10_000,
+    maxBuffer: 4096,
+  });
+  if (versionProbe.status !== 0 || !supportsExactAttestationIdentity(versionProbe.stdout)) {
+    throw new Error(
+      "sign needs GitHub CLI " +
+        MINIMUM_ATTESTATION_GH_VERSION.join(".") +
+        " or later for exact attestation identity verification",
+    );
+  }
   const args = qualificationProvenanceArguments(path, shippingCommit, `refs/tags/v${version}`);
-  const result = spawnSync(resolveHostExecutable("gh"), args, {
+  const result = run(executable, args, {
     cwd: REPO_ROOT,
     stdio: "ignore",
     timeout: 30_000,

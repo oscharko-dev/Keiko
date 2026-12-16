@@ -112,7 +112,11 @@ The owner's steps:
    qualification run.
 
 4. Sign and verify on the Mac that holds the owner key. Use a built, unmodified checkout of the
-   same shipping commit as the qualification host. For each package, pass its absolute path and
+   same shipping commit as the qualification host. Install GitHub CLI 2.102.0 or later so the
+   verification enforces the exact signer workflow and source ref.
+   [GitHub CLI signer-workflow advisory](https://github.com/cli/cli/security/advisories/GHSA-wjmr-j3rp-mh2g)
+   [GitHub CLI source-ref advisory](https://github.com/cli/cli/security/advisories/GHSA-4mq3-hpgx-9cx8)
+   For each package, pass its absolute path and
    the receipt from its native run. Signing verifies the host target, required suite evidence,
    candidate, pin, commit and current payload digests. It uses authenticated `gh` to verify the
    exact receipt against the approved GitHub-hosted workflow at that shipping tag and commit before
