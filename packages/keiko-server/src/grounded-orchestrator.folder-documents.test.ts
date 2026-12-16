@@ -253,6 +253,6 @@ describe("the second look at a folder", () => {
     const pack = await ask(question, {}, undefined, counting);
     expect(textOf(pack, "docs/contract.pdf")).toContain("45 days");
     expect(withoutDocuments).toBeGreaterThan(0);
-    expect(listings.filter((path) => path.endsWith("docs")).length).toBe(withoutDocuments);
+    expect(listings.filter((path) => path.endsWith("docs"))).toHaveLength(withoutDocuments);
   });
 });
