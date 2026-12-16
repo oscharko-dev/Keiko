@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ChatDraft, ChatMessage } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { ApiError } from "@/lib/api";
 import type { AppWindow } from "../../windows/types";
 import { useWorkspace } from "../../hooks/useWorkspace";
 import { allocatedCodingWindow, codingTaskHandoffCfg } from "../../hooks/codingWorkbenchSlots";
@@ -967,6 +968,33 @@ describe("explicit workspace close of a pending Workbench handoff", () => {
     expect(browserWouldWarnOnUnload()).toBe(false);
   });
 
+  it("does not reissue a live claim from the revision retired by Close", async () => {
+    custody.read
+      .mockResolvedValue({ text: "", revision: 1 })
+      .mockResolvedValueOnce({ text: "", revision: 0 });
+    custody.write.mockRejectedValueOnce(
+      new ApiError("INVALID_REQUEST", "The draft revision is stale.", 409),
+    );
+    const view = renderWindowSeed(realHandoffWindow("Selected reply"));
+    await waitFor(() => expect(custody.read).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(view.result.current).toMatchObject({
+        kind: "source-unavailable",
+        custodyUnavailable: true,
+      }),
+    );
+    const notice = view.result.current;
+    if (typeof notice !== "object" || notice?.kind !== "source-unavailable")
+      throw new Error("Expected the unavailable handoff review");
+    act(() => notice.retry());
+    await waitFor(() => expect(custody.read).toHaveBeenCalledTimes(3));
+    expect(custody.write).toHaveBeenCalledExactlyOnceWith(
+      "coding-handoff-slot-1",
+      expect.objectContaining({ expectedRevision: 0, handoffClaim: HANDOFF_SOURCE }),
+    );
+    expect(view.updateCfg).not.toHaveBeenCalled();
+  });
+
   it("allows navigation once the exact live handoff has been dismissed", async () => {
     custody.read.mockResolvedValue({ text: `handoff-settled:${handoffBinding()}`, revision: 2 });
     const view = await renderLiveHandoffWorkspace();
@@ -1009,33 +1037,107 @@ describe("explicit workspace close of a pending Workbench handoff", () => {
         text: "The recovered excerpt",
       }),
     );
-    custody.write.mockResolvedValueOnce({ text: "My existing composer", revision: 4 });
+    const settled = `handoff-settled:${handoffBinding()}`;
+    custody.read.mockResolvedValue({ text: settled, revision: 4 });
+    custody.write
+      .mockResolvedValueOnce({ text: "My existing composer", revision: 4 })
+      .mockResolvedValueOnce({ text: settled, revision: 5 });
     await act(async () => {
       await expect(view.result.current.workspace.api.closeSettled(layout.id)).resolves.toBe(true);
     });
-    expect(custody.write).toHaveBeenCalledExactlyOnceWith(
+    expect(custody.write).toHaveBeenNthCalledWith(
+      1,
       layout.id,
       expect.objectContaining({
         handoff: { binding: handoffBinding(), expectedReviewRevision: 3, action: "dismiss" },
       }),
     );
+    expect(custody.write).toHaveBeenNthCalledWith(2, "coding-handoff-slot-1", {
+      text: "",
+      expectedRevision: 4,
+      closeHandoff: true,
+    });
     expect(view.result.current.workspace.winsById.has(layout.id)).toBe(false);
     expect(view.result.current.workspace.winsById.has(view.other.id)).toBe(true);
   });
 
-  it("closes a reused slot with no mounted owner after confirming its private review is empty", async () => {
-    custody.read.mockResolvedValue({ text: "", revision: 0 });
+  it("keeps the window when another claim commits after the Close read sampled empty", async () => {
+    const empty = { text: "", revision: 0 };
+    let latest: ChatDraft = empty;
+    let finishRead: (() => void) | undefined;
+    custody.read.mockImplementationOnce(() => {
+      const sampled = latest;
+      return new Promise<ChatDraft>((resolve) => {
+        finishRead = (): void => resolve(sampled);
+      });
+    });
+    custody.write.mockImplementation(
+      (_key: string, update: { readonly expectedRevision: number }) =>
+        update.expectedRevision === latest.revision
+          ? Promise.resolve(latest)
+          : Promise.reject(new ApiError("INVALID_REQUEST", "The draft revision is stale.", 409)),
+    );
     const layout = persistedHandoffWindow(realHandoffWindow("Selected reply"));
     const view = renderWorkbenchClose(layout, false);
     await waitFor(() => expect(view.result.current.workspace.winsById.has(layout.id)).toBe(true));
-    custody.read.mockClear();
-    await act(async () => {
-      await expect(view.result.current.workspace.api.closeSettled(layout.id)).resolves.toBe(true);
+    let closed = Promise.resolve(false);
+    act(() => {
+      closed = view.result.current.workspace.api.closeSettled(layout.id);
     });
-    expect(custody.read).toHaveBeenCalledExactlyOnceWith("coding-handoff-slot-1");
-    expect(custody.write).not.toHaveBeenCalled();
-    expect(view.result.current.workspace.winsById.has(layout.id)).toBe(false);
+    await waitFor(() => expect(custody.read).toHaveBeenCalledOnce());
+    latest = { text: reviewDraft("The new owner"), revision: 1, handoffSource: HANDOFF_SOURCE };
+    await act(async () => {
+      finishRead?.();
+      await expect(closed).resolves.toBe(false);
+    });
+    expect(view.result.current.workspace.winsById.get(layout.id)?.cfg).toEqual({
+      workbenchSlot: 1,
+    });
+    expect(custody.write).toHaveBeenCalledExactlyOnceWith("coding-handoff-slot-1", {
+      text: "",
+      expectedRevision: empty.revision,
+      closeHandoff: true,
+    });
   });
+
+  it.each(["close", "closeSettled"] as const)(
+    "%s waits for the private acknowledgement before removing an empty reused slot",
+    async (entry) => {
+      let finishClose: ((draft: ChatDraft) => void) | undefined;
+      custody.read.mockResolvedValue({ text: "", revision: 0 });
+      custody.write.mockImplementationOnce(
+        () =>
+          new Promise<ChatDraft>((resolve) => {
+            finishClose = resolve;
+          }),
+      );
+      const layout = persistedHandoffWindow(realHandoffWindow("Selected reply"));
+      const view = renderWorkbenchClose(layout, false);
+      await waitFor(() => expect(view.result.current.workspace.winsById.has(layout.id)).toBe(true));
+      let closed: Promise<boolean> | undefined;
+      act(() => {
+        const { api } = view.result.current.workspace;
+        if (entry === "close") api.close(layout.id);
+        else closed = api.closeSettled(layout.id);
+      });
+      await waitFor(() =>
+        expect(custody.write).toHaveBeenCalledExactlyOnceWith("coding-handoff-slot-1", {
+          text: "",
+          expectedRevision: 0,
+          closeHandoff: true,
+        }),
+      );
+      expect(custody.read).toHaveBeenCalledExactlyOnceWith("coding-handoff-slot-1");
+      expect(view.result.current.workspace.winsById.has(layout.id)).toBe(true);
+      await act(async () => {
+        finishClose?.({ text: "", revision: 1 });
+        if (closed !== undefined) await expect(closed).resolves.toBe(true);
+      });
+      await waitFor(() =>
+        expect(view.result.current.workspace.winsById.has(layout.id)).toBe(false),
+      );
+    },
+  );
 
   it("keeps a handoff restored by another tab while an older empty review read settles", async () => {
     let finishRead: ((draft: ChatDraft) => void) | undefined;
@@ -1130,6 +1232,43 @@ describe("explicit workspace close of a pending Workbench handoff", () => {
     );
   });
 
+  it("keeps a newly paired review when the former owner's Dismiss already succeeded", async () => {
+    let finishDismiss: ((draft: ChatDraft) => void) | undefined;
+    custody.write.mockImplementationOnce(
+      () =>
+        new Promise<ChatDraft>((resolve) => {
+          finishDismiss = resolve;
+        }),
+    );
+    const layout = persistedOwnedHandoffWindow("Selected reply");
+    const view = renderWorkbenchClose(layout);
+    await waitFor(() => expect(view.result.current.notice).toMatchObject({ kind: "overflow" }));
+    let closed = Promise.resolve(false);
+    act(() => {
+      closed = view.result.current.workspace.api.closeSettled(layout.id);
+    });
+    await waitFor(() =>
+      expect(custody.write).toHaveBeenCalledExactlyOnceWith(
+        layout.id,
+        expect.objectContaining({ handoff: expect.objectContaining({ action: "dismiss" }) }),
+      ),
+    );
+    const nextSource = { ...HANDOFF_SOURCE, id: "another-paired-review" };
+    const nextBinding = createHash("sha256").update(JSON.stringify(nextSource)).digest("hex");
+    custody.read.mockResolvedValue({
+      text: `${nextBinding}
+A different pending excerpt`,
+      revision: 3,
+      handoffSource: nextSource,
+    });
+    await act(async () => {
+      finishDismiss?.({ text: "", revision: 0 });
+      await expect(closed).resolves.toBe(false);
+    });
+    expect(view.result.current.workspace.winsById.has(layout.id)).toBe(true);
+    expect(custody.write).toHaveBeenCalledOnce();
+  });
+
   it("awaits exact Dismiss before closing only the owning slot", async () => {
     let acknowledge: ((draft: ChatDraft) => void) | undefined;
     custody.write.mockImplementationOnce(
@@ -1157,9 +1296,17 @@ describe("explicit workspace close of a pending Workbench handoff", () => {
       layout.cfg["taskSeedReference"],
     );
     expect(view.updateCfg).not.toHaveBeenCalled();
+    const settled = `handoff-settled:${handoffBinding()}`;
+    custody.read.mockResolvedValue({ text: settled, revision: 2 });
+    custody.write.mockResolvedValueOnce({ text: settled, revision: 3 });
     await act(async () => {
       acknowledge?.({ text: "My existing composer", revision: 4 });
       await expect(closed).resolves.toBe(true);
+    });
+    expect(custody.write).toHaveBeenNthCalledWith(2, "coding-handoff-slot-1", {
+      text: "",
+      expectedRevision: 2,
+      closeHandoff: true,
     });
     expect(view.result.current.workspace.winsById.has(layout.id)).toBe(false);
     expect(view.result.current.workspace.winsById.has(view.other.id)).toBe(true);
@@ -1190,13 +1337,20 @@ describe("explicit workspace close of a pending Workbench handoff", () => {
     expect(view.result.current.workspace.winsById.has(layout.id)).toBe(true);
     expect(custody.write).not.toHaveBeenCalled();
 
+    const settled = `handoff-settled:${handoffBinding()}`;
+    custody.read.mockResolvedValue({ text: settled, revision: 2 });
+    custody.write.mockResolvedValueOnce({ text: settled, revision: 3 });
     await act(async () => {
       acknowledge?.(true);
       await expect(closed).resolves.toBe(true);
     });
     expect(view.result.current.workspace.winsById.has(layout.id)).toBe(false);
     expect(view.result.current.workspace.winsById.has(view.other.id)).toBe(true);
-    expect(custody.write).not.toHaveBeenCalled();
+    expect(custody.write).toHaveBeenCalledExactlyOnceWith("coding-handoff-slot-1", {
+      text: "",
+      expectedRevision: 2,
+      closeHandoff: true,
+    });
   });
 
   it("leaves the handoff and original layout reference on a refused Dismiss", async () => {

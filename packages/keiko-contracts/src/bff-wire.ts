@@ -1897,6 +1897,7 @@ export interface CodingWorkbenchHandoffResolution {
 export interface CodingWorkbenchDraftUpdate extends ChatDraftUpdate {
   readonly handoff?: CodingWorkbenchHandoffResolution;
   readonly handoffClaim?: CodingWorkbenchHandoffSource;
+  readonly closeHandoff?: true;
 }
 
 /** A private per-slot review holds its owner marker and, when edited, the owner's excerpt. */
@@ -1907,6 +1908,17 @@ export function codingWorkbenchHandoffReviewBinding(review: string): string | un
 
 export function codingWorkbenchHandoffReceipt(binding: string): string {
   return `handoff-settled:${binding}`;
+}
+
+/** An empty review or canonical settlement marker can advance through the private Close CAS. */
+export function codingWorkbenchHandoffReviewAllowsClose(text: string): boolean {
+  if (text === "") return true;
+  const binding = text.split(":", 2)[1];
+  return (
+    binding !== undefined &&
+    codingWorkbenchHandoffReviewBinding(binding) === binding &&
+    text === codingWorkbenchHandoffReceipt(binding)
+  );
 }
 
 /**

@@ -2114,7 +2114,9 @@ normalization failures use the existing body-free client diagnostic sink (ADR-01
 Chat draft persistence uses `chat.draft.operation` for read/save lifecycle and status only; the
 Coding Workbench composer reuses that store per Workbench window (`surface: "coding-workbench"`).
 Draft text belongs to the authenticated, chat-bound private UiStore and never enters logs or
-browser persistence; stale revisions fail closed (ADR-0114 D1).
+browser persistence. A Workbench Close records its revision-checked private review decision through
+the same save lifecycle. A stale revision or pending review is recorded as a rejection
+(ADR-0114 D1).
 
 ## BFF route authority
 

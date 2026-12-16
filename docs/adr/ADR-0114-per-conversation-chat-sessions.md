@@ -118,7 +118,10 @@ windows.
    reference after that claim is confirmed. If the browser reloads before saving its layout
    reference, the exact slot recovers the source from its pending review. Restored layout data
    can identify an existing review and cannot initiate a claim. Adding or dismissing the review
-   retires that source in the same transaction. Closing or cutting a
+   retires that source in the same transaction. A Workbench Close advances the observed empty or
+   settled review revision in that same private store before it removes the window. An earlier
+   claim keeps its review, and a Close that commits first refuses a claim from the previous
+   revision. The Close preserves the composer and any settled review receipt. Closing or cutting a
    chat window waits for private draft acknowledgement and refuses unresolved conflicts or staged
    attachments. A final synchronous readiness check preserves edits made during asynchronous
    connection teardown; acknowledged unbinds still remove their corresponding visible connections.

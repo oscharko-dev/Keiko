@@ -39,7 +39,12 @@ function handoffInput(value: unknown): CodingWorkbenchHandoffResolution {
 }
 
 function codingDraftInput(body: Record<string, unknown>): CodingWorkbenchDraftUpdate {
-  const update = draftInput(body);
+  const closeHandoff = body.closeHandoff;
+  if (closeHandoff !== undefined && closeHandoff !== true)
+    throw invalidRequest("Invalid Chat handoff close.");
+  const draft = draftInput(body);
+  const update: CodingWorkbenchDraftUpdate =
+    closeHandoff === undefined ? draft : { ...draft, closeHandoff };
   if (body.handoffClaim !== undefined) {
     const source = parseCodingWorkbenchHandoffSource(body.handoffClaim);
     if (source === undefined || body.handoff !== undefined)

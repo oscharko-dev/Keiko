@@ -10,6 +10,7 @@ import {
   type CodingWorkbenchHandoffSource,
   codingWorkbenchHandoffDraftIdForWindow,
   codingWorkbenchHandoffReceipt,
+  codingWorkbenchHandoffReviewAllowsClose,
   codingWorkbenchHandoffReviewBinding,
   decodeCodingWorkbenchHandoffSource,
   isCodingWorkbenchDraftWindowId,
@@ -282,12 +283,36 @@ function writeHandoffComposer(
   return next;
 }
 
+function closeHandoffReview(
+  db: DatabaseSync,
+  windowId: string,
+  update: CodingWorkbenchDraftUpdate,
+): ChatDraft {
+  if (
+    !isCodingWorkbenchHandoffDraftId(windowId) ||
+    update.text !== "" ||
+    update.handoff !== undefined ||
+    update.handoffClaim !== undefined
+  )
+    throw invalidRequest("Invalid Chat handoff close.");
+  assertDraftUpdate(update);
+  return withImmediateTransaction(db, () => {
+    const current = readHandoffReview(db, windowId);
+    assertDraftRevision(current, update.expectedRevision);
+    if (!codingWorkbenchHandoffReviewAllowsClose(current.text)) throw staleHandoffReview();
+    // A claimant that observed the previous revision now loses its compare-and-set. Preserve
+    // both the settled review marker and the separate private receipts.
+    return writeHandoffReview(db, windowId, current, undefined);
+  });
+}
+
 export function updateCodingWorkbenchDraft(
   db: DatabaseSync,
   windowId: string,
   update: CodingWorkbenchDraftUpdate,
 ): ChatDraft {
   assertCodingWorkbenchWindowId(windowId);
+  if (update.closeHandoff === true) return closeHandoffReview(db, windowId, update);
   const review = isCodingWorkbenchHandoffDraftId(windowId);
   if (update.handoffClaim !== undefined && (!review || update.handoff !== undefined))
     throw invalidRequest("Invalid Chat handoff claim.");
