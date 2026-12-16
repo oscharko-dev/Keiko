@@ -105,19 +105,39 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.completedNotice":
     "Diese Aufgabe ist abgeschlossen. Deine nächste Nachricht öffnet sie wieder und setzt diesen Verlauf fort.",
   "codingWorkbench.runContext.freshSession.previous-session-not-kept":
-    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil die Sitzung des vorherigen Laufs nicht behalten wurde. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil die Sitzung des vorherigen Laufs nicht behalten wurde.",
   "codingWorkbench.runContext.freshSession.wake-predecessor-fenced":
-    "Eine geplante Fortsetzung ist möglicherweise schon angelaufen. Keiko hält die bisherige Sitzung geschlossen und wiederholt die geplante Fortsetzung nicht automatisch. Dieser Lauf hat mit einer neuen Sitzung begonnen. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+    "Eine geplante Fortsetzung ist möglicherweise schon angelaufen. Keiko hält die bisherige Sitzung geschlossen und wiederholt die geplante Fortsetzung nicht automatisch. Dieser Lauf hat mit einer neuen Sitzung begonnen.",
   "codingWorkbench.runContext.freshSession.runtime-changed":
-    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil sich Coding-Laufzeit oder Modell seit dem vorherigen Lauf geändert haben. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil sich Coding-Laufzeit oder Modell seit dem vorherigen Lauf geändert haben.",
   "codingWorkbench.runContext.freshSession.workspace-changed":
-    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil sich der Arbeitsbereich seit dem vorherigen Lauf geändert hat. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil sich der Arbeitsbereich seit dem vorherigen Lauf geändert hat.",
   "codingWorkbench.runContext.freshSession.previous-session-unusable":
-    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil die Sitzung des vorherigen Laufs nicht wieder geöffnet werden konnte. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil die Sitzung des vorherigen Laufs nicht wieder geöffnet werden konnte.",
   "codingWorkbench.runContext.freshSession.memory-changed":
-    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil eine Erinnerung der vorherigen Sitzung vergessen, geändert oder in diesem Lauf nicht genutzt wird. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil eine Erinnerung der vorherigen Sitzung vergessen, geändert oder in diesem Lauf nicht genutzt wird.",
   "codingWorkbench.runContext.freshSession.model-keeps-no-history":
-    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil sich das Denken des gewählten Modells nicht in eine fortgesetzte Sitzung mitnehmen lässt. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil sich das Denken des gewählten Modells nicht in eine fortgesetzte Sitzung mitnehmen lässt.",
+  "codingWorkbench.runContext.freshSession.historyAvailable":
+    "Das frühere Gespräch findest du im Coding-Verlauf.",
+  "codingWorkbench.runContext.freshSession.historyDispatched":
+    "Die neue Sitzung hat einen Auszug aus deinem früheren Gespräch erhalten.",
+  "codingWorkbench.runContext.freshSession.workspaceKept":
+    "Alle Änderungen im Arbeitsbereich bleiben erhalten.",
+  "codingWorkbench.runContext.freshSessionShort.previous-session-not-kept":
+    "Neue Sitzung, da die vorige nicht gespeichert ist",
+  "codingWorkbench.runContext.freshSessionShort.wake-predecessor-fenced":
+    "Neue Sitzung nach einem möglichen geplanten Start",
+  "codingWorkbench.runContext.freshSessionShort.runtime-changed":
+    "Neue Sitzung nach Laufzeit- oder Modellwechsel",
+  "codingWorkbench.runContext.freshSessionShort.workspace-changed":
+    "Neue Sitzung nach Wechsel des Arbeitsbereichs",
+  "codingWorkbench.runContext.freshSessionShort.previous-session-unusable":
+    "Neue Sitzung, da sich die vorige nicht öffnen lässt",
+  "codingWorkbench.runContext.freshSessionShort.memory-changed":
+    "Neue Sitzung nach einer Änderung in Memory",
+  "codingWorkbench.runContext.freshSessionShort.model-keeps-no-history":
+    "Neue Sitzung, da das Modell nicht fortsetzen kann",
   "codingWorkbench.history.importedNotice":
     "„{title}“ wurde aus einer Datei importiert. Deine nächste Nachricht setzt sie als neue Aufgabe fort, die diesen Verlauf behält und „{title}“ nicht verändert.",
   "codingWorkbench.history.finish": "Aufgabe abschließen",

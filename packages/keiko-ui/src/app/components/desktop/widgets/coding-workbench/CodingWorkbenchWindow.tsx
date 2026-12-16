@@ -33,7 +33,11 @@ import { CodingTaskSessionBar, CodingTaskTranscript } from "./CodingTaskSessionB
 import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
 import { CodingWorkbenchToolCheck } from "./CodingWorkbenchToolCheck";
 import { CodingTaskForkNotice, completedTaskTitle } from "./CodingTaskForkNotice";
-import { FreshSessionNotice, freshSessionReasonOnDisplay } from "./CodingRunContextNotice";
+import {
+  FreshSessionJump,
+  FreshSessionNotice,
+  freshSessionNoticeOnDisplay,
+} from "./CodingRunContextNotice";
 import {
   CodingWorkbenchDeliveryReview,
   approvalHelpKey,
@@ -2777,6 +2781,8 @@ function WorkbenchColumns(
   // scrolled up into the history, and start following again for every new run (#3257 Wave 0) and
   // every task shown, so a task opens at its newest message.
   const sessionStreamRef = useRef<HTMLDivElement>(null);
+  const freshSessionNoticeId = useId();
+  const freshSessionNotice = useRef<HTMLParagraphElement>(null);
   const {
     onScroll: onStreamScroll,
     regionRef: streamRegionRef,
@@ -2995,6 +3001,7 @@ function WorkbenchColumns(
       )}
     />
   );
+  const freshSession = freshSessionNoticeOnDisplay(state.run.value, shownTaskId);
   const showWelcome = welcomeEligible(history, state, {
     activity: activity.feed !== null,
     questions: questions.questions.length > 0,
@@ -3023,6 +3030,11 @@ function WorkbenchColumns(
                 session={history}
                 shownRun={timeline.shownRun}
                 onFork={runIsActive ? undefined : history.beginFork}
+              />
+              <FreshSessionNotice
+                transcript={{ id: freshSessionNoticeId, noticeRef: freshSessionNotice }}
+                reason={freshSession?.freshSessionReason}
+                historyDispatched={freshSession?.freshSessionHistoryDispatched}
               />
               <CodingWorkbenchCiReadiness snapshot={state.run.value ?? undefined} />
               <CodingWorkbenchDraftDelivery
@@ -3132,6 +3144,10 @@ function WorkbenchColumns(
           )}
         </div>
         <div className={styles.composerDock}>
+          <FreshSessionNotice
+            reason={freshSession?.freshSessionReason}
+            historyDispatched={freshSession?.freshSessionHistoryDispatched}
+          />
           {/* Readiness can surface a checkout notice after the person already pressed the
             repository control; above it, that notice grows the bottom-anchored dock upward
             and leaves the control where the gesture started. */}
@@ -3141,7 +3157,11 @@ function WorkbenchColumns(
             completed={completedTaskTitle(history, runIsActive)}
             onCancel={history.cancelFork}
           />
-          <FreshSessionNotice reason={freshSessionReasonOnDisplay(state.run.value, shownTaskId)} />
+          <FreshSessionJump
+            reason={freshSession?.freshSessionReason}
+            noticeId={freshSessionNoticeId}
+            onJump={() => freshSessionNotice.current?.focus()}
+          />
           <CodingWorkbenchIssueIntake
             state={issueIntake.state}
             onCancel={issueIntake.cancel}

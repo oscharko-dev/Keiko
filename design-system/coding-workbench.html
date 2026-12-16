@@ -625,12 +625,12 @@
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           A changed context is said the same calm way. When a follow-up cannot continue its task's
-          runtime session (the previous session was not kept, the runtime, model or workspace
-          changed, or the session could not be reopened) and when a forgotten memory leaves a run,
-          one shared run-context notice above the composer names why and what stays: "This run
-          started a fresh session because … It continues from the task's history, and every change
-          in the workspace stays." It is a status with an info icon on the secondary surface, in
-          body-small type that grows with the reader's font, never an alert: nothing failed.
+          runtime session, a short reason beside the composer opens the full explanation at the run
+          boundary in the scrollable transcript. The explanation names the reason, says whether the
+          runtime acknowledged receiving a history excerpt, and confirms that the workspace changes
+          stay. Before that acknowledgment it directs the reader to Coding History. The visible
+          explanation uses an info icon and body-small text on the secondary surface. A single
+          standing status outside the scrollable activity log announces the explanation.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           The "Memories used" disclosure lists each memory's excerpt in body-small type with normal

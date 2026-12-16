@@ -96,19 +96,38 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.completedNotice":
     "This task is completed. Your next message reopens it and continues this conversation.",
   "codingWorkbench.runContext.freshSession.previous-session-not-kept":
-    "This run started a fresh session because the previous run's session was not kept. It continues from the task's history, and every change in the workspace stays.",
+    "This run started a fresh session because the previous run's session was not kept.",
   "codingWorkbench.runContext.freshSession.wake-predecessor-fenced":
-    "This run started a fresh session because a scheduled continuation may already have started. Keiko keeps the previous session closed and will not replay the scheduled continuation automatically. The task continues from its history, and every change in the workspace stays.",
+    "This run started a fresh session because a scheduled continuation may already have started. Keiko keeps the previous session closed and will not replay the scheduled continuation automatically.",
   "codingWorkbench.runContext.freshSession.runtime-changed":
-    "This run started a fresh session because the coding runtime or model changed since the previous run. It continues from the task's history, and every change in the workspace stays.",
+    "This run started a fresh session because the coding runtime or model changed since the previous run.",
   "codingWorkbench.runContext.freshSession.workspace-changed":
-    "This run started a fresh session because the workspace changed since the previous run. It continues from the task's history, and every change in the workspace stays.",
+    "This run started a fresh session because the workspace changed since the previous run.",
   "codingWorkbench.runContext.freshSession.previous-session-unusable":
-    "This run started a fresh session because the previous run's session could not be reopened. It continues from the task's history, and every change in the workspace stays.",
+    "This run started a fresh session because the previous run's session could not be reopened.",
   "codingWorkbench.runContext.freshSession.memory-changed":
-    "This run started a fresh session because a memory the previous session used was forgotten, changed or is not used in this run. It continues from the task's history, and every change in the workspace stays.",
+    "This run started a fresh session because a memory the previous session used was forgotten, changed or is not used in this run.",
   "codingWorkbench.runContext.freshSession.model-keeps-no-history":
-    "This run started a fresh session because the selected model's reasoning cannot be carried into a continued session. It continues from the task's history, and every change in the workspace stays.",
+    "This run started a fresh session because the selected model's reasoning cannot be carried into a continued session.",
+  "codingWorkbench.runContext.freshSession.historyAvailable":
+    "Your earlier conversation is available in Coding History.",
+  "codingWorkbench.runContext.freshSession.historyDispatched":
+    "The new session received an excerpt of your earlier conversation.",
+  "codingWorkbench.runContext.freshSession.workspaceKept": "Every change in the workspace stays.",
+  "codingWorkbench.runContext.freshSessionShort.previous-session-not-kept":
+    "New session because the previous one was not kept",
+  "codingWorkbench.runContext.freshSessionShort.wake-predecessor-fenced":
+    "New session after a possible scheduled start",
+  "codingWorkbench.runContext.freshSessionShort.runtime-changed":
+    "New session after a runtime or model change",
+  "codingWorkbench.runContext.freshSessionShort.workspace-changed":
+    "New session after a workspace change",
+  "codingWorkbench.runContext.freshSessionShort.previous-session-unusable":
+    "New session because the previous one could not reopen",
+  "codingWorkbench.runContext.freshSessionShort.memory-changed":
+    "New session after a Memory change",
+  "codingWorkbench.runContext.freshSessionShort.model-keeps-no-history":
+    "New session because the model cannot resume",
   "codingWorkbench.history.importedNotice":
     "“{title}” was imported from a file. Your next message continues it as a new task that keeps this conversation and does not change “{title}”.",
   "codingWorkbench.history.finish": "Complete task",

@@ -861,6 +861,40 @@ describe("CodingWorkbenchWindow", () => {
       );
     }
 
+    it("keeps the short fresh-session reason at the composer and the full explanation in the transcript", async () => {
+      taskSessionHookMock.mockReturnValue(restoredSession());
+      const run = restoredRun();
+      renderWorkbench({
+        ...run,
+        run: {
+          ...run.run,
+          value: snapshot({
+            state: "running",
+            runId: "run-7",
+            conversationId: "task-7",
+            freshSessionReason: "runtime-changed",
+            freshSessionHistoryDispatched: true,
+          }),
+        },
+      });
+
+      const stream = screen.getByRole("log");
+      const reason = within(stream).getByText(/the coding runtime or model changed/u);
+      const short = screen.getByRole("button", {
+        name: "New session after a runtime or model change",
+      });
+      expect(stream).not.toContainElement(short);
+      expect(within(stream).getByText(/received an excerpt/u)).toBeInTheDocument();
+      const announcement = screen
+        .getAllByRole("status")
+        .filter((region) => region.textContent?.includes("The new session received an excerpt"));
+      expect(announcement).toHaveLength(1);
+      expect(stream).not.toContainElement(announcement[0] ?? null);
+      expect(reason.closest("p")).toHaveAttribute("aria-live", "off");
+      await userEvent.click(short);
+      expect(reason.closest("p")).toHaveFocus();
+    });
+
     it("renders the captured conversation and the terminal outcome in the timeline", () => {
       taskSessionHookMock.mockReturnValue(restoredSession());
       activityHookMock.mockReturnValue({ ...IDLE_ACTIVITY, status: "ended" });

@@ -1,5 +1,5 @@
 "use client";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import type {
   CodingWorkbenchFreshSessionReason,
   CodingWorkbenchRuntimeSnapshot,
@@ -36,16 +36,25 @@ export function freshSessionNoticeKey(
  * The fresh-session reason of the run on display: only the run of the task the Workbench shows
  * speaks about that task's session, never a run of another task.
  */
-export function freshSessionReasonOnDisplay(
+type FreshSessionNoticeFields = Pick<
+  CodingWorkbenchRuntimeSnapshot,
+  "freshSessionReason" | "freshSessionHistoryDispatched"
+>;
+
+export function freshSessionNoticeOnDisplay(
   snapshot:
-    | Pick<CodingWorkbenchRuntimeSnapshot, "freshSessionReason" | "conversationId">
+    | (FreshSessionNoticeFields & Pick<CodingWorkbenchRuntimeSnapshot, "conversationId">)
     | null
     | undefined,
   shownTaskId: string | undefined,
-): CodingWorkbenchFreshSessionReason | undefined {
-  if (snapshot === null || snapshot === undefined) return undefined;
+): FreshSessionNoticeFields | undefined {
+  if (snapshot === null || snapshot === undefined || snapshot.freshSessionReason === undefined)
+    return undefined;
   if (shownTaskId === undefined || snapshot.conversationId !== shownTaskId) return undefined;
-  return snapshot.freshSessionReason;
+  return {
+    freshSessionReason: snapshot.freshSessionReason,
+    freshSessionHistoryDispatched: snapshot.freshSessionHistoryDispatched,
+  };
 }
 
 /**
@@ -53,30 +62,90 @@ export function freshSessionReasonOnDisplay(
  * and asks nothing of the person. Never an alert: nothing failed, the run goes on. Every such
  * notice (a fresh session, a forgotten memory) uses this one component.
  */
-export function CodingRunContextNotice({ text }: { readonly text: string | undefined }): ReactNode {
+function ContextNoticeContent({ text }: { readonly text: string }): ReactNode {
+  return (
+    <>
+      <InfoIcon />
+      <span className={styles.cmpRunContextNoticeText}>{text}</span>
+    </>
+  );
+}
+
+export function CodingRunContextNotice({
+  text,
+  announcementOnly = false,
+}: {
+  readonly text: string | undefined;
+  readonly announcementOnly?: boolean;
+}): ReactNode {
+  const hidden = announcementOnly || text === undefined;
   return (
     <output
-      className={text === undefined ? "sr-only" : styles.cmpRunContextNotice}
+      className={hidden ? "sr-only" : styles.cmpRunContextNotice}
       aria-live="polite"
       aria-atomic="true"
     >
-      {text === undefined ? null : (
-        <>
-          <InfoIcon />
-          <span className={styles.cmpRunContextNoticeText}>{text}</span>
-        </>
-      )}
+      {hidden ? text : <ContextNoticeContent text={text} />}
     </output>
   );
 }
 
-/** The run's fresh-session notice, when the server reported one for it. */
+/** Use the same receipt-based wording for the standing announcer and the transcript explanation. */
 export function FreshSessionNotice({
   reason,
+  historyDispatched,
+  transcript,
 }: {
   readonly reason: CodingWorkbenchFreshSessionReason | undefined;
+  readonly historyDispatched?: true | undefined;
+  readonly transcript?: {
+    readonly id: string;
+    readonly noticeRef: Ref<HTMLParagraphElement>;
+  };
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const key = freshSessionNoticeKey(reason);
-  return <CodingRunContextNotice text={key === undefined ? undefined : t(key)} />;
+  const history =
+    historyDispatched === true
+      ? "codingWorkbench.runContext.freshSession.historyDispatched"
+      : "codingWorkbench.runContext.freshSession.historyAvailable";
+  const text =
+    key === undefined
+      ? undefined
+      : [t(key), t(history), t("codingWorkbench.runContext.freshSession.workspaceKept")].join(" ");
+  if (transcript === undefined) return <CodingRunContextNotice text={text} announcementOnly />;
+  return text === undefined ? null : (
+    <p
+      id={transcript.id}
+      ref={transcript.noticeRef}
+      tabIndex={-1}
+      aria-live="off"
+      className={styles.cmpRunContextNotice}
+    >
+      <ContextNoticeContent text={text} />
+    </p>
+  );
+}
+
+/** A short reason beside the composer with a keyboard-reachable jump to the full explanation. */
+export function FreshSessionJump({
+  reason,
+  noticeId,
+  onJump,
+}: {
+  readonly reason: CodingWorkbenchFreshSessionReason | undefined;
+  readonly noticeId: string;
+  readonly onJump: () => void;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return reason === undefined ? null : (
+    <button
+      type="button"
+      className={styles.cmpFreshSessionJump}
+      aria-controls={noticeId}
+      onClick={onJump}
+    >
+      {t(`codingWorkbench.runContext.freshSessionShort.${reason}`)}
+    </button>
+  );
 }

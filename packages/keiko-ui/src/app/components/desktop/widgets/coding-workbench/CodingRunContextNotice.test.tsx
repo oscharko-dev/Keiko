@@ -9,7 +9,7 @@ import {
   CodingRunContextNotice,
   FreshSessionNotice,
   freshSessionNoticeKey,
-  freshSessionReasonOnDisplay,
+  freshSessionNoticeOnDisplay,
 } from "./CodingRunContextNotice";
 
 // Lab 2026-12-14: a follow-up whose previous session was not kept started fresh without a word.
@@ -24,7 +24,19 @@ describe("the fresh-session notice", () => {
     rerender(<FreshSessionNotice reason="previous-session-not-kept" />);
     expect(screen.getByRole("status")).toBe(standing);
     expect(standing).toHaveTextContent("fresh session");
-    expect(standing).not.toHaveClass("sr-only");
+    expect(standing).toHaveTextContent("Your earlier conversation is available in Coding History.");
+    expect(standing).toHaveClass("sr-only");
+  });
+
+  it("announces a bounded excerpt only once its delivery is confirmed", () => {
+    const { rerender } = render(<FreshSessionNotice reason="runtime-changed" />);
+    const standing = screen.getByRole("status");
+    expect(standing).toHaveTextContent("Your earlier conversation is available in Coding History.");
+    rerender(<FreshSessionNotice reason="runtime-changed" historyDispatched />);
+    expect(screen.getByRole("status")).toBe(standing);
+    expect(standing).toHaveTextContent(
+      "The new session received an excerpt of your earlier conversation.",
+    );
   });
 
   it.each(CODING_WORKBENCH_FRESH_SESSION_REASONS)(
@@ -34,7 +46,7 @@ describe("the fresh-session notice", () => {
 
       const notice = screen.getByRole("status");
       expect(notice).toHaveTextContent("fresh session");
-      expect(notice).toHaveTextContent("every change in the workspace stays");
+      expect(notice).toHaveTextContent("Every change in the workspace stays.");
       expect(screen.queryByRole("alert")).toBeNull();
       expect(await axe(container)).toHaveNoViolations();
     },
@@ -52,7 +64,11 @@ describe("the fresh-session notice", () => {
     });
     expect(snapshot.ok).toBe(true);
     if (!snapshot.ok) throw new Error("Expected the closed Wake recovery reason");
-    render(<FreshSessionNotice reason={freshSessionReasonOnDisplay(snapshot.value, "task-1")} />);
+    render(
+      <FreshSessionNotice
+        reason={freshSessionNoticeOnDisplay(snapshot.value, "task-1")?.freshSessionReason}
+      />,
+    );
 
     const notice = screen.getByRole("status");
     expect(notice).toHaveTextContent("may already have started");
@@ -70,13 +86,17 @@ describe("the fresh-session notice", () => {
     const snapshot = {
       conversationId: "task-7",
       freshSessionReason: "previous-session-not-kept",
+      freshSessionHistoryDispatched: true,
     } as const;
 
-    expect(freshSessionReasonOnDisplay(snapshot, "task-7")).toBe("previous-session-not-kept");
-    expect(freshSessionReasonOnDisplay(snapshot, "task-8")).toBeUndefined();
-    expect(freshSessionReasonOnDisplay(snapshot, undefined)).toBeUndefined();
-    expect(freshSessionReasonOnDisplay(null, "task-7")).toBeUndefined();
-    expect(freshSessionReasonOnDisplay({ conversationId: "task-7" }, "task-7")).toBeUndefined();
+    expect(freshSessionNoticeOnDisplay(snapshot, "task-7")).toMatchObject({
+      freshSessionReason: "previous-session-not-kept",
+      freshSessionHistoryDispatched: true,
+    });
+    expect(freshSessionNoticeOnDisplay(snapshot, "task-8")).toBeUndefined();
+    expect(freshSessionNoticeOnDisplay(snapshot, undefined)).toBeUndefined();
+    expect(freshSessionNoticeOnDisplay(null, "task-7")).toBeUndefined();
+    expect(freshSessionNoticeOnDisplay({ conversationId: "task-7" }, "task-7")).toBeUndefined();
   });
 });
 
