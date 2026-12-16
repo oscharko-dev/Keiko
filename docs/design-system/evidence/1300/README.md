@@ -844,3 +844,11 @@ left rail: New chat and Coding Workbench sit together in a framed group, and an 
 count. The chat and quality captures record 20 more text characters, that count and its label "1 of 5
 chats open". The editor reference pages moved by a few pixels of line height; their sources are
 unchanged.
+
+## Coding runtime pin 1.1.11 — 2026-12-16 (#4707)
+
+The diff from `0707a6079` changes only the three optional coding-runtime version specifiers in
+`package.json` and the corresponding specifiers, versions, resolved URLs and integrity hashes in
+`package-lock.json`. The other 29 declared inputs match the recorded proofs. Under the documented
+metadata-only exception, the two manifest digests were rebound in all four existing proof records.
+The captures and results retain their original provenance.

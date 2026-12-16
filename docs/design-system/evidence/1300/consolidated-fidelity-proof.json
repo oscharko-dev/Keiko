@@ -64,11 +64,11 @@
     },
     {
       "path": "package-lock.json",
-      "sha256": "21aef2a0e0a6fe1f76a35da9a1f6a797d3a68e11b3fab084c844b8eb26ab8d1e"
+      "sha256": "ca0d7598bfbfa890fd889390f48ae67ccc661d3d010c496ccf9aad2be504d9d1"
     },
     {
       "path": "package.json",
-      "sha256": "d054e7eae3e6f33bcd0c11b1aa2d187fdde02be0878db7785fdfef43c9325836"
+      "sha256": "44f3c56ca2fd48542941eb77e47a4cc5853c0fc3f17259763e279e2fa6064949"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
