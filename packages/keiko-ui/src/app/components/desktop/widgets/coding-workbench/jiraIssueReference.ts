@@ -11,7 +11,7 @@ export interface JiraIssueSuggestion {
 // found by a single linear scan and read by the URL parser, so no pattern can backtrack.
 const ISSUE_SCAN_MAX_CHARS = 4096;
 const LINK_CANDIDATE = /\bhttps?:\/\/[^\s<>"')\]]+/gu;
-const LINK_END_PUNCTUATION = new Set(".,;:!?}…’”»›");
+const LINK_END_PUNCTUATION = new Set(".,;:!?}…‘’“”«»›");
 const EXACT_ISSUE_KEY = /^[A-Z][A-Z0-9_]{1,19}-[1-9]\d{0,8}$/u;
 const BROWSE_PREFIX = "/browse/";
 // A bare key counts only where the draft itself says it is a Jira issue: "Jira APP-12" or
@@ -46,8 +46,13 @@ function withoutTrailingPunctuation(candidate: string): string {
   return candidate.slice(0, end);
 }
 
+function withinIssueScan(match: RegExpExecArray): boolean {
+  return match.index + match[0].length <= ISSUE_SCAN_MAX_CHARS;
+}
+
 function firstIssueLink(text: string): IssueLink | undefined {
   for (const match of text.matchAll(LINK_CANDIDATE)) {
+    if (!withinIssueScan(match)) break;
     const url = parsedUrl(withoutTrailingPunctuation(match[0]));
     if (url === undefined) continue;
     const key = issueKeyOf(url);
@@ -118,7 +123,8 @@ function linkSuggestion(
  * exactly one Jira Pod. With several sites the key names none of them, and the person chooses.
  */
 function soleSiteKey(text: string, pods: readonly PodChoice[]): JiraIssueSuggestion | undefined {
-  const key = EXPLICIT_JIRA_KEY.exec(text)?.[1];
+  const match = EXPLICIT_JIRA_KEY.exec(text);
+  const key = match !== null && withinIssueScan(match) ? match[1] : undefined;
   const [only, ...others] = pods;
   return key === undefined || only === undefined || others.length > 0
     ? undefined
@@ -138,9 +144,8 @@ export function jiraIssueSuggestion(
   boundPodId: string | undefined,
 ): JiraIssueSuggestion | undefined {
   if (boundPodId !== undefined) return undefined;
-  // Only the start of a long draft is scanned: an issue a task names comes early, and the scan
-  // stays linear for any paste.
-  const text = draft.slice(0, ISSUE_SCAN_MAX_CHARS);
+  // Read one character past the scan limit so a cut URL or key cannot masquerade as a whole token.
+  const text = draft.slice(0, ISSUE_SCAN_MAX_CHARS + 1);
   const link = firstIssueLink(text);
   // A link names its site; one on a site no Pod reads names none, and no bare key overrides it.
   const { pods } = catalog;

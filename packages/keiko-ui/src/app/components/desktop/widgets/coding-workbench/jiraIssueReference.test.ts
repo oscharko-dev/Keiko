@@ -56,6 +56,9 @@ describe("jiraIssueSuggestion", () => {
     ["Please investigate https://ctx.test/jira/browse/PAY-42.", "PAY-42", ctx],
     ["See (https://ctx.test/jira/browse/PAY-42!), then report back.", "PAY-42", ctx],
     ["See “https://ctx.test/jira/browse/PAY-42…” for the details.", "PAY-42", ctx],
+    ["Siehe „https://ctx.test/jira/browse/PAY-42“ für Details.", "PAY-42", ctx],
+    ["Siehe ‚https://ctx.test/jira/browse/PAY-42‘ für Details.", "PAY-42", ctx],
+    ["Siehe »https://ctx.test/jira/browse/PAY-42« für Details.", "PAY-42", ctx],
     [
       "Link https://jira.acme.test/secure/RapidBoard.jspa?selectedIssue=OPS-7, please.",
       "OPS-7",
@@ -190,5 +193,25 @@ describe("jiraIssueSuggestion", () => {
       "PAY-42",
     );
     expect(jiraIssueSuggestion(`${filler}Implement ${link}`, [acme], undefined)).toBeUndefined();
+  });
+
+  it("uses the original token boundary for a URL ending at the scan limit", () => {
+    const link = "https://ctx.test/jira/browse/PAY-42.";
+    const text = " ".repeat(4096 - link.length) + link;
+    expect(jiraIssueSuggestion(text + "more.", [ctx], undefined)).toBeUndefined();
+    expect(jiraIssueSuggestion(text + " for details.", [ctx], undefined)).toEqual({
+      key: "PAY-42",
+      pod: ctx,
+    });
+  });
+
+  it("requires the whole key when an explicit Jira phrase reaches the scan limit", () => {
+    const issue = "Jira APP-12";
+    const text = " ".repeat(4096 - issue.length) + issue;
+    expect(jiraIssueSuggestion(text + "more.", [acme], undefined)).toBeUndefined();
+    expect(jiraIssueSuggestion(text + " for details.", [acme], undefined)).toEqual({
+      key: "APP-12",
+      pod: acme,
+    });
   });
 });
