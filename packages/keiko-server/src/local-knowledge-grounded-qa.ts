@@ -143,6 +143,7 @@ import {
   type NumericEntailmentEvidence,
 } from "./grounded-faithfulness.js";
 import { createEntailmentStage } from "./grounded-entailment-stage.js";
+import { unreadableDocumentsMessage } from "./local-knowledge-unreadable-documents.js";
 import {
   logAnswerAssessment,
   logCitationReconciliation,
@@ -3127,7 +3128,11 @@ function stateFailureRoute(
   stateFailure: { readonly reason: string; readonly message: string },
   correlationId: string | undefined,
 ): RouteResult {
-  const redactedMessage = redactText(deps, stateFailure.message);
+  const unreadable =
+    stateFailure.reason === "retrieval-failure"
+      ? unreadableDocumentsMessage(env.store, selected.capsules, input.content)
+      : undefined;
+  const redactedMessage = redactText(deps, unreadable ?? stateFailure.message);
   const persisted = persistGroundedExchange(
     deps,
     chat.id,

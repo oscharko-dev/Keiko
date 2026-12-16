@@ -99,11 +99,11 @@
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.de.ts",
-      "sha256": "d7b44e690343d791de69d0c7b6120712e70d589525de2a9750db3502809fa95e"
+      "sha256": "53fff971f689feb7a086212656ed8077d486789f3a629a65a102cb3087a05930"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.en.ts",
-      "sha256": "7a5b75629babbb72bf4a4c9495cfd9aa56ef906b867ebe7df74769ff60e05ca5"
+      "sha256": "5b0016a45e31e45094572100249c6fc98ec7bd0502a703d79df3d185f260c35e"
     },
     {
       "path": "packages/keiko-ui/src/lib/optional-widget-i18n.ts",
@@ -124,7 +124,7 @@
   "harness": "tests/e2e/config/playwright.issue-1696-update-ui.config.ts",
   "route": "/",
   "appPath": "packaged-cli-ui",
-  "generatedAt": "2026-12-15T07:50:15.352Z",
+  "generatedAt": "2026-12-16T13:56:21.452Z",
   "visualFixtureScope": "All screenshot captures use deterministic /api/update/* fixtures. They prove rendered UI behavior only, never native handoff, real package replacement, or production-BFF update success.",
   "captures": [
     {

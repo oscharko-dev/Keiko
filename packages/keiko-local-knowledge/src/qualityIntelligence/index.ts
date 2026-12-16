@@ -33,6 +33,9 @@ export {
 
 export {
   listScopeDocumentInventory,
+  listUnreadableScopeDocuments,
   type ScopeDocumentInventory,
   type ScopeDocumentInventoryEntry,
+  type UnreadableDocumentReason,
+  type UnreadableScopeDocument,
 } from "./documentInventory.js";

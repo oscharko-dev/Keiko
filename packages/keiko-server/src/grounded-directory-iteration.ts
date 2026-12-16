@@ -3,9 +3,10 @@ import type { WorkspaceDirEntry } from "@oscharko-dev/keiko-workspace";
 /** Observe physical cleanup without equating a queued return with a released directory handle. */
 export function observeDirectoryIteration(
   entries: AsyncIterable<WorkspaceDirEntry>,
-  onEntry: () => void,
+  onEntry: (entry: WorkspaceDirEntry) => void,
   onCleanupFailure: (error: unknown) => void,
   onCleanup: (cleanup: Promise<unknown>) => void,
+  onComplete?: () => void,
 ): AsyncIterable<WorkspaceDirEntry> {
   return {
     [Symbol.asyncIterator](): AsyncIterator<WorkspaceDirEntry> {
@@ -21,7 +22,8 @@ export function observeDirectoryIteration(
         next: async (): Promise<IteratorResult<WorkspaceDirEntry>> => {
           try {
             const entry = await iterator.next();
-            if (entry.done !== true) onEntry();
+            if (entry.done === true) onComplete?.();
+            else onEntry(entry.value);
             return entry;
           } catch (error) {
             if (closing !== undefined) failed(error);
