@@ -243,8 +243,7 @@ import {
   handleSetActiveTaskWorkspace,
   handleSelectLocalCheckout,
   handleSelectFolderWorkspace,
-  handleIssueFolderSelectionAttempt,
-  handleReconcileFolderSelectionAttempt,
+  folderSelectionAttemptRoutes,
 } from "./task-workspace/routes.js";
 import {
   handleContainerCapability,
@@ -1008,16 +1007,6 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
   { method: "POST", pattern: "/api/task-workspaces/active", handler: handleSetActiveTaskWorkspace },
   { method: "POST", pattern: "/api/task-workspaces/local", handler: handleSelectLocalCheckout },
   { method: "POST", pattern: "/api/task-workspaces/folder", handler: handleSelectFolderWorkspace },
-  {
-    method: "POST",
-    pattern: "/api/task-workspaces/folder/attempt",
-    handler: handleIssueFolderSelectionAttempt,
-  },
-  {
-    method: "POST",
-    pattern: "/api/task-workspaces/folder/reconcile",
-    handler: handleReconcileFolderSelectionAttempt,
-  },
   {
     method: "DELETE",
     pattern: "/api/task-workspaces/active",
@@ -1918,6 +1907,7 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     pattern: "/api/local-knowledge/citation-preview/editor-target",
     handler: handleKnowledgeCitationEditorTarget,
   },
+  ...folderSelectionAttemptRoutes,
   ...githubConnectionRoutes,
   ...githubPodRoutes,
 ]);

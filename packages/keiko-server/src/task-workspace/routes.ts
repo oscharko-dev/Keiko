@@ -855,6 +855,19 @@ export function handleReconcileFolderSelectionAttempt(
   });
 }
 
+export const folderSelectionAttemptRoutes = [
+  {
+    method: "POST",
+    pattern: "/api/task-workspaces/folder/attempt",
+    handler: handleIssueFolderSelectionAttempt,
+  },
+  {
+    method: "POST",
+    pattern: "/api/task-workspaces/folder/reconcile",
+    handler: handleReconcileFolderSelectionAttempt,
+  },
+] as const;
+
 async function applyClaimedFolderSelection(
   ctx: RouteContext,
   deps: UiHandlerDeps,
