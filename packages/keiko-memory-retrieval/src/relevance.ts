@@ -76,9 +76,8 @@ const CODING_FUNCTION_WORDS: ReadonlySet<string> = new Set([
 ]);
 const MIN_INFORMATIVE_CHARS = 3;
 
-// Exact casing identifies the uppercase abbreviations. A title-cased word can also be the
-// ordinary first word of a sentence, so it needs a nearby reference to the technical topic.
-// Whole tokens keep CI distinct from CICD or a longer identifier.
+// Whole, case-sensitive abbreviations distinguish CI from ci or CICD. A title-cased alias
+// needs a grammatical role because it can also be a label or the first word of an instruction.
 const SHORT_CODING_TERMS: ReadonlySet<string> = new Set(
   "AI CD CI DB GC Go IO IP JS OS PR QA TS UI UX VM".split(" "),
 );
@@ -87,16 +86,34 @@ const SHORT_TOPIC_OBJECT_CUES: ReadonlySet<string> = new Set(
   "about define describe explain use used uses using beschreibe erkläre über verwendet".split(" "),
 );
 const SHORT_TOPIC_QUESTION = /^(?:what[\t\p{Zs}]+is|was[\t\p{Zs}]+ist)[\t\p{Zs}]+$/iu;
-// Keep inflections verbatim so an instruction such as "Go use" cannot start a subject phrase.
 const SHORT_TOPIC_PREDICATES: ReadonlySet<string> = new Set(
   "has is supports uses hat ist nutzt".split(" "),
 );
-const SHORT_TOPIC_TECHNICAL_CUES: ReadonlySet<string> = new Set(
+const TECHNICAL_TOPIC_HEADS: ReadonlySet<string> = new Set(
   (
     "compiler infrastructure language module modules programming runtime socket sockets " +
     "toolchain laufzeit modul module programmiersprache"
   ).split(" "),
 );
+const ROLE_MODIFIERS: ReadonlySet<string> = new Set(["as", "als"]);
+const TOPIC_ADJUNCTS: ReadonlySet<string> = new Set(
+  "at for from in of on through to with an bei für im mit nach über von zu".split(" "),
+);
+const NOMINAL_BOUNDARIES: ReadonlySet<string> = new Set([
+  ...SHORT_TOPIC_PREDICATES,
+  ...ROLE_MODIFIERS,
+  ...TOPIC_ADJUNCTS,
+  "and",
+  "are",
+  "but",
+  "or",
+  "that",
+  "which",
+  "aber",
+  "oder",
+  "sind",
+  "und",
+]);
 const SHORT_TOPIC_QUOTES: ReadonlyMap<string, string> = new Map([
   ["`", "`"],
   ["'", "'"],
@@ -105,83 +122,129 @@ const SHORT_TOPIC_QUOTES: ReadonlyMap<string, string> = new Map([
   ["„", "“"],
 ]);
 
+interface CodingWord {
+  readonly spelling: string;
+  readonly folded: string;
+  readonly start: number;
+  readonly end: number;
+  readonly nominalHead: string;
+}
+
 function horizontalGap(text: string, leftEnd: number, rightStart: number): boolean {
   return /^[\t\p{Zs}]+$/u.test(text.slice(leftEnd, rightStart));
+}
+
+function continuesNominal(text: string, from: number, next: CodingWord): boolean {
+  if (NOMINAL_BOUNDARIES.has(next.folded)) return false;
+  const gap = text.slice(from, next.start);
+  return (
+    horizontalGap(text, from, next.start) ||
+    /^[-‐‑]$/u.test(gap) ||
+    (next.folded === "s" && /^['’]$/u.test(gap))
+  );
+}
+
+/** Read nominal heads in one pass so repeated aliases do not rescan the same phrase. */
+function codingWords(text: string): readonly CodingWord[] {
+  const words: CodingWord[] = [];
+  let next: CodingWord | undefined;
+  for (const match of [...text.matchAll(CODING_WORD)].reverse()) {
+    const [spelling] = match;
+    const folded = spelling.toLowerCase();
+    const start = match.index;
+    const end = start + spelling.length;
+    const nominalHead =
+      next !== undefined && continuesNominal(text, end, next) ? next.nominalHead : folded;
+    next = { spelling, folded, start, end, nominalHead };
+    words.push(next);
+  }
+  return words.reverse();
+}
+
+function hasTechnicalNominal(text: string, from: number, first: CodingWord | undefined): boolean {
+  return (
+    first !== undefined &&
+    horizontalGap(text, from, first.start) &&
+    TECHNICAL_TOPIC_HEADS.has(first.nominalHead)
+  );
 }
 
 function hasShortTopicSubject(
   text: string,
   topicEnd: number,
-  following: readonly RegExpExecArray[],
+  next: CodingWord | undefined,
+  complement: CodingWord | undefined,
 ): boolean {
-  const [next, ...complement] = following;
-  if (next === undefined || !horizontalGap(text, topicEnd, next.index)) return false;
-  const word = next[0].toLowerCase();
-  if (SHORT_TOPIC_TECHNICAL_CUES.has(word)) return true;
-  if (!SHORT_TOPIC_PREDICATES.has(word)) return false;
-  // A finite verb identifies a subject. Its immediate complement must identify the domain.
-  let end = next.index + next[0].length;
-  for (const token of complement) {
-    if (!horizontalGap(text, end, token.index)) return false;
-    if (SHORT_TOPIC_TECHNICAL_CUES.has(token[0].toLowerCase())) return true;
-    end = token.index + token[0].length;
+  if (next === undefined || !horizontalGap(text, topicEnd, next.start)) return false;
+  // A finite predicate may introduce a technical complement. A compound must name that
+  // domain itself, so a technical modifier of a label does not qualify the alias.
+  if (SHORT_TOPIC_PREDICATES.has(next.folded)) {
+    return hasTechnicalNominal(text, next.end, complement);
   }
-  return false;
+  return TECHNICAL_TOPIC_HEADS.has(next.folded) && TECHNICAL_TOPIC_HEADS.has(next.nominalHead);
 }
 
 function hasShortTopicObject(
   text: string,
   topicStart: number,
-  preceding: readonly RegExpExecArray[],
+  cue: CodingWord | undefined,
+  before: CodingWord | undefined,
 ): boolean {
-  const cue = preceding.at(-1);
-  const before = preceding.at(-2);
-  if (cue === undefined || !horizontalGap(text, cue.index + cue[0].length, topicStart)) {
-    return false;
+  if (cue === undefined || !horizontalGap(text, cue.end, topicStart)) return false;
+  return (
+    SHORT_TOPIC_OBJECT_CUES.has(cue.folded) ||
+    (before !== undefined && SHORT_TOPIC_QUESTION.test(text.slice(before.start, topicStart)))
+  );
+}
+
+function endsShortTopicObject(
+  text: string,
+  topicEnd: number,
+  next: CodingWord | undefined,
+  complement: CodingWord | undefined,
+): boolean {
+  if (next === undefined) return true;
+  const gap = text.slice(topicEnd, next.start);
+  if (/[.!?;:\r\n]/u.test(gap)) return true;
+  // A role assignment is explicit about what the alias denotes, even after a comma.
+  if (ROLE_MODIFIERS.has(next.folded) && /^[,\t\p{Zs}]+$/u.test(gap)) {
+    return hasTechnicalNominal(text, next.end, complement);
   }
-  if (SHORT_TOPIC_OBJECT_CUES.has(cue[0].toLowerCase())) return true;
-  // A copula alone can just name a label. A definition question identifies the topic.
-  return before !== undefined && SHORT_TOPIC_QUESTION.test(text.slice(before.index, topicStart));
+  return (
+    gap.includes(",") ||
+    (horizontalGap(text, topicEnd, next.start) && TOPIC_ADJUNCTS.has(next.folded))
+  );
 }
 
 function hasExplicitShortTopic(
   text: string,
-  occurrence: RegExpExecArray,
-  preceding: readonly RegExpExecArray[],
-  following: readonly RegExpExecArray[],
+  occurrence: CodingWord,
+  words: readonly CodingWord[],
+  index: number,
 ): boolean {
-  const wordStart = occurrence.index;
-  const wordEnd = wordStart + occurrence[0].length;
-  const quote = SHORT_TOPIC_QUOTES.get(text[wordStart - 1] ?? "");
-  const quoteWidth = quote !== undefined && text[wordEnd] === quote ? 1 : 0;
-  const topicStart = wordStart - quoteWidth;
-  const topicEnd = wordEnd + quoteWidth;
-  const after = following[0];
-  const endsClause = after === undefined || /[.!?;:]/u.test(text.slice(topicEnd, after.index));
+  const { start, end } = occurrence;
+  const quote = SHORT_TOPIC_QUOTES.get(text[start - 1] ?? "");
+  const quoteWidth = quote !== undefined && text[end] === quote ? 1 : 0;
+  const next = words[index + 1];
+  const complement = words[index + 2];
   return (
-    (endsClause && hasShortTopicObject(text, topicStart, preceding)) ||
-    hasShortTopicSubject(text, topicEnd, following)
+    (hasShortTopicObject(text, start - quoteWidth, words[index - 1], words[index - 2]) &&
+      endsShortTopicObject(text, end + quoteWidth, next, complement)) ||
+    hasShortTopicSubject(text, end + quoteWidth, next, complement)
   );
 }
 
 function shortCodingTerms(text: string): ReadonlySet<string> {
   const terms = new Set<string>();
-  const words = [...text.matchAll(CODING_WORD)];
+  const words = codingWords(text);
   for (const [index, occurrence] of words.entries()) {
-    const [word] = occurrence;
-    if (!SHORT_CODING_TERMS.has(word)) continue;
+    const { spelling } = occurrence;
+    if (!SHORT_CODING_TERMS.has(spelling)) continue;
     if (
-      word === word.toUpperCase() ||
-      // Check the next three words of the same phrase for a technical cue.
-      hasExplicitShortTopic(
-        text,
-        occurrence,
-        words.slice(Math.max(0, index - 2), index),
-        words.slice(index + 1, index + 4),
-      )
-    ) {
-      terms.add(word);
-    }
+      spelling === spelling.toUpperCase() ||
+      hasExplicitShortTopic(text, occurrence, words, index)
+    )
+      terms.add(spelling);
   }
   return terms;
 }

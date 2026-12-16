@@ -233,6 +233,13 @@ describe("memories a Coding run used", () => {
     ["Go use the Prettier formatter.", PROJECT_FACT_ID],
     ['Click the "Go" button for the Prettier formatter.', PROJECT_FACT_ID],
     ["Go is a board game. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Go is our runtime toggle. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Go is our runtime-toggle. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Go ist unsere Laufzeit-Umschaltung. Prüfe den Prettier-Formatter.", PROJECT_FACT_ID],
+    ["We use Go as the submit button's label. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ["We use Go, as the submit button's label. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Go has a compiler icon. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Go runtime toggle? Check the Prettier formatter.", PROJECT_FACT_ID],
     ['The button label is "Go". Check the Prettier formatter.', PROJECT_FACT_ID],
     ['Die Beschriftung ist "Go". Prüfe den Prettier-Formatter.', PROJECT_FACT_ID],
     ['The option ends in "Go". Check the Prettier formatter.', PROJECT_FACT_ID],
@@ -245,11 +252,24 @@ describe("memories a Coding run used", () => {
     ["Explain `Go`.", "mem-go-topic"],
     ["Go runtime?", "mem-go-topic"],
     ["Go is a programming language?", "mem-go-topic"],
+    ["Explain how we use Go in this project.", "mem-go-topic"],
+    ["Erkläre `Go` für dieses Vorhaben.", "mem-go-topic"],
+    [
+      "Go is a widely used statically typed programming language for backend services.",
+      "mem-go-topic",
+    ],
+    ["We use Go as the project's programming language.", "mem-go-topic"],
   ])("requires an explicit topic for an ambiguous short term in %s", async (question, expected) => {
     const vault = vaultWithProjectFact("/repo");
     addProjectFact(vault, "/repo", "mem-go-topic" as MemoryId, "Go uses isolated sockets.");
     addProjectFact(vault, "/repo", "mem-go-verb" as MemoryId, "Go find the laundry basket.");
     addProjectFact(vault, "/repo", "mem-go-label-en" as MemoryId, 'The caption is "Go".');
+    addProjectFact(
+      vault,
+      "/repo",
+      "mem-go-label-technical" as MemoryId,
+      "Go is a module indicator.",
+    );
     addProjectFact(vault, "/repo", "mem-go-label-de" as MemoryId, 'Das Symbol ist "Go".');
     const recalled = await portFor(vault, () => true).recallForRun?.({
       runId: "run-short-topic-precision",

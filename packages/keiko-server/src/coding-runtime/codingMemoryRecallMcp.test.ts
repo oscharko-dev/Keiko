@@ -148,6 +148,13 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ["Go use the Prettier formatter.", PROJECT_FACT_BODY],
     ['Click the "Go" button for the Prettier formatter.', PROJECT_FACT_BODY],
     ["Go is a board game. Check the Prettier formatter.", PROJECT_FACT_BODY],
+    ["Go is our runtime toggle. Check the Prettier formatter.", PROJECT_FACT_BODY],
+    ["Go is our runtime-toggle. Check the Prettier formatter.", PROJECT_FACT_BODY],
+    ["Go ist unsere Laufzeit-Umschaltung. Prüfe den Prettier-Formatter.", PROJECT_FACT_BODY],
+    ["We use Go as the submit button's label. Check the Prettier formatter.", PROJECT_FACT_BODY],
+    ["We use Go, as the submit button's label. Check the Prettier formatter.", PROJECT_FACT_BODY],
+    ["Go has a compiler icon. Check the Prettier formatter.", PROJECT_FACT_BODY],
+    ["Go runtime toggle? Check the Prettier formatter.", PROJECT_FACT_BODY],
     ['The button label is "Go". Check the Prettier formatter.', PROJECT_FACT_BODY],
     ['Die Beschriftung ist "Go". Prüfe den Prettier-Formatter.', PROJECT_FACT_BODY],
     ['The option ends in "Go". Check the Prettier formatter.', PROJECT_FACT_BODY],
@@ -160,6 +167,13 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ["Explain `Go`.", "Go uses isolated sockets."],
     ["Go runtime?", "Go uses isolated sockets."],
     ["Go is a programming language?", "Go uses isolated sockets."],
+    ["Explain how we use Go in this project.", "Go uses isolated sockets."],
+    ["Erkläre `Go` für dieses Vorhaben.", "Go uses isolated sockets."],
+    [
+      "Go is a widely used statically typed programming language for backend services.",
+      "Go uses isolated sockets.",
+    ],
+    ["We use Go as the project's programming language.", "Go uses isolated sockets."],
   ])(
     "delivers only the explicit topic for an ambiguous short term in %s",
     async (question, body) => {
@@ -167,6 +181,12 @@ describe("MemoriaViva recall in a native Coding run", () => {
       addProjectFact(vault, "/repo", "mem-go-topic" as MemoryId, "Go uses isolated sockets.");
       addProjectFact(vault, "/repo", "mem-go-verb" as MemoryId, "Go find the laundry basket.");
       addProjectFact(vault, "/repo", "mem-go-label-en" as MemoryId, 'The caption is "Go".');
+      addProjectFact(
+        vault,
+        "/repo",
+        "mem-go-label-technical" as MemoryId,
+        "Go is a module indicator.",
+      );
       addProjectFact(vault, "/repo", "mem-go-label-de" as MemoryId, 'Das Symbol ist "Go".');
       const port = createCodingRuntimeProjectMemoryPort({
         vault,
