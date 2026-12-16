@@ -19199,6 +19199,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "no-session",
           "no-task",
           "no-retained-state",
+          "wake-predecessor-fenced",
           "expired",
           "integrity-failed",
           "version-changed",
