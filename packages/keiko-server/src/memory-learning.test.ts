@@ -170,6 +170,27 @@ function makeDeps(overrides: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
   };
 }
 
+function toggleableErasureAudit(): {
+  readonly evidenceStore: NonNullable<UiHandlerDeps["evidenceStore"]>;
+  readonly allow: (allowed: boolean) => void;
+} {
+  let writable = true;
+  return {
+    allow: (allowed): void => {
+      writable = allowed;
+    },
+    evidenceStore: {
+      put: (_id, json): string => {
+        if (!writable && json === "[]") throw new Error("synthetic audit preflight failure");
+        return "";
+      },
+      list: () => [],
+      get: () => undefined,
+      delete: () => undefined,
+    },
+  };
+}
+
 interface ChatFixture {
   readonly chatId: string;
   readonly projectPath: string;
@@ -493,6 +514,111 @@ describe("memory learning passes", () => {
     memoryLearningRuntime(deps);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(bodies(deps, chat)).toEqual(["I write Atlas in Rust."]);
+  });
+
+  it.each(["ready", "needs-retry"] as const)(
+    "replays an admitted Forget beyond an earlier parked turn with audit %s",
+    async (auditState) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const audit = toggleableErasureAudit();
+      const learner = fakeLearner();
+      const deps = makeDeps({
+        evidenceStore: audit.evidenceStore,
+        modelPortFactory: () => learner.port,
+      });
+      const chat = makeChat(deps);
+      writeTurn(deps, chat, "I use Vim.");
+      const runtime = memoryLearningRuntime(deps);
+      await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("completed");
+      expect(bodies(deps, chat)).toEqual(["I use Vim."]);
+
+      const store = deps.store.memoryLearning;
+      if (store === undefined) throw new Error("memory learning store missing");
+      const learnedPosition = store.readPosition(chat.chatId);
+      writeTurn(deps, chat, "I drink tea.");
+      writeTurn(deps, chat, "I use Vim.");
+      const invalid = { ...deps, memoryOperatorSwitch: "invalid" } as const;
+      memoryLearningRuntime(invalid);
+      await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("operator-parked");
+
+      audit.allow(auditState === "ready");
+      const forgotten = writeTurn(invalid, chat, "Forget that I use Vim.");
+      await vi.advanceTimersByTimeAsync(15_000);
+      if (auditState === "needs-retry") {
+        expect(bodies(deps, chat)).toEqual(["I use Vim."]);
+        expect(store.readPosition(chat.chatId)).toEqual(learnedPosition);
+        audit.allow(true);
+        await vi.advanceTimersByTimeAsync(60_000);
+      }
+      expect(bodies(deps, chat)).toEqual([]);
+      expect(store.readPosition(chat.chatId)).toEqual(learnedPosition);
+      if (learnedPosition === undefined)
+        throw new Error("expected the previously learned position");
+      expect(
+        store.listPendingErasures(chat.chatId, learnedPosition, 5).map(({ id }) => id),
+      ).toEqual([forgotten.userId]);
+      expect(store.hasPendingMarkedUser(chat.chatId)).toBe(true);
+      expect(learner.calls()).toBe(1);
+
+      const pending = vi.spyOn(store, "listPendingErasures");
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(pending).not.toHaveBeenCalled();
+      memoryLearningRuntime(deps);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(bodies(deps, chat)).toEqual(["I drink tea."]);
+    },
+  );
+
+  it("continues a full erasure page without holding a sibling Chat or advancing ordinary learning", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const learner = fakeLearner();
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const first = makeChat(deps);
+    const second = makeChat(deps);
+    writeTurn(deps, first, "I use Vim.");
+    writeTurn(deps, second, "I use Emacs.");
+    const runtime = memoryLearningRuntime(deps);
+    await runtime.runPass("inactivity", undefined);
+    expect(bodies(deps, first)).toEqual(["I use Emacs.", "I use Vim."]);
+    const store = deps.store.memoryLearning;
+    if (store === undefined) throw new Error("memory learning store missing");
+    const firstPosition = store.readPosition(first.chatId);
+    const secondPosition = store.readPosition(second.chatId);
+
+    writeTurn(deps, first, "I drink tea.");
+    writeTurn(deps, second, "I drink coffee.");
+    const invalid = { ...deps, memoryOperatorSwitch: "invalid" } as const;
+    memoryLearningRuntime(invalid);
+    await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("operator-parked");
+
+    for (let index = 0; index < 20; index += 1) {
+      writeTurn(invalid, first, `Forget that I use tool number ${String(index)}.`);
+    }
+    writeTurn(invalid, first, "Forget that I use Vim.");
+    writeTurn(invalid, second, "Forget that I use Emacs.");
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(bodies(deps, first)).toEqual(["I use Vim."]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(bodies(deps, first)).toEqual([]);
+    expect(store.readPosition(first.chatId)).toEqual(firstPosition);
+    expect(store.readPosition(second.chatId)).toEqual(secondPosition);
+    expect(learner.calls()).toBe(2);
+  });
+
+  it("starts waiting ordinary work on a valid rebind during an invalid pass", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const learner = fakeLearner();
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I drink tea.");
+    disposeMemoryLearningRuntime(deps);
+
+    const runtime = memoryLearningRuntime({ ...deps, memoryOperatorSwitch: "invalid" });
+    const retiring = runtime.runPass("inactivity", undefined);
+    memoryLearningRuntime(deps);
+    await expect(retiring).resolves.toBe("operator-parked");
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(bodies(deps, chat)).toEqual(["I drink tea."]);
   });
 
   it("learns nothing at message time and the stated fact after the pause", async () => {
@@ -1429,20 +1555,12 @@ describe("memory learning passes", () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const sink = createBufferedServerLogSink();
       setServerLogger(createServerLogger({ sink, level: "info" }));
-      let auditWritable = false;
+      const audit = toggleableErasureAudit();
+      audit.allow(false);
       const idleMs = 60 * 60_000;
       const deps = makeDeps({
         env: { KEIKO_MEMORY_LEARNING_IDLE_MS: String(idleMs) },
-        evidenceStore: {
-          put: (_id, json) => {
-            if (!auditWritable && json === "[]")
-              throw new Error("synthetic audit preflight failure");
-            return "";
-          },
-          list: () => [],
-          get: () => undefined,
-          delete: () => undefined,
-        },
+        evidenceStore: audit.evidenceStore,
       });
       const chat = makeChat(deps);
       const runtime = memoryLearningRuntime(deps);
@@ -1457,7 +1575,7 @@ describe("memory learning passes", () => {
         sink.events.find((event) => event.op === "memory.learn.pass.settled")?.extra,
       ).toMatchObject({ failedTurnCount: 1, forgottenPendingCount: 0, pendingChatCount: 1 });
 
-      auditWritable = true;
+      audit.allow(true);
       const available: UiHandlerDeps = { ...deps, memoryOperatorSwitch };
       memoryLearningRuntime(available);
       await vi.advanceTimersByTimeAsync(60_000);

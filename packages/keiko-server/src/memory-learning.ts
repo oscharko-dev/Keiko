@@ -33,7 +33,11 @@ import {
 } from "./memory-conversation-context.js";
 import { learnStoredTurn, type StoredTurnLearning } from "./memory-salience.js";
 import { memoryLearningState, memoryTurnMayBeNoted } from "./memory-enablement.js";
-import { erasedByLaterForget, replayPendingForget } from "./memory-learning-forget.js";
+import {
+  erasedByLaterForget,
+  replayPendingForget,
+  type PendingForgetInput,
+} from "./memory-learning-forget.js";
 import { explicitStatementKind } from "@oscharko-dev/keiko-memory-capture";
 import {
   emptyLearningPassTally,
@@ -186,6 +190,23 @@ function memorySwitchOutcome(
   return "unavailable";
 }
 
+function replayLearningErasure(
+  deps: UiHandlerDeps,
+  input: PendingForgetInput,
+  tally: LearningPassTally,
+): "done" | "unavailable" | undefined {
+  const forget = replayPendingForget(deps, input);
+  if (forget === undefined) return undefined;
+  tally.forgottenPendingCount += forget.forgotten;
+  // A failed privacy-critical action stays pending until the audit and vault can commit it.
+  if (forget.failed) {
+    tally.failedTurnCount += 1;
+    return "unavailable";
+  }
+  tally.skippedTurnCount += 1;
+  return "done";
+}
+
 interface TurnScope {
   readonly context: ConversationMemoryRuntimeContext;
   readonly signal: AbortSignal;
@@ -249,6 +270,8 @@ export class MemoryLearningRuntime {
   private running: RunningPass | undefined;
   private retryMs = FIRST_RETRY_MS;
   private operatorBacklogParked = false;
+  // Keep the erasure-only page separate from the durable ordinary learning position.
+  private readonly parkedErasurePages = new Map<string, MemoryLearningPosition>();
   // Continue from the last visited Chat before retrying an unavailable one at the front.
   private pendingPage: { after: PendingLearningChat; hadUnavailable: boolean } | undefined;
   // A bounded Chat pass made progress but left rows behind. Drain these healthy continuations
@@ -273,9 +296,11 @@ export class MemoryLearningRuntime {
 
   /** The newest deps own the store and model ports; the runtime is shared per store. */
   rebind(deps: UiHandlerDeps): void {
+    const wasInvalid = this.deps.memoryOperatorSwitch === "invalid";
     this.deps = deps;
-    if (this.operatorBacklogParked && deps.memoryOperatorSwitch !== "invalid") {
+    if (wasInvalid && deps.memoryOperatorSwitch !== "invalid") {
       this.operatorBacklogParked = false;
+      this.parkedErasurePages.clear();
       this.arm("inactivity");
     }
   }
@@ -290,15 +315,27 @@ export class MemoryLearningRuntime {
     // A Forget is noted whatever the switch says, kept out of learning, so the pass still erases what
     // it names among the turns waiting before it (#4698).
     const { messageId, learning = true, ...source } = mark;
+    const message = this.deps.store.findMessageById(messageId);
     const use = {
       learning: learning && memoryTurnMayBeNoted(this.deps),
-      erasure: isForgetStatement(this.deps.store.findMessageById(messageId)?.content),
+      erasure: isForgetStatement(message?.content),
     };
     if (!use.learning && !use.erasure) return;
     if (!store.markMessage(messageId, source, use)) return;
-    if (use.erasure) this.operatorBacklogParked = false;
+    if (use.erasure) this.wakePendingErasure(message);
     this.notedTurnCorrelation = correlationId;
     this.arm("inactivity", correlationId);
+  }
+
+  private wakePendingErasure(message: ReturnType<UiStore["findMessageById"]>): void {
+    if (message === undefined || this.deps.memoryOperatorSwitch !== "invalid") return;
+    const { chatId } = message;
+    this.operatorBacklogParked = false;
+    this.parkedErasurePages.delete(chatId);
+    // A pass already visiting the queue may have passed this Chat's older position.
+    if (this.running !== undefined || this.pendingPage !== undefined || this.readyChats.size > 0) {
+      this.readyChats.add(chatId);
+    }
   }
 
   /**
@@ -428,7 +465,7 @@ export class MemoryLearningRuntime {
     let settled: { outcome: MemoryLearningPassOutcome; pendingChatCount: number };
     let nextPage: PendingLearningChat | undefined;
     try {
-      const page = this.readPassChats(store);
+      const page = this.readPassChats(store, trigger);
       const { chats } = page;
       if (chats.length === 0) {
         this.finishEmptyChatPage(store, ids.passId);
@@ -468,11 +505,16 @@ export class MemoryLearningRuntime {
     return settled.outcome;
   }
 
-  private readPassChats(store: ChatMemoryLearningStore): {
+  private readPassChats(
+    store: ChatMemoryLearningStore,
+    trigger: MemoryLearningTrigger,
+  ): {
     readonly chats: readonly string[];
     readonly nextPage?: PendingLearningChat | undefined;
   } {
-    if (this.pendingPage === undefined && this.readyChats.size > 0) {
+    // A retry must reach the failed erasure instead of considering just the Chats now ready.
+    const retryingErasure = trigger === "retry" && this.parkedErasurePages.size > 0;
+    if (!retryingErasure && this.pendingPage === undefined && this.readyChats.size > 0) {
       const chats: string[] = [];
       for (const chatId of this.readyChats) {
         chats.push(chatId);
@@ -602,28 +644,85 @@ export class MemoryLearningRuntime {
     this.readyChats.delete(chatId);
     const chat = this.deps.store.findChatById(chatId);
     // A deleted Chat took its messages and its position with it; nothing of it is learned.
-    if (chat === undefined) return "done";
-    const rows = store.listPending(chatId, PENDING_PAGE);
+    if (chat === undefined) {
+      this.parkedErasurePages.delete(chatId);
+      return "done";
+    }
+    const scope = { context: memoryContextOfChat(chat), signal, tally, passId };
+    const after = this.parkedErasurePages.get(chatId);
+    return after === undefined
+      ? this.learnPendingChat(store, chat, scope)
+      : this.replayParkedErasures(store, chatId, after, scope);
+  }
+
+  private async learnPendingChat(
+    store: ChatMemoryLearningStore,
+    chat: { readonly id: string; readonly selectedModel: string },
+    scope: TurnScope,
+  ): Promise<ChatPassOutcome> {
+    const rows = store.listPending(chat.id, PENDING_PAGE);
     const plan = planLearningTurns(rows, rows.length === PENDING_PAGE);
-    if (plan.leadingEnd !== undefined) store.advance(chatId, plan.leadingEnd);
-    const context = memoryContextOfChat(chat);
-    const outcome = await this.learnTurns(
-      store,
-      chat,
-      plan.turns.slice(0, MAX_TURNS_PER_CHAT_PASS),
-      {
-        context,
-        signal,
-        tally,
-        passId,
-      },
-    );
-    const bounded = rows.length === PENDING_PAGE || plan.turns.length > MAX_TURNS_PER_CHAT_PASS;
-    const advanced = plan.leadingEnd !== undefined || plan.turns.length > 0;
-    if (outcome === "done" && bounded && advanced && store.hasPendingMarkedUser(chatId)) {
-      this.readyChats.add(chatId);
+    if (plan.leadingEnd !== undefined) store.advance(chat.id, plan.leadingEnd);
+    const turns = plan.turns.slice(0, MAX_TURNS_PER_CHAT_PASS);
+    const outcome = await this.learnTurns(store, chat, turns, scope);
+    if (outcome === "operator-parked" && this.deps.memoryOperatorSwitch === "invalid") {
+      const after = store.readPosition(chat.id) ?? turns[0]?.user.position;
+      if (after !== undefined) return this.replayParkedErasures(store, chat.id, after, scope);
+    }
+    if (outcome === "done") {
+      this.queueOrdinaryContinuation(store, chat.id, plan, rows.length === PENDING_PAGE);
     }
     return outcome;
+  }
+
+  private queueOrdinaryContinuation(
+    store: ChatMemoryLearningStore,
+    chatId: string,
+    plan: TurnPlan,
+    pageFull: boolean,
+  ): void {
+    const bounded = pageFull || plan.turns.length > MAX_TURNS_PER_CHAT_PASS;
+    const advanced = plan.leadingEnd !== undefined || plan.turns.length > 0;
+    if (bounded && advanced && store.hasPendingMarkedUser(chatId)) this.readyChats.add(chatId);
+  }
+
+  private replayParkedErasures(
+    store: ChatMemoryLearningStore,
+    chatId: string,
+    after: MemoryLearningPosition,
+    { context, signal, tally, passId }: TurnScope,
+  ): ChatPassOutcome {
+    const page = store.listPendingErasures(chatId, after, MAX_TURNS_PER_CHAT_PASS + 1);
+    let cursor = after;
+    for (const row of page.slice(0, MAX_TURNS_PER_CHAT_PASS)) {
+      if (signal.aborted) {
+        this.parkedErasurePages.set(chatId, cursor);
+        return "cancelled";
+      }
+      tally.turnCount += 1;
+      const outcome = replayLearningErasure(
+        this.deps,
+        {
+          statement: { ...row, role: "user" },
+          context,
+          correlationId: passId,
+        },
+        tally,
+      );
+      if (outcome === "unavailable") {
+        this.parkedErasurePages.set(chatId, cursor);
+        return outcome;
+      }
+      cursor = row.position;
+    }
+    if (page.length > MAX_TURNS_PER_CHAT_PASS) {
+      this.parkedErasurePages.set(chatId, cursor);
+      this.readyChats.add(chatId);
+    } else {
+      this.parkedErasurePages.delete(chatId);
+    }
+    // Retain every erasure mark until ordinary learning passes it, including successful replays.
+    return "operator-parked";
   }
 
   // Turns are learned in Chat order, and the position moves past each one only once it is learned.
@@ -651,21 +750,16 @@ export class MemoryLearningRuntime {
     tally.turnCount += 1;
     const mark = turn.user.mark;
     if (mark === undefined) return countMemoryOffTurn(tally);
-    const forget = replayPendingForget(this.deps, {
-      statement: turn.user,
-      context,
-      correlationId: turn.correlationId,
-    });
-    if (forget !== undefined) {
-      tally.forgottenPendingCount += forget.forgotten;
-      // A failed privacy-critical action must remain pending until the audit and vault can commit it.
-      if (forget.failed) {
-        tally.failedTurnCount += 1;
-        return "unavailable";
-      }
-      tally.skippedTurnCount += 1;
-      return "done";
-    }
+    const forget = replayLearningErasure(
+      this.deps,
+      {
+        statement: turn.user,
+        context,
+        correlationId: turn.correlationId,
+      },
+      tally,
+    );
+    if (forget !== undefined) return forget;
     const switchedOff = memorySwitchOutcome(this.deps, turn, tally);
     if (switchedOff !== undefined) return switchedOff;
     const learning = await learnStoredTurn(
