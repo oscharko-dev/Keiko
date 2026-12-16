@@ -14,7 +14,7 @@ import {
 // disclosure, focus-visible rings on action links.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { FocusEvent, ReactNode } from "react";
 import Link from "next/link";
 import type { MemoryWindowRecord as MemoryRecord } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { MemoryId } from "@oscharko-dev/keiko-contracts";
@@ -104,11 +104,11 @@ function BackToMemoriaControl({
 }
 
 function RecordHeader({
-  record,
+  pinned,
   onBack,
   t,
 }: {
-  readonly record: MemoryRecord;
+  readonly pinned: boolean;
   readonly onBack?: (() => void) | undefined;
   readonly t: I18nTranslate;
 }): ReactNode {
@@ -116,7 +116,7 @@ function RecordHeader({
     <header className="mc-detail-header">
       <div className="mc-detail-title-row">
         <h1 className="lk-title mc-detail-title">{t("memoria.detailTitle")}</h1>
-        {record.pinned ? (
+        {pinned ? (
           <span aria-label={t("memoria.pinned")} className="mc-badge mc-badge-pinned">
             {t("memoria.pinned")}
           </span>
@@ -141,17 +141,13 @@ interface MemoryDetailProps {
 
 function RecordContent({
   record,
-  onBack,
   t,
 }: {
   readonly record: MemoryRecord;
-  readonly onBack: MemoryDetailProps["onBack"];
   readonly t: I18nTranslate;
 }): ReactNode {
   return (
     <>
-      <RecordHeader record={record} onBack={onBack} t={t} />
-
       <section aria-label={t("memoria.memoryBody")} className="mc-section">
         <h2 className="lk-section-head">{t("memoria.content")}</h2>
         <p className="mc-body-text">{record.body}</p>
@@ -230,16 +226,14 @@ function ShownRecordContent({
   record,
   textHidden,
   reading,
-  onBack,
   t,
 }: {
   readonly record: MemoryRecord;
   readonly textHidden: boolean;
   readonly reading: boolean;
-  readonly onBack: MemoryDetailProps["onBack"];
   readonly t: I18nTranslate;
 }): ReactNode {
-  if (!textHidden) return <RecordContent record={record} onBack={onBack} t={t} />;
+  if (!textHidden) return <RecordContent record={record} t={t} />;
   return (
     <output className="lk-loading">
       {t(reading ? "memoria.loadingMemory" : "memoria.journal.contentUnavailable")}
@@ -286,6 +280,35 @@ function RemovalStatusRegion({
   );
 }
 
+function useRemovalFocus(removed: boolean): {
+  readonly captureDetailFocus: (event: FocusEvent<HTMLElement>) => void;
+  readonly retainFocusForRemoval: () => void;
+  readonly setRemovedBackControlRef: (node: BackControlElement) => void;
+} {
+  const lastDetailFocus = useRef<EventTarget | null>(null);
+  const restoreRemovedFocus = useRef(false);
+  const removedBackControlRef = useRef<BackControlElement>(null);
+  const setRemovedBackControlRef = useCallback((node: BackControlElement): void => {
+    removedBackControlRef.current = node;
+  }, []);
+  const retainFocusForRemoval = useCallback((): void => {
+    if (lastDetailFocus.current !== null && lastDetailFocus.current === document.activeElement) {
+      restoreRemovedFocus.current = true;
+    }
+  }, []);
+  const captureDetailFocus = (event: FocusEvent<HTMLElement>): void => {
+    // React focus events follow this owner through its portaled editor.
+    lastDetailFocus.current = event.target;
+  };
+  useEffect(() => {
+    if (removed && restoreRemovedFocus.current) {
+      restoreRemovedFocus.current = false;
+      if (document.activeElement === document.body) removedBackControlRef.current?.focus();
+    }
+  }, [removed]);
+  return { captureDetailFocus, retainFocusForRemoval, setRemovedBackControlRef };
+}
+
 export function MemoryDetail({
   id: requestedId,
   fetchMemoryImpl = fetchMemory,
@@ -322,22 +345,19 @@ export function MemoryDetail({
   // dead-end "Memory not found" (uiux-fix F005).
   const [removed, setRemoved] = useState(false);
   const [liveSessionKeeps, setLiveSessionKeeps] = useState<LiveCodingSessionMemoryHold>();
-  const articleRef = useRef<HTMLElement>(null);
-  const restoreRemovedFocus = useRef(false);
-  const removedBackControlRef = useRef<BackControlElement>(null);
-  const setRemovedBackControlRef = useCallback((node: BackControlElement): void => {
-    removedBackControlRef.current = node;
-  }, []);
+  const { captureDetailFocus, retainFocusForRemoval, setRemovedBackControlRef } = useRemovalFocus(
+    removed && record === null,
+  );
 
   const showRemovedRecord = useCallback((): void => {
-    if (articleRef.current?.contains(document.activeElement)) restoreRemovedFocus.current = true;
+    retainFocusForRemoval();
     requestSeqRef.current += 1;
     removedIdRef.current = id;
     setRemoved(true);
     setRecord(null);
     setError(null);
     setLoading(false);
-  }, [id]);
+  }, [id, retainFocusForRemoval]);
 
   const handleRecordChange = useCallback(
     (
@@ -366,16 +386,6 @@ export function MemoryDetail({
     },
     [id, requestedId, showRemovedRecord],
   );
-
-  // The forget/delete dialog tries to restore focus to its (now unmounted)
-  // trigger button; move focus to the back link so keyboard users keep an
-  // anchor after the destructive action.
-  useEffect(() => {
-    if (removed && record === null && restoreRemovedFocus.current) {
-      restoreRemovedFocus.current = false;
-      if (document.activeElement === document.body) removedBackControlRef.current?.focus();
-    }
-  }, [removed, record]);
 
   const load = useCallback(
     async (change?: "updated" | "edited"): Promise<void> => {
@@ -487,13 +497,17 @@ export function MemoryDetail({
     }
     if (record === null) return removed ? null : <EmptyMemoryDetail onBack={onBack} t={t} />;
     return (
-      <article ref={articleRef} aria-label={articleLabelFor(record)} className="mc-detail">
+      <article
+        aria-label={articleLabelFor(record)}
+        className="mc-detail"
+        onFocusCapture={captureDetailFocus}
+      >
+        <RecordHeader pinned={!textHidden && record.pinned} onBack={onBack} t={t} />
         {loadError}
         <ShownRecordContent
           record={record}
           textHidden={textHidden}
           reading={readingContent}
-          onBack={onBack}
           t={t}
         />
         <section aria-label={t("memoria.actions")} className="mc-section">
