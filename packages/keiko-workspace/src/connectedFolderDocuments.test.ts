@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -290,6 +290,22 @@ describe("searchScopeDocuments", () => {
     expect(found.incomplete).toBe(true);
     const retried = { scope, documents: reader, request, fs: nodeWorkspaceFs, control };
     expect((await searchScopeDocuments(retried)).incomplete).toBe(false);
+  });
+
+  // Windows also spells a folder by its short name (RUNNER~1), which resolves to another path.
+  it("finds the documents below a root that is spelled by an alias", async () => {
+    const links = mkdtempSync(join(tmpdir(), "keiko-folder-alias-"));
+    try {
+      const alias = join(links, "alias");
+      symlinkSync(scope.workspace.root, alias, "junction");
+      const aliased = { ...scope, workspace: { ...scope.workspace, root: alias } };
+      const inputs = { documents: { ...documents }, request, fs: nodeWorkspaceFs, control };
+      const found = await searchScopeDocuments({ ...inputs, scope: aliased });
+      expect(found.ranked[0]?.path).toBe("handbuch.pdf");
+      expect(found.incomplete).toBe(false);
+    } finally {
+      rmSync(links, { recursive: true, force: true });
+    }
   });
 
   it("does not hide any other failure of the walk", async () => {

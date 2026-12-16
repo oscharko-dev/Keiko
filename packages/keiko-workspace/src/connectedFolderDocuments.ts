@@ -11,7 +11,7 @@ import type {
 import { visitWorkspaceFiles } from "./discovery.js";
 import { WorkspaceReadError } from "./errors.js";
 import type { WorkspaceFs } from "./fs.js";
-import { workspaceFsBoundToCanonicalRoot } from "./realpath.js";
+import { workspaceFsWithOperationRootIdentity } from "./realpath.js";
 import type { SearchScope } from "./repoSearch.js";
 import { naturalLanguageContentTermGroups } from "./repoSearchMatchers.js";
 import { evidenceAtomStableId } from "./stableId.js";
@@ -281,10 +281,7 @@ async function discoverScopeDocuments(
   const earlier = known.get(key);
   if (earlier !== undefined) return earlier;
   const paths: string[] = [];
-  const bound = executionControlledWorkspaceFs(
-    workspaceFsBoundToCanonicalRoot(fs, scope.workspace.root),
-    control,
-  );
+  const bound = executionControlledWorkspaceFs(workspaceFsWithOperationRootIdentity(fs), control);
   const stats = await visitScope(scope, bound, control, (path) => {
     if (handlesDocument(documents, path)) paths.push(path);
   });
