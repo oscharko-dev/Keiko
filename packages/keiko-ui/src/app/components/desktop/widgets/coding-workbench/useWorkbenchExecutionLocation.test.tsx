@@ -47,6 +47,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 // #4068: behind the Windows broker the runtime confines only a Keiko-managed worktree, so neither a
@@ -931,17 +932,49 @@ describe("workbench execution location in an ordinary folder", () => {
       initialProps: initial,
     });
     await waitFor(() => expect(mocks.selectFolderWorkspace).toHaveBeenCalledOnce());
-    expect(mocks.selectFolderWorkspace).toHaveBeenCalledWith({
-      root: "/folder",
-      requestedBy: "studio-operator",
-      correlationId: expect.any(String),
-    });
+    expect(mocks.selectFolderWorkspace).toHaveBeenCalledWith(
+      {
+        root: "/folder",
+        requestedBy: "studio-operator",
+        correlationId: expect.any(String),
+      },
+      { isCurrent: expect.any(Function), onUnsettled: expect.any(Function) },
+    );
     expect(mocks.fetchGitStatus).not.toHaveBeenCalled();
     expect(mocks.selectLocalCheckout).not.toHaveBeenCalled();
     expect(mocks.bindVerifiedTaskWorkspace).not.toHaveBeenCalled();
     expect(refresh).toHaveBeenCalled();
     rerender({ ...initial, activeInstance: folderInstance });
     expect(result.current.ready).toBe(true);
+  });
+
+  it("does not use a folder attempt issued to a location owner that was re-paired", async () => {
+    const route = await vi.importActual<typeof import("@/lib/task-workspace-api")>(
+      "@/lib/task-workspace-api",
+    );
+    mocks.selectFolderWorkspace.mockImplementationOnce(route.selectFolderWorkspace);
+    let issue!: (response: Response) => void;
+    const issuance = new Promise<Response>((resolve) => {
+      issue = resolve;
+    });
+    const fetchImpl = vi.fn<typeof fetch>(() => issuance);
+    vi.stubGlobal("fetch", fetchImpl);
+    const { rerender } = renderHook(useWorkbenchExecutionLocation, { initialProps: initial });
+
+    await waitFor(() => {
+      expect(fetchImpl).toHaveBeenCalledWith(
+        "/api/task-workspaces/folder/attempt",
+        expect.objectContaining({ method: "POST" }),
+      );
+    });
+    rerender({ ...initial, workspaceLoading: true });
+    act(() => notifyCodingAppSessionChanged());
+    await act(async () => {
+      issue(Response.json({ attemptToken: "test-folder-attempt" }));
+    });
+
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(refresh).not.toHaveBeenCalled();
   });
 
   it("is not ready through a repository binding of the same root, and binds the folder", async () => {
@@ -1214,6 +1247,7 @@ describe("workbench execution location in a further Workbench", () => {
     await waitFor(() => expect(mocks.selectFolderWorkspace).toHaveBeenCalledOnce());
     expect(mocks.selectFolderWorkspace).toHaveBeenCalledWith(
       expect.objectContaining({ root: "/repo", workbenchSlot: 2 }),
+      { isCurrent: expect.any(Function), onUnsettled: expect.any(Function) },
     );
   });
 });

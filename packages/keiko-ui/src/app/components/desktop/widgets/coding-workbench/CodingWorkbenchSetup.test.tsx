@@ -7,8 +7,10 @@ import { type ReactNode } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { WorkspaceBinding } from "@oscharko-dev/keiko-contracts";
+import { folderSelectionViewFixture } from "@/test-utils/workspace-api-fixture";
+import { WORKBENCH_SLOT_HEADER } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import type { CodingWorkbenchRuntimeActions } from "@/lib/useCodingWorkbenchRuntime";
 import {
   createInitialCodingWorkbenchRuntimeState,
@@ -24,6 +26,7 @@ import {
   stripLeadingAndTrailingDashes,
 } from "./CodingWorkbenchSetup";
 import { CodingWorkbenchWindow } from "./CodingWorkbenchWindow";
+import { useActiveWorkspaceState } from "../../hooks/useActiveWorkspaceState";
 import { notifyCodingAppSessionChanged } from "@/lib/coding-app-session-client";
 import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
@@ -36,6 +39,7 @@ const listMock = vi.hoisted(() => vi.fn());
 const repairMock = vi.hoisted(() => vi.fn());
 const selectFolderMock = vi.hoisted(() => vi.fn());
 const folderSelectableMock = vi.hoisted(() => vi.fn());
+const readActiveMock = vi.hoisted(() => vi.fn());
 const branchRead = vi.hoisted(() => ({
   loading: false,
   error: null as string | null,
@@ -76,6 +80,7 @@ vi.mock("@/lib/task-workspace-api", () => ({
   listTaskWorkspaces: listMock,
   repairTaskWorkspace: repairMock,
   selectFolderWorkspace: selectFolderMock,
+  getActiveTaskWorkspace: readActiveMock,
 }));
 
 // The persisted row provisioning refused for the (repository, task) pair the setup card derives
@@ -267,6 +272,22 @@ async function bindable(): Promise<HTMLElement> {
   return button;
 }
 
+interface DeferredRequest<T> {
+  readonly promise: Promise<T>;
+  readonly resolve: (value: T) => void;
+  readonly reject: (error: Error) => void;
+}
+
+function deferredRequest<T>(): DeferredRequest<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((settle, fail) => {
+    resolve = settle;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
 // Runs the bind sequence's remaining continuations to completion. Used where the assertion is that
 // NOTHING is published, which has no positive signal of its own to wait for.
 async function flushBindSequence(): Promise<void> {
@@ -282,6 +303,7 @@ beforeEach(() => {
   listMock.mockReset();
   repairMock.mockReset();
   selectFolderMock.mockReset();
+  readActiveMock.mockReset();
   folderSelectableMock.mockReset().mockResolvedValue(true);
   branchRead.ordinaryFolder = false;
   branchRead.currentBranch = "main";
@@ -290,6 +312,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   resetClientDiagnosticWriter();
 });
 
@@ -1197,6 +1220,274 @@ describe("CodingWorkbenchSetup in an ordinary folder", () => {
     ).toEqual([]);
   });
 
+  function FolderSetupWithSlotOwner({
+    refreshWorkspace,
+    onBoundRepository,
+  }: {
+    readonly refreshWorkspace: () => Promise<boolean>;
+    readonly onBoundRepository: (root: string) => void;
+  }): ReactNode {
+    const active = useActiveWorkspaceState(3);
+    return (
+      <WorkbenchSlotProvider slot={3}>
+        <CodingWorkbenchSetup
+          selectedRoot="/repos/plain-folder"
+          refreshWorkspace={refreshWorkspace}
+          onBoundRepository={onBoundRepository}
+          runtimePosture="verified"
+        />
+        <output aria-label="Active workspace">
+          {active.activeBinding?.workspaceId ?? "unbound"}
+        </output>
+        {active.readFailed && (
+          <button type="button" onClick={() => void active.refresh()}>
+            Check active workspace again
+          </button>
+        )}
+      </WorkbenchSlotProvider>
+    );
+  }
+
+  const boundFolder = folderSelectionViewFixture(
+    "/repos/plain-folder",
+    "ws-plain-folder",
+    "studio-operator",
+  );
+
+  async function folderSelectionRoute(): Promise<{
+    readonly write: DeferredRequest<Response>;
+    readonly settlement: DeferredRequest<Response>;
+    readonly retrySettlement: DeferredRequest<Response>;
+    readonly fetchImpl: Mock<typeof fetch>;
+    readonly apply: () => void;
+    readonly beginActiveRead: () => Promise<unknown>;
+  }> {
+    const route = await vi.importActual<typeof import("@/lib/task-workspace-api")>(
+      "@/lib/task-workspace-api",
+    );
+    selectFolderMock.mockImplementationOnce(route.selectFolderWorkspace);
+    readActiveMock.mockImplementation(route.getActiveTaskWorkspace);
+    listMock.mockResolvedValue([]);
+    const write = deferredRequest<Response>();
+    const settlement = deferredRequest<Response>();
+    const retrySettlement = deferredRequest<Response>();
+    let settling = false;
+    let active: typeof boundFolder | null = null;
+    const fetchImpl = vi.fn<typeof fetch>((path, init) => {
+      expect(new Headers(init?.headers).get(WORKBENCH_SLOT_HEADER)).toBe("3");
+      if (path === "/api/task-workspaces/folder/attempt")
+        return Promise.resolve(Response.json({ attemptToken: "test-folder-attempt" }));
+      if (path === "/api/task-workspaces/folder") return write.promise;
+      if (path === "/api/task-workspaces/folder/reconcile") {
+        if (settling) return retrySettlement.promise;
+        settling = true;
+        return settlement.promise;
+      }
+      if (path === "/api/task-workspaces/active") return Promise.resolve(Response.json({ active }));
+      throw new Error("Unexpected route in the folder setup fixture.");
+    });
+    vi.stubGlobal("fetch", fetchImpl);
+    const apply = (): void => {
+      active = boundFolder;
+    };
+    return {
+      write,
+      settlement,
+      retrySettlement,
+      fetchImpl,
+      apply,
+      beginActiveRead: () => route.getActiveTaskWorkspace(3),
+    };
+  }
+
+  async function repairSlotDuringSelection(): Promise<void> {
+    await act(async () => notifyCodingAppSessionChanged());
+    // The new pairing's initial read completes before the old write reaches a verdict.
+    expect(readActiveMock).toHaveBeenCalledExactlyOnceWith(3);
+    expect(screen.getByLabelText("Active workspace")).toHaveTextContent("unbound");
+    readActiveMock.mockClear();
+  }
+
+  it.each([
+    { outcome: "a lost response", reads: 1 },
+    { outcome: "a successful response", reads: 1 },
+    { outcome: "a definite refusal", reads: 0 },
+  ])("reconciles the current slot after re-pair for $outcome", async ({ outcome, reads }) => {
+    folderMode();
+    const user = userEvent.setup();
+    const { write, settlement, fetchImpl, apply } = await folderSelectionRoute();
+    const refreshWorkspace = vi.fn<() => Promise<boolean>>().mockResolvedValue(true);
+    const onBoundRepository = vi.fn();
+    render(
+      <FolderSetupWithSlotOwner
+        refreshWorkspace={refreshWorkspace}
+        onBoundRepository={onBoundRepository}
+      />,
+    );
+
+    await user.click(await bindable());
+    await waitFor(() => {
+      expect(fetchImpl).toHaveBeenCalledWith(
+        "/api/task-workspaces/folder",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({
+            root: "/repos/plain-folder",
+            requestedBy: "studio-operator",
+            attemptToken: "test-folder-attempt",
+          }),
+        }),
+      );
+    });
+    await repairSlotDuringSelection();
+    await act(async () => {
+      if (reads === 1) apply();
+      if (outcome === "a lost response") {
+        write.reject(new TypeError("Connection lost"));
+        settlement.resolve(Response.json({ settled: true }));
+      } else if (outcome === "a definite refusal")
+        write.resolve(
+          Response.json({ error: { code: "RUN_ACTIVE", message: "Run active" } }, { status: 409 }),
+        );
+      else write.resolve(Response.json({ active: boundFolder }));
+    });
+
+    expect(readActiveMock).toHaveBeenCalledTimes(reads);
+    if (reads === 1) expect(readActiveMock).toHaveBeenCalledExactlyOnceWith(3);
+    expect(screen.getByLabelText("Active workspace")).toHaveTextContent(
+      reads === 1 ? "ws-plain-folder" : "unbound",
+    );
+    expect(refreshWorkspace).not.toHaveBeenCalled();
+    expect(onBoundRepository).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("waits for the retired folder request to settle before the current owner re-reads", async () => {
+    folderMode();
+    const user = userEvent.setup();
+    const { write, settlement, fetchImpl, apply } = await folderSelectionRoute();
+    const refreshWorkspace = vi.fn<() => Promise<boolean>>().mockResolvedValue(true);
+    const onBoundRepository = vi.fn();
+    render(
+      <FolderSetupWithSlotOwner
+        refreshWorkspace={refreshWorkspace}
+        onBoundRepository={onBoundRepository}
+      />,
+    );
+
+    await user.click(await bindable());
+    await waitFor(() => {
+      expect(fetchImpl).toHaveBeenCalledWith(
+        "/api/task-workspaces/folder",
+        expect.objectContaining({ method: "POST" }),
+      );
+    });
+    await repairSlotDuringSelection();
+    await act(async () => write.reject(new TypeError("Connection lost")));
+    expect(readActiveMock).not.toHaveBeenCalled();
+    expect(fetchImpl).toHaveBeenCalledWith(
+      "/api/task-workspaces/folder/reconcile",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ attemptToken: "test-folder-attempt" }),
+      }),
+    );
+
+    await act(async () => {
+      apply();
+      settlement.resolve(Response.json({ settled: true }));
+    });
+    expect(readActiveMock).toHaveBeenCalledExactlyOnceWith(3);
+    expect(screen.getByLabelText("Active workspace")).toHaveTextContent("ws-plain-folder");
+    expect(refreshWorkspace).not.toHaveBeenCalled();
+    expect(onBoundRepository).not.toHaveBeenCalled();
+  });
+
+  it("does not reuse a pre-settlement active read after the folder attempt closes", async () => {
+    folderMode();
+    const user = userEvent.setup();
+    const { write, settlement, fetchImpl, apply, beginActiveRead } = await folderSelectionRoute();
+    render(<FolderSetupWithSlotOwner refreshWorkspace={vi.fn()} onBoundRepository={vi.fn()} />);
+    await user.click(await bindable());
+    await waitFor(() => {
+      expect(fetchImpl).toHaveBeenCalledWith(
+        "/api/task-workspaces/folder",
+        expect.objectContaining({ method: "POST" }),
+      );
+    });
+    await repairSlotDuringSelection();
+    const staleResponse = deferredRequest<Response>();
+    fetchImpl.mockImplementationOnce(() => staleResponse.promise);
+    const staleRead = beginActiveRead();
+    try {
+      await act(async () => {
+        write.reject(new TypeError("Connection lost"));
+        apply();
+        settlement.resolve(Response.json({ settled: true }));
+      });
+      expect(readActiveMock).toHaveBeenCalledExactlyOnceWith(3);
+      expect(screen.getByLabelText("Active workspace")).toHaveTextContent("ws-plain-folder");
+    } finally {
+      await act(async () => {
+        staleResponse.resolve(Response.json({ active: null }));
+        await staleRead;
+      });
+    }
+  });
+
+  it("retries settlement of the same retired selection after a failed check", async () => {
+    folderMode();
+    const user = userEvent.setup();
+    const { write, settlement, retrySettlement, fetchImpl, apply } = await folderSelectionRoute();
+    render(<FolderSetupWithSlotOwner refreshWorkspace={vi.fn()} onBoundRepository={vi.fn()} />);
+    await user.click(await bindable());
+    await waitFor(() => {
+      expect(fetchImpl).toHaveBeenCalledWith(
+        "/api/task-workspaces/folder",
+        expect.objectContaining({ method: "POST" }),
+      );
+    });
+    await repairSlotDuringSelection();
+    await act(async () => {
+      write.reject(new TypeError("Connection lost"));
+      settlement.reject(new TypeError("Reconciliation connection lost"));
+    });
+    expect(readActiveMock).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: "Check active workspace again" }));
+    expect(fetchImpl.mock.calls.map(([path]) => path)).toEqual([
+      "/api/task-workspaces/folder/attempt",
+      "/api/task-workspaces/folder",
+      "/api/task-workspaces/active",
+      "/api/task-workspaces/folder/reconcile",
+      "/api/task-workspaces/folder/reconcile",
+    ]);
+    await act(async () => {
+      apply();
+      retrySettlement.resolve(Response.json({ settled: true }));
+    });
+    expect(readActiveMock).toHaveBeenCalledExactlyOnceWith(3);
+    expect(screen.getByLabelText("Active workspace")).toHaveTextContent("ws-plain-folder");
+  });
+
+  it("does not re-read a slot after a retired folder lookup failed before a write", async () => {
+    folderMode();
+    const user = userEvent.setup();
+    const lookup = deferredRequest<boolean>();
+    folderSelectableMock.mockReturnValueOnce(lookup.promise);
+    readActiveMock.mockResolvedValue(null);
+    listMock.mockResolvedValue([]);
+    render(<FolderSetupWithSlotOwner refreshWorkspace={vi.fn()} onBoundRepository={vi.fn()} />);
+    await user.click(await bindable());
+    await waitFor(() => expect(folderSelectableMock).toHaveBeenCalledOnce());
+
+    await repairSlotDuringSelection();
+    await act(async () => lookup.reject(new TypeError("Lookup failed")));
+
+    expect(selectFolderMock).not.toHaveBeenCalled();
+    expect(readActiveMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("binds the folder in place: no provision, no reconcile, no activation, then a refresh", async () => {
     folderMode();
     const user = userEvent.setup();
@@ -1209,10 +1500,13 @@ describe("CodingWorkbenchSetup in an ordinary folder", () => {
     await waitFor(() => {
       expect(api.refresh).toHaveBeenCalledTimes(1);
     });
-    expect(selectFolderMock).toHaveBeenCalledExactlyOnceWith({
-      root: "/repos/plain-folder",
-      requestedBy: "studio-operator",
-    });
+    expect(selectFolderMock).toHaveBeenCalledExactlyOnceWith(
+      {
+        root: "/repos/plain-folder",
+        requestedBy: "studio-operator",
+      },
+      { isCurrent: expect.any(Function), onUnsettled: expect.any(Function) },
+    );
     expect(provisionMock).not.toHaveBeenCalled();
     expect(reconcileMock).not.toHaveBeenCalled();
     expect(setActiveMock).not.toHaveBeenCalled();
@@ -1230,11 +1524,14 @@ describe("CodingWorkbenchSetup in an ordinary folder", () => {
     await waitFor(() => {
       expect(api.refresh).toHaveBeenCalledTimes(1);
     });
-    expect(selectFolderMock).toHaveBeenCalledExactlyOnceWith({
-      root: "/repos/plain-folder",
-      requestedBy: "studio-operator",
-      workbenchSlot: 3,
-    });
+    expect(selectFolderMock).toHaveBeenCalledExactlyOnceWith(
+      {
+        root: "/repos/plain-folder",
+        requestedBy: "studio-operator",
+        workbenchSlot: 3,
+      },
+      { isCurrent: expect.any(Function), onUnsettled: expect.any(Function) },
+    );
   });
 
   it("names a refused folder binding without exposing server detail, and never refreshes", async () => {

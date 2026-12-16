@@ -28,7 +28,10 @@ import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { bffRequestErrorKind, newClientCorrelationId } from "@/lib/http";
-import { reconcileSlotAfterRetiredWorkspaceWrite } from "../../hooks/useActiveWorkspaceState";
+import {
+  reconcileSlotAfterRetiredWorkspaceWrite,
+  reconcileSlotFolderSelection,
+} from "../../hooks/useActiveWorkspaceState";
 import { codingWorkbenchSetupTaskId } from "./CodingWorkbenchSetup";
 import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
 import { locallyAvailable } from "./codingWorkbenchRepositoryAvailability";
@@ -117,7 +120,8 @@ class WorktreeActivationRefused extends ApiError {
   }
 }
 
-type CheckoutWriteResult = "applied" | "retired-before-write" | "retired-after-write";
+type CheckoutWriteResult =
+  "applied" | "retired-before-write" | "retired-after-write" | "folder-not-confirmed";
 
 async function bindWorktree(
   root: string,
@@ -497,7 +501,15 @@ async function bindSelectedWorkspace(
 ): Promise<CheckoutWriteResult> {
   const { workbenchSlot } = input;
   if (input.folderMode) {
-    await selectFolderWorkspace({ root, requestedBy: OPERATOR, correlationId, workbenchSlot });
+    const selected = await selectFolderWorkspace(
+      { root, requestedBy: OPERATOR, correlationId, workbenchSlot },
+      {
+        isCurrent,
+        onUnsettled: (settle) => reconcileSlotFolderSelection(workbenchSlot, settle),
+      },
+    );
+    // The slot owns any unsettled attempt. This action has no confirmed write to publish.
+    if (selected === null) return "folder-not-confirmed";
   } else if (input.location === "local") {
     await selectLocalCheckout({
       root,
@@ -550,7 +562,8 @@ function reportBindingAttemptFailure(
     const slot = attempt.owner.scope.workbenchSlot;
     if (phase === "refresh" || error instanceof WorktreeActivationRefused)
       reconcileSlotAfterRetiredWorkspaceWrite(slot, { ok: true });
-    else if (phase === "write") reconcileSlotAfterRetiredWorkspaceWrite(slot, { ok: false, error });
+    else if (phase === "write" && !attempt.input.folderMode)
+      reconcileSlotAfterRetiredWorkspaceWrite(slot, { ok: false, error });
     return undefined;
   }
   reportBindingFailure(error, correlationId);
@@ -567,7 +580,7 @@ async function refreshAppliedBinding(
   attempt: BindingAttempt,
   result: CheckoutWriteResult,
 ): Promise<boolean> {
-  if (result === "retired-before-write") return false;
+  if (result === "retired-before-write" || result === "folder-not-confirmed") return false;
   if (result === "retired-after-write" || !ownsBindingAttempt(attempt)) {
     reconcileSlotAfterRetiredWorkspaceWrite(attempt.owner.scope.workbenchSlot, { ok: true });
     return false;

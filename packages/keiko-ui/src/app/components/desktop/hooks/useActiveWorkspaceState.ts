@@ -79,6 +79,7 @@ type ReloadMode = "settle" | "reconcile";
 // `refused` says only that a mutation was refused: the binding read last still stands (#4666).
 type Action =
   | { readonly kind: "load-start" }
+  | { readonly kind: "reconcile-start" }
   | { readonly kind: "mutate-start" }
   | ({ readonly kind: ReloadMode } & ReadCommit)
   | {
@@ -118,6 +119,8 @@ function reducer(state: State, action: Action): State {
   switch (action.kind) {
     case "load-start":
       return { ...state, loading: true, error: null, errorCode: null };
+    case "reconcile-start":
+      return { ...state, loading: true };
     case "mutate-start":
       return { ...state, switching: true, error: null, errorCode: null };
     case "settle":
@@ -146,6 +149,13 @@ class TaskWorkspaceProvisionError extends Error {
   public constructor(readonly neverDispatched = false) {
     super("The task workspace could not be verified and activated.");
     this.name = "TaskWorkspaceProvisionError";
+  }
+}
+
+class TaskWorkspaceFolderSettlementError extends Error {
+  public constructor(cause: unknown) {
+    super("The folder selection outcome could not be checked.", { cause });
+    this.name = "TaskWorkspaceFolderSettlementError";
   }
 }
 
@@ -255,6 +265,9 @@ function messageFor(error: unknown, t: I18nTranslate): string {
   if (error instanceof TaskWorkspaceProvisionError) {
     return t("workspace.binding.provisionFailed");
   }
+  if (error instanceof TaskWorkspaceFolderSettlementError) {
+    return t("workspace.binding.folderSettlementFailed");
+  }
   if (error instanceof TaskWorkspaceModuleLoadError) {
     return t("workspace.binding.moduleLoadFailed");
   }
@@ -282,6 +295,45 @@ interface WorkspaceOperationScope {
 // Slot pointers survive both browser re-pairing and Workbench close/reopen. The mounted owner
 // registers the only callback that can reconcile its slot; the retired caller passes no data.
 const slotReconciliations = new Map<number, () => void>();
+
+interface PendingFolderSelection {
+  readonly settle: () => Promise<void>;
+  inFlight: Promise<void> | undefined;
+}
+
+const slotFolderSelections = new Map<number, Set<PendingFolderSelection>>();
+
+/** The browser lost a write response. Its exact attempt survives slot remount and re-pair. */
+export function reconcileSlotFolderSelection(
+  slot: number | undefined,
+  settle: () => Promise<void>,
+): void {
+  const workbenchSlot = slot ?? PRIMARY_WORKBENCH_SLOT;
+  const pending = slotFolderSelections.get(workbenchSlot) ?? new Set<PendingFolderSelection>();
+  pending.add({ settle, inFlight: undefined });
+  slotFolderSelections.set(workbenchSlot, pending);
+  slotReconciliations.get(workbenchSlot)?.();
+}
+
+function settleSlotFolderSelections(slot: number): Promise<void[]> | undefined {
+  const pending = slotFolderSelections.get(slot);
+  if (pending === undefined) return undefined;
+  return Promise.all(
+    Array.from(pending, (selection) => {
+      selection.inFlight ??= selection.settle().then(
+        () => {
+          pending.delete(selection);
+          if (pending.size === 0) slotFolderSelections.delete(slot);
+        },
+        (error: unknown) => {
+          selection.inFlight = undefined;
+          throw new TaskWorkspaceFolderSettlementError(error);
+        },
+      );
+      return selection.inFlight;
+    }),
+  );
+}
 
 /** Re-read the current owner if a retired write applied or its outcome is uncertain. */
 export function reconcileSlotAfterRetiredWorkspaceWrite(
@@ -393,6 +445,13 @@ export function useActiveWorkspaceState(
         if (pending !== null) {
           scope.verifiedWorkspaceId = null;
           reportClientDiagnostic("Active workspace refresh follows a retired scope's mutation.");
+        }
+        const folderSettlements = settleSlotFolderSelections(scope.workbenchSlot);
+        if (folderSettlements !== undefined) {
+          scope.verifiedWorkspaceId = null;
+          dispatch({ kind: "reconcile-start" });
+          await folderSettlements;
+          if (!ownsOperation(operationSeq)) return false;
         }
         await reload(operationSeq, mode);
         return ownsOperation(operationSeq);

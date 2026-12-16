@@ -48,7 +48,10 @@ import {
 } from "@/lib/verified-task-workspace-binding";
 import { selectFolderWorkspace } from "@/lib/task-workspace-api";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
-import { reconcileSlotAfterRetiredWorkspaceWrite } from "../../hooks/useActiveWorkspaceState";
+import {
+  reconcileSlotAfterRetiredWorkspaceWrite,
+  reconcileSlotFolderSelection,
+} from "../../hooks/useActiveWorkspaceState";
 import { TASK_WORKSPACE_MARKER_MESSAGE_KEYS } from "@/lib/task-workspace-marker-labels";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { folderSelectable, repositorySelectable } from "./codingWorkbenchRepositories";
@@ -309,17 +312,24 @@ async function executeFolderBind(input: BindInput): Promise<SetupStatus> {
       return { kind: "error", reason: "repository-not-connected" };
     }
     if (!input.isCurrent()) return { kind: "idle" };
-    await selectFolderWorkspace({
-      root: input.root,
-      requestedBy: STUDIO_OPERATOR,
-      workbenchSlot: input.workbenchSlot,
-    });
+    const selected = await selectFolderWorkspace(
+      {
+        root: input.root,
+        requestedBy: STUDIO_OPERATOR,
+        workbenchSlot: input.workbenchSlot,
+      },
+      {
+        isCurrent: input.isCurrent,
+        onUnsettled: (settle) => reconcileSlotFolderSelection(input.workbenchSlot, settle),
+      },
+    );
+    if (selected === null) return { kind: "idle" };
   } catch (error) {
     reportClientDiagnostic(
       `[keiko] coding workbench folder binding failed: ${clientErrorSummary(error)}`,
       { correlationId: correlationIdOf(error) },
     );
-    return { kind: "error", reason: "folder-failed" };
+    return input.isCurrent() ? { kind: "error", reason: "folder-failed" } : { kind: "idle" };
   }
   return settleBoundWorkspace(input);
 }
