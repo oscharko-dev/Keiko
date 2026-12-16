@@ -228,8 +228,8 @@ const NOMINAL_END_WORDS: ReadonlySet<string> = new Set([
   ...DIRECT_DETERMINERS,
 ]);
 // A phrase that says what a name is ends before the next clause or scope.
-const DESCRIPTION_END_WORDS: ReadonlySet<string> = new Set([
-  ...[
+const DESCRIPTION_END_WORDS: ReadonlySet<string> = new Set(
+  [
     ...CODING_FUNCTION_WORDS,
     ...TECHNICAL_PHRASE_END_WORDS,
     ...(
@@ -242,7 +242,7 @@ const DESCRIPTION_END_WORDS: ReadonlySet<string> = new Set([
       !DIRECT_DETERMINERS.has(word) &&
       !ALTERNATIVE_LINKS.has(word),
   ),
-]);
+);
 // Words that carry the name as their own text, so "Go for the launch button" is what it says.
 const CAPTION_WORDS = new Set(
   tokenize(
