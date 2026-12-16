@@ -16,6 +16,7 @@
 import type {
   ConversationMemoryContextEntryWire,
   ConversationMemoryResultWire,
+  ConversationStandingProfileEntryWire,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ChatMessage } from "@oscharko-dev/keiko-contracts";
 import type { MemoryId } from "@oscharko-dev/keiko-contracts/memory";
@@ -23,6 +24,7 @@ import type { MemoryRenderedVersion } from "@oscharko-dev/keiko-contracts/memory
 import type { GatewayCallRequest } from "@oscharko-dev/keiko-model-gateway";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import {
+  estimateTokens,
   isMemoryContextContinuationLine,
   renderMemoryContextEntry,
   standingProfileIneligibility,
@@ -136,20 +138,8 @@ export function memoryAsAssembled(
   const included = new Set(assembled.memoryEntries);
   const { context } = memory;
   const memories = context.memories.filter((entry) => included.has(entry));
-  const profile = context.profile;
-  const dropProfile = !assembled.continuityIncluded && (profile?.entries.length ?? 0) > 0;
-  if (memories.length === context.memories.length && !dropProfile) return memory;
-  return {
-    ...memory,
-    context: {
-      ...context,
-      text: contextTextOf(context.text, memories),
-      memories,
-      ...(profile === undefined || !dropProfile
-        ? {}
-        : { profile: { ...profile, entries: [], tokens: 0 } }),
-    },
-  };
+  const profileEntries = assembled.continuityIncluded ? (context.profile?.entries ?? []) : [];
+  return projectDeliveredMemory(memory, memories, profileEntries);
 }
 
 /**
@@ -525,17 +515,41 @@ export function memoryResultStillHeld(
         : sentByAttempts(delivery, occurrenceKey(placement, entry.memoryId));
   const { context } = memory;
   const memories = context.memories.filter(holds("recall"));
-  const profile = context.profile;
-  const profileEntries = profile?.entries.filter(holds("profile")) ?? [];
-  const sameProfile = profileEntries.length === (profile?.entries.length ?? 0);
-  if (memories.length === context.memories.length && sameProfile) return memory;
+  const profileEntries = context.profile?.entries.filter(holds("profile")) ?? [];
+  return projectDeliveredMemory(memory, memories, profileEntries);
+}
+
+/** Price the same retained text that the answer can disclose, without changing its budget limit. */
+function projectDeliveredMemory(
+  memory: ConversationMemoryResultWire,
+  memories: readonly ConversationMemoryContextEntryWire[],
+  profileEntries: readonly ConversationStandingProfileEntryWire[],
+): ConversationMemoryResultWire {
+  const { context } = memory;
+  const { profile } = context;
+  const recallChanged = memories.length !== context.memories.length;
+  const profileChanged = profileEntries.length !== (profile?.entries.length ?? 0);
+  if (!recallChanged && !profileChanged) return memory;
+  const text = recallChanged ? contextTextOf(context.text, memories) : context.text;
   return {
     ...memory,
     context: {
       ...context,
-      text: contextTextOf(context.text, memories),
+      text,
       memories,
-      ...(profile === undefined ? {} : { profile: { ...profile, entries: profileEntries } }),
+      ...(recallChanged ? { budget: { ...context.budget, used: estimateTokens(text) } } : {}),
+      ...(profile !== undefined && profileChanged
+        ? {
+            profile: {
+              ...profile,
+              entries: profileEntries,
+              tokens: profileEntries.reduce(
+                (total, entry) => total + estimateTokens(entry.text),
+                0,
+              ),
+            },
+          }
+        : {}),
     },
   };
 }

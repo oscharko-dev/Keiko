@@ -19,7 +19,11 @@ import { UNCONFIRMED_MEMORY_UPDATE_REASON } from "@oscharko-dev/keiko-contracts/
 import type { GatewayCallRequest } from "@oscharko-dev/keiko-model-gateway";
 import type { MemoryRenderedVersion } from "@oscharko-dev/keiko-contracts/memory-workflow-port";
 import { DEFAULT_CONTEXT_PROFILE } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
-import { memorySourceSha256, renderMemoryContextEntry } from "@oscharko-dev/keiko-memory-retrieval";
+import {
+  estimateTokens,
+  memorySourceSha256,
+  renderMemoryContextEntry,
+} from "@oscharko-dev/keiko-memory-retrieval";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import {
@@ -625,7 +629,10 @@ describe("refreshing a Chat turn's memory at each provider attempt", () => {
       Date.now(),
     );
     expect(attempt(request)[0]?.content).not.toContain(PROFILE);
-    expect(memoryResultStillHeld(vault, memory).context.profile?.entries).toEqual([]);
+    expect(memoryResultStillHeld(vault, memory).context.profile).toMatchObject({
+      entries: [],
+      tokens: 0,
+    });
   });
 
   it("tells the turn's own fence from an opening quoted in the person's message", () => {
@@ -759,10 +766,29 @@ describe("the turn's memory result as its answer shows it", () => {
     forget("mem-p");
     const shown = memoryResultStillHeld(vault, memory);
     expect(shown.context.memories.map(({ memoryId }) => memoryId)).toEqual(["mem-b"]);
-    expect(shown.context.text).toBe(memoryResult([entry("mem-b", SECOND)]).context.text);
-    expect(shown.context.profile?.entries).toEqual([]);
+    const keptText = memoryResult([entry("mem-b", SECOND)]).context.text;
+    expect(shown.context.text).toBe(keptText);
+    expect(shown.context.budget).toEqual({ tokens: 400, used: estimateTokens(keptText) });
+    expect(shown.context.profile).toMatchObject({ entries: [], tokens: 0 });
     forget("mem-b");
-    expect(memoryResultStillHeld(vault, memory).context.text).toBe("");
+    const empty = memoryResultStillHeld(vault, memory).context;
+    expect(empty.text).toBe("");
+    expect(empty.budget).toEqual({ tokens: 400, used: 0 });
+  });
+
+  it("counts only the standing profile lines the provider attempt retained", () => {
+    accepted("mem-p", PROFILE);
+    accepted("mem-q", SECOND);
+    const kept = profileLine("mem-q", SECOND);
+    const memory = memoryResult([], [profileLine("mem-p", PROFILE), kept]);
+    const protectedRequest = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
+    forget("mem-p");
+
+    expect(attempt(protectedRequest)[0]?.content).not.toContain(PROFILE);
+    expect(memoryResultStillHeld(vault, memory).context.profile).toMatchObject({
+      entries: [kept],
+      tokens: estimateTokens(SECOND),
+    });
   });
 });
 
@@ -778,6 +804,10 @@ describe("the memory result an assembled prompt carries", () => {
     const result = memoryAsAssembled(memory, assembled);
     expect(result.context.memories).toEqual(retained.context.memories);
     expect(result.context.text).toBe(retained.context.text);
+    expect(result.context.budget).toEqual({
+      tokens: 400,
+      used: estimateTokens(retained.context.text),
+    });
   });
 
   it("only keeps one of two equivalent multi-line excerpts when the prompt kept one entry", () => {
@@ -814,7 +844,10 @@ describe("the memory result an assembled prompt carries", () => {
     expect(narrowed.context.memories).toEqual([kept]);
     expect(narrowed.context.text).toContain(FIRST);
     expect(narrowed.context.text).not.toContain(SECOND);
-    expect(narrowed.context.profile?.entries).toEqual([]);
+    expect(narrowed.context.profile).toMatchObject({ entries: [], tokens: 0 });
+    const trimmed = memoryAsAssembled(memory, { memoryEntries: [], continuityIncluded: true });
+    expect(trimmed.context.budget).toEqual({ tokens: 400, used: 0 });
+    expect(trimmed.context.profile).toBe(memory.context.profile);
     const whole = memoryAsAssembled(memory, {
       memoryEntries: memory.context.memories,
       continuityIncluded: true,
