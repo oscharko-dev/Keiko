@@ -19,9 +19,11 @@ import {
   lstatSync,
   rmSync,
   writeSync,
+  type Stats,
 } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { sortedStrings } from "@oscharko-dev/keiko-contracts/runtime/stable-order";
 import { resolveWithinWorkspace, type WorkspaceFs } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
@@ -39,6 +41,9 @@ const MANIFEST_SUFFIX = ".json";
 const MANIFEST_LOCK_SUFFIX = ".lock";
 const MANIFEST_LOCK_TIMEOUT_MS = 5_000;
 const MANIFEST_LOCK_POLL_MS = 25;
+const MANIFEST_RECLAIM_GUARD = ".manifest-reclaim.sqlite";
+const RECLAIM_UNAVAILABLE = "evidence update lock recovery is unavailable";
+const SQLITE_LOCK_CONTENTION = new Set([5, 6]);
 
 // POSIX limits filenames to 255 bytes. Exceeding this causes an ENAMETOOLONG error whose message
 // includes the absolute path. Guard before any fs call so no path ever leaks (CWE-209).
@@ -302,9 +307,8 @@ function lockOwnerIsDead(stamp: string): boolean {
 }
 
 // A per-acquisition nonce distinguishes even successive owners in one process.
-function stageLockOwner(tempPath: string, nonce: string): string {
+function stageLockOwner(fd: number, nonce: string): string {
   const stamp = `${String(process.pid)}\n${nonce}\n`;
-  const fd = openSync(tempPath, "wx");
   try {
     writeSync(fd, stamp);
     fsyncSync(fd);
@@ -314,30 +318,31 @@ function stageLockOwner(tempPath: string, nonce: string): string {
   }
 }
 
-// Publishing the lock by hard-linking an already-stamped file is atomic and EEXIST-fails exactly
-// like `openSync(lockPath, "wx")` did, but the lock is NEVER observably present-yet-unstamped.
-// That in-between state is indistinguishable from a crashed writer's abandoned lock, so the fast
-// reclaim above would delete a lock whose live owner had simply not finished acquiring it, and let
-// two processes into the same critical section (a silent lost update, not a torn file).
-function publishManifestLock(realBase: string, lockPath: string, deadline: number): string {
-  for (;;) {
-    // A fixed-length staging name (not `<lockPath>.<uuid>`) keeps the filename inside the POSIX
-    // limit for every runId the lock name itself admits, so a long runId cannot surface an
-    // ENAMETOOLONG carrying the absolute path (CWE-209, guarded above for the lock itself).
-    const nonce = randomUUID();
-    const tempPath = resolveWithinWorkspace(realBase, `.${nonce}.pidtmp`);
+// Link only after writing the owner stamp so no observer sees an unstamped live writer.
+function linkManifestLock(staged: string, canonical: string): boolean {
+  try {
+    linkSync(staged, canonical);
+    return true;
+  } catch (error) {
+    if (errorCode(error) === "EEXIST") return false;
+    throw error;
+  }
+}
+
+function tryPublishManifestLock(realBase: string, lockPath: string): string | undefined {
+  const nonce = randomUUID();
+  // The fixed-length staged basename also fits when the canonical run id uses the entire limit.
+  const staged = resolveWithinWorkspace(realBase, `.${nonce}.pidtmp`);
+  try {
+    const fd = openSync(staged, "wx", 0o600);
     try {
-      const stamp = stageLockOwner(tempPath, nonce);
-      linkSync(tempPath, lockPath);
-      return stamp;
-    } catch (error) {
-      if (retryManifestLock(error, realBase, lockPath, deadline)) continue;
-      throw new EvidenceWriteError(
-        `evidence update lock failed: ${error instanceof Error ? error.message : "unknown"}`,
-      );
+      const stamp = stageLockOwner(fd, nonce);
+      return linkManifestLock(staged, lockPath) ? stamp : undefined;
     } finally {
-      rmSync(tempPath, { force: true });
+      rmSync(staged, { force: true });
     }
+  } catch {
+    throw new EvidenceWriteError("evidence update lock could not be acquired");
   }
 }
 
@@ -345,55 +350,102 @@ function acquireManifestLock(realBase: string, runId: string): () => void {
   assertValidRunId(runId);
   assertLockFilenameFits(runId);
   const lockPath = resolveWithinWorkspace(realBase, `${runId}${MANIFEST_LOCK_SUFFIX}`);
-  const deadline = Date.now() + MANIFEST_LOCK_TIMEOUT_MS;
-  const ownedStamp = publishManifestLock(realBase, lockPath, deadline);
-
+  const deadline = performance.now() + MANIFEST_LOCK_TIMEOUT_MS;
+  let stamp = tryPublishManifestLock(realBase, lockPath);
+  while (stamp === undefined) {
+    if (!reclaimDeadManifestLock(realBase, lockPath)) {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) break;
+      sleepSync(Math.min(remaining, MANIFEST_LOCK_POLL_MS));
+    }
+    stamp = tryPublishManifestLock(realBase, lockPath);
+    if (performance.now() >= deadline) break;
+  }
+  if (stamp === undefined) throw new EvidenceWriteError("evidence update lock is busy");
+  const ownedStamp = stamp;
   return (): void => {
-    // A later acquisition, including in the same process, owns a different stamp.
-    if (readLockStamp(lockPath) === ownedStamp) rmSync(lockPath, { force: true });
+    releaseManifestLock(lockPath, ownedStamp);
   };
 }
 
-function acquireReclaimMarker(marker: string): boolean {
+function releaseManifestLock(lockPath: string, stamp: string): void {
+  // A later acquisition, including in the same process, owns a different stamp.
+  if (readLockStamp(lockPath) !== stamp) return;
   try {
-    closeSync(openSync(marker, "wx"));
-    return true;
+    rmSync(lockPath, { force: true });
+  } catch {
+    throw new EvidenceWriteError("evidence update lock could not be released");
+  }
+}
+
+function assertPrivateReclaimParent(realBase: string): void {
+  if (process.getuid === undefined) return;
+  const parent = lstatSync(realBase);
+  if (!parent.isDirectory() || parent.uid !== process.getuid() || (parent.mode & 0o022) !== 0)
+    throw new EvidenceWriteError(RECLAIM_UNAVAILABLE);
+}
+
+function seedReclaimGuard(path: string): void {
+  try {
+    closeSync(openSync(path, "wx", 0o600));
   } catch (error) {
-    if (errorCode(error) === "EEXIST") return false;
-    throw new EvidenceWriteError("evidence update reclaim marker could not be created");
+    if (errorCode(error) !== "EEXIST") throw error;
+  }
+}
+
+function assertReclaimGuard(path: string): Stats {
+  const entry = lstatSync(path);
+  if (!entry.isFile() || entry.nlink !== 1 || entry.size !== 0)
+    throw new EvidenceWriteError(RECLAIM_UNAVAILABLE);
+  if (
+    process.getuid !== undefined &&
+    (entry.uid !== process.getuid() || (entry.mode & 0o077) !== 0)
+  )
+    throw new EvidenceWriteError(RECLAIM_UNAVAILABLE);
+  // A lock-only SQLite handle never creates a journal or touches any user evidence.
+  for (const suffix of ["-journal", "-wal", "-shm"]) {
+    if (lstatSync(`${path}${suffix}`, { throwIfNoEntry: false }) !== undefined)
+      throw new EvidenceWriteError(RECLAIM_UNAVAILABLE);
+  }
+  return entry;
+}
+
+function sqliteLockContended(error: unknown): boolean {
+  const code =
+    typeof error === "object" && error !== null && "errcode" in error ? error.errcode : undefined;
+  return typeof code === "number" && SQLITE_LOCK_CONTENTION.has(code & 0xff);
+}
+
+function reclaimWithGuard(realBase: string, reclaim: () => boolean): boolean {
+  try {
+    assertPrivateReclaimParent(realBase);
+    const path = resolveWithinWorkspace(realBase, MANIFEST_RECLAIM_GUARD);
+    if (lstatSync(path, { throwIfNoEntry: false }) === undefined) seedReclaimGuard(path);
+    const opened = assertReclaimGuard(path);
+    // Keep this stable lock file. SQLite releases its writer reservation on close or process death.
+    // Only the stale generation check and unlink run under the reservation, with no SQL writes.
+    using guard = new DatabaseSync(path);
+    const journal = guard.prepare("PRAGMA journal_mode = MEMORY").get();
+    if (journal?.journal_mode !== "memory") throw new EvidenceWriteError(RECLAIM_UNAVAILABLE);
+    guard.exec("BEGIN IMMEDIATE");
+    const held = assertReclaimGuard(path);
+    if (held.dev !== opened.dev || held.ino !== opened.ino)
+      throw new EvidenceWriteError(RECLAIM_UNAVAILABLE);
+    return reclaim();
+  } catch (error) {
+    if (sqliteLockContended(error)) return false;
+    throw new EvidenceWriteError(RECLAIM_UNAVAILABLE);
   }
 }
 
 function reclaimDeadManifestLock(realBase: string, lockPath: string): boolean {
   const stamp = readLockStamp(lockPath);
   if (stamp === undefined || !lockOwnerIsDead(stamp)) return false;
-  // Only one contender may retire this observed lock generation. An abandoned marker keeps
-  // that generation closed. Case aliases share a marker on case-insensitive volumes.
-  const identity = createHash("sha256")
-    .update(JSON.stringify([lockPath.toLowerCase(), stamp]))
-    .digest("hex");
-  const marker = resolveWithinWorkspace(realBase, `.reclaim-${identity}.lock`);
-  if (!acquireReclaimMarker(marker)) return false;
-  try {
+  return reclaimWithGuard(realBase, () => {
     if (readLockStamp(lockPath) !== stamp || !lockOwnerIsDead(stamp)) return false;
     rmSync(lockPath, { force: true });
     return true;
-  } finally {
-    rmSync(marker, { force: true });
-  }
-}
-
-function retryManifestLock(
-  error: unknown,
-  realBase: string,
-  lockPath: string,
-  deadline: number,
-): boolean {
-  if (errorCode(error) !== "EEXIST") return false;
-  if (reclaimDeadManifestLock(realBase, lockPath)) return true;
-  if (Date.now() >= deadline) return false;
-  sleepSync(MANIFEST_LOCK_POLL_MS);
-  return true;
+  });
 }
 
 function errorCode(error: unknown): string | undefined {

@@ -8,8 +8,11 @@
 // throws (deadline exceeded). POST-FIX: it is reclaimed and the update succeeds.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -28,6 +31,85 @@ function freshDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "keiko-evidence-lock-"));
   dirs.push(dir);
   return dir;
+}
+
+// Pause the actual writer immediately before unlinking the stale canonical lock, then again
+// inside its own update. The parent decides whether the first process proceeds or dies.
+const REAPER_FIXTURE = String.raw`
+  import fs from "node:fs";
+  import { syncBuiltinESMExports } from "node:module";
+  import { join } from "node:path";
+  const [module, dir] = process.argv.slice(1);
+  const lockPath = join(fs.realpathSync(dir), "run-1.lock");
+  const rm = fs.rmSync;
+  let reaping = true;
+  function wait(phase) {
+    fs.writeSync(1, phase + "\n");
+    if (fs.readSync(0, Buffer.alloc(1)) !== 1) process.exit(2);
+  }
+  fs.rmSync = (path, ...args) => {
+    if (reaping && path === lockPath) {
+      reaping = false;
+      wait("reaping");
+    }
+    return rm(path, ...args);
+  };
+  syncBuiltinESMExports();
+  const { createNodeEvidenceStore } = await import(module);
+  createNodeEvidenceStore(dir).update("run-1", (existing) => {
+    wait("writing");
+    return existing + "a";
+  });
+`;
+
+function startReaper(dir: string): {
+  readonly reach: (phase: string) => Promise<void>;
+  readonly advance: () => void;
+  readonly exited: Promise<readonly [number | null, NodeJS.Signals | null]>;
+  readonly stop: () => Promise<void>;
+} {
+  const moduleUrl = new URL("../dist/store.js", import.meta.url).href;
+  const child = spawn(
+    process.execPath,
+    ["--input-type=module", "-e", REAPER_FIXTURE, moduleUrl, dir],
+    {
+      stdio: ["pipe", "pipe", "inherit"],
+    },
+  );
+  const phases = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const exited = new Promise<readonly [number | null, NodeJS.Signals | null]>((resolve, reject) => {
+    child.once("exit", (code, signal) => {
+      resolve([code, signal]);
+    });
+    child.once("error", reject);
+  });
+  return {
+    reach: async (phase): Promise<void> => {
+      expect(await phases.next()).toEqual({ value: phase, done: false });
+    },
+    advance: (): void => {
+      child.stdin.write("x");
+    },
+    exited,
+    stop: async (): Promise<void> => {
+      child.kill("SIGKILL");
+      await exited;
+      await phases.return?.();
+    },
+  };
+}
+
+function pastLockDeadline<T>(action: () => T): T {
+  const now = Date.now();
+  const clock = vi
+    .spyOn(Date, "now")
+    .mockReturnValueOnce(now)
+    .mockReturnValue(now + 5_000);
+  try {
+    return action();
+  } finally {
+    clock.mockRestore();
+  }
 }
 
 afterEach(() => {
@@ -63,7 +145,7 @@ describe("acquireManifestLock — non-blocking reclaim (GEN-PERF-PERSISTENCE-007
 
     expect(store.update?.("run-1", (existing) => `${existing ?? "[]"},2`)).toMatch(/run-1\.json$/);
     expect(store.get("run-1")).toBe("[1],2");
-    expect(readdirSync(dir)).toEqual(["run-1.json"]);
+    expect(readdirSync(dir).sort()).toEqual([".manifest-reclaim.sqlite", "run-1.json"]);
   });
 
   it("reports an unreadable lock without treating it as an abandoned owner", () => {
@@ -72,7 +154,7 @@ describe("acquireManifestLock — non-blocking reclaim (GEN-PERF-PERSISTENCE-007
     store.put("run-1", "[1]");
     mkdirSync(join(dir, "run-1.lock"));
     const update = vi.fn(() => "[2]");
-    const clock = vi.spyOn(Date, "now").mockReturnValueOnce(0).mockReturnValue(5_000);
+    const clock = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValue(5_000);
     try {
       expect(() => store.update?.("run-1", update)).toThrow(
         "evidence update lock owner could not be read",
@@ -132,12 +214,9 @@ describe("acquireManifestLock — mutual exclusion across processes", () => {
       if (code !== undefined) throw Object.assign(new Error("liveness check failed"), { code });
       return true;
     });
-    const clock = vi
-      .spyOn(Date, "now")
-      .mockReturnValueOnce(now)
-      .mockReturnValue(now + 5_000);
+    const clock = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValue(5_000);
     try {
-      expect(() => store.update?.("run-1", update)).toThrow("evidence update lock failed");
+      expect(() => store.update?.("run-1", update)).toThrow(/^evidence update lock is busy$/u);
       expect(update).not.toHaveBeenCalled();
       expect(store.get("run-1")).toBe("[1]");
       expect(readFileSync(lockPath, "utf8")).toBe(stamp);
@@ -155,11 +234,7 @@ describe("acquireManifestLock — mutual exclusion across processes", () => {
     const retired = 2147483646;
     const replacement = `${String(process.pid + 1)}\nreplacement-owner\n`;
     writeFileSync(lockPath, `${String(retired)}\n`);
-    const now = Date.now();
-    const clock = vi
-      .spyOn(Date, "now")
-      .mockReturnValueOnce(now)
-      .mockReturnValue(now + 5_000);
+    const clock = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValue(5_000);
     const kill = vi.spyOn(process, "kill").mockImplementation((pid) => {
       if (pid !== retired) return true;
       // The first liveness probe saw the abandoned generation. Another reaper wins before
@@ -171,7 +246,7 @@ describe("acquireManifestLock — mutual exclusion across processes", () => {
     });
     const update = vi.fn(() => "[3]");
     try {
-      expect(() => store.update?.("run-1", update)).toThrow("evidence update lock failed");
+      expect(() => store.update?.("run-1", update)).toThrow(/^evidence update lock is busy$/u);
       expect(update).not.toHaveBeenCalled();
       expect(store.get("run-1")).toBe("[2]");
       expect(readFileSync(lockPath, "utf8")).toBe(replacement);
@@ -181,47 +256,81 @@ describe("acquireManifestLock — mutual exclusion across processes", () => {
     }
   });
 
-  it("leaves an abandoned generation held by an interrupted reaper", async () => {
+  it("reclaims the same abandoned owner after its reaper process dies", async () => {
     const dir = freshDir();
+    const store = createNodeEvidenceStore(dir);
     const lockPath = join(dir, "run-1.lock");
-    const retired = "2147483646\n";
-    const actualFs = await vi.importActual<typeof import("node:fs")>("node:fs");
-    let orphan: string | undefined;
-    vi.resetModules();
-    vi.doMock("node:fs", () => ({
-      ...actualFs,
-      default: actualFs,
-      openSync: (...args: readonly unknown[]): number => {
-        const [path] = args;
-        if (typeof path === "string" && path.split(/[/\\]/u).at(-1)?.startsWith(".reclaim-")) {
-          orphan = path;
-          actualFs.writeFileSync(path, "");
-        }
-        return (actualFs.openSync as (...forwarded: readonly unknown[]) => number)(...args);
-      },
-    }));
-    const { createNodeEvidenceStore: createStore } = await import("./store.js");
-    const store = createStore(dir);
+    const stamp = "2147483646\n";
     store.put("run-1", "[1]");
-    writeFileSync(lockPath, retired);
-    const now = Date.now();
-    const clock = vi
-      .spyOn(Date, "now")
-      .mockReturnValueOnce(now)
-      .mockReturnValue(now + 5_000);
-    const update = vi.fn(() => "[2]");
+    writeFileSync(lockPath, stamp);
+    const reaper = startReaper(dir);
     try {
-      expect(() => store.update?.("run-1", update)).toThrow("evidence update lock failed");
-      expect(update).not.toHaveBeenCalled();
-      expect(store.get("run-1")).toBe("[1]");
-      expect(readFileSync(lockPath, "utf8")).toBe(retired);
-      expect(orphan).toBeDefined();
-      rmSync(lockPath);
-      store.update?.("run-1", update);
-      expect(store.get("run-1")).toBe("[2]");
-      expect(orphan === undefined ? false : existsSync(orphan)).toBe(true);
+      await reaper.reach("reaping");
+      await reaper.stop();
+      expect(readFileSync(lockPath, "utf8")).toBe(stamp);
+      pastLockDeadline(() => store.update?.("run-1", (existing) => `${existing ?? "[]"}b`));
+      expect(store.get("run-1")).toBe("[1]b");
+      expect(existsSync(lockPath)).toBe(false);
     } finally {
-      clock.mockRestore();
+      await reaper.stop();
+    }
+  });
+
+  it.each(["nonempty", "hardlinked", "journal"] as const)(
+    "preserves the manifest when the recovery guard is %s",
+    (kind) => {
+      const dir = freshDir();
+      const store = createNodeEvidenceStore(dir);
+      store.put("run-1", "[1]");
+      const lockPath = join(dir, "run-1.lock");
+      const stamp = "2147483646\n";
+      writeFileSync(lockPath, stamp);
+      const guard = join(dir, ".manifest-reclaim.sqlite");
+      const other = join(dir, ".kept");
+      if (kind === "hardlinked") {
+        writeFileSync(other, "", { mode: 0o600 });
+        linkSync(other, guard);
+      } else {
+        writeFileSync(kind === "journal" ? `${guard}-journal` : guard, "fixture", { mode: 0o600 });
+      }
+      const append = vi.fn(() => "[2]");
+      expect(() => store.update?.("run-1", append)).toThrow(
+        /^evidence update lock recovery is unavailable$/u,
+      );
+      expect(append).not.toHaveBeenCalled();
+      expect(readFileSync(lockPath, "utf8")).toBe(stamp);
+      expect(store.get("run-1")).toBe("[1]");
+      if (kind === "hardlinked") expect(readFileSync(other, "utf8")).toBe("");
+    },
+  );
+
+  it("keeps a second writer out throughout reclamation and the replacement update", async () => {
+    const dir = freshDir();
+    const store = createNodeEvidenceStore(dir);
+    const lockPath = join(dir, "run-1.lock");
+    const stamp = "2147483646\n";
+    store.put("run-1", "[1]");
+    writeFileSync(lockPath, stamp);
+    const reaper = startReaper(dir);
+    const append = vi.fn((existing: string | undefined) => `${existing ?? "[]"}b`);
+    try {
+      await reaper.reach("reaping");
+      expect(() => pastLockDeadline(() => store.update?.("run-1", append))).toThrow(
+        /^evidence update lock is busy$/u,
+      );
+      expect(readFileSync(lockPath, "utf8")).toBe(stamp);
+      reaper.advance();
+      await reaper.reach("writing");
+      expect(() => pastLockDeadline(() => store.update?.("run-1", append))).toThrow(
+        /^evidence update lock is busy$/u,
+      );
+      expect(append).not.toHaveBeenCalled();
+      reaper.advance();
+      expect(await reaper.exited).toEqual([0, null]);
+      store.update?.("run-1", append);
+      expect(store.get("run-1")).toBe("[1]ab");
+    } finally {
+      await reaper.stop();
     }
   });
 
