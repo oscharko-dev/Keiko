@@ -11,6 +11,8 @@ import {
   type ConnectedContextPack,
   type SelectedScope,
 } from "@oscharko-dev/keiko-contracts/connected-context";
+import type { WorkspaceFs } from "@oscharko-dev/keiko-workspace";
+import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { runGroundedExploration, type GroundedAnswerer } from "./grounded-orchestrator.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import {
@@ -45,6 +47,7 @@ async function ask(
   text: string,
   scope: Partial<SelectedScope> = {},
   connection: Pick<SelectedScope, "explicitConnection"> = { explicitConnection: true },
+  fs: WorkspaceFs = nodeWorkspaceFs,
 ): Promise<ConnectedContextPack> {
   const output = await runGroundedExploration(
     {
@@ -68,7 +71,7 @@ async function ask(
         emittedAtMs: 1,
       },
     },
-    { correlationId: CORRELATION, answerer },
+    { correlationId: CORRELATION, answerer, fs },
   );
   expect(validateConnectedContextPack(output.pack)).toEqual({ ok: true });
   return output.pack;
@@ -227,5 +230,29 @@ describe("documents beside text files (#4757)", () => {
     );
     expect(textOf(pack, "docs/contract.pdf")).toBe("");
     expect(documentLine()).toBeUndefined();
+  });
+});
+
+describe("the second look at a folder", () => {
+  it("lists no directory again to find the documents the text search walked past", async () => {
+    const iterate = nodeWorkspaceFs.iterateDirectory;
+    if (iterate === undefined) throw new TypeError("streaming port missing");
+    const listings: string[] = [];
+    const counting: WorkspaceFs = {
+      ...nodeWorkspaceFs,
+      iterateDirectory: (path) => {
+        listings.push(path);
+        return iterate(path);
+      },
+    };
+    const question = "Where does noticePeriod in src/terms.ts use the Birkenfeld contract?";
+    put("src/terms.ts", "export const noticePeriod = 1; // Birkenfeld contract\n");
+    put("docs/contract.pdf", CONTRACT);
+    await ask(question, {}, {}, counting);
+    const withoutDocuments = listings.splice(0).filter((path) => path.endsWith("docs")).length;
+    const pack = await ask(question, {}, undefined, counting);
+    expect(textOf(pack, "docs/contract.pdf")).toContain("45 days");
+    expect(withoutDocuments).toBeGreaterThan(0);
+    expect(listings.filter((path) => path.endsWith("docs")).length).toBe(withoutDocuments);
   });
 });

@@ -284,6 +284,7 @@ import {
   type GitFileHistoryEvidenceProvider,
 } from "./grounded-git-history-evidence.js";
 import { ConnectedDocumentCache } from "./connected-document-reader.js";
+import { RequestDirectoryListings } from "./grounded-directory-listings.js";
 import { logConnectedDocuments, selectFolderDocuments } from "./grounded-folder-documents.js";
 import {
   collectConnectedDocumentEvidence,
@@ -1532,6 +1533,7 @@ interface WorkspaceIoActivity {
   readonly fs: WorkspaceFs;
   readonly diagnostics: () => WorkspaceIoActivityDiagnostics;
   readonly pendingCleanupCount: () => number;
+  readonly directoryListings: RequestDirectoryListings;
 }
 
 function searchLimitsKey(limits: SearchLimits): string {
@@ -10112,6 +10114,7 @@ async function connectedDocumentEvidence(
   );
   const folder = await selectFolderDocuments({
     ...common,
+    fs: args.sourceProgress.workspaceIoActivity?.directoryListings.replaying(fs) ?? fs,
     scope: named,
     hasTextEvidence: prepared.keptPaths.length > 0,
     filesDiscovered: augmentedRings.diagnostics?.coverage?.filesDiscovered,
@@ -12044,19 +12047,23 @@ function observedDirectoryIteration(
   counters: MutableWorkspaceIoActivityCounters,
   onCleanupFailure: (error: unknown) => void,
   onCleanup: (cleanup: Promise<unknown>) => void,
+  directoryListings: RequestDirectoryListings,
 ): Pick<WorkspaceFs, "iterateDirectory"> {
   const iterate = workspaceFsProperty(fs, "iterateDirectory");
   if (iterate === undefined) return {};
   return {
     iterateDirectory: (path): AsyncIterable<WorkspaceDirEntry> => {
       counters.readDirCalls += 1;
+      const recorder = directoryListings.recorder(path);
       return observeDirectoryIteration(
         iterate.call(fs, path),
-        (): void => {
+        (entry): void => {
           addWorkspaceIoPayloadCount(counters, "readDirEntries", 1);
+          recorder.entry(entry);
         },
         onCleanupFailure,
         onCleanup,
+        recorder.complete,
       );
     },
   };
@@ -12069,6 +12076,7 @@ function requestScopedWorkspaceFs(
   const counters: MutableWorkspaceIoActivityCounters = emptyWorkspaceIoActivityDiagnostics();
   const canonicalRoots = new Map<string, string>();
   const cleanup = directoryCleanupTracker();
+  const directoryListings = new RequestDirectoryListings();
   const observedRealPath = (absolutePath: string): string => {
     counters.realPathCalls += 1;
     return fs.realPath(absolutePath);
@@ -12097,7 +12105,13 @@ function requestScopedWorkspaceFs(
       counters.existsCalls += 1;
       return fs.exists(absolutePath);
     },
-    ...observedDirectoryIteration(fs, counters, onCleanupFailure, cleanup.observe),
+    ...observedDirectoryIteration(
+      fs,
+      counters,
+      onCleanupFailure,
+      cleanup.observe,
+      directoryListings,
+    ),
     ...observedSynchronousContentReads(fs, counters),
     ...observedAsyncContentReads(fs, counters),
     canonicalWorkspaceRoot: (absoluteRoot): string =>
@@ -12107,6 +12121,7 @@ function requestScopedWorkspaceFs(
     fs: observedFs,
     diagnostics: (): WorkspaceIoActivityDiagnostics => ({ ...counters }),
     pendingCleanupCount: cleanup.pendingCount,
+    directoryListings,
   };
 }
 

@@ -87,7 +87,10 @@ documents within 20 seconds, or half of the remaining request time, and selects:
 - otherwise at most two documents that clearly match the question, beside the text evidence.
 
 A folder with more than 4 000 files whose text already answered is not walked a second time unless
-the question asks for documents. Nothing is parsed for an implicit workspace scope.
+the question asks for documents. Nothing is parsed for an implicit workspace scope. The walk that finds the documents replays the directory listings the
+request already read, so it repeats no listing up to 50 000 entries. A directory that cannot be
+listed ends that walk, not the answer: the documents found so far are used and the Activity Log line
+reports `searchIncomplete`.
 
 ## Diagnostic taxonomy
 

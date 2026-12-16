@@ -465,10 +465,10 @@ function mergedMatches(
   maxResults: number,
 ): readonly SearchMatch[] {
   const merged: SearchMatch[] = [];
-  for (let index = 0; merged.length < maxResults; index += 1) {
+  const rounds = Math.min(Math.max(atoms.length, ranked.length), maxResults);
+  for (let index = 0; index < rounds; index += 1) {
     const atom = atoms[index];
     const hit = ranked[index];
-    if (atom === undefined && hit === undefined) break;
     if (atom !== undefined) merged.push({ kind: "text", path: atom.scopePath, atom });
     if (hit !== undefined) merged.push({ kind: "document", path: hit.path, hit });
   }

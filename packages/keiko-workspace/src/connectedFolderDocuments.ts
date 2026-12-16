@@ -9,6 +9,7 @@ import type {
   ConnectedFolderToolFailureReason,
 } from "@oscharko-dev/keiko-contracts/runtime/connected-folder-tool";
 import { visitWorkspaceFiles } from "./discovery.js";
+import { WorkspaceReadError } from "./errors.js";
 import type { WorkspaceFs } from "./fs.js";
 import { workspaceFsBoundToCanonicalRoot } from "./realpath.js";
 import type { SearchScope } from "./repoSearch.js";
@@ -96,8 +97,8 @@ function lineCut(text: string, start: number): number {
   const bound = start + LINE_CHARS_MAX;
   const space = text.lastIndexOf(" ", bound - 1);
   if (space > start + LINE_CHARS_MAX / 2) return space + 1;
-  const last = text.charCodeAt(bound - 1);
-  return last >= 0xd800 && last <= 0xdbff ? bound - 1 : bound;
+  const last = text.codePointAt(bound - 1) ?? 0;
+  return last > 0xffff ? bound - 1 : bound;
 }
 
 /**
@@ -239,6 +240,34 @@ interface ScopeDocumentPaths {
 // the calls of a turn share it; every read still checks its own path.
 const discoveredPaths = new WeakMap<ConnectedFolderDocuments, Map<string, ScopeDocumentPaths>>();
 
+/**
+ * Walks the scope. A directory that cannot be listed ends the walk, not the request: the files seen
+ * so far stay usable and the result says that it is incomplete.
+ */
+async function visitScope(
+  scope: SearchScope,
+  fs: WorkspaceFs,
+  control: StructuralExecutionControl,
+  onPath: (path: string) => void,
+): Promise<{ readonly fileCount: number; readonly incomplete: boolean }> {
+  let fileCount = 0;
+  const onFile = (file: { readonly relativePath: string }): Promise<void> => {
+    fileCount += 1;
+    onPath(file.relativePath);
+    return Promise.resolve();
+  };
+  try {
+    const { workspace, relativePaths } = scope;
+    const stats = await visitWorkspaceFiles(workspace, relativePaths, true, fs, control, {
+      onFile,
+    });
+    return { fileCount: stats.filesDiscovered, incomplete: stats.ioErrors > 0 };
+  } catch (error) {
+    if (!(error instanceof WorkspaceReadError)) throw error;
+    return { fileCount, incomplete: true };
+  }
+}
+
 /** Every document below the scope, in path order and bounded. */
 async function discoverScopeDocuments(
   scope: SearchScope,
@@ -256,25 +285,17 @@ async function discoverScopeDocuments(
     workspaceFsBoundToCanonicalRoot(fs, scope.workspace.root),
     control,
   );
-  const stats = await visitWorkspaceFiles(
-    scope.workspace,
-    scope.relativePaths,
-    true,
-    bound,
-    control,
-    {
-      onFile: (file): Promise<void> => {
-        if (handlesDocument(documents, file.relativePath)) paths.push(file.relativePath);
-        return Promise.resolve();
-      },
-    },
-  );
+  const stats = await visitScope(scope, bound, control, (path) => {
+    if (handlesDocument(documents, path)) paths.push(path);
+  });
+  paths.sort(compareStrings);
   const found = {
-    paths: paths.sort(compareStrings).slice(0, DOCUMENTS_MAX),
-    fileCount: stats.filesDiscovered,
-    incomplete: paths.length > DOCUMENTS_MAX || stats.ioErrors > 0,
+    paths: paths.slice(0, DOCUMENTS_MAX),
+    fileCount: stats.fileCount,
+    incomplete: paths.length > DOCUMENTS_MAX || stats.incomplete,
   };
-  known.set(key, found);
+  // A walk that failed midway is not remembered: the next look-up of the turn tries again.
+  if (!stats.incomplete) known.set(key, found);
   return found;
 }
 

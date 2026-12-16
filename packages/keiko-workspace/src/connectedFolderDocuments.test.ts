@@ -11,6 +11,7 @@ import {
 import {
   connectedDocumentLines,
   rankConnectedDocumentLines,
+  searchScopeDocuments,
   type ConnectedDocumentRead,
   type ConnectedFolderDocuments,
 } from "./connectedFolderDocuments.js";
@@ -19,6 +20,8 @@ import {
   type ConnectedFolderToolOptions,
 } from "./connectedFolderTool.js";
 import { detectWorkspaceAt } from "./detect.js";
+import { PathDeniedError, WorkspaceReadError } from "./errors.js";
+import { nodeWorkspaceFs, type WorkspaceFs } from "./fs.js";
 import type { SearchScope } from "./repoSearch.js";
 
 const LONG_LINES = 500;
@@ -263,5 +266,41 @@ describe("rankConnectedDocumentLines", () => {
         query: "Ventil",
       }),
     ).toEqual([]);
+  });
+});
+
+describe("searchScopeDocuments", () => {
+  const request = { mode: "keywords", query: "Betriebsdruck" } as const;
+  const control = { nowMs: () => 0, deadlineAtMs: 60_000 };
+
+  it("keeps the documents it found when a later directory cannot be listed", async () => {
+    const iterate = nodeWorkspaceFs.iterateDirectory;
+    if (iterate === undefined) throw new TypeError("streaming port missing");
+    const fs: WorkspaceFs = {
+      ...nodeWorkspaceFs,
+      iterateDirectory: async function* (path) {
+        if (path.endsWith("notizen")) throw new WorkspaceReadError("controlled failure", "notizen");
+        yield* iterate(path);
+      },
+    };
+    // The walk is remembered per reader, so each case brings its own.
+    const reader = { ...documents };
+    const found = await searchScopeDocuments({ scope, documents: reader, request, fs, control });
+    expect(found.ranked[0]?.path).toBe("handbuch.pdf");
+    expect(found.incomplete).toBe(true);
+    const retried = { scope, documents: reader, request, fs: nodeWorkspaceFs, control };
+    expect((await searchScopeDocuments(retried)).incomplete).toBe(false);
+  });
+
+  it("does not hide any other failure of the walk", async () => {
+    const fs: WorkspaceFs = {
+      ...nodeWorkspaceFs,
+      iterateDirectory: () => {
+        throw new PathDeniedError("controlled denial", "notizen");
+      },
+    };
+    await expect(
+      searchScopeDocuments({ scope, documents: { ...documents }, request, fs, control }),
+    ).rejects.toBeInstanceOf(PathDeniedError);
   });
 });

@@ -206,8 +206,9 @@ function selectDocumentWindows(
     selected.push(clipped);
     remaining -= utf8ByteLength(clipped.content) + 1;
   }
+  selected.sort((left, right) => left.startLine - right.startLine);
   return {
-    windows: selected.sort((left, right) => left.startLine - right.startLine),
+    windows: selected,
     truncated: true,
   };
 }
@@ -466,7 +467,7 @@ export async function collectConnectedDocumentEvidence(
   const seen = new Set<string>();
   for (const entry of inputs.scope.relativePaths) {
     throwIfDocumentCancelled(inputs.signal);
-    await processConnectedEntry(inputs, entry, seen, queryFingerprint, acc);
+    await processConnectedEntry(inputs, entry, seen, queryFingerprint, acc); // NOSONAR typescript:S9382 -- documents share one byte budget, so each must settle before the next
     throwIfDocumentCancelled(inputs.signal);
   }
   // The skipped-document disclosure (one marker summarizing all omissions) plus any per-document
