@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "93bd8c41515382a766e4ba4a923b02f7d5bbb9f98a4a59a837f0404423efd65a",
+    "catalogDigest": "b0d9b73ab800fc9bd483c80c62254352ab783e91dee62fd7ac474f73443fcbd7",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -24879,8 +24879,8 @@
         "failureClasses": ["runtime-confinement-unavailable"],
         "proofIds": ["editor.verification.windows-step-refused.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:121",
-        "emitterSites": ["packages/keiko-server/src/editor/windowsStepSupervisor.ts:580"]
+        "registrationSite": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:122",
+        "emitterSites": ["packages/keiko-server/src/editor/windowsStepSupervisor.ts:599"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -24968,8 +24968,8 @@
         "failureClasses": ["runtime-confinement-unavailable"],
         "proofIds": ["editor.verification.windows-step-supervisor.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:60",
-        "emitterSites": ["packages/keiko-server/src/editor/windowsStepSupervisor.ts:626"]
+        "registrationSite": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:61",
+        "emitterSites": ["packages/keiko-server/src/editor/windowsStepSupervisor.ts:645"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -145816,14 +145816,7 @@
     {
       "op": "coding.runtime.discover",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:266",
-      "sourceKind": "diagnostic-operation",
-      "package": "keiko-server"
-    },
-    {
-      "op": "coding.runtime.discover",
-      "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:377",
+      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:364",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146125,19 +146118,19 @@
     {
       "op": "editor.verification.windows-step-refused",
       "category": "process",
-      "site": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:124",
+      "site": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:125",
       "package": "keiko-server"
     },
     {
       "op": "editor.verification.windows-step-supervisor",
       "category": "process",
-      "site": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:63",
+      "site": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:64",
       "package": "keiko-server"
     },
     {
       "op": "editor.verification.windows-step-supervisor.copy-refused",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:531",
+      "site": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:550",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146151,7 +146144,7 @@
     {
       "op": "editor.verification.windows-step-supervisor.unreadable",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:499",
+      "site": "packages/keiko-server/src/editor/windowsStepSupervisor.ts:518",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
