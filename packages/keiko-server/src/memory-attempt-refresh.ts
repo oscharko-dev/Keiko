@@ -565,7 +565,10 @@ function contextTextOf(
   memories: readonly ConversationMemoryContextEntryWire[],
 ): string {
   const parts = groupedLines(text, isMemoryContextContinuationLine);
-  const items = matchRenderedOccurrences(parts.items, memories.map(renderMemoryContextEntry));
+  const items = matchRenderedOccurrences(
+    parts.items,
+    memories.map((entry) => renderMemoryContextEntry(entry)),
+  );
   return items.length === 0 ? "" : [...parts.header, ...items].join("\n");
 }
 
