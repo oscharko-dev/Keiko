@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import { createHash, generateKeyPairSync } from "node:crypto";
+import { once } from "node:events";
 import {
   chmodSync,
   mkdirSync,
@@ -11,6 +12,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, URL } from "node:url";
@@ -1101,6 +1103,63 @@ if (outcome === "worker-deadline") {
   return entry;
 }
 
+function windowsThreadJourneyFixture(scratch, expires) {
+  const vitestCli = new URL("../../node_modules/vitest/vitest.mjs", import.meta.url).href;
+  const vitest = new URL("../../node_modules/vitest/dist/index.js", import.meta.url).href;
+  const suite = join(scratch, "fixture.test.mjs");
+  const entry = join(scratch, "fixture-vitest.mjs");
+  const readyPath = join(scratch, "fixture-listener.json");
+  const runnerPath = join(scratch, "fixture-runner.json");
+  write(
+    suite,
+    `import { createServer } from "node:net";
+import { once } from "node:events";
+import { renameSync, writeFileSync } from "node:fs";
+import { threadId } from "node:worker_threads";
+import { it } from ${JSON.stringify(vitest)};
+it(JSON.parse(process.env.KEIKO_FIXTURE_TITLE), async () => {
+  const server = createServer((socket) => socket.end());
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const ready = ${JSON.stringify(readyPath)};
+  writeFileSync(ready + ".next", JSON.stringify({ port: server.address().port, pid: process.pid, threadId }));
+  renameSync(ready + ".next", ready);
+  await once(server, "close");
+});
+`,
+  );
+  write(
+    entry,
+    `import { existsSync, writeFileSync } from "node:fs";
+const title = process.argv[process.argv.indexOf("--testNamePattern") + 1];
+process.env.KEIKO_FIXTURE_TITLE = JSON.stringify(title);
+process.argv[3] = ${JSON.stringify(suite)};
+process.argv.push("--root", ${JSON.stringify(scratch)});
+writeFileSync(${JSON.stringify(runnerPath)}, JSON.stringify(process.pid));
+if (!${expires}) {
+  setInterval(() => {
+    if (existsSync(${JSON.stringify(readyPath)})) process.exit(1);
+  }, 20);
+}
+await import(${JSON.stringify(vitestCli)});
+`,
+  );
+  return { entry, readyPath, runnerPath };
+}
+
+async function workerStillListens(port) {
+  const connection = createConnection({ port, host: "127.0.0.1" });
+  try {
+    await once(connection, "connect");
+    return true;
+  } catch (error) {
+    if (error?.code !== "ECONNREFUSED") throw error;
+    return false;
+  } finally {
+    connection.destroy();
+  }
+}
+
 function sourceForFailedWindowsProof(kind) {
   const { checkout, packageDir } = compiledPackageFixture();
   return kind === "compiled-pin"
@@ -1195,6 +1254,39 @@ describe("Windows candidate journey failure evidence", () => {
         activityLog: "unavailable",
       });
     },
+  );
+
+  it.each([
+    ["compiled-pin", "worker-deadline"],
+    ["compiled-pin", "worker-failed"],
+    ["signed-candidate", "worker-deadline"],
+    ["signed-candidate", "worker-failed"],
+  ])(
+    "closes the live %s Vitest thread and listener before reporting %s",
+    async (kind, outcome) => {
+      const scratch = runtimePackage(WINDOWS_PACKAGE);
+      const expires = outcome === "worker-deadline";
+      const { entry, readyPath, runnerPath } = windowsThreadJourneyFixture(scratch, expires);
+      const reports = [];
+      const twin = { baseUrl: "http://127.0.0.1:1983", requests: [] };
+      await expect(
+        probeCandidate(scratch, twin, sourceForFailedWindowsProof(kind), {
+          vitestEntry: entry,
+          deadlineMs: 5_000,
+          report: (line) => reports.push(line),
+        }),
+      ).rejects.toThrow("Windows candidate journey failed");
+      const { port, pid, threadId } = JSON.parse(readFileSync(readyPath, "utf8"));
+      const listening = await workerStillListens(port);
+      if (listening && pid !== process.pid) process.kill(pid, "SIGKILL");
+      expect(pid).toBe(JSON.parse(readFileSync(runnerPath, "utf8")));
+      expect(threadId).toBeGreaterThan(0);
+      expect(listening).toBe(false);
+      const evidence = JSON.parse(readFileSync(join(scratch, "npm-runtime-failure.json"), "utf8"));
+      expect(evidence.workerOutcome).toBe(outcome);
+      expect(reports).toEqual([`npm runtime qualification failure: ${JSON.stringify(evidence)}`]);
+    },
+    15_000,
   );
 
   it("terminates a deadline-expired worker before reading its evidence", async () => {

@@ -61,6 +61,8 @@ function verifyInstalledCompiledPackage(checkout, packageDir) {
 }
 
 async function runJourney({ inputPath, reportPath, stateDir, vitestEntry, deadlineMs }) {
+  // The BFF and the evidence writers live in the Vitest worker. A worker thread closes with
+  // the runner even on deadline or a runner error. The native supervisor owns its own tree.
   const child = spawn(
     process.execPath,
     [
@@ -69,6 +71,7 @@ async function runJourney({ inputPath, reportPath, stateDir, vitestEntry, deadli
       SUITE,
       "--testNamePattern",
       JOURNEY,
+      "--pool=threads",
       "--maxWorkers=4",
       "--reporter=json",
       "--outputFile.json=" + reportPath,
@@ -229,15 +232,21 @@ async function qualify() {
     throw new Error("Windows candidate journey requires the Windows x64 host");
   const candidate = readWindowsCandidateSource(process.argv.slice(2));
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), "keiko-windows-candidate-")));
+  let cleanupProven = true;
   try {
     const twin = await startCustomerShapeLiteLlmTwin();
     try {
-      process.stdout.write(JSON.stringify(await probeCandidate(scratch, twin, candidate)) + "\n");
+      cleanupProven = false;
+      const evidence = await probeCandidate(scratch, twin, candidate);
+      cleanupProven = true;
+      process.stdout.write(JSON.stringify(evidence) + "\n");
     } finally {
       await twin.close();
     }
   } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    // Vitest reports assertion and teardown failures together. A failed probe therefore leaves
+    // private scratch in place until the host can reclaim it, without reporting the path.
+    if (cleanupProven) rmSync(scratch, { recursive: true, force: true });
   }
 }
 
