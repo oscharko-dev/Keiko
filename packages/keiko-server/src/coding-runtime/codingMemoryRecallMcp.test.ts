@@ -153,6 +153,18 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ["Go ist unsere Laufzeit-Umschaltung. Prüfe den Prettier-Formatter.", PROJECT_FACT_BODY],
     ["We use Go as the submit button's label. Check the Prettier formatter.", PROJECT_FACT_BODY],
     ["We use Go, as the submit button's label. Check the Prettier formatter.", PROJECT_FACT_BODY],
+    [
+      "We use Go in this project as the submit button’s label. Check the Prettier formatter.",
+      PROJECT_FACT_BODY,
+    ],
+    [
+      "Use Go on this screen, the green submit button. Check the Prettier formatter.",
+      PROJECT_FACT_BODY,
+    ],
+    [
+      "Use Go compiler on this screen, the green submit button. Check the Prettier formatter.",
+      PROJECT_FACT_BODY,
+    ],
     ["Use Go, the big green button. Check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Explain Go, the UI toggle. Check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Explain Go,\nthe UI toggle. Check the Prettier formatter.", PROJECT_FACT_BODY],
@@ -173,6 +185,15 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ["Go runtime?", "Go uses isolated sockets."],
     ["Go is a programming language?", "Go uses isolated sockets."],
     ["Explain how we use Go in this project.", "Go uses isolated sockets."],
+    [
+      "Explain how we use Go in this project. The launcher uses a circle as its emblem.",
+      "Go uses isolated sockets.",
+    ],
+    ["We use Go in this project as its main programming language.", "Go uses isolated sockets."],
+    [
+      "Use Go in this project — a statically typed programming language.",
+      "Go uses isolated sockets.",
+    ],
     ["Explain Go, a statically typed programming language.", "Go uses isolated sockets."],
     ["Explain Go — a statically typed programming language.", "Go uses isolated sockets."],
     ["Explain Go, in this project.", "Go uses isolated sockets."],

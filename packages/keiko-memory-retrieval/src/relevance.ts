@@ -122,12 +122,15 @@ const SHORT_TOPIC_QUOTES: ReadonlyMap<string, string> = new Map([
   ["„", "“"],
 ]);
 
+type ObjectSuffix = "admitted" | "continuation" | "withheld";
+
 interface CodingWord {
   readonly spelling: string;
   readonly folded: string;
   readonly start: number;
   readonly end: number;
   readonly nominalHead: string;
+  readonly objectSuffix: ObjectSuffix;
 }
 
 function horizontalGap(text: string, leftEnd: number, rightStart: number): boolean {
@@ -144,10 +147,11 @@ function continuesNominal(text: string, from: number, next: CodingWord): boolean
   );
 }
 
-/** Read nominal heads in one pass so repeated aliases do not rescan the same phrase. */
+/** Compute head and suffix evidence once even when many aliases share a clause. */
 function codingWords(text: string): readonly CodingWord[] {
   const words: CodingWord[] = [];
   let next: CodingWord | undefined;
+  let complement: CodingWord | undefined;
   for (const match of [...text.matchAll(CODING_WORD)].reverse()) {
     const [spelling] = match;
     const folded = spelling.toLowerCase();
@@ -155,7 +159,9 @@ function codingWords(text: string): readonly CodingWord[] {
     const end = start + spelling.length;
     const nominalHead =
       next !== undefined && continuesNominal(text, end, next) ? next.nominalHead : folded;
-    next = { spelling, folded, start, end, nominalHead };
+    const objectSuffix = readObjectSuffix(text, end, next, complement);
+    complement = next;
+    next = { spelling, folded, start, end, nominalHead, objectSuffix };
     words.push(next);
   }
   return words.reverse();
@@ -197,23 +203,39 @@ function hasShortTopicObject(
   );
 }
 
-function endsShortTopicObject(
+function classifyObjectQualifier(
   text: string,
-  topicEnd: number,
+  next: CodingWord,
+  complement: CodingWord | undefined,
+  hasAppositionSeparator: boolean,
+): ObjectSuffix {
+  if (ROLE_MODIFIERS.has(next.folded)) {
+    return hasTechnicalNominal(text, next.end, complement) ? "admitted" : "withheld";
+  }
+  if (TOPIC_ADJUNCTS.has(next.folded)) return "admitted";
+  if (hasAppositionSeparator) {
+    return TECHNICAL_TOPIC_HEADS.has(next.nominalHead) ? "admitted" : "withheld";
+  }
+  // An ordinary word can continue an adjunct, but cannot open one.
+  return "continuation";
+}
+
+function readObjectSuffix(
+  text: string,
+  from: number,
   next: CodingWord | undefined,
   complement: CodingWord | undefined,
-): boolean {
-  if (next === undefined) return true;
-  const gap = text.slice(topicEnd, next.start);
-  if (/[.!?;]/u.test(gap)) return true;
+): ObjectSuffix {
+  if (next === undefined) return "admitted";
+  const gap = text.slice(from, next.start);
+  if (/^\s*[.!?;]\s+$/u.test(gap)) return "admitted";
+  // A later refusal stays attached across any intervening neutral adjunct.
+  if (next.objectSuffix === "withheld") return "withheld";
   const hasAppositionSeparator = /^\s*[,:–—]\s*$/u.test(gap);
-  if (!hasAppositionSeparator && !/^\s+$/u.test(gap)) return false;
-  // Role assignments and nominal appositions can override the ordinary object reading.
-  if (ROLE_MODIFIERS.has(next.folded)) return hasTechnicalNominal(text, next.end, complement);
-  return (
-    TOPIC_ADJUNCTS.has(next.folded) ||
-    (hasAppositionSeparator && TECHNICAL_TOPIC_HEADS.has(next.nominalHead))
-  );
+  if (hasAppositionSeparator || /^\s+$/u.test(gap)) {
+    return classifyObjectQualifier(text, next, complement, hasAppositionSeparator);
+  }
+  return continuesNominal(text, from, next) ? "continuation" : "withheld";
 }
 
 function hasExplicitShortTopic(
@@ -227,11 +249,17 @@ function hasExplicitShortTopic(
   const quoteWidth = quote !== undefined && text[end] === quote ? 1 : 0;
   const next = words[index + 1];
   const complement = words[index + 2];
-  return (
-    (hasShortTopicObject(text, start - quoteWidth, words[index - 1], words[index - 2]) &&
-      endsShortTopicObject(text, end + quoteWidth, next, complement)) ||
-    hasShortTopicSubject(text, end + quoteWidth, next, complement)
-  );
+  const objectSuffix =
+    quoteWidth === 0
+      ? occurrence.objectSuffix
+      : readObjectSuffix(text, end + quoteWidth, next, complement);
+  if (
+    objectSuffix !== "continuation" &&
+    hasShortTopicObject(text, start - quoteWidth, words[index - 1], words[index - 2])
+  ) {
+    return objectSuffix === "admitted";
+  }
+  return hasShortTopicSubject(text, end + quoteWidth, next, complement);
 }
 
 function shortCodingTerms(text: string): ReadonlySet<string> {

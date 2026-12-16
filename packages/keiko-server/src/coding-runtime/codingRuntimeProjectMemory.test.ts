@@ -238,6 +238,18 @@ describe("memories a Coding run used", () => {
     ["Go ist unsere Laufzeit-Umschaltung. Prüfe den Prettier-Formatter.", PROJECT_FACT_ID],
     ["We use Go as the submit button's label. Check the Prettier formatter.", PROJECT_FACT_ID],
     ["We use Go, as the submit button's label. Check the Prettier formatter.", PROJECT_FACT_ID],
+    [
+      "We use Go in this project as the submit button’s label. Check the Prettier formatter.",
+      PROJECT_FACT_ID,
+    ],
+    [
+      "Use Go on this screen, the green submit button. Check the Prettier formatter.",
+      PROJECT_FACT_ID,
+    ],
+    [
+      "Use Go compiler on this screen, the green submit button. Check the Prettier formatter.",
+      PROJECT_FACT_ID,
+    ],
     ["Use Go, the big green button. Check the Prettier formatter.", PROJECT_FACT_ID],
     ["Explain Go, the UI toggle. Check the Prettier formatter.", PROJECT_FACT_ID],
     ["Explain Go,\nthe UI toggle. Check the Prettier formatter.", PROJECT_FACT_ID],
@@ -258,6 +270,12 @@ describe("memories a Coding run used", () => {
     ["Go runtime?", "mem-go-topic"],
     ["Go is a programming language?", "mem-go-topic"],
     ["Explain how we use Go in this project.", "mem-go-topic"],
+    [
+      "Explain how we use Go in this project. The launcher uses a circle as its emblem.",
+      "mem-go-topic",
+    ],
+    ["We use Go in this project as its main programming language.", "mem-go-topic"],
+    ["Use Go in this project — a statically typed programming language.", "mem-go-topic"],
     ["Explain Go, a statically typed programming language.", "mem-go-topic"],
     ["Explain Go — a statically typed programming language.", "mem-go-topic"],
     ["Explain Go, in this project.", "mem-go-topic"],
