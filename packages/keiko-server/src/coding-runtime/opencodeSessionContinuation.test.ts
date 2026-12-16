@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { formatActivityLogProofLine } from "../../../../tests/support/activity-log-proof.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import type { MemoryScope } from "@oscharko-dev/keiko-contracts";
 
@@ -1475,6 +1476,91 @@ function prepareReleasedWake(): ReleasedWakeFixture {
     },
   };
 }
+
+describe.each(["aside", "canonical", "aside-with-invalid-canonical"] as const)(
+  "checkout with a %s Wake fence",
+  (layout) => {
+    function reopenFence(): {
+      readonly fixture: ReleasedWakeFixture;
+      readonly store: RetainedSessionStore;
+      readonly destination: string;
+      readonly database: string;
+    } {
+      const fixture = prepareReleasedWake();
+      const canonical = join(fixture.storeRoot, retainedSessionKey(TASK));
+      if (layout === "canonical") renameSync(dirname(fixture.fencedDatabase), canonical);
+      if (layout === "aside-with-invalid-canonical") mkdirSync(canonical);
+      const destination = join(fixture.root, "next-run");
+      mkdirSync(join(destination, "state"), { recursive: true });
+      const database = join(
+        layout === "canonical" ? canonical : dirname(fixture.fencedDatabase),
+        "opencode.db",
+      );
+      return {
+        fixture,
+        store: createRetainedSessionStore({ root: fixture.storeRoot }),
+        destination,
+        database,
+      };
+    }
+
+    it.each([
+      { kind: "resume", taskId: TASK },
+      { kind: "fork", sourceTaskId: TASK, boundary: { kind: "end" } },
+    ] as const satisfies readonly ContinuityIntent[])(
+      "reports a dedicated fresh-session notice for an explicit $kind",
+      (intent) => {
+        const { fixture, store, destination, database } = reopenFence();
+        const h = harness({ store });
+        h.service.declare(RUN, intent);
+
+        expect(seedContinuation(h.context, location(destination))).toBeUndefined();
+        expect(freshSessionNotice(h.service.outcome(RUN))).toBe("wake-predecessor-fenced");
+        expect(lines(h)).toMatchObject([
+          { action: intent.kind, outcome: "refused", reason: "wake-predecessor-fenced" },
+        ]);
+        expect(existsSync(runtimeDatabasePath(destination))).toBe(false);
+        expect(readFileSync(database)).toEqual(fixture.previousDatabase);
+      },
+    );
+
+    it("blocks an automatic Wake without replaying or exposing the fenced schedules", () => {
+      const { fixture, store, destination, database } = reopenFence();
+      const h = harness({ store });
+      h.service.declare(RUN, { kind: "resume", taskId: TASK, scheduled: true });
+
+      expect(() => seedContinuation(h.context, location(destination))).toThrow(
+        ScheduledWakeBlockedError,
+      );
+      const outcome = h.service.outcome(RUN);
+      expect(outcome).toEqual({ kind: "blocked", reason: "wake-predecessor-fenced" });
+      if (outcome?.kind !== "blocked") throw new Error("Expected blocked Wake outcome");
+      expect(blockedWakeMayRetry(outcome.reason)).toBe(false);
+      expect(lines(h)).toMatchObject([
+        { action: "resume", outcome: "blocked", reason: "wake-predecessor-fenced" },
+      ]);
+      const [event] = h.log.events;
+      if (event === undefined) throw new Error("Missing Wake evidence");
+      const persisted = formatActivityLogProofLine(event);
+      expect(persisted).toContain('"reason":"wake-predecessor-fenced"');
+      expect(persisted).not.toContain(fixture.root);
+      expect(persisted).not.toContain("Check task");
+      expect(store.listTaskIds()).toEqual([]);
+      expect(store.readEntry(TASK, () => SESSION)).toBeUndefined();
+      expect(existsSync(runtimeDatabasePath(destination))).toBe(false);
+      expect(readFileSync(database)).toEqual(fixture.previousDatabase);
+    });
+
+    it("keeps the ordinary missing-state outcome for another task", () => {
+      const { store, destination } = reopenFence();
+      const h = harness({ store });
+      h.service.declare(RUN, { kind: "resume", taskId: "another-task" });
+
+      expect(seedContinuation(h.context, location(destination))).toBeUndefined();
+      expect(freshSessionNotice(h.service.outcome(RUN))).toBe("previous-session-not-kept");
+    });
+  },
+);
 
 describe("retaining a settled run", () => {
   const run = {

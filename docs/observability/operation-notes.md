@@ -1341,8 +1341,11 @@ When a wake stops before handoff or a zero-row write confirms Keiko still holds 
 retention line records `skipped` with `wake-blocked` and keeps the original entry. If the lease
 write cannot confirm Keiko's hold or a release, it records `refused` with
 `wake-handoff-uncertain`. The predecessor's marker was synced before releasing the lease and
-keeps it ineligible after an interruption. After a confirmed release or an unconfirmed handoff,
-the fenced copy stays through settlement and successor publication. The store removes it once a
+keeps it ineligible after an interruption. Checkout records `wake-predecessor-fenced` for the
+task's marked canonical entry or separate fenced copy. A scheduled checkout stays `blocked` and
+does not retry the handoff. An explicit continuation refuses the earlier session and can start
+fresh from Coding History with the corresponding Workbench notice. After a confirmed release or
+an unconfirmed handoff, the fenced copy stays through settlement and successor publication. The store removes it once a
 durably published successor verifies and identifies that exact fence through its confirmed handoff,
 or the usual retention rules remove it. If successor retention fails, its existing closed refusal
 or failure outcome describes that attempt. A failed durability check counts the pending deletion as

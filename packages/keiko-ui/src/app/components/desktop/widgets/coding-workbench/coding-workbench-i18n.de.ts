@@ -106,6 +106,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Diese Aufgabe ist abgeschlossen. Deine nächste Nachricht öffnet sie wieder und setzt diesen Verlauf fort.",
   "codingWorkbench.runContext.freshSession.previous-session-not-kept":
     "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil die Sitzung des vorherigen Laufs nicht behalten wurde. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+  "codingWorkbench.runContext.freshSession.wake-predecessor-fenced":
+    "Eine geplante Fortsetzung ist möglicherweise schon angelaufen. Keiko hält die bisherige Sitzung geschlossen und wiederholt die geplante Fortsetzung nicht automatisch. Dieser Lauf hat mit einer neuen Sitzung begonnen. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
   "codingWorkbench.runContext.freshSession.runtime-changed":
     "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil sich Coding-Laufzeit oder Modell seit dem vorherigen Lauf geändert haben. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
   "codingWorkbench.runContext.freshSession.workspace-changed":

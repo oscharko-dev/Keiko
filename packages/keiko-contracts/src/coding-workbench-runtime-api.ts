@@ -1602,6 +1602,7 @@ export type CodingWorkbenchStartupMemoryWaitReason =
  */
 export const CODING_WORKBENCH_FRESH_SESSION_REASONS = [
   "previous-session-not-kept",
+  "wake-predecessor-fenced",
   "runtime-changed",
   "workspace-changed",
   "previous-session-unusable",

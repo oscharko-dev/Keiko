@@ -17,6 +17,7 @@ type NoticeKey = Parameters<CodingWorkbenchTranslate>[0];
 
 const FRESH_SESSION_KEYS = {
   "previous-session-not-kept": "codingWorkbench.runContext.freshSession.previous-session-not-kept",
+  "wake-predecessor-fenced": "codingWorkbench.runContext.freshSession.wake-predecessor-fenced",
   "runtime-changed": "codingWorkbench.runContext.freshSession.runtime-changed",
   "workspace-changed": "codingWorkbench.runContext.freshSession.workspace-changed",
   "previous-session-unusable": "codingWorkbench.runContext.freshSession.previous-session-unusable",

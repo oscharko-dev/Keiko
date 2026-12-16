@@ -1,7 +1,10 @@
 import { render, screen } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it } from "vitest";
-import { CODING_WORKBENCH_FRESH_SESSION_REASONS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import {
+  CODING_WORKBENCH_FRESH_SESSION_REASONS,
+  validateCodingWorkbenchRuntimeSnapshot,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   CodingRunContextNotice,
   FreshSessionNotice,
@@ -30,6 +33,25 @@ describe("the fresh-session notice", () => {
       expect(await axe(container)).toHaveNoViolations();
     },
   );
+
+  it("explains why a previous scheduled wake's session stays closed", () => {
+    const snapshot = validateCodingWorkbenchRuntimeSnapshot({
+      schemaVersion: "1",
+      state: "running",
+      revision: 1,
+      updatedAt: "2026-12-14T00:00:00.000Z",
+      runId: "run-1",
+      conversationId: "task-1",
+      freshSessionReason: "wake-predecessor-fenced",
+    });
+    expect(snapshot.ok).toBe(true);
+    if (!snapshot.ok) throw new Error("Expected the closed Wake recovery reason");
+    render(<FreshSessionNotice reason={freshSessionReasonOnDisplay(snapshot.value, "task-1")} />);
+
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("may already have started");
+    expect(notice).toHaveTextContent("will not replay the scheduled continuation automatically");
+  });
 
   it("gives every reason its own sentence", () => {
     const keys = CODING_WORKBENCH_FRESH_SESSION_REASONS.map(freshSessionNoticeKey);

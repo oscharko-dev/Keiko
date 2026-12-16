@@ -3498,8 +3498,13 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
       before writing the lease. The marker keeps the entry ineligible if the directory move is
       rolled back after an interruption. A zero-row write restores the predecessor only after
       verifying that Keiko still held the lease. A confirmed release or an unconfirmed handoff keeps
-      the predecessor fenced against resumption and automatic wakes. The store keeps that copy
-      through settlement and successor publication, including when retention fails. A successor
+      the predecessor fenced against resumption and automatic wakes. A continuation checkout
+      distinguishes the marker in the canonical entry or in the task's separate fenced copy
+      from missing retained state. The scheduled wake remains blocked. An explicit continuation
+      can start fresh from Coding History, and its Workbench notice explains that the earlier
+      scheduled continuation may have started and will not replay automatically. The store keeps
+      the fenced copy through settlement and successor publication, including when retention fails.
+      A successor
       must carry the confirmed handoff proof for that exact predecessor and native session. The
       store prunes that predecessor after the audited successor publishes with the prior schedule
       consent, its database verifies, and the store confirms durable publication. A fresh session for

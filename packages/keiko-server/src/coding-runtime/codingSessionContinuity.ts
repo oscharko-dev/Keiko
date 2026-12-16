@@ -68,6 +68,7 @@ export type ContinuityReason =
   | "no-session"
   | "no-task"
   | "no-retained-state"
+  | "wake-predecessor-fenced"
   | "expired"
   | "integrity-failed"
   | "version-changed"
@@ -173,6 +174,7 @@ const FRESH_SESSION_NOTICES: Readonly<
   disabled: null,
   "not-native-profile": null,
   "no-retained-state": "previous-session-not-kept",
+  "wake-predecessor-fenced": "wake-predecessor-fenced",
   "not-succeeded": "previous-session-not-kept",
   "no-session": "previous-session-not-kept",
   "no-task": "previous-session-not-kept",
@@ -436,6 +438,7 @@ const SESSION_CONTINUITY_OPERATION = defineActivityLogOperation({
         "no-session",
         "no-task",
         "no-retained-state",
+        "wake-predecessor-fenced",
         "expired",
         "integrity-failed",
         "version-changed",

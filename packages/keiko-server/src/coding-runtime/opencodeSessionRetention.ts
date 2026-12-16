@@ -292,7 +292,7 @@ export type CheckoutResult =
     }
   | {
       readonly ok: false;
-      readonly reason: RetentionRefusal | RetainedMemoryRefusal;
+      readonly reason: RetentionRefusal | RetainedMemoryRefusal | "wake-predecessor-fenced";
       /** The refusal can never become valid, so the entry was removed. */
       readonly removed: boolean;
     };
@@ -494,14 +494,11 @@ class Store {
     if (this.existingRoot() === undefined) {
       return { ok: false, reason: "no-retained-state", removed: false };
     }
-    const entry = join(this.root, retainedSessionKey(input.binding.taskId));
-    if (!existsSync(entry)) return { ok: false, reason: "no-retained-state", removed: false };
+    const { taskId } = input.binding;
+    const taskKey = retainedSessionKey(taskId);
+    const entry = join(this.root, taskKey);
     const manifest = this.readManifest(entry);
-    if (manifest === undefined) {
-      return this.hasWakeFence(entry)
-        ? { ok: false, reason: "no-retained-state", removed: false }
-        : this.refuse(input.binding.taskId, "integrity-failed");
-    }
+    if (manifest === undefined) return this.checkoutWithoutManifest(taskId, taskKey, entry);
     const refusal = this.bindingRefusal(manifest, input.binding, forkSource(input));
     if (
       input.purpose === "fork" &&
@@ -511,6 +508,19 @@ class Store {
     }
     if (refusal !== undefined) return this.refuse(input.binding.taskId, refusal);
     return this.copyOut(entry, manifest, input);
+  }
+
+  private checkoutWithoutManifest(taskId: string, taskKey: string, entry: string): CheckoutResult {
+    // A valid canonical successor takes priority. Without a readable manifest, an interrupted
+    // rename can leave the marker here or under its task's separate fence name.
+    const fenced =
+      this.hasWakeFence(entry) ||
+      readdirSync(this.root).some(
+        (name) => wakeFenceTaskKey(name) === taskKey && this.hasWakeFence(join(this.root, name)),
+      );
+    if (fenced) return { ok: false, reason: "wake-predecessor-fenced", removed: false };
+    if (existsSync(entry)) return this.refuse(taskId, "integrity-failed");
+    return { ok: false, reason: "no-retained-state", removed: false };
   }
 
   public remove(taskId: string, options?: RetainedSessionRemovalOptions): void {

@@ -97,6 +97,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This task is completed. Your next message reopens it and continues this conversation.",
   "codingWorkbench.runContext.freshSession.previous-session-not-kept":
     "This run started a fresh session because the previous run's session was not kept. It continues from the task's history, and every change in the workspace stays.",
+  "codingWorkbench.runContext.freshSession.wake-predecessor-fenced":
+    "This run started a fresh session because a scheduled continuation may already have started. Keiko keeps the previous session closed and will not replay the scheduled continuation automatically. The task continues from its history, and every change in the workspace stays.",
   "codingWorkbench.runContext.freshSession.runtime-changed":
     "This run started a fresh session because the coding runtime or model changed since the previous run. It continues from the task's history, and every change in the workspace stays.",
   "codingWorkbench.runContext.freshSession.workspace-changed":
