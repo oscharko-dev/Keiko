@@ -1,5 +1,6 @@
 import {
   callerAdmittedRequest,
+  observeTransportFailure,
   settleCallerAttempt,
   settleFailedCallerAttempt,
   onceCallerReservation,
@@ -123,8 +124,8 @@ export interface GatewaySpendBudget {
 }
 
 export interface GatewaySpendReservation {
-  /** Missing usage retains the full upper reservation, including cancellation or process loss. */
-  settle(usage: UsageMetadata | undefined): void;
+  /** Missing usage retains the upper reservation unless transport handoff never took place. */
+  settle(usage: UsageMetadata | undefined, dispatched?: false): void;
 }
 
 function completeTransportUsage(
@@ -3100,7 +3101,7 @@ export class Gateway {
     correlationId: string,
     attemptState: CorrectionAdmission,
   ): ReturnType<Gateway["reserveAdapterAttempt"]> {
-    let dispatched = false;
+    let providerAttemptObserved = false;
     const redispatch: AttemptAnnouncement =
       this.outageWindowMs(request) > 0 ? "retries-failed" : undefined;
     const reserve = (
@@ -3118,7 +3119,7 @@ export class Gateway {
         capability,
         correlationId,
         (observed): void => {
-          dispatched ||= observed;
+          providerAttemptObserved ||= observed;
         },
         announced,
         input.promptTokens,
@@ -3129,10 +3130,13 @@ export class Gateway {
         ...request,
         attemptAdmission: reserve,
         [transportAttemptAdmission]: reserve,
+        [observeTransportFailure]: (): void => {
+          providerAttemptObserved = true;
+        },
       },
       callerReservation: undefined,
       reservation: undefined,
-      dispatchObserved: (): boolean => dispatched,
+      dispatchObserved: (): boolean => providerAttemptObserved,
     };
   }
 
@@ -3160,7 +3164,8 @@ export class Gateway {
       settle(usage, dispatched, outputState): void {
         observeDispatch(dispatched);
         try {
-          spend?.settle(completeTransportUsage(usage));
+          if (dispatched) spend?.settle(completeTransportUsage(usage));
+          else spend?.settle(undefined, false);
         } finally {
           settleCallerAttempt(caller, usage, dispatched, outputState);
         }

@@ -226,6 +226,8 @@ export interface GatewayFetchOptions extends RequestInit {
    * `prepareBody`. A throw fails that request before any byte of it is written.
    */
   readonly prepareAttemptBody?: (() => string) | undefined;
+  /** Trusted, non-throwing observer called before queuing a request or handing it to opaque fetch. */
+  readonly onAttemptDispatch?: (() => void) | undefined;
   /** Use configured native TLS trust initially and never perform an automatic fallback attempt. */
   readonly singleAttempt?: boolean | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
@@ -252,7 +254,7 @@ export interface GatewayFetchOptions extends RequestInit {
 }
 
 type PreparedRequestInit = RequestInit &
-  Pick<GatewayFetchOptions, "prepareHeaders" | "prepareBody">;
+  Pick<GatewayFetchOptions, "prepareHeaders" | "prepareBody" | "onAttemptDispatch">;
 
 function dispatchHeaderRecord(init: PreparedRequestInit): Record<string, string> {
   init.signal?.throwIfAborted();
@@ -265,7 +267,12 @@ function dispatchHeaderRecord(init: PreparedRequestInit): Record<string, string>
 }
 
 function preparedFetchInit(init: PreparedRequestInit): RequestInit {
-  const { prepareHeaders: _prepareHeaders, prepareBody: _prepareBody, ...rest } = init;
+  const {
+    prepareHeaders: _prepareHeaders,
+    prepareBody: _prepareBody,
+    onAttemptDispatch: _onAttemptDispatch,
+    ...rest
+  } = init;
   if (_prepareHeaders === undefined) return rest;
   const headers = dispatchHeaderRecord(init);
   return { ...rest, headers, ...(_prepareBody === undefined ? {} : { body: preparedBody(init) }) };
@@ -330,6 +337,7 @@ function endConnectedRequest(
     for (const [name, value] of Object.entries(nodeBodyHeaders(init.method, headers, body))) {
       req.setHeader(name, value);
     }
+    init.onAttemptDispatch?.();
     req.end(body);
   } catch (error) {
     // Reject with the original policy error so the caller can distinguish a held/refused send.
@@ -352,6 +360,7 @@ function endNodeRequest(
   transformHeaders?: TransformWireHeaders,
 ): void {
   if (init.prepareBody === undefined) {
+    init.onAttemptDispatch?.();
     req.end(wire.body);
     return;
   }
@@ -1723,7 +1732,9 @@ function attemptPrimaryFetch(
   }
   if (typeof responseLimit !== "number")
     throw new TypeError("SSE event budgets require the governed HTTP response stream.");
-  return doFetch(url, preparedFetchInit(init));
+  const prepared = preparedFetchInit(init);
+  init.onAttemptDispatch?.();
+  return doFetch(url, prepared);
 }
 
 // Everything the direct (non-proxied) transport needs for one call, grouped so the two helpers
@@ -2040,17 +2051,16 @@ function planGatewayProxy(
 // that actually connects to it. Following a Location with a raw fetch would bypass that boundary
 // entirely (#3348 audit).
 function gatewayRequestInit(
-  rest: RequestInit,
+  request: PreparedRequestInit & Pick<GatewayFetchOptions, "prepareAttemptBody">,
   timeoutMs: number | undefined,
-  prepareHeaders: GatewayFetchOptions["prepareHeaders"],
   prepareBody: GatewayFetchOptions["prepareBody"],
 ): PreparedRequestInit {
+  const { prepareAttemptBody: _prepareAttemptBody, prepareBody: _prepareBody, ...rest } = request;
   const composedSignal = composeSignal(rest.signal, timeoutMs);
   return {
     ...rest,
     redirect: "manual",
     ...(composedSignal === undefined ? {} : { signal: composedSignal }),
-    ...(prepareHeaders === undefined ? {} : { prepareHeaders }),
     ...(prepareBody === undefined ? {} : { prepareBody }),
   };
 }
@@ -2119,9 +2129,6 @@ async function performGatewayFetch(
     fetchImpl,
     useCaFallback,
     singleAttempt = false,
-    prepareHeaders,
-    prepareBody,
-    prepareAttemptBody,
     egress,
     timeoutMs,
     maxResponseBytes,
@@ -2131,12 +2138,7 @@ async function performGatewayFetch(
   } = options;
   const responseLimit = responseLimitOf(maxResponseBytes, maxSseEventBytes);
   const log = resolveLogSink(logOption);
-  const init = gatewayRequestInit(
-    rest,
-    timeoutMs,
-    prepareHeaders,
-    attemptBody(options) ?? oneUseBody({ ...options, prepareBody }),
-  );
+  const init = gatewayRequestInit(rest, timeoutMs, attemptBody(options) ?? oneUseBody(options));
   const plan = planGatewayProxy(url, fetchImpl, egress, log);
   refuseUndelegatedProxiedHostnameEgress(plan.target, plan.proxy, egress);
   refuseUnpinnableResearchEgress(plan.proxy, egress);

@@ -735,6 +735,7 @@ describe("gatewayFetch", () => {
       const proxy = connectToFixture(originPort, target);
       const proxySockets = trackSockets(proxy);
       const proxyPort = await listen(proxy);
+      const onAttemptDispatch = vi.fn();
       const prepareAttemptBody = vi.fn(() => {
         if (!matchesCertificate) throw new Error("Unexpected body preparation for fixture");
         return "{}";
@@ -744,16 +745,19 @@ describe("gatewayFetch", () => {
           method: "POST",
           prepareHeaders: () => new Headers(),
           prepareAttemptBody,
+          onAttemptDispatch,
           egress: { httpsProxy: `https://localhost:${String(proxyPort)}`, caBundlePath },
         });
         if (matchesCertificate) {
           expect((await pending).status).toBe(204);
           expect(received).toHaveBeenCalledExactlyOnceWith("POST");
           expect(prepareAttemptBody).toHaveBeenCalledOnce();
+          expect(onAttemptDispatch).toHaveBeenCalledOnce();
         } else {
           await expect(pending).rejects.toMatchObject({ code: "ERR_TLS_CERT_ALTNAME_INVALID" });
           expect(received).not.toHaveBeenCalled();
           expect(prepareAttemptBody).not.toHaveBeenCalled();
+          expect(onAttemptDispatch).not.toHaveBeenCalled();
         }
       } finally {
         for (const socket of proxySockets) socket.destroy();
@@ -832,11 +836,13 @@ describe("gatewayFetch reads a per-request body for every physical request", () 
     });
     const originPort = await listen(origin);
     const prepared: string[] = [];
+    const onAttemptDispatch = vi.fn();
     try {
       await expect(
         unloggedGatewayFetch(`https://127.0.0.1:${String(originPort)}/attempt-body`, {
           method: "POST",
           useCaFallback: true,
+          onAttemptDispatch,
           timeoutMs: 1_000,
           prepareHeaders: () => new Headers({ "content-type": "application/json" }),
           prepareAttemptBody: () => {
@@ -846,6 +852,7 @@ describe("gatewayFetch reads a per-request body for every physical request", () 
         }),
       ).rejects.toMatchObject({ code: "TLS_CA_FAILURE" });
       expect(prepared).toEqual([]);
+      expect(onAttemptDispatch).not.toHaveBeenCalled();
     } finally {
       for (const socket of originSockets) socket.destroy();
       await close(origin);
@@ -864,6 +871,7 @@ describe("gatewayFetch reads a per-request body for every physical request", () 
     const received: string[] = [];
     const context = createSecureContext({ key: TEST_TLS_KEY, cert: TEST_TLS_CERT });
     let handshakes = 0;
+    const onAttemptDispatch = vi.fn();
     const origin = createHttpsServer(
       {
         key: TEST_TLS_KEY,
@@ -893,6 +901,7 @@ describe("gatewayFetch reads a per-request body for every physical request", () 
           method: "POST",
           prepareHeaders: () => new Headers({ "content-type": "application/json" }),
           prepareAttemptBody,
+          onAttemptDispatch,
           timeoutMs: 2_000,
           egress: { caBundlePath, ...(proxy ? { httpProxy: address } : {}) },
           singleAttempt: transport === "configured CA" || transport === "explicit native fetch",
@@ -901,6 +910,7 @@ describe("gatewayFetch reads a per-request body for every physical request", () 
       );
       expect(response.status).toBe(204);
       expect(prepareAttemptBody).toHaveBeenCalledOnce();
+      expect(onAttemptDispatch).toHaveBeenCalledOnce();
       expect(received.join("")).toBe(
         JSON.stringify({ handshakes: transport === "CA fallback" ? 2 : 1 }),
       );

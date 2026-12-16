@@ -3,6 +3,7 @@ import { physicalSendRequest, SendHeldError } from "./gateway-physical-send.js";
 import type { ContentRedactionPolicy } from "@oscharko-dev/keiko-contracts";
 import {
   callerAdmittedRequest,
+  observeTransportFailure,
   onceCallerReservation,
   settleCallerAttempt,
   settleFailedCallerAttempt,
@@ -1695,10 +1696,9 @@ interface LateSend {
   /** Whether `error` is the caller's own refusal raised at the last preparation. */
   readonly refused: (error: unknown) => boolean;
   readonly reservation: () => ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>>;
-  /** The send's reservation, taken now when the transport failed before the body was prepared. */
-  readonly reservedForFailure: () => ReturnType<
-    NonNullable<GatewayCallRequest["attemptAdmission"]>
-  >;
+  readonly markDispatched: () => void;
+  readonly dispatched: () => boolean;
+  readonly observeFailure: (() => void) | undefined;
 }
 
 function apiKeyHeaders(config: ModelProviderConfig): Record<string, string> {
@@ -2489,6 +2489,7 @@ export class OpenAiAdapter implements ProviderAdapter {
         prepareHeaders: () =>
           new Headers({ "content-type": "application/json", ...apiKeyHeaders(config) }),
         prepareAttemptBody: late.body,
+        onAttemptDispatch: late.markDispatched,
         signal: deadline.signal,
         fetchImpl: this.deps.fetchImpl,
         log: this.log,
@@ -2525,13 +2526,12 @@ export class OpenAiAdapter implements ProviderAdapter {
     secrets: readonly string[],
   ): unknown {
     if (late.refused(error)) {
-      settleFailedCallerAttempt(late.reservation(), error, false);
+      settleFailedCallerAttempt(late.reservation(), error, late.dispatched());
       return error;
     }
     const failure = this.mapDispatchError(error, config, signal, secrets);
-    // A transport failure before the body's preparation still reached for
-    // the provider: it is reserved and settled as dispatched, so the breaker counts it as before.
-    settleFailedCallerAttempt(late.reservedForFailure(), failure, true);
+    late.observeFailure?.();
+    settleFailedCallerAttempt(late.reservation(), failure, late.dispatched());
     return failure;
   }
 
@@ -2564,6 +2564,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       ),
     );
     let reservation: ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>>;
+    let dispatched = false;
     const raised = new Set<unknown>();
     const prepare = (): string => {
       const sent = physicalSendRequest(request);
@@ -2581,7 +2582,11 @@ export class OpenAiAdapter implements ProviderAdapter {
       },
       refused: (error) => raised.has(error),
       reservation: () => reservation,
-      reservedForFailure: () => (reservation ??= this.transportReservation(request, shape.config)),
+      markDispatched: (): void => {
+        dispatched = true;
+      },
+      dispatched: () => dispatched,
+      observeFailure: request[observeTransportFailure],
     };
   }
 

@@ -152,6 +152,24 @@ afterEach(() => {
 });
 
 describe("shared persistent model spend admission", () => {
+  it("refunds an unused reservation without recording invented provider usage", () => {
+    const spend = budget();
+    const unused = spend.reserve(capability, request, "not-dispatched");
+
+    unused.settle(undefined, false);
+    unused.settle(undefined);
+
+    expect(events.at(-1)).toMatchObject({
+      op: "gateway.spend.settled",
+      correlationId: "not-dispatched",
+      extra: { chargedNanoUsd: 0, measured: false, boundExceeded: false },
+    });
+    spend.reserve(capability, request, "dispatched-without-usage").settle(undefined);
+    expect(() => spend.reserve(capability, request, "still-charged")).toThrow(
+      "spend-budget-exceeded",
+    );
+  });
+
   // #4068: the lazily opened ledger was never closed, so on Windows its SQLite file kept the state
   // directory from being removed after the server's dependencies were disposed.
   it("closes its ledger on demand, releases the file, and reopens it with its charges", () => {
