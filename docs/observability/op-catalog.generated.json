@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "c476e675a6f870352bcc82523b74f1dbacb973efc1df28e47e48d563862b652e",
+    "catalogDigest": "374194881e70e1b36bf5b141db8f4dc149c0028c5dc1e6dd3f1dc6b51ade9073",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -13963,8 +13963,8 @@
         "failureClasses": ["coding-runtime-jira-pod"],
         "proofIds": ["coding-runtime.jira-pod.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingJiraPodBinding.ts:376",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingJiraPodBinding.ts:506"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingJiraPodBinding.ts:380",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingJiraPodBinding.ts:510"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -15685,6 +15685,7 @@
               "pod-runtime-unsupported",
               "jira-pod-unavailable",
               "github-pod-unavailable",
+              "mcp-runtime-unsupported",
               "mcp-server-name-reserved",
               "mcp-server-unavailable",
               "retry-selection-widened",
@@ -15717,8 +15718,8 @@
             "maxLength": 128
           }
         },
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:204",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:438"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:205",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:441"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -22049,7 +22050,7 @@
         "proofIds": ["coding-sidecar.gateway.readiness-insufficient.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-sidecar-gateway.ts:505",
-        "emitterSites": ["packages/keiko-server/src/coding-sidecar-gateway.ts:6038"]
+        "emitterSites": ["packages/keiko-server/src/coding-sidecar-gateway.ts:6077"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -22309,7 +22310,7 @@
         "proofIds": ["coding-sidecar.gateway.request-validated.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-sidecar-gateway.ts:430",
-        "emitterSites": ["packages/keiko-server/src/coding-sidecar-gateway.ts:7076"]
+        "emitterSites": ["packages/keiko-server/src/coding-sidecar-gateway.ts:7115"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -22450,7 +22451,7 @@
         "proofIds": ["coding-sidecar.gateway.skill-attached.line"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/coding-sidecar-gateway.ts:480",
-        "emitterSites": ["packages/keiko-server/src/coding-sidecar-gateway.ts:7009"]
+        "emitterSites": ["packages/keiko-server/src/coding-sidecar-gateway.ts:7048"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -22749,7 +22750,7 @@
         "proofIds": ["coding-sidecar.gateway.usage-settled.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-sidecar-gateway.ts:902",
-        "emitterSites": ["packages/keiko-server/src/coding-sidecar-gateway.ts:5389"]
+        "emitterSites": ["packages/keiko-server/src/coding-sidecar-gateway.ts:5428"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -144819,7 +144820,7 @@
     {
       "op": "coding-runtime.jira-pod",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/codingJiraPodBinding.ts:379",
+      "site": "packages/keiko-server/src/coding-runtime/codingJiraPodBinding.ts:383",
       "package": "keiko-server"
     },
     {
@@ -145055,7 +145056,7 @@
     {
       "op": "coding-runtime.operation.refused",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:176",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:177",
       "package": "keiko-server"
     },
     {
@@ -146380,7 +146381,7 @@
     {
       "op": "gateway.readiness",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-sidecar-gateway.ts:6140",
+      "site": "packages/keiko-server/src/coding-sidecar-gateway.ts:6179",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

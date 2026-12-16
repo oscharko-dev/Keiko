@@ -894,6 +894,7 @@ function admittedOpenCodeMcpRequest(
     admitted.mcpServerDefinitions,
     admitted.mcpServers,
     admitted.retryPredecessorIdentities,
+    input.configuredMcpSelection,
   );
   if (admitted.mcpServerDefinitions !== undefined) refuseReservedPodServerNames(admitted);
   return admitted;

@@ -75,7 +75,6 @@ import {
   CodingRuntimeLaunchRejectedError,
   CodingRuntimeMcpServerNameReservedError,
   CodingRuntimeMcpServerUnavailableError,
-  CodingRuntimeRetryBindingChangedError,
   refusedLaunch,
 } from "./launchFailure.js";
 import { CODING_MEMORY_SERVER_NAME, type CodingMemoryRecall } from "./codingMemoryRecallMcp.js";
@@ -1191,7 +1190,7 @@ describe("production OpenCode backend composition", () => {
       expect(backend.configuredMcpSelection).toBe("unavailable");
       expect(backend.admitMcpServers?.(request)).toBe(request);
       expect(() => backend.admitMcpServers?.({ ...request, mcpServers: ["docs"] })).toThrow(
-        CodingRuntimeMcpServerUnavailableError,
+        /^mcp-runtime-unsupported$/u,
       );
     } finally {
       rmSync(root, { force: true, recursive: true });
@@ -1215,7 +1214,7 @@ describe("production OpenCode backend composition", () => {
       const empty = { ...input.request, mcpServers: [] };
       expect(backend.admitMcpServers?.(empty)).toBe(empty);
       expect(() => backend.admitMcpServers?.({ ...input.request, mcpServers: ["docs"] })).toThrow(
-        CodingRuntimeMcpServerUnavailableError,
+        /^mcp-runtime-unsupported$/u,
       );
       const run = backend.createRun(input);
       expect(registry).not.toHaveBeenCalled();
@@ -1226,12 +1225,12 @@ describe("production OpenCode backend composition", () => {
   });
 
   it.each([
-    [undefined, CodingRuntimeMcpServerUnavailableError],
-    [{ mcpServers: { docs: "a".repeat(64) } }, CodingRuntimeMcpServerUnavailableError],
-    ["unrecorded", CodingRuntimeRetryBindingChangedError],
+    [undefined, /^mcp-runtime-unsupported$/u],
+    [{ mcpServers: { docs: "a".repeat(64) } }, /^mcp-runtime-unsupported$/u],
+    ["unrecorded", /^retry-binding-changed$/u],
   ] as const)(
     "refuses an explicit MCP selection on Windows Direct with predecessor %j",
-    (predecessor, error) => {
+    (predecessor, reason) => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-windows-direct-")));
       try {
         const input = runInput(root);
@@ -1247,8 +1246,8 @@ describe("production OpenCode backend composition", () => {
           mcpServers: ["docs"],
           retryPredecessorIdentities: predecessor,
         };
-        expect(() => backend.admitMcpServers?.(request)).toThrow(error);
-        expect(() => backend.createRun({ ...input, request })).toThrow(error);
+        expect(() => backend.admitMcpServers?.(request)).toThrow(reason);
+        expect(() => backend.createRun({ ...input, request })).toThrow(reason);
         expect(registry).not.toHaveBeenCalled();
       } finally {
         rmSync(root, { force: true, recursive: true });

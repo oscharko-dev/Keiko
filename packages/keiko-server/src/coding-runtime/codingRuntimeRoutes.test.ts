@@ -751,6 +751,57 @@ describe("coding runtime routes", () => {
     expect(line).toMatchObject({ correlationId: "start-corr-ew", errorKind: "conflict" });
   });
 
+  it.each(["start", "retry"] as const)(
+    "returns and logs an unsupported configured MCP surface on %s",
+    async (operation) => {
+      const session = pairedAppSession();
+      const records: { readonly op: string }[] = [];
+      const deps = runtime({
+        codingAppSessionChannel: session.channel,
+        activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
+      });
+      const orchestrator = deps.codingRuntimeOrchestrator;
+      if (orchestrator === undefined) throw new Error("Runtime fixture missing its orchestrator");
+      vi.spyOn(orchestrator, operation).mockResolvedValue({
+        ok: false,
+        failureCode: "mcp-runtime-unsupported",
+        runId: "refused-run",
+      });
+      const path = "/api/coding-workbench/runtime/runs";
+      const retry = operation === "retry";
+      const request = context(
+        "{}",
+        retry ? { runId: "run-1" } : {},
+        retry ? `${path}/run-1/retry` : path,
+        session.cookie,
+        "mcp-refusal-corr",
+      );
+      const handle = retry ? handleCodingRuntimeRetry : handleCreateCodingRuntimeRun;
+      const refused = await handle(request, deps);
+      expect(refused.status).toBe(409);
+      expect(refused.body).toEqual({
+        error: {
+          code: "CODING_RUNTIME_MCP_RUNTIME_UNSUPPORTED",
+          message: "Runtime request was rejected.",
+          correlationId: "mcp-refusal-corr",
+        },
+      });
+      expect(records.filter((event) => event.op === "coding-runtime.operation.refused")).toEqual([
+        expect.objectContaining({
+          errorKind: "conflict",
+          correlationId: "mcp-refusal-corr",
+          extra: {
+            completeness: "complete",
+            loss: "none",
+            operation,
+            runId: "refused-run",
+            reason: "mcp-runtime-unsupported",
+          },
+        }),
+      ]);
+    },
+  );
+
   // A retry mints a NEW run against the predecessor named in the URL; when the runtime refuses it
   // after minting, every cause line is keyed to the new run. Keyed on the URL's predecessor, the
   // refusal line and the cause again shared no key (review of PR #3452).

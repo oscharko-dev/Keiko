@@ -1869,6 +1869,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Nothing was started ({code}). A Pod or MCP server this run started with is not available as it was. Restore it (Pods in Knowledge Pods, MCP servers in Settings) and retry, or start a new task to choose others.",
   "codingWorkbench.alert.startRefusedRetryBindingChanged":
     "Nothing was started ({code}). A Pod or MCP server this run started with has changed or can no longer be used as it was, so this run cannot be retried. Start a new task to choose again.",
+  "codingWorkbench.alert.startRefusedMcpRuntime":
+    "Nothing was started ({code}). This coding runtime cannot use configured MCP servers. Start again without an MCP server selection.",
   "codingWorkbench.alert.startRefusedMcpServerUnavailable":
     "Nothing was started ({code}). An MCP server selected for this task is not available as it was chosen: it was turned off, removed or changed in Settings. Open Connectors, remove it or choose it again, then start again.",
   "codingWorkbench.alert.startRefusedMcpServerNameReserved":

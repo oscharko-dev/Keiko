@@ -710,7 +710,7 @@ The qualified backend reports its configured MCP selection policy in Workbench r
 runtime with a configured registry starts with its enabled servers. A qualified Windows mapped
 runtime starts with no picks and admits only the named selections. The Workbench shows no
 configured MCP switches for a runtime that cannot serve them. A named selection on that runtime
-is refused before consuming the start confirmation.
+is refused as `mcp-runtime-unsupported` before consuming the start confirmation.
 
 A native managed MCP write requires the owning run's recovery callback before dispatch. A lost,
 malformed or error result after invoking the write, including observed cancellation, synchronously

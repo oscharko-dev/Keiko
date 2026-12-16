@@ -1940,8 +1940,10 @@ An unavailable status read carries `frames` and `causeChain`.
 The native profile accepts the first turn at once and defers the prompt without holding the
 request. The prompt goes on after `timed-out` or `unavailable`, and a server still starting can
 join a later prompt. Stop ends the wait without posting the prompt, so the next turn waits again.
-A missing, disabled or unsupported named server refuses Start with `mcp-server-unavailable`
-during admission. The Windows mapped profile admits configured servers only from an explicit
+A runtime without a configured MCP surface refuses a named server selection with
+`mcp-runtime-unsupported` during admission. A missing, disabled or unsupported server on a
+runtime with that surface refuses Start with `mcp-server-unavailable`. The Windows mapped profile
+admits configured servers only from an explicit
 selection. Start requires every selected server to connect and the authenticated gateway readiness
 request to offer at least one declared tool per server. A timed-out or unavailable wait or a
 missing tool offer refuses Start with `mcp-server-unavailable` before the task prompt is posted.
