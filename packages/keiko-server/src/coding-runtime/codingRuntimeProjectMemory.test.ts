@@ -232,6 +232,23 @@ describe("memories a Coding run used", () => {
     ["Please review logs. Go check the Prettier formatter.", PROJECT_FACT_ID],
     ["Go use the Prettier formatter.", PROJECT_FACT_ID],
     ['Click the "Go" button for the Prettier formatter.', PROJECT_FACT_ID],
+    ["We use Go for the launch button. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ['Click the "CI toggle" and check the Prettier formatter.', PROJECT_FACT_ID],
+    ['Click "CI" and check the Prettier formatter.', PROJECT_FACT_ID],
+    ["Click CI and check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Tap the CI and check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Klicke auf CI. Prüfe den Prettier-Formatter.", PROJECT_FACT_ID],
+    ['Click the "CI". Explain CI.', "mem-ci-topic"],
+    ["Read the file at use/Go. Check Prettier.", PROJECT_FACT_ID],
+    ["Go in this workspace—use Prettier to format the README.", PROJECT_FACT_ID],
+    ['Die Schaltfläche heißt "CI". Prüfe den Prettier-Formatter.', PROJECT_FACT_ID],
+    ["Explain how we use Prettier in this project:\nGo check the README.", PROJECT_FACT_ID],
+    [
+      "Explain how the Go board game uses black stones in this project. Check Prettier.",
+      PROJECT_FACT_ID,
+    ],
+    ["Go is a board game, and this compiler visualizes matches. Check Prettier.", PROJECT_FACT_ID],
+    ["How does CI run when the button is disabled?", "mem-ci-topic"],
     ["Go is a board game. Check the Prettier formatter.", PROJECT_FACT_ID],
     ["Go is our runtime toggle. Check the Prettier formatter.", PROJECT_FACT_ID],
     ["Go compiler is our runtime toggle. Check the Prettier formatter.", PROJECT_FACT_ID],
@@ -277,6 +294,8 @@ describe("memories a Coding run used", () => {
     ['Die Beschreibung endet mit "Go". Prüfe den Prettier-Formatter.', PROJECT_FACT_ID],
     ["What is Go?", "mem-go-topic"],
     ["Was ist Go?", "mem-go-topic"],
+    ["What do we know about Go?", "mem-go-topic"],
+    ["Was wissen wir über Go?", "mem-go-topic"],
     ["Explain Go.", "mem-go-topic"],
     ["Use Go.", "mem-go-topic"],
     ["Erkläre Go.", "mem-go-topic"],
@@ -292,6 +311,16 @@ describe("memories a Coding run used", () => {
     ['Use "Go" in this project.', "mem-go-topic"],
     ['Inspect the "CI runner" in our project.', "mem-ci-topic"],
     ["Explain how we use Go in this project.", "mem-go-topic"],
+    ["Explain how we use Go in this project and give examples.", "mem-go-topic"],
+    ["Erkläre, wie wir Go im Projekt nutzen, und nenne Beispiele.", "mem-go-topic"],
+    ["Explain CI.", "mem-ci-topic"],
+    ['Explain "CI".', "mem-ci-topic"],
+    ["Explain how our project uses Go and CI.", ["mem-go-topic", "mem-ci-topic"]],
+    [
+      'Go is our programming language. Click the "CI toggle" and check the Prettier formatter.',
+      ["mem-go-topic", PROJECT_FACT_ID],
+    ],
+    ["Go check the compiler for this project. Check the Prettier formatter.", PROJECT_FACT_ID],
     [
       "Explain how we use Go in this project. The launcher uses a circle as its emblem.",
       "mem-go-topic",
@@ -311,6 +340,7 @@ describe("memories a Coding run used", () => {
     const vault = vaultWithProjectFact("/repo");
     addProjectFact(vault, "/repo", "mem-go-topic" as MemoryId, "Go uses isolated sockets.");
     addProjectFact(vault, "/repo", "mem-ci-topic" as MemoryId, "CI records every deployment.");
+    addProjectFact(vault, "/repo", "mem-ci-label" as MemoryId, 'This caption is "CI".');
     addProjectFact(vault, "/repo", "mem-go-verb" as MemoryId, "Go find the laundry basket.");
     addProjectFact(vault, "/repo", "mem-go-label-en" as MemoryId, 'The caption is "Go".');
     addProjectFact(
@@ -325,7 +355,9 @@ describe("memories a Coding run used", () => {
       taskIntent: question,
       scopes,
     });
-    expect(recalled?.includedMemoryIds).toEqual([expected]);
+    const ids = typeof expected === "string" ? [expected] : expected;
+    expect(recalled?.includedMemoryIds).toHaveLength(ids.length);
+    expect(recalled?.includedMemoryIds).toEqual(expect.arrayContaining(ids));
   });
 
   it("uses a decision's delivered reason to match a short coding term", async () => {

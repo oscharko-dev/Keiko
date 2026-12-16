@@ -147,6 +147,26 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ["Please review logs. Go check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Go use the Prettier formatter.", PROJECT_FACT_BODY],
     ['Click the "Go" button for the Prettier formatter.', PROJECT_FACT_BODY],
+    ["We use Go for the launch button. Check the Prettier formatter.", PROJECT_FACT_BODY],
+    ['Click the "CI toggle" and check the Prettier formatter.', PROJECT_FACT_BODY],
+    ['Click "CI" and check the Prettier formatter.', PROJECT_FACT_BODY],
+    ["Click CI and check the Prettier formatter.", PROJECT_FACT_BODY],
+    ["Tap the CI and check the Prettier formatter.", PROJECT_FACT_BODY],
+    ["Klicke auf CI. Prüfe den Prettier-Formatter.", PROJECT_FACT_BODY],
+    ['Click the "CI". Explain CI.', "CI records every deployment."],
+    ["Read the file at use/Go. Check Prettier.", PROJECT_FACT_BODY],
+    ["Go in this workspace—use Prettier to format the README.", PROJECT_FACT_BODY],
+    ['Die Schaltfläche heißt "CI". Prüfe den Prettier-Formatter.', PROJECT_FACT_BODY],
+    ["Explain how we use Prettier in this project:\nGo check the README.", PROJECT_FACT_BODY],
+    [
+      "Explain how the Go board game uses black stones in this project. Check Prettier.",
+      PROJECT_FACT_BODY,
+    ],
+    [
+      "Go is a board game, and this compiler visualizes matches. Check Prettier.",
+      PROJECT_FACT_BODY,
+    ],
+    ["How does CI run when the button is disabled?", "CI records every deployment."],
     ["Go is a board game. Check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Go is our runtime toggle. Check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Go compiler is our runtime toggle. Check the Prettier formatter.", PROJECT_FACT_BODY],
@@ -192,6 +212,8 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ['Die Beschreibung endet mit "Go". Prüfe den Prettier-Formatter.', PROJECT_FACT_BODY],
     ["What is Go?", "Go uses isolated sockets."],
     ["Was ist Go?", "Go uses isolated sockets."],
+    ["What do we know about Go?", "Go uses isolated sockets."],
+    ["Was wissen wir über Go?", "Go uses isolated sockets."],
     ["Explain Go.", "Go uses isolated sockets."],
     ["Use Go.", "Go uses isolated sockets."],
     ["Erkläre Go.", "Go uses isolated sockets."],
@@ -213,6 +235,19 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ['Use "Go" in this project.', "Go uses isolated sockets."],
     ['Inspect the "CI runner" in our project.', "CI records every deployment."],
     ["Explain how we use Go in this project.", "Go uses isolated sockets."],
+    ["Explain how we use Go in this project and give examples.", "Go uses isolated sockets."],
+    ["Erkläre, wie wir Go im Projekt nutzen, und nenne Beispiele.", "Go uses isolated sockets."],
+    ["Explain CI.", "CI records every deployment."],
+    ['Explain "CI".', "CI records every deployment."],
+    [
+      "Explain how our project uses Go and CI.",
+      ["Go uses isolated sockets.", "CI records every deployment."],
+    ],
+    [
+      'Go is our programming language. Click the "CI toggle" and check the Prettier formatter.',
+      ["Go uses isolated sockets.", PROJECT_FACT_BODY],
+    ],
+    ["Go check the compiler for this project. Check the Prettier formatter.", PROJECT_FACT_BODY],
     [
       "Explain how we use Go in this project. The launcher uses a circle as its emblem.",
       "Go uses isolated sockets.",
@@ -237,6 +272,7 @@ describe("MemoriaViva recall in a native Coding run", () => {
       const vault = vaultWithProjectFact("/repo");
       addProjectFact(vault, "/repo", "mem-go-topic" as MemoryId, "Go uses isolated sockets.");
       addProjectFact(vault, "/repo", "mem-ci-topic" as MemoryId, "CI records every deployment.");
+      addProjectFact(vault, "/repo", "mem-ci-label" as MemoryId, 'This caption is "CI".');
       addProjectFact(vault, "/repo", "mem-go-verb" as MemoryId, "Go find the laundry basket.");
       addProjectFact(vault, "/repo", "mem-go-label-en" as MemoryId, 'The caption is "Go".');
       addProjectFact(
@@ -256,11 +292,12 @@ describe("MemoriaViva recall in a native Coding run", () => {
       if (binding === undefined) throw new Error("Expected a binding.");
       try {
         const answer = await ask(recall.connections(undefined, binding, authority()), question);
+        const expected = typeof body === "string" ? [body] : body;
         expect(answer.structuredContent).toMatchObject({
           outcome: "succeeded",
-          memoryCount: 1,
+          memoryCount: expected.length,
         });
-        expect(answer.structuredContent?.text).toContain(body);
+        for (const fact of expected) expect(answer.structuredContent?.text).toContain(fact);
       } finally {
         await recall.close();
       }

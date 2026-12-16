@@ -3751,14 +3751,17 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
 - A recall answers one question, so it takes retrieval's strict relevance floor (as Chat does): a
   pinned or corrected memory the question is not about stays out, while the start context keeps the
   standing policy. Coding recall also matches exact, case-sensitive short technical terms such as
-  `CI` and `DB` in the substantive text, including a decision's stored reason. In both the question
-  and the substantive text, an ambiguous term such as `Go` counts as the object of explicit use,
-  explanation or definition, or when the head of its compound or complement names a technical
-  domain. Copular complements, role assignments and nominal appositions in the same clause must
-  name a technical domain, including after an adjunct or in a coordinated phrase. A conflicting or
-  unresolved qualifier withholds the ambiguous term in every role. Quoting that term alone preserves its syntax. A multiword quotation
-  can name a label and supplies no standalone ambiguous term. Generic labels with technical
-  modifiers and occurrences without a recognized role supply no short-term match.
+  `CI` and `DB` in the substantive text, including a decision's stored reason. Explicit UI-control
+  or label vocabulary withholds short technical terms in its own statement. An explicit interface
+  action such as click or press withholds the alias it addresses, whether bare or quoted. Both
+  rules apply to uppercase aliases. A new line, a separate sentence, or an explicit condition
+  bounds that context. An
+  ambiguous alias such as `Go` needs a direct technical description, a standalone use, explanation
+  or definition request, or an explicit project-use phrase. The use verb can immediately precede
+  the alias or follow its project phrase. A later technical word about something else supplies no
+  evidence. A quoted alias also needs an explicit reference outside the quotation. A quoted
+  multiword acronym phrase needs a direct project-scoped request. The rule applies to the question
+  and the stored text. Shared ordinary usage verbs alone do not qualify a Coding fact.
   Retrieval decides validity before its bounded read (one window of records valid at its clock,
   one of expired records read only to omit them), and semantic recall reads only the valid window.
   "Valid at" is one vault condition, started and not ended, so a memory that starts later or has
