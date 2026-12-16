@@ -19,17 +19,30 @@ import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { recordMemoryAudit, recordMemoryAudits } from "./memory-audit-handler.js";
 import { vaultAsQueryPort } from "./memory-query-port.js";
+import { isValidCorrelationId } from "./correlation.js";
 
 interface WorkflowMemoryPortOptions {
   readonly vault: MemoryVaultStore;
   readonly evidenceStore: EvidenceStore;
   readonly runId: string;
+  readonly invocationId?: string | undefined;
   readonly redactString: (input: string) => string;
   readonly now?: (() => number) | undefined;
   readonly isEnabled?: (() => boolean) | undefined;
 }
 
+function workflowAuditIdentity({ runId, invocationId }: WorkflowMemoryPortOptions): {
+  readonly workflowRunId: string;
+  readonly invocationId?: string;
+} {
+  return {
+    workflowRunId: runId,
+    ...(invocationId === undefined || !isValidCorrelationId(invocationId) ? {} : { invocationId }),
+  };
+}
+
 function buildRetrievedAudit(
+  options: WorkflowMemoryPortOptions,
   occurredAt: number,
   scopes: readonly MemoryScope[],
   matchedMemoryIds: readonly MemoryId[],
@@ -40,6 +53,7 @@ function buildRetrievedAudit(
   return {
     schemaVersion: "1",
     kind: "memory:retrieved",
+    ...workflowAuditIdentity(options),
     eventId: randomUUID(),
     occurredAt,
     initiatorSurface: "workflow",
@@ -68,7 +82,7 @@ function buildWorkflowOmittedAudit(
     occurredAt,
     initiatorSurface: "workflow",
     summary: `Workflow omitted memory (${event.reason}).`,
-    workflowRunId: options.runId,
+    ...workflowAuditIdentity(options),
     scopes: event.scopes,
     omittedMemoryId: event.memoryId,
     reason: event.reason,
@@ -130,7 +144,7 @@ function buildOmissionAudits(
         omitted.length === 1
           ? "Workflow question left out 1 memory."
           : `Workflow question left out ${String(omitted.length)} memories.`,
-      workflowRunId: options.runId,
+      ...workflowAuditIdentity(options),
       scopes,
       omittedCounts: [...counts].map(([reason, count]) => ({ reason, count })),
     },
@@ -145,7 +159,7 @@ function recordWorkflowRetrievalAudits(
   omitted: { readonly memories: readonly OmittedMemory[]; readonly onDemand: boolean },
 ): void {
   const occurredAt = now();
-  const retrievedEvent = buildRetrievedAudit(occurredAt, scopes, matchedMemoryIds);
+  const retrievedEvent = buildRetrievedAudit(options, occurredAt, scopes, matchedMemoryIds);
   const events: MemoryAuditEvent[] = retrievedEvent === undefined ? [] : [retrievedEvent];
   events.push(
     ...buildOmissionAudits(options, occurredAt, scopes, omitted.memories, omitted.onDemand),
@@ -203,7 +217,7 @@ function recordWorkflowUsedAudit(
         event.memoryIds.length === 1
           ? `Workflow used 1 memory (${event.reason}).`
           : `Workflow used ${String(event.memoryIds.length)} memories (${event.reason}).`,
-      workflowRunId: options.runId,
+      ...workflowAuditIdentity(options),
       usedMemoryIds: event.memoryIds,
     },
   );

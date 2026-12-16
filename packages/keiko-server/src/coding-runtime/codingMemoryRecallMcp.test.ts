@@ -6,6 +6,7 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
+import { auditRunIdFor, readVerifiedMemoryAuditDay } from "../memory-audit-ledger.js";
 import type { CodingJiraConnections } from "./codingJiraPodMcp.js";
 import {
   CODING_MEMORY_RECALL_TOOL,
@@ -135,6 +136,64 @@ describe("MemoriaViva recall in a native Coding run", () => {
         .filter(({ op }) => op === "mcp.managed.lifecycle")
         .map(({ extra }) => extra?.phase);
       expect(phases).toEqual(["listed", "admitted", "started", "completed"]);
+    } finally {
+      await recall.close();
+    }
+  });
+
+  it("joins native recall selection and delivery by the originating run and invocation", async () => {
+    const evidenceStore = createInMemoryEvidenceStore();
+    const now = 1_710_000_000_000;
+    const port = createCodingRuntimeProjectMemoryPort({
+      vault: vaultWithProjectFact("/repo"),
+      evidenceStore,
+      redactString: (value) => value,
+      now: () => now,
+    });
+    const recall = recallFor(port);
+    const binding = recall.resolve(SCOPES);
+    if (binding === undefined) throw new Error("Expected a binding.");
+    const otherRun = "memory-coding-peer-run";
+    const tool = {
+      name: CODING_MEMORY_RECALL_TOOL,
+      arguments: { question: "Which formatter does this repository use? Prettier?" },
+    };
+    try {
+      await Promise.all([
+        ask(recall.connections(undefined, binding, authority()), tool.arguments.question, true),
+        invokeRunTool(
+          recall.connections(undefined, binding, authority({ runId: otherRun })),
+          CODING_MEMORY_SERVER_NAME,
+          "tools/call",
+          tool,
+          otherRun,
+          false,
+        ),
+      ]);
+      const events = readVerifiedMemoryAuditDay(evidenceStore, auditRunIdFor(now));
+      const selected = events.filter((event) => event.kind === "memory:retrieved");
+      expect(selected).toHaveLength(2);
+      const origins = selected.map(({ workflowRunId, invocationId, matchedMemoryIds }) => ({
+        workflowRunId,
+        invocationId,
+        matchedMemoryIds,
+      }));
+      expect(origins).toEqual(
+        expect.arrayContaining(
+          [RUN, otherRun].map((workflowRunId) => ({
+            workflowRunId,
+            invocationId: "native-run-tool-call",
+            matchedMemoryIds: [PROJECT_FACT_ID],
+          })),
+        ),
+      );
+      const delivered = events.filter((event) => event.kind === "memory:workflow-used");
+      expect(delivered).toHaveLength(1);
+      expect(delivered[0]).toMatchObject({
+        workflowRunId: RUN,
+        invocationId: "native-run-tool-call",
+        usedMemoryIds: [PROJECT_FACT_ID],
+      });
     } finally {
       await recall.close();
     }

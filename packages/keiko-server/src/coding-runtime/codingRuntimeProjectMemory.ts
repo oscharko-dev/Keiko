@@ -471,11 +471,13 @@ interface ProjectMemoryPortInput {
 function workflowPortOptions(
   input: ProjectMemoryPortInput,
   runId: string,
+  invocationId: string | undefined,
 ): Parameters<typeof createWorkflowMemoryPort>[0] {
   return {
     vault: input.vault,
     evidenceStore: input.evidenceStore,
     runId,
+    invocationId,
     redactString: input.redactString,
     isEnabled: input.isEnabled,
     ...(input.customerIdentifierMatchers === undefined
@@ -483,13 +485,6 @@ function workflowPortOptions(
       : { customerIdentifierMatchers: input.customerIdentifierMatchers }),
     ...(input.now === undefined ? {} : { now: input.now }),
   };
-}
-
-function workflowPortFor(
-  input: ProjectMemoryPortInput,
-  runId: string,
-): ReturnType<typeof createWorkflowMemoryPort> {
-  return createWorkflowMemoryPort(workflowPortOptions(input, runId));
 }
 
 const DISABLED_CONTEXT: CodingRuntimeProjectMemoryContext = { text: "", includedMemoryIds: [] };
@@ -836,7 +831,8 @@ async function retrievedForRun(
   request: CodingRuntimeProjectMemoryRequest,
   via: "start" | "recall",
 ): Promise<CodingRuntimeProjectMemoryContext> {
-  const port = workflowPortFor(input, request.runId);
+  const options = workflowPortOptions(input, request.runId, request.invocationId);
+  const port = createWorkflowMemoryPort(options);
   const context = await port.getContextForWorkflow(
     request.scopes,
     request.taskIntent,
@@ -852,7 +848,7 @@ async function retrievedForRun(
   const { runId, scopes } = request;
   // The receipt's audit belongs to a delivery the send boundary admitted with Memory on.
   const audit = createWorkflowMemoryPort({
-    ...workflowPortOptions(input, runId),
+    ...options,
     isEnabled: undefined,
   });
   return withUseReceipt(context, { input, port, audit, ledger, runId, scopes, via });

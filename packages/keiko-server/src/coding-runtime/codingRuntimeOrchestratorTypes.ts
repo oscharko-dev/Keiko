@@ -148,6 +148,7 @@ export interface CodingRuntimeLaunchResolver {
 
 export interface CodingRuntimeProjectMemoryRequest {
   readonly runId: string;
+  readonly invocationId?: string;
   readonly taskIntent: string;
   readonly scopes: readonly MemoryScope[];
 }
