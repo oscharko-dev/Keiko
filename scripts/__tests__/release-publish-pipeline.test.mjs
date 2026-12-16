@@ -171,6 +171,24 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       },
     );
 
+    it.each(["local", "hosted"])(
+      "refuses the %s publisher when another transaction owns the shared npm publication",
+      (mode) => {
+        const hosted = mode === "hosted";
+        lastRun = runPublish({
+          npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+          initState: { published: false, npmPublicationReserved: true },
+          npmQualificationOptions: hosted
+            ? { run: { status: "in_progress", conclusion: null }, oidc: {} }
+            : {},
+          qualificationEnv: hosted ? ACTIVE_NPM_PUBLISHER_OIDC_ENV : {},
+        });
+        expect(lastRun.status).toBe(1);
+        expect(lastRun.stderr).toContain("npm publication is already reserved");
+        expectNoPublicationSideEffect(lastRun.calls);
+      },
+    );
+
     it("refuses a local invocation while its qualified tagged publisher is active", () => {
       lastRun = runPublish({
         npmBody: npmStub("", { failOnPublish: true }),
@@ -214,7 +232,23 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expect(lastRun.status).toBe(1);
       expect(lastRun.stderr).toContain("blocked by an active tagged release publisher");
       expectNoPublicationSideEffect(lastRun.calls);
+      expect(lastRun.state.npmPublicationEvents).toEqual(["acquired", "released"]);
+      expect(lastRun.state.npmPublicationRefs).toEqual({});
     });
+
+    it.each(["acquired", "released"])(
+      "recovers when the reservation was %s but GitHub lost the acknowledgement",
+      (operation) => {
+        lastRun = runPublish({
+          npmBody: npmStub(passthroughViewBody()),
+          initState: { published: false, npmPublicationLostAck: operation },
+        });
+        expect(lastRun.status, lastRun.stderr).toBe(0);
+        expect(lastRun.state.npmPublicationEvents).toEqual(["acquired", "released"]);
+        expect(lastRun.state.npmPublicationRefs).toEqual({});
+        expect(lastRun.calls.some((line) => line.startsWith('npm ["publish"'))).toBe(true);
+      },
+    );
 
     it("refuses a native receipt for different root bytes before any publication", () => {
       lastRun = runPublish({
@@ -1142,6 +1176,15 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expect(lastRun.calls.join("\n")).not.toContain("synthetic-publisher-request");
       // Where the OIDC endpoint exists, the publish attests provenance — and only there.
       expect(publishLine).toContain('"--provenance"');
+      expect(lastRun.state.npmPublicationEvents).toEqual(["acquired", "released"]);
+      expect(lastRun.state.npmPublicationRefs).toEqual({});
+      const reservationCalls = lastRun.calls.filter((line) =>
+        line.startsWith('gh ["api","graphql"'),
+      );
+      expect(reservationCalls).toHaveLength(2);
+      const publishIndex = lastRun.calls.indexOf(publishLine);
+      expect(lastRun.calls.indexOf(reservationCalls[0])).toBeLessThan(publishIndex);
+      expect(lastRun.calls.lastIndexOf(reservationCalls[1])).toBeGreaterThan(publishIndex);
       // The whole point of this scenario: no dist-tag WRITE was needed or attempted.
       expect(lastRun.calls.some((l) => l.startsWith('npm ["dist-tag","add"'))).toBe(false);
     });

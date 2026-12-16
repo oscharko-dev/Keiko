@@ -1069,7 +1069,12 @@ the 0.3.x line only 0.3.8 does.
 
 Run local stable recovery on **Linux** from the exact release tag once every tagged `release.yml`
 run for that tag has completed. The protected workflow proves its own active `npm-publish` job with
-GitHub OIDC. Set `KEIKO_NPM_RELEASE_RUN_ID` to the completed authorized tag run ID and
+GitHub OIDC. Both entry points reserve the stable publication and its exact tag on GitHub before
+checking the current run again and making any release changes. Release tag writes use that same
+tag reservation and reread the plan while holding it. The protections cover GitHub Release assets,
+registry publishing, and deployment verification.
+
+Set `KEIKO_NPM_RELEASE_RUN_ID` to the completed authorized tag run ID and
 `KEIKO_NPM_PRODUCT_ARTIFACT_ID` to its
 `npm-root-release-<attempt>` artifact ID. Look up both IDs in GitHub Actions. The publisher checks the
 workflow, tag, commit, authorization, successful staging attempt, the customer-shape and macOS native
@@ -1093,6 +1098,14 @@ image, not a release image, so a publish from it needs three things added in the
 --branch v<version>` into a path under `/tmp`, then `npm ci` and `npm run provision:usearch`
   there. A checkout mounted from a git worktree carries a `.git` _file_ pointing at a main
   repository that is not mounted, and every git-reading gate fails on it.
+
+If a publisher is terminated and leaves a reservation, the repository owner must first establish
+that its job or local process has stopped and determine the outcome of any pending registry write.
+The publisher logs its unique holder under `refs/heads/keiko-release/npm-publication/owners/`.
+Clear that holder and its matching `tags/v<version>` and `latest` refs atomically with GitHub's
+[`updateRefs` mutation](https://docs.github.com/en/graphql/reference/git#updaterefs), comparing the
+expected source commit on every ref. A tag-only reservation has no `latest` ref. Leave the reservation
+in place if the owner or its outcome is uncertain.
 
 The `npm-publish` environment has no required-reviewer protection rule. Do not describe it as an
 approval gate. Human control is the release button: its `request` job runs only for an allowlisted

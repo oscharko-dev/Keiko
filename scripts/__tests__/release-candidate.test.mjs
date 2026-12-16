@@ -8,6 +8,7 @@ import {
   releaseCandidatePlan,
   releaseOwners,
   remoteTagCommit,
+  reserveStableNpmPublication,
   runReleaseCandidate,
 } from "../lib/release-candidate.mjs";
 
@@ -50,6 +51,7 @@ function fakeGithub(overrides = {}) {
     calls.push(args);
     const path = args.at(-1);
     const route = routes[path];
+    if (typeof route === "function") return route();
     if (route !== undefined) return route;
     throw new Error(`unexpected gh call: ${args.join(" ")}`);
   };
@@ -547,15 +549,71 @@ describe("applyReleaseCandidatePlan", () => {
   });
 });
 
+const PUBLICATION_PREFIX = "refs/heads/keiko-release/npm-publication/";
+const ABSENT_REF = "0".repeat(40);
+
+function fakePublicationRefs(writeTag = () => NOT_FOUND) {
+  const refs = new Map();
+  const transactions = [];
+  const runGh = (args, { input } = {}) => {
+    const path = args[1];
+    if (path === `repos/${REPO}`) return ok({ node_id: "release-repo", full_name: REPO });
+    if (path === "graphql") {
+      const { repositoryId, clientMutationId, refUpdates } = JSON.parse(input).variables.input;
+      expect(repositoryId).toBe("release-repo");
+      expect(refUpdates.every(({ force }) => force === false)).toBe(true);
+      transactions.push(refUpdates);
+      if (refUpdates.some(({ name, beforeOid }) => (refs.get(name) ?? ABSENT_REF) !== beforeOid)) {
+        return SERVER_ERROR;
+      }
+      for (const { name, afterOid } of refUpdates) {
+        if (afterOid === ABSENT_REF) refs.delete(name);
+        else refs.set(name, afterOid);
+      }
+      return ok({ data: { updateRefs: { clientMutationId } } });
+    }
+    const prefix = `repos/${REPO}/git/ref/`;
+    if (path.startsWith(`${prefix}heads/keiko-release/npm-publication/`)) {
+      const ref = `refs/${path.slice(prefix.length)}`;
+      const sha = refs.get(ref);
+      return sha === undefined ? NOT_FOUND : ok({ ref, object: { sha, type: "commit" } });
+    }
+    return writeTag(args);
+  };
+  return { refs, runGh, transactions };
+}
+
+it("does not clear a later reservation at the same commit when its old owner releases again", () => {
+  const { refs, runGh } = fakePublicationRefs();
+  const coordinates = { runGh, repository: REPO, tag: TAG, commit: CANDIDATE, updatesLatest: true };
+  const previous = reserveStableNpmPublication(coordinates);
+  previous.release();
+  const current = reserveStableNpmPublication(coordinates);
+  previous.release();
+  expect(refs.get(current.holder)).toBe(CANDIDATE);
+  expect(refs.get(`${PUBLICATION_PREFIX}latest`)).toBe(CANDIDATE);
+  expect(() => reserveStableNpmPublication(coordinates)).toThrow(
+    "npm publication is already reserved",
+  );
+  current.release();
+  expect(refs.size).toBe(0);
+});
+
 describe("runReleaseCandidate", () => {
   const writeResponse = ok({
     ref: `refs/tags/${TAG}`,
     object: { sha: CANDIDATE, type: "commit" },
   });
 
-  function run(mode, env = {}, github = fakeGithub()) {
+  function run(mode, env = {}, github = fakeGithub(), publication = fakePublicationRefs()) {
     const appended = [];
     const writes = [];
+    const runGhWithTagToken = (args, options) => {
+      if (args[1] !== "--method") return publication.runGh(args, options);
+      expect(publication.refs.get(`${PUBLICATION_PREFIX}tags/${TAG}`)).toBe(CANDIDATE);
+      writes.push(args);
+      return writeResponse;
+    };
     const result = runReleaseCandidate({
       appendFile: (path, text) => appended.push([path, text]),
       decideReadiness: () => READY,
@@ -570,13 +628,10 @@ describe("runReleaseCandidate", () => {
       readText: (path) =>
         path === "package.json" ? JSON.stringify(ROOT_PACKAGE) : '{"entries":[]}',
       runGh: github.runGh,
-      runGhWithTagToken: (args) => {
-        writes.push(args);
-        return writeResponse;
-      },
+      runGhWithTagToken,
       runNpm: NPM_MISSING,
     });
-    return { appended, result, writes };
+    return { appended, result, writes, publication };
   }
 
   it("plans without writing and hands the action to the workflow", () => {
@@ -604,8 +659,7 @@ describe("runReleaseCandidate", () => {
       readText: (path) =>
         path === "package.json" ? JSON.stringify(ROOT_PACKAGE) : '{"entries":[]}',
       runGh: github.runGh,
-      runGhWithTagToken: () =>
-        ok({ ref: `refs/tags/${TAG}`, object: { sha: CANDIDATE, type: "commit" } }),
+      runGhWithTagToken: fakePublicationRefs(() => writeResponse).runGh,
       runNpm: NPM_MISSING,
     });
     expect(result.line).toBe(
@@ -628,10 +682,11 @@ describe("runReleaseCandidate", () => {
       readText: (path) =>
         path === "package.json" ? JSON.stringify(ROOT_PACKAGE) : '{"entries":[]}',
       runGh: github.runGh,
-      runGhWithTagToken: (args) =>
+      runGhWithTagToken: fakePublicationRefs((args) =>
         args[1] === "--method"
           ? { status: 1, stdout: "", stderr: "gh: Reference already exists (HTTP 422)" }
           : ok({ object: { sha: CANDIDATE, type: "commit" } }),
+      ).runGh,
       runNpm: NPM_MISSING,
     });
     expect(result.line).toBe(
@@ -665,6 +720,31 @@ describe("runReleaseCandidate", () => {
     );
     // The request hands nothing to later jobs; only the summary reports it.
     expect(appended).toStrictEqual([["/summary", `${result.line}\n`]]);
+  });
+
+  it("refuses the release tag write while the publisher holds that tag reservation", () => {
+    const publication = fakePublicationRefs();
+    publication.refs.set(`${PUBLICATION_PREFIX}tags/${TAG}`, OLDER);
+    expect(() =>
+      run("--request", { KEIKO_RELEASE_TAG_TOKEN: "app-token" }, fakeGithub(), publication),
+    ).toThrow("npm publication is already reserved");
+    expect(publication.refs.get(`${PUBLICATION_PREFIX}tags/${TAG}`)).toBe(OLDER);
+    expect(publication.transactions).toHaveLength(1);
+  });
+
+  it("replans a tag write after admission and refuses an active tagged publisher", () => {
+    let runReads = 0;
+    const github = fakeGithub({
+      [`repos/${REPO}/actions/workflows/release.yml/runs?event=workflow_dispatch&per_page=100&page=1`]:
+        () =>
+          ok({ workflow_runs: runReads++ === 0 ? [] : [{ head_branch: TAG, status: "queued" }] }),
+    });
+    const publication = fakePublicationRefs();
+    expect(() =>
+      run("--request", { KEIKO_RELEASE_TAG_TOKEN: "app-token" }, github, publication),
+    ).toThrow(`a publish of ${TAG} is open`);
+    expect(publication.transactions).toHaveLength(2);
+    expect(publication.refs.size).toBe(0);
   });
 
   it("requests a release whose tag already points at the pressed commit without a write", () => {

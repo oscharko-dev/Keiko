@@ -572,6 +572,49 @@ function ghStubBody() {
   ].join("\n");
 }
 
+function ghNpmPublicationReservationStubLines() {
+  return [
+    'const publicationRefPrefix = "refs/heads/keiko-release/npm-publication/";',
+    'const absentRef = "0".repeat(40);',
+    `const publicationCommit = ${JSON.stringify(HEAD_SHA)};`,
+    'const publicationRepository = "repos/oscharko-dev/Keiko";',
+    'const publicationRepoNodeId = "R_synthetic_publication_repository";',
+    "const publicationRefs = state().npmPublicationRefs ?? {};",
+    'if (state().npmPublicationReserved) publicationRefs[publicationRefPrefix + "latest"] = publicationCommit;',
+    'if (sub === "api" && argv[1] === publicationRepository) {',
+    '  process.stdout.write(JSON.stringify({ node_id: publicationRepoNodeId, full_name: "oscharko-dev/Keiko" }));',
+    "  process.exit(0);",
+    "}",
+    'if (sub === "api" && argv[1] === "graphql") {',
+    '  const { query, variables } = JSON.parse(readFileSync(0, "utf8"));',
+    "  const { repositoryId, clientMutationId, refUpdates } = variables.input;",
+    '  if (!argv.includes("--hostname") || !argv.includes("github.com") || !query.includes("updateRefs(input: $input)") || repositoryId !== publicationRepoNodeId) process.exit(2);',
+    "  if (refUpdates.length !== 3 || new Set(refUpdates.map(({ name }) => name)).size !== 3) process.exit(2);",
+    '  if (!refUpdates.some(({ name }) => name === publicationRefPrefix + "latest") || !refUpdates.some(({ name }) => name === publicationRefPrefix + "tags/v" + VERSION) || !refUpdates.some(({ name }) => name.startsWith(publicationRefPrefix + "owners/"))) process.exit(2);',
+    "  if (refUpdates.some(({ name, beforeOid, force }) => force !== false || (publicationRefs[name] ?? absentRef) !== beforeOid)) {",
+    '    process.stdout.write(JSON.stringify({ errors: [{ type: "STALE_DATA" }] }));',
+    "    process.exit(1);",
+    "  }",
+    "  const acquire = refUpdates[0].beforeOid === absentRef;",
+    "  for (const { name, beforeOid, afterOid } of refUpdates) {",
+    "    if (acquire ? beforeOid !== absentRef || afterOid !== publicationCommit : beforeOid !== publicationCommit || afterOid !== absentRef) process.exit(2);",
+    "    if (acquire) publicationRefs[name] = afterOid; else delete publicationRefs[name];",
+    "  }",
+    '  const label = acquire ? "acquired" : "released";',
+    "  setState({ npmPublicationRefs: publicationRefs, npmPublicationEvents: [...(state().npmPublicationEvents ?? []), label] });",
+    "  if (state().npmPublicationLostAck === label) process.exit(1);",
+    "  process.stdout.write(JSON.stringify({ data: { updateRefs: { clientMutationId } } }));",
+    "  process.exit(0);",
+    "}",
+    'if (sub === "api" && argv[1]?.startsWith(publicationRepository + "/git/ref/heads/keiko-release/npm-publication/")) {',
+    '  const ref = "refs/" + argv[1].slice((publicationRepository + "/git/ref/").length);',
+    '  if (publicationRefs[ref] === undefined) { process.stderr.write("gh: Not Found (HTTP 404)"); process.exit(1); }',
+    '  process.stdout.write(JSON.stringify({ ref, object: { sha: publicationRefs[ref], type: "commit" } }));',
+    "  process.exit(0);",
+    "}",
+  ];
+}
+
 function ghNpmQualificationStubLines() {
   return [
     'if (sub === "auth" && argv[1] === "token") { process.stdout.write("synthetic-actions-read-token\\n"); process.exit(0); }',
@@ -593,6 +636,7 @@ function ghAttestationAndArtifactStubLines() {
   return [
     'log("gh");',
     "const sub = argv[0];",
+    ...ghNpmPublicationReservationStubLines(),
     ...ghNpmQualificationStubLines(),
     'if (sub === "attestation" && argv[1] === "verify") {',
     "  if (state().failSetupAttestation) { process.stderr.write('setup provenance verification failed\\n'); process.exit(46); }",

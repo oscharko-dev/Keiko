@@ -58,7 +58,7 @@ import {
   releaseImpactChildEnv,
   verifiesNpmPublisherOidc,
 } from "./lib/npm-publish-preflight.mjs";
-import { readReleaseDispatchRuns } from "./lib/release-candidate.mjs";
+import { readReleaseDispatchRuns, reserveStableNpmPublication } from "./lib/release-candidate.mjs";
 import {
   jsonFromCommand,
   portableAssetInputFailure,
@@ -1847,12 +1847,20 @@ function packageRecord(manifest, packageDir) {
   };
 }
 
-function npmQualificationGithub(args) {
-  return commandResult("gh", [...args, "--hostname", "github.com"], {
+function releaseReservationGithub(
+  args,
+  { input, timeout = REGISTRY_OBSERVATION_TIMEOUT_MS, killSignal = "SIGKILL" } = {},
+) {
+  return commandResult("gh", args, {
     env: githubEnvironment(),
-    killSignal: "SIGKILL",
-    timeout: REGISTRY_OBSERVATION_TIMEOUT_MS,
+    input,
+    killSignal,
+    timeout,
   });
+}
+
+function npmQualificationGithub(args) {
+  return releaseReservationGithub([...args, "--hostname", "github.com"]);
 }
 
 function readNpmQualificationList(path, field, label) {
@@ -1951,13 +1959,7 @@ function authorizeActiveNpmPublisher(run, jobs, coordinates) {
   return job;
 }
 
-function readQualifiedNpmArtifactSet(manifest) {
-  const coordinates = npmQualificationCoordinates(manifest);
-  const { repository, runId, artifactId, commit, tag } = coordinates;
-  const base = `repos/${repository}/actions`;
-  const runPath = `${base}/runs/${String(runId)}`;
-  const workflowRun = readFound(npmQualificationGithub, runPath, "the npm qualification run");
-  assertNpmQualificationRun(workflowRun, coordinates);
+function assertQualifiedNpmTagAtHead({ commit, repository, tag }) {
   const tagFailure = releaseTagAtHeadFailure({
     head: commit,
     repository,
@@ -1965,6 +1967,16 @@ function readQualifiedNpmArtifactSet(manifest) {
     tag,
   });
   if (tagFailure !== undefined) fail(tagFailure);
+}
+
+function readQualifiedNpmArtifactSet(manifest) {
+  const coordinates = npmQualificationCoordinates(manifest);
+  const { repository, runId, artifactId } = coordinates;
+  const base = `repos/${repository}/actions`;
+  const runPath = `${base}/runs/${String(runId)}`;
+  const workflowRun = readFound(npmQualificationGithub, runPath, "the npm qualification run");
+  assertNpmQualificationRun(workflowRun, coordinates);
+  assertQualifiedNpmTagAtHead(coordinates);
   const stage = readFound(
     npmQualificationGithub,
     `${base}/artifacts/${String(artifactId)}`,
@@ -2145,6 +2157,7 @@ function readQualifiedNpmRoot(
 }
 
 function verifyNpmPublisherBeforeMutation(artifacts) {
+  assertQualifiedNpmTagAtHead(artifacts);
   const verifiedRun = readFound(
     npmQualificationGithub,
     artifacts.runPath,
@@ -2185,11 +2198,25 @@ function loadQualifiedNpmRoot(manifest, options) {
   const cleanup = () => rmSync(root, { force: true, recursive: true });
   try {
     const product = readQualifiedNpmRoot(manifest, artifacts, root);
-    verifyNpmPublisherBeforeMutation(artifacts);
-    return { ...product, cleanup };
+    return { ...product, artifacts, cleanup };
   } catch (error) {
     cleanup();
     throw error;
+  }
+}
+
+function reserveVerifiedNpmPublication(qualifiedRoot) {
+  const { artifacts } = qualifiedRoot;
+  try {
+    return reserveStableNpmPublication({
+      runGh: releaseReservationGithub,
+      repository: artifacts.repository,
+      tag: artifacts.tag,
+      commit: artifacts.commit,
+      updatesLatest: true,
+    });
+  } catch (error) {
+    fail(error instanceof Error ? error.message : "the npm publication could not be reserved.");
   }
 }
 
@@ -2461,8 +2488,14 @@ ensureTrackedTreeIsClean();
 
 const { cleanup, env: npmEnv, hasToken } = createNpmEnvironment(options.registry);
 let stagedPackage;
+let reservation;
 try {
   rootPackage.qualifiedRoot = loadQualifiedNpmRoot(rootManifest, options);
+  if (rootPackage.qualifiedRoot !== undefined) {
+    reservation = reserveVerifiedNpmPublication(rootPackage.qualifiedRoot);
+    console.log(`release-publish: holding npm publication reservation ${reservation.holder}.`);
+    verifyNpmPublisherBeforeMutation(rootPackage.qualifiedRoot.artifacts);
+  }
   // Stable latest already passed prepack in the credential-free stage and is published as the
   // exact tarball the native consumers installed. Local previews and prereleases use the same
   // staging producer to make their own package.
@@ -2512,9 +2545,13 @@ try {
   if (options.tag === "latest" && !options.dryRun) {
     recordAndVerifyReleaseAlignment(rootPackage, options, npmEnv);
   }
-  console.log(`release-publish: PASS - ${rootPackage.spec} published as ${options.tag}.`);
 } finally {
-  stagedPackage?.cleanup();
-  rootPackage.qualifiedRoot?.cleanup();
-  cleanup();
+  try {
+    stagedPackage?.cleanup();
+    rootPackage.qualifiedRoot?.cleanup();
+    cleanup();
+  } finally {
+    reservation?.release();
+  }
 }
+console.log(`release-publish: PASS - ${rootPackage.spec} published as ${options.tag}.`);
