@@ -57,12 +57,13 @@ export function deferMcpNativeProcessOwner(
     unsupported: (): boolean => unsupported,
     resolve: (): Promise<McpNativeStdioOwner | undefined> => {
       if (lifetime.signal.aborted) return Promise.resolve(undefined);
-      return (pending ??= discoverMcpNativeProcessOwner(env, platform, diagnostics, {
+      pending ??= discoverMcpNativeProcessOwner(env, platform, diagnostics, {
         signal: lifetime.signal,
       }).then((owner) => {
         unsupported = owner === undefined;
         return owner;
-      }));
+      });
+      return pending;
     },
     close: async (): Promise<void> => {
       lifetime.abort();

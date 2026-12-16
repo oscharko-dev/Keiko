@@ -143379,7 +143379,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/mcpNativeProcessOwner.ts:94",
+      "site": "packages/keiko-server/src/mcpNativeProcessOwner.ts:95",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147722,14 +147722,14 @@
     {
       "op": "mcp.connection",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/mcpNativeProcessOwner.ts:197",
+      "site": "packages/keiko-server/src/mcpNativeProcessOwner.ts:198",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "mcp.connection",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/mcpNativeProcessOwner.ts:275",
+      "site": "packages/keiko-server/src/mcpNativeProcessOwner.ts:276",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
