@@ -67,8 +67,8 @@ async function buildHelper(helper, scratch, environment) {
 function reportToolchain(environment, toolchain, report) {
   const sdk = environment.WindowsSDKVersion?.replace(/[\\/]+$/u, "");
   const tools = environment.VCToolsVersion;
-  if (typeof tools !== "string" || !/^\d+\.\d+\.\d+$/u.test(tools)) {
-    throw new Error("The Windows runtime toolchain did not resolve an MSVC tools version.");
+  if (tools !== toolchain.msvc.version) {
+    throw new Error("The Windows runtime toolchain resolved an unapproved MSVC tools version.");
   }
   if (sdk !== toolchain.windowsSdk.version) {
     throw new Error("The Windows runtime toolchain did not resolve the approved Windows SDK.");

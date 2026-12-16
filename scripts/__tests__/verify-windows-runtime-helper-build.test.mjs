@@ -12,7 +12,7 @@ vi.mock("../lib/windows-msvc.mjs", async (importOriginal) => ({
   ...(await importOriginal()),
   resolveWindowsRuntimeMsvcEnv: vi.fn(),
   WINDOWS_RUNTIME_TOOLCHAIN: {
-    msvc: { version: "14.52", compilerVersion: "19.52.37029", linkerVersion: "14.52.37029" },
+    msvc: { version: "14.52.37025", compilerVersion: "19.52.37029", linkerVersion: "14.52.37029" },
     windowsSdk: { version: "10.0.26100.0" },
   },
 }));
@@ -132,6 +132,19 @@ describe("Windows runtime helper reproducibility proof", () => {
       "keiko-runtime-supervisor build failed (exit 7)",
     );
     for (const file of test.files) expect(existsSync(dirname(file))).toBe(false);
+  });
+
+  it("refuses a different MSVC tools directory even when the SDK matches", async () => {
+    const test = fixture();
+    test.resolveEnvironment.mockReturnValue({
+      ...test.environment,
+      VCToolsVersion: "14.52.37026",
+    });
+    await expect(verifyWindowsRuntimeHelperBuild(test)).rejects.toThrow(
+      "unapproved MSVC tools version",
+    );
+    expect(test.secureRead).not.toHaveBeenCalled();
+    expect(test.supervisor).not.toHaveBeenCalled();
   });
 
   it("refuses an unqualified host before reading Windows approvals", async () => {
