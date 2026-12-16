@@ -79,8 +79,14 @@ import {
   chatHandoffReferenceOf,
   lowestFreeWorkbenchSlot,
   opensNewWorkbench,
+  workbenchHandoffReviewKey,
 } from "./codingWorkbenchSlots";
-import { codingWorkbenchWindowId } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
+import {
+  codingWorkbenchHandoffReceipt,
+  codingWorkbenchHandoffReviewBinding,
+  codingWorkbenchWindowId,
+} from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
+import { readCodingWorkbenchDraft } from "@/lib/chat-draft-api";
 import type { ChatConnectedScope, ChatGitChangeScope, ChatConnectorSelection } from "@/lib/types";
 import type { WorkspaceUiSelectionState } from "@oscharko-dev/keiko-contracts";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -119,14 +125,32 @@ function isWorkspaceWindowCloseReady(window: AppWindow | undefined): boolean {
   return windowClosePreparation(window.id)?.isReady?.() ?? !workbenchHandoffNeedsClose(window);
 }
 
+function windowCloseReviewKey(window: AppWindow | undefined): string | undefined {
+  return window?.type === "coding" ? workbenchHandoffReviewKey(window) : undefined;
+}
+
+async function workbenchReviewIsSettled(key: string): Promise<boolean> {
+  const { text } = await readCodingWorkbenchDraft(key);
+  if (text === "") return true;
+  const receiptBinding = text.split(":", 2)[1];
+  return (
+    receiptBinding !== undefined &&
+    codingWorkbenchHandoffReviewBinding(receiptBinding) === receiptBinding &&
+    text === codingWorkbenchHandoffReceipt(receiptBinding)
+  );
+}
+
 async function prepareWindowClose(
   windowId: string,
   window: AppWindow | undefined,
 ): Promise<boolean> {
   try {
-    return (
-      (await windowClosePreparation(windowId)?.prepare?.()) ?? !workbenchHandoffNeedsClose(window)
-    );
+    const prepare = windowClosePreparation(windowId)?.prepare;
+    if (prepare !== undefined) return await prepare();
+    if (workbenchHandoffNeedsClose(window)) return false;
+    const reviewKey = windowCloseReviewKey(window);
+    // The paired review can commit before the slot's layout reference is acknowledged.
+    return reviewKey === undefined || (await workbenchReviewIsSettled(reviewKey));
   } catch (error) {
     reportClientDiagnostic("Window draft close preparation failed.", {
       correlationId: correlationIdOf(error),
@@ -3296,7 +3320,8 @@ export function useWorkspace(
       );
       const requiresPreparation = (id: string): boolean =>
         windowClosePreparation(id)?.prepare !== undefined ||
-        workbenchHandoffNeedsClose(winsByIdRef.current.get(id));
+        workbenchHandoffNeedsClose(winsByIdRef.current.get(id)) ||
+        windowCloseReviewKey(winsByIdRef.current.get(id)) !== undefined;
       if (!targets.some(requiresPreparation)) return finishWindowCloses(targets);
       for (const id of targets) pendingWindowClosesRef.current.add(id);
       try {

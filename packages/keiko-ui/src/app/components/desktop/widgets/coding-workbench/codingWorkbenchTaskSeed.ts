@@ -10,10 +10,8 @@ import {
   type RefObject,
 } from "react";
 import {
-  codingWorkbenchHandoffDraftIdForWindow,
   codingWorkbenchHandoffReceipt,
   codingWorkbenchHandoffReviewBinding,
-  codingWorkbenchWindowId,
   parseCodingWorkbenchHandoffSource,
   type ChatDraft,
   type CodingWorkbenchHandoffResolution,
@@ -33,7 +31,7 @@ import {
 } from "../../hooks/useChatDraft";
 import {
   chatHandoffReferenceOf,
-  codingWindowSlot,
+  workbenchHandoffReviewKey,
   type ChatHandoffReference,
 } from "../../hooks/codingWorkbenchSlots";
 import type { WindowCfgRecord, WindowRenderContext } from "../../windows/WindowsRegistry";
@@ -586,10 +584,7 @@ export function useWindowTaskSeed(
   context: Pick<WindowRenderContext, "windowId" | "updateCfg">,
 ): { readonly seed: CodingWorkbenchTaskSeed | undefined; readonly handled: () => void } {
   const { windowId, updateCfg } = context;
-  const key =
-    windowId === codingWorkbenchWindowId(codingWindowSlot({ cfg }))
-      ? codingWorkbenchHandoffDraftIdForWindow(windowId)
-      : undefined;
+  const key = workbenchHandoffReviewKey({ id: windowId, cfg });
   const custody = usePrivateDraft(key, "coding-workbench");
   const review = custody.controller.entry(key ?? "").base;
   const references = useTaskSeedReferences(cfg, review, updateCfg);

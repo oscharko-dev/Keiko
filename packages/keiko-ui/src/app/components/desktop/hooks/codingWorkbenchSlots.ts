@@ -3,6 +3,7 @@
 // slot 0 with the window id "coding" it always had; every further one takes the lowest free slot.
 import { MAX_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import {
+  codingWorkbenchHandoffDraftIdForWindow,
   codingWorkbenchWindowId,
   type CodingWorkbenchHandoffSource,
 } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
@@ -28,6 +29,16 @@ export function isCodingWorkbenchSlot(value: unknown): value is number {
 export function codingWindowSlot(win: Pick<AppWindow, "cfg">): number {
   const slot = win.cfg["workbenchSlot"];
   return isCodingWorkbenchSlot(slot) ? slot : 0;
+}
+
+/** The private review must name the same slot as this canonical window. */
+export function workbenchHandoffReviewKey({
+  id,
+  cfg,
+}: Pick<AppWindow, "id" | "cfg">): string | undefined {
+  return id === codingWorkbenchWindowId(codingWindowSlot({ cfg }))
+    ? codingWorkbenchHandoffDraftIdForWindow(id)
+    : undefined;
 }
 
 /** True when this `add` asks for a further Coding Workbench rather than the open one. */
