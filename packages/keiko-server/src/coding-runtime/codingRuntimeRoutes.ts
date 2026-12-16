@@ -1083,10 +1083,10 @@ export const handleCodingRuntimeCommands = runChannelProjection(
 );
 
 /**
- * A live native run's MCP servers (#3903 AC3): each admitted server's name, a closed status and
- * whether it authorizes through OAuth. The runtime's error text never leaves the server. Reading
- * consumes no revision and no request id; an unpaired caller receives the one constant payload
- * before any run resolution, so this read is never an existence oracle (ADR-0141 D6).
+ * A live run's MCP servers (#3903 AC3): each admitted server's name, a closed status and whether
+ * it authorizes through OAuth. A failed runtime read returns `unavailable` in place of the list.
+ * Reading consumes no revision or request id. An unpaired caller receives the constant payload
+ * before run resolution, so this read is never an existence oracle (ADR-0141 D6).
  */
 export const handleCodingRuntimeMcpServers = runChannelProjection(
   unpairedCodingWorkbenchRuntimeMcpChannelPayload,

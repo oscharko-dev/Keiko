@@ -6,6 +6,7 @@ import type {
   CodingWorkbenchMcpAuthorizationState,
   CodingWorkbenchMcpServer,
   CodingWorkbenchMcpServerStatus,
+  CodingWorkbenchRuntimeMcpChannelPayload,
 } from "@oscharko-dev/keiko-contracts";
 import {
   activityLogEvent,
@@ -60,11 +61,11 @@ interface McpServerListingDeps {
 }
 
 export interface OpenCodeMcpAuthorizationRunPort {
-  /** The run's admitted servers with their status; `undefined` when the run offers none. */
+  /** The run's admitted servers with live status, or `unavailable` if their status read failed. */
   readonly listMcpServers: (
     runId: string,
     correlationId?: string,
-  ) => Promise<readonly CodingWorkbenchMcpServer[] | undefined>;
+  ) => Promise<CodingWorkbenchRuntimeMcpChannelPayload["servers"]>;
   readonly startMcpAuthorization: (
     runId: string,
     server: string,
@@ -171,7 +172,7 @@ async function listServers(
   runId: string,
   correlationId: string | undefined,
   authorization: CodingWorkbenchMcpServer["authorization"],
-): Promise<readonly CodingWorkbenchMcpServer[] | undefined> {
+): Promise<CodingWorkbenchRuntimeMcpChannelPayload["servers"]> {
   const run = deps.readyRun(runId);
   const admitted = run?.mcp?.servers;
   if (run === undefined || admitted === undefined || admitted.size === 0) return undefined;
@@ -192,11 +193,12 @@ async function listServers(
     });
     return servers;
   } catch (error) {
+    const failure = mcpWaitFailure(signal, error);
     recordMcpAuthorization(deps.activityLog, runId, correlationId, {
       action: "listed",
-      ...mcpWaitFailure(signal, error),
+      ...failure,
     });
-    return undefined;
+    return failure.outcome === "failed" ? "unavailable" : undefined;
   }
 }
 

@@ -8,6 +8,7 @@ import type {
   CodingWorkbenchRuntimeSseEvent,
   SkillDiscoveryResultV1,
 } from "@oscharko-dev/keiko-contracts";
+import { parseCodingWorkbenchRuntimeMcpChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { validateSkillDiscoveryResultV1 } from "@oscharko-dev/keiko-contracts/runtime/coding-skill-discovery";
 import {
   CODING_WORKBENCH_PROMPT_REQUEST_MAX_BYTES,
@@ -59,6 +60,7 @@ import {
   handleCodingRuntimeRevertState,
   handleCodingRuntimeSkills,
   handleCodingRuntimeMemories,
+  handleCodingRuntimeMcpServers,
   handleCodingRuntimeStatus,
   handleCodingRuntimeStop,
   handleCodingRuntimeTakeover,
@@ -66,6 +68,9 @@ import {
   handleGetCodingRuntimeRun,
   openCodingRuntimeSse,
 } from "./codingRuntimeRoutes.js";
+
+import { createOpenCodeMcpServerListing } from "./opencodeNativeMcpAuthorization.js";
+import { createOpenCodeV2HttpClient } from "./opencodeV2HttpClient.js";
 
 const snapshot: CodingWorkbenchRuntimeSnapshot = {
   schemaVersion: "1",
@@ -1244,6 +1249,62 @@ describe("coding runtime routes", () => {
         ),
       ).resolves.toMatchObject({ status: 503 });
     });
+  });
+
+  it("keeps a failed live MCP listing distinct on the paired run channel", async () => {
+    const session = pairedAppSession();
+    const lifetime = new AbortController();
+    const fetchListing = vi
+      .fn<typeof fetch>()
+      .mockImplementation(() =>
+        Promise.resolve(
+          Response.json({ data: [{ name: "docs", status: { status: "connected" } }] }),
+        ),
+      );
+    const run = {
+      runId: "run-1",
+      workspaceRoot: "/workspace",
+      mcpAuthorizationLifetime: lifetime,
+      mcp: { actions: new Map(), servers: new Map<string, { remote: boolean }>() },
+      client: createOpenCodeV2HttpClient({
+        endpoint: "http://127.0.0.1:1984",
+        password: "fixture-password",
+        fetch: fetchListing,
+      }),
+    };
+    const listMcpServers = createOpenCodeMcpServerListing(
+      { readyRun: (id) => (id === run.runId ? run : undefined), activityLog: undefined },
+      "none",
+    );
+    const deps = runtime({ codingAppSessionChannel: session.channel });
+    Object.assign(deps.codingRuntimeOrchestrator ?? {}, { listMcpServers });
+    const path = "/api/coding-workbench/runtime/runs/run-1/mcp";
+    const read = async (cookie: string | undefined = session.cookie) => {
+      const response = await handleCodingRuntimeMcpServers(
+        context("", { runId: run.runId }, path, cookie),
+        deps,
+      );
+      expect(response.status).toBe(200);
+      return parseCodingWorkbenchRuntimeMcpChannelPayload(response.body);
+    };
+
+    expect(await read("not-an-app-session")).toEqual({ session: "unpaired" });
+    expect(await read()).toEqual({ session: "active" });
+    expect(fetchListing).not.toHaveBeenCalled();
+    run.mcp.servers.set("docs", { remote: false });
+    const connected = {
+      session: "active",
+      servers: [{ name: "docs", status: "connected", authorization: "none" }],
+    };
+    expect(await read()).toEqual(connected);
+    fetchListing.mockResolvedValueOnce(
+      new Response("synthetic runtime status failure", { status: 503 }),
+    );
+    expect(await read()).toEqual({ session: "active", servers: "unavailable" });
+    expect(await read()).toEqual(connected);
+    lifetime.abort();
+    expect(await read()).toEqual({ session: "active" });
+    expect(fetchListing).toHaveBeenCalledTimes(3);
   });
 
   // C02 (ADR-0137 D10): the slash commands the run's runtime lists, for the composer's `/` menu.

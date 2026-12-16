@@ -10,7 +10,7 @@ import type {
   CodingWorkbenchIssueBinding,
   CodingWorkbenchMcpAuthorizationStart,
   CodingWorkbenchMcpAuthorizationState,
-  CodingWorkbenchMcpServer,
+  CodingWorkbenchRuntimeMcpChannelPayload,
   CodingWorkbenchMode,
   CodingWorkbenchRuntimeOrigin,
   CodingWorkbenchRuntimeVersion,
@@ -3337,7 +3337,7 @@ export class CodingRuntimeOrchestrator {
   listMcpServers(
     runId: string,
     correlationId?: string,
-  ): Promise<readonly CodingWorkbenchMcpServer[] | undefined> {
+  ): Promise<CodingWorkbenchRuntimeMcpChannelPayload["servers"]> {
     return this.operations.listMcpServers(runId, correlationId);
   }
 

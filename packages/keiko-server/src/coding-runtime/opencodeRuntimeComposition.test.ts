@@ -3887,6 +3887,7 @@ describe("private OpenCode run control", () => {
         const onSpawn = vi.fn();
         const diagnostic = vi.fn();
         let serverFailedAfterStartup = false;
+        let listingUnavailable = false;
         const fixture = await startBridgeFixture(facade, undefined, {
           readToolProfile: () => "direct",
           mappedMcp: true,
@@ -3909,11 +3910,14 @@ describe("private OpenCode run control", () => {
             promptBodies: [],
             abortSessions: [],
             statusResponses: [{}, {}],
-            mcpStatus: () => [
-              mcpEntry("docs", "connected"),
-              mcpEntry("wiki", serverFailedAfterStartup ? "failed" : "connected"),
-              mcpEntry("not-selected", "connected"),
-            ],
+            mcpStatus: () =>
+              listingUnavailable
+                ? new Response("synthetic runtime status failure", { status: 503 })
+                : [
+                    mcpEntry("docs", "connected"),
+                    mcpEntry("wiki", serverFailedAfterStartup ? "failed" : "connected"),
+                    mcpEntry("not-selected", "connected"),
+                  ],
           },
           onGatewayChallenge,
           onSpawn,
@@ -3943,6 +3947,17 @@ describe("private OpenCode run control", () => {
             ]);
             expect(await runPort.listMcpServers?.("another-run")).toBeUndefined();
             expect(runPort.mcpAuthorization).toBeUndefined();
+            listingUnavailable = true;
+            await expect(runPort.listMcpServers?.(FIXTURE_RUN_ID, "mapped-refusal")).resolves.toBe(
+              "unavailable",
+            );
+            listingUnavailable = false;
+            await expect(runPort.listMcpServers?.(FIXTURE_RUN_ID, "mapped-retry")).resolves.toEqual(
+              [
+                { name: "docs", status: "connected", authorization: "none" },
+                { name: "wiki", status: "failed", authorization: "none" },
+              ],
+            );
             return;
           }
           expect(onSpawn).not.toHaveBeenCalled();

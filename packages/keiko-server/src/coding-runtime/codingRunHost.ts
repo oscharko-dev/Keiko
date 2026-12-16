@@ -1,7 +1,7 @@
 import type {
   CodingWorkbenchMcpAuthorizationStart,
   CodingWorkbenchMcpAuthorizationState,
-  CodingWorkbenchMcpServer,
+  CodingWorkbenchRuntimeMcpChannelPayload,
   CodingWorkbenchRunMemoriesUsed,
   CodingWorkbenchRuntimePendingApprovalReview,
   CodingWorkbenchRuntimePendingResearch,
@@ -94,7 +94,7 @@ export interface CodingRunOperations {
   readonly listMcpServers: (
     runId: string,
     correlationId?: string,
-  ) => Promise<readonly CodingWorkbenchMcpServer[] | undefined>;
+  ) => Promise<CodingWorkbenchRuntimeMcpChannelPayload["servers"]>;
   readonly startMcpAuthorization: (
     runId: string,
     input: unknown,
