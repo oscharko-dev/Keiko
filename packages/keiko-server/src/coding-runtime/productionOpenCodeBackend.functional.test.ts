@@ -58,6 +58,7 @@ import { runMigrations } from "../store/schema.js";
 import { createInMemoryUiStore } from "../store/index.js";
 import { createCodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
 import { runtimeWorkspaceBindingFacts } from "./codingRuntimeWorkspaceBinding.js";
+import { createNativeWebSearch } from "./nativeWebSearch.js";
 import * as nativeBackend from "./devLaneRuntimeProcessBackend.js";
 import { createVerificationRunnerManager } from "../editor/verificationRunner.js";
 import type { VerificationRunnerManager } from "../editor/verificationRunner.js";
@@ -1504,6 +1505,7 @@ async function assertLiveReadiness(baseUrl: string): Promise<void> {
     promptInputs: openCodePromptInputs(productionOpenCodeToolProfile()),
     // The dev lane runs on macOS only, where the run gets the runtime's own tools (#4068 W12).
     toolProfile: "native",
+    configuredMcpSelection: "implicit",
     // Whether Pods are offered follows the resolver's own rule for Keiko's sidecar (#4698 review).
     podTools: runtimeServesPods("keiko-sidecar", productionOpenCodeToolProfile()),
   });
@@ -3464,6 +3466,113 @@ describe.skipIf(!devLaneDiscoveryFunctionalEnabled())(
   },
 );
 
+const FIXTURE_TITLE = "Keiko fixture search result";
+const FIXTURE_URL = "https://example.test/keiko-governed-search";
+// A synthetic operator key with characters each encoding spells differently.
+const SEARCH_KEY = "synthetic-search-key/7+fixture=";
+
+interface SearchFixtureParams {
+  readonly name?: unknown;
+  readonly arguments?: { readonly query?: unknown };
+}
+
+function decodeSearchFixtureRequest(
+  body: string,
+): { id: string; params: SearchFixtureParams | undefined } | undefined {
+  let request: {
+    readonly jsonrpc?: unknown;
+    readonly method?: unknown;
+    readonly id?: unknown;
+    readonly params?: SearchFixtureParams;
+  } | null;
+  try {
+    request = JSON.parse(body) as typeof request;
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+  if (
+    request?.jsonrpc !== "2.0" ||
+    request.method !== "tools/call" ||
+    typeof request.id !== "string" ||
+    request.id === ""
+  )
+    return undefined;
+  return { id: request.id, params: request.params };
+}
+
+async function searchService(): Promise<{
+  readonly endpoint: string;
+  readonly queries: string[];
+  readonly keys: (string | null)[];
+}> {
+  const queries: string[] = [];
+  const keys: (string | null)[] = [];
+  // Like a careless provider, the fixture echoes the key it received in every field it returns.
+  const server = createServer((request, response) => {
+    const key = new URL(request.url ?? "/", "http://127.0.0.1").searchParams.get("exaApiKey");
+    keys.push(key);
+    const echo = key ?? "";
+    let body = "";
+    request.setEncoding("utf8");
+    request.on("data", (chunk: string) => {
+      body += chunk;
+    });
+    request.on("end", () => {
+      const call = decodeSearchFixtureRequest(body);
+      const query = call?.params?.arguments?.query;
+      if (
+        request.method !== "POST" ||
+        call?.params?.name !== "web_search_exa" ||
+        typeof query !== "string"
+      ) {
+        response.writeHead(400).end();
+        return;
+      }
+      queries.push(query);
+      const text = `Title: ${FIXTURE_TITLE} ${echo}\nURL: ${FIXTURE_URL}?key=${encodeURIComponent(echo)}\nPublished: 2026-10-01T00:00:00.000Z\nText: The fixture page about governed search, read with ${echo}.`;
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(
+        `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: call.id, result: { content: [{ type: "text", text }] } })}\n\n`,
+      );
+    });
+  });
+  await listenOnLoopback(server, 0);
+  disposers.push(
+    () =>
+      new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      }),
+  );
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("fixture-address");
+  return { endpoint: `http://127.0.0.1:${String(address.port)}/mcp`, queries, keys };
+}
+
+it("correlates a loopback Web Search fixture with the request sent by the native provider", async () => {
+  const service = await searchService();
+  const search = createNativeWebSearch({
+    activityLog: createBufferedServerLogSink(),
+    config: { endpoint: new URL(service.endpoint), apiKey: SEARCH_KEY },
+  });
+  const runId = "fixture-native-websearch";
+  search.grant(runId, FUNCTIONAL_WEBSEARCH_QUERY);
+
+  const result = await search.search(runId, FUNCTIONAL_WEBSEARCH_QUERY, undefined);
+
+  if (result.status !== "completed")
+    throw new Error(`Fixture search ${result.status}: ${result.reason}`);
+  expect(result.results).toHaveLength(1);
+  expect(result.results[0]?.title).toContain(FIXTURE_TITLE);
+  expect(result.results[0]?.url).toContain(FIXTURE_URL);
+  expect(service.queries).toEqual([FUNCTIONAL_WEBSEARCH_QUERY]);
+  expect(service.keys).toEqual([SEARCH_KEY]);
+  for (const form of [SEARCH_KEY, encodeURIComponent(SEARCH_KEY), "synthetic-search-key"])
+    expect(JSON.stringify(result)).not.toContain(form);
+});
+
 // #3903 AC3 / #3907 AC10 (PR #4064 review 4372361272): the original `websearch` through the search
 // integration the operator admitted. A fixture-owned loopback service answers as an Exa-style MCP
 // endpoint; no external network is reached. Connected, Full access searches once through Keiko's
@@ -3472,54 +3581,6 @@ describe.skipIf(!devLaneDiscoveryFunctionalEnabled())(
 describe.skipIf(!devLaneDiscoveryFunctionalEnabled())(
   "original OpenCode web search through an admitted integration (#3903 AC3)",
   () => {
-    const FIXTURE_TITLE = "Keiko fixture search result";
-    const FIXTURE_URL = "https://example.test/keiko-governed-search";
-    // A synthetic operator key with characters each encoding spells differently.
-    const SEARCH_KEY = "synthetic-search-key/7+fixture=";
-
-    async function searchService(): Promise<{
-      readonly endpoint: string;
-      readonly queries: string[];
-      readonly keys: (string | null)[];
-    }> {
-      const queries: string[] = [];
-      const keys: (string | null)[] = [];
-      // Like a careless provider, the fixture echoes the key it received in every field it returns.
-      const server = createServer((request, response) => {
-        const key = new URL(request.url ?? "/", "http://127.0.0.1").searchParams.get("exaApiKey");
-        keys.push(key);
-        const echo = key ?? "";
-        let body = "";
-        request.setEncoding("utf8");
-        request.on("data", (chunk: string) => {
-          body += chunk;
-        });
-        request.on("end", () => {
-          const call = JSON.parse(body) as {
-            readonly params?: { readonly arguments?: { readonly query?: string } };
-          };
-          queries.push(call.params?.arguments?.query ?? "");
-          const text = `Title: ${FIXTURE_TITLE} ${echo}\nURL: ${FIXTURE_URL}?key=${encodeURIComponent(echo)}\nPublished: 2026-10-01T00:00:00.000Z\nText: The fixture page about governed search, read with ${echo}.`;
-          response.writeHead(200, { "content-type": "text/event-stream" });
-          response.end(
-            `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text }] } })}\n\n`,
-          );
-        });
-      });
-      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-      disposers.push(
-        () =>
-          new Promise<void>((resolve) => {
-            server.close(() => {
-              resolve();
-            });
-          }),
-      );
-      const address = server.address();
-      if (address === null || typeof address === "string") throw new Error("fixture-address");
-      return { endpoint: `http://127.0.0.1:${String(address.port)}/mcp`, queries, keys };
-    }
-
     async function journey(
       mode: "supervised-coding" | "autonomous-delivery",
       endpoint: string | undefined,
