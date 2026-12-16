@@ -8,7 +8,11 @@ import {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
 import { readJsonRequestBodyOutcome } from "./bounded-request-body.js";
-import { logChatDraftOperation, type PrivateDraftSurface } from "./chat-draft-log.js";
+import {
+  logChatDraftOperation,
+  type PrivateDraftSurface,
+  type WorkbenchCloseDecision,
+} from "./chat-draft-log.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { errorBody } from "./route-error.js";
 import type { RouteContext, RouteResult } from "./routes.js";
@@ -77,22 +81,43 @@ function operationPhase(status: number): "failed" | "rejected" | "completed" {
   return "completed";
 }
 
+function refusedCloseDecision(error: UiStoreError): WorkbenchCloseDecision {
+  const reason = error.refusal?.reason;
+  if (reason === "stale-revision" || reason === "pending-review") return reason;
+  return error.status >= 500 ? "failed" : "rejected";
+}
+
 async function withDraftAccess(
   ctx: RouteContext,
   deps: DraftDeps,
   draft: { readonly action: "read" | "save"; readonly surface: PrivateDraftSurface },
-  operation: (authority: DraftAuthority) => RouteResult | Promise<RouteResult>,
+  operation: (
+    authority: DraftAuthority,
+    markClose: () => void,
+  ) => RouteResult | Promise<RouteResult>,
 ): Promise<RouteResult> {
   const { action, surface } = draft;
   logChatDraftOperation(ctx.correlationId, action, "started", 0, surface);
   let result: RouteResult;
+  const lifecycle = { closing: false };
+  let closeDecision: WorkbenchCloseDecision = "acknowledged";
   try {
-    result = await operation(assertAuthority(ctx, deps, surface));
+    result = await operation(assertAuthority(ctx, deps, surface), () => {
+      lifecycle.closing = true;
+    });
   } catch (error) {
     if (!(error instanceof UiStoreError)) {
-      logChatDraftOperation(ctx.correlationId, action, "failed", 500, surface);
+      logChatDraftOperation(
+        ctx.correlationId,
+        action,
+        "failed",
+        500,
+        surface,
+        lifecycle.closing ? "failed" : undefined,
+      );
       throw error;
     }
+    if (lifecycle.closing) closeDecision = refusedCloseDecision(error);
     result = {
       status: error.status,
       body: errorBody(error.code, error.message, ctx.correlationId),
@@ -104,6 +129,7 @@ async function withDraftAccess(
     operationPhase(result.status),
     result.status,
     surface,
+    lifecycle.closing ? closeDecision : undefined,
   );
   return { ...result, headers: { "Cache-Control": "no-store" } };
 }
@@ -140,17 +166,16 @@ function saveDraft(
   deps: DraftDeps,
   surface: PrivateDraftSurface,
 ): Promise<RouteResult> {
-  return withDraftAccess(ctx, deps, { action: "save", surface }, async (authority) => {
+  return withDraftAccess(ctx, deps, { action: "save", surface }, async (authority, markClose) => {
     const body = await readJsonRequestBodyOutcome(ctx.req, MAX_DRAFT_BODY_BYTES, ctx.correlationId);
     assertAuthority(ctx, deps, surface, authority);
     if (body.kind === "rejected") return body.response;
+    const update =
+      surface === "coding-workbench" ? codingDraftInput(body.value) : draftInput(body.value);
+    if ("closeHandoff" in update && update.closeHandoff === true) markClose();
     return {
       status: 200,
-      body: DRAFT_STORES[surface].update(
-        deps.store,
-        ctx.params.id ?? "",
-        surface === "coding-workbench" ? codingDraftInput(body.value) : draftInput(body.value),
-      ),
+      body: DRAFT_STORES[surface].update(deps.store, ctx.params.id ?? "", update),
     };
   });
 }

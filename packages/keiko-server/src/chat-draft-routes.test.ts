@@ -361,6 +361,65 @@ describe("private Coding Workbench draft routes", () => {
     });
   });
 
+  it("records the exact paired Close decision apart from an ordinary composer save", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    const { deps, cookie, chatId } = fixture();
+    const composer = "coding-slot-1";
+    const review = "coding-handoff-slot-1";
+    const save = (key: string, value: unknown, correlationId: string): Promise<RouteResult> =>
+      handleSaveCodingWorkbenchDraft({ ...context(cookie, key, value), correlationId }, deps);
+    const close = { text: "", expectedRevision: 0, closeHandoff: true };
+    const claim = handoffClaimFixture(chatId, "private-competing-source", 1);
+
+    expect(
+      (await save(composer, { text: TEXT, expectedRevision: 0 }, "composer-save")).status,
+    ).toBe(200);
+    expect((await save(review, close, "close-acknowledged")).status).toBe(200);
+    expect((await save(review, claim, "claim-save")).status).toBe(200);
+    expect((await save(review, close, "close-stale")).status).toBe(409);
+    expect((await save(review, { ...close, expectedRevision: 2 }, "close-pending")).status).toBe(
+      409,
+    );
+    expect((await handleSaveCodingWorkbenchDraft(context("", review, close), deps)).status).toBe(
+      404,
+    );
+
+    const events = sink.events.filter((entry) => entry.op === "chat.draft.operation");
+    expect(
+      events
+        .filter((event) => event.extra?.phase !== "started")
+        .map((event) => [
+          event.correlationId,
+          event.extra?.action,
+          event.extra?.surface,
+          event.extra?.httpStatus,
+          event.extra?.saveOperation,
+          event.extra?.closeDecision,
+        ]),
+    ).toEqual([
+      ["composer-save", "save", "coding-workbench", 200, undefined, undefined],
+      ["close-acknowledged", "save", "coding-workbench", 200, "close", "acknowledged"],
+      ["claim-save", "save", "coding-workbench", 200, undefined, undefined],
+      ["close-stale", "save", "coding-workbench", 409, "close", "stale-revision"],
+      ["close-pending", "save", "coding-workbench", 409, "close", "pending-review"],
+      ["draft-test", "save", "coding-workbench", 404, undefined, undefined],
+    ]);
+    for (const event of events)
+      expectActivityLogProof("chat.draft.operation.lifecycle", formatActivityLogProofLine(event));
+    const serialized = JSON.stringify(events);
+    for (const privateValue of [
+      TEXT,
+      chatId,
+      composer,
+      review,
+      claim.text,
+      "private-competing-source",
+      cookie,
+    ])
+      expect(serialized).not.toContain(privateValue);
+  });
+
   it("keeps the settled receipt and composer when the paired review acknowledges Close", async () => {
     const { deps, cookie, chatId } = fixture();
     const composer = "coding-slot-1";

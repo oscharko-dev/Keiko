@@ -2116,12 +2116,14 @@ the removed separators (`segmentSeparatorsRemoved`); any other line break is the
 and stays. Browser clips are normalized in memory to mono PCM16 WAV;
 normalization failures use the existing body-free client diagnostic sink (ADR-0100 D8).
 
-Chat draft persistence uses `chat.draft.operation` for read/save lifecycle and status only; the
-Coding Workbench composer reuses that store per Workbench window (`surface: "coding-workbench"`).
-Draft text belongs to the authenticated, chat-bound private UiStore and never enters logs or
-browser persistence. A Workbench Close records its revision-checked private review decision through
-the same save lifecycle. A stale revision or pending review is recorded as a rejection
-(ADR-0114 D1).
+Chat draft persistence uses `chat.draft.operation` for the read/save lifecycle and HTTP status.
+The Coding Workbench composer reuses that store per Workbench window (`surface: "coding-workbench"`).
+Once a paired request is recognized as a Workbench Close, its terminal save line also carries
+`saveOperation: "close"` and the closed `closeDecision`. The transaction distinguishes
+`acknowledged`, `stale-revision`, and `pending-review`. Other recognized Close refusals or errors
+are `rejected` or `failed`. The request-start line uses the shared save lifecycle and correlation.
+Draft text stays in the authenticated private UiStore and never enters browser persistence. The
+Activity Log carries no draft text, source, binding, identifiers, or revisions (ADR-0114 D1).
 
 ## BFF route authority
 

@@ -3236,6 +3236,18 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
         values: ["chat", "coding-workbench"],
       },
+      saveOperation: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["close"],
+      },
+      closeDecision: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["acknowledged", "stale-revision", "pending-review", "rejected", "failed"],
+      },
       phase: {
         type: "string",
         dataClass: "closed-enum",

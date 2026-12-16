@@ -44,7 +44,9 @@ function assertDraftUpdate(update: ChatDraftUpdate): void {
 
 function assertDraftRevision(draft: ChatDraft, expected: number): void {
   if (draft.revision !== expected)
-    throw new UiStoreError("INVALID_REQUEST", "The draft revision is stale.", 409);
+    throw new UiStoreError("INVALID_REQUEST", "The draft revision is stale.", 409, {
+      reason: "stale-revision",
+    });
 }
 
 /** One revision-checked write for every private draft owner (ADR-0114 D1). */
@@ -168,8 +170,13 @@ function assertHandoffResolution(handoff: CodingWorkbenchHandoffResolution): voi
     throw invalidRequest("Invalid Chat handoff revision or binding.");
 }
 
-function staleHandoffReview(): UiStoreError {
-  return new UiStoreError("INVALID_REQUEST", "The Chat handoff review is no longer current.", 409);
+function staleHandoffReview(reason?: "pending-review"): UiStoreError {
+  return new UiStoreError(
+    "INVALID_REQUEST",
+    "The Chat handoff review is no longer current.",
+    409,
+    reason === undefined ? undefined : { reason },
+  );
 }
 
 // This identity-only row is private to the draft transaction. Its key is outside the public
@@ -299,7 +306,8 @@ function closeHandoffReview(
   return withImmediateTransaction(db, () => {
     const current = readHandoffReview(db, windowId);
     assertDraftRevision(current, update.expectedRevision);
-    if (!codingWorkbenchHandoffReviewAllowsClose(current.text)) throw staleHandoffReview();
+    if (!codingWorkbenchHandoffReviewAllowsClose(current.text))
+      throw staleHandoffReview("pending-review");
     // A claimant that observed the previous revision now loses its compare-and-set. Preserve
     // both the settled review marker and the separate private receipts.
     return writeHandoffReview(db, windowId, current, undefined);
