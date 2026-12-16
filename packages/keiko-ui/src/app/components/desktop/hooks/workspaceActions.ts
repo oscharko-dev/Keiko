@@ -308,7 +308,7 @@ function makeRestore({ setWins, zc, worldVP }: MutateArgs): WorkspaceApi["restor
     });
 }
 
-export function fitInitialWindowSize(
+function fitInitialWindowSize(
   size: { readonly w: number; readonly h: number; readonly min: { w: number; h: number } },
   vp: ViewportWorld,
 ): { readonly w: number; readonly h: number } {
