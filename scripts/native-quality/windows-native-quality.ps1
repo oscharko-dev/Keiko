@@ -558,7 +558,7 @@ static const size_t KEIKO_RUNTIME_ATTESTATION_LENGTH = 20u;
   dotnet build $runtimeVerifierProject --configuration Release --nologo `
     "-p:BaseIntermediateOutputPath=$runtimeVerifierIntermediate" `
     "-p:OutputPath=$runtimeVerifierOutput" `
-    "-p:KeikoFrameworkReferencePath=$frameworkReferences" `
+    "-p:KeikoFrameworkReferencePath=$VerifierReferenceDirectory" `
     "-p:RestoreLockedMode=true"
   if ($LASTEXITCODE -ne 0) { throw ".NET runtime Authenticode analyzer quality build failed" }
 

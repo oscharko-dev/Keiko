@@ -15,12 +15,12 @@
 // pass is not.
 //
 // What they cannot do: run `cl.exe`. The compile-and-analyze half of that gate is genuinely
-// Windows-only and stays CI's job; these tests cover the flag-derivation half, which is where the
-// drift risk lives.
+// Windows-only and stays CI's job. The PowerShell fixtures also execute the analyzer's
+// verifier phases with native subprocesses replaced by argument capture.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { runWindowsNativeQuality } from "../check-windows-native-quality.mjs";
@@ -46,6 +46,8 @@ const GATE_ENTRY = "scripts/check-windows-native-quality.ps1";
 const GATE = "scripts/native-quality/windows-native-quality.ps1";
 const RFC3161_PROJECT = "scripts/native-quality/windows-rfc3161-quality.csproj";
 const RFC3161_LOCK = "scripts/native-quality/packages.lock.json";
+const AUTHENTICODE_PROJECT = "scripts/native-quality/windows-authenticode-verifier-quality.csproj";
+const RFC3161_FIXTURES = "scripts/__tests__/windows-rfc3161-fixtures.ps1";
 const PRODUCTION_LAUNCHER = "scripts/stage-portable-runtime.mjs";
 const PRODUCTION_SETUP_BOOTSTRAP = "scripts/build-windows-portable-setup.mjs";
 const PRODUCTION_SECURE_READ = "scripts/build-secure-workspace-read.mjs";
@@ -390,11 +392,136 @@ describe("RFC3161 NuGet lock contract (KEIKO-0899)", () => {
   });
 });
 
+const VERIFIER_CONSUMER_CAPTURE = [
+  "param([Parameter(Mandatory = $true)][string] $VerifierReferenceDirectory)",
+  "Set-StrictMode -Version Latest",
+  '$ErrorActionPreference = "Stop"',
+  "$root = $PSScriptRoot",
+  "$scratch = $root",
+  "$env:RUNNER_TEMP = $root",
+  "$env:SystemRoot = $root",
+  '$VerifierCompilerPath = "Invoke-VerifiedCompiler"',
+  "$project = '" + RFC3161_PROJECT + "'",
+  "$runtimeVerifierProject = '" + AUTHENTICODE_PROJECT + "'",
+  "$rfc3161Fixtures = '" + RFC3161_FIXTURES + "'",
+  "$calls = [System.Collections.Generic.List[object]]::new()",
+  "function Add-CapturedCall {",
+  "  param([string] $Command, [object[]] $Arguments)",
+  "  $calls.Add(@{ command = $Command; arguments = $Arguments })",
+  "  $script:LASTEXITCODE = 0",
+  "}",
+  'function Invoke-VerifiedCompiler { Add-CapturedCall "compiler" $args }',
+  'function node { Add-CapturedCall "node" $args }',
+  'function dotnet { Add-CapturedCall "dotnet" $args }',
+  'function pwsh { Add-CapturedCall "pwsh" $args }',
+];
+
+function runVerifierConsumers(dir, referenceDirectory) {
+  const gate = readFileSync(GATE, "utf8");
+  const phaseStart = gate.indexOf("  $standardTokenSource =");
+  const phaseEnd = gate.lastIndexOf("\n} finally {");
+  expect(phaseStart).toBeGreaterThan(-1);
+  expect(phaseEnd).toBeGreaterThan(phaseStart);
+
+  // Execute the production tail under StrictMode, recording actual PowerShell argument boundaries.
+  // The earlier platform-only stages and native subprocesses are outside this fixture.
+  for (const leaf of [
+    "System32/WindowsPowerShell/v1.0/powershell.exe",
+    "packages/keiko-server/dist/coding-runtime/windowsPortableAuthenticode.js",
+  ]) {
+    const path = join(dir, leaf);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "");
+  }
+
+  const runner = join(dir, "verifier-consumers.ps1");
+  writeFileSync(
+    runner,
+    [
+      ...VERIFIER_CONSUMER_CAPTURE,
+      gate.slice(phaseStart, phaseEnd),
+      "ConvertTo-Json -InputObject ($calls.ToArray()) -Depth 4 -Compress",
+    ].join("\n"),
+  );
+  return JSON.parse(
+    execFileSync(
+      "pwsh",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+        runner,
+        "-VerifierReferenceDirectory",
+        referenceDirectory,
+      ],
+      { encoding: "utf8" },
+    ),
+  );
+}
+
 describe.skipIf(!hasPwsh())("check-windows-native-quality flag derivation", () => {
   const scratch = [];
 
   afterEach(() => {
     for (const dir of scratch.splice(0)) rmSync(dir, { force: true, recursive: true });
+  });
+
+  it("rejects a missing verified reference directory at the internal PowerShell entry", () => {
+    expect(() =>
+      execFileSync(
+        "pwsh",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-File",
+          GATE,
+          "-CompilerPath",
+          "unused-cl.exe",
+          "-VerifierCompilerPath",
+          "unused-csc.exe",
+        ],
+        { stdio: "pipe" },
+      ),
+    ).toThrow("VerifierReferenceDirectory");
+  });
+
+  it("uses the same admitted references for the loader and net48 analyzer only", () => {
+    const dir = mkdtempSync(join(tmpdir(), "keiko-verifier-consumers-"));
+    scratch.push(dir);
+    const referenceDirectory = join(dir, "Pinned .NET Framework 4.8.1");
+    mkdirSync(referenceDirectory);
+
+    const calls = runVerifierConsumers(dir, referenceDirectory);
+    expect(calls.map(({ command }) => command)).toEqual([
+      "compiler",
+      "node",
+      "dotnet",
+      "dotnet",
+      "pwsh",
+    ]);
+
+    const [loader, , rfc3161, authenticode, fixtures] = calls;
+    expect(loader.arguments.filter((arg) => arg.startsWith("/reference:"))).toEqual(
+      ["mscorlib.dll", "System.dll", "System.Core.dll", "System.Security.dll"].map(
+        (name) => "/reference:" + join(referenceDirectory, name),
+      ),
+    );
+    expect(rfc3161.arguments.slice(0, 2)).toEqual(["build", RFC3161_PROJECT]);
+    expect(rfc3161.arguments).toContain("-p:RestoreLockedMode=true");
+    expect(rfc3161.arguments.some((arg) => arg.startsWith("-p:KeikoFrameworkReferencePath="))).toBe(
+      false,
+    );
+    expect(authenticode.arguments.slice(0, 2)).toEqual(["build", AUTHENTICODE_PROJECT]);
+    expect(authenticode.arguments).toContain("-p:RestoreLockedMode=true");
+    expect(
+      authenticode.arguments.filter((arg) => arg.startsWith("-p:KeikoFrameworkReferencePath=")),
+    ).toEqual(["-p:KeikoFrameworkReferencePath=" + referenceDirectory]);
+    expect(fixtures.arguments).toEqual([
+      "-NoProfile",
+      "-NonInteractive",
+      "-File",
+      RFC3161_FIXTURES,
+    ]);
   });
 
   function copyWith(productionPath, fileName, transform) {
