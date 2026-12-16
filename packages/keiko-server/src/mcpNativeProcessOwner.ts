@@ -1,9 +1,16 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { Worker } from "node:worker_threads";
+import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+import {
+  activityLogOperationSchema,
+  attachActivityLogEventRegistration,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { environmentVariableValue } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 import {
   contentFreeErrorClass,
   emitServerDiagnostic,
+  type ServerDiagnosticRecord,
   type ServerDiagnosticSink,
 } from "./diagnostics-log.js";
 import {
@@ -14,73 +21,247 @@ import {
 import {
   discardVerifiedHelperCopy,
   prepareVerifiedHelperExecutionCopy,
-  verifiedHelperExecutionCopy,
   type VerifiedHelperExecutionCopy,
 } from "./coding-runtime/nativeRuntimeProcessBackend.js";
 import { discoverActivatedRuntime } from "./coding-runtime/runtimeLaneDiscovery.js";
+import { KEIKO_CODING_RUNTIME_DEV_LANE_ENV } from "./coding-runtime/devLanePortableCodingRuntime.js";
+import { AbortDeadlineRaceError, raceAbort, raceAbortDeadline } from "./abort-race.js";
+import { processServerLogSink } from "./process-log-sink.js";
+import type { ServerLogEvent, ServerLogSink } from "./observability/index.js";
 
 // Fresh verified copies can pay a cold process startup cost on Windows.
 const MCP_NATIVE_OWNER_PROBE_TIMEOUT_MS = 15_000;
+// Cold admission includes Windows lane attestation and private copy custody, each with OS probes.
+const MCP_NATIVE_OWNER_ADMISSION_TIMEOUT_MS = 5 * 60_000;
 type NativeOwnerArtifact = Parameters<typeof assertMcpNativeStdioOwner>[0];
 type NativeOwnerLease = Awaited<ReturnType<McpNativeStdioOwner["acquire"]>>;
 
+export interface McpNativeProcessOwnerSource {
+  /** Inspection reads the known refusal without starting discovery. */
+  readonly unsupported: () => boolean;
+  readonly resolve: () => Promise<McpNativeStdioOwner | undefined>;
+  readonly close: () => Promise<void>;
+}
+
+/** One installation-level capability proof, opened only by an admitted local connection. */
+export function deferMcpNativeProcessOwner(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  diagnostics?: ServerDiagnosticSink,
+): McpNativeProcessOwnerSource | undefined {
+  if (platform !== "win32") return undefined;
+  const lifetime = new AbortController();
+  let pending: Promise<McpNativeStdioOwner | undefined> | undefined;
+  let unsupported = false;
+  return {
+    unsupported: (): boolean => unsupported,
+    resolve: (): Promise<McpNativeStdioOwner | undefined> => {
+      if (lifetime.signal.aborted) return Promise.resolve(undefined);
+      return (pending ??= discoverMcpNativeProcessOwner(env, platform, diagnostics, {
+        signal: lifetime.signal,
+      }).then((owner) => {
+        unsupported = owner === undefined;
+        return owner;
+      }));
+    },
+    close: async (): Promise<void> => {
+      lifetime.abort();
+      await pending;
+    },
+  };
+}
+
+type NativeOwnerArtifactDiscovery = (
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+  diagnostics?: ServerDiagnosticSink,
+) => Promise<NativeOwnerArtifact | undefined>;
+
+interface NativeOwnerDiscoveryOptions {
+  readonly signal?: AbortSignal;
+  readonly discover?: NativeOwnerArtifactDiscovery;
+}
+
+export type NativeOwnerDiscoveryMessage =
+  | { readonly kind: "settled"; readonly artifact: NativeOwnerArtifact | undefined }
+  | { readonly kind: "activity"; readonly event: ServerLogEvent }
+  | { readonly kind: "diagnostic"; readonly record: ServerDiagnosticRecord };
+
+function forwardDiscoveryEvidence(
+  message: Exclude<NativeOwnerDiscoveryMessage, { readonly kind: "settled" }>,
+  diagnostics: ServerDiagnosticSink | undefined,
+): void {
+  if (message.kind === "diagnostic") emitServerDiagnostic(diagnostics, message.record);
+  else {
+    const { event } = message;
+    // A worker message does not carry the event's non-enumerable registration symbol.
+    processServerLogSink().write(
+      attachActivityLogEventRegistration(event, activityLogOperationSchema(event.op)),
+    );
+  }
+}
+
+function restrictedDiscoveryEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return {
+    KEIKO_CLI_BIN_PATH:
+      env.KEIKO_CLI_BIN_PATH ??
+      process.argv[1] ??
+      fileURLToPath(new URL("./update-install-mode.js", import.meta.url)),
+    [KEIKO_CODING_RUNTIME_DEV_LANE_ENV]: env[KEIKO_CODING_RUNTIME_DEV_LANE_ENV],
+  };
+}
+
+function windowsDiscoverySystemEnvironment(): NodeJS.ProcessEnv {
+  const systemRoot = environmentVariableValue(process.env, "SYSTEMROOT", "win32");
+  const windowsDirectory = environmentVariableValue(process.env, "WINDIR", "win32");
+  return {
+    ...(systemRoot === undefined ? {} : { SYSTEMROOT: systemRoot }),
+    ...(windowsDirectory === undefined ? {} : { WINDIR: windowsDirectory }),
+  };
+}
+
+async function discoverInWorker(
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+  diagnostics?: ServerDiagnosticSink,
+): Promise<NativeOwnerArtifact | undefined> {
+  signal.throwIfAborted();
+  // Portable lane discovery calls synchronous OS attestation and disk verification. Run the same
+  // selection outside the BFF event loop, including when Coding has not activated a runtime.
+  const worker = new Worker(new URL("./mcpNativeProcessOwnerWorker.js", import.meta.url), {
+    workerData: restrictedDiscoveryEnvironment(env),
+    env: windowsDiscoverySystemEnvironment(),
+  });
+  const result = new Promise<NativeOwnerArtifact | undefined>((resolve, reject) => {
+    worker.on("message", (message: NativeOwnerDiscoveryMessage): void => {
+      if (signal.aborted) return;
+      if (message.kind === "settled") resolve(message.artifact);
+      else forwardDiscoveryEvidence(message, diagnostics);
+    });
+    worker.once("error", reject);
+    worker.once("exit", () => {
+      reject(new Error("mcp-native-owner-discovery-unavailable"));
+    });
+  });
+  try {
+    return await raceAbort(result, signal);
+  } finally {
+    void worker.terminate().catch((error: unknown) => {
+      recordOwnerDiscoveryFailure(diagnostics, error);
+    });
+    // terminate() takes a reference while the OS stops the worker. A stalled I/O operation must
+    // not keep the BFF alive; this source never opens another worker after the result is settled.
+    worker.unref();
+  }
+}
+
 /** Uses admitted first-party assets without requesting a model or Coding task authority. */
-export function discoverMcpNativeProcessOwner(
+export async function discoverMcpNativeProcessOwner(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
   diagnostics?: ServerDiagnosticSink,
-): McpNativeStdioOwner | undefined {
+  {
+    signal = new AbortController().signal,
+    discover = discoverInWorker,
+  }: NativeOwnerDiscoveryOptions = {},
+): Promise<McpNativeStdioOwner | undefined> {
   if (platform !== "win32") return undefined;
   try {
-    const artifact = selectedArtifact(env, diagnostics);
-    return artifact !== undefined && probeOwner(artifact, env, diagnostics)
-      ? verifiedStdioOwner(artifact)
-      : undefined;
+    return await raceAbortDeadline(
+      async ({ signal: admission }) => {
+        const artifact = await discover(env, admission, diagnostics);
+        admission.throwIfAborted();
+        if (artifact === undefined) return undefined;
+        return await probeOwner(artifact, env, admission, diagnostics);
+      },
+      {
+        signal,
+        nowMs: (): number => performance.now(),
+        deadlineAtMs: performance.now() + MCP_NATIVE_OWNER_ADMISSION_TIMEOUT_MS,
+      },
+    );
   } catch (error) {
-    emitServerDiagnostic(diagnostics, {
-      correlationId: randomUUID(),
-      timestamp: new Date().toISOString(),
-      operation: "mcp.connection",
-      source: "mcp.native-owner",
-      errorClass: contentFreeErrorClass(error),
-      message: "runtime-turn-failed",
-      code: "stage=mcp-native-owner",
-    });
+    if (!signal.aborted) recordOwnerDiscoveryFailure(diagnostics, error);
     return undefined;
   }
 }
 
-function probeOwner(
+function recordOwnerDiscoveryFailure(
+  diagnostics: ServerDiagnosticSink | undefined,
+  error: unknown,
+): void {
+  const timedOut = error instanceof AbortDeadlineRaceError && error.reason === "timeout";
+  emitServerDiagnostic(diagnostics, {
+    correlationId: randomUUID(),
+    timestamp: new Date().toISOString(),
+    operation: "mcp.connection",
+    source: "mcp.native-owner",
+    errorClass: timedOut ? "McpNativeOwnerAdmissionTimeout" : contentFreeErrorClass(error),
+    message: "runtime-turn-failed",
+    code: timedOut ? "stage=mcp-native-owner:reason=admission-timeout" : "stage=mcp-native-owner",
+  });
+}
+
+function runOwnerProbe(
+  copy: VerifiedHelperExecutionCopy,
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    let output: string | undefined;
+    const child = execFile(
+      copy.path,
+      ["--probe-stdio-owner"],
+      {
+        windowsHide: true,
+        shell: false,
+        signal,
+        maxBuffer: 1024,
+        encoding: "utf8",
+        env: {
+          SYSTEMROOT: environmentVariableValue(env, "SYSTEMROOT", "win32") ?? "",
+        },
+      },
+      (error, stdout) => {
+        if (error === null) output = stdout;
+      },
+    );
+    child.once("close", () => {
+      resolve(output);
+    });
+  });
+}
+
+async function probeOwner(
   artifact: NativeOwnerArtifact,
   env: NodeJS.ProcessEnv,
+  lifetime: AbortSignal,
   diagnostics: ServerDiagnosticSink | undefined,
-): boolean {
+): Promise<McpNativeStdioOwner | undefined> {
   const correlationId = randomUUID();
   assertMcpNativeStdioOwner(artifact);
-  const copy = verifiedHelperExecutionCopy(artifact.executable, artifact.sha256, { correlationId });
+  const copy = await prepareVerifiedHelperExecutionCopy(artifact.executable, artifact.sha256, {
+    correlationId,
+    signal: lifetime,
+    maxSourceBytes: MCP_NATIVE_STDIO_OWNER_MAX_BYTES,
+  });
+  const deadline = AbortSignal.timeout(MCP_NATIVE_OWNER_PROBE_TIMEOUT_MS);
+  const signal = AbortSignal.any([lifetime, deadline]);
   try {
-    const probe = spawnSync(copy.path, ["--probe-stdio-owner"], {
-      windowsHide: true,
-      timeout: MCP_NATIVE_OWNER_PROBE_TIMEOUT_MS,
-      maxBuffer: 1024,
-      encoding: "utf8",
-      env: {
-        SYSTEMROOT: environmentVariableValue(env, "SYSTEMROOT", "win32") ?? "",
-      },
-    });
-    if (probe.error !== undefined || probe.status !== 0) {
-      const code =
-        probe.error !== undefined && "code" in probe.error ? probe.error.code : undefined;
-      recordProbeRefusal(diagnostics, code === "ETIMEDOUT" ? "probe-timeout" : "probe-failed");
-      return false;
+    signal.throwIfAborted();
+    const stdout = await runOwnerProbe(copy, env, signal);
+    lifetime.throwIfAborted();
+    if (deadline.aborted || stdout === undefined) {
+      recordProbeRefusal(diagnostics, deadline.aborted ? "probe-timeout" : "probe-failed");
+      return undefined;
     }
-    if (probe.stdout.trim() !== '{"schemaVersion":1,"ownedStdio":"windows-job"}') {
+    if (stdout.trim() !== '{"schemaVersion":1,"ownedStdio":"windows-job"}') {
       recordProbeRefusal(diagnostics, "probe-mismatch");
-      return false;
+      return undefined;
     }
-    return true;
+    return verifiedStdioOwner(artifact);
   } finally {
-    void releaseCopy(copy, correlationId);
+    await releaseCopy(copy, correlationId);
   }
 }
 
@@ -100,11 +281,12 @@ function recordProbeRefusal(
   });
 }
 
-function selectedArtifact(
+export function discoverMcpNativeOwnerArtifact(
   env: NodeJS.ProcessEnv,
   diagnostics: ServerDiagnosticSink | undefined,
+  activityLog?: ServerLogSink,
 ): NativeOwnerArtifact | undefined {
-  const runtime = discoverActivatedRuntime({ env, platform: "win32", diagnostics });
+  const runtime = discoverActivatedRuntime({ env, platform: "win32", diagnostics, activityLog });
   if (
     runtime?.target !== "windows-x64" ||
     runtime.nativeHelperPath === undefined ||

@@ -126,6 +126,7 @@ import { createUpdateRemediationManager } from "./update-remediation.js";
 import { createUpdateLocalStateManager } from "./update-local-state.js";
 import { strictRedactor } from "./content-redactor.js";
 import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
+import * as mcpNativeProcessOwner from "./mcpNativeProcessOwner.js";
 
 // The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
 const pairedBrowser = createPairedBrowserFixture();
@@ -329,6 +330,30 @@ describe("portable updater startup recovery composition", () => {
       await deps.dispose?.();
     }
   });
+});
+
+it("starts the BFF and inspects MCP without attesting a native stdio owner", async () => {
+  const discover = vi
+    .spyOn(mcpNativeProcessOwner, "discoverMcpNativeProcessOwner")
+    .mockImplementation(() => {
+      throw new Error("Unexpected native attestation during startup");
+    });
+  try {
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("mcp-owner-evidence-"),
+      env: { KEIKO_STATE_DIR: tmp("mcp-owner-state-") },
+      store: createInMemoryUiStore(),
+    });
+    try {
+      expect(deps.mcpConnections?.inspect("startup-inspection")).toEqual([]);
+      expect(discover).not.toHaveBeenCalled();
+    } finally {
+      await deps.dispose?.();
+    }
+  } finally {
+    discover.mockRestore();
+  }
 });
 
 describe("the repository credential relay of the deps graph (#4522)", () => {

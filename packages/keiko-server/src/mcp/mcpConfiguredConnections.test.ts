@@ -14,6 +14,7 @@ import {
   localDeadlineError,
   ManagedMcpError,
   type ExternalMcpClientOptions,
+  type McpNativeStdioOwner,
 } from "@oscharko-dev/keiko-mcp";
 import {
   streamingResponseFromNode,
@@ -31,6 +32,7 @@ import { createMcpCredentialRelay } from "./mcpCredentialRelay.js";
 import { createMcpSettingsStore } from "./mcpSettingsStore.js";
 import type { McpAuthorization } from "./mcpAuthorization.js";
 import { deferred } from "../_support.js";
+import type { McpNativeProcessOwnerSource } from "../mcpNativeProcessOwner.js";
 
 const roots: string[] = [];
 const managers: ConfiguredMcpConnections[] = [];
@@ -172,6 +174,146 @@ function legacySseFixture(): {
     cancel,
   };
 }
+
+describe("admitting a configured local stdio owner", () => {
+  const verifiedOwner = { acquire: vi.fn<McpNativeStdioOwner["acquire"]>() };
+  function withDeferredOwner(
+    remote = false,
+    authorization?: McpAuthorization,
+  ): ReturnType<typeof fixture> & {
+    readonly attestation: ReturnType<typeof deferred<McpNativeStdioOwner | undefined>>;
+    readonly unsupported: ReturnType<typeof vi.fn<() => boolean>>;
+    readonly resolveOwner: ReturnType<typeof vi.fn<McpNativeProcessOwnerSource["resolve"]>>;
+    readonly connect: ReturnType<
+      typeof vi.fn<NonNullable<Parameters<typeof createConfiguredMcpConnections>[0]["connect"]>>
+    >;
+    readonly manager: ConfiguredMcpConnections;
+  } {
+    const f = remote
+      ? fixture()
+      : fixture({ kind: "local", command: [process.execPath], environment: {} });
+    const attestation = deferred<McpNativeStdioOwner | undefined>();
+    const resolveOwner = vi.fn(() => attestation.promise);
+    const unsupported = vi.fn(() => false);
+    const nativeOwner = {
+      resolve: resolveOwner,
+      unsupported,
+      close: (): Promise<void> => Promise.resolve(),
+    };
+    const connect = vi.fn((options: ExternalMcpClientOptions) =>
+      Promise.resolve({
+        tools,
+        signal: options.signal,
+        call: () => Promise.resolve({ content: [] }),
+        close: () => Promise.resolve(),
+      }),
+    );
+    const manager = createConfiguredMcpConnections({
+      settings: f.store,
+      stateDir: f.root,
+      log: { write: () => undefined },
+      egress: () => undefined,
+      connect,
+      nativeOwner,
+      ...(authorization === undefined ? {} : { authorization }),
+    });
+    managers.push(manager);
+    return { ...f, attestation, unsupported, resolveOwner, connect, manager };
+  }
+
+  it("only starts native attestation for a local attach and waits before SDK handoff", async () => {
+    const f = withDeferredOwner();
+    expect(f.manager.inspect("inspect")[0]?.state).toBe("idle");
+    expect(f.resolveOwner).not.toHaveBeenCalled();
+
+    const pending = f.manager.connect("notes", "attach-local");
+    try {
+      await vi.waitFor(() => {
+        expect(f.resolveOwner).toHaveBeenCalledTimes(1);
+      });
+      expect(f.manager.inspect("inspect")[0]?.state).toBe("connecting");
+      expect(f.connect).not.toHaveBeenCalled();
+    } finally {
+      f.attestation.resolve(verifiedOwner);
+      await pending;
+    }
+    expect(f.connect).toHaveBeenCalledTimes(1);
+    expect(f.connect.mock.calls[0]?.[0].transport).toMatchObject({
+      kind: "local",
+      nativeOwner: verifiedOwner,
+    });
+  });
+
+  it("keeps a remote connection and status reads independent of native attestation", async () => {
+    const f = withDeferredOwner(true);
+    expect(f.manager.inspect("inspect")[0]?.state).toBe("idle");
+    await f.manager.connect("notes", "attach-remote");
+    expect(f.manager.inspect("inspect")[0]?.state).toBe("connected");
+    expect(f.resolveOwner).not.toHaveBeenCalled();
+    expect(f.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels the local attach before handing off a late owner after settings revocation", async () => {
+    const f = withDeferredOwner();
+    const pending = f.manager.connect("notes", "attach-local");
+    const observed = Promise.allSettled([pending]);
+    try {
+      await vi.waitFor(() => {
+        expect(f.resolveOwner).toHaveBeenCalledTimes(1);
+      });
+      f.store.update(
+        { expectedRevision: f.store.read("replace").revision, servers: [], secrets: {} },
+        "replace",
+      );
+      expect(await observed).toMatchObject([{ status: "rejected", reason: { reason: "closed" } }]);
+    } finally {
+      f.attestation.resolve(verifiedOwner);
+      await observed;
+    }
+    expect(f.connect).not.toHaveBeenCalled();
+  });
+
+  it("retires a pending local attach when shutdown starts while another service drains", async () => {
+    const draining = deferred<undefined>();
+    const f = withDeferredOwner(false, {
+      credentials: () => [],
+      authorized: () => false,
+      token: () => Promise.reject(new Error("Unused")),
+      start: () => Promise.reject(new Error("Unused")),
+      status: () => "unavailable",
+      cancel: () => undefined,
+      revoke: () => undefined,
+      close: () => draining.promise,
+    });
+    const observed = Promise.allSettled([f.manager.connect("notes", "attach-local")]);
+    await vi.waitFor(() => {
+      expect(f.resolveOwner).toHaveBeenCalledTimes(1);
+    });
+
+    const closing = f.manager.close();
+    try {
+      f.attestation.resolve(verifiedOwner);
+      expect(await observed).toMatchObject([{ status: "rejected", reason: { reason: "closed" } }]);
+      expect(f.connect).not.toHaveBeenCalled();
+    } finally {
+      draining.resolve(undefined);
+      await closing;
+    }
+  });
+
+  it("reports closed unsupported status after attestation refuses the owner", async () => {
+    const f = withDeferredOwner();
+    f.unsupported.mockReturnValue(true);
+    f.attestation.resolve(undefined);
+    await expect(f.manager.connect("notes", "unavailable")).rejects.toMatchObject({
+      reason: "not-admitted",
+    });
+    expect(f.manager.inspect("inspect")).toEqual([
+      { name: "notes", state: "unsupported", toolCount: null },
+    ]);
+    expect(f.connect).not.toHaveBeenCalled();
+  });
+});
 
 describe("configured MCP connections", () => {
   it("closes a connection that arrives after its Settings generation is replaced", async () => {

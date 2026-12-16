@@ -407,10 +407,14 @@ lifetime owner: ordinary POSIX descendants share an owned process group; Windows
 digest-admitted native supervisor with a non-breakaway, kill-on-close Job Object before launching
 the Node owner. Interpreter and loader variables are encoded for the provider, so they cannot
 execute inside the lifetime owner. The native owner is an MCP host-process lifetime scope, not a
-Coding sandbox or a grant of Coding authority. Windows installations without an admitted owner
-report local MCP as unsupported and continue to support remote transports. Daemonized provider
-services should use remote MCP; the POSIX process group is not a sandbox against deliberately
-escaping operator-trusted code.
+Coding sandbox or a grant of Coding authority. BFF startup, connection inspection and remote
+transports leave this owner unprobed. The first admitted local attach waits for a shared Windows
+artifact and capability check outside the BFF event loop. Cold admission has a five-minute
+bound. The helper capability probe requests process cancellation after 15 seconds. A refusal or
+timeout leaves local MCP unsupported for that service lifetime. A canceled or late check cannot
+admit an owner. Each local launch still verifies and executes a fresh private copy of the admitted
+owner. Daemonized provider services should use remote MCP. The POSIX process group is not a
+sandbox against deliberately escaping operator-trusted code.
 
 Legacy resource URLs containing access_token are normalized by Settings into the existing
 encrypted Authorization-header custody before they can be returned or persisted. Startup applies

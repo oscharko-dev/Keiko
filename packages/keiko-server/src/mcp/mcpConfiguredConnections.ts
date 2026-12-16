@@ -37,6 +37,9 @@ import { HUNG_TIMEOUTS_BEFORE_RECYCLE, McpReconnectPolicy } from "./mcpReconnect
 import type { McpSettingsStore } from "./mcpSettingsStore.js";
 import type { McpAuthorization } from "./mcpAuthorization.js";
 
+import { raceAbort } from "../abort-race.js";
+import type { McpNativeProcessOwnerSource } from "../mcpNativeProcessOwner.js";
+
 const CONFIGURED_MCP_RESPONSE_LIMIT = 2 * 1024 * 1024;
 
 export interface ConfiguredMcpConnections {
@@ -62,7 +65,7 @@ export interface ConfiguredMcpConnections {
   readonly close: () => Promise<void>;
 }
 interface Options {
-  readonly nativeOwner?: McpNativeStdioOwner | undefined;
+  readonly nativeOwner?: McpNativeProcessOwnerSource | undefined;
   readonly authorization?: McpAuthorization;
   readonly settings: McpSettingsStore;
   readonly stateDir: string;
@@ -247,17 +250,47 @@ async function authorizedHeaders(
   return headers;
 }
 
-function localTransport(
+function assertMcpConnectionOpen(signal: AbortSignal): void {
+  if (signal.aborted) throw new ManagedMcpError("closed");
+}
+
+async function admittedNativeOwner(
+  source: McpNativeProcessOwnerSource | undefined,
+  signal: AbortSignal,
+): Promise<McpNativeStdioOwner | undefined> {
+  if (source === undefined) {
+    if (!supportsOwnedMcpStdio()) throw new ManagedMcpError("not-admitted");
+    return undefined;
+  }
+  try {
+    signal.throwIfAborted();
+    const owner = await raceAbort(source.resolve(), signal);
+    signal.throwIfAborted();
+    if (owner === undefined) throw new ManagedMcpError("not-admitted");
+    return owner;
+  } catch (error) {
+    if (signal.aborted) throw new ManagedMcpError("closed");
+    throw error;
+  }
+}
+
+async function localTransport(
   options: Options,
   server: McpServerDefinition,
-): ExternalMcpTransportOptions {
+  signal: AbortSignal,
+  correlationId: string,
+): Promise<ExternalMcpTransportOptions> {
   if (server.transport.kind !== "local") throw new ManagedMcpError("not-admitted");
+  assertMcpConnectionOpen(signal);
   const environment = { ...server.transport.environment };
   for (const [name, reference] of Object.entries(server.transport.secretEnvironment ?? {})) {
     const value = options.settings.secret(reference.secretEnv, server);
     if (value === undefined) throw new ManagedMcpError("not-admitted");
     environment[name] = `${reference.prefix ?? ""}${value}`;
   }
+  const nativeOwner = await admittedNativeOwner(options.nativeOwner, signal);
+  currentGeneration(options, server, correlationId);
+  assertMcpConnectionOpen(signal);
   const identity = createHash("sha256").update(server.name).digest("hex");
   const cwd = join(options.stateDir, "mcp-runtime", identity);
   savePrivateJson(join(cwd, "owner.json"), { schemaVersion: 1 });
@@ -266,7 +299,7 @@ function localTransport(
     command: server.transport.command,
     cwd,
     environment,
-    ...(options.nativeOwner === undefined ? {} : { nativeOwner: options.nativeOwner }),
+    ...(nativeOwner === undefined ? {} : { nativeOwner }),
   };
 }
 
@@ -435,7 +468,7 @@ function endpointFor(
 function unsupportedLocalServer(options: Options, server: McpServerDefinition): boolean {
   return (
     server.transport.kind === "local" &&
-    !supportsOwnedMcpStdio(process.platform, options.nativeOwner)
+    (options.nativeOwner?.unsupported() ?? !supportsOwnedMcpStdio())
   );
 }
 /** The card names at most this many set-aside tools; the count in the log is complete. */
@@ -499,7 +532,7 @@ async function openConnection(
   const transport =
     server.transport.kind === "remote"
       ? remoteTransport(options, server, correlationId, signal)
-      : localTransport(options, server);
+      : await localTransport(options, server, signal, correlationId);
   const client = await (options.connect ?? connectExternalMcp)({
     transport,
     log: options.log,
@@ -667,11 +700,17 @@ export function createConfiguredMcpConnections(options: Options): ConfiguredMcpC
     connect: (name, correlationId) =>
       connectCurrent(options, lifetime.signal, connections, policy, name, correlationId),
     close: async (): Promise<void> => {
-      await options.authorization?.close();
       const pending = [...connections.values()];
       lifetime.abort();
-      await Promise.allSettled(pending.map(async ({ connection }) => (await connection).close()));
-      connections.clear();
+      const closing = pending.map(async ({ connection }) => (await connection).close());
+      if (options.nativeOwner !== undefined) closing.push(options.nativeOwner.close());
+      const drained = Promise.allSettled(closing);
+      try {
+        await options.authorization?.close();
+      } finally {
+        await drained;
+        connections.clear();
+      }
     },
   };
   return manager;
