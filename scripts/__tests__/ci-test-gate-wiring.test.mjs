@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 // GEN-SYNTH-COVERAGE-003 / GEN-TEST-E2E-001 / GEN-TEST-RELEASE-GATE-*: the audit's core meta-finding
 // is "the CI/release gate estate is green but load-bearing in the wrong places" — required proof
@@ -548,6 +549,26 @@ describe("CI test/gate wiring guard", () => {
       expect(ci.includes(command), `\`${command}\` is not run by any ci.yml job`).toBe(true);
     });
   }
+
+  it("publishes the canonical Editor bundle inventory after the required freshness step fails", () => {
+    const job = parse(ci).jobs["build-scan-sbom-smoke"];
+    const gate = job.steps.find((step) => step.id === "editor-release-evidence");
+    const report = job.steps.find((step) => step.id === "editor-release-evidence-artifact");
+    const upload = job.steps.find((step) => step.with?.name?.startsWith("editor-bundle-evidence-"));
+
+    expect(gate).toMatchObject({ run: "npm run check:editor-release-evidence" });
+    expect(gate).not.toHaveProperty("if");
+    expect(gate).not.toHaveProperty("continue-on-error");
+    expect(job).not.toHaveProperty("continue-on-error");
+    expect(report?.if).toBe(
+      "${{ failure() && steps.editor-release-evidence.outcome == 'failure' }}",
+    );
+    expect(report?.run).toContain("measureReleaseEvidence(process.cwd())");
+    expect(upload).toMatchObject({
+      if: "${{ failure() && steps.editor-release-evidence-artifact.outcome == 'success' }}",
+      with: { path: "${{ runner.temp }}/1209-bundle-evidence.json" },
+    });
+  });
 
   it("keeps the replacement quality gates in required ci", () => {
     const aggregate = ci.slice(ci.indexOf("  ci:"), ci.indexOf("\n  build-scan-sbom-smoke:"));
