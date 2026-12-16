@@ -1213,6 +1213,18 @@ describe("freshSessionReason persistence (schema v102)", () => {
     expect(ledger.freshSessionReason("run-1")).toBeUndefined();
   });
 
+  it("durably records the fenced predecessor through the Workbench snapshot store", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ledger = createCodingRuntimeRunStore(db);
+    const workbench = ledger.forWorkbench(1);
+    workbench.create(snapshot());
+    workbench.recordFreshSessionReason?.("run-1", "wake-predecessor-fenced");
+    expect(createCodingRuntimeRunStore(db).freshSessionReason("run-1")).toBe(
+      "wake-predecessor-fenced",
+    );
+  });
+
   it("refuses a reason outside the closed set and a run that does not exist", () => {
     using db = new DatabaseSync(":memory:");
     runMigrations(db);

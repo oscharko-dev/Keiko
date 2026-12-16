@@ -23,7 +23,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 102;
+export const SCHEMA_VERSION = 103;
 
 // The schema that introduced workspace manifests; a store at or beyond it may hold the manifest
 // without roots that an upgrade from an older schema used to leave behind.
@@ -3868,6 +3868,17 @@ export const MIGRATIONS: readonly Migration[] = [
     // the run's own row. Rows written before stay NULL.
     sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN fresh_session_reason TEXT
       CHECK (fresh_session_reason IS NULL OR fresh_session_reason IN ('previous-session-not-kept', 'runtime-changed', 'workspace-changed', 'previous-session-unusable', 'memory-changed', 'model-keeps-no-history'));`,
+  },
+  {
+    version: 103,
+    // Preserve all v102 reasons and the existing run custody while admitting the Wake fence.
+    sql: `ALTER TABLE coding_runtime_snapshots RENAME COLUMN fresh_session_reason TO fresh_session_reason_v102;
+      ALTER TABLE coding_runtime_snapshots ADD COLUMN fresh_session_reason TEXT
+        CHECK (fresh_session_reason IS NULL OR fresh_session_reason IN ('previous-session-not-kept', 'runtime-changed', 'workspace-changed', 'previous-session-unusable', 'memory-changed', 'model-keeps-no-history', 'wake-predecessor-fenced'));
+      UPDATE coding_runtime_snapshots
+        SET fresh_session_reason = fresh_session_reason_v102
+        WHERE fresh_session_reason_v102 IS NOT NULL;
+      ALTER TABLE coding_runtime_snapshots DROP COLUMN fresh_session_reason_v102;`,
   },
 ];
 

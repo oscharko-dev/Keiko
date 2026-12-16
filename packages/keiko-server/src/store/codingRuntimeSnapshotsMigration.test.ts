@@ -412,6 +412,36 @@ describe("V97 native resource run causes (#4682)", () => {
   });
 });
 
+describe("the persisted Wake fence reason", () => {
+  it("adds the closed reason to v102 without losing runs or dependent receipts", () => {
+    const db = databaseAtVersion(102);
+    const reason = db.prepare(
+      "UPDATE coding_runtime_snapshots SET fresh_session_reason = ? WHERE run_id = 'run-1'",
+    );
+    reason.run("workspace-changed");
+    expect(() => reason.run("wake-predecessor-fenced")).toThrow(/CHECK constraint/u);
+    const query = "SELECT * FROM coding_runtime_snapshots WHERE run_id = 'run-1'";
+    const indexes =
+      "SELECT name, sql FROM sqlite_master WHERE tbl_name = 'coding_runtime_snapshots' AND type = 'index' ORDER BY name";
+    const receipts = "SELECT * FROM chat_tool_mutations WHERE coding_run_id = 'run-1'";
+    const before = [query, indexes, receipts].map((sql) => db.prepare(sql).all());
+
+    runMigrations(db);
+
+    expect([query, indexes, receipts].map((sql) => db.prepare(sql).all())).toEqual(before);
+    const amended = db.prepare(
+      "UPDATE coding_runtime_snapshots SET fresh_session_reason = ? WHERE run_id = 'run-1'",
+    );
+    amended.run("wake-predecessor-fenced");
+    expect(db.prepare(query).get()).toMatchObject({
+      fresh_session_reason: "wake-predecessor-fenced",
+    });
+    expect(() => amended.run("unsupported-wake-reason")).toThrow(/CHECK constraint/u);
+    expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+});
+
 // The stored CREATE TABLE text with the one part V81 is allowed to change taken out.
 // The columns v83 and v85 appended to the table; the V81 and V82 rebuilds are judged without it.
 const LATER_COLUMNS = [
