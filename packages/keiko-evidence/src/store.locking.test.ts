@@ -10,6 +10,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -63,6 +64,25 @@ describe("acquireManifestLock — non-blocking reclaim (GEN-PERF-PERSISTENCE-007
     expect(store.update?.("run-1", (existing) => `${existing ?? "[]"},2`)).toMatch(/run-1\.json$/);
     expect(store.get("run-1")).toBe("[1],2");
     expect(readdirSync(dir)).toEqual(["run-1.json"]);
+  });
+
+  it("reports an unreadable lock without treating it as an abandoned owner", () => {
+    const dir = freshDir();
+    const store = createNodeEvidenceStore(dir);
+    store.put("run-1", "[1]");
+    mkdirSync(join(dir, "run-1.lock"));
+    const update = vi.fn(() => "[2]");
+    const clock = vi.spyOn(Date, "now").mockReturnValueOnce(0).mockReturnValue(5_000);
+    try {
+      expect(() => store.update?.("run-1", update)).toThrow(
+        "evidence update lock owner could not be read",
+      );
+      expect(update).not.toHaveBeenCalled();
+      expect(readdirSync(dir).sort()).toEqual(["run-1.json", "run-1.lock"]);
+      expect(store.get("run-1")).toBe("[1]");
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("stamps the acquiring process PID into the lock during the critical section", () => {

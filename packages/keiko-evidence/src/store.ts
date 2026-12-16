@@ -278,12 +278,13 @@ function sleepSync(ms: number): void {
   Atomics.wait(waitView, 0, 0, ms);
 }
 
-// Reading a vanished or inaccessible lock does not prove that the name is safe to remove.
+// Only a vanished lock can be reconsidered. An unreadable owner fails closed.
 function readLockStamp(lockPath: string): string | undefined {
   try {
     return readFileSync(lockPath, "utf8");
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return undefined;
+    throw new EvidenceWriteError("evidence update lock owner could not be read");
   }
 }
 
