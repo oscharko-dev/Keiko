@@ -18,8 +18,9 @@ const MEMORIES: readonly CodingWorkbenchRunMemoryEntry[] = [
 describe("CodingWorkbenchRunMemories (MemoriaViva in the Workbench)", () => {
   it("shows nothing while the run used no memory or memory is off", () => {
     const { container } = render(<RunMemoriesView memories={[]} />);
-    expect(container).toHaveTextContent("");
-    expect(container.querySelector("details, output, p")).toBeNull();
+    expect(container.textContent).toBe("");
+    expect(container.querySelector("details, p")).toBeNull();
+    expect(screen.getByRole("status")).toHaveClass("sr-only");
   });
 
   it("lists each memory the run used and how it came, behind an accessible disclosure", async () => {
@@ -99,7 +100,11 @@ describe("the Memory disclosure while it is confirmed again", () => {
     const summary = screen.getByText("Memories used (1)");
     summary.focus();
     const details = container.querySelector("details");
+    const notice = container.querySelector("[aria-live=polite]");
+    expect(notice).toBeEmptyDOMElement();
     rerender(<RunMemoriesView memories={[]} withdrawn />);
+    expect(container.querySelectorAll("[aria-live=polite]")).toHaveLength(1);
+    expect(screen.getByRole("status")).toBe(notice);
     expect(container.querySelector("details")).toBe(details);
     expect(document.activeElement).toBe(summary);
     expect(summary).toHaveTextContent("Memories used (0)");

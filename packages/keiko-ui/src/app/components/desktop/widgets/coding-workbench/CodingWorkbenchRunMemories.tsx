@@ -100,17 +100,11 @@ export function RunMemoriesView(props: RunMemoriesViewProps): ReactNode {
   const withdrawn = props.withdrawn === true;
   // The notice and the disclosure keep their places, so an open section and its focus survive a
   // revalidation: only the excerpts leave while the server is asked again.
-  // The polite region is mounted before the notice appears, so its arrival is announced.
-  const notice = (
-    <div aria-live="polite">
+  return (
+    <>
       <CodingRunContextNotice
         text={withdrawn ? t("codingWorkbench.memories.withdrawn") : undefined}
       />
-    </div>
-  );
-  return (
-    <>
-      {notice}
       {memories.length === 0 && !checking && !withdrawn ? (
         <UnlistedRunMemories partial={partial} unavailable={unavailable} />
       ) : (
