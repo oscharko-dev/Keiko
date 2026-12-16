@@ -76,6 +76,24 @@ describe("the Memory disclosure while it is confirmed again", () => {
     expect(screen.getByText("Releases are cut on Fridays.")).toBeVisible();
   });
 
+  it("keeps the open, focused disclosure when pairing no longer allows a Memory read", async () => {
+    const { container, rerender } = render(<RunMemoriesView memories={MEMORIES} />);
+    const summary = screen.getByText("Memories used (2)");
+    await userEvent.click(summary);
+    const details = container.querySelector("details");
+    rerender(<RunMemoriesView memories={[]} unpaired />);
+    expect(container.querySelector("details")).toBe(details);
+    expect(details?.open).toBe(true);
+    expect(summary).toHaveFocus();
+    expect(summary).toHaveTextContent("Memories used");
+    expect(
+      screen.getByText("Memories are unavailable until this browser session is paired."),
+    ).toBeVisible();
+    expect(screen.queryByText("Checking which memories this run used…")).not.toBeInTheDocument();
+    expect(screen.queryByText("This repository formats with Prettier.")).not.toBeInTheDocument();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
   it("confirms a withdrawal with one calm notice, also once nothing is left to list", async () => {
     const { container } = render(<RunMemoriesView memories={[]} withdrawn />);
     expect(screen.getByRole("status")).toHaveTextContent(

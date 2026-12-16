@@ -90,13 +90,23 @@ interface RunMemoriesViewProps {
   readonly unavailable?: boolean;
   /** The shown list is being confirmed again: the section stays, its excerpts are hidden. */
   readonly checking?: boolean;
+  readonly unpaired?: boolean;
   /** The server confirmed that a memory this run's list showed is no longer listed. */
   readonly withdrawn?: boolean;
 }
 
+type RunMemoriesWaiting = "checking" | "unpaired";
+
+function runMemoriesWaiting(props: RunMemoriesViewProps): RunMemoriesWaiting | undefined {
+  if (props.unpaired === true) return "unpaired";
+  if (props.checking === true) return "checking";
+  return undefined;
+}
+
 export function RunMemoriesView(props: RunMemoriesViewProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const { memories, partial = false, unavailable = false, checking = false } = props;
+  const { memories, partial = false, unavailable = false } = props;
+  const waiting = runMemoriesWaiting(props);
   const withdrawn = props.withdrawn === true;
   // The notice and the disclosure keep their places, so an open section and its focus survive a
   // revalidation: only the excerpts leave while the server is asked again.
@@ -105,7 +115,7 @@ export function RunMemoriesView(props: RunMemoriesViewProps): ReactNode {
       <CodingRunContextNotice
         text={withdrawn ? t("codingWorkbench.memories.withdrawn") : undefined}
       />
-      {memories.length === 0 && !checking && !withdrawn ? (
+      {memories.length === 0 && waiting === undefined && !withdrawn ? (
         <UnlistedRunMemories partial={partial} unavailable={unavailable} />
       ) : (
         // A withdrawal that empties the list keeps the disclosure and its summary, so focus in it
@@ -114,7 +124,7 @@ export function RunMemoriesView(props: RunMemoriesViewProps): ReactNode {
           memories={memories}
           partial={partial}
           unavailable={unavailable}
-          checking={checking}
+          waiting={waiting}
         />
       )}
     </>
@@ -125,19 +135,19 @@ function RunMemoriesDisclosure({
   memories,
   partial,
   unavailable,
-  checking,
+  waiting,
 }: {
   readonly memories: readonly CodingWorkbenchRunMemoryEntry[];
   readonly partial: boolean;
   readonly unavailable: boolean;
-  readonly checking: boolean;
+  readonly waiting: RunMemoriesWaiting | undefined;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   // One id per Workbench: parallel Workbenches render this disclosure side by side.
   const labelId = useWorkbenchDomId()(MEMORIES_LABEL_ID);
   // No count where it would read as a known number of uses: while checking, or an empty list whose
   // use Keiko cannot tell or cannot show.
-  const countless = checking || (memories.length === 0 && (unavailable || partial));
+  const countless = waiting !== undefined || (memories.length === 0 && (unavailable || partial));
   const summaryKey = partial
     ? "codingWorkbench.memories.summaryPartial"
     : "codingWorkbench.memories.summary";
@@ -156,7 +166,7 @@ function RunMemoriesDisclosure({
         memories={memories}
         partial={partial}
         unavailable={unavailable}
-        checking={checking}
+        waiting={waiting}
         labelId={labelId}
       />
     </details>
@@ -167,17 +177,18 @@ function RunMemoriesBody({
   memories,
   partial,
   unavailable,
-  checking,
+  waiting,
   labelId,
 }: {
   readonly memories: readonly CodingWorkbenchRunMemoryEntry[];
   readonly partial: boolean;
   readonly unavailable: boolean;
-  readonly checking: boolean;
+  readonly waiting: RunMemoriesWaiting | undefined;
   readonly labelId: string;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  if (checking) return <MemoryStatus text={t("codingWorkbench.memories.checking")} />;
+  if (waiting !== undefined)
+    return <MemoryStatus text={t(`codingWorkbench.memories.${waiting}`)} />;
   if (memories.length > 0)
     return <RunMemoriesList memories={memories} partial={partial} labelId={labelId} />;
   if (unavailable || partial)

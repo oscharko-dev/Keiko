@@ -1931,6 +1931,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Keine Erinnerung, die dieser Lauf genutzt hat, ist jetzt aufgeführt.",
   "codingWorkbench.memories.summaryChecking": "Genutzte Erinnerungen",
   "codingWorkbench.memories.checking": "Keiko prüft, welche Erinnerungen dieser Lauf genutzt hat …",
+  "codingWorkbench.memories.unpaired":
+    "Kopple diese Browser-Sitzung, um die Erinnerungen wieder zu sehen.",
   "codingWorkbench.memories.withdrawn":
     "Eine Erinnerung, die dieser Lauf genutzt hat, wird nicht mehr aufgeführt. Sie wurde vergessen oder geändert, oder Memory wurde ausgeschaltet.",
   "codingWorkbench.memories.viaStart": "Zum Start",

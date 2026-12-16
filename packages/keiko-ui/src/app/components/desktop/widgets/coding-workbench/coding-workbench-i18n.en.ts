@@ -1863,6 +1863,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.memories.noneListed": "No memory used by this run is listed now.",
   "codingWorkbench.memories.summaryChecking": "Memories used",
   "codingWorkbench.memories.checking": "Checking which memories this run used…",
+  "codingWorkbench.memories.unpaired":
+    "Memories are unavailable until this browser session is paired.",
   "codingWorkbench.memories.withdrawn":
     "A memory this run used is no longer listed. It was forgotten or changed, or Memory was switched off.",
   "codingWorkbench.memories.viaStart": "At the start",
