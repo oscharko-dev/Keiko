@@ -387,6 +387,40 @@ describe("workspace selection during a Coding hold", () => {
       expect(result.current.ready).toBe(false);
     },
   );
+
+  it("clears the post-write retry error when an authoritative read verifies the same checkout", async () => {
+    mocks.selectLocalCheckout.mockResolvedValue({});
+    refresh.mockResolvedValueOnce(false);
+    const initial = {
+      ...heldCheckout,
+      workspaceHold: "retained-undo" as "retained-undo" | undefined,
+    };
+    const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+      initialProps: initial,
+    });
+    const target = { ...initial, branch: "topic" };
+    act(() => {
+      result.current.requestSelection({ kind: "branch", root: target.root, branch: target.branch });
+      rerender(target);
+    });
+    await waitFor(() => expect(result.current.error).toBe(true));
+    expect(result.current.ready).toBe(false);
+
+    refresh.mockImplementationOnce(async () => {
+      rerender({
+        ...target,
+        workspaceHold: undefined,
+        activeInstance: { ...target.activeInstance, taskBranch: target.branch },
+      });
+      return true;
+    });
+    await act(async () => result.current.retrySelection());
+
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce();
+    expect(result.current.ready).toBe(true);
+    expect(result.current.error).toBe(false);
+  });
 });
 
 describe("workbench execution location restoration", () => {
