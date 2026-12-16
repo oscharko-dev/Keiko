@@ -99,6 +99,14 @@ describe("the strict Coding topic floor", () => {
     "Click Go and explain CI.",
     "How does CI run when the button is disabled?",
     "Explain CI. Click Go and CI.",
+    "CI ist kontinuierliche Integration. Was haben wir dazu entschieden?",
+    "CI bedeutet kontinuierliche Integration.",
+    "CI is broken. What did we decide?",
+    "CI ist unser Build-Server.",
+    "CI is a service we run.",
+    "What does CI mean?",
+    "Explain CI as well as UX.",
+    "Why does CI test the toolbar extension?",
   ])("recognizes independently stated CI in %s", (query) => {
     expect(sharedCodingInformativeWordCountInText(query, ci)).toBe(1);
   });
@@ -160,6 +168,17 @@ describe("the strict Coding topic floor", () => {
     "Go compiler is a programming toolchain or the language runtime.",
     "Explain Go in our project as a programming language.",
     'Compare the "CI runner" output. Go compiler tooling?',
+    "Could you explain Go, then summarize the trade-offs?",
+    "Why did we choose Go over Rust?",
+    "Warum haben wir Go gewählt?",
+    "Which Go version is pinned?",
+    "Does Go support generics?",
+    "Explain Go briefly.",
+    "Explain Go (briefly).",
+    "In our repository, Go handles the backend.",
+    "Go is slow here.",
+    "Go was chosen last year. Why?",
+    "Go ist hier langsam.",
   ])("recognizes an attached technical reference to Go in %s", (query) => {
     expect(sharedCodingInformativeWordCountInText(query, go)).toBe(1);
   });
@@ -183,6 +202,14 @@ describe("the strict Coding topic floor", () => {
     'Use "Go compiler".',
     'The "Go" label opens another view.',
     "Explain Go,\nthe UI toggle.",
+    "Explain the Go board game.",
+    "Explain the rules of Go, the board game.",
+    "Go ist unser Brettspiel.",
+    "Our Go game has stones.",
+    "Go ahead and fix the tests.",
+    "Go, check the logs.",
+    "Go to the settings page.",
+    "Rename the Go button.",
   ])("withholds an ambiguous Go mention without its own technical evidence in %s", (query) => {
     expect(sharedCodingInformativeWordCountInText(query, go)).toBe(0);
   });
@@ -215,6 +242,18 @@ describe("the strict Coding topic floor", () => {
         "CI uses an isolated runner.",
       ),
     ).toBe(1);
+  });
+
+  it.each([
+    ["CI ist kontinuierliche Integration.", "CI records every deployment."],
+    ["CD bedeutet kontinuierliche Auslieferung.", "CD takes approved revisions only."],
+    ["DB bedeutet Datenbank.", "DB stores deployment evidence."],
+    ["OS heißt Betriebssystem.", "OS packages travel through the pinned release."],
+    ["QA steht für Qualitätssicherung.", "QA signs every release."],
+    ["UI bedeutet Benutzeroberfläche.", "UI retains the current view."],
+    ["VM heißt virtuelle Maschine.", "VM resources share the same root."],
+  ])("recognizes the established German expansion %s", (query, fact) => {
+    expect(sharedCodingInformativeWordCountInText(query, fact)).toBe(1);
   });
 
   it("counts a substantive overlap even if the request has no short technical term", () => {

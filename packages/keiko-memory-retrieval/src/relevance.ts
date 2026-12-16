@@ -78,37 +78,53 @@ const CODING_FUNCTION_WORDS: ReadonlySet<string> = new Set([
 const MIN_INFORMATIVE_CHARS = 3;
 
 // Whole, case-sensitive aliases supply the same matching key in the question and the fact.
-// The context of each sentence can confirm a title-cased alias or identify any alias as a label.
+//
+// One rule decides every mention: a written name is its topic, and only evidence of another reading
+// withholds it. There are four other readings: an interface label, a literal quotation, a different
+// meaning (an explicit expansion that is not the established one, or the board game), and "Go" as a
+// verb. An unrecognized wording is therefore no reason to lose a topic. "Go" can be a verb only where
+// a sentence starts; inside one its capital marks a name.
 const CANONICAL_DEFINITIONS: ReadonlyMap<string, readonly string[]> = new Map([
-  ["AI", ["artificial intelligence"]],
-  ["CD", ["continuous delivery", "continuous deployment"]],
-  ["CI", ["continuous integration"]],
-  ["DB", ["database"]],
-  ["GC", ["garbage collection"]],
-  ["IO", ["input and output", "input output"]],
-  ["IP", ["internet protocol"]],
+  ["AI", ["artificial intelligence", "kunstliche intelligenz"]],
+  [
+    "CD",
+    [
+      "continuous delivery",
+      "continuous deployment",
+      "kontinuierliche auslieferung",
+      "kontinuierliche bereitstellung",
+    ],
+  ],
+  ["CI", ["continuous integration", "kontinuierliche integration"]],
+  ["DB", ["database", "datenbank"]],
+  ["GC", ["garbage collection", "speicherbereinigung"]],
+  ["IO", ["input and output", "input output", "eingabe und ausgabe"]],
+  ["IP", ["internet protocol", "internetprotokoll"]],
   ["JS", ["javascript"]],
-  ["OS", ["operating system"]],
+  ["OS", ["operating system", "betriebssystem"]],
   ["PR", ["pull request"]],
-  ["QA", ["quality assurance"]],
+  ["QA", ["quality assurance", "qualitatssicherung"]],
   ["TS", ["typescript"]],
-  ["UI", ["user interface"]],
-  ["UX", ["user experience"]],
-  ["VM", ["virtual machine"]],
+  ["UI", ["user interface", "benutzeroberflache", "benutzerschnittstelle"]],
+  ["UX", ["user experience", "nutzererlebnis", "benutzererlebnis"]],
+  ["VM", ["virtual machine", "virtuelle maschine"]],
 ]);
 
 function isCodingAlias(spelling: string): boolean {
   return spelling === "Go" || CANONICAL_DEFINITIONS.has(spelling);
 }
 const CODING_WORD = /[\p{L}\p{M}\p{N}_]+/gu;
+// A line break after a comma continues the phrase.
 const CODING_CONTEXT_BOUNDARY =
-  /[.!?;](?=\s|$)|[\r\n]|(?<=\s)(?:when|while|if|wenn|während|sobald)(?=\s)/giu;
+  /[.!?;](?=\s|$)|(?<!,[\t ]?\r?)[\r\n]|(?<=\s)(?:when|while|if|wenn|während|sobald)(?=\s)/giu;
 const LABEL_WORDS = new Set(
   tokenize(
     "button buttons caption captions icon icons indicator label labels option screen toggle toolbar " +
       "beschreibung beschriftung knopf schaltfläche schaltflächen symbol umschaltung werkzeugleiste",
   ),
 );
+// The other established meaning of the language's name.
+const BOARD_GAME_WORDS = new Set(tokenize("game games brettspiel brettspiele spiel spiele"));
 const TECHNICAL_TOPIC_WORDS = new Set(
   tokenize(
     "compiler infrastructure language module modules programming runtime socket sockets " +
@@ -146,7 +162,9 @@ const INTERFACE_ACTIONS = new Set(
   ),
 );
 const TOPIC_ROLES: ReadonlySet<string> = new Set(["as", "als"]);
-const DEFINITION_LINKS: ReadonlySet<string> = new Set(["is", "ist", "means", "bedeutet", "heisst"]);
+// "means X" gives a name a meaning; "is X" and "as X" describe what it names.
+const MEANING_LINKS: ReadonlySet<string> = new Set(["means", "bedeutet", "heisst"]);
+const DEFINITION_LINKS: ReadonlySet<string> = new Set(["is", "ist", ...MEANING_LINKS]);
 const ALTERNATIVE_LINKS: ReadonlySet<string> = new Set(["or", "oder"]);
 const COORDINATORS: ReadonlySet<string> = new Set([...ALTERNATIVE_LINKS, "and", "und"]);
 const DESCRIPTION_LINKS: ReadonlySet<string> = new Set([
@@ -156,6 +174,12 @@ const DESCRIPTION_LINKS: ReadonlySet<string> = new Set([
 ]);
 const DESCRIPTION_MODIFIERS: ReadonlySet<string> = new Set(
   "a an the our its ein eine einen unser unsere widely used statically typed dedicated isolated main".split(
+    " ",
+  ),
+);
+// An imperative is never followed by a finite auxiliary, so the word before one is a name.
+const FINITE_AUXILIARIES: ReadonlySet<string> = new Set(
+  "is are was has had can could does did will would should ist war hat hatte kann konnte wird wurde soll sollte".split(
     " ",
   ),
 );
@@ -598,6 +622,84 @@ function technicalRole(role: CodingMention, spelling: string): CodingMention | u
   return description;
 }
 
+// A label names the interface only as the head of its phrase: "toolbar extension" is an extension.
+function headsItsPhrase(mention: CodingMention, index: number): boolean {
+  const { sentence, words } = mention;
+  const word = words[index];
+  const following = words[index + 1];
+  return (
+    word === undefined ||
+    following === undefined ||
+    !hasHorizontalGap(sentence, endOfWord(word), following.index) ||
+    informativeWords(following[0], FUNCTION_WORDS).length === 0
+  );
+}
+
+/** Whether a word of the phrase that starts here still belongs to the mentioned name. */
+function continuesPhrase(mention: CodingMention, start: number, index: number): boolean {
+  const { sentence, words } = mention;
+  const word = words[index];
+  const previous = words[index - 1];
+  if (word === undefined || previous === undefined) return false;
+  // The next mention of the same name reads on from there, which keeps long texts linear.
+  if (word[0] === words[mention.index]?.[0]) return false;
+  return index === start || !/[,;:—–()]/u.test(sentence.slice(endOfWord(previous), word.index));
+}
+
+/** Whether the phrase that starts here calls its subject an interface label or the board game. */
+function namesOtherReading(mention: CodingMention, start: number): boolean {
+  const { words } = mention;
+  for (let index = start; continuesPhrase(mention, start, index); index += 1) {
+    if (matchesCodingWord(words, index, BOARD_GAME_WORDS)) return true;
+    if (matchesCodingWord(words, index, LABEL_WORDS) && headsItsPhrase(mention, index)) return true;
+  }
+  return false;
+}
+
+/** Whether an attached role gives the name a meaning of its own, or another reading. */
+function hasOtherRole(role: CodingMention): boolean {
+  const { sentence, words, next, end } = role;
+  const link = codingWord(words, next - 1);
+  const first = words[next];
+  const quoted = first !== undefined && !hasHorizontalGap(sentence, end, first.index);
+  const expands = MEANING_LINKS.has(link) || link === "for" || link === "fur";
+  return expands || quoted || namesOtherReading(role, next);
+}
+
+/** Whether the sentence around the capital shows a name, where a verb could not stand. */
+function isWrittenName(mention: CodingMention): boolean {
+  const { sentence, words, index, next, start, end } = mention;
+  const previous = words[index - 1];
+  if (previous !== undefined && /^,?[\t\p{Zs}]+$/u.test(sentence.slice(endOfWord(previous), start)))
+    return true;
+  const following = words[next];
+  return (
+    following !== undefined &&
+    hasHorizontalGap(sentence, end, following.index) &&
+    FINITE_AUXILIARIES.has(codingWord(words, next)) &&
+    !namesOtherReading(mention, next + 1)
+  );
+}
+
+function hasOtherPhrase(mention: CodingMention): boolean {
+  const { sentence, words, next, end } = mention;
+  const following = words[next];
+  if (following === undefined) return false;
+  const gap = sentence.slice(end, following.index);
+  if (
+    TOPIC_SCOPE_LINKS.has(codingWord(words, next)) &&
+    hasHorizontalGap(sentence, end, following.index)
+  )
+    return namesOtherReading(mention, next + 1);
+  if (/^\s*[,:(—–]\s*$/u.test(gap))
+    return DIRECT_DETERMINERS.has(codingWord(words, next)) && namesOtherReading(mention, next);
+  return (
+    (hasHorizontalGap(sentence, end, following.index) &&
+      matchesCodingWord(words, next + 1, BOARD_GAME_WORDS)) ||
+    matchesCodingWord(words, next, BOARD_GAME_WORDS)
+  );
+}
+
 function hasDirectRequestBoundary(mention: CodingMention): boolean {
   const next = mention.words[mention.next];
   if (next === undefined) return mention.sentence.slice(mention.end).trim() === "";
@@ -714,20 +816,28 @@ function codingMention(
   return { sentence, words, index, next, start, end, quotations };
 }
 
+type TopicEvidence = "withheld" | "technical" | "absent";
+
+function roleEvidence(role: CodingMention, spelling: string): TopicEvidence {
+  const description = technicalRole(role, spelling);
+  if (description === undefined) return hasOtherRole(role) ? "withheld" : "technical";
+  return hasLabelApposition(description) ? "withheld" : "technical";
+}
+
 function attachedTopicEvidence(
   mention: CodingMention,
   direct: boolean,
   project: number | undefined,
   spelling: string,
-): "withheld" | "technical" | "absent" {
+): TopicEvidence {
   const projectEnd = project === undefined ? undefined : project + 1;
   const nominal = technicalDescriptionEnd(mention, direct);
   const subject = topicTail(mention, projectEnd ?? nominal);
   const role = attachedRoleDescription(subject) ?? attachedRoleDescription(mention);
-  const description =
-    role === undefined ? topicTail(mention, nominal ?? projectEnd) : technicalRole(role, spelling);
-  if (description === undefined || hasLabelApposition(description)) return "withheld";
-  return role === undefined && nominal === undefined ? "absent" : "technical";
+  if (role !== undefined) return roleEvidence(role, spelling);
+  if (hasLabelApposition(topicTail(mention, nominal ?? projectEnd))) return "withheld";
+  if (nominal !== undefined) return "technical";
+  return hasOtherPhrase(mention) ? "withheld" : "absent";
 }
 
 function isTechnicalAlias(
@@ -743,8 +853,8 @@ function isTechnicalAlias(
   const direct = hasDirectTopicRequest(mention, cue);
   const evidence = attachedTopicEvidence(mention, direct, project, spelling);
   if (evidence === "withheld") return false;
-  if (!hasInterfaceAction && quote === undefined && CANONICAL_DEFINITIONS.has(spelling))
-    return true;
+  const named = CANONICAL_DEFINITIONS.has(spelling) || isWrittenName(mention);
+  if (named && !hasInterfaceAction && quote === undefined) return true;
   return hasExplicitShortTopic(mention, spelling, quote, direct, project, evidence === "technical");
 }
 

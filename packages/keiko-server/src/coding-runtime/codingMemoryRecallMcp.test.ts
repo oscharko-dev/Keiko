@@ -143,6 +143,16 @@ describe("MemoriaViva recall in a native Coding run", () => {
   });
 
   it.each([
+    ["Could you explain Go, then summarize the trade-offs?", "Go uses isolated sockets."],
+    ["Warum haben wir Go gewählt?", "Go uses isolated sockets."],
+    ["Go is slow here.", "Go uses isolated sockets."],
+    [
+      "CI ist kontinuierliche Integration. Was haben wir dazu entschieden?",
+      "CI records every deployment.",
+    ],
+    ["CI is broken. What did we decide?", "CI records every deployment."],
+    ["Explain the Go board game. Check Prettier.", PROJECT_FACT_BODY],
+    ["Go ahead and check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Go check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Please review logs. Go check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Go use the Prettier formatter.", PROJECT_FACT_BODY],

@@ -228,6 +228,13 @@ describe("memories a Coding run used", () => {
   });
 
   it.each([
+    ["Could you explain Go, then summarize the trade-offs?", "mem-go-topic"],
+    ["Warum haben wir Go gewählt?", "mem-go-topic"],
+    ["Go is slow here.", "mem-go-topic"],
+    ["CI ist kontinuierliche Integration. Was haben wir dazu entschieden?", "mem-ci-topic"],
+    ["CI is broken. What did we decide?", "mem-ci-topic"],
+    ["Explain the Go board game. Check Prettier.", PROJECT_FACT_ID],
+    ["Go ahead and check the Prettier formatter.", PROJECT_FACT_ID],
     ["Go check the Prettier formatter.", PROJECT_FACT_ID],
     ["Please review logs. Go check the Prettier formatter.", PROJECT_FACT_ID],
     ["Go use the Prettier formatter.", PROJECT_FACT_ID],

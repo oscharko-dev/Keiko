@@ -3751,20 +3751,25 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
 - A recall answers one question, so it takes retrieval's strict relevance floor (as Chat does): a
   pinned or corrected memory the question is not about stays out, while the start context keeps the
   standing policy. Coding recall matches exact, case-sensitive short technical terms such as
-  `CI` and `DB` in the substantive text, including a decision's stored reason. A directly addressed
+  `CI` and `DB` in the substantive text, including a decision's stored reason. A written name is its
+  topic, and only evidence of another reading withholds it: an interface label, a literal quotation,
+  a different meaning, or `Go` as a verb. An unrecognized wording alone never loses a topic. A
+  directly addressed
   UI operand or an attached UI name withholds that mention, including a label in a linked apposition.
   An unrelated UI term in a later purpose phrase does not veto an attached technical topic. In an
   interface-action segment, every other alias needs independent technical or request evidence.
   A new line, separate sentence, or explicit condition bounds that context outside a quotation.
   An unmatched opening quote withholds the short aliases it contains through the end of the text.
-  An explicitly stated meaning or role must independently give a complete technical description
-  before any other evidence can qualify an alias, including an uppercase abbreviation. Each
-  supported abbreviation has a closed list of engineering expansions for explicit definitions.
+  A stated meaning ("means", "stands for") or a quoted one must be the established expansion, in
+  English or German, or a technical description. Each supported abbreviation has a closed list of
+  these expansions. A plain description ("is", "as") withholds the alias only when it names an
+  interface label or the board game.
   A linked alternative needs its own technical proof. A separate predicate does not change the
   preceding technical description. Technical modifiers alone do not qualify a nontechnical
-  heading or a label. An ambiguous alias such as `Go`
-  needs a direct technical description, a use, explanation or definition request ending at the
-  alias or its attached coordinator, or an explicit project-use phrase. The use verb can
+  heading or a label. `Go` counts as a name
+  inside a sentence, where the verb would be lowercase, and before a finite auxiliary. Where a
+  sentence starts, it otherwise needs a direct technical description or an explicit project-use
+  phrase. The use verb can
   immediately precede the alias or follow its project phrase. A quoted alias also needs an
   explicit reference outside the quotation. A quoted multiword acronym phrase needs a direct
   project-scoped request. The rule applies to the question and the stored text. Shared ordinary
