@@ -68,6 +68,7 @@ function heldSearch(): {
   readonly events: ReturnType<typeof createBufferedServerLogSink>["events"];
   readonly cancel: Mock<() => Promise<void>>;
   readonly id: () => string | number;
+  readonly responseByteLimit: () => number;
   readonly write: (chunk: string | Uint8Array) => void;
   readonly finish: () => void;
 } {
@@ -75,6 +76,7 @@ function heldSearch(): {
   const encode = new TextEncoder();
   const cancel = vi.fn((): Promise<void> => new Promise(() => undefined));
   let requestId: string | number | undefined;
+  let responseByteLimit: number | undefined;
   let writer: ReadableStreamDefaultController<Uint8Array> | undefined;
   const body = new ReadableStream<Uint8Array>({
     start: (controller): void => {
@@ -87,6 +89,7 @@ function heldSearch(): {
     activityLog: sink,
     fetchImpl: (_url, options): Promise<Response> => {
       requestId = observedRpcId(options);
+      responseByteLimit = options.maxResponseBytes;
       return Promise.resolve(
         new Response(body, {
           headers: { "content-type": "text/event-stream; charset=utf-8" },
@@ -102,6 +105,10 @@ function heldSearch(): {
     id: (): string | number => {
       if (requestId === undefined) throw new Error("Search has not sent a JSON-RPC request");
       return requestId;
+    },
+    responseByteLimit: (): number => {
+      if (responseByteLimit === undefined) throw new Error("Missing search response byte limit");
+      return responseByteLimit;
     },
     write: (chunk: string | Uint8Array): void => {
       writer?.enqueue(typeof chunk === "string" ? encode.encode(chunk) : chunk);
@@ -168,6 +175,62 @@ describe("bounded native JSON-RPC replies", () => {
         expect.objectContaining({ status: "completed" }),
       );
       expect(held.cancel).toHaveBeenCalledOnce();
+    } finally {
+      held.finish();
+      await pending;
+    }
+  });
+
+  it.each(["separate", "combined"] as const)(
+    "settles the same within-budget reply with %s trailing heartbeat bytes",
+    async (transport) => {
+      const held = heldSearch();
+      const seen = vi.fn();
+      const pending = held.result.search("run-1", "query", undefined).then(seen);
+      const completed = Buffer.from(answer(TEXT, true, held.id()), "utf8");
+      const heartbeat = Buffer.from(": heartbeat\n\n");
+      const cap = held.responseByteLimit();
+      const bytesThroughReply = cap - 1;
+      const padding = " ".repeat(bytesThroughReply - completed.length - Buffer.byteLength(":\n\n"));
+      try {
+        held.write(`:${padding}\n\n`);
+        held.write(completed.subarray(0, -1));
+        const boundary = completed.subarray(-1);
+        if (transport === "combined") {
+          held.write(Buffer.concat([boundary, heartbeat]));
+        } else {
+          held.write(boundary);
+          held.write(heartbeat);
+        }
+        await yieldToSearch();
+        expect(seen).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ status: "completed" }),
+        );
+        expect(held.cancel).toHaveBeenCalledOnce();
+        expect(held.events.at(-1)?.extra).toMatchObject({
+          responseBytes: bytesThroughReply + (transport === "combined" ? heartbeat.length : 0),
+        });
+      } finally {
+        held.finish();
+        await pending;
+      }
+    },
+  );
+
+  it("refuses a matching reply whose SSE delimiter would finish past its admitted bytes", async () => {
+    const held = heldSearch();
+    const seen = vi.fn();
+    const pending = held.result.search("run-1", "query", undefined).then(seen);
+    const completed = Buffer.from(answer(TEXT, true, held.id()), "utf8");
+    const cap = held.responseByteLimit();
+    const padding = " ".repeat(cap + 1 - completed.length - Buffer.byteLength(":\n\n"));
+    try {
+      held.write(`:${padding}\n\n`);
+      held.write(Buffer.concat([completed, Buffer.from([255, 10])]));
+      await yieldToSearch();
+      expect(seen).toHaveBeenCalledExactlyOnceWith({ status: "failed", reason: "transport" });
+      expect(held.cancel).toHaveBeenCalledOnce();
+      expect(held.events.at(-1)?.extra).toMatchObject({ responseBytes: cap + 3 });
     } finally {
       held.finish();
       await pending;

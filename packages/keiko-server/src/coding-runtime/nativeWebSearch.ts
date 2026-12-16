@@ -491,17 +491,20 @@ async function firstSearchEvent(
   const frames = new SearchReplyFrames();
   scope.signal.throwIfAborted();
   for (;;) {
+    const remaining = MAX_RESPONSE_BYTES - scope.responseBytes;
     const { done, value } = await reader.read();
     if (!done) scope.responseBytes += value.byteLength;
     scope.signal.throwIfAborted();
     if (done) return undefined;
-    if (scope.responseBytes > MAX_RESPONSE_BYTES) {
-      throw new GatewayResponseBodyValidationError("size-exceeded");
-    }
-    for (const frame of frames.push(value)) {
+    // The transport can include bytes after a valid terminal reply in the same read. Count what
+    // arrived, but give the framer only the admitted prefix and keep the over-limit tail out of it.
+    const exceedsLimit = value.byteLength > remaining;
+    const admitted = exceedsLimit ? new Uint8Array(value.subarray(0, remaining)) : value;
+    for (const frame of frames.push(admitted)) {
       const reply = matchingSearchReply(frame, scope.requestId, scope.credential);
       if (reply !== undefined) return reply.answer;
     }
+    if (exceedsLimit) throw new GatewayResponseBodyValidationError("size-exceeded");
   }
 }
 
