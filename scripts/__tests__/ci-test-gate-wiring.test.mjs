@@ -570,6 +570,43 @@ describe("CI test/gate wiring guard", () => {
     });
   });
 
+  it("retains updater UI evidence after the packaged checks and keeps freshness required", () => {
+    const { jobs } = parse(ci);
+    const steps = jobs["build-scan-sbom-smoke"].steps;
+    const packaged = steps.findIndex((step) => step.with?.name === "workspace-sboms-cyclonedx");
+    const verification = steps.findIndex((step) => step.id === "updater-ui-evidence-drift");
+    const capture = steps.findIndex((step) => step.id === "updater-ui-evidence-capture");
+    const upload = steps.findIndex((step) => step.with?.name?.startsWith("updater-ui-evidence-"));
+
+    expect(packaged).toBeGreaterThan(-1);
+    expect(verification).toBeGreaterThan(packaged);
+    expect(capture).toBeGreaterThan(verification);
+    expect(upload).toBeGreaterThan(capture);
+    expect(steps[verification].if).toContain("steps.packaged-assets.outcome == 'success'");
+    expect(steps[verification].if).toContain("github.event_name == 'pull_request'");
+    expect(steps[capture].if).toContain(
+      "steps.updater-ui-evidence-drift.outputs.capture == 'true'",
+    );
+    expect(steps[capture].run).toMatch(/^npm run test:e2e:update-ui-1696$/mu);
+    expect(steps[upload]).toMatchObject({
+      if: "${{ !cancelled() && steps.updater-ui-evidence-capture.outcome == 'success' }}",
+      with: {
+        path: "test-results/e2e-evidence/design-system/evidence/3405",
+        "if-no-files-found": "error",
+      },
+    });
+    const coreGate = jobs["core-quality"].steps.find((step) =>
+      step.run?.includes("npm run check:update-ui-evidence"),
+    );
+    const uiGate = jobs.ui.steps.find((step) =>
+      step.run?.includes("npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage"),
+    );
+    for (const gate of [coreGate, uiGate]) {
+      expect(gate?.run).toMatch(/^npm run check:update-ui-evidence$/mu);
+      expect(gate).not.toHaveProperty("continue-on-error");
+    }
+  });
+
   it("keeps the replacement quality gates in required ci", () => {
     const aggregate = ci.slice(ci.indexOf("  ci:"), ci.indexOf("\n  build-scan-sbom-smoke:"));
     expect(aggregate).toContain("      - semantic-duplication");
