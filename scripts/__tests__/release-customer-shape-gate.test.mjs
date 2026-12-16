@@ -424,7 +424,9 @@ describe("npm runtime admission failure evidence", () => {
       await expect(
         withNpmRuntimeFailureEvidence(f, () => Promise.reject(new Error("private"))),
       ).rejects.toThrow("the installed npm runtime did not qualify");
-      expect(JSON.parse(readFileSync(f.diagnosticPath, "utf8"))).toMatchObject({
+      const evidence = JSON.parse(readFileSync(f.diagnosticPath, "utf8"));
+      expect(evidence).not.toHaveProperty("workerOutcome");
+      expect(evidence).toMatchObject({
         status: "failed",
         stage: "server-start",
         runState: "unobserved",

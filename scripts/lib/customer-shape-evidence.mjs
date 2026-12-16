@@ -602,6 +602,7 @@ const NPM_FAILURE_STAGES = new Set([
   "run-observation",
   "admission-evidence",
 ]);
+const NPM_FAILURE_WORKER_OUTCOMES = new Set(["worker-failed", "worker-deadline", "journey-failed"]);
 const NPM_FAILURE_RUN_STATES = new Set(CODING_WORKBENCH_RUNTIME_STATE_NAMES);
 const NPM_FAILURE_CODES = new Set(CODING_WORKBENCH_RUNTIME_FAILURE_CODES);
 const WINDOWS_TREE_REAPED_OPERATION = "runtime.confinement.tree-reaped";
@@ -734,6 +735,7 @@ function reportNpmRuntimeFailure({ stateDir, target, receiptPath, report }, prog
     target: NPM_FAILURE_TARGETS.has(target) ? target : "[redacted]",
     status: "failed",
     stage: NPM_FAILURE_STAGES.has(stage) ? stage : "[redacted]",
+    ...closedField(progress, "workerOutcome", NPM_FAILURE_WORKER_OUTCOMES),
     runState: NPM_FAILURE_RUN_STATES.has(snapshot?.state) ? snapshot.state : "unobserved",
     ...closedField(snapshot ?? {}, "failureCode", NPM_FAILURE_CODES),
     ...readNpmRuntimeFailureActivity(stateDir, runId),

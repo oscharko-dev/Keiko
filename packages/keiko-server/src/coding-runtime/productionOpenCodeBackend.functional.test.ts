@@ -9,6 +9,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -219,10 +220,14 @@ describe("production OpenCode backend functional pipeline", () => {
       const input = JSON.parse(
         readFileSync(windowsQualificationInput, "utf8"),
       ) as WindowsCandidateInput;
+      const progress = windowsCandidateProgress(input.progressPath);
+      progress("workspace-selection");
       const fixture = await setupWorkspace(["task-workspaces"]);
+      progress("package-install");
       const portable = admitWindowsCandidate(fixture.root, input);
+      progress("runtime-readiness");
       const { base, deps } = await bootWindowsCandidate(fixture, portable, input);
-      await completeWindowsCandidateTurn(base, deps, input.model);
+      await completeWindowsCandidateTurn(base, deps, input.model, progress);
       writeFileSync(
         input.evidencePath,
         JSON.stringify({
@@ -979,8 +984,35 @@ type WindowsCandidateInput = {
   readonly packageDir: string;
   readonly configPath: string;
   readonly evidencePath: string;
+  readonly progressPath: string;
+  readonly stateDir: string;
   readonly model: { readonly id: string; readonly key: string; readonly reply: string };
 } & ({ readonly kind: "compiled-pin" } | WindowsSignedCandidate);
+
+type WindowsCandidateProgress = (
+  stage:
+    | "workspace-selection"
+    | "package-install"
+    | "runtime-readiness"
+    | "model-activation"
+    | "run-start"
+    | "run-observation",
+  snapshot?: CodingWorkbenchRuntimeSnapshot,
+) => void;
+
+function windowsCandidateProgress(path: string): WindowsCandidateProgress {
+  let last: string | undefined;
+  return (stage, snapshot): void => {
+    const { runId, state, failureCode } = snapshot ?? {};
+    const progress = JSON.stringify({ stage, runId, state, failureCode });
+    if (progress === last) return;
+    // Keep the last complete observation if the wrapper has to stop the child mid-write.
+    const pending = `${path}.pending`;
+    writeFileSync(pending, progress, { mode: 0o600 });
+    renameSync(pending, path);
+    last = progress;
+  };
+}
 
 function admitWindowsCandidate(
   root: string,
@@ -1083,7 +1115,7 @@ async function bootWindowsCandidate(
   const env = {
     PATH: process.env.PATH ?? "",
     KEIKO_OS_KEYCHAIN: "off",
-    KEIKO_STATE_DIR: join(fixture.root, "state"),
+    KEIKO_STATE_DIR: input.stateDir,
     KEIKO_DEFAULT_API_KEY: input.model.key,
     KEIKO_UI_PORT: String(port),
     [KEIKO_RUNTIME_PORT_ENV]: String(runtimePort),
@@ -1138,12 +1170,15 @@ async function completeWindowsCandidateTurn(
   base: string,
   deps: UiHandlerDeps,
   model: WindowsCandidateInput["model"],
+  progress: WindowsCandidateProgress,
 ): Promise<void> {
+  progress("model-activation");
   const activation = await post(base, "/api/gateway/readiness", {
     modelId: model.id,
     options: { probes: ["chat"] },
   });
   expect(activation.status).toBe(200);
+  progress("run-start");
   const started = await post(base, "/api/coding-workbench/runtime/runs", {
     ...startBody("windows-candidate-qualification"),
     taskIntent: "Return a short synthetic confirmation without changing any files.",
@@ -1151,9 +1186,13 @@ async function completeWindowsCandidateTurn(
   });
   expect(started.status).toBe(200);
   const run = (await started.json()) as CodingWorkbenchRuntimeSnapshot;
+  progress("run-start", run);
   expect(["running", "succeeded"]).toContain(run.state);
   if (run.runId === undefined) throw new Error("Windows candidate run id missing");
-  await waitForParallelSuccess(base, [run.runId]);
+  progress("run-observation", run);
+  await waitForParallelSuccess(base, [run.runId], (snapshot) => {
+    if (snapshot.runId === run.runId) progress("run-observation", snapshot);
+  });
   expect(JSON.stringify(deps.codingSafeActivityProjection?.currentContent(run.runId))).toContain(
     model.reply,
   );
@@ -1371,10 +1410,15 @@ async function answerParallelQuestion(base: string, runId: string): Promise<void
   expect(response.status, await response.clone().text()).toBe(200);
 }
 
-async function waitForParallelSuccess(base: string, runIds: readonly string[]): Promise<void> {
+async function waitForParallelSuccess(
+  base: string,
+  runIds: readonly string[],
+  observe?: (snapshot: CodingWorkbenchRuntimeSnapshot) => void,
+): Promise<void> {
   await vi.waitFor(
     async () => {
       const snapshots = await Promise.all(runIds.map((runId) => parallelSnapshot(base, runId)));
+      if (observe !== undefined) snapshots.forEach(observe);
       expect(
         snapshots.map(({ runId, state, failureCode }) => ({ runId, state, failureCode })),
       ).toEqual(runIds.map((runId) => ({ runId, state: "succeeded", failureCode: undefined })));

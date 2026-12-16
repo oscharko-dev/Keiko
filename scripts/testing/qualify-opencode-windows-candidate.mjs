@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Runs one production-native Workbench journey, with the deterministic provider on host loopback.
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { clearTimeout, setTimeout } from "node:timers";
 
 import {
   CUSTOMER_SHAPE_API_KEY,
@@ -13,12 +14,19 @@ import {
   startCustomerShapeLiteLlmTwin,
   writeCustomerShapeGatewayConfig,
 } from "../lib/customer-shape-litellm-twin.mjs";
+import { withNpmRuntimeFailureEvidence } from "../lib/customer-shape-evidence.mjs";
+import {
+  ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
+  isActivityLogCorrelationId,
+} from "../../packages/keiko-contracts/dist/observability.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SERVER = join(ROOT, "packages", "keiko-server");
 const SUITE = join(SERVER, "src", "coding-runtime", "productionOpenCodeBackend.functional.test.ts");
 const JOURNEY = "completes the exact Windows candidate turn through the shipping supervisor";
 const PROBE_TIMEOUT_MS = 210_000;
+const MAX_PROGRESS_BYTES = 1_024;
+const MAX_REPORT_BYTES = 256 * 1_024;
 const WINDOWS_RUNTIME_PACKAGE = "@oscharko-dev/keiko-coding-runtime-win32-x64";
 
 export function readWindowsCandidateSource(
@@ -52,11 +60,11 @@ function verifyInstalledCompiledPackage(checkout, packageDir) {
   }
 }
 
-function runJourney(inputPath, reportPath) {
+async function runJourney({ inputPath, reportPath, stateDir, vitestEntry, deadlineMs }) {
   const child = spawn(
     process.execPath,
     [
-      join(ROOT, "node_modules", "vitest", "vitest.mjs"),
+      vitestEntry,
       "run",
       SUITE,
       "--testNamePattern",
@@ -67,60 +75,160 @@ function runJourney(inputPath, reportPath) {
     ],
     {
       cwd: SERVER,
-      env: { ...process.env, KEIKO_OPENCODE_WINDOWS_QUALIFICATION_INPUT: inputPath },
+      env: {
+        ...process.env,
+        KEIKO_STATE_DIR: stateDir,
+        KEIKO_LOG_LEVEL: "info",
+        KEIKO_OPENCODE_WINDOWS_QUALIFICATION_INPUT: inputPath,
+      },
       stdio: "ignore",
       windowsHide: true,
-      timeout: PROBE_TIMEOUT_MS,
     },
   );
+  const outcome = await waitForJourneyWorker(child, deadlineMs);
+  if (outcome === "worker-deadline" || outcome === "worker-failed") return { outcome };
+
+  const report = readPrivateJson(reportPath, MAX_REPORT_BYTES);
+  if (outcome === "exited") {
+    return { outcome: completedJourney(report, "failed") ? "journey-failed" : "worker-failed" };
+  }
+  return { outcome, report };
+}
+
+function waitForJourneyWorker(child, deadlineMs) {
   return new Promise((resolve) => {
-    child.once("error", () => resolve(false));
-    child.once("close", (status) => resolve(status === 0));
+    let failed = false;
+    let expired = false;
+    const timeout = setTimeout(() => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      expired = true;
+      child.kill("SIGKILL");
+    }, deadlineMs);
+    child.once("error", () => {
+      failed = true;
+    });
+    // The error event can precede teardown. Read file evidence only after the child closes.
+    child.once("close", (status) => {
+      clearTimeout(timeout);
+      if (expired) resolve("worker-deadline");
+      else if (failed || status === null) resolve("worker-failed");
+      else resolve(status === 0 ? "passed" : "exited");
+    });
   });
 }
 
-function journeyPassed(report) {
-  const files = report.testResults;
-  if (report.success !== true || files?.length !== 1) return false;
-  const [file] = files;
+function readPrivateJson(path, maximumBytes) {
+  try {
+    const file = lstatSync(path);
+    if (!file.isFile() || file.size > maximumBytes) return undefined;
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    // A worker can stop before it publishes a complete file. The reporter still has the log.
+    return undefined;
+  }
+}
+
+function readJourneyProgress(path) {
+  const { stage, runId, state, failureCode } = readPrivateJson(path, MAX_PROGRESS_BYTES) ?? {};
+  if (typeof stage !== "string") return {};
+  if (
+    (stage === "run-start" || stage === "run-observation") &&
+    runId !== ACTIVITY_LOG_UNKNOWN_CORRELATION_ID &&
+    isActivityLogCorrelationId(runId)
+  )
+    return { stage, runId, snapshot: { state, failureCode } };
+  return { stage };
+}
+
+function isJourneyFile(file) {
   return (
+    typeof file?.name === "string" &&
     relative(SUITE, file.name) === "" &&
-    file.status === "passed" &&
-    file.assertionResults.filter((assertion) => assertion.status === "passed").length === 1 &&
-    file.assertionResults.some(({ status, title }) => status === "passed" && title === JOURNEY)
+    Array.isArray(file.assertionResults)
   );
 }
 
-async function probeCandidate(scratch, twin, candidate) {
+function completedJourney(report, status) {
+  const files = report?.testResults;
+  if (!Array.isArray(files) || files.length !== 1 || report.success !== (status === "passed"))
+    return false;
+  const [file] = files;
+  if (!isJourneyFile(file) || file.status !== status) return false;
+  const executed = file.assertionResults.filter((assertion) => assertion?.status === status);
+  return executed.length === 1 && executed[0]?.title === JOURNEY;
+}
+
+function prepareJourney(scratch, twin, candidate) {
   const inputPath = join(scratch, "candidate.json");
   const configPath = join(scratch, "gateway.json");
   const reportPath = join(scratch, "report.json");
   const evidencePath = join(scratch, "evidence.json");
+  const progressPath = join(scratch, "progress.json");
+  const stateDir = join(scratch, "state");
   writeCustomerShapeGatewayConfig(configPath, twin.baseUrl);
   const model = {
     id: CUSTOMER_SHAPE_MODEL,
     key: CUSTOMER_SHAPE_API_KEY,
     reply: CUSTOMER_SHAPE_REPLY,
   };
-  writeFileSync(inputPath, JSON.stringify({ ...candidate, configPath, evidencePath, model }), {
-    flag: "wx",
-    mode: 0o600,
-  });
+  writeFileSync(
+    inputPath,
+    JSON.stringify({ ...candidate, configPath, evidencePath, model, progressPath, stateDir }),
+    { flag: "wx", mode: 0o600 },
+  );
+  return { inputPath, reportPath, evidencePath, progressPath, stateDir };
+}
 
-  if (!(await runJourney(inputPath, reportPath)))
+export async function probeCandidate(
+  scratch,
+  twin,
+  candidate,
+  {
+    vitestEntry = join(ROOT, "node_modules", "vitest", "vitest.mjs"),
+    deadlineMs = PROBE_TIMEOUT_MS,
+    report,
+  } = {},
+) {
+  const { inputPath, reportPath, evidencePath, progressPath, stateDir } = prepareJourney(
+    scratch,
+    twin,
+    candidate,
+  );
+  try {
+    return await withNpmRuntimeFailureEvidence(
+      { stateDir, target: "windows-x64", receiptPath: evidencePath, report },
+      async (progress) => {
+        const journey = await runJourney({
+          inputPath,
+          reportPath,
+          stateDir,
+          vitestEntry,
+          deadlineMs,
+        });
+        Object.assign(progress, readJourneyProgress(progressPath));
+        if (journey.outcome !== "passed") {
+          progress.workerOutcome = journey.outcome;
+          throw new Error("Windows candidate test did not pass");
+        }
+
+        progress.stage = "admission-evidence";
+        if (!completedJourney(journey.report, "passed"))
+          throw new Error("Windows candidate journey lacked an executed assertion");
+        if (!twin.requests.some(({ stream }) => stream === true))
+          throw new Error("Windows candidate journey did not reach the model transport");
+        return JSON.parse(readFileSync(evidencePath, "utf8"));
+      },
+    );
+  } catch {
     throw new Error("Windows candidate journey failed");
-  if (!journeyPassed(JSON.parse(readFileSync(reportPath, "utf8"))))
-    throw new Error("Windows candidate journey lacked an executed assertion");
-  if (!twin.requests.some(({ stream }) => stream === true))
-    throw new Error("Windows candidate journey did not reach the model transport");
-  return JSON.parse(readFileSync(evidencePath, "utf8"));
+  }
 }
 
 async function qualify() {
   if (process.platform !== "win32" || process.arch !== "x64")
     throw new Error("Windows candidate journey requires the Windows x64 host");
   const candidate = readWindowsCandidateSource(process.argv.slice(2));
-  const scratch = mkdtempSync(join(tmpdir(), "keiko-windows-candidate-"));
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), "keiko-windows-candidate-")));
   try {
     const twin = await startCustomerShapeLiteLlmTwin();
     try {
