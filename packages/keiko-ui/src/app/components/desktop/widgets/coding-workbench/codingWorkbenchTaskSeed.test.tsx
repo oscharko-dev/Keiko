@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
@@ -14,6 +15,7 @@ import {
   useCodingWorkbenchTaskSeed,
   useWindowTaskSeed,
   type CodingWorkbenchTaskSeed,
+  type CommitTaskHandoff,
   type CodingWorkbenchTaskSeedGate,
   type CodingWorkbenchTaskSeedNotice,
   type CodingWorkbenchTaskSeedOverflow,
@@ -284,9 +286,13 @@ const REFERENCE = {
   version: 1,
 };
 
-function reviewDraft(text: string, messageId = REFERENCE.messageId): string {
+function handoffBinding(messageId = REFERENCE.messageId): string {
   const source = { id: "handoff-restore", ...REFERENCE, messageId };
-  return `${JSON.stringify(source)}\n${text}`;
+  return createHash("sha256").update(JSON.stringify(source)).digest("hex");
+}
+
+function reviewDraft(text: string, messageId = REFERENCE.messageId): string {
+  return `${handoffBinding(messageId)}\n${text}`;
 }
 
 function realHandoffWindow(original: string): AppWindow {
@@ -335,24 +341,35 @@ function historicalAssistant(original: string): ChatMessage {
 interface WindowSeedTest {
   readonly result: { readonly current: CodingWorkbenchTaskSeedNotice };
   readonly unmount: () => void;
+  readonly rerender: (window: AppWindow) => void;
   readonly applied: ReturnType<typeof vi.fn<(text: string) => void>>;
   readonly updateCfg: ReturnType<typeof vi.fn>;
 }
 
-function renderWindowSeed(window: AppWindow): WindowSeedTest {
+function renderWindowSeed(window: AppWindow, commit?: CommitTaskHandoff): WindowSeedTest {
   const applied = vi.fn<(text: string) => void>();
   const updateCfg = vi.fn();
-  const view = renderHook(() => {
-    const handoff = useWindowTaskSeed(window.cfg, { windowId: window.id, updateCfg });
-    return useCodingWorkbenchTaskSeed(
-      handoff.seed,
-      "My existing draft",
-      applied,
-      handoff.handled,
-      "apply",
-    );
-  });
-  return { ...view, applied, updateCfg };
+  const apply: CommitTaskHandoff =
+    commit ??
+    ((_draft, text): Promise<boolean> => {
+      applied(text);
+      return Promise.resolve(true);
+    });
+  const view = renderHook(
+    (current: AppWindow) => {
+      const handoff = useWindowTaskSeed(current.cfg, { windowId: current.id, updateCfg });
+      return useCodingWorkbenchTaskSeed(
+        handoff.seed,
+        "My existing draft",
+        applied,
+        handoff.handled,
+        "apply",
+        apply,
+      );
+    },
+    { initialProps: window },
+  );
+  return { ...view, applied, updateCfg, rerender: (current) => view.rerender(current) };
 }
 
 async function readyReview(
@@ -385,7 +402,7 @@ describe("private Chat handoff through Workbench layout reload", () => {
     });
     expect(custody.write).toHaveBeenCalledWith("coding-handoff-slot-1", {
       text: reviewDraft("My shortened excerpt"),
-      expectedRevision: 0,
+      expectedRevision: 1,
     });
     initial.unmount();
 
@@ -402,8 +419,10 @@ describe("private Chat handoff through Workbench layout reload", () => {
     act(() => {
       expect(restoredReview.add()).toBe(true);
     });
-    expect(restored.applied).toHaveBeenCalledExactlyOnceWith(
-      "My existing draft\n\nMy shortened excerpt",
+    await waitFor(() =>
+      expect(restored.applied).toHaveBeenCalledExactlyOnceWith(
+        "My existing draft\n\nMy shortened excerpt",
+      ),
     );
     expect(restored.updateCfg).toHaveBeenCalledExactlyOnceWith({
       taskSeed: undefined,
@@ -412,28 +431,65 @@ describe("private Chat handoff through Workbench layout reload", () => {
     });
   });
 
-  it("restores the selected historical reply, and allows dismissal without applying it", async () => {
-    custody.read.mockResolvedValue({
-      text: reviewDraft("Foreign excerpt", "different-message"),
-      revision: 40,
-    });
+  it.each([
+    reviewDraft("Foreign excerpt", "different-message"),
+    `handoff-settled:${handoffBinding("different-message")}`,
+  ])("lets a stale restored reference dismiss without taking newer custody", async (row) => {
+    custody.read.mockResolvedValue({ text: row, revision: 40 });
+    custody.write.mockResolvedValue({ text: "My existing draft", revision: 40 });
     custody.readSource.mockResolvedValue({
       messages: [historicalAssistant("Selected historical version")],
     });
     const restored = renderWindowSeed(
       persistedHandoffWindow(realHandoffWindow("Selected historical version")),
     );
-    const review = await readyReview(restored);
-    expect(review.text).toBe("Selected historical version");
-    expect(restored.applied).not.toHaveBeenCalled();
-    act(() => {
-      expect(review.dismiss()).toBe(true);
-    });
+    await waitFor(() =>
+      expect(restored.result.current).toMatchObject({
+        kind: "source-unavailable",
+        custodyUnavailable: true,
+      }),
+    );
+    const notice = restored.result.current;
+    if (typeof notice !== "object" || notice?.kind !== "source-unavailable")
+      throw new Error("Expected an unavailable Chat handoff");
+    act(() => notice.retry());
     expect(restored.applied).not.toHaveBeenCalled();
     expect(custody.write).not.toHaveBeenCalled();
-    expect(restored.updateCfg).toHaveBeenCalledWith(
-      expect.objectContaining({ taskSeedReference: undefined }),
+    act(() => {
+      expect(notice.dismiss()).toBe(true);
+    });
+    await waitFor(() =>
+      expect(restored.updateCfg).toHaveBeenCalledWith(
+        expect.objectContaining({ taskSeedReference: undefined }),
+      ),
     );
+    expect(restored.applied).not.toHaveBeenCalled();
+    expect(custody.write).toHaveBeenCalledExactlyOnceWith(
+      "coding-slot-1",
+      expect.objectContaining({
+        handoff: { binding: handoffBinding(), expectedReviewRevision: 40, action: "dismiss" },
+      }),
+    );
+  });
+
+  it("allows a new live handoff to claim a reused slot before adding", async () => {
+    let saved = { text: `handoff-settled:${handoffBinding("different-message")}`, revision: 40 };
+    custody.read.mockImplementation(() => Promise.resolve(saved));
+    custody.write.mockImplementation(
+      (_key: string, update: { readonly text: string; readonly expectedRevision: number }) => {
+        expect(update.expectedRevision).toBe(saved.revision);
+        saved = { text: update.text, revision: saved.revision + 1 };
+        return Promise.resolve(saved);
+      },
+    );
+    const live = renderWindowSeed(realHandoffWindow("New handoff"));
+    await waitFor(() =>
+      expect(live.applied).toHaveBeenCalledExactlyOnceWith("My existing draft\n\nNew handoff"),
+    );
+    expect(custody.write).toHaveBeenCalledExactlyOnceWith("coding-handoff-slot-1", {
+      text: handoffBinding(),
+      expectedRevision: 40,
+    });
   });
 
   it("fails closed if the exact version is withheld, then rechecks the same reference on Retry", async () => {
@@ -460,5 +516,174 @@ describe("private Chat handoff through Workbench layout reload", () => {
     expect(review.text).toBe("An older private excerpt");
     expect(custody.readSource).toHaveBeenCalledTimes(2);
     expect(restored.applied).not.toHaveBeenCalled();
+  });
+});
+
+describe("durable review acknowledgement", () => {
+  it("keeps recovery on a rejected composer write and consumes a later acknowledged receipt on reload", async () => {
+    const excerpt = "My unsent review";
+    custody.read.mockResolvedValue({ text: reviewDraft(excerpt), revision: 1 });
+    custody.readSource.mockResolvedValue({ messages: [historicalAssistant("Selected reply")] });
+    const commit = vi.fn<CommitTaskHandoff>().mockResolvedValue(false);
+    const layout = persistedHandoffWindow(realHandoffWindow("Selected reply"));
+    const current = renderWindowSeed(layout, commit);
+    const review = await readyReview(current);
+    act(() => {
+      expect(review.add()).toBe(true);
+    });
+    await waitFor(() =>
+      expect(current.result.current).toMatchObject({
+        kind: "overflow",
+        text: excerpt,
+        resolutionFailed: true,
+      }),
+    );
+    expect(commit).toHaveBeenCalledExactlyOnceWith(
+      "My existing draft",
+      `My existing draft\n\n${excerpt}`,
+      {
+        binding: handoffBinding(),
+        expectedReviewRevision: 1,
+        action: "add",
+      },
+    );
+    expect(current.updateCfg).not.toHaveBeenCalled();
+    expect(current.applied).not.toHaveBeenCalled();
+    current.unmount();
+
+    custody.read.mockResolvedValue({ text: `handoff-settled:${handoffBinding()}`, revision: 2 });
+    const restored = renderWindowSeed(layout, commit);
+    await waitFor(() =>
+      expect(restored.updateCfg).toHaveBeenCalledExactlyOnceWith({
+        taskSeed: undefined,
+        taskSeedId: undefined,
+        taskSeedReference: undefined,
+      }),
+    );
+    expect(restored.result.current).toBeNull();
+    expect(commit).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds Dismiss while the review claim is awaiting acknowledgement", async () => {
+    let saved = { text: "", revision: 0 };
+    let acknowledge: (() => void) | undefined;
+    custody.read.mockImplementation(() => Promise.resolve(saved));
+    custody.readSource.mockResolvedValue({ messages: [] });
+    custody.write.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          acknowledge = (): void => {
+            saved = { text: handoffBinding(), revision: 1 };
+            resolve(saved);
+          };
+        }),
+    );
+    const view = renderWindowSeed(persistedHandoffWindow(realHandoffWindow("Unavailable version")));
+    await waitFor(() => {
+      expect(custody.write).toHaveBeenCalledTimes(1);
+      expect(view.result.current).toMatchObject({ kind: "source-unavailable", settling: true });
+    });
+    const waiting = view.result.current;
+    if (typeof waiting !== "object" || waiting?.kind !== "source-unavailable")
+      throw new Error("Expected an unavailable Chat handoff");
+    expect(waiting.dismiss()).toBe(false);
+    expect(view.updateCfg).not.toHaveBeenCalled();
+    act(() => acknowledge?.());
+    await waitFor(() =>
+      expect(view.result.current).toMatchObject({ kind: "source-unavailable", settling: false }),
+    );
+  });
+
+  it("keeps the layout reference until Dismiss has a durable custody acknowledgement", async () => {
+    custody.read.mockRejectedValueOnce(new Error("Draft read failed"));
+    custody.readSource.mockResolvedValue({ messages: [] });
+    const view = renderWindowSeed(persistedHandoffWindow(realHandoffWindow("Unavailable version")));
+    await waitFor(() =>
+      expect(view.result.current).toMatchObject({ kind: "source-unavailable", settling: false }),
+    );
+    const unread = view.result.current;
+    if (typeof unread !== "object" || unread?.kind !== "source-unavailable")
+      throw new Error("Expected an unavailable Chat handoff");
+    act(() => {
+      expect(unread.dismiss()).toBe(true);
+    });
+    await waitFor(() =>
+      expect(view.result.current).toMatchObject({
+        kind: "source-unavailable",
+        resolutionFailed: true,
+      }),
+    );
+    expect(view.updateCfg).not.toHaveBeenCalled();
+    expect(custody.write).not.toHaveBeenCalled();
+
+    custody.read.mockResolvedValue({ text: reviewDraft("Original excerpt"), revision: 1 });
+    custody.write.mockResolvedValue({ text: "My existing draft", revision: 0 });
+    act(() => unread.retry());
+    await waitFor(() =>
+      expect(view.result.current).toMatchObject({
+        kind: "source-unavailable",
+        custodyUnavailable: false,
+        settling: false,
+      }),
+    );
+    const recovered = view.result.current;
+    if (typeof recovered !== "object" || recovered?.kind !== "source-unavailable")
+      throw new Error("Expected an unavailable Chat handoff");
+    act(() => {
+      expect(recovered.dismiss()).toBe(true);
+    });
+    await waitFor(() => expect(view.updateCfg).toHaveBeenCalledTimes(1));
+    expect(custody.write).toHaveBeenCalledExactlyOnceWith(
+      "coding-slot-1",
+      expect.objectContaining({
+        handoff: { binding: handoffBinding(), expectedReviewRevision: 1, action: "dismiss" },
+      }),
+    );
+  });
+
+  it("a late acknowledgement cannot clear a replacement in the same slot", async () => {
+    let saved = { text: reviewDraft("First excerpt"), revision: 1 };
+    custody.read.mockImplementation(() => Promise.resolve(saved));
+    custody.write.mockImplementation(
+      (_key: string, update: { readonly text: string; readonly expectedRevision: number }) => {
+        expect(update.expectedRevision).toBe(saved.revision);
+        saved = { text: update.text, revision: saved.revision + 1 };
+        return Promise.resolve(saved);
+      },
+    );
+    custody.readSource.mockResolvedValue({ messages: [historicalAssistant("Selected reply")] });
+    let acknowledge: ((accepted: boolean) => void) | undefined;
+    const commit = vi.fn<CommitTaskHandoff>(
+      () =>
+        new Promise<boolean>((resolve) => {
+          acknowledge = resolve;
+        }),
+    );
+    const first = persistedHandoffWindow(realHandoffWindow("Selected reply"));
+    const view = renderWindowSeed(first, commit);
+    const review = await readyReview(view);
+    act(() => {
+      expect(review.add()).toBe(true);
+    });
+    await waitFor(() => expect(commit).toHaveBeenCalledTimes(1));
+    const newer = {
+      ...first,
+      cfg: {
+        ...first.cfg,
+        ...codingTaskHandoffCfg(
+          "B".repeat(CODING_WORKBENCH_TASK_INTENT_MAX_CHARS + 1),
+          "replacement",
+          REFERENCE,
+        ),
+      },
+    };
+    view.rerender(newer);
+    await act(async () => {
+      acknowledge?.(true);
+    });
+    await waitFor(() =>
+      expect(view.result.current).toMatchObject({ kind: "overflow", reason: "seed-too-long" }),
+    );
+    expect(view.updateCfg).not.toHaveBeenCalled();
   });
 });

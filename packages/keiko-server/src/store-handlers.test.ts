@@ -4928,6 +4928,7 @@ describe("GET /api/chats/messages", () => {
         shortResult: undefined,
         taskType: undefined,
       });
+    const earlierUser = message(chat.id, "user", "Earlier turn", 0);
     const user = message(chat.id, "user", "Unrelated user content stays in Chat", 1);
     const source = message(chat.id, "assistant", "A".repeat(65_537), 2);
     const newer = message(chat.id, "assistant", "Newer reply", 3);
@@ -4951,6 +4952,8 @@ describe("GET /api/chats/messages", () => {
       handoffTurn: {},
     });
     expect(JSON.stringify(response)).not.toContain(user.content);
+    requested.searchParams.set("turnUserMessageId", earlierUser.id);
+    expect((await browser.fetch(requested)).status).toBe(404);
 
     expect((await browser.fetch(exact(foreign.id))).status).toBe(404);
     expect((await browser.fetch(exact(user.id))).status).toBe(404);

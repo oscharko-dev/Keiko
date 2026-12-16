@@ -181,6 +181,7 @@ import {
   seededDraft,
   taskSeedGate,
   type CodingWorkbenchTaskSeedNotice,
+  type CommitTaskHandoff,
   type CodingWorkbenchTaskSeedOverflow,
   useCodingWorkbenchTaskSeed,
   type CodingWorkbenchTaskSeed,
@@ -1395,13 +1396,26 @@ function draftBaseLoading(persistence: ChatDraftPersistence | undefined): boolea
  */
 function useWorkbenchComposerDraft(
   draftKey: string | undefined,
-): readonly [string, (value: string) => void, ChatDraftPersistence | undefined] {
+): readonly [string, (value: string) => void, ChatDraftPersistence | undefined, CommitTaskHandoff] {
   const key =
     draftKey !== undefined && isCodingWorkbenchDraftWindowId(draftKey) ? draftKey : undefined;
   const draft = usePrivateDraft(key, "coding-workbench");
-  useChatDraftUnloadGuard(draft.controller, 0);
+  const { controller } = draft;
+  useChatDraftUnloadGuard(controller, 0);
+  const commitHandoff: CommitTaskHandoff = useCallback(
+    (previous, text, resolution) =>
+      key === undefined
+        ? Promise.resolve(false)
+        : controller.commitHandoff(key, previous, text, resolution),
+    [controller, key],
+  );
   // A refused or failed save keeps the typed task and is shown with a retry, as in Chat.
-  return [draft.text, draft.setText, key === undefined ? undefined : draft.persistence];
+  return [
+    draft.text,
+    draft.setText,
+    key === undefined ? undefined : draft.persistence,
+    commitHandoff,
+  ];
 }
 
 export function CodingWorkbenchWindow({
@@ -1464,7 +1478,8 @@ export function CodingWorkbenchWindow({
     workspace: activeWorkspace,
   });
   useCodingWorkbenchIdentityEvidence(runtimeState);
-  const [draftIntent, setDraftIntent, draftPersistence] = useWorkbenchComposerDraft(draftKey);
+  const [draftIntent, setDraftIntent, draftPersistence, commitHandoff] =
+    useWorkbenchComposerDraft(draftKey);
   const activeRunConflict = useActiveRunConflictNotice({
     state: runtimeState,
     taskIntent: draftIntent,
@@ -1514,6 +1529,7 @@ export function CodingWorkbenchWindow({
       history.handoff,
       composerDraftOwned(draftBaseLoading(draftPersistence), runtimeState),
     ),
+    commitHandoff,
   );
   const state = selectedConversationReadiness(
     historyRuntimeState(runtimeState, history),
@@ -2117,6 +2133,7 @@ function TaskSeedOverflowNotice({
           className={styles.setupInput}
           rows={4}
           value={notice.text}
+          disabled={notice.settling}
           aria-describedby={id + "-space"}
           data-shell-chord-bypass=""
           onChange={(event): void => notice.edit(event.currentTarget.value)}
@@ -2125,6 +2142,7 @@ function TaskSeedOverflowNotice({
           {t("codingWorkbench.composer.taskSeedSpace", { count: notice.remaining })}
         </p>
         <ChatDraftStatus persistence={notice.persistence} />
+        {notice.resolutionFailed ? <TaskSeedSaveFailed /> : null}
         <TaskSeedReviewActions notice={notice} onResolved={onResolved} locked={locked} />
       </details>
     </div>
@@ -2146,7 +2164,7 @@ function TaskSeedReviewActions({
       <button
         type="button"
         className={styles.button + " " + styles.buttonPrimary}
-        disabled={locked || !notice.canAdd}
+        disabled={locked || notice.settling || !notice.canAdd}
         onClick={(): void => {
           if (notice.add()) onResolved();
         }}
@@ -2156,6 +2174,7 @@ function TaskSeedReviewActions({
       <button
         type="button"
         className={styles.button}
+        disabled={notice.settling}
         onClick={(): void => {
           if (notice.dismiss()) onResolved();
         }}
@@ -2182,7 +2201,10 @@ function TaskSeedWaitingNotice({
       return (
         <TaskSeedUnavailableNotice
           retry={notice.retry}
+          custodyUnavailable={notice.custodyUnavailable}
           dismiss={notice.dismiss}
+          settling={notice.settling}
+          resolutionFailed={notice.resolutionFailed}
           onResolved={onResolved}
         />
       );
@@ -2210,24 +2232,38 @@ function TaskSeedWaitingNotice({
 
 function TaskSeedUnavailableNotice({
   retry,
+  custodyUnavailable,
   dismiss,
+  settling,
+  resolutionFailed,
   onResolved,
 }: {
   readonly retry: () => void;
+  readonly custodyUnavailable: boolean;
   readonly dismiss: () => boolean;
+  readonly settling: boolean;
+  readonly resolutionFailed: boolean;
   readonly onResolved: () => void;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   return (
     <div className={styles.cmpStreamNotice}>
-      <output>{t("codingWorkbench.composer.taskSeedSourceUnavailable")}</output>
+      <output>
+        {t(
+          custodyUnavailable
+            ? "codingWorkbench.composer.taskSeedSlotUnavailable"
+            : "codingWorkbench.composer.taskSeedSourceUnavailable",
+        )}
+      </output>
+      {resolutionFailed ? <TaskSeedSaveFailed /> : null}
       <div className={styles.cmpTaskSeedActions}>
-        <button type="button" className={styles.button} onClick={retry}>
+        <button type="button" className={styles.button} disabled={settling} onClick={retry}>
           {t("codingWorkbench.composer.taskSeedSourceRetry")}
         </button>
         <button
           type="button"
           className={styles.button}
+          disabled={settling}
           onClick={() => {
             if (dismiss()) onResolved();
           }}
@@ -2237,6 +2273,11 @@ function TaskSeedUnavailableNotice({
       </div>
     </div>
   );
+}
+
+function TaskSeedSaveFailed(): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return <output>{t("codingWorkbench.composer.taskSeedSaveFailed")}</output>;
 }
 
 function ActiveRunElsewhereNotice({ visible }: { readonly visible: boolean }): ReactNode {

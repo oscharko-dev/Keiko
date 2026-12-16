@@ -432,6 +432,27 @@ export function findMessageById(db: DatabaseSync, id: string): ChatMessage | und
   return row === undefined ? undefined : rowToMessage(db, row);
 }
 
+/** The legacy transcript groups an assistant under the nearest preceding user in its Chat. */
+export function precedingUserForChatResponse(
+  db: DatabaseSync,
+  chatId: string,
+  assistantId: string,
+  originalTimestamp: number,
+): string | undefined {
+  const row = db
+    .prepare(
+      `
+    SELECT id FROM chat_messages
+    WHERE chat_id = ? AND role = 'user'
+      AND (timestamp, rowid) < (?, (SELECT rowid FROM chat_messages WHERE id = ? AND chat_id = ?))
+    ORDER BY timestamp DESC, rowid DESC
+    LIMIT 1
+  `,
+    )
+    .get(chatId, originalTimestamp, assistantId, chatId);
+  return typeof row?.id === "string" ? row.id : undefined;
+}
+
 export interface ClientTurnRecord {
   readonly userMessage?: ChatMessage | undefined;
   readonly assistantMessage?: ChatMessage | undefined;

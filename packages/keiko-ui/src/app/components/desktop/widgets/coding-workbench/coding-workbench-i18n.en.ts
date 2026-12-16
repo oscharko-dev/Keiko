@@ -509,8 +509,12 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Space available in your task draft: {count} characters.",
   "codingWorkbench.composer.taskSeedAdd": "Add to draft",
   "codingWorkbench.composer.taskSeedSourceLoading": "Restoring the Chat handoff…",
+  "codingWorkbench.composer.taskSeedSaveFailed":
+    "Keiko could not save your choice. The handoff is still pending.",
   "codingWorkbench.composer.taskSeedSourceUnavailable":
     "Keiko could not restore this Chat handoff.",
+  "codingWorkbench.composer.taskSeedSlotUnavailable":
+    "This Workbench could not reopen the Chat handoff for review. You can try again or create a new handoff from Chat.",
   "codingWorkbench.composer.taskSeedSourceRetry": "Retry Chat handoff",
   "codingWorkbench.composer.taskSeedDismiss": "Dismiss Chat handoff",
   "codingWorkbench.composer.activeRunElsewhere":

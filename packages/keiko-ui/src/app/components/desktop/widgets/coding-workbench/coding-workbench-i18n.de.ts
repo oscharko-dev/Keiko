@@ -537,8 +537,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.taskSeedSpace": "Platz in deinem Aufgabenentwurf: {count} Zeichen.",
   "codingWorkbench.composer.taskSeedAdd": "Zum Entwurf hinzufügen",
   "codingWorkbench.composer.taskSeedSourceLoading": "Chat-Übergabe wird wiederhergestellt …",
+  "codingWorkbench.composer.taskSeedSaveFailed":
+    "Keiko konnte deine Auswahl nicht speichern. Die Übergabe bleibt offen.",
   "codingWorkbench.composer.taskSeedSourceUnavailable":
     "Keiko konnte diese Chat-Übergabe nicht wiederherstellen.",
+  "codingWorkbench.composer.taskSeedSlotUnavailable":
+    "Diese Workbench konnte die Chat-Übergabe nicht erneut zur Prüfung öffnen. Du kannst es erneut versuchen oder in Chat eine neue Übergabe starten.",
   "codingWorkbench.composer.taskSeedSourceRetry": "Chat-Übergabe erneut laden",
   "codingWorkbench.composer.taskSeedDismiss": "Chat-Übergabe verwerfen",
   "codingWorkbench.composer.activeRunElsewhere":

@@ -648,7 +648,9 @@ function turnClosingProps(
   if (transcript === undefined) return {};
   const { claimNotice, turnEnd, contextElision } = transcript;
   return {
-    turnUserMessageId: userMessage.id,
+    ...(claimNotice === undefined && turnEnd === undefined
+      ? {}
+      : { turnUserMessageId: userMessage.id }),
     ...(claimNotice === undefined ? {} : { claimNotice }),
     ...(turnEnd === undefined ? {} : { turnEnd }),
     ...(contextElision === undefined ? {} : { contextElision }),

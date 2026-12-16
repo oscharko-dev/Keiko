@@ -1,12 +1,19 @@
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
   MAX_DESKTOP_CHAT_INPUT_BYTES,
   MAX_DESKTOP_CHAT_INPUT_CHARS,
   type ChatDraft,
   type ChatDraftUpdate,
+  type CodingWorkbenchDraftUpdate,
+  type CodingWorkbenchHandoffResolution,
+  codingWorkbenchHandoffDraftIdForWindow,
+  codingWorkbenchHandoffReceipt,
+  codingWorkbenchHandoffReviewBinding,
   isCodingWorkbenchDraftWindowId,
   isCodingWorkbenchHandoffDraftId,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { invalidRequest, notFound, UiStoreError } from "./errors.js";
 import { withImmediateTransaction } from "./transaction.js";
 
@@ -31,6 +38,11 @@ function assertDraftUpdate(update: ChatDraftUpdate): void {
     throw invalidRequest("The draft exceeds the message size limit.");
 }
 
+function assertDraftRevision(draft: ChatDraft, expected: number): void {
+  if (draft.revision !== expected)
+    throw new UiStoreError("INVALID_REQUEST", "The draft revision is stale.", 409);
+}
+
 /** One revision-checked write for every private draft owner (ADR-0114 D1). */
 function compareAndSwapDraft(
   db: DatabaseSync,
@@ -41,8 +53,7 @@ function compareAndSwapDraft(
   assertDraftUpdate(update);
   return withImmediateTransaction(db, () => {
     const current = read();
-    if (current.revision !== update.expectedRevision)
-      throw new UiStoreError("INVALID_REQUEST", "The draft revision is stale.", 409);
+    assertDraftRevision(current, update.expectedRevision);
     // Keep an empty row as a revision tombstone, so stale tabs cannot resurrect sent text.
     const revision = current.revision + 1;
     write(update.text, revision);
@@ -98,20 +109,140 @@ export function readCodingWorkbenchDraft(db: DatabaseSync, windowId: string): Ch
   );
 }
 
-export function updateCodingWorkbenchDraft(
+function writeWorkbenchDraft(db: DatabaseSync, id: string, text: string, revision: number): void {
+  db.prepare(
+    `INSERT INTO coding_workbench_drafts (window_id, text, revision) VALUES (?, ?, ?)
+    ON CONFLICT(window_id) DO UPDATE SET text = excluded.text, revision = excluded.revision`,
+  ).run(id, text, revision);
+}
+
+function assertHandoffResolution(handoff: CodingWorkbenchHandoffResolution): void {
+  if (
+    !/^[0-9a-f]{64}$/u.test(handoff.binding) ||
+    !Number.isSafeInteger(handoff.expectedReviewRevision) ||
+    handoff.expectedReviewRevision < 0 ||
+    handoff.expectedReviewRevision >= Number.MAX_SAFE_INTEGER
+  )
+    throw invalidRequest("Invalid Chat handoff revision or binding.");
+}
+
+function staleHandoffReview(): UiStoreError {
+  return new UiStoreError("INVALID_REQUEST", "The Chat handoff review is no longer current.", 409);
+}
+
+// This identity-only row is private to the draft transaction. Its key is outside the public
+// window/draft namespaces, and the slot can move to another review without erasing the receipt.
+function handoffReceiptKey(reviewId: string, binding: string): string {
+  const identity = createHash("sha256")
+    .update(JSON.stringify([reviewId, binding]))
+    .digest("base64url");
+  return `coding-receipt-${identity}`;
+}
+
+function handoffReceipt(
+  db: DatabaseSync,
+  key: string,
+): CodingWorkbenchHandoffResolution["action"] | undefined {
+  const row = db.prepare("SELECT text FROM coding_workbench_drafts WHERE window_id = ?").get(key);
+  if (row === undefined) return undefined;
+  if (row.text !== "add" && row.text !== "dismiss")
+    throw new UiStoreError("INTERNAL", "Stored Chat handoff receipt is invalid.", 500);
+  return row.text;
+}
+
+/** One SQLite transaction owns both the composer text and the exact completion receipt. */
+function resolveWorkbenchHandoff(
+  db: DatabaseSync,
+  windowId: string,
+  update: ChatDraftUpdate,
+  handoff: CodingWorkbenchHandoffResolution,
+): ChatDraft {
+  assertHandoffResolution(handoff);
+  const reviewId = codingWorkbenchHandoffDraftIdForWindow(windowId);
+  if (reviewId === undefined) throw notFound("Coding Workbench draft");
+  if (handoff.action === "add" && update.text.length > CODING_WORKBENCH_TASK_INTENT_MAX_CHARS)
+    throw invalidRequest("The Chat handoff exceeds the task size limit.");
+  return withImmediateTransaction(db, () => {
+    const composer = readCodingWorkbenchDraft(db, windowId);
+    const review = readCodingWorkbenchDraft(db, reviewId);
+    const receipt = codingWorkbenchHandoffReceipt(handoff.binding);
+    const receiptKey = handoffReceiptKey(reviewId, handoff.binding);
+    const settled = handoffReceipt(db, receiptKey);
+    if (settled === "dismiss" && handoff.action === "add") throw staleHandoffReview();
+    if (settled !== undefined) return composer;
+    if (codingWorkbenchHandoffReviewBinding(review.text) !== handoff.binding) {
+      if (handoff.action !== "dismiss") throw staleHandoffReview();
+      // Retire this exact attempt even when its claim has not reached the store.
+      writeWorkbenchDraft(db, receiptKey, handoff.action, 1);
+      return composer;
+    }
+    assertDraftRevision(review, handoff.expectedReviewRevision);
+    const next =
+      handoff.action === "dismiss"
+        ? composer
+        : writeHandoffComposer(db, windowId, composer, update);
+    writeWorkbenchDraft(db, reviewId, receipt, review.revision + 1);
+    writeWorkbenchDraft(db, receiptKey, handoff.action, 1);
+    return next;
+  });
+}
+
+/** A new claim starts with only a binding. Edited text belongs exclusively to that claim. */
+function updateHandoffReview(
   db: DatabaseSync,
   windowId: string,
   update: ChatDraftUpdate,
 ): ChatDraft {
+  assertDraftUpdate(update);
+  const binding = codingWorkbenchHandoffReviewBinding(update.text);
+  if (binding === undefined) throw invalidRequest("Invalid Chat handoff review.");
+  return withImmediateTransaction(db, () => {
+    const current = readCodingWorkbenchDraft(db, windowId);
+    assertDraftRevision(current, update.expectedRevision);
+    const owner = codingWorkbenchHandoffReviewBinding(current.text);
+    if (owner !== undefined && owner !== binding) throw staleHandoffReview();
+    if (owner === binding && update.text === binding) return current;
+    if (
+      (owner === undefined && update.text !== binding) ||
+      current.text === codingWorkbenchHandoffReceipt(binding) ||
+      handoffReceipt(db, handoffReceiptKey(windowId, binding)) !== undefined
+    )
+      throw staleHandoffReview();
+    const revision = current.revision + 1;
+    writeWorkbenchDraft(db, windowId, update.text, revision);
+    return { text: update.text, revision };
+  });
+}
+
+function writeHandoffComposer(
+  db: DatabaseSync,
+  windowId: string,
+  current: ChatDraft,
+  update: ChatDraftUpdate,
+): ChatDraft {
+  assertDraftRevision(current, update.expectedRevision);
+  const next = { text: update.text, revision: current.revision + 1 };
+  writeWorkbenchDraft(db, windowId, next.text, next.revision);
+  return next;
+}
+
+export function updateCodingWorkbenchDraft(
+  db: DatabaseSync,
+  windowId: string,
+  update: CodingWorkbenchDraftUpdate,
+): ChatDraft {
+  assertCodingWorkbenchWindowId(windowId);
+  if (update.handoff !== undefined) {
+    assertDraftUpdate(update);
+    return resolveWorkbenchHandoff(db, windowId, update, update.handoff);
+  }
+  if (isCodingWorkbenchHandoffDraftId(windowId)) return updateHandoffReview(db, windowId, update);
   return compareAndSwapDraft(
     db,
     update,
     () => readCodingWorkbenchDraft(db, windowId),
     (text, revision) => {
-      db.prepare(
-        `INSERT INTO coding_workbench_drafts (window_id, text, revision) VALUES (?, ?, ?)
-        ON CONFLICT(window_id) DO UPDATE SET text = excluded.text, revision = excluded.revision`,
-      ).run(windowId, text, revision);
+      writeWorkbenchDraft(db, windowId, text, revision);
     },
   );
 }

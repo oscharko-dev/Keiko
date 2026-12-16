@@ -2105,11 +2105,20 @@ function readHandoffTurn(
 ): NonNullable<MessagesResponse["handoffTurn"]> | undefined {
   const user = deps.store.findMessageById(userMessageId);
   if (user?.role !== "user" || user.chatId !== message.chatId) return undefined;
-  if (user.canonicalTurnRef !== message.canonicalTurnRef) return undefined;
-  if (user.timestamp > (message.responseVersions?.[0]?.timestamp ?? message.timestamp))
-    return undefined;
+  if (!matchesHandoffTurn(deps, message, user)) return undefined;
   const { claimNotice, turnEnd } = user.toolTranscript ?? {};
   return { claimNotice, turnEnd };
+}
+
+function matchesHandoffTurn(deps: UiHandlerDeps, message: ChatMessage, user: ChatMessage): boolean {
+  const originalTimestamp = message.responseVersions?.[0]?.timestamp ?? message.timestamp;
+  if (user.timestamp > originalTimestamp || user.canonicalTurnRef !== message.canonicalTurnRef)
+    return false;
+  return (
+    message.canonicalTurnRef !== undefined ||
+    deps.store.precedingUserForChatResponse(message.chatId, message.id, originalTimestamp) ===
+      user.id
+  );
 }
 
 /** A paired reader may recover one exact assistant, through the same scoped browser projection. */

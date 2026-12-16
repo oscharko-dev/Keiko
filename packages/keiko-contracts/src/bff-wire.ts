@@ -1812,6 +1812,26 @@ export interface ChatDraftUpdate {
   readonly expectedRevision: number;
 }
 
+export interface CodingWorkbenchHandoffResolution {
+  readonly binding: string;
+  readonly expectedReviewRevision: number;
+  readonly action: "add" | "dismiss";
+}
+
+export interface CodingWorkbenchDraftUpdate extends ChatDraftUpdate {
+  readonly handoff?: CodingWorkbenchHandoffResolution;
+}
+
+/** A private per-slot review holds its owner marker and, when edited, the owner's excerpt. */
+export function codingWorkbenchHandoffReviewBinding(review: string): string | undefined {
+  const match = /^([0-9a-f]{64})(?:\n|$)/u.exec(review);
+  return match?.[1];
+}
+
+export function codingWorkbenchHandoffReceipt(binding: string): string {
+  return `handoff-settled:${binding}`;
+}
+
 /**
  * The Coding Workbench window id that keys its private composer draft (ADR-0114 D1). The first
  * Workbench's window id is the type itself; each further Workbench (owner decision 2026-12-12) is
@@ -1839,6 +1859,15 @@ export function isCodingWorkbenchHandoffDraftId(value: string): boolean {
 /** A separate private draft for the pending Chat excerpt in one existing Workbench slot. */
 export function codingWorkbenchHandoffDraftId(slot: number): string {
   return `coding-handoff-slot-${String(slot)}`;
+}
+
+export function codingWorkbenchHandoffDraftIdForWindow(windowId: string): string | undefined {
+  if (!isCodingWorkbenchDraftWindowId(windowId)) return undefined;
+  const slot =
+    windowId === CODING_WORKBENCH_DRAFT_WINDOW_ID
+      ? 0
+      : Number(windowId.slice("coding-slot-".length));
+  return codingWorkbenchHandoffDraftId(slot);
 }
 export const MAX_DESKTOP_CHAT_CLIENT_TURN_ID_CHARS = 256;
 export const GROUNDING_SCOPE_IDENTITY_PATTERN = /^gsi-v1:[0-9a-f]{64}$/u;

@@ -3,10 +3,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   codingWorkbenchHandoffDraftId,
+  codingWorkbenchHandoffReceipt,
+  codingWorkbenchHandoffReviewBinding,
   codingWorkbenchWindowId,
+  type CodingWorkbenchHandoffResolution,
   type MessagesResponse,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { fetchChatHandoffMessage } from "@/lib/api";
+import { writeCodingWorkbenchDraft } from "@/lib/chat-draft-api";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { answerWithClaimNotice, messageForSelectedResponseVersion } from "../../codingTaskHandoff";
 import { useClaimNoticeText } from "../../ClaimNoticeLine";
 import { useTurnEndText } from "../../turnEndText";
@@ -34,14 +40,22 @@ export interface CodingWorkbenchTaskSeed {
   readonly reviewRequired?: true;
   readonly restoring?: true;
   readonly draft?: TaskSeedReviewDraft;
-  readonly unavailable?: { readonly retry: () => void };
+  readonly unavailable?: { readonly retry: () => void; readonly custody?: true };
 }
 
 interface TaskSeedReviewDraft {
   readonly text: string | undefined;
   readonly waiting: boolean;
+  readonly owned: boolean;
+  readonly retry: () => void;
   readonly edit: (text: string) => void;
   readonly persistence: ChatDraftPersistence;
+  readonly binding: string;
+  readonly settled: boolean;
+  readonly resolve: (
+    action: CodingWorkbenchHandoffResolution["action"],
+    apply: (command: CodingWorkbenchHandoffResolution) => Promise<boolean>,
+  ) => Promise<boolean>;
 }
 
 /** The draft with a line reference after the person's own words. */
@@ -74,6 +88,8 @@ export interface CodingWorkbenchTaskSeedOverflow {
   readonly text: string;
   readonly remaining: number;
   readonly canAdd: boolean;
+  readonly settling: boolean;
+  readonly resolutionFailed: boolean;
   readonly persistence: ChatDraftPersistence | undefined;
   readonly edit: (text: string) => void;
   readonly add: () => boolean;
@@ -89,15 +105,25 @@ export type CodingWorkbenchTaskSeedNotice =
   | {
       readonly kind: "source-unavailable";
       readonly retry: () => void;
+      readonly custodyUnavailable: boolean;
       readonly dismiss: () => boolean;
+      readonly settling: boolean;
+      readonly resolutionFailed: boolean;
     }
   | null;
+
+export type CommitTaskHandoff = (
+  previousDraft: string,
+  text: string,
+  resolution: CodingWorkbenchHandoffResolution,
+) => Promise<boolean>;
 
 interface TaskSeedOwner {
   readonly seed: CodingWorkbenchTaskSeed | undefined;
   readonly draft: string;
   readonly setDraft: (value: string) => void;
   readonly onHandled: (() => void) | undefined;
+  readonly commitHandoff: CommitTaskHandoff | undefined;
   readonly gate: CodingWorkbenchTaskSeedGate;
 }
 
@@ -109,43 +135,106 @@ function canAddTaskSeed(text: string, remaining: number): boolean {
   return text.length <= remaining && text.trim() !== "";
 }
 
+interface TaskSeedResolutionState {
+  readonly id: string;
+  readonly status: "saving" | "failed";
+}
+
+function reportAddedSeed(draft: string): void {
+  reportCodingWorkbenchInteraction({ interaction: "task-seeded", appended: draft.length !== 0 });
+}
+
+function useDurableSeedResolution(
+  latest: RefObject<TaskSeedOwner>,
+  handled: RefObject<string | null>,
+): {
+  readonly submit: (
+    owner: TaskSeedOwner,
+    id: string,
+    action: CodingWorkbenchHandoffResolution["action"],
+    text?: string,
+  ) => boolean;
+  readonly resolution: TaskSeedResolutionState | undefined;
+} {
+  const active = useRef<string | null>(null);
+  const [resolution, setResolution] = useState<TaskSeedResolutionState>();
+  const submit = useCallback(
+    (
+      owner: TaskSeedOwner,
+      id: string,
+      action: CodingWorkbenchHandoffResolution["action"],
+      text = "",
+    ): boolean => {
+      const custody = owner.seed?.draft;
+      if (custody === undefined || active.current !== null) return false;
+      active.current = id;
+      setResolution({ id, status: "saving" });
+      const stillOwns = (): boolean =>
+        latest.current.seed?.id === id && latest.current.seed.draft?.binding === custody.binding;
+      const finish = (ok: boolean): void => {
+        active.current = null;
+        setResolution(ok ? undefined : { id, status: "failed" });
+        if (!ok || !stillOwns()) return;
+        handled.current = id;
+        if (action === "add") reportAddedSeed(owner.draft);
+        latest.current.onHandled?.();
+      };
+      void custody
+        .resolve(action, async (command) => {
+          if (!stillOwns() || (action === "add" && latest.current.gate !== "apply")) return false;
+          return (await owner.commitHandoff?.(owner.draft, text, command)) ?? false;
+        })
+        .then(finish, () => finish(false));
+      return true;
+    },
+    [handled, latest],
+  );
+  return { submit, resolution };
+}
+
+function canUseSeed(seed: CodingWorkbenchTaskSeed | undefined): boolean {
+  return seed?.unavailable === undefined && (seed?.draft?.owned ?? true);
+}
+
 function useTaskSeedActions(
   latest: RefObject<TaskSeedOwner>,
   handled: RefObject<string | null>,
 ): {
   readonly add: (id: string, text: string) => boolean;
   readonly dismiss: (id: string) => boolean;
+  readonly resolution: TaskSeedResolutionState | undefined;
 } {
+  const { submit, resolution } = useDurableSeedResolution(latest, handled);
   const add = useCallback(
     (id: string, text: string): boolean => {
       const owner = latest.current;
       if (
         !ownsTaskSeed(owner, id, handled.current) ||
-        owner.seed?.unavailable !== undefined ||
-        owner.seed?.draft?.persistence.phase === "load-failed" ||
+        !canUseSeed(owner.seed) ||
         !canAddTaskSeed(text, taskSeedRoom(owner.draft))
       )
         return false;
+      const merged = taskSeedPrefix(owner.draft).concat(text);
+      if (owner.seed?.draft !== undefined) return submit(owner, id, "add", merged);
       handled.current = id;
-      owner.setDraft(taskSeedPrefix(owner.draft).concat(text));
-      reportCodingWorkbenchInteraction({
-        interaction: "task-seeded",
-        appended: owner.draft.length !== 0,
-      });
+      owner.setDraft(merged);
+      reportAddedSeed(owner.draft);
       owner.onHandled?.();
       return true;
     },
-    [handled, latest],
+    [handled, latest, submit],
   );
   const dismiss = (id: string): boolean => {
     const owner = latest.current;
-    if (owner.seed?.id !== id || handled.current === id) return false;
+    if (owner.seed?.id !== id || handled.current === id || owner.seed.draft?.waiting === true)
+      return false;
     if (owner.seed.unavailable === undefined && owner.gate !== "apply") return false;
+    if (owner.seed.draft !== undefined) return submit(owner, id, "dismiss");
     handled.current = id;
     owner.onHandled?.();
     return true;
   };
-  return { add, dismiss };
+  return { add, dismiss, resolution };
 }
 
 function useFreshTaskSeed(
@@ -174,6 +263,7 @@ function useFreshTaskSeed(
       reportClientDiagnostic("[keiko] Chat handoff held at the Workbench prompt limit.");
       return;
     }
+    if (seed.draft !== undefined) withheld.current = seed.id;
     add(seed.id, seed.text);
   }, [seed, gate, remaining, add, handled, withheld]);
 }
@@ -193,34 +283,53 @@ export function useCodingWorkbenchTaskSeed(
   setDraft: (value: string) => void,
   onHandled: (() => void) | undefined,
   gate: CodingWorkbenchTaskSeedGate,
+  commitHandoff?: CommitTaskHandoff,
 ): CodingWorkbenchTaskSeedNotice {
   const handled = useRef<string | null>(null);
   const withheld = useRef<string | null>(null);
   const [copy, setCopy] = useState<CodingWorkbenchTaskSeed | null>(null);
-  const latest = useRef({ seed, draft, setDraft, onHandled, gate });
-  latest.current = { seed, draft, setDraft, onHandled, gate };
-  const { add, dismiss } = useTaskSeedActions(latest, handled);
+  const latest = useRef({ seed, draft, setDraft, onHandled, gate, commitHandoff });
+  latest.current = { seed, draft, setDraft, onHandled, gate, commitHandoff };
+  const actions = useTaskSeedActions(latest, handled);
+  const { add } = actions;
   const remaining = taskSeedRoom(draft);
   useFreshTaskSeed(seed, gate, remaining, { handled, withheld, add });
 
   if (seed === undefined || handled.current === seed.id) return null;
-  if (seed.unavailable !== undefined) {
-    return {
-      kind: "source-unavailable",
-      retry: seed.unavailable.retry,
-      dismiss: () => dismiss(seed.id),
-    };
-  }
+  if (seed.unavailable !== undefined)
+    return unavailableTaskSeedNotice(seed, seed.unavailable, actions);
   if (gate !== "apply") return gate === "wait" ? null : gate;
   if (isTaskSeedLoading(seed)) return "source-loading";
   if (!requiresExplicitReview(seed, remaining, withheld.current)) return null;
   const localCopy = copy?.id === seed.id ? copy.text : undefined;
   return taskSeedReview(seed, remaining, localCopy, {
+    ...actions,
     mayEdit: () => ownsTaskSeed(latest.current, seed.id, handled.current),
     setCopy: (text) => setCopy({ id: seed.id, text }),
-    add,
-    dismiss,
   });
+}
+
+function unavailableTaskSeedNotice(
+  seed: CodingWorkbenchTaskSeed,
+  unavailable: NonNullable<CodingWorkbenchTaskSeed["unavailable"]>,
+  actions: ReturnType<typeof useTaskSeedActions>,
+): CodingWorkbenchTaskSeedNotice {
+  const resolution = taskSeedResolutionStatus(actions, seed.id);
+  return {
+    kind: "source-unavailable",
+    retry: unavailable.retry,
+    custodyUnavailable: unavailable.custody === true,
+    dismiss: () => actions.dismiss(seed.id),
+    settling: isTaskSeedLoading(seed) || resolution === "saving",
+    resolutionFailed: resolution === "failed",
+  };
+}
+
+function taskSeedResolutionStatus(
+  actions: ReturnType<typeof useTaskSeedActions>,
+  id: string,
+): TaskSeedResolutionState["status"] | undefined {
+  return actions.resolution?.id === id ? actions.resolution.status : undefined;
 }
 
 function isTaskSeedLoading(seed: CodingWorkbenchTaskSeed): boolean {
@@ -250,7 +359,9 @@ function taskSeedReview(
     reason: overflowReason(seed.text.length, remaining),
     text,
     remaining,
-    canAdd: seed.draft?.persistence.phase !== "load-failed" && canAddTaskSeed(text, remaining),
+    canAdd: canUseSeed(seed) && canAddTaskSeed(text, remaining),
+    settling: taskSeedResolutionStatus(actions, seed.id) === "saving",
+    resolutionFailed: taskSeedResolutionStatus(actions, seed.id) === "failed",
     persistence: seed.draft?.persistence,
     edit: (edited): void => {
       if (!actions.mayEdit()) return;
@@ -399,14 +510,97 @@ export function useWindowTaskSeed(
   const live = transientTaskSeed(cfg, reference);
   const restored = useRestoredChatSeed(live === undefined ? reference : undefined);
   const seed = live ?? restored;
-  const custody = useTaskSeedDraft(codingWindowSlot({ cfg }), context.windowId, reference);
-  const handled = (): void => {
-    custody?.clear();
-    context.updateCfg({ taskSeed: undefined, taskSeedId: undefined, taskSeedReference: undefined });
-  };
+  const { windowId, updateCfg } = context;
+  const custody = useTaskSeedDraft(
+    codingWindowSlot({ cfg }),
+    windowId,
+    reference,
+    live !== undefined,
+  );
+  const handled = useCallback((): void => {
+    updateCfg({ taskSeed: undefined, taskSeedId: undefined, taskSeedReference: undefined });
+  }, [updateCfg]);
+  const settled = custody?.settled === true;
+  useEffect(() => {
+    if (settled) handled();
+  }, [handled, settled]);
+  return { seed: settled ? undefined : withTaskSeedCustody(seed, custody), handled };
+}
+
+function withTaskSeedCustody(
+  seed: CodingWorkbenchTaskSeed | undefined,
+  custody: TaskSeedReviewDraft | undefined,
+): CodingWorkbenchTaskSeed | undefined {
+  if (seed === undefined || custody === undefined) return seed;
+  return !custody.owned && !custody.waiting
+    ? { ...seed, draft: custody, unavailable: { retry: custody.retry, custody: true } }
+    : { ...seed, draft: custody };
+}
+
+interface HandoffClaimAttempt {
+  readonly binding: string;
+  readonly revision: number;
+  readonly attempt: number;
+}
+
+function useHandoffClaim(
+  key: string | undefined,
+  binding: string | undefined,
+  revision: number | undefined,
+  refresh: () => Promise<void>,
+): { readonly waiting: boolean; readonly retry: () => void } {
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState<HandoffClaimAttempt>();
+  const last = useRef<HandoffClaimAttempt>(null);
+  useEffect(() => {
+    if (key === undefined || binding === undefined || revision === undefined) return;
+    if (last.current?.binding === binding) {
+      if (last.current.revision !== revision || last.current.attempt === attempt) return;
+    }
+    const claim = { binding, revision, attempt };
+    last.current = claim;
+    void writeCodingWorkbenchDraft(key, { text: binding, expectedRevision: revision }).then(
+      refresh,
+      async () => {
+        reportClientDiagnostic("[keiko] Chat handoff review claim was not acknowledged.");
+        setFailed(claim);
+        await refresh();
+      },
+    );
+  }, [attempt, binding, key, refresh, revision]);
+  const sameClaim = last.current?.binding !== binding || last.current?.revision === revision;
   return {
-    seed: seed === undefined || custody === undefined ? seed : { ...seed, draft: custody },
-    handled,
+    waiting:
+      revision !== undefined &&
+      sameClaim &&
+      (failed?.binding !== binding || failed?.attempt !== attempt),
+    retry: (): void => {
+      if (revision !== undefined) setAttempt((previous) => previous + 1);
+      void refresh();
+    },
+  };
+}
+
+function handoffClaimRevision(
+  review: { readonly text: string; readonly revision: number } | undefined,
+  binding: string | undefined,
+  live: boolean,
+): number | undefined {
+  if (review === undefined || binding === undefined) return undefined;
+  if (codingWorkbenchHandoffReviewBinding(review.text) === binding) return undefined;
+  if (review.text === codingWorkbenchHandoffReceipt(binding)) return undefined;
+  return live || review.revision === 0 ? review.revision : undefined;
+}
+
+function taskSeedDraftIdentity(
+  slot: number,
+  windowId: string,
+  reference: ChatHandoffReference | undefined,
+): { readonly key: string; readonly binding: string } | undefined {
+  if (reference === undefined || windowId !== codingWorkbenchWindowId(slot)) return undefined;
+  return {
+    key: codingWorkbenchHandoffDraftId(slot),
+    binding: bytesToHex(sha256(utf8ToBytes(JSON.stringify(reference)))),
   };
 }
 
@@ -414,23 +608,77 @@ function useTaskSeedDraft(
   slot: number,
   windowId: string,
   reference: ChatHandoffReference | undefined,
-): (TaskSeedReviewDraft & { readonly clear: () => void }) | undefined {
-  const key =
-    reference !== undefined && windowId === codingWorkbenchWindowId(slot)
-      ? codingWorkbenchHandoffDraftId(slot)
-      : undefined;
-  const custody = usePrivateDraft(key, "coding-workbench");
+  live: boolean,
+): TaskSeedReviewDraft | undefined {
+  const identity = taskSeedDraftIdentity(slot, windowId, reference);
+  const custody = usePrivateDraft(identity?.key, "coding-workbench");
   useChatDraftUnloadGuard(custody.controller, 0);
-  if (key === undefined || reference === undefined) return undefined;
-  const prefix = `${JSON.stringify(reference)}\n`;
-  const owned = custody.text.startsWith(prefix);
+  const entry = custody.controller.entry(identity?.key ?? "");
+  const revision = handoffClaimRevision(entry.base, identity?.binding, live);
+  const claim = useHandoffClaim(
+    identity?.key,
+    identity?.binding,
+    revision,
+    custody.persistence.retry,
+  );
+  return identity === undefined
+    ? undefined
+    : taskSeedReviewDraft(identity, windowId, custody, claim);
+}
+
+function taskSeedReviewDraft(
+  { key, binding }: NonNullable<ReturnType<typeof taskSeedDraftIdentity>>,
+  windowId: string,
+  custody: ReturnType<typeof usePrivateDraft>,
+  claim: ReturnType<typeof useHandoffClaim>,
+): TaskSeedReviewDraft {
+  const saved = custody.controller.entry(key).base?.text ?? "";
+  const prefix = `${binding}\n`;
+  const owned = codingWorkbenchHandoffReviewBinding(saved) === binding;
   return {
-    text: owned ? custody.text.slice(prefix.length) : undefined,
-    waiting: custody.persistence.phase === "loading",
-    edit: (text): void => custody.setText(prefix.concat(text)),
-    persistence: custody.persistence,
-    clear: (): void => {
-      if (owned) custody.setText("");
+    binding,
+    owned,
+    text: owned && custody.text.startsWith(prefix) ? custody.text.slice(prefix.length) : undefined,
+    waiting: custody.persistence.phase === "loading" || claim.waiting,
+    retry: claim.retry,
+    edit: (text): void => {
+      if (owned) custody.setText(prefix.concat(text));
     },
+    persistence: custody.persistence,
+    settled: saved === codingWorkbenchHandoffReceipt(binding),
+    resolve: resolveTaskSeedDraft(custody, key, windowId, binding),
+  };
+}
+
+function resolveTaskSeedDraft(
+  custody: ReturnType<typeof usePrivateDraft>,
+  key: string,
+  windowId: string,
+  binding: string,
+): TaskSeedReviewDraft["resolve"] {
+  return async (action, apply): Promise<boolean> => {
+    if (action === "add" && !(await custody.persistence.prepareClose())) return false;
+    const entry = custody.controller.entry(key);
+    const base = entry.base;
+    if (base === undefined) return false;
+    const request = { binding, expectedReviewRevision: base.revision, action };
+    if (action === "add") {
+      return codingWorkbenchHandoffReviewBinding(base.text) === binding &&
+        entry.text === custody.text
+        ? apply(request)
+        : false;
+    }
+    try {
+      await writeCodingWorkbenchDraft(windowId, {
+        text: "",
+        expectedRevision: 0,
+        handoff: request,
+      });
+      return true;
+    } catch {
+      reportClientDiagnostic("[keiko] Chat handoff dismissal was not acknowledged.");
+      await custody.persistence.retry();
+      return false;
+    }
   };
 }

@@ -2,6 +2,8 @@ import {
   MAX_DESKTOP_CHAT_INPUT_BYTES,
   type ChatDraft,
   type ChatDraftUpdate,
+  type CodingWorkbenchDraftUpdate,
+  type CodingWorkbenchHandoffResolution,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
 import { readJsonRequestBodyOutcome } from "./bounded-request-body.js";
@@ -20,6 +22,24 @@ function draftInput(body: Record<string, unknown>): ChatDraftUpdate {
   if (typeof body.text !== "string" || typeof body.expectedRevision !== "number")
     throw invalidRequest("Provide draft text and its current revision.");
   return { text: body.text, expectedRevision: body.expectedRevision };
+}
+
+function handoffInput(value: unknown): CodingWorkbenchHandoffResolution {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw invalidRequest("Provide the Chat handoff binding and its current review revision.");
+  const { binding, expectedReviewRevision, action } = value as Record<string, unknown>;
+  if (
+    typeof binding !== "string" ||
+    typeof expectedReviewRevision !== "number" ||
+    (action !== "add" && action !== "dismiss")
+  )
+    throw invalidRequest("Provide the Chat handoff binding, action and current review revision.");
+  return { binding, expectedReviewRevision, action };
+}
+
+function codingDraftInput(body: Record<string, unknown>): CodingWorkbenchDraftUpdate {
+  const update = draftInput(body);
+  return body.handoff === undefined ? update : { ...update, handoff: handoffInput(body.handoff) };
 }
 
 function assertAuthority(
@@ -114,7 +134,11 @@ function saveDraft(
     if (body.kind === "rejected") return body.response;
     return {
       status: 200,
-      body: DRAFT_STORES[surface].update(deps.store, ctx.params.id ?? "", draftInput(body.value)),
+      body: DRAFT_STORES[surface].update(
+        deps.store,
+        ctx.params.id ?? "",
+        surface === "coding-workbench" ? codingDraftInput(body.value) : draftInput(body.value),
+      ),
     };
   });
 }
