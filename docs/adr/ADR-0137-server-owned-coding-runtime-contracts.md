@@ -3750,21 +3750,25 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   and revocation stay live checks.
 - A recall answers one question, so it takes retrieval's strict relevance floor (as Chat does): a
   pinned or corrected memory the question is not about stays out, while the start context keeps the
-  standing policy. Coding recall also matches exact, case-sensitive short technical terms such as
-  `CI` and `DB` in the substantive text, including a decision's stored reason. Explicit UI-control
-  or label vocabulary withholds short technical terms in its own statement. An explicit interface
-  action such as click or press withholds the alias it addresses, whether bare or quoted. In the
-  same segment every other alias needs independent technical or request evidence. A new line,
-  separate sentence, or explicit condition bounds that context outside a quotation. An unmatched
-  opening quote withholds the short aliases it contains through the end of the text. An ambiguous
-  alias such as `Go` needs a complete, attached technical description, a standalone use,
-  explanation or definition request, or an explicit project-use phrase. Technical modifiers alone
-  do not qualify a nontechnical description. An attached `as` or `als` description must independently
-  be technical before any other evidence can qualify an alias. The use verb can immediately precede
-  the alias or follow its project phrase. A later technical word about something else supplies no
-  evidence. A quoted alias also needs an explicit reference outside the quotation. A quoted
-  multiword acronym phrase needs a direct project-scoped request. The rule applies to the question
-  and the stored text. Shared ordinary usage verbs alone do not qualify a Coding fact.
+  standing policy. Coding recall matches exact, case-sensitive short technical terms such as
+  `CI` and `DB` in the substantive text, including a decision's stored reason. A directly addressed
+  UI operand or an attached UI name withholds that mention, including a label in a linked apposition.
+  An unrelated UI term in a later purpose phrase does not veto an attached technical topic. In an
+  interface-action segment, every other alias needs independent technical or request evidence.
+  A new line, separate sentence, or explicit condition bounds that context outside a quotation.
+  An unmatched opening quote withholds the short aliases it contains through the end of the text.
+  An explicitly stated meaning or role must independently give a complete technical description
+  before any other evidence can qualify an alias, including an uppercase abbreviation. Each
+  supported abbreviation has a closed list of engineering expansions for explicit definitions.
+  A linked alternative needs its own technical proof. A separate predicate does not change the
+  preceding technical description. Technical modifiers alone do not qualify a nontechnical
+  heading or a label. An ambiguous alias such as `Go`
+  needs a direct technical description, a use, explanation or definition request ending at the
+  alias or its attached coordinator, or an explicit project-use phrase. The use verb can
+  immediately precede the alias or follow its project phrase. A quoted alias also needs an
+  explicit reference outside the quotation. A quoted multiword acronym phrase needs a direct
+  project-scoped request. The rule applies to the question and the stored text. Shared ordinary
+  usage verbs alone do not qualify a Coding fact.
   Retrieval decides validity before its bounded read (one window of records valid at its clock,
   one of expired records read only to omit them), and semantic recall reads only the valid window.
   "Valid at" is one vault condition, started and not ended, so a memory that starts later or has

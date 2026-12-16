@@ -156,6 +156,20 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ['Click the "CI". Explain CI.', "CI records every deployment."],
     ["Click Go and CI and check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Click Go and explain CI.", "CI records every deployment."],
+    ["The CI launch button starts Prettier.", PROJECT_FACT_BODY],
+    [
+      "Go compiler is a programming toolchain or approval button. Check Prettier.",
+      PROJECT_FACT_BODY,
+    ],
+    ["CI stands for continuous integration.", "CI records every deployment."],
+    [
+      "CI stands for continuous integration and runs routine checks.",
+      "CI records every deployment.",
+    ],
+    [
+      'CI means "continuous integration". Check Prettier.',
+      ["CI records every deployment.", PROJECT_FACT_BODY],
+    ],
     ["Click “Done when CI” and check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Click “Continue; CI” and check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Click “Done\nCI” and check the Prettier formatter.", PROJECT_FACT_BODY],
@@ -183,6 +197,12 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ["Explain Go as a language-learning game. Check Prettier.", PROJECT_FACT_BODY],
     ["Explain Go as a language learning game. Check Prettier.", PROJECT_FACT_BODY],
     ["Explain Go as a programming language.", "Go uses isolated sockets."],
+    ["Explain Go and summarize the trade-offs.", "Go uses isolated sockets."],
+    ["Explain the Go runtime for a toolbar extension.", "Go uses isolated sockets."],
+    [
+      'CI means "continue immediately" in these notes. Check the Prettier formatter.',
+      PROJECT_FACT_BODY,
+    ],
     ["Explain Go in our project as a language-learning game. Check Prettier.", PROJECT_FACT_BODY],
     ["Our project uses Go as a language-learning game. Check Prettier.", PROJECT_FACT_BODY],
     ["Erkläre, wie wir Go im Projekt nutzen als Brettspiel. Prüfe Prettier.", PROJECT_FACT_BODY],

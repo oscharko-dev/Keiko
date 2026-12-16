@@ -79,15 +79,35 @@ const MIN_INFORMATIVE_CHARS = 3;
 
 // Whole, case-sensitive aliases supply the same matching key in the question and the fact.
 // The context of each sentence can confirm a title-cased alias or identify any alias as a label.
-const SHORT_CODING_TERMS: ReadonlySet<string> = new Set(
-  "AI CD CI DB GC Go IO IP JS OS PR QA TS UI UX VM".split(" "),
-);
+const CANONICAL_DEFINITIONS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["AI", ["artificial intelligence"]],
+  ["CD", ["continuous delivery", "continuous deployment"]],
+  ["CI", ["continuous integration"]],
+  ["DB", ["database"]],
+  ["GC", ["garbage collection"]],
+  ["IO", ["input and output", "input output"]],
+  ["IP", ["internet protocol"]],
+  ["JS", ["javascript"]],
+  ["OS", ["operating system"]],
+  ["PR", ["pull request"]],
+  ["QA", ["quality assurance"]],
+  ["TS", ["typescript"]],
+  ["UI", ["user interface"]],
+  ["UX", ["user experience"]],
+  ["VM", ["virtual machine"]],
+]);
+
+function isCodingAlias(spelling: string): boolean {
+  return spelling === "Go" || CANONICAL_DEFINITIONS.has(spelling);
+}
 const CODING_WORD = /[\p{L}\p{M}\p{N}_]+/gu;
 const CODING_CONTEXT_BOUNDARY =
   /[.!?;](?=\s|$)|[\r\n]|(?<=\s)(?:when|while|if|wenn|während|sobald)(?=\s)/giu;
-const LABEL_WORDS = tokenize(
-  "button buttons caption captions icon icons indicator label labels option screen toggle toolbar " +
-    "beschreibung beschriftung knopf schaltfläche schaltflächen symbol umschaltung werkzeugleiste",
+const LABEL_WORDS = new Set(
+  tokenize(
+    "button buttons caption captions icon icons indicator label labels option screen toggle toolbar " +
+      "beschreibung beschriftung knopf schaltfläche schaltflächen symbol umschaltung werkzeugleiste",
+  ),
 );
 const TECHNICAL_TOPIC_WORDS = new Set(
   tokenize(
@@ -108,7 +128,17 @@ const DIRECT_REQUEST_WORDS = new Set([
   ...tokenize("about define describe explain inspect beschreibe definiere erkläre über"),
 ]);
 const DEFINITION_PREFIXES: ReadonlySet<string> = new Set(["what is", "was ist"]);
-const DIRECT_DETERMINERS: ReadonlySet<string> = new Set(["the", "das", "den", "die"]);
+const DIRECT_DETERMINERS: ReadonlySet<string> = new Set([
+  "a",
+  "an",
+  "the",
+  "ein",
+  "eine",
+  "einen",
+  "das",
+  "den",
+  "die",
+]);
 const INTERFACE_LINKS: ReadonlySet<string> = new Set(["on", "auf"]);
 const INTERFACE_ACTIONS = new Set(
   tokenize(
@@ -116,9 +146,13 @@ const INTERFACE_ACTIONS = new Set(
   ),
 );
 const TOPIC_ROLES: ReadonlySet<string> = new Set(["as", "als"]);
+const DEFINITION_LINKS: ReadonlySet<string> = new Set(["is", "ist", "means", "bedeutet", "heisst"]);
+const ALTERNATIVE_LINKS: ReadonlySet<string> = new Set(["or", "oder"]);
+const COORDINATORS: ReadonlySet<string> = new Set([...ALTERNATIVE_LINKS, "and", "und"]);
 const DESCRIPTION_LINKS: ReadonlySet<string> = new Set([
   ...TOPIC_ROLES,
-  ..."is has supports uses ist hat nutzt".split(" "),
+  ...DEFINITION_LINKS,
+  ..."has supports uses hat nutzt".split(" "),
 ]);
 const DESCRIPTION_MODIFIERS: ReadonlySet<string> = new Set(
   "a an the our its ein eine einen unser unsere widely used statically typed dedicated isolated main".split(
@@ -126,10 +160,20 @@ const DESCRIPTION_MODIFIERS: ReadonlySet<string> = new Set(
   ),
 );
 const PROJECT_LINKS: ReadonlySet<string> = new Set("in within for im fur".split(" "));
+const TOPIC_SCOPE_LINKS: ReadonlySet<string> = new Set([
+  ...PROJECT_LINKS,
+  ..."at from of on to with an bei mit nach von zu".split(" "),
+]);
 const TECHNICAL_PHRASE_END_WORDS: ReadonlySet<string> = new Set([
   ...DESCRIPTION_LINKS,
-  ...PROJECT_LINKS,
-  ..."at from of on to with an bei mit nach von zu manage manages".split(" "),
+  ...TOPIC_SCOPE_LINKS,
+  ...COORDINATORS,
+  "manage",
+  "manages",
+]);
+const NOMINAL_END_WORDS: ReadonlySet<string> = new Set([
+  ...TECHNICAL_PHRASE_END_WORDS,
+  ...DIRECT_DETERMINERS,
 ]);
 const PROJECT_DETERMINERS: ReadonlySet<string> = new Set(
   "this the our dieses dem diesem unser".split(" "),
@@ -239,6 +283,7 @@ interface CodingMention {
   readonly next: number;
   readonly start: number;
   readonly end: number;
+  readonly quotations: ReadonlyMap<number, CodingQuotation>;
 }
 
 function endOfWord(word: RegExpExecArray): number {
@@ -351,29 +396,52 @@ function hasProjectPossessive(
   );
 }
 
-function hasCompleteTechnicalPhrase(sentence: string, words: CodingWords, head: number): boolean {
+function endsTechnicalPhrase(
+  sentence: string,
+  words: CodingWords,
+  end: number,
+  next: number,
+): boolean {
+  const following = words[next];
+  if (following === undefined) return true;
+  const gap = sentence.slice(end, following.index);
+  return (
+    /^[\t\p{Zs}]*[,:][\t\p{Zs}]*$/u.test(gap) ||
+    (hasHorizontalGap(sentence, end, following.index) &&
+      TECHNICAL_PHRASE_END_WORDS.has(codingWord(words, next)))
+  );
+}
+
+function technicalPhraseEnd(
+  sentence: string,
+  words: CodingWords,
+  head: number,
+): number | undefined {
   let index = head;
   let word = words[index];
   while (word !== undefined && matchesCodingWord(words, index, TECHNICAL_TOPIC_WORDS)) {
+    const end = endOfWord(word);
     const next = words[index + 1];
-    if (next === undefined) return true;
-    const gap = sentence.slice(endOfWord(word), next.index);
-    if (/^[\t\p{Zs}]*[,:][\t\p{Zs}]*$/u.test(gap)) return true;
-    const spaced = hasHorizontalGap(sentence, endOfWord(word), next.index);
-    if (spaced && TECHNICAL_PHRASE_END_WORDS.has(codingWord(words, index + 1))) return true;
-    if (!spaced && !/^[-‐‑]$/u.test(gap)) return false;
+    if (endsTechnicalPhrase(sentence, words, end, index + 1)) return index + 1;
+    if (next === undefined) return undefined;
+    if (
+      !hasHorizontalGap(sentence, end, next.index) &&
+      !/^[-‐‑]$/u.test(sentence.slice(end, next.index))
+    ) {
+      return undefined;
+    }
     index += 1;
     word = next;
   }
-  return false;
+  return undefined;
 }
 
-function hasTechnicalTopic(mention: CodingMention, direct: boolean): boolean {
+function technicalDescriptionEnd(mention: CodingMention, direct: boolean): number | undefined {
   const { sentence, words, next, end } = mention;
   const word = words[next];
-  if (word === undefined) return false;
+  if (word === undefined) return undefined;
   const gap = direct ? /^(?:[\t\p{Zs}]*[,—–])?[\t\p{Zs}]+$/u : /^[\t\p{Zs}]+$/u;
-  if (!gap.test(sentence.slice(end, word.index))) return false;
+  if (!gap.test(sentence.slice(end, word.index))) return undefined;
   const description =
     DESCRIPTION_LINKS.has(codingWord(words, next)) &&
     areAdjacentWords(sentence, word, words[next + 1])
@@ -390,18 +458,32 @@ function hasTechnicalTopic(mention: CodingMention, direct: boolean): boolean {
   ) {
     head = skipDescriptionModifiers(sentence, words, head + 2);
   }
-  // An ordinary continuation can make an apparent technical noun a modifier of another topic.
-  return hasCompleteTechnicalPhrase(sentence, words, head);
+  return technicalPhraseEnd(sentence, words, head);
 }
 
-function attachedRoleDescription(
-  mention: CodingMention,
-  project: number | undefined,
-): CodingMention | undefined {
+function topicLinkEnd(mention: CodingMention, index: number): number | undefined {
   const { sentence, words } = mention;
-  const projectWord = project === undefined ? undefined : words[project];
-  let next = project === undefined ? mention.next : project + 1;
-  let end = projectWord === undefined ? mention.end : endOfWord(projectWord);
+  const first = codingWord(words, index);
+  if (TOPIC_ROLES.has(first) || DEFINITION_LINKS.has(first)) return index;
+  const pair = first + " " + codingWord(words, index + 1);
+  if (
+    (pair === "stands for" || pair === "steht fur") &&
+    areAdjacentWords(sentence, words[index], words[index + 1])
+  ) {
+    return index + 1;
+  }
+  return undefined;
+}
+
+function topicTail(mention: CodingMention, tail: number | undefined): CodingMention {
+  if (tail === undefined) return mention;
+  const last = mention.words[tail - 1];
+  return last === undefined ? mention : { ...mention, next: tail, end: endOfWord(last) };
+}
+
+function attachedRoleDescription(mention: CodingMention): CodingMention | undefined {
+  const { sentence, words } = mention;
+  let { next, end } = mention;
   const cue = words[next];
   if (
     cue !== undefined &&
@@ -411,11 +493,118 @@ function attachedRoleDescription(
     next += 1;
     end = endOfWord(cue);
   }
-  const role = words[next];
-  if (role === undefined || !TOPIC_ROLES.has(codingWord(words, next))) return undefined;
-  if (!/^(?:[\t\p{Zs}]+|[\t\p{Zs}]*,[\t\p{Zs}]+)$/u.test(sentence.slice(end, role.index)))
+  const link = words[next];
+  if (
+    link === undefined ||
+    !/^(?:[\t\p{Zs}]+|[\t\p{Zs}]*,[\t\p{Zs}]+)$/u.test(sentence.slice(end, link.index))
+  ) {
     return undefined;
-  return { ...mention, next, end };
+  }
+  const last = topicLinkEnd(mention, next);
+  if (last === undefined) return undefined;
+  return topicTail(mention, last + 1);
+}
+
+function canonicalWords(
+  role: CodingMention,
+  expansion: readonly string[],
+): CodingMention | undefined {
+  const { sentence, words, next, end } = role;
+  const first = words[next];
+  if (first === undefined || !hasHorizontalGap(sentence, end, first.index)) return undefined;
+  const head = skipDescriptionModifiers(sentence, words, next);
+  for (const [offset, expected] of expansion.entries()) {
+    const index = head + offset;
+    if (codingWord(words, index) !== expected) return undefined;
+    if (offset > 0 && !areAdjacentWords(sentence, words[index - 1], words[index])) return undefined;
+  }
+  const after = head + expansion.length;
+  const last = words[after - 1];
+  return last !== undefined && endsTechnicalPhrase(sentence, words, endOfWord(last), after)
+    ? { ...role, next: after, end: endOfWord(last) }
+    : undefined;
+}
+
+function canonicalQuote(
+  role: CodingMention,
+  expansion: readonly string[],
+  quote: CodingQuotation,
+): CodingMention | undefined {
+  const { sentence, words, next, end } = role;
+  const content = normalizeMemoryText(quote.content ?? "").replaceAll(/\s+/gu, " ");
+  const after = next + expansion.length;
+  return content === expansion.join(" ") &&
+    hasHorizontalGap(sentence, end, quote.start) &&
+    endsTechnicalPhrase(sentence, words, quote.end, after)
+    ? { ...role, next: after, end: quote.end }
+    : undefined;
+}
+
+function canonicalDefinition(role: CodingMention, spelling: string): CodingMention | undefined {
+  const definitions = CANONICAL_DEFINITIONS.get(spelling);
+  const first = role.words[role.next];
+  if (definitions === undefined || first === undefined) return undefined;
+  const gap = role.sentence.slice(role.end, first.index);
+  const quote = role.quotations.get(role.end + gap.length - gap.trimStart().length);
+  for (const definition of definitions) {
+    const expansion = definition.split(" ");
+    const match =
+      quote === undefined
+        ? canonicalWords(role, expansion)
+        : canonicalQuote(role, expansion, quote);
+    if (match !== undefined) return match;
+  }
+  return undefined;
+}
+
+function technicalDefinition(role: CodingMention, spelling: string): CodingMention | undefined {
+  const canonical = canonicalDefinition(role, spelling);
+  if (canonical !== undefined) return canonical;
+  const end = technicalDescriptionEnd(role, false);
+  return end === undefined ? undefined : topicTail(role, end);
+}
+
+function continuesRole(description: CodingMention, following: CodingMention): boolean {
+  const { sentence, words, next } = description;
+  if (ALTERNATIVE_LINKS.has(codingWord(words, next))) return true;
+  if (
+    DESCRIPTION_MODIFIERS.has(codingWord(words, following.next)) ||
+    matchesCodingWord(words, following.next, TECHNICAL_TOPIC_WORDS)
+  ) {
+    return true;
+  }
+  const label = attachedLabelNoun(following);
+  return (
+    label !== undefined &&
+    endsTechnicalPhrase(sentence, words, endOfWord(label.word), label.index + 1)
+  );
+}
+
+function technicalRole(role: CodingMention, spelling: string): CodingMention | undefined {
+  const { sentence, words } = role;
+  let description = technicalDefinition(role, spelling);
+  while (description !== undefined && COORDINATORS.has(codingWord(words, description.next))) {
+    const coordinator = words[description.next];
+    if (
+      coordinator === undefined ||
+      !hasHorizontalGap(sentence, description.end, coordinator.index)
+    ) {
+      break;
+    }
+    const following = topicTail(description, description.next + 1);
+    if (!continuesRole(description, following)) break;
+    description = technicalDefinition(following, spelling);
+  }
+  return description;
+}
+
+function hasDirectRequestBoundary(mention: CodingMention): boolean {
+  const next = mention.words[mention.next];
+  if (next === undefined) return mention.sentence.slice(mention.end).trim() === "";
+  return (
+    COORDINATORS.has(codingWord(mention.words, mention.next)) &&
+    hasHorizontalGap(mention.sentence, mention.end, next.index)
+  );
 }
 
 function hasExplicitShortTopic(
@@ -424,22 +613,87 @@ function hasExplicitShortTopic(
   quote: CodingQuotation | undefined,
   direct: boolean,
   project: number | undefined,
-  hasTechnicalRole: boolean,
+  description: boolean,
 ): boolean {
-  const abbreviation = spelling === spelling.toUpperCase();
+  const abbreviation = CANONICAL_DEFINITIONS.has(spelling);
   if (quote !== undefined) {
-    if (quote.content === undefined) return false;
+    if (quote.content === undefined || hasVocabulary(LABEL_WORDS, tokenize(quote.content))) {
+      return false;
+    }
     if (quote.content !== spelling) {
       // A longer quoted acronym needs its own project-scoped request outside the quote.
       return abbreviation && direct && project !== undefined;
     }
   }
   return (
-    hasTechnicalRole ||
-    (direct && mention.sentence.slice(mention.end).trim() === "") ||
-    hasProjectUse(mention, direct, project) ||
-    hasTechnicalTopic(mention, direct)
+    description ||
+    (direct && hasDirectRequestBoundary(mention)) ||
+    hasProjectUse(mention, direct, project)
   );
+}
+
+function attachedLabelNoun(
+  mention: CodingMention,
+): { word: RegExpExecArray; index: number } | undefined {
+  const { sentence, words, next, end } = mention;
+  let previousEnd = end;
+  let index = next;
+  let word = words[index];
+  while (word !== undefined && hasHorizontalGap(sentence, previousEnd, word.index)) {
+    if (NOMINAL_END_WORDS.has(codingWord(words, index)) || isCodingAlias(word[0])) return undefined;
+    if (matchesCodingWord(words, index, LABEL_WORDS)) return { word, index };
+    previousEnd = endOfWord(word);
+    index += 1;
+    word = words[index];
+  }
+  return undefined;
+}
+
+function hasAttachedLabel(mention: CodingMention, cue: number | undefined): boolean {
+  const { sentence, words } = mention;
+  return (
+    (cue !== undefined &&
+      DEFINITION_LINKS.has(codingWord(words, cue)) &&
+      matchesCodingWord(words, cue - 1, LABEL_WORDS) &&
+      areAdjacentWords(sentence, words[cue - 1], words[cue])) ||
+    attachedLabelNoun(mention) !== undefined
+  );
+}
+
+function attachedApposition(mention: CodingMention): number | undefined {
+  const { sentence, words, next, end } = mention;
+  const hasScope = TOPIC_SCOPE_LINKS.has(codingWord(words, next));
+  let previousEnd = end;
+  let index = next;
+  let word = words[index];
+  while (word !== undefined) {
+    const gap = sentence.slice(previousEnd, word.index);
+    if (/^[\t\p{Zs}]*,[\t\p{Zs}]+$/u.test(gap)) return index;
+    if (isCodingAlias(word[0])) return undefined;
+    if (!hasScope || !hasHorizontalGap(sentence, previousEnd, word.index)) return undefined;
+    if (index !== next && TECHNICAL_PHRASE_END_WORDS.has(codingWord(words, index)))
+      return undefined;
+    previousEnd = endOfWord(word);
+    index += 1;
+    word = words[index];
+  }
+  return undefined;
+}
+
+function hasLabelApposition(mention: CodingMention): boolean {
+  const { sentence, words } = mention;
+  const start = attachedApposition(mention);
+  if (start === undefined) return false;
+  if (!DESCRIPTION_MODIFIERS.has(codingWord(words, start))) {
+    return matchesCodingWord(words, start, LABEL_WORDS);
+  }
+  let index = start + 1;
+  while (areAdjacentWords(sentence, words[index - 1], words[index])) {
+    if (TECHNICAL_PHRASE_END_WORDS.has(codingWord(words, index))) return false;
+    if (matchesCodingWord(words, index, LABEL_WORDS)) return true;
+    index += 1;
+  }
+  return false;
 }
 
 function codingMention(
@@ -448,6 +702,7 @@ function codingMention(
   word: RegExpExecArray,
   index: number,
   quote: CodingQuotation | undefined,
+  quotations: ReadonlyMap<number, CodingQuotation>,
 ): CodingMention | undefined {
   const start = quote === undefined ? word.index : quote.start;
   const end = quote === undefined ? endOfWord(word) : quote.end;
@@ -456,7 +711,23 @@ function codingMention(
   if (previous !== undefined && previous.index >= start) return undefined;
   let next = index + 1;
   while ((words[next]?.index ?? end) < end) next += 1;
-  return { sentence, words, index, next, start, end };
+  return { sentence, words, index, next, start, end, quotations };
+}
+
+function attachedTopicEvidence(
+  mention: CodingMention,
+  direct: boolean,
+  project: number | undefined,
+  spelling: string,
+): "withheld" | "technical" | "absent" {
+  const projectEnd = project === undefined ? undefined : project + 1;
+  const nominal = technicalDescriptionEnd(mention, direct);
+  const subject = topicTail(mention, projectEnd ?? nominal);
+  const role = attachedRoleDescription(subject) ?? attachedRoleDescription(mention);
+  const description =
+    role === undefined ? topicTail(mention, nominal ?? projectEnd) : technicalRole(role, spelling);
+  if (description === undefined || hasLabelApposition(description)) return "withheld";
+  return role === undefined && nominal === undefined ? "absent" : "technical";
 }
 
 function isTechnicalAlias(
@@ -467,19 +738,14 @@ function isTechnicalAlias(
 ): boolean {
   const cue = precedingTopicCue(mention);
   if (cue !== undefined && isInterfaceOperand(mention, cue)) return false;
+  if (hasAttachedLabel(mention, cue)) return false;
   const project = adjacentProjectNoun(mention);
-  const role = attachedRoleDescription(mention, project);
-  if (role !== undefined && !hasTechnicalTopic(role, true)) return false;
-  if (!hasInterfaceAction && quote === undefined && spelling === spelling.toUpperCase())
+  const direct = hasDirectTopicRequest(mention, cue);
+  const evidence = attachedTopicEvidence(mention, direct, project, spelling);
+  if (evidence === "withheld") return false;
+  if (!hasInterfaceAction && quote === undefined && CANONICAL_DEFINITIONS.has(spelling))
     return true;
-  return hasExplicitShortTopic(
-    mention,
-    spelling,
-    quote,
-    hasDirectTopicRequest(mention, cue),
-    project,
-    role !== undefined,
-  );
+  return hasExplicitShortTopic(mention, spelling, quote, direct, project, evidence === "technical");
 }
 
 function collectSentenceTopics(
@@ -489,16 +755,23 @@ function collectSentenceTopics(
   hasInterfaceAction: boolean,
 ): void {
   const { text: sentence, offset } = context;
-  const quotations = context.quotations
-    .map(({ start, end, content }) => ({ start: start - offset, end: end - offset, content }))
-    .reverse();
-  let quote = quotations.pop();
+  const quotations = context.quotations.map(({ start, end, content }) => ({
+    start: start - offset,
+    end: end - offset,
+    content,
+  }));
+  const quotationsByStart = new Map(quotations.map((quote) => [quote.start, quote]));
+  let quoteIndex = 0;
+  let quote = quotations[quoteIndex];
   for (const [index, word] of words.entries()) {
     const [spelling] = word;
-    if (!SHORT_CODING_TERMS.has(spelling)) continue;
-    while (quote !== undefined && word.index >= quote.end) quote = quotations.pop();
+    if (!isCodingAlias(spelling)) continue;
+    while (quote !== undefined && word.index >= quote.end) {
+      quoteIndex += 1;
+      quote = quotations[quoteIndex];
+    }
     const quotation = quote !== undefined && word.index >= quote.start ? quote : undefined;
-    const mention = codingMention(sentence, words, word, index, quotation);
+    const mention = codingMention(sentence, words, word, index, quotation, quotationsByStart);
     if (mention !== undefined && isTechnicalAlias(mention, spelling, quotation, hasInterfaceAction))
       terms.add(spelling);
   }
@@ -508,14 +781,10 @@ function shortCodingTerms(text: string): ReadonlySet<string> {
   const terms = new Set<string>();
   for (const context of codingContexts(text)) {
     const words = [...context.text.matchAll(CODING_WORD)];
-    if (!words.some(([word]) => SHORT_CODING_TERMS.has(word))) continue;
+    if (!words.some(([word]) => isCodingAlias(word))) continue;
     const vocabulary = new Set(tokenize(context.text));
-    // Naming a UI control supplies no short technical overlap, even in upper case. A separate
-    // statement or condition can still supply an independent topical use of the same term.
-    if (!hasVocabulary(vocabulary, LABEL_WORDS)) {
-      // In an interface action, even a bare abbreviation needs its own topic evidence.
-      collectSentenceTopics(terms, context, words, hasVocabulary(vocabulary, INTERFACE_ACTIONS));
-    }
+    // In an interface action, even a bare abbreviation needs its own topic evidence.
+    collectSentenceTopics(terms, context, words, hasVocabulary(vocabulary, INTERFACE_ACTIONS));
   }
   return terms;
 }

@@ -92,6 +92,8 @@ describe("the strict Coding topic floor", () => {
   it.each([
     "Explain CI.",
     "Explain CI as infrastructure.",
+    "CI stands for continuous integration.",
+    'CI means "continuous integration" in this project.',
     'Explain "CI".',
     'Inspect the "CI runner" in our project.',
     "Click Go and explain CI.",
@@ -104,6 +106,15 @@ describe("the strict Coding topic floor", () => {
   it.each([
     "Click CI.",
     "Explain CI as a board game.",
+    'CI means "continue immediately" in these notes.',
+    'CI stands for "continue immediately".',
+    "CI steht für „sofort weitermachen“.",
+    "The button label is CI.",
+    "CI toggle for release settings.",
+    "The CI launch button starts Prettier.",
+    "CI stands for continuous integration button.",
+    'CI means "continuous integration" button.',
+    'CI means "continuous integration" or approval button.',
     "Tap the CI.",
     "Klicke auf CI.",
     'Click "CI" for the build.',
@@ -126,6 +137,7 @@ describe("the strict Coding topic floor", () => {
     "Press “Done\nCI”.",
     "Press “Done when CI.",
     "CI as a board game.",
+    'CI means "continue immediately" in these notes.',
     "Press ‘It’s ready; CI’.",
   ])("withholds a stored use of CI that does not establish a technical topic: %s", (fact) => {
     expect(sharedCodingInformativeWordCountInText("Explain CI.", fact)).toBe(0);
@@ -142,6 +154,10 @@ describe("the strict Coding topic floor", () => {
     "Explain Go — a statically typed programming language.",
     "Go is a widely used statically typed programming language.",
     "Go compiler-toolchain?",
+    "Explain Go and summarize the trade-offs.",
+    "Explain the Go runtime for a toolbar extension.",
+    "Explain the Go runtime for a toolbar extension, then summarize it.",
+    "Go compiler is a programming toolchain or the language runtime.",
     "Explain Go in our project as a programming language.",
     'Compare the "CI runner" output. Go compiler tooling?',
   ])("recognizes an attached technical reference to Go in %s", (query) => {
@@ -154,6 +170,9 @@ describe("the strict Coding topic floor", () => {
     "Explain Go as a language-independent board game.",
     "Explain Go as a language-learning game.",
     "Explain Go as a language learning game.",
+    "Go compiler is a programming toolchain or an approval button.",
+    "Go compiler is a programming toolchain or approval button.",
+    "Go compiler on this screen, the green submit button.",
     "Explain Go in our project as a language-learning game.",
     "Our project uses Go as a language-learning game.",
     "Erkläre, wie wir Go im Projekt nutzen als Brettspiel.",
@@ -173,6 +192,27 @@ describe("the strict Coding topic floor", () => {
       sharedCodingInformativeWordCountInText(
         "Explain Go as a programming language.",
         "Go modules manage dependencies.",
+      ),
+    ).toBe(1);
+  });
+
+  it.each([
+    ["DB means database.", "DB stores deployment evidence."],
+    ["UI means user interface.", "UI retains the current view."],
+    ["PR stands for pull request.", "PR requires review."],
+    ["OS means operating system.", "OS packages travel through the pinned release."],
+    ["VM means virtual machine.", "VM resources share the same root."],
+    ["CD means continuous deployment.", "CD takes approved revisions only."],
+    ["IO means input and output.", "IO has a bounded buffer."],
+  ])("recognizes the exact established engineering expansion %s", (query, fact) => {
+    expect(sharedCodingInformativeWordCountInText(query, fact)).toBe(1);
+  });
+
+  it("recognizes the definition before a predicate with an unrelated long-word vocabulary", () => {
+    expect(
+      sharedCodingInformativeWordCountInText(
+        "CI stands for continuous integration and runs deployment checks.",
+        "CI uses an isolated runner.",
       ),
     ).toBe(1);
   });
