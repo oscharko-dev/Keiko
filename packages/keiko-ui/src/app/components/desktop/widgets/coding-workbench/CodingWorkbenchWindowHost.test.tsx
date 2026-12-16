@@ -665,17 +665,22 @@ describe("CodingWorkbenchWindowHost", () => {
     });
   });
 
-  it("hands a Chat answer to the window as a task seed and clears it once taken", () => {
+  it("hands a Chat answer to the window and clears the seed only for its owner", () => {
     windowRendered.mockClear();
-    const context = renderHost({ taskSeed: "Rename the helper", taskSeedId: "seed:1" });
+    const owner = { taskSeed: "Rename the helper", taskSeedId: "seed:1" };
+    const context = renderHost(owner);
     const props = windowRendered.mock.calls.at(-1)?.[0];
     expect(props?.taskSeed).toEqual({ id: "seed:1", text: "Rename the helper" });
     props?.onTaskSeedHandled?.();
-    expect(context.updateCfg).toHaveBeenCalledWith({
-      taskSeed: undefined,
-      taskSeedId: undefined,
-      taskSeedReference: undefined,
-    });
+    expect(context.updateCfg).toHaveBeenCalledExactlyOnceWith(
+      { taskSeed: undefined, taskSeedId: undefined, taskSeedReference: undefined },
+      expect.any(Function),
+    );
+    const accepts = vi.mocked(context.updateCfg).mock.calls[0]?.[1];
+    expect(accepts?.({ ...owner, repositoryPath: "/repos/current" })).toBe(true);
+    expect(accepts?.({ ...owner, taskSeed: "Review the service", taskSeedId: "seed:2" })).toBe(
+      false,
+    );
   });
 
   it("passes no task seed for a missing, empty or unidentified seed", () => {
