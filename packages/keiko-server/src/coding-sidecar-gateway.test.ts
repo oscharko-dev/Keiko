@@ -1,4 +1,7 @@
-import { boundGatewayToolCatalog } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
+import {
+  boundGatewayToolCatalog,
+  GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS,
+} from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import {
   createBufferedServerLogSink,
@@ -11252,6 +11255,52 @@ describe("mapped OpenCode MCP offers", () => {
     expect(await send(OPENCODE_RUNTIME_READINESS_PROMPT)).toMatchObject({ status: 200 });
     expect(chat).toHaveBeenCalledTimes(2);
   });
+
+  it.each(["count", "schema", "total bytes"] as const)(
+    "records an armed mapped MCP readiness refusal for invalid %s",
+    async (kind) => {
+      const { maxTools, maxSchemaBytes } = GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS;
+      const readiness = createOpenCodeGatewayReadinessRegistry();
+      const chat = vi.fn(() => Promise.resolve(assistantResponse("azure-coding-model")));
+      const deps = runtimeGatewayDeps(
+        () => ({ ok: true, binding: { runId: RUN } }),
+        () => chat,
+        readiness,
+      );
+      const count = kind === "count" ? maxTools + 1 : kind === "total bytes" ? 9 : 1;
+      const descriptors = Array.from({ length: count }, (_, index) => ({
+        name: `selected_probe_${String(index)}`,
+        parameters: {
+          ...DEFINITION.parameters,
+          description: "x".repeat(
+            kind === "schema" ? maxSchemaBytes : kind === "total bytes" ? maxSchemaBytes - 128 : 0,
+          ),
+        },
+      }));
+      readiness.bindMappedMcpTools?.(RUN, [descriptors.map(({ name }) => name)]);
+      const send = (content: string): Promise<RouteResult | typeof STREAMING> =>
+        handleCodingSidecarGatewayChatCompletions(
+          authenticatedContext({
+            model: "coding",
+            messages: [{ role: "user", content }],
+            tools: [...modelVisibleTools(), ...modelVisibleTools(descriptors)],
+          }),
+          deps,
+        );
+      const regularRefusal = kind === "total bytes" ? 400 : 403;
+      expect(await send(OPENCODE_RUNTIME_READINESS_PROMPT)).toMatchObject({
+        status: regularRefusal,
+      });
+      expect(readiness.mappedMcpReadinessRejected?.(RUN)).toBe(false);
+      const pending = readiness.waitForObservedRequest(RUN, new AbortController().signal);
+      expect(await send("A non-readiness request")).toMatchObject({ status: regularRefusal });
+      expect(readiness.mappedMcpReadinessRejected?.(RUN)).toBe(false);
+      expect(await send(OPENCODE_RUNTIME_READINESS_PROMPT)).toMatchObject({ status: 403 });
+      expect(await pending).toBe(false);
+      expect(readiness.mappedMcpReadinessRejected?.(RUN)).toBe(true);
+      expect(chat).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(["wrong-run", "retired", "unselected", "replaces-mapped-tool"])(
     "refuses %s advertisements before provider admission",

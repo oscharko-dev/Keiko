@@ -1,10 +1,14 @@
 import { codingToolCallIdFromActionId } from "./codingToolIpc.js";
-import { gatewayMappedMcpServerEligibility } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
+import {
+  GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS,
+  gatewayMappedMcpServerEligibility,
+} from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import { OPENCODE_MCP_READINESS_MAX_MS } from "./opencodeNativeMcpReadiness.js";
 import type { NativeMcpMutationJournal } from "./opencodeNativeMcpMutationJournal.js";
 import { sidecarExecutedMcpServers } from "./opencodeNativeMcp.js";
 import type { ConfiguredMcpConnections } from "../mcp/mcpConfiguredConnections.js";
 import {
+  admittedRunMcpServers,
   codingRunMcpServers,
   requireRunMcpServers,
   selectedRunMcpServers,
@@ -151,6 +155,7 @@ import {
 import {
   CodingRuntimeLaunchRejectedError,
   CodingRuntimeMcpServerNameReservedError,
+  CodingRuntimeMcpServerUnavailableError,
 } from "./launchFailure.js";
 import { codingRuntimeFactDigest } from "./runtimeAuthorityService.js";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -868,6 +873,18 @@ function mappedMcpInputs(
   };
 }
 
+/** Settings records names and risk classes. Descriptor bytes are checked at gateway readiness. */
+function requireMappedMcpToolBudget(request: ProductionRuntimeBackendInput["request"]): void {
+  const servers = admittedRunMcpServers(request.mcpServerDefinitions ?? [], request.mcpServers);
+  let count = 0;
+  for (const server of servers) {
+    count += Object.keys(server.tools).length;
+    if (count > GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS.maxTools) {
+      throw new CodingRuntimeMcpServerUnavailableError();
+    }
+  }
+}
+
 /** Admission and standalone launch use the same frozen configured-server selection. */
 function admittedOpenCodeMcpRequest(
   input: QualifiedMcpBackendInput,
@@ -896,6 +913,7 @@ function admittedOpenCodeMcpRequest(
     admitted.retryPredecessorIdentities,
     input.configuredMcpSelection,
   );
+  if (mapped) requireMappedMcpToolBudget(admitted);
   if (admitted.mcpServerDefinitions !== undefined) refuseReservedPodServerNames(admitted);
   return admitted;
 }

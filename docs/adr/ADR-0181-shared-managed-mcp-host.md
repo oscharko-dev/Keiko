@@ -701,10 +701,12 @@ the private writer's exact serialization and the registry reader's bound before 
 The Windows mapped Coding profile admits configured MCP servers only when the person explicitly
 selects them for the run and the approved Windows gateway helper can serve their managed relay.
 A Settings connection must first save tool names and their risk classifications. The run freezes
-those definitions and starts only after every selected connection initialized and the authenticated
-readiness request offered a declared tool from every selected server. Unselected servers contribute
-no tools. A missing or failed selection refuses Start. Tools and writes use the existing managed
-relay, run-scoped permission policy and mutation journal.
+those definitions and checks their combined declared tool count before confirming Start or Retry.
+It starts only after every selected connection initialized and the authenticated readiness request
+offered a declared tool from every selected server. The observed mapped descriptors must meet the
+gateway's count, shape and byte limits. An oversized readiness offer settles startup as MCP
+unavailable. Unselected servers contribute no tools. A missing or failed selection refuses Start.
+Tools and writes use the existing managed relay, run-scoped permission policy and mutation journal.
 
 The qualified backend reports its configured MCP selection policy in Workbench readiness. A native
 runtime with a configured registry starts with its enabled servers. A qualified Windows mapped

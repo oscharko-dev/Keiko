@@ -23,6 +23,7 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 
 import { validateCodingWorkbenchRuntimeEvent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-validation";
+import { GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 
 import type { CodingToolAuthorityPort } from "./codingToolFacadePorts.js";
 import type { CodingToolResult } from "./codingToolIpc.js";
@@ -1297,6 +1298,55 @@ describe("production OpenCode backend composition", () => {
       rmSync(root, { force: true, recursive: true });
     }
   });
+
+  it.each(["admission", "standalone launch"] as const)(
+    "enforces the selected Windows mapped MCP tool count at %s",
+    async (entry) => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-windows-budget-")));
+      const input = runInput(root);
+      const { maxTools } = GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS;
+      const rows = [
+        { name: "docs", count: maxTools / 2 },
+        { name: "reference", count: maxTools / 2 },
+        { name: "extra", count: 1 },
+      ];
+      const backend = createProductionOpenCodeBackend({
+        ...backendInput(root, brokerRuntime(root, "portable-evaluation")),
+        gatewayReadiness: createOpenCodeGatewayReadinessRegistry(),
+        mcpServers: () =>
+          rows.map(({ name, count }) => ({
+            name,
+            description: undefined,
+            enabled: true,
+            transport: { kind: "remote", url: `https://${name}.example.test/mcp` },
+            tools: Object.fromEntries(
+              Array.from({ length: count }, (_, index) => [
+                `probe_${String(index)}`,
+                "read" as const,
+              ]),
+            ),
+          })),
+        mcpRelay: createMcpCredentialRelay(),
+        mcpConnections: unconnectedMcpFixture(),
+      });
+      const attempt = async (mcpServers: readonly string[]): Promise<void> => {
+        const request = { ...input.request, mcpServers };
+        if (entry === "admission") {
+          expect(backend.admitMcpServers?.(request).mcpServers).toEqual(mcpServers);
+          return;
+        }
+        await backend.createRun({ ...input, request }).dispose?.();
+      };
+      try {
+        await expect(attempt(["docs", "reference"])).resolves.toBeUndefined();
+        await expect(attempt(["docs", "reference", "extra"])).rejects.toThrow(
+          CodingRuntimeMcpServerUnavailableError,
+        );
+      } finally {
+        rmSync(root, { force: true, recursive: true });
+      }
+    },
+  );
 
   it.each([
     { kind: "automatic-only", discovery: "automatic" as const, tools: {} },

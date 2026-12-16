@@ -1239,7 +1239,7 @@ export interface OpenCodeGatewayReadinessRegistry {
   readonly mappedMcpTools?: (runId: string) => ReadonlySet<string> | undefined;
   readonly mappedMcpReadiness?: (
     runId: string,
-    tools: readonly ToolDefinition[] | undefined,
+    tools: readonly ToolDefinition[] | "invalid" | undefined,
   ) => boolean;
   readonly mappedMcpReadinessRejected?: (runId: string) => boolean;
   readonly claim: (runId: string) => boolean;
@@ -1354,7 +1354,7 @@ function mappedMcpBinding(
       mappedMcpTools: (runId): ReadonlySet<string> | undefined => bindings.get(runId)?.aliases,
       mappedMcpReadiness: (runId, tools): boolean => {
         if (!isChallengeArmed(runId)) return true;
-        const ready = mappedMcpOffersAllServers(bindings.get(runId), tools);
+        const ready = tools !== "invalid" && mappedMcpOffersAllServers(bindings.get(runId), tools);
         if (ready) rejected.delete(runId);
         else rejected.add(runId);
         return ready;
@@ -3478,16 +3478,24 @@ function mappedMcpToolSplit(
   };
 }
 
-function isExactManagedToolSet(
+function gatewayToolContractStatus(
   tools: readonly ToolDefinition[] | undefined,
   profile: OpenCodeToolProfile = "direct",
   names?: ReadonlySet<string>,
-): boolean {
+): "exact" | "managed-invalid" | "mapped-mcp-invalid" {
   const { managed, mcp } = mappedMcpToolSplit(tools, profile, names);
-  return (
-    hasExactOpenCodeVisibleToolContract(managed, profile) &&
-    (mcp.length === 0 || isAdmittedOpenCodeNativeToolContract(mcp))
-  );
+  if (!hasExactOpenCodeVisibleToolContract(managed, profile)) return "managed-invalid";
+  return mcp.length === 0 || isAdmittedOpenCodeNativeToolContract(mcp)
+    ? "exact"
+    : "mapped-mcp-invalid";
+}
+
+function isExactManagedToolSet(
+  tools: readonly ToolDefinition[] | undefined,
+  profile?: OpenCodeToolProfile,
+  names?: ReadonlySet<string>,
+): boolean {
+  return gatewayToolContractStatus(tools, profile, names) === "exact";
 }
 
 function isAdmittedManagedToolSet(
@@ -6726,6 +6734,43 @@ function routedChatRequest(
   return { parsed, resolved };
 }
 
+// A readiness request advertises descriptors without sending them to a model. Classify its mapped
+// contract before prompt estimation can turn an oversized advertisement into a context error.
+function mappedMcpReadinessRefusal(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  registry: OpenCodeGatewayReadinessRegistry | undefined,
+  admitted: GatewayRouteAdmission,
+  routed: ReturnType<typeof routedChatRequest>,
+): RouteResult | undefined {
+  const { authentication, runProfile } = admitted;
+  const { parsed, resolved } = routed;
+  if (
+    isRouteResult(parsed) ||
+    !authentication.runtimeAuthenticated ||
+    !isRuntimeReadinessProbe(parsed) ||
+    !isMatchingModelAlias(parsed.model, resolved.result.modelAlias, true, resolved !== runProfile)
+  ) {
+    return undefined;
+  }
+  const runId = authentication.runId;
+  if (!invalidMappedMcpReadiness(registry, runId, parsed.tools)) return undefined;
+  return refuseGatewayToolContract(ctx, deps, runId, parsed);
+}
+
+function invalidMappedMcpReadiness(
+  registry: OpenCodeGatewayReadinessRegistry | undefined,
+  runId: string,
+  tools: readonly ToolDefinition[] | undefined,
+): boolean {
+  const mapped = registry?.mappedMcpTools?.(runId);
+  return (
+    mapped !== undefined &&
+    gatewayToolContractStatus(tools, registry?.toolProfile, mapped) === "mapped-mcp-invalid" &&
+    registry?.mappedMcpReadiness?.(runId, "invalid") === false
+  );
+}
+
 function validatedChatRequest(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -6733,7 +6778,11 @@ function validatedChatRequest(
   body: Record<string, unknown> | RouteResult,
 ): RouteResult | ValidatedChatRequest {
   const { runProfile, authentication } = admitted;
-  const { parsed, resolved } = routedChatRequest(body, deps, runProfile, authentication);
+  const routed = routedChatRequest(body, deps, runProfile, authentication);
+  const registry = gatewayReadinessRegistry(deps);
+  const readinessRefusal = mappedMcpReadinessRefusal(ctx, deps, registry, admitted, routed);
+  if (readinessRefusal !== undefined) return readinessRefusal;
+  const { parsed, resolved } = routed;
   const estimatedPromptTokens = isRouteResult(parsed) ? 0 : promptTokenEstimate(parsed, resolved);
   const validationError = validationErrorForChatRequest(
     parsed,
@@ -6741,7 +6790,7 @@ function validatedChatRequest(
     resolved.result.runMetadata,
     authentication.runtimeAuthenticated,
     estimatedPromptTokens,
-    gatewayReadinessRegistry(deps)?.toolProfile ?? "direct",
+    registry?.toolProfile ?? "direct",
     resolved !== runProfile,
   );
   if (validationError !== undefined) {
