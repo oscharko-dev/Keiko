@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "901db6cf7120c7e3a57a9cfd2a05348ad3b9836e7f6a64567239ced4bbc1c546",
+    "catalogDigest": "7a192693f05227fc4d1d036663576816c78b5bbf5c17ba8f1e61a606f1485c96",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -49417,7 +49417,7 @@
         "proofIds": ["mcp.settings.updated.emitted-line"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/mcp/mcpSettingsStore.ts:31",
-        "emitterSites": ["packages/keiko-server/src/mcp/mcpSettingsStore.ts:132"]
+        "emitterSites": ["packages/keiko-server/src/mcp/mcpSettingsStore.ts:143"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -143062,7 +143062,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingRunToolRelay.ts:358",
+      "site": "packages/keiko-server/src/coding-runtime/codingRunToolRelay.ts:359",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
