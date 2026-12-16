@@ -10095,6 +10095,16 @@ async function assemblyFileStateCacheIdentity(
   return fileStateCacheIdentity(keptPaths, searchScope, fs, nowMs, deadlineAtMs, deps.signal);
 }
 
+// `fs` with the directory listings this request already read (#4757).
+function replayingWorkspaceFs(
+  fs: WorkspaceFs,
+  listings: RequestDirectoryListings | undefined,
+): WorkspaceFs {
+  return listings === undefined
+    ? fs
+    : preserveOwnedRootAuthority(fs, { ...fs, ...listings.replaying(fs) });
+}
+
 // Bounded document extraction for explicit connections: the files a person selected (Issue #1285),
 // the documents the question names, or the documents of a connected folder (#4757). Returns empty
 // evidence when no document is involved, leaving the code-first path byte-identical.
@@ -10114,7 +10124,7 @@ async function connectedDocumentEvidence(
   );
   const folder = await selectFolderDocuments({
     ...common,
-    fs: args.sourceProgress.workspaceIoActivity?.directoryListings.replaying(fs) ?? fs,
+    fs: replayingWorkspaceFs(fs, args.sourceProgress.workspaceIoActivity?.directoryListings),
     scope: named,
     hasTextEvidence: prepared.keptPaths.length > 0,
     filesDiscovered: augmentedRings.diagnostics?.coverage?.filesDiscovered,
@@ -12046,15 +12056,17 @@ function observedDirectoryIteration(
   fs: WorkspaceFs,
   counters: MutableWorkspaceIoActivityCounters,
   onCleanupFailure: (error: unknown) => void,
-  onCleanup: (cleanup: Promise<unknown>) => void,
-  directoryListings: RequestDirectoryListings,
+  request: {
+    readonly cleanup: ReturnType<typeof directoryCleanupTracker>;
+    readonly directoryListings: RequestDirectoryListings;
+  },
 ): Pick<WorkspaceFs, "iterateDirectory"> {
   const iterate = workspaceFsProperty(fs, "iterateDirectory");
   if (iterate === undefined) return {};
   return {
     iterateDirectory: (path): AsyncIterable<WorkspaceDirEntry> => {
       counters.readDirCalls += 1;
-      const recorder = directoryListings.recorder(path);
+      const recorder = request.directoryListings.recorder(path);
       return observeDirectoryIteration(
         iterate.call(fs, path),
         (entry): void => {
@@ -12062,7 +12074,7 @@ function observedDirectoryIteration(
           recorder.entry(entry);
         },
         onCleanupFailure,
-        onCleanup,
+        request.cleanup.observe,
         recorder.complete,
       );
     },
@@ -12105,13 +12117,7 @@ function requestScopedWorkspaceFs(
       counters.existsCalls += 1;
       return fs.exists(absolutePath);
     },
-    ...observedDirectoryIteration(
-      fs,
-      counters,
-      onCleanupFailure,
-      cleanup.observe,
-      directoryListings,
-    ),
+    ...observedDirectoryIteration(fs, counters, onCleanupFailure, { cleanup, directoryListings }),
     ...observedSynchronousContentReads(fs, counters),
     ...observedAsyncContentReads(fs, counters),
     canonicalWorkspaceRoot: (absoluteRoot): string =>

@@ -21,7 +21,7 @@ import {
 } from "./connectedFolderTool.js";
 import { detectWorkspaceAt } from "./detect.js";
 import { PathDeniedError, WorkspaceReadError } from "./errors.js";
-import { nodeWorkspaceFs, type WorkspaceFs } from "./fs.js";
+import { nodeWorkspaceFs, type WorkspaceDirEntry, type WorkspaceFs } from "./fs.js";
 import type { SearchScope } from "./repoSearch.js";
 
 const LONG_LINES = 500;
@@ -271,14 +271,14 @@ describe("rankConnectedDocumentLines", () => {
 
 describe("searchScopeDocuments", () => {
   const request = { mode: "keywords", query: "Betriebsdruck" } as const;
-  const control = { nowMs: () => 0, deadlineAtMs: 60_000 };
+  const control = { nowMs: (): number => 0, deadlineAtMs: 60_000 };
 
   it("keeps the documents it found when a later directory cannot be listed", async () => {
     const iterate = nodeWorkspaceFs.iterateDirectory;
     if (iterate === undefined) throw new TypeError("streaming port missing");
     const fs: WorkspaceFs = {
       ...nodeWorkspaceFs,
-      iterateDirectory: async function* (path) {
+      iterateDirectory: async function* (path): AsyncIterable<WorkspaceDirEntry> {
         if (path.endsWith("notizen")) throw new WorkspaceReadError("controlled failure", "notizen");
         yield* iterate(path);
       },

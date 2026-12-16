@@ -13,7 +13,7 @@ const entry = (name: string): WorkspaceDirEntry => ({
 function physical(reads: string[]): WorkspaceFs {
   return {
     ...nodeWorkspaceFs,
-    iterateDirectory: async function* (path) {
+    iterateDirectory: async function* (path): AsyncIterable<WorkspaceDirEntry> {
       reads.push(path);
       yield await Promise.resolve(entry("physical.txt"));
     },
@@ -26,7 +26,10 @@ function record(listings: RequestDirectoryListings, path: string, names: readonl
   recorder.complete();
 }
 
-async function namesIn(fs: WorkspaceFs, path: string): Promise<readonly string[]> {
+async function namesIn(
+  fs: Pick<WorkspaceFs, "iterateDirectory">,
+  path: string,
+): Promise<readonly string[]> {
   const names: string[] = [];
   for await (const { name } of fs.iterateDirectory?.(path) ?? []) names.push(name);
   return names;
@@ -62,9 +65,9 @@ describe("RequestDirectoryListings", () => {
     expect(await namesIn(fs, "/fits")).toEqual(["e"]);
   });
 
-  it("leaves a file system without streaming listings unchanged", () => {
+  it("adds nothing to a file system without streaming listings", () => {
     const fs: WorkspaceFs = { ...nodeWorkspaceFs };
     Reflect.deleteProperty(fs, "iterateDirectory");
-    expect(new RequestDirectoryListings().replaying(fs)).toBe(fs);
+    expect(new RequestDirectoryListings().replaying(fs)).toEqual({});
   });
 });

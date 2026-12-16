@@ -3,7 +3,6 @@
 // shows both walks the same folder. Request-local and bounded; nothing here outlives the request.
 
 import type { WorkspaceDirEntry, WorkspaceFs } from "@oscharko-dev/keiko-workspace";
-import { preserveOwnedRootAuthority } from "@oscharko-dev/keiko-workspace/internal/owned-root-preserve";
 
 const REMEMBERED_ENTRIES_MAX = 50_000;
 
@@ -44,16 +43,18 @@ export class RequestDirectoryListings {
     };
   }
 
-  /** `fs` with the recorded listings; a directory without one is read physically. */
-  replaying(fs: WorkspaceFs): WorkspaceFs {
+  /**
+   * The directory port of `fs` with the recorded listings; a directory without one is read
+   * physically. The caller, which owns the file system, puts it in place.
+   */
+  replaying(fs: WorkspaceFs): Pick<WorkspaceFs, "iterateDirectory"> {
     const iterate = fs.iterateDirectory;
-    if (iterate === undefined) return fs;
-    return preserveOwnedRootAuthority(fs, {
-      ...fs,
+    if (iterate === undefined) return {};
+    return {
       iterateDirectory: (path): AsyncIterable<WorkspaceDirEntry> => {
         const known = this.listings.get(path);
         return known === undefined ? iterate.call(fs, path) : replayedEntries(known);
       },
-    });
+    };
   }
 }
