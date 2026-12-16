@@ -449,17 +449,44 @@ function appendToSegment(
   return appended;
 }
 
+function verifiedSegmentEnd(
+  events: readonly ParsedPersistedMemoryAuditEvent[],
+  start: MemoryAuditChainAnchor,
+): MemoryAuditChainAnchor {
+  const check = verifyEvents(events, start);
+  if (!check.ok) throw new Error(check.error);
+  return check.anchor;
+}
+
+function checkpointSegmentStart(
+  events: readonly ParsedPersistedMemoryAuditEvent[],
+  segmentIndex: number,
+): MemoryAuditChainAnchor {
+  if (segmentIndex === 0) return GENESIS_ANCHOR;
+  const first = events[0]?.integrity;
+  if (first === undefined) throw new Error("memory audit checkpoint segment has no first hash");
+  // The committed tail authenticates the links in this segment back to its first stored anchor.
+  return { previousHash: first.previousHash, sequence: first.sequence, started: true };
+}
+
 function assertAuditTailAvailable(
   store: EvidenceStore,
   dayRunId: string,
   tail: MemoryAuditDayTail | undefined,
 ): void {
   if (tail === undefined) return;
-  verifyDayMembership(listedSegmentIndices(store, dayRunId), tail);
-  const runId = auditSegmentRunId(dayRunId, tail.segmentIndex);
-  const json = store.get(runId);
-  if (json === undefined) throw new Error("memory audit day tail is missing");
-  requireAnchoredEvent(tail, parseExistingEvents(json));
+  const indices = verifyDayMembership(listedSegmentIndices(store, dayRunId), tail);
+  const known = parseExistingEvents(
+    readListedAuditJson(store, auditSegmentRunId(dayRunId, tail.segmentIndex)),
+  );
+  requireAnchoredEvent(tail, known);
+  let anchor = verifiedSegmentEnd(known, checkpointSegmentStart(known, tail.segmentIndex));
+  for (const index of indices.slice(tail.segmentIndex + 1)) {
+    const recovered = parseExistingEvents(
+      readListedAuditJson(store, auditSegmentRunId(dayRunId, index)),
+    );
+    anchor = verifiedSegmentEnd(recovered, anchor);
+  }
 }
 
 function appendAndAdvanceTail(
@@ -550,13 +577,10 @@ function memoryAuditDaySnapshot(
   return { runIds: ordered.map((index) => auditSegmentRunId(dayRunId, index)), tail };
 }
 
-function readListedAuditSegment(
-  store: EvidenceStore,
-  runId: string,
-): readonly ParsedPersistedMemoryAuditEvent[] {
+function readListedAuditJson(store: EvidenceStore, runId: string): string {
   const json = store.get(runId);
   if (json === undefined) throw new Error("listed memory audit segment could not be read");
-  return parseAuditEvents(json);
+  return json;
 }
 
 /**
@@ -573,10 +597,8 @@ export function readVerifiedMemoryAuditDay(
   const out: MemoryAuditEvent[] = [];
   let anchor = GENESIS_ANCHOR;
   for (const runId of runIds) {
-    const events = readListedAuditSegment(store, runId);
-    const check = verifyEvents(events, anchor);
-    if (!check.ok) throw new Error(check.error);
-    anchor = check.anchor;
+    const events = parseAuditEvents(readListedAuditJson(store, runId));
+    anchor = verifiedSegmentEnd(events, anchor);
     if (tail !== undefined && runId === tailRunId) requireAnchoredEvent(tail, events);
     for (const event of events as readonly MemoryAuditEvent[]) out.push(event);
   }
@@ -589,6 +611,6 @@ export function readMemoryAuditDayUnverified(
   dayRunId: string,
 ): readonly MemoryAuditEvent[] {
   return memoryAuditDaySegments(store, dayRunId).flatMap(
-    (runId) => readListedAuditSegment(store, runId) as readonly MemoryAuditEvent[],
+    (runId) => parseAuditEvents(readListedAuditJson(store, runId)) as readonly MemoryAuditEvent[],
   );
 }

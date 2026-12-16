@@ -189,6 +189,55 @@ describe("memory audit ledger segments", () => {
     expect(store.get(DAY)).toBe(snapshot);
   });
 
+  it.each([
+    ["same segment", 1, 0],
+    ["rotated segment", MAX_SEGMENT_EVENTS, 1],
+  ] as const)(
+    "checks a recovered extension in the %s before extending it",
+    (_name, committed, index) => {
+      const store = createInMemoryEvidenceStore();
+      appendMemoryAuditEvents(
+        store,
+        DAY,
+        Array.from({ length: committed }, (_, sequence) => recall(sequence)),
+      );
+      const segments = memoryAuditDaySegments(store, DAY);
+      const checkpointId = store.list().find((id) => !segments.includes(id));
+      const checkpoint = checkpointId === undefined ? undefined : store.get(checkpointId);
+      if (checkpoint === undefined || checkpointId === undefined)
+        throw new Error("Missing checkpoint");
+      appendMemoryAuditEvents(store, DAY, [recall(committed)]);
+      store.put(checkpointId, checkpoint);
+
+      expect(eventIds(store)).toHaveLength(committed + 1);
+      const segmentId = auditSegmentRunId(DAY, index);
+      const segment = store.get(segmentId);
+      if (segment === undefined) throw new Error("Missing recovered segment");
+      const events = JSON.parse(segment) as readonly MemoryAuditEvent[];
+      const damaged = JSON.stringify(
+        events.map((event, position) =>
+          position === events.length - 1 ? { ...event, summary: "changed audit event" } : event,
+        ),
+      );
+      store.put(segmentId, damaged);
+
+      expect(() => eventIds(store)).toThrow(/eventHash mismatch/u);
+      expect(() => {
+        assertMemoryAuditDayWritable(store, DAY);
+      }).toThrow(/eventHash mismatch/u);
+      expect(() => {
+        appendMemoryAuditEvents(store, DAY, [recall(committed + 1)]);
+      }).toThrow(/eventHash mismatch/u);
+      expect(store.get(checkpointId)).toBe(checkpoint);
+      expect(store.get(segmentId)).toBe(damaged);
+
+      store.put(segmentId, segment);
+      assertMemoryAuditDayWritable(store, DAY);
+      appendMemoryAuditEvents(store, DAY, [recall(committed + 1)]);
+      expect(eventIds(store)).toHaveLength(committed + 2);
+    },
+  );
+
   it("keeps a fully missing day visible to verification through its checkpoint", () => {
     const store = createInMemoryEvidenceStore();
     appendMemoryAuditEvents(store, DAY, [recall(1)]);
