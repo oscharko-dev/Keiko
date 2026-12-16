@@ -96,12 +96,17 @@ export function calibrationLayout(usage: PromptUsage): "known" | "ambiguous" {
   return usage.promptCacheLayoutAmbiguous === true ? "ambiguous" : "known";
 }
 
-/** The measured size of a discarded prompt, absent if unreported or cache layout is ambiguous. */
-export function discardedPromptTokenCount(
+/** The measured prompt size including cached tokens, when its full size is known. */
+export function knownPromptTokenCount(
   usage: PromptUsage & Pick<PartialStreamUsage, "unmeasuredTokens">,
 ): number | undefined {
-  return usage.unmeasuredTokens !== "prompt" && calibrationLayout(usage) === "known"
-    ? calibrationPromptTokens(usage)
+  if (usage.unmeasuredTokens === "prompt" || calibrationLayout(usage) !== "known") return undefined;
+  const promptTokens = calibrationPromptTokens(usage);
+  return Number.isSafeInteger(usage.promptTokens) &&
+    usage.promptTokens >= 0 &&
+    Number.isSafeInteger(promptTokens) &&
+    promptTokens >= usage.promptTokens
+    ? promptTokens
     : undefined;
 }
 

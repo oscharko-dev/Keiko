@@ -1,3 +1,4 @@
+import { knownPromptTokenCount } from "@oscharko-dev/keiko-model-gateway/internal/prompt-calibration";
 import { isAbsolute } from "node:path";
 import {
   activityLogEvent,
@@ -241,16 +242,16 @@ function measuredCharge(
   usage: UsageMetadata | undefined,
   upper: number,
 ): number {
+  if (usage === undefined) return upper;
+  const promptTokens = knownPromptTokenCount(usage);
   if (
-    usage === undefined ||
-    !Number.isSafeInteger(usage.promptTokens) ||
+    promptTokens === undefined ||
     !Number.isSafeInteger(usage.completionTokens) ||
-    usage.promptTokens < 0 ||
     usage.completionTokens < 0 ||
-    usage.promptTokens + usage.completionTokens === 0
+    promptTokens + usage.completionTokens === 0
   )
     return upper;
-  return cost(pricing, usage.promptTokens, usage.completionTokens);
+  return cost(pricing, promptTokens, usage.completionTokens);
 }
 
 function reject(

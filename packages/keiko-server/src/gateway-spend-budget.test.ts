@@ -365,6 +365,39 @@ describe("shared persistent model spend admission", () => {
     expect(JSON.stringify(events)).not.toContain(directory);
   });
 
+  it.each([
+    {
+      name: "cache input reported in a separate total",
+      usage: { promptTokens: 5, totalPromptTokens: 45 },
+      charge: 55_000_000_000,
+      measured: true,
+    },
+    {
+      name: "cached input already included in the prompt count",
+      usage: { promptTokens: 45 },
+      charge: 55_000_000_000,
+      measured: true,
+    },
+    {
+      name: "ambiguous cache input",
+      usage: { promptTokens: 5, promptCacheLayoutAmbiguous: true as const },
+      charge: 120_000_000_000,
+      measured: false,
+    },
+  ])("settles $name at the configured upper input rate", ({ usage, charge, measured }) => {
+    const shared = budget();
+    const held = shared.reserve(capability, request, "cache-inclusive");
+    held.settle({ ...response.usage, ...usage });
+
+    expect(events.find((event) => event.op === "gateway.spend.settled")?.extra).toMatchObject({
+      chargedNanoUsd: charge,
+      measured,
+    });
+    expect(() => shared.reserve(capability, request, "after-cache-settlement")).toThrow(
+      "spend-budget-exceeded",
+    );
+  });
+
   it("records a violated provider cost bound and closes the ledger against further calls", () => {
     const hold = budget().reserve(capability, request, "bounded");
     expect(() => {

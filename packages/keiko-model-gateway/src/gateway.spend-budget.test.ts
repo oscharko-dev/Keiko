@@ -162,12 +162,14 @@ describe("Gateway attempt spend admission", () => {
       streamedChars: 0,
       promptTokens: 41,
       completionTokens: 7,
+      totalPromptTokens: 61,
     });
     const secondMalformed = new GatewayToolCatalogError("invalid-arguments", undefined, true);
     retainMeasuredCatalogFailureUsage(secondMalformed, {
       streamedChars: 0,
       promptTokens: 43,
       completionTokens: 9,
+      promptCacheLayoutAmbiguous: true,
     });
     const call = vi
       .fn<() => Promise<NormalizedResponse>>()
@@ -181,13 +183,49 @@ describe("Gateway attempt spend admission", () => {
     expect(call).toHaveBeenCalledTimes(3);
     expect(reserve).toHaveBeenCalledTimes(3);
     expect(firstSettle).toHaveBeenCalledWith(
-      expect.objectContaining({ promptTokens: 41, completionTokens: 7 }),
+      expect.objectContaining({
+        promptTokens: 41,
+        completionTokens: 7,
+        totalPromptTokens: 61,
+      }),
     );
     expect(secondSettle).toHaveBeenCalledWith(
-      expect.objectContaining({ promptTokens: 43, completionTokens: 9 }),
+      expect.objectContaining({
+        promptTokens: 43,
+        completionTokens: 9,
+        promptCacheLayoutAmbiguous: true,
+      }),
     );
     expect(finalSettle).toHaveBeenCalledWith(response.usage);
   });
+
+  it.each([{ totalPromptTokens: 61 }, { promptCacheLayoutAmbiguous: true as const }])(
+    "passes cache metadata through streamed catalog rejection",
+    async (cacheMetadata) => {
+      const malformed = new GatewayToolCatalogError("invalid-arguments", undefined, true);
+      retainMeasuredCatalogFailureUsage(malformed, {
+        streamedChars: 0,
+        promptTokens: 41,
+        completionTokens: 7,
+        ...cacheMetadata,
+      });
+      const call = vi.fn<() => Promise<NormalizedResponse>>().mockRejectedValue(malformed);
+      const callStream = async function* (): AsyncGenerator<GatewayStreamChunk> {
+        yield { type: "done", response: await call() };
+      };
+      const settle = vi.fn();
+      const gateway = new Gateway(config, {
+        adapter: { call, callStream },
+        spendBudget: { reserve: (): GatewaySpendReservation => ({ settle }) },
+      });
+
+      await expect(consume(gateway.chatStream(request))).rejects.toBe(malformed);
+
+      expect(settle).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ promptTokens: 41, completionTokens: 7, ...cacheMetadata }),
+      );
+    },
+  );
 
   it("retains the upper reservation when a stream consumer disconnects", async () => {
     const settle = vi.fn();

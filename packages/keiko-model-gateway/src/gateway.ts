@@ -47,7 +47,7 @@ import type {
   GatewayOutputRepairOutcome,
 } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import { GatewayPromptAdmission, ProviderPromptCounter } from "./gateway-prompt-admission.js";
-import { discardedPromptTokenCount, PromptCalibrationLedger } from "./prompt-calibration.js";
+import { knownPromptTokenCount, PromptCalibrationLedger } from "./prompt-calibration.js";
 import { findConfiguredCapability } from "./model-selection.js";
 import { carriedReasoning, SYNTHESIZED_TOOL_CALL_ID_PREFIX } from "./normalize.js";
 import { GatewayReasoningHistory } from "./reasoning-history.js";
@@ -383,7 +383,7 @@ function measuredCatalogFailureUsage(
   if (!(error instanceof GatewayToolCatalogError)) return undefined;
   const usage = completePartialStreamUsage(error.partialUsage);
   if (usage === undefined) return undefined;
-  const { promptTokens, completionTokens } = usage;
+  const { promptTokens, completionTokens, totalPromptTokens, promptCacheLayoutAmbiguous } = usage;
   if (
     !Number.isSafeInteger(promptTokens) ||
     promptTokens < 0 ||
@@ -398,6 +398,8 @@ function measuredCatalogFailureUsage(
     completionTokens,
     latencyMs: 0,
     costClass: capability.costClass,
+    ...(totalPromptTokens === undefined ? {} : { totalPromptTokens }),
+    ...(promptCacheLayoutAmbiguous === undefined ? {} : { promptCacheLayoutAmbiguous }),
   };
 }
 
@@ -1009,7 +1011,7 @@ function emptyDiscardedUsage(): DiscardedUsageTally {
 function tallyDiscardedAttempt(tally: DiscardedUsageTally, failure: Error | undefined): void {
   if (!(failure instanceof GatewayError) || failure.partialUsage === undefined) return;
   const usage = failure.partialUsage;
-  const promptTokens = discardedPromptTokenCount(usage);
+  const promptTokens = knownPromptTokenCount(usage);
   const { completionTokens } = usage;
   if (!isTokenCount(promptTokens ?? usage.promptTokens) || !isTokenCount(completionTokens)) return;
   if (promptTokens === 0 && completionTokens === 0) return;

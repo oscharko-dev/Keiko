@@ -2,7 +2,7 @@ import type {
   ChatMessage,
   NormalizedResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/gateway";
-import { discardedPromptTokenCount } from "@oscharko-dev/keiko-model-gateway/internal/prompt-calibration";
+import { knownPromptTokenCount } from "@oscharko-dev/keiko-model-gateway/internal/prompt-calibration";
 
 /**
  * Recovery of a model turn that wrote a tool call as TEXT instead of calling the tool natively
@@ -806,7 +806,7 @@ export function foldDiscardedAttempt(
   tally: DiscardedAttempts,
   response: Pick<NormalizedResponse, "usage" | "discardedAttemptUsage">,
 ): void {
-  const promptTokens = discardedPromptTokenCount(response.usage);
+  const promptTokens = knownPromptTokenCount(response.usage);
   tally.attemptCount += 1;
   tally.promptTokens += promptTokens ?? 0;
   tally.completionTokens += response.usage.completionTokens;
