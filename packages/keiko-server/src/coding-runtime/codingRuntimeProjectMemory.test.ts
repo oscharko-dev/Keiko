@@ -233,6 +233,12 @@ describe("memories a Coding run used", () => {
     ["Go use the Prettier formatter.", PROJECT_FACT_ID],
     ['Click the "Go" button for the Prettier formatter.', PROJECT_FACT_ID],
     ["Go is a board game. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ['The button label is "Go". Check the Prettier formatter.', PROJECT_FACT_ID],
+    ['Die Beschriftung ist "Go". Prüfe den Prettier-Formatter.', PROJECT_FACT_ID],
+    ['The option ends in "Go". Check the Prettier formatter.', PROJECT_FACT_ID],
+    ['Die Beschreibung endet mit "Go". Prüfe den Prettier-Formatter.', PROJECT_FACT_ID],
+    ["What is Go?", "mem-go-topic"],
+    ["Was ist Go?", "mem-go-topic"],
     ["Explain Go.", "mem-go-topic"],
     ["Use Go.", "mem-go-topic"],
     ["Erkläre Go.", "mem-go-topic"],
@@ -243,6 +249,8 @@ describe("memories a Coding run used", () => {
     const vault = vaultWithProjectFact("/repo");
     addProjectFact(vault, "/repo", "mem-go-topic" as MemoryId, "Go uses isolated sockets.");
     addProjectFact(vault, "/repo", "mem-go-verb" as MemoryId, "Go find the laundry basket.");
+    addProjectFact(vault, "/repo", "mem-go-label-en" as MemoryId, 'The caption is "Go".');
+    addProjectFact(vault, "/repo", "mem-go-label-de" as MemoryId, 'Das Symbol ist "Go".');
     const recalled = await portFor(vault, () => true).recallForRun?.({
       runId: "run-short-topic-precision",
       taskIntent: question,

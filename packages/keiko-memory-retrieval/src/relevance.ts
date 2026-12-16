@@ -84,10 +84,9 @@ const SHORT_CODING_TERMS: ReadonlySet<string> = new Set(
 );
 const CODING_WORD = /[\p{L}\p{M}\p{N}_]+/gu;
 const SHORT_TOPIC_OBJECT_CUES: ReadonlySet<string> = new Set(
-  "about define describe explain in is use used uses using beschreibe erkläre ist mit über verwendet".split(
-    " ",
-  ),
+  "about define describe explain use used uses using beschreibe erkläre über verwendet".split(" "),
 );
+const SHORT_TOPIC_QUESTION = /^(?:what[\t\p{Zs}]+is|was[\t\p{Zs}]+ist)[\t\p{Zs}]+$/iu;
 // Keep inflections verbatim so an instruction such as "Go use" cannot start a subject phrase.
 const SHORT_TOPIC_PREDICATES: ReadonlySet<string> = new Set(
   "has is supports uses hat ist nutzt".split(" "),
@@ -130,10 +129,25 @@ function hasShortTopicSubject(
   return false;
 }
 
+function hasShortTopicObject(
+  text: string,
+  topicStart: number,
+  preceding: readonly RegExpExecArray[],
+): boolean {
+  const cue = preceding.at(-1);
+  const before = preceding.at(-2);
+  if (cue === undefined || !horizontalGap(text, cue.index + cue[0].length, topicStart)) {
+    return false;
+  }
+  if (SHORT_TOPIC_OBJECT_CUES.has(cue[0].toLowerCase())) return true;
+  // A copula alone can just name a label. A definition question identifies the topic.
+  return before !== undefined && SHORT_TOPIC_QUESTION.test(text.slice(before.index, topicStart));
+}
+
 function hasExplicitShortTopic(
   text: string,
   occurrence: RegExpExecArray,
-  before: RegExpExecArray | undefined,
+  preceding: readonly RegExpExecArray[],
   following: readonly RegExpExecArray[],
 ): boolean {
   const wordStart = occurrence.index;
@@ -144,12 +158,10 @@ function hasExplicitShortTopic(
   const topicEnd = wordEnd + quoteWidth;
   const after = following[0];
   const endsClause = after === undefined || /[.!?;:]/u.test(text.slice(topicEnd, after.index));
-  const object =
-    endsClause &&
-    before !== undefined &&
-    SHORT_TOPIC_OBJECT_CUES.has(before[0].toLowerCase()) &&
-    horizontalGap(text, before.index + before[0].length, topicStart);
-  return object || hasShortTopicSubject(text, topicEnd, following);
+  return (
+    (endsClause && hasShortTopicObject(text, topicStart, preceding)) ||
+    hasShortTopicSubject(text, topicEnd, following)
+  );
 }
 
 function shortCodingTerms(text: string): ReadonlySet<string> {
@@ -161,7 +173,12 @@ function shortCodingTerms(text: string): ReadonlySet<string> {
     if (
       word === word.toUpperCase() ||
       // Check the next three words of the same phrase for a technical cue.
-      hasExplicitShortTopic(text, occurrence, words[index - 1], words.slice(index + 1, index + 4))
+      hasExplicitShortTopic(
+        text,
+        occurrence,
+        words.slice(Math.max(0, index - 2), index),
+        words.slice(index + 1, index + 4),
+      )
     ) {
       terms.add(word);
     }

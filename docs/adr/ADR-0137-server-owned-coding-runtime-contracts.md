@@ -3753,10 +3753,10 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   standing policy. Coding recall also matches exact, case-sensitive short technical terms such as
   `CI` and `DB` in the substantive text, including a decision's stored reason. An ambiguous term
   such as `Go` counts when an adjacent cue identifies the technical topic in both the question and
-  the substantive text. The cue can sit beside a quoted term. Retrieval
-  decides validity before its bounded read (one window of records valid at its clock, one of expired
-  records read only to omit them), and semantic recall reads only the
-  valid window. "Valid at" is one vault condition, started and not ended, so a memory that starts
+  the substantive text. The cue can sit beside a quoted term. A label introduced by a copula or
+  generic preposition supplies no cue. Retrieval decides validity before its bounded read (one
+  window of records valid at its clock, one of expired records read only to omit them), and semantic
+  recall reads only the valid window. "Valid at" is one vault condition, started and not ended, so a memory that starts
   later or has ended never takes a place in a bounded window. The answer is fitted whole entry
   by whole entry in rank order, skipping an entry that does not fit instead of stopping there.
 - Recall answers are untrusted memory text, fenced as `<untrusted-memory>`; their use is recorded

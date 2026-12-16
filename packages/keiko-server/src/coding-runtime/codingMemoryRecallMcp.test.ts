@@ -148,6 +148,12 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ["Go use the Prettier formatter.", PROJECT_FACT_BODY],
     ['Click the "Go" button for the Prettier formatter.', PROJECT_FACT_BODY],
     ["Go is a board game. Check the Prettier formatter.", PROJECT_FACT_BODY],
+    ['The button label is "Go". Check the Prettier formatter.', PROJECT_FACT_BODY],
+    ['Die Beschriftung ist "Go". Prüfe den Prettier-Formatter.', PROJECT_FACT_BODY],
+    ['The option ends in "Go". Check the Prettier formatter.', PROJECT_FACT_BODY],
+    ['Die Beschreibung endet mit "Go". Prüfe den Prettier-Formatter.', PROJECT_FACT_BODY],
+    ["What is Go?", "Go uses isolated sockets."],
+    ["Was ist Go?", "Go uses isolated sockets."],
     ["Explain Go.", "Go uses isolated sockets."],
     ["Use Go.", "Go uses isolated sockets."],
     ["Erkläre Go.", "Go uses isolated sockets."],
@@ -160,6 +166,8 @@ describe("MemoriaViva recall in a native Coding run", () => {
       const vault = vaultWithProjectFact("/repo");
       addProjectFact(vault, "/repo", "mem-go-topic" as MemoryId, "Go uses isolated sockets.");
       addProjectFact(vault, "/repo", "mem-go-verb" as MemoryId, "Go find the laundry basket.");
+      addProjectFact(vault, "/repo", "mem-go-label-en" as MemoryId, 'The caption is "Go".');
+      addProjectFact(vault, "/repo", "mem-go-label-de" as MemoryId, 'Das Symbol ist "Go".');
       const port = createCodingRuntimeProjectMemoryPort({
         vault,
         evidenceStore: createInMemoryEvidenceStore(),
