@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 import {
   WATCH_AUTHOR,
@@ -44,6 +45,19 @@ function fakeApi(pages) {
 }
 
 describe("opencode-release-watch-issue", () => {
+  it("uses the triggering ref to isolate pending release-watch runs", () => {
+    const workflow = parse(
+      readFileSync(
+        new globalThis.URL("../../.github/workflows/opencode-release-watch.yml", import.meta.url),
+        "utf8",
+      ),
+    );
+    expect(workflow.concurrency).toEqual({
+      group: "opencode-release-watch-${{ github.ref }}",
+      "cancel-in-progress": false,
+    });
+  });
+
   it("edits only the issue the workflow owns, never one that merely mentions the marker", async () => {
     const { api, writes } = fakeApi([
       [

@@ -16,7 +16,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: opencode-release-watch
+  group: opencode-release-watch-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
