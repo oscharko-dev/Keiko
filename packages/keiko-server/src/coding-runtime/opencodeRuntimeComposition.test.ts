@@ -11697,6 +11697,9 @@ describe("pending messages on the run port (S07)", () => {
         { runId: FIXTURE_RUN_ID, action: "list", outcome: "unsupported" },
       ]);
     } finally {
+      // The unsupported-inbox assertion holds a turn open. Let the fake runtime settle that turn.
+      mapped.history.value = completedTurnHistory();
+      mapped.runControl.statusResponses.push({});
       await idle.fixture.stop();
       await mapped.fixture.stop();
     }

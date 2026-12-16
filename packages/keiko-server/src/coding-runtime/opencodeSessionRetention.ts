@@ -218,6 +218,8 @@ export interface RetainedMemoryProvenance {
   readonly complete: boolean;
 }
 
+export type RetainedMemoryRefusal = "memory-withdrawn" | "memory-provenance-unknown";
+
 /** A session holds at most this many named memories; beyond it its provenance is incomplete. */
 export const RETAINED_MEMORY_PROVENANCE_MAX = 128;
 const MEMORY_ID_MAX_CHARS = 256;
@@ -290,7 +292,7 @@ export type CheckoutResult =
     }
   | {
       readonly ok: false;
-      readonly reason: RetentionRefusal;
+      readonly reason: RetentionRefusal | RetainedMemoryRefusal;
       /** The refusal can never become valid, so the entry was removed. */
       readonly removed: boolean;
     };
@@ -353,6 +355,10 @@ export interface RetainedSessionStore {
     readonly binding: RetainedSessionBinding;
     readonly directory: string;
     readonly destinationDatabase: string;
+    /** Checks the bound manifest before its database is copied into the new run. */
+    readonly refuseMemory?: (
+      provenance: RetainedMemoryProvenance | undefined,
+    ) => RetainedMemoryRefusal | undefined;
     /** A fork may refuse the asking run's binding without destroying its source task's entry. */
     readonly purpose?: "fork" | "schedule-wake";
     /**
@@ -814,6 +820,8 @@ class Store {
     if (fileSize(source, "retained") !== manifest.databaseBytes) {
       return this.refuse(input.binding.taskId, "integrity-failed");
     }
+    const memoryRefusal = input.refuseMemory?.(manifest.memoryProvenance);
+    if (memoryRefusal !== undefined) return { ok: false, reason: memoryRefusal, removed: false };
     // Exclusive: a file that is already there is not Keiko's to overwrite, and not to delete either.
     copyFileSync(source, input.destinationDatabase, fsConstants.COPYFILE_EXCL);
     try {

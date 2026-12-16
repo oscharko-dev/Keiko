@@ -145387,7 +145387,7 @@
     {
       "op": "coding-runtime.session-continuity",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeSessionRetention.ts:995",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeSessionRetention.ts:1003",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

@@ -3775,8 +3775,10 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   run inherits its seeded session's provenance at seeding, and its own provenance is that plus what
   it received since; retention reads only that. A resume or fork, a scheduled wake included, continues only
   when that provenance is complete and every named memory is still accepted, valid now, unchanged
-  and readable in the scopes the run's start chose, with Memory on. Otherwise the copy is removed
-  and the run starts a fresh session with the task's history context (`memory-withdrawn`,
+  and readable in the scopes the run's start chose, with Memory on. The store checks the bound
+  manifest's provenance before copying the database. A second check before the private copy opens
+  removes it if Memory eligibility changed during checkout. A refusal starts a fresh session with the
+  task's history context or blocks a scheduled wake (`memory-withdrawn`,
   `memory-provenance-unknown`; an entry retained before provenance existed counts as unknown).
   Forget and opt-out win over continuity. Both reasons map to the snapshot's closed
   `freshSessionReason` `memory-changed`, which the Workbench shows through the shared calm run

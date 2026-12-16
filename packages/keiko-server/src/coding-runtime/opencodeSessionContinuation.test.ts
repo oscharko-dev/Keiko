@@ -223,6 +223,7 @@ describe("seeding a run's database from a task's retained entry", () => {
         },
         directory: WORKSPACE,
         destinationDatabase: join("/run/root", "state", "opencode.db"),
+        refuseMemory: expect.any(Function) as () => unknown,
       },
     ]);
     // Settled later, once the session is bound inside the started runtime.
@@ -502,8 +503,115 @@ function memoryResume(
   return { h, runRoot, result };
 }
 
+function retainRealMemoryDatabase(
+  provenance: RetainedMemoryProvenance,
+  protectPrivatePath?: (path: string) => void,
+): {
+  readonly store: RetainedSessionStore;
+  readonly storeRoot: string;
+  readonly destination: string;
+} {
+  const root = tempRoot();
+  const storeRoot = join(root, "retained");
+  const store = createRetainedSessionStore({ root: storeRoot, protectPrivatePath });
+  const retaining = harness({ store });
+  retaining.service.useMemory(memoryFake(true, provenance).memory);
+  const settled = join(root, "settled");
+  const destination = join(root, "continuing");
+  mkdirSync(join(settled, "state"), { recursive: true });
+  mkdirSync(join(destination, "state"), { recursive: true });
+  realisticDatabase(runtimeDatabasePath(settled));
+  retainSettledRun(retaining.context, { ...location(settled), sessionId: SESSION }, "succeeded");
+  expect(store.listTaskIds()).toEqual([TASK]);
+  return { store, storeRoot, destination };
+}
+
 describe("continuing a retained session only while its memory text still holds", () => {
   const holding = { memories: [USED], complete: true };
+
+  it.each([
+    ["resume", RESUME],
+    ["fork", { kind: "fork", sourceTaskId: TASK, boundary: { kind: "end" } }],
+    ["scheduled wake", { kind: "resume", taskId: TASK, scheduled: true }],
+  ] as const)(
+    "refuses withdrawn Memory before copying a real retained database for %s",
+    (_kind, intent) => {
+      const protectPrivatePath = vi.fn<(path: string) => void>();
+      const { store, destination } = retainRealMemoryDatabase(holding, protectPrivatePath);
+      protectPrivatePath.mockClear();
+
+      const continuing = harness({ store });
+      const memory = memoryFake(false);
+      continuing.service.useMemory(memory.memory);
+      continuing.service.declare(RUN, intent);
+      const seed = (): RunContinuation | undefined =>
+        seedContinuation(
+          { ...continuing.context, memoryScopes: [WORKSPACE_SCOPE] },
+          location(destination),
+        );
+      if (intent.kind === "resume" && "scheduled" in intent) {
+        expect(seed).toThrow(ScheduledWakeBlockedError);
+      } else {
+        expect(seed()).toBeUndefined();
+      }
+
+      expect(memory.asked).toEqual([{ memories: [USED], scopes: [WORKSPACE_SCOPE] }]);
+      expect(protectPrivatePath).not.toHaveBeenCalledWith(runtimeDatabasePath(destination));
+      expect(existsSync(runtimeDatabasePath(destination))).toBe(false);
+      expect(store.listTaskIds()).toEqual([TASK]);
+      expect(continuing.outcomes).toEqual([
+        {
+          kind: intent.kind === "resume" && "scheduled" in intent ? "blocked" : "fresh",
+          reason: "memory-withdrawn",
+        },
+      ]);
+    },
+  );
+
+  it("reports a missing retained database before checking Memory eligibility", () => {
+    const { store, storeRoot, destination } = retainRealMemoryDatabase(holding);
+    rmSync(join(storeRoot, retainedSessionKey(TASK), "opencode.db"));
+    const continuing = harness({ store });
+    const memory = memoryFake(false);
+    continuing.service.useMemory(memory.memory);
+    continuing.service.declare(RUN, RESUME);
+
+    expect(
+      seedContinuation(
+        { ...continuing.context, memoryScopes: [WORKSPACE_SCOPE] },
+        location(destination),
+      ),
+    ).toBeUndefined();
+    expect(memory.asked).toEqual([]);
+    expect(continuing.outcomes).toEqual([{ kind: "fresh", reason: "integrity-failed" }]);
+    expect(store.listTaskIds()).toEqual([]);
+  });
+
+  it("removes the verified copy if Memory eligibility changes during checkout", () => {
+    const protectPrivatePath = vi.fn<(path: string) => void>();
+    const { store, destination } = retainRealMemoryDatabase(holding, protectPrivatePath);
+    const memory = memoryFake(true);
+    const holds = vi
+      .fn<SessionMemoryContinuity["holds"]>()
+      .mockReturnValueOnce(true)
+      .mockReturnValue(false);
+    const continuing = harness({ store });
+    continuing.service.useMemory({ ...memory.memory, holds });
+    continuing.service.declare(RUN, RESUME);
+
+    expect(
+      seedContinuation(
+        { ...continuing.context, memoryScopes: [WORKSPACE_SCOPE] },
+        location(destination),
+      ),
+    ).toBeUndefined();
+    expect(holds).toHaveBeenCalledTimes(2);
+    expect(protectPrivatePath).toHaveBeenCalledWith(runtimeDatabasePath(destination));
+    expect(existsSync(runtimeDatabasePath(destination))).toBe(false);
+    expect(memory.inherited).toEqual([]);
+    expect(continuing.outcomes).toEqual([{ kind: "fresh", reason: "memory-withdrawn" }]);
+    expect(store.listTaskIds()).toEqual([TASK]);
+  });
 
   it.each([
     ["resume", RESUME, "certain"],

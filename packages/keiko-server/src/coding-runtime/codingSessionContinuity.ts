@@ -17,6 +17,7 @@ import {
   createRetainedSessionStore,
   retainedSessionKey,
   type RetainedMemoryProvenance,
+  type RetainedMemoryRefusal,
   type RetainedMemoryUse,
   type RetainedSessionStore,
   type RetentionAuditCheck,
@@ -88,8 +89,7 @@ export type ContinuityReason =
   | "fork-boundary-unresolved"
   | "fork-failed"
   | "move-failed"
-  | "memory-withdrawn"
-  | "memory-provenance-unknown"
+  | RetainedMemoryRefusal
   /** Retention leaves the entry of a task whose scheduled wake was blocked as it was. */
   | "wake-blocked"
   /** The lease write could not prove whether the wake permitted the runtime to fire. */
@@ -155,7 +155,7 @@ export function memoryContinuationRefusal(
   memory: SessionMemoryContinuity | undefined,
   provenance: RetainedMemoryProvenance | undefined,
   scopes: readonly MemoryScope[],
-): "memory-withdrawn" | "memory-provenance-unknown" | undefined {
+): RetainedMemoryRefusal | undefined {
   if (provenance?.complete !== true) return "memory-provenance-unknown";
   if (provenance.memories.length === 0) return undefined;
   if (memory === undefined || scopes.length === 0) return "memory-withdrawn";
