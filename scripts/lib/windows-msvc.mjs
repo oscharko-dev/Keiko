@@ -54,7 +54,7 @@ function locateVisualStudioInstallation(baseEnv) {
   return installationPath;
 }
 
-function locateRuntimeVisualStudio(baseEnv) {
+function locateRuntimeVisualStudios(baseEnv) {
   const { installationVersion } = runtimeToolchain.visualStudio;
   const { status, stdout } = spawnSync(
     vswherePath(baseEnv),
@@ -64,19 +64,19 @@ function locateRuntimeVisualStudio(baseEnv) {
   if (status !== 0) throw new Error("Could not query the installed Windows runtime toolchains");
   const installations = JSON.parse(stdout);
   if (!Array.isArray(installations)) throw new Error("Invalid Visual Studio installation list");
-  const selected = installations.find(
+  const selected = installations.filter(
     ({ installationPath, installationVersion: version }) =>
       version === installationVersion &&
       typeof installationPath === "string" &&
       win32.isAbsolute(installationPath) &&
       !/["%!\0\r\n]/u.test(installationPath),
   );
-  if (selected === undefined) {
+  if (selected.length === 0) {
     throw new Error(
       `Windows runtime toolchain requires Visual Studio ${installationVersion}. Run scripts/install-windows-runtime-toolchain.ps1 first.`,
     );
   }
-  return selected.installationPath;
+  return selected.map(({ installationPath }) => installationPath);
 }
 
 function importVcvarsEnvironment(baseEnv, installationPath, runtimeArgs) {
@@ -229,10 +229,8 @@ function verifyRuntimeTool(env, name, args, expectedVersion) {
   }
 }
 
-/** Reproduce the approved runtime helpers with the selected compiler, linker and SDK. */
-export function resolveWindowsRuntimeMsvcEnv(baseEnv = process.env) {
+function approvedRuntimeEnvironment(baseEnv, installation) {
   const { msvc, windowsSdk } = runtimeToolchain;
-  const installation = locateRuntimeVisualStudio(baseEnv);
   const resolved = importVcvarsEnvironment(freshToolchainEnvironment(baseEnv), installation, [
     "x64",
     windowsSdk.version,
@@ -242,6 +240,24 @@ export function resolveWindowsRuntimeMsvcEnv(baseEnv = process.env) {
   verifyRuntimeTool(env, "cl.exe", ["/Bv"], msvc.compilerVersion);
   verifyRuntimeTool(env, "link.exe", ["/?"], msvc.linkerVersion);
   return env;
+}
+
+/** Reproduce the approved runtime helpers with the selected compiler, linker and SDK. */
+export function resolveWindowsRuntimeMsvcEnv(baseEnv = process.env) {
+  const candidates = locateRuntimeVisualStudios(baseEnv);
+  let firstFailure;
+  for (const installation of candidates) {
+    try {
+      return approvedRuntimeEnvironment(baseEnv, installation);
+    } catch (error) {
+      firstFailure ??= error;
+    }
+  }
+  const detail = firstFailure instanceof Error ? ` ${firstFailure.message}` : "";
+  throw new Error(
+    `No installed Visual Studio instance provides the approved Windows runtime toolchain.${detail}`,
+    { cause: firstFailure },
+  );
 }
 
 /**

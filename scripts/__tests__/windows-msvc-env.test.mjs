@@ -179,24 +179,21 @@ describe("resolveWindowsRuntimeMsvcEnv", () => {
     .join(";");
   const ambient = { INCLUDE: "wrong include", LIB: "wrong lib", VSCMD_VER: "18.13", _CL_: "/DOLD" };
 
-  function mockInstallation({
-    compiler = "19.52.37029.0",
-    sdk = "10.0.26100.0",
-    include = sdkInclude,
-  } = {}) {
-    existsSyncMock.mockImplementation((path) => /(?:vswhere|cl|link)\.exe$/u.test(String(path)));
+  function mockCandidate(
+    installation,
+    {
+      compiler = "19.52.37029.0",
+      sdk = "10.0.26100.0",
+      include = sdkInclude,
+      probeLinker = true,
+    } = {},
+  ) {
+    const root = `${installation}\\VC\\Tools\\MSVC\\14.52.37025`;
     spawnSyncMock
-      .mockReturnValueOnce({
-        status: 0,
-        stdout: JSON.stringify([
-          { installationPath: String.raw`C:\VS\Enterprise`, installationVersion: "18.13.12503.80" },
-          { installationPath: pinned, installationVersion: "18.12.12412.261" },
-        ]),
-      })
       .mockReturnValueOnce(
         vcvarsDump([
-          `Path=${bin}`,
-          `VCToolsInstallDir=${tools}\\`,
+          `Path=${root}\\bin\\Hostx64\\x64`,
+          `VCToolsInstallDir=${root}\\`,
           "VCToolsVersion=14.52.37025",
           `WindowsSdkDir=${sdkRoot}\\`,
           `WindowsSDKVersion=${sdk}\\`,
@@ -206,8 +203,25 @@ describe("resolveWindowsRuntimeMsvcEnv", () => {
           `LIB=${sdkLib}`,
         ]),
       )
-      .mockReturnValueOnce({ status: 2, stdout: `Compiler Version ${compiler} for x64\n` })
-      .mockReturnValueOnce({ status: 0, stdout: "Incremental Linker Version 14.52.37029.0\n" });
+      .mockReturnValueOnce({ status: 2, stdout: `Compiler Version ${compiler} for x64\n` });
+    if (probeLinker) {
+      spawnSyncMock.mockReturnValueOnce({
+        status: 0,
+        stdout: "Incremental Linker Version 14.52.37029.0\n",
+      });
+    }
+  }
+
+  function mockInstallation(options) {
+    existsSyncMock.mockImplementation((path) => /(?:vswhere|cl|link)\.exe$/u.test(String(path)));
+    spawnSyncMock.mockReturnValueOnce({
+      status: 0,
+      stdout: JSON.stringify([
+        { installationPath: String.raw`C:\VS\Enterprise`, installationVersion: "18.13.12503.80" },
+        { installationPath: pinned, installationVersion: "18.12.12412.261" },
+      ]),
+    });
+    mockCandidate(pinned, options);
   }
 
   afterEach(() => {
@@ -257,6 +271,21 @@ describe("resolveWindowsRuntimeMsvcEnv", () => {
   it("refuses changed compiler bytes identified as another build of the same toolset", () => {
     mockInstallation({ compiler: "19.52.37030.1" });
     expect(() => resolveWindowsRuntimeMsvcEnv(ambient)).toThrow("19.52.37029");
+  });
+
+  it("chooses a matching compiler when a same-version IDE has another servicing build", () => {
+    const stale = String.raw`C:\VS\Enterprise`;
+    existsSyncMock.mockImplementation((path) => /(?:vswhere|cl|link)\.exe$/u.test(String(path)));
+    spawnSyncMock.mockReturnValueOnce({
+      status: 0,
+      stdout: JSON.stringify([
+        { installationPath: stale, installationVersion: "18.12.12412.261" },
+        { installationPath: pinned, installationVersion: "18.12.12412.261" },
+      ]),
+    });
+    mockCandidate(stale, { compiler: "19.52.37032.0", probeLinker: false });
+    mockCandidate(pinned);
+    expect(resolveWindowsRuntimeMsvcEnv(ambient).PATH).toBe(bin);
   });
 });
 
