@@ -283,6 +283,8 @@ import {
   defaultGitFileHistoryEvidenceProvider,
   type GitFileHistoryEvidenceProvider,
 } from "./grounded-git-history-evidence.js";
+import { ConnectedDocumentCache } from "./connected-document-reader.js";
+import { logConnectedDocuments, selectFolderDocuments } from "./grounded-folder-documents.js";
 import {
   collectConnectedDocumentEvidence,
   isConnectedDocumentPath,
@@ -9518,6 +9520,18 @@ function explicitSelectionPaths(rings: RingRunSummary): ReadonlySet<string> {
   );
 }
 
+// A document inside a connected folder belongs to extraction as well: bytes of a damaged PDF that
+// happen to decode as text are not evidence (#4757).
+function explicitDocumentPaths(
+  atoms: readonly EvidenceAtom[],
+  scope: SelectedScope,
+): readonly string[] {
+  if (scope.explicitConnection !== true) return [];
+  return scope.kind === "files"
+    ? scope.relativePaths.filter(isConnectedDocumentPath)
+    : atoms.map((atom) => atom.scopePath).filter(isExtractableConnectedDocumentPath);
+}
+
 function codeEvidenceAtoms(
   atoms: readonly EvidenceAtom[],
   scope: SelectedScope,
@@ -9526,9 +9540,7 @@ function codeEvidenceAtoms(
   // Explicit documents belong to extraction, including its unsupported diagnostics. Keep them
   // off the code excerpt path before merging that exclusively document-owned result.
   const paths = new Set([
-    ...(scope.explicitConnection && scope.kind === "files"
-      ? scope.relativePaths.filter(isConnectedDocumentPath)
-      : []),
+    ...explicitDocumentPaths(atoms, scope),
     ...(admission?.selections
       .map((selection) => selection.path)
       .filter(isExtractableConnectedDocumentPath) ?? []),
@@ -10081,29 +10093,46 @@ async function assemblyFileStateCacheIdentity(
   return fileStateCacheIdentity(keptPaths, searchScope, fs, nowMs, deadlineAtMs, deps.signal);
 }
 
+// Bounded document extraction for explicit connections: the files a person selected (Issue #1285),
+// the documents the question names, or the documents of a connected folder (#4757). Returns empty
+// evidence when no document is involved, leaving the code-first path byte-identical.
+async function connectedDocumentEvidence(
+  args: AssembleGroundedPackInputs,
+  augmentedRings: RingRunSummary,
+  prepared: PreparedPackAssembly,
+): Promise<DocumentEvidenceResult> {
+  const { input, deps, plan, searchScope, fs, nowMs, deadlineAtMs } = args;
+  const cache = new ConnectedDocumentCache();
+  const request = { query: input.query, signal: deps.signal, deadlineAtMs, cache };
+  const common = { ...request, searchScope, fs, nowMs };
+  const named = documentSelectionScope(
+    input.scope,
+    augmentedRings.explicitAdmission,
+    augmentedRings.focusDocumentPaths,
+  );
+  const folder = await selectFolderDocuments({
+    ...common,
+    scope: named,
+    hasTextEvidence: prepared.keptPaths.length > 0,
+    filesDiscovered: augmentedRings.diagnostics?.coverage?.filesDiscovered,
+  });
+  const evidence = await collectConnectedDocumentEvidence({
+    ...common,
+    scope: documentSelectionScope(named, undefined, folder.paths),
+    budget: plan.budget,
+    initialUsage: prepared.initialUsage,
+  });
+  logConnectedDocuments(deps.correlationId, input.scope.kind, folder, evidence);
+  return evidence;
+}
+
 async function prepareGroundedAssembly(
   args: AssembleGroundedPackInputs,
   augmentedRings: RingRunSummary,
   prepared: PreparedPackAssembly,
 ): Promise<GroundedAssemblyContext> {
-  const { input, deps, plan, searchScope, fs, nowMs, deadlineAtMs } = args;
-  // Bounded small-document extraction for explicit `files` scopes (Issue #1285). Returns empty
-  // evidence for every other scope kind, leaving the code-first path byte-identical.
-  const documentEvidence = await collectConnectedDocumentEvidence({
-    scope: documentSelectionScope(
-      input.scope,
-      augmentedRings.explicitAdmission,
-      augmentedRings.focusDocumentPaths,
-    ),
-    query: input.query,
-    searchScope,
-    fs,
-    nowMs,
-    signal: deps.signal,
-    deadlineAtMs,
-    budget: plan.budget,
-    initialUsage: prepared.initialUsage,
-  });
+  const { input, deps, plan, nowMs, deadlineAtMs } = args;
+  const documentEvidence = await connectedDocumentEvidence(args, augmentedRings, prepared);
   const hasDocumentEvidence =
     documentEvidence.atoms.length > 0 || documentEvidence.omitted.length > 0;
   const withinDeadline = nowMs() < deadlineAtMs;

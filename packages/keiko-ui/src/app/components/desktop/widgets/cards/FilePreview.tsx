@@ -126,8 +126,8 @@ const MAX_HIGHLIGHT_BYTES = 200_000;
 // reachable through explicit expansion.
 const PREVIEW_LINE_BATCH = 500;
 type PreviewLine = string | readonly Token[];
-// Issue #1285 — Repository Search now extracts bounded text from small DOCX/XLSX/text-layer-PDF
-// documents that are explicitly connected to a chat. The preview pane still shows no inline preview
+// Issues #1285, #4757 — Repository Search and the folder tool extract text from DOCX/XLSX/text-layer
+// PDF documents in a folder that is connected to a chat. The preview pane still shows no inline preview
 // for these binary formats, but the copy reflects that they are searchable (within limits) rather
 // than categorically unsupported.
 const SEARCHABLE_DOCUMENT_LABELS: Readonly<Record<string, string>> = {

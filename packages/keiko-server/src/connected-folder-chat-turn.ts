@@ -19,6 +19,7 @@ import {
   soleConnectedFolderScope,
   type MintedConnectedFolderChatAuthority,
 } from "./connected-folder-chat-authority.js";
+import { connectedFolderDocuments } from "./connected-folder-documents.js";
 import {
   CONNECTED_FOLDER_TOOL_TURN_LIMITS,
   type ConnectedFolderToolWindow,
@@ -202,6 +203,7 @@ export class ConnectedFolderChatToolTurn extends LocalChatSourceToolTurn {
           fs,
           budget: createConnectedFolderToolBudget(CONNECTED_FOLDER_TOOL_TURN_LIMITS),
           workspaceIndex: index,
+          documents: connectedFolderDocuments(scope, fs),
           recordWindow: (window): void => {
             windows.push(window);
           },

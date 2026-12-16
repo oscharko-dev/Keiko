@@ -700,6 +700,7 @@
   "search.connected-context.clarification-needed": "memory-knowledge",
   "search.connected-context.completed": "memory-knowledge",
   "search.connected-context.completion-details": "memory-knowledge",
+  "search.connected-context.document-details": "memory-knowledge",
   "search.connected-context.evidence-details": "memory-knowledge",
   "search.connected-context.failed": "memory-knowledge",
   "search.connected-context.metadata-unavailable": "memory-knowledge",

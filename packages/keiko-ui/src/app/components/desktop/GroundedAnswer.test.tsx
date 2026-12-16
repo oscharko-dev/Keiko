@@ -601,12 +601,10 @@ describe("GroundedAnswer", () => {
     expect(screen.getAllByText(/Partial coverage/).length).toBeGreaterThan(0);
     // These recorded omissions provide a lower bound, not a corpus-wide exclusion census.
     expect(screen.getByText(/At least 5 files were not searched/)).toBeInTheDocument();
-    expect(screen.getByText(/3 larger than 2 MB/)).toBeInTheDocument();
+    expect(screen.getByText(/3 too large/)).toBeInTheDocument();
     expect(screen.getByText(/2 binary/)).toBeInTheDocument();
     expect(
-      screen.getByText(
-        /Repository Search reads text, code, and small DOCX, XLSX, and text-layer PDF/,
-      ),
+      screen.getByText(/Repository Search reads text, code, and DOCX, XLSX, and text-layer PDF/),
     ).toBeInTheDocument();
   });
 
@@ -641,7 +639,7 @@ describe("GroundedAnswer", () => {
     const { container } = render(<GroundedAnswer answer={a} busy={false} />);
     const notice = container.querySelector(".grounded-coverage-notice");
     expect(notice).toHaveTextContent("At least 50 files were not searched");
-    expect(notice).toHaveTextContent("recorded exclusions: 1 larger than 2 MB, 49 binary");
+    expect(notice).toHaveTextContent("recorded exclusions: 1 too large, 49 binary");
     expect(notice).not.toHaveTextContent("526");
     expect(screen.getByText(/Not used: 100 files/)).toBeInTheDocument();
   });
@@ -666,9 +664,7 @@ describe("GroundedAnswer", () => {
     expect(screen.getByText(/2 unsupported format/)).toBeInTheDocument();
     expect(screen.getByText(/1 malformed document/)).toBeInTheDocument();
     expect(
-      screen.getByText(
-        /Repository Search reads text, code, and small DOCX, XLSX, and text-layer PDF/,
-      ),
+      screen.getByText(/Repository Search reads text, code, and DOCX, XLSX, and text-layer PDF/),
     ).toBeInTheDocument();
   });
 

@@ -903,7 +903,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "filePreview.deniedMessage":
     "This file is excluded from the read surface for safety (matches a deny pattern such as .env, *.pem, node_modules, .git, …).",
   "filePreview.searchableDocument":
-    "{format} files up to 2 MB are searchable in Repository Search via bounded text extraction when explicitly connected to a chat. Encrypted, scanned, or larger documents are not extracted — use Local Knowledge for those. No inline preview is available for this format here.",
+    "When the folder of this {format} file is connected to a chat, Keiko can read and search its text. Encrypted documents and scanned pages without a text layer cannot be read. No inline preview is available for this format here.",
   "filePreview.error.loadFailed": "The file could not be loaded. Try again.",
   "filePreview.error.unreadable": "Unable to read this file.",
   "filePreview.binary.tooLarge": "Preview disabled because this file exceeds {maxBytes}.",
@@ -2465,6 +2465,11 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.folder.refusal.scopeDenied": "That is outside the connected folder or may not be read.",
   "chat.folder.refusal.outOfRange": "The file ends before the place Keiko wanted to read from.",
   "chat.folder.refusal.notText": "This file is not text, so Keiko cannot read it.",
+  "chat.folder.refusal.noTextLayer":
+    "This document holds only images or scanned pages, no readable text.",
+  "chat.folder.refusal.encrypted": "This document is protected with a password.",
+  "chat.folder.refusal.damaged": "This document is broken and cannot be opened.",
+  "chat.folder.refusal.tooLarge": "This document is too large to read.",
   "chat.folder.refusal.unreadable": "The file could not be read just now.",
   "chat.folder.refusal.budgetExhausted":
     "Keiko has looked in the folder as often as it may for this answer.",
@@ -5084,7 +5089,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "grounded.inspection.coverageGap.other":
     "This answer reflects only the searchable files in the connected scope. At least {count} files were not searched (recorded exclusions: {detail}). These recorded exclusions may not include every excluded file.",
   "grounded.inspection.documentHint":
-    "Repository Search reads text, code, and small DOCX, XLSX, and text-layer PDF documents. Larger, scanned, encrypted, or other document formats remain available through Local Knowledge.",
+    "Repository Search reads text, code, and DOCX, XLSX, and text-layer PDF documents. It cannot read encrypted documents or scanned pages without a text layer. Other document formats remain available through Local Knowledge.",
   "grounded.inspection.audit": "View connected-context audit evidence",
   "grounded.inspection.auditNumbered": "View connected-context audit evidence {number}",
   "grounded.inspection.newTab": "(opens in new tab)",
@@ -5141,7 +5146,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "grounded.omission.binary": "binary",
   "grounded.omission.generated": "generated",
   "grounded.omission.ignored": "ignored",
-  "grounded.omission.size-exceeded": "larger than 2 MB",
+  "grounded.omission.size-exceeded": "too large",
   "grounded.omission.near-duplicate": "near duplicate",
   "grounded.omission.low-relevance": "low relevance",
   "grounded.omission.redacted-only": "no usable text after redaction",
