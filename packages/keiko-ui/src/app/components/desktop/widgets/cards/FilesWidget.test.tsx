@@ -983,6 +983,35 @@ describe("FilesWidget", () => {
     await waitFor(() => expect(trigger).toHaveFocus());
   });
 
+  it("keeps the Files Git diff header focused before the initial viewer frame", async () => {
+    mockDiffFiles();
+    vi.mocked(fetchGitDiff).mockResolvedValueOnce(diffResponse("first.ts", "+new"));
+    const view = render(<FilesWidget root="/diff-repo" watchActive={false} />);
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    try {
+      const opener = await findDiffButton("first.ts");
+      await userEvent.click(opener);
+      const viewer = within(screen.getByRole("dialog", { name: "first.ts" }));
+      expect(await viewer.findByRole("region", { name: "Git diff: first.ts" })).toHaveTextContent(
+        "+new",
+      );
+
+      const close = viewer.getByRole("button", { name: "Close diff" });
+      await userEvent.tab();
+      expect(close).toHaveFocus();
+      act(() => vi.advanceTimersToNextFrame());
+      expect(close).toHaveFocus();
+
+      await userEvent.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog", { name: "first.ts" })).toBeNull();
+      act(() => vi.advanceTimersToNextFrame());
+      expect(opener).toHaveFocus();
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it("returns focus to the current file row when its diff button disappears", async () => {
     mockDiffFiles();
     vi.mocked(fetchGitDiff).mockResolvedValueOnce(diffResponse("first.ts", "+new"));
@@ -1454,10 +1483,10 @@ describe("FilesWidget", () => {
       .mockReturnValueOnce({ ok: true, windowId: "editor-1" });
     const writer = vi.fn();
     setClientDiagnosticWriter(writer);
-    render(<FilesWidget root="/repo space" onOpenFile={onOpenFile} />);
-
-    await userEvent.click(await screen.findByRole("treeitem", { name: /package\.json/i }));
+    const view = render(<FilesWidget root="/repo space" onOpenFile={onOpenFile} />);
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
     try {
+      await userEvent.click(await screen.findByRole("treeitem", { name: /package\.json/i }));
       await screen.findByText('"keiko"');
       const viewer = screen.getByRole("dialog", { name: "package.json" });
       const openAction = within(viewer).getByRole("button", { name: "Open in editor" });
@@ -1468,6 +1497,8 @@ describe("FilesWidget", () => {
 
       expect(onOpenFile).toHaveBeenCalledWith("/repo space", "package.json");
       expect(viewer).toBeInTheDocument();
+      expect(openAction).toHaveFocus();
+      act(() => vi.advanceTimersToNextFrame());
       expect(openAction).toHaveFocus();
       expect(region.scrollTop).toBe(90);
       expect(within(viewer).getByRole("alert")).toHaveTextContent(
@@ -1484,6 +1515,8 @@ describe("FilesWidget", () => {
       expect(onOpenFile).toHaveBeenCalledTimes(2);
       expect(viewer).not.toBeInTheDocument();
     } finally {
+      view.unmount();
+      vi.useRealTimers();
       resetClientDiagnosticWriter();
     }
   });

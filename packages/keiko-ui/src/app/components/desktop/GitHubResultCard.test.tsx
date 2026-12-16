@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axe } from "jest-axe";
@@ -1758,6 +1758,39 @@ describe("GitHub tool receipts in Chat history", () => {
       within(screen.getByRole("dialog")).getByRole("button", { name: "Close diff window" }),
     );
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps the GitHub diff header focused before the initial viewer frame", async () => {
+    const user = userEvent.setup();
+    const view = renderTranscript(
+      readExchange({
+        operation: "github.pull-request-files",
+        repository: "synthetic/review",
+        items: [{ path: "src/fixture.ts", patch: "@@ -1 +1 @@\n-a\n+b", patchState: "provided" }],
+      }),
+      POD_ID,
+    );
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    try {
+      const opener = screen.getByRole("button", { name: "Show diff" });
+      await user.click(opener);
+      const viewer = within(screen.getByRole("dialog", { name: "fixture.ts" }));
+      expect(viewer.getByRole("region", { name: "Changes" })).toHaveTextContent("+b");
+
+      const layout = viewer.getByRole("button", { name: "One column" });
+      await user.tab();
+      expect(layout).toHaveFocus();
+      act(() => vi.advanceTimersToNextFrame());
+      expect(layout).toHaveFocus();
+
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog", { name: "fixture.ts" })).toBeNull();
+      act(() => vi.advanceTimersToNextFrame());
+      expect(opener).toHaveFocus();
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
   });
 
   it("marks the changed word, colours known syntax and offers both layouts and a file list", async () => {
