@@ -2167,7 +2167,11 @@ function publishPackageToRegistry(pkg, npmEnv, options) {
       ...provenancePublishArgs(process.env),
       "--ignore-scripts",
     ],
-    { cwd: pkg.packageDir, env: npmEnv, stdio: "inherit" },
+    {
+      cwd: qualifiedRoot === undefined ? pkg.packageDir : dirname(qualifiedRoot.tarballPath),
+      env: npmEnv,
+      stdio: "inherit",
+    },
   );
 }
 

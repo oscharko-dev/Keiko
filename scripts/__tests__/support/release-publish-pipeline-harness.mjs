@@ -540,8 +540,8 @@ function stubPrologue(logFile, stateFile) {
   return [
     'import { Buffer } from "node:buffer";',
     'import { createHash } from "node:crypto";',
-    'import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";',
-    'import { join } from "node:path";',
+    'import { appendFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";',
+    'import { dirname, join } from "node:path";',
     `import { writeZipArchiveEntries } from ${JSON.stringify(ZIP_ARCHIVE_LIB_URL)};`,
     `const LOG = ${JSON.stringify(logFile)};`,
     `const STATE = ${JSON.stringify(stateFile)};`,
@@ -1409,6 +1409,7 @@ function runOrchestrator(env, extraArgs, logFile, stateFile) {
     stderr: result.stderr,
     calls,
     state: finalState,
+    qualifiedArchiveIntegrity: env.KEIKO_TEST_NPM_PRODUCT_INTEGRITY,
   };
 }
 
@@ -1696,7 +1697,7 @@ export function npmPackStubLines() {
   ];
 }
 
-export function npmStub(viewBody, { failOnPublish = false } = {}) {
+export function npmStub(viewBody, { failOnPublish = false, recordPublishedArchive = false } = {}) {
   return [
     'log("npm");',
     "const sub = argv[0];",
@@ -1711,6 +1712,9 @@ export function npmStub(viewBody, { failOnPublish = false } = {}) {
     "}",
     'if (sub === "publish") {',
     '  logCwd("npm");',
+    recordPublishedArchive
+      ? '  setState({ publishedArchiveIntegrity: "sha512-" + createHash("sha512").update(readFileSync(argv[1])).digest("base64"), publishedFromArchiveDirectory: process.cwd() === realpathSync(dirname(argv[1])) });'
+      : "",
     failOnPublish
       ? '  process.stderr.write("stub npm: publish must not run when the version already exists\\n"); process.exit(97);'
       : "  setState({ published: true }); process.exit(0);",
