@@ -703,20 +703,22 @@ function reportNpmRuntimeFailure({ stateDir, target, receiptPath, report }, prog
 }
 
 async function finishNpmRuntimeQualification(context, progress, cleanups, failure) {
-  let primary = failure;
-  for (const { stage, cleanup } of cleanups) {
+  // Later cleanups may remove the state needed by an earlier teardown or its diagnostic.
+  const primary = await cleanups.reduce(async (previous, { stage, cleanup }) => {
+    const priorFailure = await previous;
     try {
       await cleanup();
+      return priorFailure;
     } catch {
       const closedStage = NPM_CLEANUP_STAGES.has(stage) ? stage : "[redacted]";
-      if (primary === undefined) {
+      if (priorFailure === undefined) {
         reportNpmRuntimeFailure(context, { ...progress, stage: closedStage });
-        primary = new Error("the installed npm runtime cleanup failed");
-      } else {
-        context.report(`npm runtime qualification cleanup failed: ${closedStage}`);
+        return new Error("the installed npm runtime cleanup failed");
       }
+      context.report(`npm runtime qualification cleanup failed: ${closedStage}`);
+      return priorFailure;
     }
-  }
+  }, Promise.resolve(failure));
   if (primary !== undefined) throw primary;
 }
 
