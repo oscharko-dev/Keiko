@@ -163,7 +163,7 @@ function readIdleMs(deps: UiHandlerDeps): number {
     : DEFAULT_MEMORY_LEARNING_IDLE_MS;
 }
 
-type ChatPassOutcome = "done" | "cancelled" | "unavailable";
+type ChatPassOutcome = "done" | "operator-parked" | "cancelled" | "unavailable";
 
 function countMemoryOffTurn(tally: LearningPassTally): "done" {
   tally.memoryOffTurnCount += 1;
@@ -181,6 +181,7 @@ function memorySwitchOutcome(
   const state = memoryLearningState(deps);
   if (state === "on") return undefined;
   if (state === "off") return countMemoryOffTurn(tally);
+  if (state === "operator-invalid") return "operator-parked";
   tally.failedTurnCount += 1;
   return "unavailable";
 }
@@ -247,6 +248,7 @@ export class MemoryLearningRuntime {
   private missedTrigger = false;
   private running: RunningPass | undefined;
   private retryMs = FIRST_RETRY_MS;
+  private operatorBacklogParked = false;
   // Continue from the last visited Chat before retrying an unavailable one at the front.
   private pendingPage: { after: PendingLearningChat; hadUnavailable: boolean } | undefined;
   // A bounded Chat pass made progress but left rows behind. Drain these healthy continuations
@@ -272,6 +274,10 @@ export class MemoryLearningRuntime {
   /** The newest deps own the store and model ports; the runtime is shared per store. */
   rebind(deps: UiHandlerDeps): void {
     this.deps = deps;
+    if (this.operatorBacklogParked && deps.memoryOperatorSwitch !== "invalid") {
+      this.operatorBacklogParked = false;
+      this.arm("inactivity");
+    }
   }
 
   /** A turn was committed: learning waits until the person has paused. */
@@ -289,7 +295,8 @@ export class MemoryLearningRuntime {
       erasure: isForgetStatement(this.deps.store.findMessageById(messageId)?.content),
     };
     if (!use.learning && !use.erasure) return;
-    store.markMessage(messageId, source, use);
+    if (!store.markMessage(messageId, source, use)) return;
+    if (use.erasure) this.operatorBacklogParked = false;
     this.notedTurnCorrelation = correlationId;
     this.arm("inactivity", correlationId);
   }
@@ -349,6 +356,7 @@ export class MemoryLearningRuntime {
     trigger: MemoryLearningTrigger,
     parent: string | undefined,
   ): void {
+    if (this.operatorBacklogParked) return;
     const dueAt = performance.now() + delayMs;
     if (this.timer !== undefined && !this.replacesTimer(trigger, dueAt)) return;
     this.clearTimer();
@@ -385,7 +393,12 @@ export class MemoryLearningRuntime {
     parent: string | undefined,
   ): Promise<MemoryLearningPassOutcome | undefined> {
     const store = this.deps.store.memoryLearning;
-    if (this.disposed || store === undefined || this.deps.memoryVault === undefined)
+    if (
+      this.disposed ||
+      this.operatorBacklogParked ||
+      store === undefined ||
+      this.deps.memoryVault === undefined
+    )
       return undefined;
     if (this.running !== undefined) {
       this.missedTrigger = true;
@@ -434,7 +447,7 @@ export class MemoryLearningRuntime {
         outcome: this.passOutcome(outcome, running),
         // Chats left without progress wait for new work instead of a continuation loop.
         pendingChatCount:
-          tally.turnCount === 0 && this.readyChats.size === 0
+          outcome === "operator-parked" || (tally.turnCount === 0 && this.readyChats.size === 0)
             ? 0
             : store.listChatsWithPending(MAX_CHATS_PER_PASS).length,
       };
@@ -479,12 +492,27 @@ export class MemoryLearningRuntime {
     // Other work may have cleared the remaining Chats since the prior page.
     if (this.pendingPage !== undefined) {
       this.afterPass("completed", store.listChatsWithPending(MAX_CHATS_PER_PASS).length, passId);
+    } else {
+      this.parkOperatorBacklog(this.missedTrigger);
     }
+  }
+
+  private parkOperatorBacklog(missed: boolean): boolean {
+    if (
+      this.deps.memoryOperatorSwitch !== "invalid" ||
+      missed ||
+      this.notedTurnCorrelation !== undefined
+    ) {
+      return false;
+    }
+    this.operatorBacklogParked = true;
+    this.clearTimer();
+    return true;
   }
 
   private passOutcome(outcome: ChatPassOutcome, running: RunningPass): MemoryLearningPassOutcome {
     if (running.controller.signal.aborted || outcome === "cancelled") return "cancelled";
-    return outcome === "unavailable" ? "unavailable" : "completed";
+    return outcome === "done" ? "completed" : outcome;
   }
 
   private afterPass(
@@ -505,7 +533,17 @@ export class MemoryLearningRuntime {
       this.schedule(CONTINUATION_DELAY_MS, "continuation", passId);
       return;
     }
+    this.afterCompletedTour(outcome, pendingChatCount, passId, missed);
+  }
+
+  private afterCompletedTour(
+    outcome: MemoryLearningPassOutcome,
+    pendingChatCount: number,
+    passId: string,
+    missed: boolean,
+  ): void {
     this.retryMs = FIRST_RETRY_MS;
+    if (outcome !== "cancelled" && this.parkOperatorBacklog(missed)) return;
     if (outcome === "completed" && pendingChatCount > 0) {
       this.schedule(CONTINUATION_DELAY_MS, "continuation", passId);
     } else if (outcome === "cancelled" || missed) {
@@ -549,7 +587,9 @@ export class MemoryLearningRuntime {
     const outcome = await this.learnChat(store, chatId, signal, tally, passId);
     if (outcome === "cancelled") return "cancelled";
     const remaining = await this.learnChats(store, rest, signal, tally, passId);
-    return outcome === "unavailable" && remaining === "done" ? "unavailable" : remaining;
+    if (remaining === "cancelled") return remaining;
+    if (outcome === "unavailable" || remaining === "unavailable") return "unavailable";
+    return outcome === "operator-parked" ? outcome : remaining;
   }
 
   private async learnChat(
