@@ -182,6 +182,15 @@ describe("canvasForScreen", () => {
     expect(canvasForScreen([chat()], { w: 1800, h: 130 }).h).toBeGreaterThan(130);
   });
 
+  it("is the screen while a maximized window in front hides the arrangement", () => {
+    const screen = { w: 450, h: 600 };
+    const maximized = chat({ id: "max", max: true, z: 5, prev: chat() });
+    expect(canvasForScreen([chat(), maximized], screen)).toBe(screen);
+    expect(canvasForScreen([chat({ z: 9 }), maximized], screen).w).toBeGreaterThan(screen.w);
+    const hidden = { ...maximized, minimized: true };
+    expect(canvasForScreen([chat(), hidden], screen).w).toBeGreaterThan(screen.w);
+  });
+
   it("never grows a window that is smaller than its minimum on purpose, and stays bounded", () => {
     expect(canvasForScreen([chat({ w: 96, h: 96 })], LARGE)).toBe(LARGE);
     expect(canvasForScreen([chat()], { w: 20, h: 20 }).w).toBeCloseTo(20 * LARGEST_CANVAS_FACTOR);

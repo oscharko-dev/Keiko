@@ -348,6 +348,69 @@ describe("window arrangement across a workspace resize", () => {
     expect(latest?.wins?.[0]).toMatchObject({ x: 40, y: 50, w: 600, h: 450, max: false });
   });
 
+  // A maximized window hides the arrangement. Zoomed out with it, its buttons were smaller than a
+  // touch target on a phone-sized screen.
+  describe("with a maximized window in front on a screen too small for the arrangement", () => {
+    const SMALL = { w: 390, h: 700 };
+    const pair = [placed("chat-1", 40, 40, { type: "chat", w: 600, h: 600 }), LAYOUT[2]];
+
+    function openSmall(): (width: number, height: number) => void {
+      const resize = prepareResize();
+      window.localStorage.setItem(WS_LS, JSON.stringify(pair));
+      render(<Harness />);
+      resize(SIZE.w, SIZE.h);
+      resize(SMALL.w, SMALL.h);
+      expect(latest?.view.zoom).toBeLessThan(1);
+      return resize;
+    }
+
+    it("shows it at full scale and the arrangement again once it is restored", async () => {
+      const resize = openSmall();
+      const arranged = { frames: shownFrames(), view: latest?.view };
+      act(() => latest?.api.maximize("chat-1"));
+      expect(latest?.view).toEqual({ zoom: 1, x: 0, y: 0 });
+      expect(latest?.wins?.[0]).toMatchObject({ max: true, w: SMALL.w, h: SMALL.h });
+      act(() => latest?.api.maximize("chat-1"));
+      expect(shownFrames()).toEqual(arranged.frames);
+      expect(latest?.view).toEqual(arranged.view);
+      await settle();
+      expect(savedWindows().map(frameOf)).toEqual(
+        pair.map((window) => frameOf(window as AppWindow)),
+      );
+      resize(SIZE.w, SIZE.h);
+      expect(shownFrames()).toEqual(pair.map((window) => frameOf(window as AppWindow)));
+    });
+
+    it("shows the arrangement when another window comes to the front", () => {
+      const resize = openSmall();
+      act(() => latest?.api.maximize("chat-1"));
+      act(() => latest?.api.focus("right"));
+      expect(latest?.view.zoom).toBeLessThan(1);
+      const [left = 1, top = 1, width = 0, height = 0] = shareOfScreen(
+        shownFrames()[0] as Frame,
+        SMALL,
+      );
+      for (const share of [left, top, 1 - width, 1 - height])
+        expect(Math.abs(share)).toBeLessThan(0.01);
+      act(() => latest?.api.focus("chat-1"));
+      expect(latest?.view.zoom).toBe(1);
+      resize(SIZE.w, SIZE.h);
+      act(() => latest?.api.maximize("chat-1"));
+      expect(shownFrames()).toEqual(pair.map((window) => frameOf(window as AppWindow)));
+    });
+
+    it("keeps a window maximized on a large screen at full scale on the small one", () => {
+      const resize = prepareResize();
+      window.localStorage.setItem(WS_LS, JSON.stringify(pair));
+      render(<Harness />);
+      resize(SIZE.w, SIZE.h);
+      act(() => latest?.api.maximize("chat-1"));
+      resize(SMALL.w, SMALL.h);
+      expect(latest?.view).toEqual({ zoom: 1, x: 0, y: 0 });
+      expect(latest?.wins?.[0]).toMatchObject({ max: true, w: SMALL.w, h: SMALL.h });
+    });
+  });
+
   it("reports one body-free line for a finished size change, not one for every step", async () => {
     const resize = await openLayout();
     diagnostic.mockClear();

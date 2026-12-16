@@ -204,12 +204,28 @@ function windowFactor(window: AppWindow, screen: CanvasSize): number {
   );
 }
 
+/** The window in front: the highest one that is not minimized. */
+export function topZ(windows: readonly AppWindow[]): AppWindow | null {
+  let front: AppWindow | null = null;
+  for (const window of windows) {
+    if (window.minimized !== true && (front === null || window.z > front.z)) front = window;
+  }
+  return front;
+}
+
+/** A maximized window in front covers the workspace, so nothing of the arrangement is visible. */
+export function hidesArrangement(windows: readonly AppWindow[]): boolean {
+  return topZ(windows)?.max === true;
+}
+
 /**
  * The canvas a screen shows. It is the screen itself as long as every window keeps its usable
  * minimum size. On a smaller screen the canvas stays larger than the screen and the camera zooms
- * out to show all of it, so windows never have to overlap to keep their minimum.
+ * out to show all of it, so windows never have to overlap to keep their minimum. A maximized window
+ * in front needs no larger canvas: zoomed out, its controls would only become too small to use.
  */
 export function canvasForScreen(stored: readonly AppWindow[], screen: CanvasSize): CanvasSize {
+  if (hidesArrangement(stored)) return screen;
   const factor = Math.min(
     LARGEST_CANVAS_FACTOR,
     Math.max(1, ...stored.map((window) => windowFactor(window, screen))),

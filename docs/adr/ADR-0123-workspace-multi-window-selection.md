@@ -115,6 +115,9 @@ arrangement as a whole:
   protects the arrangement, which a resize does not change. The stylesheet's small-screen caps are
   divided by the scene zoom, so they limit what is painted and not the frame before the zoom.
 - A maximized window keeps filling the workspace; the frame it returns to is scaled like any other.
+  While it is in front it covers the arrangement, so the canvas is the workspace itself and the
+  camera does not zoom out for windows nobody sees: its controls stay at full size on a small
+  screen. Restoring it, or bringing another window to the front, shows the arrangement again.
 - A layout saved without a canvas is adopted as placed on the current workspace. If a window would be
   out of reach there while the camera is unmoved, the layout came from a larger screen, and its
   extents become the canvas.

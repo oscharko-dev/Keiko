@@ -87,6 +87,7 @@ import {
 import {
   LARGEST_CANVAS_FACTOR,
   MIN_WORKSPACE_ZOOM,
+  topZ,
   viewportOf,
   type AnchoredCamera,
   type CameraAnchor,
@@ -226,19 +227,6 @@ function clampContentZoom(z: number): number {
 function isFormField(el: Element | null): boolean {
   if (el === null) return false;
   return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT";
-}
-
-function topZ(ws: readonly AppWindow[]): AppWindow | null {
-  let best: AppWindow | null = null;
-  for (const next of ws) {
-    if (next.minimized === true) continue;
-    if (best === null) {
-      best = next;
-      continue;
-    }
-    if (next.z > best.z) best = next;
-  }
-  return best;
 }
 
 function persistList<T>(key: string, value: T, storageScope: string | undefined): void {

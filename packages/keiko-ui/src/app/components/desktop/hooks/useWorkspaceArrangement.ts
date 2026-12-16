@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -19,6 +20,7 @@ import {
   anchorCamera,
   cameraFor,
   canvasForScreen,
+  hidesArrangement,
   sameCanvas,
   sameView,
   showWindows,
@@ -183,6 +185,15 @@ function useResizeArrangement(wsRef: RefObject<HTMLElement | null>, arrange: () 
   }, [arrange, wsRef]);
 }
 
+/** A window that is maximized, restored or covered by another one changes which canvas is needed. */
+function useFrontWindowArrangement(stored: AppWindow[] | null, arrange: () => void): void {
+  const hidden = stored === null ? null : hidesArrangement(stored);
+  // Before the browser paints, so the window never appears at the scale of the other state.
+  useLayoutEffect(() => {
+    if (hidden !== null) arrange();
+  }, [hidden, arrange]);
+}
+
 interface WorkspaceArrangementArgs {
   readonly wsRef: RefObject<HTMLElement | null>;
   readonly viewRef: { readonly current: View };
@@ -190,7 +201,7 @@ interface WorkspaceArrangementArgs {
   readonly placeView: (view: View) => void;
   readonly windows: Pick<
     WorkspaceWindowState,
-    "readStoredWins" | "setWins" | "setStoredWins" | "setCanvas"
+    "storedWins" | "readStoredWins" | "setWins" | "setStoredWins" | "setCanvas"
   >;
   /** Keeps maximized windows on the viewport; returns its input when nothing changes. */
   readonly fitMaximized: (windows: AppWindow[], viewport: ViewportWorld) => AppWindow[];
@@ -250,5 +261,6 @@ export function useWorkspaceArrangement({
     wsRef,
   ]);
   useResizeArrangement(wsRef, arrange);
+  useFrontWindowArrangement(windows.storedWins, arrange);
   return useMemo(() => ({ arrange, adopt }), [arrange, adopt]);
 }

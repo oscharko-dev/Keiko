@@ -28,6 +28,8 @@ const LAYOUT = [
 ];
 // Window edges are rounded to whole pixels, and borders are painted on whole device pixels.
 const TOLERANCE_PX = 2.5;
+// WCAG 2.5.8, target size (minimum).
+const MIN_TARGET_PX = 24;
 
 /** Every edge as a share of the workspace. */
 interface PaintedWindow {
@@ -139,6 +141,24 @@ test("window arrangement @smoke — resizing the browser scales the windows and 
     await expectArrangement(page, arranged);
     await page.reload();
     await expect(windows).toHaveCount(LAYOUT.length);
+    await expectArrangement(page, arranged);
+  });
+
+  await test.step("a window maximized on a small screen keeps full-size controls", async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expectArrangement(page, arranged);
+    const history = page.locator('.window[data-window-id="codingHistory"]');
+    const toggle = history.locator(".win-traffic-maximize");
+    // From the keyboard: in the zoomed-out arrangement the pointer target is small.
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    await expect(history).toHaveAttribute("data-max", "true");
+    await expect
+      .poll(async () => (await toggle.boundingBox())?.height ?? 0)
+      .toBeGreaterThanOrEqual(MIN_TARGET_PX);
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    await expect(history).toHaveAttribute("data-max", "false");
     await expectArrangement(page, arranged);
   });
 
