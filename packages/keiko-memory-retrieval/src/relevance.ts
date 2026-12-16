@@ -1222,6 +1222,21 @@ function attachedTopicEvidence(
   return hasOtherPhrase(mention) ? "withheld" : "absent";
 }
 
+/**
+ * Whether the sentence goes on with the quoted name, as in "the `CI` job" or "`Go` is fast". A
+ * longer quotation, or one that only ends the phrase, is literal text.
+ */
+function isMarkedName(mention: CodingMention, spelling: string, quote: CodingQuotation): boolean {
+  const { sentence, words, next, end } = mention;
+  const following = words[next];
+  return (
+    quote.content === spelling &&
+    following !== undefined &&
+    hasHorizontalGap(sentence, end, following.index) &&
+    (isFiniteVerb(following[0]) || informativeWords(following[0], FUNCTION_WORDS).length > 0)
+  );
+}
+
 /** Whether the words directly around the name make it a label, a played game or other letters. */
 function hasOtherAttachment(
   mention: CodingMention,
@@ -1249,7 +1264,8 @@ function isTechnicalAlias(
   const evidence = attachedTopicEvidence(mention, direct, project, spelling);
   if (evidence === "withheld") return false;
   const named = CANONICAL_DEFINITIONS.has(spelling) || isWrittenName(mention);
-  if (named && !hasInterfaceAction && quote === undefined) return true;
+  const written = quote === undefined || isMarkedName(mention, spelling, quote);
+  if (named && !hasInterfaceAction && written) return true;
   return hasExplicitShortTopic(mention, spelling, quote, direct, project, evidence === "technical");
 }
 

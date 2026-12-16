@@ -3766,7 +3766,9 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   "customer interview" for `CI`. The same holds for "customer interview (CI)". A quoted
   meaning withholds it unless it is an established expansion or written in another script, which
   cannot be compared. The established expansions are a closed list that covers the major European
-  languages; a similar spelling is not enough. Any other unquoted wording is neutral.
+  languages; a similar spelling is not enough. Any other unquoted wording is neutral. A name in quotation marks or backticks is a
+  topic when the sentence goes on with it, as in "the `CI` job"; a quotation that only ends a phrase
+  is literal text.
   A linked alternative needs its own technical proof. A separate predicate does not change the
   preceding technical description. Technical modifiers alone do not qualify a nontechnical
   heading or a label. `Go` counts as a name
