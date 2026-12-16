@@ -233,8 +233,10 @@ function measureCharge(
 ): { readonly charged: number; readonly measured: boolean; readonly errorKind?: string } {
   if (dispatched === false) return { charged: 0, measured: false };
   try {
-    const charged = measuredCharge(pricing, usage, upper);
-    return { charged, measured: usage !== undefined && charged !== upper };
+    const charged = measuredCharge(pricing, usage);
+    return charged === undefined
+      ? { charged: upper, measured: false }
+      : { charged, measured: true };
   } catch (error) {
     return { charged: upper, measured: false, errorKind: errorKindOf(error) };
   }
@@ -243,9 +245,8 @@ function measureCharge(
 function measuredCharge(
   pricing: ModelCapabilityPricing,
   usage: UsageMetadata | undefined,
-  upper: number,
-): number {
-  if (usage === undefined || usage.unmeasuredTokens !== undefined) return upper;
+): number | undefined {
+  if (usage === undefined || usage.unmeasuredTokens !== undefined) return undefined;
   const promptTokens = knownPromptTokenCount(usage);
   if (
     promptTokens === undefined ||
@@ -253,7 +254,7 @@ function measuredCharge(
     usage.completionTokens < 0 ||
     promptTokens + usage.completionTokens === 0
   )
-    return upper;
+    return undefined;
   return cost(pricing, promptTokens, usage.completionTokens);
 }
 

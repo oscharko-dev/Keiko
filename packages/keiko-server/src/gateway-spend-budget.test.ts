@@ -371,6 +371,27 @@ describe("shared persistent model spend admission", () => {
     expect(JSON.stringify(events)).not.toContain(directory);
   });
 
+  it.each([
+    { measured: true, usage: { ...response.usage, promptTokens: 100, completionTokens: 0 } },
+    { measured: false, usage: undefined },
+  ])("records measured $measured when the charge equals the reservation", ({ measured, usage }) => {
+    const embedding: ModelCapability = { ...capability, kind: "embedding", maxOutputTokens: 0 };
+    const hold = budget().reserve(embedding, { ...request, maxOutputTokens: 0 }, "embedding-bound");
+    hold.settle(usage);
+
+    const settlement = events.find((event) => event.op === "gateway.spend.settled");
+    const persisted = expectActivityLogProof(
+      "gateway.spend.settled.line",
+      formatActivityLogProofLine(settlement ?? {}),
+    );
+    expect(persisted).toMatchObject({
+      correlationId: "embedding-bound",
+      chargedNanoUsd: 100_000_000_000,
+      boundExceeded: false,
+      measured,
+    });
+  });
+
   it("settles measured usage once and lets other model sources use the same remaining budget", () => {
     const hold = budget().reserve(capability, request, "workbench");
     hold.settle(response.usage);
