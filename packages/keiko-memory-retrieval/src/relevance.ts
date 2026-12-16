@@ -125,6 +125,11 @@ const LABEL_WORDS = new Set(
 );
 // The other established meaning of the language's name.
 const BOARD_GAME_WORDS = new Set(tokenize("game games brettspiel brettspiele spiel spiele"));
+// Directly before the name these words say that it is played.
+const PLAYED_NAME_CUES = new Set([
+  ...BOARD_GAME_WORDS,
+  ...tokenize("play plays played playing spielen spielst spielt spielte spielten gespielt"),
+]);
 const TECHNICAL_TOPIC_WORDS = new Set(
   tokenize(
     "compiler infrastructure language module modules programming runtime socket sockets " +
@@ -177,11 +182,20 @@ const DESCRIPTION_MODIFIERS: ReadonlySet<string> = new Set(
     " ",
   ),
 );
-// An imperative is never followed by a finite auxiliary, so the word before one is a name.
+// An imperative is never followed by a finite verb, so the word before one is a name. A finite verb
+// is an auxiliary or carries an inflected ending. Plural nouns share the English one, and they follow
+// only a name as well. Adverbs with such an ending do follow the verb.
 const FINITE_AUXILIARIES: ReadonlySet<string> = new Set(
   "is are was has had can could does did will would should ist war hat hatte kann konnte wird wurde soll sollte".split(
     " ",
   ),
+);
+const INFLECTED_ENDING = /(?:[^siu]s|[^e]ed|iert|[bkmz]t|[^g]ht|(?:nn|ng)t|[äöü]\p{L}*t)$/u;
+const VERB_ADVERBS: ReadonlySet<string> = new Set(
+  (
+    "always sometimes perhaps besides across towards afterwards backwards forwards downwards " +
+    "upwards inwards outwards onwards sideways upstairs downstairs indoors outdoors overseas"
+  ).split(" "),
 );
 const PROJECT_LINKS: ReadonlySet<string> = new Set("in within for im fur".split(" "));
 const TOPIC_SCOPE_LINKS: ReadonlySet<string> = new Set([
@@ -666,6 +680,11 @@ function hasOtherRole(role: CodingMention): boolean {
   return expands || quoted || namesOtherReading(role, next);
 }
 
+function isFiniteVerb(word: string): boolean {
+  if (FINITE_AUXILIARIES.has(normalizeMemoryText(word))) return true;
+  return INFLECTED_ENDING.test(word) && word.length > 3 && !VERB_ADVERBS.has(word);
+}
+
 /** Whether the sentence around the capital shows a name, where a verb could not stand. */
 function isWrittenName(mention: CodingMention): boolean {
   const { sentence, words, index, next, start, end } = mention;
@@ -673,11 +692,21 @@ function isWrittenName(mention: CodingMention): boolean {
   if (previous !== undefined && /^,?[\t\p{Zs}]+$/u.test(sentence.slice(endOfWord(previous), start)))
     return true;
   const following = words[next];
+  if (following === undefined) return false;
+  const possessive = /^['’]$/u.test(sentence.slice(end, following.index)) && following[0] === "s";
   return (
-    following !== undefined &&
-    hasHorizontalGap(sentence, end, following.index) &&
-    FINITE_AUXILIARIES.has(codingWord(words, next)) &&
-    !namesOtherReading(mention, next + 1)
+    (possessive ||
+      (hasHorizontalGap(sentence, end, following.index) && isFiniteVerb(following[0]))) &&
+    !namesOtherReading(mention, next)
+  );
+}
+
+function isPlayedName({ sentence, words, index, start }: CodingMention): boolean {
+  const previous = words[index - 1];
+  return (
+    previous !== undefined &&
+    hasHorizontalGap(sentence, endOfWord(previous), start) &&
+    matchesCodingWord(words, index - 1, PLAYED_NAME_CUES)
   );
 }
 
@@ -848,7 +877,7 @@ function isTechnicalAlias(
 ): boolean {
   const cue = precedingTopicCue(mention);
   if (cue !== undefined && isInterfaceOperand(mention, cue)) return false;
-  if (hasAttachedLabel(mention, cue)) return false;
+  if (hasAttachedLabel(mention, cue) || isPlayedName(mention)) return false;
   const project = adjacentProjectNoun(mention);
   const direct = hasDirectTopicRequest(mention, cue);
   const evidence = attachedTopicEvidence(mention, direct, project, spelling);

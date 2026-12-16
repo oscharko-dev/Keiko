@@ -179,6 +179,13 @@ describe("the strict Coding topic floor", () => {
     "Go is slow here.",
     "Go was chosen last year. Why?",
     "Go ist hier langsam.",
+    "Go runs the tests.",
+    "Go handles retries.",
+    "Go compiled quickly.",
+    "Go modules manage our dependencies.",
+    "Go's runtime is small.",
+    "Go läuft im Backend.",
+    "Go kompiliert schnell.",
   ])("recognizes an attached technical reference to Go in %s", (query) => {
     expect(sharedCodingInformativeWordCountInText(query, go)).toBe(1);
   });
@@ -206,6 +213,14 @@ describe("the strict Coding topic floor", () => {
     "Explain the rules of Go, the board game.",
     "Go ist unser Brettspiel.",
     "Our Go game has stones.",
+    "Do you play Go?",
+    "We played Go last night.",
+    "Das Brettspiel Go ist alt.",
+    "Ich spiele Go am Wochenende.",
+    "Go always through review.",
+    "Go test the build.",
+    "Go inspect the logs.",
+    "Go fight the flaky suite.",
     "Go ahead and fix the tests.",
     "Go, check the logs.",
     "Go to the settings page.",

@@ -3753,12 +3753,12 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   standing policy. Coding recall matches exact, case-sensitive short technical terms such as
   `CI` and `DB` in the substantive text, including a decision's stored reason. A written name is its
   topic, and only evidence of another reading withholds it: an interface label, a literal quotation,
-  a different meaning, or `Go` as a verb. An unrecognized wording alone never loses a topic. A
+  a different meaning (also a name that is played), or `Go` as a verb. An unrecognized wording alone never loses a topic. A
   directly addressed
   UI operand or an attached UI name withholds that mention, including a label in a linked apposition.
   An unrelated UI term in a later purpose phrase does not veto an attached technical topic. In an
   interface-action segment, every other alias needs independent technical or request evidence.
-  A new line, separate sentence, or explicit condition bounds that context outside a quotation.
+  A new line that does not follow a comma, a separate sentence, or an explicit condition bounds that context outside a quotation.
   An unmatched opening quote withholds the short aliases it contains through the end of the text.
   A stated meaning ("means", "stands for") or a quoted one must be the established expansion, in
   English or German, or a technical description. Each supported abbreviation has a closed list of
@@ -3767,7 +3767,8 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   A linked alternative needs its own technical proof. A separate predicate does not change the
   preceding technical description. Technical modifiers alone do not qualify a nontechnical
   heading or a label. `Go` counts as a name
-  inside a sentence, where the verb would be lowercase, and before a finite auxiliary. Where a
+  inside a sentence, where the verb would be lowercase, and before a finite verb, a plural
+  noun or a possessive. Where a
   sentence starts, it otherwise needs a direct technical description or an explicit project-use
   phrase. The use verb can
   immediately precede the alias or follow its project phrase. A quoted alias also needs an
