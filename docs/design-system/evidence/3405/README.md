@@ -1426,3 +1426,10 @@ The optional widget catalogs lost the captions of the help screenshots, and four
 in words what their picture showed. The nine Chromium cases passed in the Linux gates image with Node
 26.13.1. The three records were renewed from a clean clone of `88758bd84`, which also contains the
 merge with #4698. The committed captures were kept.
+
+## Keiko's mascot merged with the text-only guides — 2026-12-16 (#4655)
+
+The mascot branch was merged with the window help branch after #4709. The nine Chromium cases passed
+in the Linux gates image with Node 26.13.1. The three records were renewed from a clean clone of
+`7411a48fc`; the Editor bundle record now counts 476 files in the static export. A pixel comparison
+of the 14 captures with the committed ones showed no visible change, so the committed ones were kept.
