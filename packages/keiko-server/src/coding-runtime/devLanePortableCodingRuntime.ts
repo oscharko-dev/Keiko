@@ -234,7 +234,10 @@ export function discoverNpmLaneOpenCode(
   const log = input.activityLog ?? processServerLogSink();
   const correlationId = input.correlationId ?? randomUUID();
   try {
-    const packageRoots = npmLaneRuntimePackageRoots(input, approval.packageName);
+    const { packageRoots, unreadable } = lookupNpmLaneRuntimePackages(
+      { ...input, correlationId },
+      approval.packageName,
+    );
     const judged = judgedInRankOrder(
       packageRoots.map((packageRoot, nearness) =>
         approvedCandidate(
@@ -253,22 +256,14 @@ export function discoverNpmLaneOpenCode(
       ),
     );
     const selected = selectedNpmLanePackage(judged);
-    if (selected === undefined) return { outcome: "inactive" };
+    if (selected === undefined)
+      return unreadable ? refused("payload-tampered") : { outcome: "inactive" };
     settleSignedAdmissions(judged, selected, { log, target, correlationId });
     return selected.discovery;
   } catch (error) {
     // A verification that cannot be completed (an unreadable file, a directory that changed under
     // the walk) is a refusal, and the reason it could not be completed is evidence of its own.
-    emitServerDiagnostic(
-      input.diagnostics,
-      serverDiagnosticFromError({
-        correlationId,
-        operation: "coding.runtime.discover",
-        source: "coding.runtime.discovery",
-        error,
-        redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
-      }),
-    );
+    reportDiscoveryFailure({ ...input, correlationId }, error);
     return refused("payload-tampered");
   }
 }
@@ -390,8 +385,8 @@ function npmLaneSupervisorPlan(input: DevLaneOpenCodeDiscoveryInput):
   if (target !== "windows-x64") return { outcome: "inactive" };
   const approval = (input.npmLaneApprovals ?? NPM_LANE_RUNTIME_APPROVALS)[target];
   if (approval === undefined) return { outcome: "inactive" };
-  const packageRoots = npmLaneRuntimePackageRoots(input, approval.packageName);
-  if (packageRoots.length === 0) return { outcome: "inactive" };
+  const { packageRoots, unreadable } = lookupNpmLaneRuntimePackages(input, approval.packageName);
+  if (packageRoots.length === 0) return { outcome: unreadable ? "refused" : "inactive" };
   const pin = approval.runtimeSupervisor;
   if (pin === undefined) return { outcome: "refused" };
   return { outcome: "found", packageRoots, pin, stepNode: approval.stepNode };
@@ -463,39 +458,35 @@ export function npmLaneRuntimePackageExpected(
  * against under Keiko's own `node_modules` while the operator installs a newer, owner-signed release
  * beside Keiko; both are found, and each is judged on its own (#4698 review).
  */
-function npmLaneRuntimePackageRoots(
+function lookupNpmLaneRuntimePackages(
   input: DevLaneOpenCodeDiscoveryInput,
   packageName: string,
-): readonly string[] {
+): { readonly packageRoots: readonly string[]; readonly unreadable: boolean } {
   const keikoRoot = productionUpdateFacts(input.env).packageRoot;
-  if (keikoRoot === undefined) return [];
+  if (keikoRoot === undefined) return { packageRoots: [], unreadable: false };
   const lookup = createRequire(join(keikoRoot, "package.json")).resolve.paths(packageName) ?? [];
-  const roots: string[] = [];
+  const roots = new Set<string>();
+  let unreadable = false;
   for (const directory of lookup) {
-    const root = installedPackageRoot(input, join(directory, packageName));
-    if (root !== undefined && !roots.includes(root)) roots.push(root);
+    const probe = installedPackageRoot(input, join(directory, packageName));
+    if (probe.kind === "found") roots.add(probe.root);
+    if (probe.kind === "unreadable") unreadable = true;
   }
-  return roots;
+  return { packageRoots: [...roots], unreadable };
 }
 
-/**
- * One lookup candidate's real package root, or none. Existence and the real path are two reads, so
- * npm may remove or replace a copy between them: a copy that is absent or vanished (`ENOENT`,
- * `ENOTDIR`) is simply not installed, and any other failure, a permission error on the manifest
- * included, is reported body-free while the remaining copies are still judged (#4698 review).
- */
+/** npm may remove a copy between the two probes. Access failures remain a verification refusal. */
 function installedPackageRoot(
   input: DevLaneOpenCodeDiscoveryInput,
   candidate: string,
-): string | undefined {
+): { readonly kind: "found"; readonly root: string } | { readonly kind: "absent" | "unreadable" } {
   try {
-    // A stat, not `existsSync`: an unreadable manifest is an install that is present but cannot be
-    // judged, which is evidence, never the same answer as a missing package (#4698 review).
     statSync(join(candidate, "package.json"));
-    return realpathSync(candidate);
+    return { kind: "found", root: realpathSync(candidate) };
   } catch (error) {
-    if (!isNotFoundError(error)) reportDiscoveryFailure(input, error);
-    return undefined;
+    if (isNotFoundError(error)) return { kind: "absent" };
+    reportDiscoveryFailure(input, error);
+    return { kind: "unreadable" };
   }
 }
 

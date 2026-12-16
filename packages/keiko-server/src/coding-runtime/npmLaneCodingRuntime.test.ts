@@ -586,6 +586,33 @@ describe("npm-lane OpenCode discovery", () => {
     expect(records[0]).toMatchObject({ correlationId: "manifest-4698" });
   });
 
+  it.each([
+    ["manifest access", "manifest", "EACCES"],
+    ["loading the package directory", "directory", "EPERM"],
+  ] as const)("refuses the only installed package when %s fails", (_name, probe, code) => {
+    const install = globalInstall();
+    const root = dirname(install.runtimeRoot);
+    if (probe === "manifest") statFailures.set(join(root, "package.json"), code);
+    else realpathFailures.set(root, code);
+    const records: ServerDiagnosticRecord[] = [];
+
+    expect(
+      discoverNpmLaneOpenCode({
+        env: install.env,
+        platform: "darwin",
+        arch: "arm64",
+        npmLaneApprovals: { "macos-arm64": install.approval },
+        correlationId: "unreadable-runtime",
+        diagnostics: { record: (record) => records.push(record) },
+      }),
+    ).toEqual({ outcome: "refused", reason: "payload-tampered" });
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      operation: "coding.runtime.discover",
+      correlationId: "unreadable-runtime",
+    });
+  });
+
   // #4698 review: a digest says nothing about the mode; a copy that cannot start never runs.
   it.skipIf(process.platform === "win32")(
     "refuses a copy whose OpenCode or secure-read helper is not executable",
@@ -769,6 +796,17 @@ describe("npm-lane OpenCode discovery on Windows", () => {
       });
       // Not the approved bytes, at the same size: no copy matches the pin.
       expect(locate(windowsInstall("supervisor-bin4ry"))).toEqual({ outcome: "refused" });
+    });
+
+    it("distinguishes an unreadable supervisor package from a missing package", () => {
+      const install = windowsInstall();
+      const manifest = join(dirname(install.runtimeRoot), "package.json");
+
+      statFailures.set(manifest, "EACCES");
+      expect(locate(install)).toEqual({ outcome: "refused" });
+
+      statFailures.set(manifest, "ENOENT");
+      expect(locate(install)).toEqual({ outcome: "inactive" });
     });
 
     it("does not look at the OpenCode payload", () => {
