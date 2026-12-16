@@ -55199,6 +55199,18 @@
               "required": false
             },
             {
+              "name": "runtimeStartupFsOperation",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "runtimeStartupPathRole",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "semanticCandidateCount",
               "type": "integer",
               "dataClass": "count",

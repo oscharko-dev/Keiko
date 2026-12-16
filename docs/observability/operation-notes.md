@@ -1426,6 +1426,10 @@ An unexpected OpenCode exit before readiness also records a closed `runtimeStart
 16 KiB of startup stderr and 2 KiB per line, then keeps only a category for a recognized error or
 the status of the inspection. Supervisor and resource refusals keep their own diagnostics. The
 failed npm admission receipt retains the closed startup classification for its matching run.
+A Windows AppContainer filesystem denial may also identify a fixed file operation and one
+path role from the admitted launch. Ambiguous, malformed, incomplete or out-of-scope paths
+leave the role absent. The diagnostic and the failed npm receipt carry only these closed
+values and the startup classification.
 
 A runtime Git `status` reads the repository once: its facts and its answer come from the same raw
 scan. `git.raw-status.conversion-settled` (and `.conversion-failed`) additionally carry `listingMs`,

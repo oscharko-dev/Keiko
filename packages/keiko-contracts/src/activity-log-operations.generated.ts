@@ -55739,6 +55739,28 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "unclassified-startup-output",
         ],
       },
+      runtimeStartupFsOperation: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: [
+          "access",
+          "mkdir",
+          "open",
+          "read",
+          "realpath",
+          "rename",
+          "stat",
+          "unlink",
+          "write",
+        ],
+      },
+      runtimeStartupPathRole: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["run-config", "run-state", "run-home", "run-temp", "workspace", "runtime-image"],
+      },
       diagnosticOutcome: {
         type: "string",
         dataClass: "closed-enum",
