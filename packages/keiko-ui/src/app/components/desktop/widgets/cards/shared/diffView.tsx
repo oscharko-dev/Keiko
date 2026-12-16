@@ -233,7 +233,7 @@ function DiffLineView({ line, lang, kindLabel, labels, spans }: DiffLineViewProp
   const sign = gutterSign(line.kind);
   const cls = line.kind === "ctx" ? "" : ` rv-${line.kind}`;
   return (
-    <div className={`rv-line${cls}`}>
+    <div className={`rv-line${cls} ${lineCommentStyles.cmpDiffLine ?? ""}`}>
       <span className={`rv-sr-only ${CHROME_CLASS}`}>
         {kindLabel ?? lineKindLabel(line.kind, labels)}
       </span>

@@ -223,7 +223,7 @@ import { ConnectedScopePill } from "./ConnectedScopePill";
 import { ConnectorScopePill } from "./ConnectorScopePill";
 
 import { useFollowNewest } from "@/lib/useFollowNewest";
-import { ComposerShell, composerEnterSubmits } from "./composer/ComposerShell";
+import { COMPOSER_WRAP_CLASS, ComposerShell, composerEnterSubmits } from "./composer/ComposerShell";
 import { MarkdownComposer } from "./composer/MarkdownComposer";
 import type { ComposerInputHandle, ComposerKeyEvent } from "./composer/composer-editor-types";
 import {
@@ -2490,7 +2490,7 @@ function ComposerContextControls({
   const compactModelTip = status ?? t("chat.model.change");
 
   return (
-    <div className="cmp-bar-model">
+    <div className={`cmp-bar-model ${COMPOSER_WRAP_CLASS}`}>
       <AttachButton model={selectedModelCapability} onFiles={onAttachFiles} />
       <div
         className={`cmp-model mono ui-tip ${controlsNarrow ? "cmp-model-compact" : (composerParts.cmpModelChip ?? "")}`}
@@ -2888,7 +2888,7 @@ function ComposerBar({
   );
 
   return (
-    <div className={`cmp-bar${barCompact ? " cmp-bar-compact" : ""}`}>
+    <div className={`cmp-bar ${COMPOSER_WRAP_CLASS}${barCompact ? " cmp-bar-compact" : ""}`}>
       {/* Issue #147: real AttachButton replaces the placeholder "Attach (coming soon)" button.
           uiux-fix F040 C207 — tell the button whether ANY configured model can attach, so its
           sr-only hint does not suggest a model switch that cannot succeed. */}
@@ -2899,7 +2899,7 @@ function ComposerBar({
         controlsNarrow={controlsNarrow}
       />
       <VoiceDictationWaveform controller={dictation} visible={voiceDictationVisible} />
-      <div className="cmp-bar-main">
+      <div className={`cmp-bar-main ${COMPOSER_WRAP_CLASS}`}>
         {/* Issue #495 — capability-gated dictation. Rendered only when the deployment advertises
             speech-to-text and the browser can capture audio; a no-voice deployment shows no mic at
             all so the composer stays clean and fully text-capable (AC1). The button is STT dictation

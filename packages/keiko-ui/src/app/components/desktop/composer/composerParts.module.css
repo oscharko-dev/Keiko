@@ -3,9 +3,7 @@
 
 /* Keep the action group intact on the next line when both groups cannot fit. The control
    widths vary with the run state, text size, language, and available connectors. */
-.cmpComposerFooter > :global(.cmp-bar:not(.cmp-bar-voice-dialog)),
-.cmpComposerFooter :global(.cmp-bar-model),
-.cmpComposerFooter :global(.cmp-bar-main:not(.cmp-bar-main-voice-dialog)) {
+.cmpComposerFooter .cmpComposerWrap {
   flex-wrap: wrap;
   max-inline-size: 100%;
 }

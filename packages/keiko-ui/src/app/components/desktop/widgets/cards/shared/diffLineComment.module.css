@@ -1,5 +1,5 @@
 /* The button is the number cell. Only rows with a reference target need the extra height. */
-:global(.rv-line):has(> .cmp-diff-line-comment) {
+.cmpDiffLine:has(> .cmp-diff-line-comment) {
   align-items: center;
 }
 

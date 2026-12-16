@@ -13,6 +13,8 @@ import type { ComposerKeyEvent } from "./composer-editor-types";
 import { clipboardFiles } from "./clipboardFiles";
 import styles from "./composerParts.module.css";
 
+export const COMPOSER_WRAP_CLASS = styles.cmpComposerWrap ?? "";
+
 /**
  * The one composer shell every conversational surface renders: the input stack (optional content
  * above the textarea, the textarea itself, optional content below it) and the footer row. The
