@@ -114,9 +114,14 @@ function isCodingAlias(spelling: string): boolean {
   return spelling === "Go" || CANONICAL_DEFINITIONS.has(spelling);
 }
 const CODING_WORD = /[\p{L}\p{M}\p{N}_]+/gu;
+const SENTENCE_END = /[.!?;](?=\s|$)/u;
 // A line break after a comma continues the phrase.
-const CODING_CONTEXT_BOUNDARY =
-  /[.!?;](?=\s|$)|(?<!,[\t ]?\r?)[\r\n]|(?<=\s)(?:when|while|if|wenn|während|sobald)(?=\s)/giu;
+const LINE_BREAK = /(?<!,[\t ]?\r?)[\r\n]/u;
+const CONDITION = /(?<=\s)(?:when|while|if|wenn|während|sobald)(?=\s)/u;
+const CODING_CONTEXT_BOUNDARY = new RegExp(
+  [SENTENCE_END, LINE_BREAK, CONDITION].map(({ source }) => source).join("|"),
+  "giu",
+);
 const LABEL_WORDS = new Set(
   tokenize(
     "button buttons caption captions icon icons indicator label labels option screen toggle toolbar " +
