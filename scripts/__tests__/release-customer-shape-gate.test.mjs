@@ -22,6 +22,7 @@ import {
   assertNpmRuntimeRunStart,
   npmRuntimeCandidateIdentity,
   npmRuntimeInstalledPath,
+  npmWorkspaceSelectionPost,
   NPM_WORKSPACE_SELECTION_ERROR_CODES,
   qualifiedNpmArtifactSet,
   withNpmRuntimeFailureEvidence,
@@ -583,6 +584,33 @@ describe("fresh npm workspace selection evidence", () => {
         expect(output).not.toContain(privateText);
     } finally {
       await fixture.close();
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps an unknown selection path out of the receipt", async () => {
+    const f = failureOutputFixture();
+    try {
+      writeSelectionActivity(f);
+      await expect(
+        withNpmRuntimeFailureEvidence(f, async (progress) => {
+          progress.stage = "workspace-selection";
+          const post = npmWorkspaceSelectionPost(progress, async () => ({
+            status: 503,
+            requestId: null,
+            readBody: () => refusal(503, "LOCK_CONTENTION").body,
+          }));
+          await post("/api/synthetic-private-path", {});
+          throw new Error("refused");
+        }),
+      ).rejects.toThrow(/^the installed npm runtime did not qualify$/u);
+      const output = readFileSync(f.diagnosticPath, "utf8");
+      expect(output).not.toContain("synthetic-private");
+      expect(JSON.parse(output)).toMatchObject({
+        workspaceSelectionFailure: { operation: "[redacted]", status: 503 },
+        timeline: [],
+      });
+    } finally {
       rmSync(f.root, { recursive: true, force: true });
     }
   });

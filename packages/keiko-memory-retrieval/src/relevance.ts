@@ -192,9 +192,11 @@ const DESCRIPTION_MODIFIERS: ReadonlySet<string> = new Set(
 // is an auxiliary or carries an inflected ending. Plural nouns share the English one, and they follow
 // only a name as well. Adverbs with such an ending do follow the verb.
 const FINITE_AUXILIARIES: ReadonlySet<string> = new Set(
-  "is are was has had can could does did will would should ist war hat hatte kann konnte wird wurde soll sollte".split(
-    " ",
-  ),
+  (
+    "is are was were has have had can could does did will would should " +
+    "ist sind war waren hat haben hatte hatten kann konnen konnte konnten wird werden wurde wurden " +
+    "soll sollen sollte sollten"
+  ).split(" "),
 );
 const INFLECTED_ENDING = /(?:[^siu]s|[^e]ed|iert|[bkmz]t|[^g]ht|(?:nn|ng)t)$/u;
 const VERB_ADVERBS: ReadonlySet<string> = new Set(
@@ -824,6 +826,15 @@ function isDescribedName(mention: CodingMention, gap: string): boolean {
   );
 }
 
+/** "Go tool is fine" and "Go Module" continue the name with a noun, which a command cannot do. */
+function isNounSubject({ sentence, words, next }: CodingMention, noun: RegExpExecArray): boolean {
+  return (
+    /^\p{Lu}\p{Ll}/u.test(noun[0]) ||
+    (areAdjacentWords(sentence, noun, words[next + 1]) &&
+      FINITE_AUXILIARIES.has(codingWord(words, next + 1)))
+  );
+}
+
 /** Whether the sentence around the capital shows a name, where a verb could not stand. */
 function isWrittenName(mention: CodingMention): boolean {
   const { sentence, words, index, next, start, end } = mention;
@@ -837,7 +848,8 @@ function isWrittenName(mention: CodingMention): boolean {
   return (
     possessive ||
     isDescribedName(mention, gap) ||
-    (hasHorizontalGap(sentence, end, following.index) && isFiniteVerb(following[0]))
+    (hasHorizontalGap(sentence, end, following.index) &&
+      (isFiniteVerb(following[0]) || isNounSubject(mention, following)))
   );
 }
 

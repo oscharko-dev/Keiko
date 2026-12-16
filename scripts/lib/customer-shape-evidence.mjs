@@ -877,7 +877,7 @@ export async function assertNpmRuntimeRunStart(dispatch, recordFailure) {
  */
 export function npmWorkspaceSelectionPost(progress, dispatch) {
   return async (path, body) => {
-    const operation = NPM_WORKSPACE_SELECTION_OPERATIONS.get(path);
+    const operation = NPM_WORKSPACE_SELECTION_OPERATIONS.get(path) ?? "[redacted]";
     progress.workspaceSelection = { operation };
     const { status, readBody, requestId } = await dispatch(path, body);
     const json = await readQualificationJson(readBody);
@@ -889,7 +889,6 @@ export function npmWorkspaceSelectionPost(progress, dispatch) {
 function npmWorkspaceSelectionEvidence({ stage, workspaceSelection }) {
   if (stage !== "workspace-selection" || workspaceSelection === undefined) return undefined;
   const { operation, status, requestId } = workspaceSelection;
-  if (operation === undefined) return undefined;
   const failure = isHttpStatus(status)
     ? {
         operation,
