@@ -4,12 +4,12 @@ import { sqliteErrorLike } from "./sqlite-corruption.js";
 /** The caller validates the stable private path. Never raw-read or unlink its SQLite inode. */
 export function acquireSqliteFileGuard(
   path: string,
-  afterOpen?: () => void,
+  afterOpen?: (guard: DatabaseSync) => void,
   waitForBusy = false,
 ): DatabaseSync | undefined {
   const guard = new DatabaseSync(path);
   try {
-    afterOpen?.();
+    afterOpen?.(guard);
     // SQLite's busy handler blocks the Node thread. Only synchronous connector custody opts in.
     guard.exec(
       waitForBusy

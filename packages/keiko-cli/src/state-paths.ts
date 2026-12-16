@@ -1168,7 +1168,22 @@ const toolResultsSubtree: OwnedSubtree = {
   childSubtree: NO_CHILD,
 };
 
+const evidenceGuardsSubtree: OwnedSubtree = {
+  category: "evidence",
+  whole: false,
+  ownsFile: (name): boolean => name === ".manifest-reclaim.sqlite",
+  childSubtree: NO_CHILD,
+};
+
+const privateEvidenceSubtree: OwnedSubtree = {
+  category: "evidence",
+  whole: false,
+  ownsFile: (): boolean => false,
+  childSubtree: (name) => (name === "guards" ? evidenceGuardsSubtree : undefined),
+};
+
 function evidenceChildSubtree(name: string): OwnedSubtree | undefined {
+  if (name === ".keiko") return privateEvidenceSubtree;
   if (name === QI_SUBDIR) return qiSubtree;
   if (name === FIGMA_VAULT_SUBDIR) return figmaVaultSubtree;
   if (name === TOOL_RESULTS_SUBDIR) return toolResultsSubtree;

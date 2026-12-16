@@ -39,7 +39,26 @@ const REAPER_FIXTURE = String.raw`
   import fs from "node:fs";
   import { syncBuiltinESMExports } from "node:module";
   import { join } from "node:path";
-  const [module, dir] = process.argv.slice(1);
+  const [module, dir, inspectReaders] = process.argv.slice(1);
+  const { PathDeniedError, readWorkspaceFile } = await import("@oscharko-dev/keiko-workspace");
+  const { createNodeEvidenceStore } = await import(module);
+  const workspace = {
+    root: dir, selectedRoot: dir, testFramework: "unknown",
+    sourceDirs: [], testDirs: [], languages: [], ignoreLines: [],
+  };
+  const privateGuard = ".keiko/guards/.manifest-reclaim.sqlite";
+  const store = createNodeEvidenceStore(dir);
+  function inspectSameProcessReaders() {
+    const path = fs.existsSync(join(dir, privateGuard)) ? privateGuard : ".manifest-reclaim.sqlite";
+    if (store.get("run-1") !== "[1]" || store.list().join() !== "run-1") process.exit(3);
+    try {
+      readWorkspaceFile(workspace, path);
+    } catch (error) {
+      if (error instanceof PathDeniedError) return;
+      throw error;
+    }
+    fs.writeSync(1, "guard-was-readable\n");
+  }
   const lockPath = join(fs.realpathSync(dir), "run-1.lock");
   const rm = fs.rmSync;
   let reaping = true;
@@ -50,19 +69,22 @@ const REAPER_FIXTURE = String.raw`
   fs.rmSync = (path, ...args) => {
     if (reaping && path === lockPath) {
       reaping = false;
+      if (inspectReaders === "inspect-readers") inspectSameProcessReaders();
       wait("reaping");
     }
     return rm(path, ...args);
   };
   syncBuiltinESMExports();
-  const { createNodeEvidenceStore } = await import(module);
-  createNodeEvidenceStore(dir).update("run-1", (existing) => {
+  store.update("run-1", (existing) => {
     wait("writing");
     return existing + "a";
   });
 `;
 
-function startReaper(dir: string): {
+function startReaper(
+  dir: string,
+  inspectReaders = false,
+): {
   readonly reach: (phase: string) => Promise<void>;
   readonly advance: () => void;
   readonly exited: Promise<readonly [number | null, NodeJS.Signals | null]>;
@@ -71,7 +93,14 @@ function startReaper(dir: string): {
   const moduleUrl = new URL("../dist/store.js", import.meta.url).href;
   const child = spawn(
     process.execPath,
-    ["--input-type=module", "-e", REAPER_FIXTURE, moduleUrl, dir],
+    [
+      "--input-type=module",
+      "-e",
+      REAPER_FIXTURE,
+      moduleUrl,
+      dir,
+      ...(inspectReaders ? ["inspect-readers"] : []),
+    ],
     {
       stdio: ["pipe", "pipe", "inherit"],
     },
@@ -145,7 +174,8 @@ describe("acquireManifestLock — non-blocking reclaim (GEN-PERF-PERSISTENCE-007
 
     expect(store.update?.("run-1", (existing) => `${existing ?? "[]"},2`)).toMatch(/run-1\.json$/);
     expect(store.get("run-1")).toBe("[1],2");
-    expect(readdirSync(dir).sort()).toEqual([".manifest-reclaim.sqlite", "run-1.json"]);
+    expect(readdirSync(dir).sort()).toEqual([".keiko", "run-1.json"]);
+    expect(readdirSync(join(dir, ".keiko", "guards"))).toEqual([".manifest-reclaim.sqlite"]);
   });
 
   it("reports an unreadable lock without treating it as an abandoned owner", () => {
@@ -285,7 +315,9 @@ describe("acquireManifestLock — mutual exclusion across processes", () => {
       const lockPath = join(dir, "run-1.lock");
       const stamp = "2147483646\n";
       writeFileSync(lockPath, stamp);
-      const guard = join(dir, ".manifest-reclaim.sqlite");
+      const guardRoot = join(dir, ".keiko", "guards");
+      mkdirSync(guardRoot, { recursive: true, mode: 0o700 });
+      const guard = join(guardRoot, ".manifest-reclaim.sqlite");
       const other = join(dir, ".kept");
       if (kind === "hardlinked") {
         writeFileSync(other, "", { mode: 0o600 });
@@ -304,14 +336,14 @@ describe("acquireManifestLock — mutual exclusion across processes", () => {
     },
   );
 
-  it("keeps a second writer out throughout reclamation and the replacement update", async () => {
+  it("keeps readers from releasing recovery and excludes another writer through replacement", async () => {
     const dir = freshDir();
     const store = createNodeEvidenceStore(dir);
     const lockPath = join(dir, "run-1.lock");
     const stamp = "2147483646\n";
     store.put("run-1", "[1]");
     writeFileSync(lockPath, stamp);
-    const reaper = startReaper(dir);
+    const reaper = startReaper(dir, true);
     const append = vi.fn((existing: string | undefined) => `${existing ?? "[]"}b`);
     try {
       await reaper.reach("reaping");

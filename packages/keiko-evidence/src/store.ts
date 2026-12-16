@@ -17,14 +17,17 @@ import {
   readFileSync,
   openSync,
   lstatSync,
+  mkdirSync,
   rmSync,
   writeSync,
   type Stats,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { sortedStrings } from "@oscharko-dev/keiko-contracts/runtime/stable-order";
+import { assertSqliteStatePath } from "@oscharko-dev/keiko-security/fs-hardening";
+import { acquireSqliteFileGuard } from "@oscharko-dev/keiko-security/sqlite-file-guard";
 import { resolveWithinWorkspace, type WorkspaceFs } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { PostRenameFsyncError, replaceViaDurableTempFile } from "./durable-write.js";
@@ -416,18 +419,34 @@ function sqliteLockContended(error: unknown): boolean {
   return typeof code === "number" && SQLITE_LOCK_CONTENTION.has(code & 0xff);
 }
 
+function privateReclaimGuardPath(realBase: string): string {
+  const internal = resolveWithinWorkspace(realBase, ".keiko");
+  const directory = resolveWithinWorkspace(internal, "guards");
+  const path = resolveWithinWorkspace(directory, MANIFEST_RECLAIM_GUARD);
+  assertPrivateReclaimParent(realBase);
+  assertSqliteStatePath(path);
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  assertPrivateReclaimParent(internal);
+  assertPrivateReclaimParent(directory);
+  assertSqliteStatePath(path);
+  return path;
+}
+
+function useMemoryGuardJournal(guard: DatabaseSync): void {
+  const journal = guard.prepare("PRAGMA journal_mode = MEMORY").get();
+  if (journal?.journal_mode !== "memory") throw new EvidenceWriteError(RECLAIM_UNAVAILABLE);
+}
+
 function reclaimWithGuard(realBase: string, reclaim: () => boolean): boolean {
   try {
-    assertPrivateReclaimParent(realBase);
-    const path = resolveWithinWorkspace(realBase, MANIFEST_RECLAIM_GUARD);
+    const path = privateReclaimGuardPath(realBase);
     if (lstatSync(path, { throwIfNoEntry: false }) === undefined) seedReclaimGuard(path);
     const opened = assertReclaimGuard(path);
-    // Keep this stable lock file. SQLite releases its writer reservation on close or process death.
+    // Raw opens in this process can drop SQLite locks on POSIX. The .keiko path is denied to
+    // workspace readers, even when the evidence root itself sits in an ordinary project folder.
     // Only the stale generation check and unlink run under the reservation, with no SQL writes.
-    using guard = new DatabaseSync(path);
-    const journal = guard.prepare("PRAGMA journal_mode = MEMORY").get();
-    if (journal?.journal_mode !== "memory") throw new EvidenceWriteError(RECLAIM_UNAVAILABLE);
-    guard.exec("BEGIN IMMEDIATE");
+    using guard = acquireSqliteFileGuard(path, useMemoryGuardJournal);
+    if (guard === undefined) return false;
     const held = assertReclaimGuard(path);
     if (held.dev !== opened.dev || held.ino !== opened.ino)
       throw new EvidenceWriteError(RECLAIM_UNAVAILABLE);

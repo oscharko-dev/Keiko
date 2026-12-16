@@ -778,6 +778,21 @@ describe("scanRuntimeState — runtime-state manifest", () => {
     expect(scan.retained.some((r) => r.relPath.startsWith("user-dir/"))).toBe(false);
   });
 
+  it("owns only the exact EvidenceStore recovery guard in its private directory", () => {
+    const stateDir = seedRuntimeState(makeRoot());
+    const guard = "evidence/.keiko/guards/.manifest-reclaim.sqlite";
+    const neighbor = "evidence/.keiko/guards/customer.sqlite";
+    const lookalike = `${guard}.backup`;
+    mkdirSync(join(stateDir, "evidence", ".keiko", "guards"), { recursive: true });
+    for (const artifact of [guard, neighbor, lookalike]) touch(join(stateDir, artifact));
+
+    const scan = scanRuntimeState(stateDir);
+    expect(categoryOf(scan, guard)).toBe("evidence");
+    expect(scan.retained.map(({ relPath }) => relPath)).toEqual(
+      expect.arrayContaining([neighbor, lookalike]),
+    );
+  });
+
   it("retains customer lookalikes in known evidence, QI, and vault directories", () => {
     const stateDir = seedRuntimeState(makeRoot());
     touch(join(stateDir, "evidence", "manual export.json"));
