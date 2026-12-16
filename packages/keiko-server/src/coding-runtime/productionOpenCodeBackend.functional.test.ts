@@ -68,7 +68,6 @@ import { createNativeWebSearch } from "./nativeWebSearch.js";
 import * as nativeBackend from "./devLaneRuntimeProcessBackend.js";
 import { createVerificationRunnerManager } from "../editor/verificationRunner.js";
 import type { VerificationRunnerManager } from "../editor/verificationRunner.js";
-import { canonicalManagedRootPath } from "../task-workspace/managed-root.js";
 import type { ActiveWorkspaceView } from "../task-workspace/types.js";
 import { createCodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
 import { createCodingRuntimeEditorMutationLeaseBroker } from "./codingRuntimeEditorMutationLeaseCoordinator.js";
@@ -2327,7 +2326,6 @@ async function setupWorkspace(
   roots.push(root);
   const repository = join(root, "repository");
   startRepository = repository;
-  const managedRoot = canonicalManagedRootPath(join(root, ...managedRootSegments));
   mkdirSync(repository, { recursive: true });
   git(repository, ["init", "-q", "-b", "main"]);
   git(repository, ["config", "user.email", "functional@keiko.example"]);
@@ -2346,7 +2344,7 @@ async function setupWorkspace(
   git(repository, ["add", "."]);
   git(repository, ["commit", "-q", "-m", "fixture"]);
   const evidence = memoryEvidence(new Map());
-  const owners = createFunctionalTaskWorkspaceOwners(managedRoot, evidence);
+  const owners = createFunctionalTaskWorkspaceOwners(join(root, ...managedRootSegments), evidence);
   const script: ScriptState = { mode: "productive", calls: 0, old: OLD, next: NEW };
   const workspace = await provisionFunctionalTaskWorkspace(owners, repository, "task-2258");
   const target = join(workspace, "src", "example.ts");
@@ -2361,7 +2359,7 @@ async function setupWorkspace(
     instances: owners.instances,
     activePointerStore: owners.activePointerStore,
     evidenceStore: evidence,
-    managedRoot,
+    managedRoot: owners.managedRoot,
     workspace,
     target,
     outside,
