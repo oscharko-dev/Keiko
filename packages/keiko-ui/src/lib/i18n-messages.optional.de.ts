@@ -3455,6 +3455,15 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.connectors.manage": "Verwalten",
   "chat.connectors.mcpUnavailable":
     "Diese Laufzeit kann keine eingerichteten MCP-Server verwenden.",
+  "chat.connectors.mcpMappedChecking":
+    "Keiko prüft, welche MCP-Server diese Laufzeit verwenden kann…",
+  "chat.connectors.mcpMappedNamedTools": "Füge in den MCP-Einstellungen benannte Tools hinzu.",
+  "chat.connectors.mcpMappedNameTooLong":
+    "Wähle in den MCP-Einstellungen kürzere Tool-Namen oder benenne den Server um.",
+  "chat.connectors.mcpMappedNameUnsupported":
+    "Benenne den Server in den MCP-Einstellungen um, damit sein Name nicht mit keiko_ beginnt.",
+  "chat.connectors.mcpMappedServerMissing":
+    "Prüfe in den MCP-Einstellungen, ob der Server aktiviert ist.",
   "chat.connectors.noServers": "Keine MCP-Server eingerichtet",
   "chat.connectors.mcpLoadFailed": "MCP-Server konnten nicht geladen werden.",
   "chat.connectors.jiraAdministrationWaiting":

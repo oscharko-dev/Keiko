@@ -1299,7 +1299,10 @@ describe("production OpenCode backend composition", () => {
     }
   });
 
-  it("refuses a Windows Settings automatic-only catalog at admission", () => {
+  it.each([
+    { kind: "automatic-only", discovery: "automatic" as const, tools: {} },
+    { kind: "long mapped alias", tools: { ["t".repeat(64)]: "read" as const } },
+  ])("refuses a Windows Settings $kind server at admission", ({ discovery, tools }) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-windows-automatic-")));
     const input = runInput(root);
     const backend = createProductionOpenCodeBackend({
@@ -1310,9 +1313,9 @@ describe("production OpenCode backend composition", () => {
           name: "docs",
           description: undefined,
           enabled: true,
-          discovery: "automatic",
+          ...(discovery === undefined ? {} : { discovery }),
           transport: { kind: "remote", url: "https://docs.example.test/mcp" },
-          tools: {},
+          tools,
         },
       ],
       mcpRelay: createMcpCredentialRelay(),

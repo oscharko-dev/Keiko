@@ -676,7 +676,10 @@
             policy. When the runtime requires explicit selection, every switch starts off. Switching
             all servers on keeps those exact names for Start. A server added later stays off until
             the person selects it. A runtime without configured MCP support offers no server
-            switches. The menu says “This runtime cannot use configured MCP servers.”
+            switches. The menu says “This runtime cannot use configured MCP servers.” Each server
+            switch follows its Settings eligibility for this runtime. Ineligible servers show the
+            Settings change needed. A server already picked stays visible and can be removed. New
+            picks wait for the current Settings read. A failed read offers Load again.
           </p>
           <p>
             Chat and Coding Workbench keep the last Jira rows visible while the list reloads. A

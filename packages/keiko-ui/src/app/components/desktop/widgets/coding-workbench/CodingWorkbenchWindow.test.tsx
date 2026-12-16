@@ -145,9 +145,18 @@ vi.mock("../../hooks/useChatSession", async (importOriginal) => ({
   useGatewayModelCatalogSettled: (): boolean => catalogRefreshMock.settled,
 }));
 const mcpServerChoices = vi.hoisted(() => ({
-  servers: [] as readonly { readonly name: string; readonly state: "connected" }[],
+  servers: [] as readonly {
+    readonly name: string;
+    readonly state: "connected";
+    readonly mappedEligibility?: "eligible";
+  }[],
   loading: false,
   failed: false,
+  catalogStatus: "confirmed" as const,
+  admitMappedPick: (name: string): boolean =>
+    mcpServerChoices.servers.some(
+      (server) => server.name === name && server.mappedEligibility === "eligible",
+    ),
   reload: (): void => undefined,
 }));
 vi.mock("../../useMcpServerChoices", () => ({
@@ -1365,11 +1374,13 @@ describe("CodingWorkbenchWindow", () => {
     "starts with only the explicitly selected server after %s",
     async (prior, { onTestFinished }) => {
       const user = userEvent.setup();
-      mcpServerChoices.servers = [{ name: "wiki", state: "connected" }];
+      mcpServerChoices.servers = [
+        { name: "wiki", state: "connected", mappedEligibility: "eligible" },
+      ];
       if (prior !== "single server") {
         mcpServerChoices.servers = [
           ...mcpServerChoices.servers,
-          { name: "build", state: "connected" },
+          { name: "build", state: "connected", mappedEligibility: "eligible" },
         ];
       }
       const state = liveState();

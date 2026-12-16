@@ -3272,6 +3272,13 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Separately allow changes to shared Jira configuration, such as screens and monitoring, for this selected Pod. Ordinary Jira writes continue to follow the chosen mode. Full access does not enable instance administration; Jira's own permissions still apply.",
   "chat.connectors.manage": "Manage",
   "chat.connectors.mcpUnavailable": "This runtime cannot use configured MCP servers.",
+  "chat.connectors.mcpMappedChecking": "Checking which MCP servers this runtime can use…",
+  "chat.connectors.mcpMappedNamedTools": "Add named tools in MCP Settings.",
+  "chat.connectors.mcpMappedNameTooLong":
+    "Choose shorter tool names or rename the server in MCP Settings.",
+  "chat.connectors.mcpMappedNameUnsupported":
+    "Rename the server in MCP Settings to remove the reserved keiko_ prefix.",
+  "chat.connectors.mcpMappedServerMissing": "Check whether this server is enabled in MCP Settings.",
   "chat.connectors.noServers": "No MCP servers set up",
   "chat.connectors.mcpLoadFailed": "MCP servers could not be loaded.",
   "chat.connectors.jiraAdministrationWaiting":

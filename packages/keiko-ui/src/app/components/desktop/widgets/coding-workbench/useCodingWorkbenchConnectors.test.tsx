@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { AtlassianConnectorMetadata } from "@/lib/atlassian-connectors-api";
 
-import type { McpServerChoice } from "../../useMcpServerChoices";
+import type { McpServerCatalogStatus, McpServerChoice } from "../../useMcpServerChoices";
 import { offeredCodingWorkbenchPodTools } from "@/lib/coding-workbench-live-state";
 import { useCodingWorkbenchConnectors, withPodTools } from "./useCodingWorkbenchConnectors";
 
@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
     servers: [] as readonly McpServerChoice[],
     loading: false,
     failed: false,
+    catalogStatus: "confirmed" as McpServerCatalogStatus,
+    admitMappedPick: vi.fn<(name: string) => boolean>(),
     reload: vi.fn(),
   },
 }));
@@ -62,12 +64,20 @@ beforeEach(() => {
   github.list.mockResolvedValue([]);
   mocks.servers = {
     servers: [
-      { name: "wiki", state: "connected" },
-      { name: "build", state: "idle" },
-      { name: "alpha", state: "idle" },
+      { name: "wiki", state: "connected", mappedEligibility: "eligible" },
+      { name: "build", state: "idle", mappedEligibility: "eligible" },
+      { name: "alpha", state: "idle", mappedEligibility: "eligible" },
     ],
     loading: false,
     failed: false,
+    catalogStatus: "confirmed",
+    admitMappedPick: vi.fn(
+      (name: string): boolean =>
+        mocks.servers.catalogStatus === "confirmed" &&
+        mocks.servers.servers.some(
+          (server) => server.name === name && server.mappedEligibility === "eligible",
+        ),
+    ),
     reload: vi.fn(),
   };
 });
@@ -375,6 +385,21 @@ describe("the MCP servers the person picks for the next run", () => {
     rerender("explicit");
     expect(result.current.mcpServers).toEqual([]);
     expect(result.current.menu.configuredMcpSelection).toBe("explicit");
+  });
+
+  it("uses the current mapped catalog for additions through a saved chooser callback", async () => {
+    const { result } = renderHook(() => useCodingWorkbenchConnectors(list, "explicit"));
+    await waitFor(() => expect(result.current.menu.loading).toBe(false));
+    const update = result.current.menu.onServersChange;
+    act(() => update(["wiki"]));
+    expect(result.current.mcpServers).toEqual(["wiki"]);
+
+    mocks.servers.catalogStatus = "checking";
+    act(() => update(["wiki", "build"]));
+    expect(result.current.mcpServers).toEqual(["wiki"]);
+
+    act(() => update(["build"]));
+    expect(result.current.mcpServers).toEqual([]);
   });
 
   it("keeps the server selection independent of the Pod pick", async () => {

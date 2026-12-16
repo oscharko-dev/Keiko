@@ -1,6 +1,5 @@
 import { codingToolCallIdFromActionId } from "./codingToolIpc.js";
-import { mcpToolAction } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
-import { isGatewayMappedMcpToolName } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
+import { gatewayMappedMcpServerEligibility } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import { OPENCODE_MCP_READINESS_MAX_MS } from "./opencodeNativeMcpReadiness.js";
 import type { NativeMcpMutationJournal } from "./opencodeNativeMcpMutationJournal.js";
 import { sidecarExecutedMcpServers } from "./opencodeNativeMcp.js";
@@ -869,14 +868,6 @@ function mappedMcpInputs(
   };
 }
 
-function mappedMcpServerAdmitted(server: McpServerDefinition): boolean {
-  const tools = Object.keys(server.tools);
-  return (
-    tools.length > 0 &&
-    tools.every((tool) => isGatewayMappedMcpToolName(mcpToolAction(server.name, tool)))
-  );
-}
-
 /** Admission and standalone launch use the same frozen configured-server selection. */
 function admittedOpenCodeMcpRequest(
   input: QualifiedMcpBackendInput,
@@ -893,7 +884,9 @@ function admittedOpenCodeMcpRequest(
       ? {
           ...snapshot,
           mcpServerDefinitions: Object.freeze(
-            snapshot.mcpServerDefinitions.filter(mappedMcpServerAdmitted),
+            snapshot.mcpServerDefinitions.filter(
+              (server) => gatewayMappedMcpServerEligibility(server) === "eligible",
+            ),
           ),
         }
       : snapshot;
