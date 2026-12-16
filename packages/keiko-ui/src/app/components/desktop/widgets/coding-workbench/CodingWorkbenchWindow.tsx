@@ -846,6 +846,24 @@ function useWorkspaceReadAfterBranchMove(
   }, [runId, moveKey, refreshWorkspace]);
 }
 
+interface WorkbenchContextControlsProps {
+  readonly repositoryRoot: string | null;
+  readonly selectedBranch: string | undefined;
+  readonly runIsActive: boolean;
+  readonly runWorkspace: CodingWorkbenchRunWorkspaceBinding;
+  readonly activeWorkspace: WorkbenchWorkspaceApi;
+  readonly mutationPending: boolean;
+  readonly onSelectRepository: (root: string) => void;
+  readonly onSelectBranch: (branch: string, repositoryRoot: string | null) => void;
+  readonly onOpenGit: (target: CodingWorkbenchGitTarget) => void;
+  readonly location: WorkbenchExecutionLocation;
+  readonly offeredLocations: readonly WorkbenchExecutionLocation[] | undefined;
+  readonly onSelectLocation: (location: WorkbenchExecutionLocation) => void;
+  readonly placement?: "composer" | "setup";
+  readonly catalogRefresh: CatalogRefreshProps;
+  readonly requestSelection: WorkbenchExecutionLocationState["requestSelection"];
+}
+
 function WorkbenchContextControls({
   repositoryRoot,
   selectedBranch,
@@ -861,22 +879,8 @@ function WorkbenchContextControls({
   onSelectLocation,
   placement = "composer",
   catalogRefresh,
-}: {
-  readonly repositoryRoot: string | null;
-  readonly selectedBranch: string | undefined;
-  readonly runIsActive: boolean;
-  readonly runWorkspace: CodingWorkbenchRunWorkspaceBinding;
-  readonly activeWorkspace: WorkbenchWorkspaceApi;
-  readonly mutationPending: boolean;
-  readonly onSelectRepository: (root: string) => void;
-  readonly onSelectBranch: (branch: string, repositoryRoot: string | null) => void;
-  readonly onOpenGit: (target: CodingWorkbenchGitTarget) => void;
-  readonly location: WorkbenchExecutionLocation;
-  readonly offeredLocations: readonly WorkbenchExecutionLocation[] | undefined;
-  readonly onSelectLocation: (location: WorkbenchExecutionLocation) => void;
-  readonly placement?: "composer" | "setup";
-  readonly catalogRefresh: CatalogRefreshProps;
-}): ReactNode {
+  requestSelection,
+}: WorkbenchContextControlsProps): ReactNode {
   const branch = runIsActive
     ? runDisplayedBranch(runWorkspace, activeWorkspace)
     : displayedExecutionBranch(activeWorkspace, repositoryRoot, selectedBranch, placement);
@@ -885,13 +889,22 @@ function WorkbenchContextControls({
       root={repositoryRoot}
       branch={branch}
       locked={runIsActive || mutationPending || activeWorkspace.switching}
-      onSelect={onSelectRepository}
+      onSelect={(root) => {
+        requestSelection({ kind: "repository", root });
+        onSelectRepository(root);
+      }}
       // The branch is chosen for the repository this window shows, which may be the active
       // binding's rather than one the window selected itself (#4491).
-      onSelectBranch={(chosen) => onSelectBranch(chosen, repositoryRoot)}
+      onSelectBranch={(chosen) => {
+        requestSelection({ kind: "branch", root: repositoryRoot, branch: chosen });
+        onSelectBranch(chosen, repositoryRoot);
+      }}
       location={location}
       offeredLocations={offeredLocations}
-      onSelectLocation={onSelectLocation}
+      onSelectLocation={(chosen) => {
+        requestSelection({ kind: "location", root: repositoryRoot, location: chosen });
+        onSelectLocation(chosen);
+      }}
       onOpenGit={() => onOpenGit(repositoryGitTarget(repositoryRoot))}
       placement={placement}
       {...catalogRefresh}
@@ -1156,12 +1169,7 @@ function locationSelectionPending(
   history: CodingTaskSession,
   selection: string | undefined,
 ): boolean {
-  return (
-    workspaceBindingPendingOf(workspace) ||
-    workspace.runHold !== undefined ||
-    history.pending ||
-    selection !== undefined
-  );
+  return workspaceBindingPendingOf(workspace) || history.pending || selection !== undefined;
 }
 
 function useCheckoutRefresh(
@@ -1577,6 +1585,7 @@ export function CodingWorkbenchWindow({
     branchDenied: branchInventory.denied,
     workspaceLoading: locationSelectionPending(activeWorkspace, history, historySelection),
     workspaceError: activeWorkspace.readFailed,
+    workspaceHold: activeWorkspace.runHold,
     runIsActive,
     locationsPending: executionLocationsPending(state),
     activationTrigger,
@@ -2627,6 +2636,7 @@ function WorkbenchColumns(
       onSelectLocation={onSelectLocation}
       onOpenGit={onOpenGit}
       catalogRefresh={catalogRefreshOf(locationState)}
+      requestSelection={locationState.requestSelection}
     />
   );
   // #3873: a run restored after a reload keeps its settlement and its captured conversation.
@@ -2652,6 +2662,7 @@ function WorkbenchColumns(
               onOpenGit={onOpenGit}
               placement="setup"
               catalogRefresh={catalogRefreshOf(locationState)}
+              requestSelection={locationState.requestSelection}
             />
           )}
           selectedRoot={repositoryRoot ?? undefined}

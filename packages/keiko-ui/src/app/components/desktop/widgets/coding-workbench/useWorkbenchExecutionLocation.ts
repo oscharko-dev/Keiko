@@ -18,6 +18,8 @@ import { ApiError, fetchGitStatus, fetchProjects } from "@/lib/api";
 import { selectFolderWorkspace, selectLocalCheckout } from "@/lib/task-workspace-api";
 import { bindVerifiedTaskWorkspace } from "@/lib/verified-task-workspace-binding";
 import { PRIMARY_WORKBENCH_SLOT, useWorkbenchSlot } from "@/lib/workbench-slot";
+import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
+import type { RestoredWorkspaceRunHold } from "@/lib/verified-task-workspace-restore";
 import { secureRandomId } from "@/lib/secure-random";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
@@ -134,6 +136,15 @@ async function bindWorktree(
   throw new Error(`WORKTREE_BIND_${result.stage}`);
 }
 
+export type WorkbenchLocationSelection =
+  | { readonly kind: "repository"; readonly root: string }
+  | { readonly kind: "branch"; readonly root: string | null; readonly branch: string }
+  | {
+      readonly kind: "location";
+      readonly root: string | null;
+      readonly location: WorkbenchExecutionLocation;
+    };
+
 export interface WorkbenchExecutionLocationState {
   readonly ready: boolean;
   readonly pending: boolean;
@@ -154,6 +165,8 @@ export interface WorkbenchExecutionLocationState {
    * the repository catalog reads again whenever this flips, so its notice follows (#4491).
    */
   readonly unbound: boolean;
+  readonly requestSelection: (target: WorkbenchLocationSelection) => void;
+  readonly retrySelection: () => void;
   readonly retry: () => void;
 }
 
@@ -191,6 +204,8 @@ interface LocationInput {
   readonly branchDenied: boolean;
   readonly workspaceLoading: boolean;
   readonly workspaceError: boolean;
+  readonly workspaceHold?: RestoredWorkspaceRunHold | undefined;
+  readonly selectionIntent?: WorkspaceSelectionIntent | undefined;
   readonly runIsActive: boolean;
   /**
    * The runtime has not yet said which work locations it can confine (#4068). Until it does, no
@@ -204,12 +219,106 @@ interface LocationInput {
   readonly refresh: () => Promise<boolean>;
 }
 
+interface WorkspaceSelectionScope {
+  readonly workbenchSlot: number;
+  readonly redemptions: number;
+  readonly workspaceId: string | undefined;
+}
+
+type WorkspaceSelectionTarget =
+  | WorkbenchLocationSelection
+  | {
+      readonly kind: "retry";
+      readonly root: string | null;
+      readonly key: string;
+    };
+
+interface WorkspaceSelectionIntent {
+  readonly owner: WorkspaceSelectionScope;
+  readonly target: WorkspaceSelectionTarget;
+  readonly previousKey: string;
+}
+
+function locationSelectionKey(input: LocationInput): string {
+  return [input.root ?? "", input.branch ?? "", input.location, String(input.folderMode)].join(
+    "\0",
+  );
+}
+
+function matchesWorkspaceSelection(
+  target: WorkspaceSelectionTarget,
+  current: LocationInput,
+): boolean {
+  if (target.root !== current.root) return false;
+  switch (target.kind) {
+    case "repository":
+      return true;
+    case "branch":
+      return target.branch === current.branch;
+    case "location":
+      return target.location === current.location;
+    case "retry":
+      return target.key === locationSelectionKey(current);
+  }
+}
+
+function useWorkspaceSelectionIntent(
+  input: LocationInput,
+  workbenchSlot: number,
+): {
+  readonly selectionIntent: WorkspaceSelectionIntent | undefined;
+  readonly requestSelection: (target: WorkbenchLocationSelection) => void;
+  readonly requestRetry: (failedIntent: WorkspaceSelectionIntent | undefined) => boolean;
+  readonly settled: (intent: WorkspaceSelectionIntent) => void;
+} {
+  const redemptions = useCodingAppSessionRedemptions();
+  const workspaceId = input.activeInstance?.workspaceId;
+  const owner = useMemo(
+    (): WorkspaceSelectionScope => ({ workbenchSlot, redemptions, workspaceId }),
+    [workbenchSlot, redemptions, workspaceId],
+  );
+  const currentOwner = useRef<WorkspaceSelectionScope | null>(null);
+  const [intent, setIntent] = useState<WorkspaceSelectionIntent | undefined>(undefined);
+  const key = locationSelectionKey(input);
+  const matched = intent !== undefined && matchesWorkspaceSelection(intent.target, input);
+  useLayoutEffect(() => {
+    currentOwner.current = owner;
+    return (): void => {
+      currentOwner.current = null;
+    };
+  }, [owner]);
+  useLayoutEffect(() => {
+    if (
+      intent !== undefined &&
+      (intent.owner !== owner || (!matched && intent.previousKey !== key))
+    )
+      setIntent(undefined);
+  }, [intent, key, matched, owner]);
+
+  const settled = useCallback((finished: WorkspaceSelectionIntent): void => {
+    setIntent((current) => (current === finished ? undefined : current));
+  }, []);
+  return {
+    selectionIntent: matched && intent.owner === owner ? intent : undefined,
+    requestSelection: (target): void => {
+      if (currentOwner.current === owner && !matchesWorkspaceSelection(target, input))
+        setIntent({ owner, target, previousKey: key });
+    },
+    requestRetry: (failedIntent): boolean => {
+      if (currentOwner.current !== owner || failedIntent?.owner !== owner) return false;
+      setIntent({ owner, target: { kind: "retry", root: input.root, key }, previousKey: key });
+      return true;
+    },
+    settled,
+  };
+}
+
 function useStableLocationInput(input: LocationInput): LocationInput {
   const fields = useStableLocationFields(input);
-  const { workbenchSlot } = input;
+  const { workbenchSlot, workspaceHold, selectionIntent } = input;
   return useMemo(
-    () => (workbenchSlot === undefined ? fields : { ...fields, workbenchSlot }),
-    [fields, workbenchSlot],
+    () => ({ ...fields, workbenchSlot, workspaceHold, selectionIntent }),
+    [fields, selectionIntent, workbenchSlot, workspaceHold],
   );
 }
 
@@ -272,14 +381,8 @@ function selectionChanged(previous: LocationInput, current: LocationInput): bool
   );
 }
 
-function shouldBind(
-  input: LocationInput,
-  ready: boolean,
-  errorKey: string | null,
-  key: string,
-): boolean {
+function selectionCanBind(input: LocationInput): boolean {
   return (
-    !ready &&
     input.locationsPending !== true &&
     !input.branchLoading &&
     !input.branchError &&
@@ -287,26 +390,16 @@ function shouldBind(
     !input.workspaceError &&
     !input.runIsActive &&
     input.root !== null &&
-    errorKey !== key
+    (input.workspaceHold === undefined || input.selectionIntent !== undefined) &&
+    !bindingReady(input.activeInstance, input.root, input.branch, input.location, input.folderMode)
   );
 }
 
 function selectionNeedsBinding(previous: LocationInput, current: LocationInput): boolean {
   return (
     !selectionChanged(previous, current) &&
-    current.locationsPending !== true &&
-    !current.branchLoading &&
-    !current.branchError &&
-    !current.workspaceLoading &&
-    !current.workspaceError &&
-    !current.runIsActive &&
-    !bindingReady(
-      current.activeInstance,
-      current.root,
-      current.branch,
-      current.location,
-      current.folderMode,
-    )
+    previous.selectionIntent === current.selectionIntent &&
+    selectionCanBind(current)
   );
 }
 
@@ -320,24 +413,66 @@ function reportBindingFailure(error: unknown, attemptCorrelationId: string): voi
   });
 }
 
+interface BindingFailure {
+  readonly key: string;
+  readonly reason: LocationFailureReason | undefined;
+  readonly intent: WorkspaceSelectionIntent | undefined;
+}
+
+interface BindingAttemptProgress {
+  readonly handled: {
+    readonly key: string;
+    readonly intent?: WorkspaceSelectionIntent | undefined;
+  } | null;
+  readonly failure: BindingFailure | null;
+  readonly pending: boolean;
+}
+
+const IDLE_BINDING_ATTEMPT: BindingAttemptProgress = {
+  handled: null,
+  failure: null,
+  pending: false,
+};
+
 interface BindingAttempt {
   readonly input: LocationInput;
   readonly key: string;
   readonly latest: RefObject<LocationInput>;
-  readonly inFlight: RefObject<string | null>;
-  readonly setPending: Dispatch<SetStateAction<boolean>>;
-  readonly setErrorKey: Dispatch<SetStateAction<string | null>>;
-  readonly setErrorReason: Dispatch<SetStateAction<LocationFailureReason | undefined>>;
-  readonly setSelectionEpoch: Dispatch<SetStateAction<number>>;
+  readonly inFlight: RefObject<boolean>;
+  readonly setAttempt: Dispatch<SetStateAction<BindingAttemptProgress>>;
+  readonly settleIntent: (intent: WorkspaceSelectionIntent) => void;
   /** Where the window took its repository from: the closed trigger of the activation it requests. */
   readonly activationTrigger: ClientCodingWorkbenchActivationTrigger | undefined;
 }
 
+async function bindSelectedWorkspace(
+  input: LocationInput,
+  root: string,
+  branch: string,
+  correlationId: string,
+): Promise<void> {
+  const { workbenchSlot } = input;
+  if (input.folderMode) {
+    await selectFolderWorkspace({ root, requestedBy: OPERATOR, correlationId, workbenchSlot });
+  } else if (input.location === "local") {
+    await selectLocalCheckout({
+      root,
+      branch,
+      requestedBy: OPERATOR,
+      correlationId,
+      workbenchSlot,
+    });
+  } else {
+    await bindWorktree(root, branch, correlationId, workbenchSlot);
+  }
+}
+
 async function runBindingAttempt(attempt: BindingAttempt): Promise<void> {
-  const { input, key, latest, inFlight, setPending, setErrorKey, setSelectionEpoch } = attempt;
-  const { setErrorReason } = attempt;
+  const { input, key, latest, inFlight, setAttempt } = attempt;
   if (input.root === null) return;
   const correlationId = newClientCorrelationId();
+  let failure: BindingFailure | null | undefined;
+  let dispatchedIntent: WorkspaceSelectionIntent | undefined;
   try {
     // A folder has no branch to resolve: it is bound in place as it is.
     const branch = input.folderMode
@@ -350,54 +485,58 @@ async function runBindingAttempt(attempt: BindingAttempt): Promise<void> {
       });
       return;
     }
-    reportCodingWorkbenchActivationRequested(attempt.activationTrigger, correlationId);
-    if (input.folderMode) {
-      await selectFolderWorkspace({
-        root: input.root,
-        requestedBy: OPERATOR,
-        correlationId,
-        workbenchSlot: input.workbenchSlot,
-      });
-    } else if (input.location === "local") {
-      await selectLocalCheckout({
-        root: input.root,
-        branch,
-        requestedBy: OPERATOR,
-        correlationId,
-        workbenchSlot: input.workbenchSlot,
-      });
-    } else {
-      await bindWorktree(input.root, branch, correlationId, input.workbenchSlot);
-    }
+    reportCodingWorkbenchActivationRequested(
+      input.selectionIntent === undefined ? attempt.activationTrigger : "window-selection",
+      correlationId,
+    );
+    dispatchedIntent = input.selectionIntent;
+    await bindSelectedWorkspace(input, input.root, branch, correlationId);
+    // A failed read of an applied selection requires a new read rather than another write.
+    dispatchedIntent = undefined;
     if (!(await input.refresh())) throw new Error("WORKSPACE_REFRESH_UNAVAILABLE");
-    setErrorKey(null);
+    failure = null;
   } catch (error) {
     reportBindingFailure(error, correlationId);
-    setErrorReason(locationFailureReason(error));
-    setErrorKey(key);
+    failure = { key, reason: locationFailureReason(error), intent: dispatchedIntent };
   } finally {
-    inFlight.current = null;
-    setPending(false);
-    if (selectionChanged(input, latest.current)) setSelectionEpoch((epoch) => epoch + 1);
+    inFlight.current = false;
+    if (input.selectionIntent !== undefined) attempt.settleIntent(input.selectionIntent);
+    setAttempt((previous) => ({
+      ...previous,
+      failure: failure === undefined ? previous.failure : failure,
+      pending: false,
+    }));
   }
 }
 
 interface BindingAttemptState {
   readonly pending: boolean;
-  readonly errorKey: string | null;
-  readonly errorReason: LocationFailureReason | undefined;
+  readonly failure: BindingFailure | null;
   readonly handledKey: string | null;
   readonly retry: () => void;
 }
 
-function useBindingAttempt(input: LocationInput, ready: boolean, key: string): BindingAttemptState {
+function selectionStillNeedsAttempt(
+  attempt: BindingAttemptProgress,
+  input: LocationInput,
+  key: string,
+): boolean {
+  const { handled, failure } = attempt;
+  const intent = input.selectionIntent;
+  const alreadyHandled =
+    handled?.key === key && (intent === undefined || intent === handled.intent);
+  return !alreadyHandled && failure?.key !== key && selectionCanBind(input);
+}
+
+function useBindingAttempt(
+  input: LocationInput,
+  ready: boolean,
+  key: string,
+  settleIntent: BindingAttempt["settleIntent"],
+): BindingAttemptState {
   const stableInput = useStableLocationInput(input);
-  const [pending, setPending] = useState(false);
-  const [selectionEpoch, setSelectionEpoch] = useState(0);
-  const [handledKey, setHandledKey] = useState<string | null>(null);
-  const [errorKey, setErrorKey] = useState<string | null>(null);
-  const [errorReason, setErrorReason] = useState<LocationFailureReason | undefined>(undefined);
-  const inFlight = useRef<string | null>(null);
+  const [attempt, setAttempt] = useState(IDLE_BINDING_ATTEMPT);
+  const inFlight = useRef(false);
   const latest = useRef(stableInput);
   useLayoutEffect(() => {
     latest.current = stableInput;
@@ -405,37 +544,38 @@ function useBindingAttempt(input: LocationInput, ready: boolean, key: string): B
   const { refresh, workspaceError, branchError, activationTrigger } = input;
   useEffect(() => {
     if (ready) {
-      setHandledKey(key);
+      setAttempt((previous) =>
+        previous.handled?.key === key ? previous : { ...previous, handled: { key } },
+      );
       return;
     }
-    if (
-      handledKey === key ||
-      !shouldBind(stableInput, ready, errorKey, key) ||
-      inFlight.current !== null
-    )
-      return;
-    setHandledKey(key);
-    inFlight.current = key;
-    setPending(true);
+    if (inFlight.current || !selectionStillNeedsAttempt(attempt, stableInput, key)) return;
+    inFlight.current = true;
+    setAttempt({
+      ...attempt,
+      handled: { key, intent: stableInput.selectionIntent },
+      pending: true,
+    });
     void runBindingAttempt({
       input: stableInput,
       key,
       latest,
       inFlight,
-      setPending,
-      setErrorKey,
-      setErrorReason,
-      setSelectionEpoch,
+      setAttempt,
+      settleIntent,
       activationTrigger,
     });
-  }, [errorKey, handledKey, stableInput, key, ready, selectionEpoch, activationTrigger]);
+  }, [attempt, stableInput, key, ready, settleIntent, activationTrigger]);
   const retry = useCallback((): void => {
-    setHandledKey(null);
-    setErrorKey(null);
-    setSelectionEpoch((epoch) => epoch + 1);
+    setAttempt((previous) => ({ ...previous, handled: null, failure: null }));
     if (workspaceError || branchError) void refresh();
   }, [refresh, workspaceError, branchError]);
-  return { pending, errorKey, errorReason, handledKey, retry };
+  return {
+    pending: attempt.pending,
+    failure: attempt.failure,
+    handledKey: attempt.handled?.key ?? null,
+    retry,
+  };
 }
 
 function bindingError(
@@ -446,9 +586,12 @@ function bindingError(
   attempt: BindingAttemptState,
 ): boolean {
   return (
-    attempt.errorKey === key ||
+    attempt.failure?.key === key ||
     input.workspaceError ||
-    (!ready && !pending && (input.branchError || attempt.handledKey === key))
+    (!ready &&
+      !pending &&
+      input.workspaceHold === undefined &&
+      (input.branchError || attempt.handledKey === key))
   );
 }
 
@@ -463,7 +606,7 @@ function failureReason(
   error: boolean,
   unbound: boolean,
 ): { readonly reason?: LocationFailureReason } {
-  const named = attempt.errorKey === key ? attempt.errorReason : undefined;
+  const named = attempt.failure?.key === key ? attempt.failure.reason : undefined;
   const reason = named ?? (error && unbound ? "unbound" : undefined);
   return reason === undefined ? {} : { reason };
 }
@@ -526,8 +669,35 @@ function selectionReady(input: LocationInput): boolean {
     input.locationsPending !== true &&
     !input.workspaceLoading &&
     !input.workspaceError &&
+    input.workspaceHold === undefined &&
     bindingReady(input.activeInstance, input.root, input.branch, input.location, input.folderMode)
   );
+}
+
+function locationRetries(
+  input: LocationInput,
+  requestRetry: (failedIntent: WorkspaceSelectionIntent | undefined) => boolean,
+  attempt: BindingAttemptState,
+  key: string,
+  recheck: () => Promise<void>,
+): Pick<WorkbenchExecutionLocationState, "retrySelection" | "retry"> {
+  const retry = (): void => {
+    void recheck();
+    attempt.retry();
+  };
+  return {
+    retrySelection: (): void => {
+      const failedIntent = attempt.failure?.key === key ? attempt.failure.intent : undefined;
+      if (input.workspaceHold !== undefined && !requestRetry(failedIntent)) {
+        void input.refresh();
+        return;
+      }
+      retry();
+    },
+    retry: (): void => {
+      if (input.workspaceHold === undefined) retry();
+    },
+  };
 }
 
 export function useWorkbenchExecutionLocation(
@@ -546,15 +716,17 @@ export function useWorkbenchExecutionLocation(
   // The primary Workbench sends its requests exactly as before: no slot named.
   const slot = useWorkbenchSlot();
   const workbenchSlot = slot === PRIMARY_WORKBENCH_SLOT ? undefined : slot;
+  const choice = useWorkspaceSelectionIntent(rawInput, slot);
   const input = {
     ...rawInput,
+    selectionIntent: choice.selectionIntent,
     activeInstance: unbound ? null : rawInput.activeInstance,
     workbenchSlot,
     refresh,
   };
-  const key = `${input.root ?? ""}\0${input.branch ?? ""}\0${input.location}\0${String(input.folderMode)}\0${String(unbound)}`;
+  const key = locationSelectionKey(input) + "\0" + String(unbound);
   const ready = selectionReady(input);
-  const attempt = useBindingAttempt(input, ready, key);
+  const attempt = useBindingAttempt(input, ready, key, choice.settled);
   const pending =
     attempt.pending ||
     input.locationsPending === true ||
@@ -568,9 +740,7 @@ export function useWorkbenchExecutionLocation(
     denied: bindingDenied(error, input),
     ...failureReason(attempt, key, error, unbound),
     unbound,
-    retry: (): void => {
-      void recheck();
-      attempt.retry();
-    },
+    requestSelection: choice.requestSelection,
+    ...locationRetries(input, choice.requestRetry, attempt, key, recheck),
   };
 }

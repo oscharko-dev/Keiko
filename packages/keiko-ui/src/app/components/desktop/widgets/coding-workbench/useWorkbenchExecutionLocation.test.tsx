@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import { ApiError } from "@/lib/api";
+import { notifyCodingAppSessionChanged } from "@/lib/coding-app-session-client";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import type { ReactNode } from "react";
@@ -64,6 +65,204 @@ describe("the location a runtime can confine", () => {
     expect(activeExecutionLocation(null, "/repo", "local", ["worktree"])).toBe("worktree");
     expect(activeExecutionLocation(local, "/repo", undefined, ["worktree"])).toBe("worktree");
     expect(activeExecutionLocation(managed, "/repo", undefined, ["worktree"])).toBe("worktree");
+  });
+});
+
+const heldCheckout = {
+  root: "/repo",
+  branch: "main",
+  location: "local" as const,
+  activeInstance: {
+    ...managed,
+    workspaceId: "workspace-1",
+    executionLocation: "local",
+    taskBranch: "main",
+  } as WorkspaceInstance,
+  workspaceLoading: false,
+  workspaceError: false,
+  branchLoading: false,
+  branchError: false,
+  branchDenied: false,
+  runIsActive: false,
+  folderMode: false,
+  refresh,
+};
+
+describe("workspace selection during a Coding hold", () => {
+  it.each(["retained-undo", "runtime-slot-held"] as const)(
+    "holds Start and automatic binding while a deliberate target goes through the guard after %s",
+    async (workspaceHold) => {
+      mocks.selectLocalCheckout.mockResolvedValue({});
+      const initial = { ...heldCheckout, workspaceHold };
+      const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+        initialProps: initial,
+      });
+
+      expect(result.current.ready).toBe(false);
+      expect(result.current.pending).toBe(false);
+      await act(async () => rerender({ ...initial, root: "/automatic" }));
+      expect(mocks.selectLocalCheckout).not.toHaveBeenCalled();
+
+      act(() => {
+        result.current.requestSelection({ kind: "repository", root: "/free" });
+        rerender({ ...initial, root: "/free" });
+      });
+      await waitFor(() =>
+        expect(mocks.selectLocalCheckout).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ root: "/free", branch: "main" }),
+        ),
+      );
+      expect(result.current.ready).toBe(false);
+    },
+  );
+
+  it.each(["re-pair", "retarget", "workspace change", "slot change"] as const)(
+    "does not reuse a pending deliberate choice after %s",
+    async (change) => {
+      mocks.selectLocalCheckout.mockResolvedValue({});
+      const initial = { ...heldCheckout, workspaceHold: "retained-undo" as const };
+      const target = { ...initial, root: "/chosen", branchLoading: true };
+      let slot = 1;
+      const wrapper = ({ children }: { readonly children: ReactNode }): ReactNode => (
+        <WorkbenchSlotProvider slot={slot}>{children}</WorkbenchSlotProvider>
+      );
+      const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+        initialProps: initial,
+        wrapper,
+      });
+      act(() => {
+        result.current.requestSelection({ kind: "repository", root: "/chosen" });
+        rerender(target);
+      });
+      expect(mocks.selectLocalCheckout).not.toHaveBeenCalled();
+
+      if (change === "re-pair") act(() => notifyCodingAppSessionChanged());
+      if (change === "retarget") act(() => rerender({ ...target, root: "/other" }));
+      if (change === "workspace change") {
+        act(() =>
+          rerender({
+            ...target,
+            activeInstance: { ...target.activeInstance, workspaceId: "workspace-2" },
+          }),
+        );
+      }
+      if (change === "slot change") {
+        slot = 2;
+        act(() => rerender(target));
+        slot = 1;
+      }
+      await act(async () => rerender({ ...target, branchLoading: false }));
+      expect(mocks.selectLocalCheckout).not.toHaveBeenCalled();
+      expect(result.current.ready).toBe(false);
+    },
+  );
+
+  it("lets a deliberate branch choice use its existing checkout guard", async () => {
+    mocks.selectLocalCheckout.mockResolvedValue({});
+    const initial = { ...heldCheckout, workspaceHold: "retained-undo" as const };
+    const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+      initialProps: initial,
+    });
+    act(() => {
+      result.current.requestSelection({ kind: "branch", root: "/repo", branch: "topic" });
+      rerender({ ...initial, branch: "topic" });
+    });
+    await waitFor(() =>
+      expect(mocks.selectLocalCheckout).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ root: "/repo", branch: "topic" }),
+      ),
+    );
+    expect(result.current.ready).toBe(false);
+  });
+
+  it("lets a deliberate worktree choice use the guarded binding sequence for its slot", async () => {
+    mocks.bindVerifiedTaskWorkspace.mockResolvedValue({ ok: true });
+    const initial = {
+      ...heldCheckout,
+      location: "local" as "local" | "worktree",
+      workspaceHold: "retained-undo" as const,
+    };
+    const wrapper = ({ children }: { readonly children: ReactNode }): ReactNode => (
+      <WorkbenchSlotProvider slot={1}>{children}</WorkbenchSlotProvider>
+    );
+    const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+      initialProps: initial,
+      wrapper,
+    });
+    act(() => {
+      result.current.requestSelection({ kind: "location", root: "/repo", location: "worktree" });
+      rerender({ ...initial, location: "worktree" });
+    });
+    await waitFor(() =>
+      expect(mocks.bindVerifiedTaskWorkspace).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ root: "/repo", baseBranch: "main", workbenchSlot: 1 }),
+      ),
+    );
+    expect(result.current.ready).toBe(false);
+  });
+
+  it("surfaces the BFF refusal for an explicit target held by another run", async () => {
+    mocks.selectLocalCheckout.mockRejectedValue(
+      new ApiError("RUN_ACTIVE", "Run holds the target.", 409),
+    );
+    const initial = { ...heldCheckout, workspaceHold: "retained-undo" as const };
+    const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+      initialProps: initial,
+    });
+    act(() => {
+      result.current.requestSelection({ kind: "repository", root: "/busy" });
+      rerender({ ...initial, root: "/busy" });
+    });
+    await waitFor(() => expect(result.current.error).toBe(true));
+    expect(result.current.reason).toBe("run-active");
+    expect(result.current.ready).toBe(false);
+    expect(refresh).not.toHaveBeenCalled();
+
+    await act(async () => result.current.retry());
+    expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce();
+    expect(result.current.reason).toBe("run-active");
+    mocks.selectLocalCheckout.mockResolvedValue({});
+    await act(async () => result.current.retrySelection());
+    await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledTimes(2));
+  });
+
+  it("rechecks a stale held workspace read without binding the automatic target", async () => {
+    mocks.selectLocalCheckout.mockResolvedValue({});
+    const initial = {
+      ...heldCheckout,
+      root: "/automatic",
+      workspaceError: true,
+      workspaceHold: "retained-undo" as const,
+    };
+    const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+      initialProps: initial,
+    });
+    expect(result.current.error).toBe(true);
+    await act(async () => result.current.retrySelection());
+    await act(async () => rerender({ ...initial, workspaceError: false }));
+
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(mocks.selectLocalCheckout).not.toHaveBeenCalled();
+    expect(result.current.ready).toBe(false);
+  });
+
+  it("rechecks after the read that followed a successful selection instead of repeating the write", async () => {
+    mocks.selectLocalCheckout.mockResolvedValue({});
+    refresh.mockResolvedValueOnce(false);
+    const initial = { ...heldCheckout, workspaceHold: "retained-undo" as const };
+    const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+      initialProps: initial,
+    });
+    act(() => {
+      result.current.requestSelection({ kind: "repository", root: "/chosen" });
+      rerender({ ...initial, root: "/chosen" });
+    });
+    await waitFor(() => expect(result.current.error).toBe(true));
+    await act(async () => result.current.retrySelection());
+
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce();
+    expect(result.current.ready).toBe(false);
   });
 });
 

@@ -48,7 +48,7 @@ export function LocationBindingNotices({
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   // A refused folder is explained once, with its way out, by the repository selector's own help.
-  if (runHold !== undefined || locationState.denied) return null;
+  if (locationState.denied) return null;
   if (locationState.error) {
     return (
       <RetryMessage
@@ -57,12 +57,12 @@ export function LocationBindingNotices({
         role="alert"
         retry={{
           label: t("codingWorkbench.repository.retryLoad"),
-          onRetry: locationState.retry,
+          onRetry: locationState.retrySelection,
         }}
       />
     );
   }
-  if (!locationState.pending) return null;
+  if (runHold !== undefined || !locationState.pending) return null;
   return (
     <output className={styles.cmpRepositorySelectorNotice}>
       {t("codingWorkbench.repository.locationBinding")}

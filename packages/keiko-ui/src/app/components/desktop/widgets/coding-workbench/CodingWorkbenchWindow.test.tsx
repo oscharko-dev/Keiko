@@ -232,26 +232,46 @@ const locationInputs = vi.hoisted(
       readonly folderMode: boolean;
       readonly location: string;
       readonly locationsPending: boolean | undefined;
+      readonly workspaceHold?: ActiveWorkspaceApi["runHold"];
+      readonly workspaceLoading?: boolean | undefined;
     }[],
 );
+const requestWorkspaceSelection = vi.hoisted(() => vi.fn());
 vi.mock("./useWorkbenchExecutionLocation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./useWorkbenchExecutionLocation")>()),
   useWorkbenchExecutionLocation: (input: {
     readonly folderMode: boolean;
     readonly location: string;
     readonly locationsPending?: boolean | undefined;
+    readonly workspaceHold?: ActiveWorkspaceApi["runHold"];
+    readonly workspaceLoading?: boolean | undefined;
   }): {
     ready: boolean;
     pending: boolean;
     error: boolean;
     retry: () => void;
+    retrySelection: () => void;
+    requestSelection: (...args: unknown[]) => void;
   } => {
     locationInputs.push({
       folderMode: input.folderMode,
       location: input.location,
       locationsPending: input.locationsPending,
+      ...(input.workspaceHold === undefined
+        ? {}
+        : {
+            workspaceHold: input.workspaceHold,
+            workspaceLoading: input.workspaceLoading,
+          }),
     });
-    return { ready: true, pending: false, error: false, retry: vi.fn() };
+    return {
+      ready: input.workspaceHold === undefined,
+      pending: input.workspaceHold !== undefined && input.workspaceLoading === true,
+      error: false,
+      retry: vi.fn(),
+      retrySelection: vi.fn(),
+      requestSelection: requestWorkspaceSelection,
+    };
   },
 }));
 
@@ -1882,6 +1902,63 @@ describe("CodingWorkbenchWindow", () => {
     await user.click(await screen.findByRole("option", { name: "fix/elsewhere" }));
 
     expect(onSelectBranch).toHaveBeenCalledExactlyOnceWith("fix/elsewhere", "/repos/keiko");
+  });
+
+  it("keeps repository selection available during retained Undo while Start waits for verification", async () => {
+    const user = userEvent.setup();
+    const onSelectRepository = vi.fn();
+    const liveActions = actions();
+    selectableRepositoriesMock.mockResolvedValue([
+      {
+        path: "/repo",
+        name: "Current repository",
+        favorite: false,
+        createdAt: 1,
+        lastOpenedAt: 1,
+        available: true,
+        workspaceAvailable: true,
+      },
+      {
+        path: "/free",
+        name: "Free repository",
+        favorite: false,
+        createdAt: 1,
+        lastOpenedAt: 1,
+        available: true,
+        workspaceAvailable: true,
+      },
+    ]);
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
+    render(
+      <ActiveWorkspaceProvider
+        value={{
+          ...activeWorkspaceWithBinding("/repo", "/worktrees/task-1"),
+          runHold: "retained-undo",
+        }}
+      >
+        <CodingWorkbenchWindow onSelectRepository={onSelectRepository} />
+      </ActiveWorkspaceProvider>,
+    );
+
+    await user.type(screen.getByLabelText("Task instructions"), "Review the checkout");
+    expect(locationInputs.at(-1)).toMatchObject({
+      workspaceHold: "retained-undo",
+      workspaceLoading: false,
+    });
+    expect(screen.getByRole("button", { name: "Start coding run" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    const repository = screen.getByRole("combobox", { name: "Choose coding repository" });
+    expect(repository).toBeEnabled();
+    await user.click(repository);
+    await user.click(await screen.findByRole("option", { name: /Free repository/u }));
+    expect(requestWorkspaceSelection).toHaveBeenLastCalledWith({
+      kind: "repository",
+      root: "/free",
+    });
+    expect(onSelectRepository).toHaveBeenCalledExactlyOnceWith("/free");
+    expect(liveActions.start).not.toHaveBeenCalled();
   });
 
   it("uses the bound repository for the composer context", () => {
