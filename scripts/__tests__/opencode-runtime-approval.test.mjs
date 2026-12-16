@@ -1103,7 +1103,7 @@ if (outcome === "worker-deadline") {
   return entry;
 }
 
-function windowsThreadJourneyFixture(scratch, expires) {
+function windowsWorkerJourneyFixture(scratch, expires) {
   const vitestCli = new URL("../../node_modules/vitest/vitest.mjs", import.meta.url).href;
   const vitest = new URL("../../node_modules/vitest/dist/index.js", import.meta.url).href;
   const suite = join(scratch, "fixture.test.mjs");
@@ -1115,14 +1115,14 @@ function windowsThreadJourneyFixture(scratch, expires) {
     `import { createServer } from "node:net";
 import { once } from "node:events";
 import { renameSync, writeFileSync } from "node:fs";
-import { threadId } from "node:worker_threads";
+import { isMainThread } from "node:worker_threads";
 import { it } from ${JSON.stringify(vitest)};
 it(JSON.parse(process.env.KEIKO_FIXTURE_TITLE), async () => {
   const server = createServer((socket) => socket.end());
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const ready = ${JSON.stringify(readyPath)};
-  writeFileSync(ready + ".next", JSON.stringify({ port: server.address().port, pid: process.pid, threadId }));
+  writeFileSync(ready + ".next", JSON.stringify({ port: server.address().port, pid: process.pid, isMainThread }));
   renameSync(ready + ".next", ready);
   await once(server, "close");
 });
@@ -1145,6 +1145,50 @@ await import(${JSON.stringify(vitestCli)});
 `,
   );
   return { entry, readyPath, runnerPath };
+}
+
+// A real Vitest worker whose journey records through the production writer and then fails.
+function windowsLoggedJourneyFixture(scratch) {
+  const url = (path) => JSON.stringify(new URL("../../" + path, import.meta.url).href);
+  const suite = join(scratch, "fixture-logged.test.mjs");
+  const entry = join(scratch, "fixture-logged-vitest.mjs");
+  write(
+    suite,
+    `import { readFileSync, writeFileSync } from "node:fs";
+import { createActivityLogSink } from ${url("packages/keiko-activity-log/dist/index.js")};
+import { recordWindowsTreeReaped } from ${url("packages/keiko-server/dist/coding-runtime/runtimeGatewayProcessSandbox.js")};
+import { it } from ${url("node_modules/vitest/dist/index.js")};
+it(JSON.parse(process.env.KEIKO_FIXTURE_TITLE), () => {
+  const input = JSON.parse(readFileSync(process.env.KEIKO_OPENCODE_WINDOWS_QUALIFICATION_INPUT, "utf8"));
+  const runId = ${JSON.stringify(QUALIFICATION_RUN_ID)};
+  writeFileSync(input.progressPath, JSON.stringify({ stage: "run-observation", runId, state: "failed" }));
+  const sink = createActivityLogSink(process.env.KEIKO_STATE_DIR);
+  recordWindowsTreeReaped(sink, runId, 1);
+  sink.close?.();
+  throw new Error(${JSON.stringify(PRIVATE_OUTPUT)});
+});
+`,
+  );
+  // The report names the fixture file; the runner accepts only the suite it asked for.
+  write(
+    entry,
+    `import { readFileSync, writeFileSync } from "node:fs";
+const title = process.argv[process.argv.indexOf("--testNamePattern") + 1];
+const reportPath = process.argv.find((argument) => argument.startsWith("--outputFile.json="))
+  .slice("--outputFile.json=".length);
+const requested = process.argv[3];
+process.env.KEIKO_FIXTURE_TITLE = JSON.stringify(title);
+process.argv[3] = ${JSON.stringify(suite)};
+process.argv.push("--root", ${JSON.stringify(scratch)});
+process.once("exit", () => {
+  const report = JSON.parse(readFileSync(reportPath, "utf8"));
+  report.testResults[0].name = requested;
+  writeFileSync(reportPath, JSON.stringify(report));
+});
+await import(${url("node_modules/vitest/vitest.mjs")});
+`,
+  );
+  return entry;
 }
 
 async function workerStillListens(port) {
@@ -1295,11 +1339,11 @@ describe("Windows candidate journey failure evidence", () => {
     ["signed-candidate", "worker-deadline"],
     ["signed-candidate", "worker-failed"],
   ])(
-    "closes the live %s Vitest thread and listener before reporting %s",
+    "closes the live %s Vitest worker and listener before reporting %s",
     async (kind, outcome) => {
       const scratch = runtimePackage(WINDOWS_PACKAGE);
       const expires = outcome === "worker-deadline";
-      const { entry, readyPath, runnerPath } = windowsThreadJourneyFixture(scratch, expires);
+      const { entry, readyPath, runnerPath } = windowsWorkerJourneyFixture(scratch, expires);
       const reports = [];
       const twin = { baseUrl: "http://127.0.0.1:1983", requests: [] };
       await expect(
@@ -1309,17 +1353,39 @@ describe("Windows candidate journey failure evidence", () => {
           report: (line) => reports.push(line),
         }),
       ).rejects.toThrow("Windows candidate journey failed");
-      const { port, pid, threadId } = JSON.parse(readFileSync(readyPath, "utf8"));
+      const { port, pid, isMainThread } = JSON.parse(readFileSync(readyPath, "utf8"));
       const listening = await workerStillListens(port);
-      if (listening && pid !== process.pid) process.kill(pid, "SIGKILL");
-      expect(pid).toBe(JSON.parse(readFileSync(runnerPath, "utf8")));
-      expect(threadId).toBeGreaterThan(0);
+      if (listening) process.kill(pid, "SIGKILL");
+      expect(pid).not.toBe(JSON.parse(readFileSync(runnerPath, "utf8")));
+      expect(isMainThread).toBe(true);
       expect(listening).toBe(false);
       const evidence = JSON.parse(readFileSync(join(scratch, "npm-runtime-failure.json"), "utf8"));
       expect(evidence.workerOutcome).toBe(outcome);
       expect(reports).toEqual([`npm runtime qualification failure: ${JSON.stringify(evidence)}`]);
     },
     15_000,
+  );
+
+  it.each(["compiled-pin", "signed-candidate"])(
+    "reads the events the production writer recorded inside the real %s Vitest worker",
+    async (kind) => {
+      const scratch = runtimePackage(WINDOWS_PACKAGE);
+      const twin = { baseUrl: "http://127.0.0.1:1983", requests: [] };
+      await expect(
+        probeCandidate(scratch, twin, sourceForFailedWindowsProof(kind), {
+          vitestEntry: windowsLoggedJourneyFixture(scratch),
+          report: () => undefined,
+        }),
+      ).rejects.toThrow("Windows candidate journey failed");
+      const evidence = JSON.parse(readFileSync(join(scratch, "npm-runtime-failure.json"), "utf8"));
+      expect(evidence).toMatchObject({
+        stage: "run-observation",
+        workerOutcome: "journey-failed",
+        activityLog: "read",
+        timeline: [{ op: "runtime.confinement.tree-reaped", runRelated: true, rootExitCode: 1 }],
+      });
+    },
+    30_000,
   );
 
   it("terminates a deadline-expired worker before reading its evidence", async () => {

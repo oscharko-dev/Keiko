@@ -1,11 +1,22 @@
 #!/usr/bin/env node
 // Runs one production-native Workbench journey, with the deterministic provider on host loopback.
 import { spawn } from "node:child_process";
-import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { performance } from "node:perf_hooks";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { clearTimeout, setTimeout } from "node:timers";
+import { setTimeout as delay } from "node:timers/promises";
 
 import {
   CUSTOMER_SHAPE_API_KEY,
@@ -14,6 +25,7 @@ import {
   startCustomerShapeLiteLlmTwin,
   writeCustomerShapeGatewayConfig,
 } from "../lib/customer-shape-litellm-twin.mjs";
+import { JOURNEY_WORKER_REGISTRY_ENV } from "./journey-worker-custody.mjs";
 import { withNpmRuntimeFailureEvidence } from "../lib/customer-shape-evidence.mjs";
 import {
   ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
@@ -24,7 +36,9 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SERVER = join(ROOT, "packages", "keiko-server");
 const SUITE = join(SERVER, "src", "coding-runtime", "productionOpenCodeBackend.functional.test.ts");
 const JOURNEY = "completes the exact Windows candidate turn through the shipping supervisor";
+const WORKER_CUSTODY = import.meta.resolve("./journey-worker-custody.mjs");
 const PROBE_TIMEOUT_MS = 210_000;
+const WORKER_EXIT_MS = 5_000;
 const MAX_PROGRESS_BYTES = 1_024;
 const MAX_REPORT_BYTES = 256 * 1_024;
 const WINDOWS_RUNTIME_PACKAGE = "@oscharko-dev/keiko-coding-runtime-win32-x64";
@@ -60,9 +74,17 @@ function verifyInstalledCompiledPackage(checkout, packageDir) {
   }
 }
 
-async function runJourney({ inputPath, reportPath, stateDir, vitestEntry, deadlineMs }) {
-  // The BFF and the evidence writers live in the Vitest worker. A worker thread closes with
-  // the runner even on deadline or a runner error. The native supervisor owns its own tree.
+async function runJourney({
+  inputPath,
+  reportPath,
+  stateDir,
+  workerRegistry,
+  vitestEntry,
+  deadlineMs,
+}) {
+  // The BFF and the evidence writers live in the Vitest worker. The Activity Log accepts a writer
+  // only on a main thread, so the worker is a process. Its custody preload ends it with the runner
+  // on deadline or a runner error. The native supervisor owns its own tree.
   const child = spawn(
     process.execPath,
     [
@@ -71,8 +93,9 @@ async function runJourney({ inputPath, reportPath, stateDir, vitestEntry, deadli
       SUITE,
       "--testNamePattern",
       JOURNEY,
-      "--pool=threads",
-      "--maxWorkers=4",
+      "--pool=forks",
+      "--maxWorkers=1",
+      "--execArgv=--import=" + WORKER_CUSTODY,
       "--reporter=json",
       "--outputFile.json=" + reportPath,
     ],
@@ -83,12 +106,14 @@ async function runJourney({ inputPath, reportPath, stateDir, vitestEntry, deadli
         KEIKO_STATE_DIR: stateDir,
         KEIKO_LOG_LEVEL: "info",
         KEIKO_OPENCODE_WINDOWS_QUALIFICATION_INPUT: inputPath,
+        [JOURNEY_WORKER_REGISTRY_ENV]: workerRegistry,
       },
       stdio: "ignore",
       windowsHide: true,
     },
   );
-  const outcome = await waitForJourneyWorker(child, deadlineMs);
+  const outcome = await waitForJourneyRunner(child, deadlineMs);
+  await settleJourneyWorkers(workerRegistry);
   if (outcome === "worker-deadline" || outcome === "worker-failed") return { outcome };
 
   const report = readPrivateJson(reportPath, MAX_REPORT_BYTES);
@@ -98,7 +123,36 @@ async function runJourney({ inputPath, reportPath, stateDir, vitestEntry, deadli
   return { outcome, report };
 }
 
-function waitForJourneyWorker(child, deadlineMs) {
+function signalWorker(pid, signal) {
+  try {
+    process.kill(pid, signal);
+    return true;
+  } catch (error) {
+    if (error?.code === "ESRCH") return false;
+    throw error;
+  }
+}
+
+async function workerExited(pid) {
+  const deadline = performance.now() + WORKER_EXIT_MS;
+  while (signalWorker(pid, 0)) {
+    if (performance.now() > deadline) return false;
+    await delay(20);
+  }
+  return true;
+}
+
+// The runner has closed, so each registered worker is already ending. Evidence is read only once
+// none is left; a worker that cannot end by itself is terminated.
+async function settleJourneyWorkers(workerRegistry) {
+  for (const pid of readdirSync(workerRegistry).map(Number)) {
+    if (await workerExited(pid)) continue;
+    signalWorker(pid, "SIGKILL");
+    if (!(await workerExited(pid))) throw new Error("Windows candidate worker did not exit");
+  }
+}
+
+function waitForJourneyRunner(child, deadlineMs) {
   return new Promise((resolve) => {
     let failed = false;
     let expired = false;
@@ -169,6 +223,8 @@ function prepareJourney(scratch, twin, candidate) {
   const evidencePath = join(scratch, "evidence.json");
   const progressPath = join(scratch, "progress.json");
   const stateDir = join(scratch, "state");
+  const workerRegistry = join(scratch, "workers");
+  mkdirSync(workerRegistry, { mode: 0o700 });
   writeCustomerShapeGatewayConfig(configPath, twin.baseUrl);
   const model = {
     id: CUSTOMER_SHAPE_MODEL,
@@ -180,7 +236,7 @@ function prepareJourney(scratch, twin, candidate) {
     JSON.stringify({ ...candidate, configPath, evidencePath, model, progressPath, stateDir }),
     { flag: "wx", mode: 0o600 },
   );
-  return { inputPath, reportPath, evidencePath, progressPath, stateDir };
+  return { inputPath, reportPath, evidencePath, progressPath, stateDir, workerRegistry };
 }
 
 export async function probeCandidate(
@@ -193,11 +249,8 @@ export async function probeCandidate(
     report,
   } = {},
 ) {
-  const { inputPath, reportPath, evidencePath, progressPath, stateDir } = prepareJourney(
-    scratch,
-    twin,
-    candidate,
-  );
+  const { inputPath, reportPath, evidencePath, progressPath, stateDir, workerRegistry } =
+    prepareJourney(scratch, twin, candidate);
   try {
     return await withNpmRuntimeFailureEvidence(
       { stateDir, target: "windows-x64", receiptPath: evidencePath, report },
@@ -206,6 +259,7 @@ export async function probeCandidate(
           inputPath,
           reportPath,
           stateDir,
+          workerRegistry,
           vitestEntry,
           deadlineMs,
         });
