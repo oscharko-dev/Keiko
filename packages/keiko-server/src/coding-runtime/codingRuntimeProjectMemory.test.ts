@@ -361,6 +361,16 @@ describe("memories a Coding run used", () => {
     ],
     ['CI means "intégration continue".', "mem-ci-topic"],
     ["Go check Prettier.", PROJECT_FACT_ID],
+    ["Now, Go check Prettier.", PROJECT_FACT_ID],
+    ["Please, Go check Prettier.", PROJECT_FACT_ID],
+    [
+      'What did we decide about continuous integration? CI means "continuously integrating changes".',
+      "mem-ci-topic",
+    ],
+    [
+      'What did we decide about continuous integration? CI means "integrare continuă".',
+      "mem-ci-topic",
+    ],
     ["Go Check Prettier.", PROJECT_FACT_ID],
     ["Go CHECK Prettier.", PROJECT_FACT_ID],
     ["How do we use Go in game development?", "mem-go-topic"],

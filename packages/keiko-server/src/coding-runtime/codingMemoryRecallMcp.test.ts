@@ -297,6 +297,16 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ],
     ['CI means "intégration continue".', "CI records every deployment."],
     ["Go check Prettier.", PROJECT_FACT_BODY],
+    ["Now, Go check Prettier.", PROJECT_FACT_BODY],
+    ["Please, Go check Prettier.", PROJECT_FACT_BODY],
+    [
+      'What did we decide about continuous integration? CI means "continuously integrating changes".',
+      "CI records every deployment.",
+    ],
+    [
+      'What did we decide about continuous integration? CI means "integrare continuă".',
+      "CI records every deployment.",
+    ],
     ["Go Check Prettier.", PROJECT_FACT_BODY],
     ["Go CHECK Prettier.", PROJECT_FACT_BODY],
     ["How do we use Go in game development?", "Go uses isolated sockets."],
