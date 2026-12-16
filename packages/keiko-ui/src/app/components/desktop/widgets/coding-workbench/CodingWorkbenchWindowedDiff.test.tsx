@@ -1,13 +1,18 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { EDITOR_AGENT_CHANGESET_MAX_PATCH_BYTES } from "@oscharko-dev/keiko-contracts/runtime/editor-agent";
 import {
   isClientDiagnosticIngestRequest,
+  isClientStageIngestRequest,
   CLIENT_CODING_WORKBENCH_DIFF_SURFACES,
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
-import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
+import {
+  reportClientDiagnostic,
+  resetClientDiagnosticWriter,
+  setClientDiagnosticWriter,
+} from "@/lib/client-diagnostics";
 import {
   fanOutClientDiagnostic,
   resetClientDiagnosticPostStateForTests,
@@ -794,6 +799,117 @@ describe("a tool call's diff", () => {
       ["`src/a.ts:10` (from a tool call's change)"],
       ["`src/a.ts` (removed line 10, from a tool call's change)"],
     ]);
+  });
+});
+
+function renderKeyboardDiff(
+  fileCount: number,
+  rows: number,
+): {
+  readonly add: Mock<(reference: string) => void>;
+  readonly container: HTMLElement;
+} {
+  const { files } = parse(syntheticPatch(fileCount, 1, rows));
+  const add = vi.fn<(reference: string) => void>();
+  const { container } = render(
+    <CodingWorkbenchLineCommentProvider value={add}>
+      <CodingWorkbenchDiffFiles
+        surface="run-changes"
+        files={files}
+        idPrefix="t-keyboard"
+        labels={labels}
+      />
+      <button type="button">After the diff</button>
+    </CodingWorkbenchLineCommentProvider>,
+  );
+  return { add, container };
+}
+
+function diffLineButtons(): HTMLElement[] {
+  return screen.getAllByRole("button", { name: /^Comment on/u });
+}
+
+describe("keyboard line references (#4707)", () => {
+  it.each([
+    { fileCount: 2, rows: 620, windowed: false },
+    { fileCount: 1, rows: 2_250, windowed: true },
+  ])(
+    "exposes one sequential line control per page (windowed=$windowed)",
+    async ({ fileCount, rows, windowed }) => {
+      const user = userEvent.setup();
+      const { add } = renderKeyboardDiff(fileCount, rows);
+      const buttons = diffLineButtons();
+      const first = buttons[0];
+      const second = buttons[1];
+      if (first === undefined || second === undefined) throw new Error("expected changed lines");
+      expect(buttons.length).toBeGreaterThan(500);
+      expect(buttons.filter((button) => button.tabIndex === 0)).toHaveLength(1);
+      expect(first).toHaveAttribute("tabindex", "0");
+      first.focus();
+      await user.keyboard("{ArrowDown}");
+      expect(second).toHaveFocus();
+      expect(second).toHaveAttribute("tabindex", "0");
+      await user.keyboard("{Enter}");
+      expect(add).toHaveBeenCalledOnce();
+      await user.keyboard("{End}");
+      expect(buttons.at(-1)).toHaveFocus();
+      await user.tab();
+      if (windowed) {
+        expect(screen.getAllByRole("button", { name: "Previous lines" }).at(-1)).toHaveFocus();
+      } else {
+        expect(screen.getByRole("button", { name: "After the diff" })).toHaveFocus();
+      }
+    },
+  );
+
+  it("moves a focused replaced line to the new page while leaving external focus alone", async () => {
+    renderKeyboardDiff(1, 2_250);
+    const old = diffLineButtons()[0];
+    const next = screen.getAllByRole("button", { name: "Next lines" })[0];
+    if (old === undefined || next === undefined)
+      throw new Error("expected a page and changed lines");
+    old.focus();
+    fireEvent.click(next);
+    const current = diffLineButtons()[0];
+    expect(old.isConnected).toBe(false);
+    await waitFor(() => expect(current).toHaveFocus());
+    expect(diffLineButtons().filter((button) => button.tabIndex === 0)).toHaveLength(1);
+    expect(current).toHaveAttribute("tabindex", "0");
+
+    const outside = screen.getByRole("button", { name: "After the diff" });
+    outside.focus();
+    fireEvent.click(next);
+    await waitFor(() => expect(diffLineButtons()[0]).toHaveAttribute("tabindex", "0"));
+    expect(outside).toHaveFocus();
+  });
+
+  it("keeps line moves off the wire and posts explicit viewport focus on the routine lane", () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", send);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    setClientDiagnosticWriter(fanOutClientDiagnostic);
+    const { container } = renderKeyboardDiff(1, 30);
+    const body = container.querySelector<HTMLElement>(".rv-code");
+    const buttons = diffLineButtons();
+    const first = buttons[0];
+    if (body === null || first === undefined)
+      throw new Error("expected a viewport and changed lines");
+    for (const button of buttons) button.focus();
+    expect(send.mock.calls).toHaveLength(0);
+
+    for (let count = 0; count < 21; count += 1) {
+      body.focus();
+      first.focus();
+    }
+    const posted = send.mock.calls.map((call) => JSON.parse(String(call[1]?.body)) as unknown);
+    expect(posted).toHaveLength(21);
+    for (const item of posted) {
+      expect(isClientStageIngestRequest(item)).toBe(true);
+      expect(item).toMatchObject({ stage: "diff viewport focus", phase: "settled" });
+    }
+    expect(JSON.stringify(posted)).not.toContain("src/generated");
+    reportClientDiagnostic("[keiko] a real test failure");
+    expect(send).toHaveBeenCalledTimes(22);
   });
 });
 

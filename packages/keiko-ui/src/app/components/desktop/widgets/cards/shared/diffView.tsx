@@ -9,8 +9,18 @@ import type { OptionalWidgetTranslate as I18nTranslate } from "@/lib/optional-wi
 //
 // Behavior is preserved verbatim from ReviewWidget's prior local definitions; only the home moved.
 
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type FocusEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { reportClientDiagnostic } from "../../../../../../lib/client-diagnostics";
+import { newClientCorrelationId } from "../../../../../../lib/bff-correlation";
 
 import type { ChangedFile } from "../../../../../../lib/types";
 import { NATIVE_BLOCK_STYLE } from "../../../native-element-styles";
@@ -72,6 +82,125 @@ const DiffLineCommentContext = createContext<{
   readonly target: DiffLineComment;
 } | null>(null);
 
+const DIFF_LINE_CONTROL = "button[data-diff-line-comment]";
+const DIFF_SCROLL_VIEWPORT = "[data-diff-scroll-viewport]";
+const DIFF_LINE_KEYS = ["ArrowUp", "ArrowDown", "Home", "End"];
+const DIFF_LINE_KEY_SHORTCUTS = DIFF_LINE_KEYS.join(" ");
+
+interface DiffLineFocus {
+  controls: readonly HTMLButtonElement[];
+  tabStop: HTMLButtonElement | null;
+  focusedLine: HTMLButtonElement | null;
+}
+
+function lineControl(target: EventTarget | null): HTMLButtonElement | null {
+  return target instanceof HTMLButtonElement && target.matches(DIFF_LINE_CONTROL) ? target : null;
+}
+
+function adjacentLine(
+  lines: readonly HTMLButtonElement[],
+  index: number,
+  key: string,
+): HTMLButtonElement | undefined {
+  switch (key) {
+    case "ArrowUp":
+      return lines[Math.max(0, index - 1)];
+    case "ArrowDown":
+      return lines[Math.min(lines.length - 1, index + 1)];
+    case "Home":
+      return lines[0];
+    case "End":
+      return lines.at(-1);
+    default:
+      return undefined;
+  }
+}
+
+function navigateLineControls(
+  event: KeyboardEvent<HTMLDivElement>,
+  controls: readonly HTMLButtonElement[],
+): void {
+  if (!DIFF_LINE_KEYS.includes(event.key)) return;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const active = lineControl(event.target);
+  if (active === null) return;
+  const index = controls.indexOf(active);
+  if (index < 0) return;
+  const next = adjacentLine(controls, index, event.key);
+  if (next === undefined) return;
+  event.preventDefault();
+  next.focus();
+}
+
+function focusWasLost(root: HTMLElement): boolean {
+  const { activeElement, body } = root.ownerDocument;
+  return activeElement === null || activeElement === body;
+}
+
+function syncDiffLineFocus(root: HTMLElement, focus: DiffLineFocus): void {
+  const previous = focus.tabStop;
+  const controls = Array.from(root.querySelectorAll<HTMLButtonElement>(DIFF_LINE_CONTROL));
+  focus.controls = controls;
+  if (previous !== null && root.contains(previous)) return;
+  const first = controls[0] ?? null;
+  focus.tabStop = first;
+  if (first !== null) first.tabIndex = 0;
+  if (previous !== null && focus.focusedLine === previous && focusWasLost(root)) {
+    (first ?? root.querySelector<HTMLElement>(DIFF_SCROLL_VIEWPORT))?.focus();
+  }
+}
+
+function adoptDiffLineFocus(focus: DiffLineFocus, target: EventTarget): void {
+  const control = lineControl(target);
+  focus.focusedLine = control;
+  if (control === null || focus.tabStop === control) return;
+  if (focus.tabStop !== null) focus.tabStop.tabIndex = -1;
+  control.tabIndex = 0;
+  focus.tabStop = control;
+}
+
+/** One sequential entry to the visible page's line controls, with native button activation. */
+export function DiffLineKeyboardScope({ children }: { readonly children: ReactNode }): ReactNode {
+  const root = useRef<HTMLDivElement>(null);
+  const focus = useRef<DiffLineFocus>({ controls: [], tabStop: null, focusedLine: null });
+  useLayoutEffect(() => {
+    const element = root.current;
+    if (element === null) return;
+    const synchronize = (): void => syncDiffLineFocus(element, focus.current);
+    synchronize();
+    // Page controls commit their own subtree. Reconcile only after its rows actually change.
+    const observer = new MutationObserver(synchronize);
+    observer.observe(element, { childList: true, subtree: true });
+    return (): void => observer.disconnect();
+  }, []);
+
+  return (
+    <div
+      ref={root}
+      role="presentation"
+      onFocusCapture={(event) => adoptDiffLineFocus(focus.current, event.target)}
+      onBlurCapture={(event) => {
+        if (
+          event.relatedTarget !== null &&
+          event.relatedTarget !== event.currentTarget.ownerDocument.body
+        )
+          focus.current.focusedLine = null;
+      }}
+      onKeyDown={(event) => navigateLineControls(event, focus.current.controls)}
+    >
+      {children}
+    </div>
+  );
+}
+
+function reportDirectDiffViewportFocus(event: FocusEvent<HTMLDivElement>): void {
+  if (event.target !== event.currentTarget) return;
+  reportClientDiagnostic("[keiko] shared diff viewport focused", {
+    correlationId: newClientCorrelationId(),
+    stageReport: { stage: "diff viewport focus", phase: "settled", ordinal: 1, durationMs: 0 },
+  });
+}
+
 function LineNumber({
   side,
   line,
@@ -93,6 +222,9 @@ function LineNumber({
       <button
         type="button"
         className={lineCommentStyles["cmp-diff-line-comment"]}
+        data-diff-line-comment=""
+        tabIndex={-1}
+        aria-keyshortcuts={DIFF_LINE_KEY_SHORTCUTS}
         aria-label={label}
         title={label}
         onClick={() => scope.target.comment(path, side, number)}
@@ -349,10 +481,11 @@ export function DiffFileSection({
       <div
         className={`rv-code mono ${selectableTextStyles["cmp-selectable-text"]}`}
         data-text-selectable="true"
+        data-diff-scroll-viewport=""
         // Horizontal code scrolling must be reachable without a pointer.
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
         tabIndex={0}
-        onFocusCapture={() => reportClientDiagnostic("[keiko] shared diff viewport focused")}
+        onFocusCapture={reportDirectDiffViewportFocus}
       >
         {file.binary ? (
           <p className="rv-empty-p">
