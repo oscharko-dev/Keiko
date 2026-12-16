@@ -1,0 +1,77 @@
+name: Windows native toolchain
+
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - ".github/workflows/windows-native-toolchain.yml"
+      - ".github/workflows/portable-assets.yml"
+      - ".github/workflows/windows-gateway-confinement.yml"
+      - ".github/workflows/windows-step-node.yml"
+      - "native/**"
+      - "package.json"
+      - "package-lock.json"
+      - "portable-runtime-approvals.json"
+      - "tsconfig.base.json"
+      - "tsconfig.packages.json"
+      - "docs/release/coding-runtime-npm-packages.json"
+      - "packages/keiko-security/src/windows-system-directory.ts"
+      - "packages/keiko-server/src/coding-runtime/npmLaneRuntimeApprovals.ts"
+      - "packages/keiko-server/src/coding-runtime/secureWorkspaceTextReadProtocol.ts"
+      - "packages/keiko-server/tsconfig.json"
+      - "scripts/build-coding-runtime-npm-package.mjs"
+      - "scripts/build-packages.mjs"
+      - "scripts/build-runtime-supervisor.mjs"
+      - "scripts/build-secure-workspace-read.mjs"
+      - "scripts/check-runtime-toolchain.mjs"
+      - "scripts/check-typescript-toolchain.mjs"
+      - "scripts/install-windows-runtime-toolchain.ps1"
+      - "scripts/lib/windows-msvc.mjs"
+      - "scripts/lib/windows-runtime-toolchain.json"
+      - "scripts/print-windows-portable-approval.mjs"
+      - "scripts/stage-portable-runtime.mjs"
+      - "scripts/verify-windows-runtime-helper-build.mjs"
+      - "scripts/__tests__/dev-quality-workflows.test.mjs"
+  schedule:
+    - cron: "27 4 * * *"
+
+permissions: {}
+
+concurrency:
+  group: windows-native-toolchain-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify Windows native helper bytes
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify checked-out commit
+        env:
+          KEIKO_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          $actual = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:KEIKO_CANDIDATE_SHA) {
+            throw "Unexpected Windows native helper candidate checkout."
+          }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build the compiled runtime approvals
+        run: npm run build:packages
+      - name: Install approved Windows runtime toolchain
+        run: pwsh -File scripts/install-windows-runtime-toolchain.ps1
+      - name: Verify reproducible Windows runtime helper bytes
+        run: node scripts/verify-windows-runtime-helper-build.mjs

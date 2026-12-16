@@ -226,8 +226,9 @@ describe("workflow Node toolchain parity", () => {
     // default-branch publish job, the only one that holds issues: write. The coding-runtime
     // publisher's verify job (#4698 review), which runs a signed version's shipping build without
     // the publish job's OIDC token, adds one. The native npm runtime admission matrix (#4707)
-    // and the credential-free root tarball stager each add one.
-    expect(withSetupNode).toHaveLength(57);
+    // and the credential-free root tarball stager each add one, as does the Windows native
+    // toolchain canary.
+    expect(withSetupNode).toHaveLength(58);
   });
 
   it("pins every actions/setup-node step to an approved exact Node version", () => {

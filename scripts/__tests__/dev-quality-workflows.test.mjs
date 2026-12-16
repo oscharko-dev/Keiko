@@ -60,6 +60,79 @@ function runCiAggregate(overrides = {}) {
 }
 
 describe("dev quality workflows", () => {
+  it("runs the Windows native toolchain canary on relevant dev pull requests and daily", () => {
+    const workflow = parse(
+      readFileSync(resolve(root, ".github/workflows/windows-native-toolchain.yml"), "utf8"),
+      { maxAliasCount: 0 },
+    );
+    expect(Object.keys(workflow.on).sort()).toEqual(["pull_request", "schedule"]);
+    expect(workflow.on.pull_request.branches).toEqual(["dev"]);
+    expect(workflow.on.pull_request.paths).toEqual(
+      expect.arrayContaining([
+        "native/**",
+        "package-lock.json",
+        "packages/keiko-server/src/coding-runtime/npmLaneRuntimeApprovals.ts",
+        "scripts/build-packages.mjs",
+        "scripts/build-secure-workspace-read.mjs",
+        "scripts/build-runtime-supervisor.mjs",
+        "scripts/lib/windows-msvc.mjs",
+        "scripts/lib/windows-runtime-toolchain.json",
+        "scripts/install-windows-runtime-toolchain.ps1",
+        "scripts/verify-windows-runtime-helper-build.mjs",
+        ".github/workflows/windows-native-toolchain.yml",
+      ]),
+    );
+    expect(workflow.on.schedule).toEqual([{ cron: "27 4 * * *" }]);
+  });
+
+  it("gives the Windows native toolchain canary one read-only, exact-checkout proof job", () => {
+    const workflow = parse(
+      readFileSync(resolve(root, ".github/workflows/windows-native-toolchain.yml"), "utf8"),
+      { maxAliasCount: 0 },
+    );
+    expect(workflow.permissions).toEqual({});
+    expect(Object.keys(workflow.jobs)).toEqual(["verify"]);
+    const job = workflow.jobs.verify;
+    expect(job).toMatchObject({
+      "runs-on": "windows-2025",
+      permissions: { contents: "read" },
+    });
+    expect(job.permissions).toEqual({ contents: "read" });
+    expect(job.environment).toBeUndefined();
+    expect(job["continue-on-error"]).toBeUndefined();
+    const actionSteps = job.steps.filter((step) => step.uses !== undefined);
+    expect(actionSteps.map(({ uses }) => uses)).toEqual([
+      expect.stringMatching(/^actions\/checkout@[0-9a-f]{40}$/u),
+      expect.stringMatching(/^actions\/setup-node@[0-9a-f]{40}$/u),
+    ]);
+    const head = "${{ github.event.pull_request.head.sha || github.sha }}";
+    expect(actionSteps[0].with).toEqual({ ref: head, "persist-credentials": false });
+    expect(actionSteps[1].with["package-manager-cache"]).toBe(false);
+    const proofSteps = job.steps.filter((step) => step.run !== undefined);
+    expect(job.steps).toEqual([
+      actionSteps[0],
+      proofSteps[0],
+      actionSteps[1],
+      ...proofSteps.slice(1),
+    ]);
+    expect(proofSteps[0].env.KEIKO_CANDIDATE_SHA).toBe(head);
+    expect(proofSteps[0].run).toContain("git rev-parse HEAD");
+    expect(proofSteps[0].run).toContain(
+      "$LASTEXITCODE -ne 0 -or $actual -ne $env:KEIKO_CANDIDATE_SHA",
+    );
+    expect(proofSteps.slice(1).map(({ run }) => run)).toEqual([
+      "node scripts/check-runtime-toolchain.mjs --exact",
+      "npm ci --ignore-scripts --no-audit --no-fund",
+      "npm run build:packages",
+      "pwsh -File scripts/install-windows-runtime-toolchain.ps1",
+      "node scripts/verify-windows-runtime-helper-build.mjs",
+    ]);
+    for (const step of job.steps) {
+      expect(step.if).toBeUndefined();
+      expect(step["continue-on-error"]).toBeUndefined();
+    }
+  });
+
   // ADR-0157 D5 (amended 2026-11-21): a metadata edit still produces its own required verdict, and
   // it never cancels the code-head run in flight. It waits in the pull request's one group and then
   // reuses that run's evidence for an unchanged candidate merge tree (ADR-0178 D6). A push or a base
