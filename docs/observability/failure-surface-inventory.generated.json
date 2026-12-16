@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "6a4fbbf45b6cebe6fec9756f56f4da7a68a6417f8ba7567d9df8595139c8d10a"
+    "catalogDigest": "2386ad12cd26e9e229d03d778b658bedcfe2eee30310d4d9723a7fa61a883e04"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -2043,7 +2043,8 @@
       "packages/keiko-server/src/coding-runtime/opencodeNativeGitMetadata.test.ts"
     ],
     "coding-runtime.history.emitted-line": [
-      "packages/keiko-server/src/coding-runtime/codingRuntimeHistory.test.ts"
+      "packages/keiko-server/src/coding-runtime/codingRuntimeHistory.test.ts",
+      "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts"
     ],
     "coding-runtime.history-projection.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.test.ts",

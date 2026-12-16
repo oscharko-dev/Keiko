@@ -12516,6 +12516,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "captured",
           "context-presented",
           "context-restored",
+          "fresh-history-presented",
           "read",
           "updated",
           "failed",
