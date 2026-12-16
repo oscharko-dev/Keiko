@@ -242,6 +242,51 @@ describe("chat memory switches", () => {
     expect(vault.listMemoriesByScope({ kind: "user", userId: context.userId })).toEqual([]);
   });
 
+  // #4698 review: the chat's Forget says so when a running Coding task received the memory.
+  it.each(["certain", "possible", undefined] as const)(
+    "tells the person in chat whether a running Coding task keeps the memory (held: %s)",
+    async (held) => {
+      const { deps, vault, context } = fixture();
+      deps.store.createProject(context.projectId);
+      const chat = deps.store.createChat(context.projectId, "MemoriaViva", "test-model");
+      const preceding = deps.store.createMessage({
+        chatId: chat.id,
+        role: "user",
+        content: FACT,
+        timestamp: Date.now() - 1_000,
+        runId: undefined,
+        workflowId: undefined,
+        workflowStatus: undefined,
+        shortResult: undefined,
+        taskType: undefined,
+      });
+      const chatContext = { ...context, conversationId: chat.id as ConversationId };
+      seed(vault, chatContext, preceding.id);
+      const asked: (readonly string[])[] = [];
+      const actions = await collectMemoryActions(
+        {
+          ...deps,
+          memoryHeldByLiveCodingRun: (memoryIds) => {
+            asked.push(memoryIds);
+            return held;
+          },
+        },
+        chatRequest(FORGET, false),
+        chatContext,
+      );
+      expect(asked).toEqual([[MEMORY_ID]]);
+      expect(actions).toEqual([
+        {
+          kind: "forget",
+          memoryId: MEMORY_ID,
+          requiresConfirmation: false,
+          forgotten: true,
+          ...(held === undefined ? {} : { liveCodingSessionKeeps: held }),
+        },
+      ]);
+    },
+  );
+
   it.each(OFF_CASES)("still forgets through chat while %s disables memory", async (source) => {
     const { deps, vault, context } = fixture();
     deps.store.createProject(context.projectId);

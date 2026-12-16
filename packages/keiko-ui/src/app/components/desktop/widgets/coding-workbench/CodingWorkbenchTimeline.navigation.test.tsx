@@ -75,16 +75,19 @@ function TimelineOf({
   active = false,
   reasoning,
   events = [],
+  modelHeld = false,
 }: {
   readonly feed: AvailableCodingSafeActivityFeed;
   readonly active?: boolean;
   readonly reasoning?: CodingWorkbenchAnswers;
   readonly events?: TimelineProps["events"];
+  readonly modelHeld?: boolean;
 }): ReactNode {
   return (
     <I18nProvider>
       <Timeline
         active={active}
+        modelHeld={modelHeld}
         events={events}
         activity={{
           status: "live",
@@ -287,6 +290,29 @@ describe("the wait for the model's first step", () => {
     expect(status).toHaveTextContent("Still working — the model is slow to answer.");
     expect(status).toHaveTextContent(/\b10 s$/u);
     expect(status).not.toHaveTextContent(/\b45 s/u);
+  });
+
+  // #4698 review: a paused run's next model call is held by Keiko, so its wait is not the model's.
+  it("pauses the first-step clock while the run is paused and starts it afresh on Resume", () => {
+    vi.useFakeTimers();
+    const waiting = feedOf([], [userMessage("msg-1")]);
+    const { rerender } = render(<TimelineOf feed={waiting} active />);
+    act(() => {
+      vi.advanceTimersByTime(12_000);
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("slow to answer");
+    rerender(<TimelineOf feed={waiting} active modelHeld />);
+    expect(screen.queryByText(/first step|slow to answer/u)).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(screen.queryByText(/first step|slow to answer/u)).toBeNull();
+    rerender(<TimelineOf feed={waiting} active />);
+    expect(screen.getByRole("status")).toHaveTextContent("Waiting for the model's first step…");
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(screen.getByRole("status")).toHaveTextContent(/slow to answer\.10 s$/u);
   });
 
   it("is not shown for a run that no longer generates", () => {

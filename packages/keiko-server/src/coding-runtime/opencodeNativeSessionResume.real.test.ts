@@ -12,6 +12,7 @@ import {
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import type { Readable, Writable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
@@ -33,10 +34,14 @@ import {
   openCodeConfigDirectory,
   OPENCODE_RUNTIME_READINESS_PROMPT,
 } from "./opencodeLaunchProfile.js";
+import {
+  interruptNativeTree,
+  OPENCODE_STOP_QUIESCE_TIMEOUT_MS,
+} from "./opencodeNativeSessionTree.js";
 import { OPENCODE_PERSISTENCE_SCHEMAS } from "./opencodePersistenceContract.js";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
 import { projectOpenCodeV2ProtocolSurface } from "./opencodeProtocolSurface.js";
-import { OPENCODE_PINNED_VERSION, openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
+import { openCodeContractVersion, openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
 import { createCodingSessionContinuity } from "./codingSessionContinuity.js";
 import {
   bindContinuedSession,
@@ -50,6 +55,7 @@ import {
 import {
   auditDatabase,
   createRetainedSessionStore,
+  dropProcessLifetimeRows,
   retainedSessionKey,
   type RetainedSessionBinding,
   type RetainedSessionStore,
@@ -61,6 +67,10 @@ import {
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
 import type { CodingHistoryMessage } from "./codingRuntimeHistory.js";
+import {
+  assertRealBinaryOpenCodeIdentity,
+  realBinaryOpenCodeIdentity,
+} from "../test-support/opencode-real-binary-identity.js";
 
 /**
  * Original-runtime proof of native session continuity (S02, S03, #3904, ADR-0137 D10). The pinned
@@ -69,13 +79,17 @@ import type { CodingHistoryMessage } from "./codingRuntimeHistory.js";
  * runtime database is retained through Keiko's store, a second runtime is started on a copy of it,
  * and the session is resumed or forked through Keiko's own binding. Run with
  * KEIKO_OPENCODE_REAL_BINARY and KEIKO_OPENCODE_REAL_RESOURCE_ROOT set; otherwise it is skipped.
- * KEIKO_OPENCODE_REAL_VERSION selects another admitted version, such as the published 2.0.10 lane;
- * its actual protocol digest and persistence schema must match that version's own contracts.
+ * KEIKO_OPENCODE_REAL_VERSION selects another compiled version, such as the published 2.0.10 lane;
+ * its actual protocol digest and persistence schema must match that version's own contracts. A
+ * candidate supplied through test-support/opencode-real-binary-identity.ts is judged by the pin's.
  * KEIKO_OPENCODE_REAL_TOOL_PROFILE selects the governed mapped profiles on Linux; their existing
  * namespace gateway wrapper is used, while the unqualified native Linux profile stays refused.
  * On Windows it selects the mapped profile too, and the runtime starts without a wrapper.
  */
-const RUNTIME_VERSION = process.env.KEIKO_OPENCODE_REAL_VERSION ?? OPENCODE_PINNED_VERSION;
+const RUNTIME_VERSION =
+  process.env.KEIKO_OPENCODE_REAL_VERSION ?? realBinaryOpenCodeIdentity().version;
+// The contracts and fixtures that judge the runtime: a supplied candidate is judged by the pin's.
+const CONTRACT_VERSION = openCodeContractVersion(RUNTIME_VERSION);
 const TOOL_PROFILE = fixtureToolProfile();
 const BINARY = process.env.KEIKO_OPENCODE_REAL_BINARY;
 const RESOURCE_ROOT = process.env.KEIKO_OPENCODE_REAL_RESOURCE_ROOT;
@@ -504,7 +518,11 @@ async function withRuntime(
   try {
     const endpoint = await childEndpoint(launched.child);
     const client = createOpenCodeV2HttpClient({ endpoint, password: launched.password });
-    expect((await client.info()).version).toBe(RUNTIME_VERSION);
+    if (process.env.KEIKO_OPENCODE_REAL_VERSION === undefined) {
+      await assertRealBinaryOpenCodeIdentity(client);
+    } else {
+      expect((await client.info()).version).toBe(RUNTIME_VERSION);
+    }
     await body({
       client,
       gateway: world.gateway,
@@ -861,6 +879,64 @@ describe("native session continuity on the pinned OpenCode runtime", () => {
             ).toBe(true);
             expect(users).toContain("AFTER-TERMINAL-TURN");
           },
+        );
+      });
+    },
+    120_000,
+  );
+
+  // A person's Stop: the run's gateway is revoked first, then the process ends. Ended straight away,
+  // the runtime leaves the turn suspended and the task loses its native history (22 of 22 stopped
+  // runs, Activity Log 2026-12-12). Interrupted first, the turn settles and the history stays. This
+  // proves the native behaviour; that a Stop interrupts first is proven in the composition tests.
+  it.skipIf(skip).each([
+    [false, { outcome: "refused", reason: "pending-input" }],
+    [true, { outcome: "retained" }],
+  ] as const)(
+    "keeps the history of a turn cut off by the process end only when it was interrupted first: %s",
+    async (interrupted, expected) => {
+      await withWorld(async (world) => {
+        const { context: settled } = await terminalHistoryRun(world, "succeeded");
+        const events: ServerLogEvent[] = [];
+        const context: SessionContinuationContext = {
+          ...settled,
+          activityLog: { write: (event) => void events.push(event) },
+        };
+        const marker = "FIXTURE-CANCELLED-TERMINAL-TURN";
+        let sessionId = "";
+        await withRuntime(world, "stopped-run", undefined, async ({ client, gateway }) => {
+          sessionId = String((await client.createSession(world.fixture.workspace)).id);
+          await client.prompt(sessionId, marker);
+          await expect.poll(() => userTexts(gateway.requests.at(-1)).at(-1)).toBe(marker);
+          gateway.server.closeAllConnections();
+          if (!interrupted) return;
+          const tree = { sessionId, workspaceRoot: world.fixture.workspace };
+          await expect(
+            interruptNativeTree(
+              client,
+              { ...tree, children: new Set(), locations: new Set() },
+              {
+                signal: AbortSignal.timeout(OPENCODE_STOP_QUIESCE_TIMEOUT_MS),
+                pause: () => nextTurn(true),
+                runId: "run-100000004",
+                activityLog: undefined,
+              },
+            ),
+          ).resolves.toMatchObject({ settled: true });
+        });
+
+        retainSettledRun(
+          context,
+          {
+            runId: "run-100000004",
+            runRoot: join(world.fixture.root, "stopped-run"),
+            workspaceRoot: world.fixture.workspace,
+            sessionId,
+          },
+          "cancelled",
+        );
+        expect(events.map((event) => event.extra)).toContainEqual(
+          expect.objectContaining({ runId: "run-100000004", action: "retain", ...expected }),
         );
       });
     },
@@ -1308,7 +1384,9 @@ describe("native session continuity on the pinned OpenCode runtime", () => {
             expect(bytes.includes("FORK-QUESTION")).toBe(true);
             expect(bytes.includes("SECOND-QUESTION")).toBe(false);
             expect(bytes.includes("THIRD-QUESTION")).toBe(false);
-            // The fork's database passes the same audit a retained entry must.
+            // The fork's database passes the same audit a retained entry must, once it loses the
+            // runtime's process rows exactly as a retained copy does.
+            dropProcessLifetimeRows(compact, RUNTIME_VERSION);
             expect(
               auditDatabase(compact, {
                 sessionId: bound.sessionId,
@@ -1391,13 +1469,13 @@ describe("native session continuity on the pinned OpenCode runtime", () => {
         if (process.env.KEIKO_WRITE_OPENCODE_PERSISTENCE_FIXTURE === "1") {
           writeFileSync(
             new URL(
-              `./opencodePersistenceSchema.opencode-${RUNTIME_VERSION}.fixture.json`,
+              `./opencodePersistenceSchema.opencode-${CONTRACT_VERSION}.fixture.json`,
               import.meta.url,
             ),
             `${JSON.stringify(sortedSchema(persistenceSchema(source)), null, 2)}\n`,
           );
         }
-        const contract = OPENCODE_PERSISTENCE_SCHEMAS[RUNTIME_VERSION];
+        const contract = OPENCODE_PERSISTENCE_SCHEMAS[CONTRACT_VERSION];
         expect(contract).toBeDefined();
         expect(persistenceSchema(source)).toEqual(
           Object.fromEntries(

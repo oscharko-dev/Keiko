@@ -2759,7 +2759,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.jira.liveUnavailable":
     "Jira Pod nicht verfügbar; öffne das Fenster Lokales Wissen, um ihn zu prüfen oder neu zu verbinden.",
   "chat.connectors.title": "Konnektoren",
-  "chat.connectors.active": "Konnektoren: {count} aktiv",
+  "chat.connectors.active": "Konnektoren: {count} ausgewählt",
   "chat.connectors.mcp": "MCP-Server",
   "chat.connectors.jira": "Jira Pods",
   "chat.connectors.github": "GitHub-Pods",
@@ -2767,6 +2767,19 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "GitHub-Werkzeuge stehen erst zur Verfügung, wenn dieses Modell die Werkzeugprüfung in den Einstellungen bestanden hat.",
   "chat.connectors.githubUnavailable": "GitHub-Pod nicht verfügbar",
   "chat.connectors.githubVerify": "Verbindung des GitHub-Pods aktualisieren",
+  "chat.connectors.knowledge": "Knowledge Pods",
+  "chat.connectors.noKnowledgePods": "Noch keine Knowledge Pods",
+  "chat.connectors.knowledgeLoadFailed": "Knowledge Pods konnten nicht geladen werden.",
+  "chat.connectors.knowledgePolicyDenied": "Seine Richtlinie erlaubt Modellen kein Lesen",
+  "chat.connectors.knowledgeLimit":
+    "Limit: {limit} Knowledge Pods pro Aufgabe. Schalte einen aus, um einen anderen zu wählen.",
+  "chat.connectors.knowledgeUnavailable": "Knowledge Pod nicht verfügbar",
+  "chat.connectors.knowledgeNotReady": "Noch nicht bereit",
+  "chat.connectors.knowledgeHelp": "Die Aufgabe liest nur die hier eingeschalteten Pods.",
+  "chat.connectors.jiraLoadFailed": "Jira Pods konnten nicht geladen werden.",
+  "chat.connectors.reloadList": "Erneut laden",
+  "chat.connectors.checking": "Wird geprüft …",
+  "chat.connectors.clearUnavailable": "Nicht verfügbare Auswahl entfernen",
   "chat.grounding.githubOnly": "Nur GitHub-Pod",
   "chat.grounding.jiraAndGithub": "Nur Jira- und GitHub-Pod",
   "githubPods.create": "GitHub-Pod erstellen",
@@ -3366,7 +3379,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.textLeftOut": "Der Text dieses Eintrags passt nicht auf diese Seite.",
   "githubResults.diffDialogTitle": "Kombinierter Diff",
   "githubResults.diffDialogClose": "Diff-Fenster schließen",
-  "githubResults.diffDialogDone": "Schließen",
   "githubResults.diffCopy": "Diff kopieren",
   "githubResults.diffCopied": "Diff kopiert.",
   "githubResults.diffPartial":
@@ -3380,6 +3392,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.diffLayoutUnified": "Untereinander",
   "githubResults.diffLayoutSplit": "Nebeneinander",
   "githubResults.diffFiles": "Dateien in diesem Diff",
+  "githubResults.diffChanges": "Änderungen",
   "githubResults.diffRawText": "Diff-Text",
   "githubResults.diffFileMode": "Der Dateimodus von {path} wurde von {from} auf {to} geändert.",
   "githubResults.diffRefused":
@@ -3440,6 +3453,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Änderungen an gemeinsamer Jira-Konfiguration, etwa Masken und Monitoring, für diesen ausgewählten Pod gesondert erlauben. Gewöhnliche Jira-Schreibaktionen folgen weiterhin dem gewählten Modus. Vollzugriff aktiviert die Instanzverwaltung nicht; Jiras eigene Berechtigungen gelten weiterhin.",
   "chat.connectors.manage": "Verwalten",
   "chat.connectors.noServers": "Keine MCP-Server eingerichtet",
+  "chat.connectors.mcpLoadFailed": "MCP-Server konnten nicht geladen werden.",
+  "chat.connectors.jiraAdministrationWaiting":
+    "Der Jira Pod ist gerade nicht bereit. Die Freigabe bleibt gespeichert und gilt wieder, sobald der Pod bereit ist; du kannst sie hier ausschalten.",
+  "chat.connectors.pods": "Pods",
+  "chat.connectors.podsUnsupported":
+    "Pods brauchen die eigenen Tools von OpenCode, die diese Coding-Runtime nicht ausführt.",
   "chat.connectors.noPods": "Noch keine Jira Pods",
   "chat.connectors.attention": "Prüfen",
   "chat.connectors.access": "Zugriff",
@@ -3554,6 +3573,18 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Die Änderung wurde vorgenommen. Der Vorgang verletzt bereits diese Vorlagenregeln in Feldern, die diese Änderung nicht berührt hat. Bitte Keiko, sie zu beheben, oder korrigiere sie in Jira.",
   "chat.jira.outcome.failure.releaseScope":
     "Anhänge gehören nicht zu diesem Release, deshalb wurde in Jira nichts geändert. Beschreibe die Datei stattdessen in einem Kommentar oder füge sie direkt in Jira hinzu.",
+  "chat.jira.failure.unavailable":
+    "Diese Anfrage ist nicht mehr verfügbar. Sie wurde bereits entschieden, ist abgelaufen oder wurde zurückgezogen. Lade den Chat neu und prüfe den Stand in Jira.",
+  "chat.jira.failure.invalid":
+    "Keiko konnte das so nicht annehmen. Prüfe die Eingaben und versuche es noch einmal.",
+  "chat.jira.failure.tooLarge":
+    "Das ist zu groß zum Senden. Verkleinere die Auswahl und versuche es noch einmal.",
+  "chat.jira.failure.connection":
+    "Die Jira-Verbindung ist nicht bereit. Öffne das Fenster Lokales Wissen und verifiziere die Verbindung.",
+  "chat.jira.failure.authentication":
+    "Jira hat das Token dieser Verbindung abgelehnt. Öffne das Fenster Lokales Wissen und ersetze das Token am Jira Pod.",
+  "chat.jira.failure.unsupportedVersion":
+    "Diese Jira-Version wird nicht unterstützt: Keiko benötigt Jira Data Center 10.3.0 oder neuer. Aktualisiere Jira oder wähle einen anderen Jira Pod.",
   "chat.jira.tool": "Jira-Aktion",
   "chat.jira.catalog.discover": "Jira-Aktionen finden",
   "chat.jira.catalog.describe": "Jira-Aktionen auswählen",
@@ -5606,6 +5637,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Zugriff auf die Zwischenablage fehlgeschlagen. Wähle die Antwort manuell aus und kopiere sie.",
   "chat.copy.copied": "Kopiert",
   "chat.copy.message": "Antwort kopieren",
+  "chat.answer.startCodingTask": "Coding-Aufgabe aus dieser Antwort starten",
   "chat.regenerate.cancelled": "Regenerierung abgebrochen",
   "chat.regenerate.running": "Antwort wird neu generiert",
   "chat.regenerate.cancel": "Regenerierung abbrechen",
@@ -5839,6 +5871,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.enablement.personUnreadable":
     "Deine Einstellung konnte nicht gelesen werden. Das Gedächtnis ist aus.",
   "memoria.enablement.retry": "Gedächtniseinstellung neu laden",
+  "memoria.enablement.runningTasks":
+    "Gilt ab der nächsten Nachricht. Eine Coding-Aufgabe, die schon läuft, behält bis zum Ende ihres Laufs, was sie bereits erhalten hat.",
   "memoria.learned.title": "Woher Keiko das weiß",
   "memoria.learned.chat": "Im Chat gelernt am {date}",
   "memoria.learned.workflow": "In einem Workflow-Lauf gelernt am {date}",
@@ -5887,7 +5921,16 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.loadingMemory": "Erinnerung wird geladen…",
   "memoria.retry": "Erneut versuchen",
   "memoria.removedTitle": "Erinnerung entfernt",
-  "memoria.removedBody": "Die Erinnerung ist gelöscht und Keiko nutzt sie nicht mehr.",
+  "memoria.removedBody":
+    "Die Erinnerung ist gelöscht. Kein neuer Chat und keine neue Aufgabe nutzt sie.",
+  "memory.liveCodingSessionKeeps":
+    "Eine laufende Coding-Aufgabe hat diese Erinnerung schon erhalten. Bis ihr Lauf endet, kann sie den Text in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
+  "memory.liveCodingSessionKeepsMany":
+    "Eine laufende Coding-Aufgabe hat einige dieser Erinnerungen schon erhalten. Bis ihr Lauf endet, kann sie den Text in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
+  "memory.liveCodingSessionMayKeep":
+    "Eine laufende Coding-Aufgabe hat diese Erinnerung möglicherweise schon erhalten. Bis ihr Lauf endet, kann sie den Text dann in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
+  "memory.liveCodingSessionMayKeepMany":
+    "Eine laufende Coding-Aufgabe hat einige dieser Erinnerungen möglicherweise schon erhalten. Bis ihr Lauf endet, kann sie den Text dann in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
   "memoria.notFoundTitle": "Erinnerung nicht gefunden",
   "memoria.notFoundBody":
     "Diese Erinnerung wurde möglicherweise gelöscht. Öffne stattdessen eine Erinnerung aus der Liste.",
@@ -5911,6 +5954,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.clearEntryCount":
     "{count} Einträge werden gelöscht, einschließlich angehefteter und früherer Einträge.",
   "memoria.clearOneEntry": "1 Eintrag wird gelöscht.",
+  "memoria.clearRunningTasks":
+    "Eine Coding-Aufgabe, die schon läuft, behält bis zum Ende ihres Laufs, was sie bereits erhalten hat.",
   "memoria.nothingToDelete": "Es gibt keine Erinnerungen oder ungenutzten Vorschläge zum Löschen.",
   "memoria.deletedAll": "Die Erinnerungen und ungenutzten Vorschläge wurden gelöscht.",
   "memoria.deleteRecord": "Löschen",
@@ -6888,7 +6933,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Es werden nur die ersten {count} Einträge angezeigt — dieser Ordner enthält weitere.",
   "filesWidget.directory.showMore": "{count} weitere Einträge anzeigen",
   "filesWidget.directory.empty": "Leerer Ordner.",
-  "filesWidget.diff.backToFiles": "Zurück zu den Dateien",
   "filesWidget.diff.langLabel": "Git-Diff",
   "filesWidget.diff.close": "Diff schließen",
   "filesWidget.diff.loading": "Diff wird geladen…",

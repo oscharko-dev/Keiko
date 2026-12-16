@@ -65,7 +65,7 @@ const FIRST = feed(
   [message("m-1", "user", "2026-07-19T12:00:00.000Z", "Fix the bug")],
   [
     tool("call-read", "read", "2026-07-19T12:00:01.000Z"),
-    tool("call-edit", "edit", "2026-07-19T12:00:02.000Z"),
+    tool("call-glob", "glob", "2026-07-19T12:00:02.000Z"),
   ],
 );
 const SECOND = feed(
@@ -283,7 +283,7 @@ describe("the transcript beside a continuation's timeline", () => {
 
   it("keeps the messages an overflowed earlier run's feed no longer holds", () => {
     const overflowed: AvailableCodingSafeActivityFeed = {
-      ...feed("run-1", [], [tool("call-edit", "edit", "2026-07-19T12:00:02.000Z")]),
+      ...feed("run-1", [], [tool("call-glob", "glob", "2026-07-19T12:00:02.000Z")]),
       truncated: true,
       droppedEventCount: 40,
     };

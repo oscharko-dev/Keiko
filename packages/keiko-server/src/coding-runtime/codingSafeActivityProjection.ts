@@ -1904,7 +1904,11 @@ function settledPresentation(
   earlier: CodingSafeActivityToolPresentation | undefined,
   newer: CodingSafeActivityToolPresentation | undefined,
 ): CodingSafeActivityToolPresentation | undefined {
-  const merged: CodingSafeActivityToolPresentation = { ...earlier, ...newer };
+  // Texts Keiko withheld for good never come back from an earlier signal or a held copy.
+  const merged: CodingSafeActivityToolPresentation =
+    newer?.textsWithheld === true
+      ? { ...withoutTexts(earlier), ...newer }
+      : { ...earlier, ...newer };
   const {
     failureOrigin,
     refusalCause,
@@ -1924,6 +1928,23 @@ function settledPresentation(
     ...(keepsOmission(detailOmitted, newer) ? { detailOmitted: true } : toolText(merged)),
   };
   return Object.keys(presentation).length === 0 ? undefined : Object.freeze(presentation);
+}
+
+function withoutTexts(
+  presentation: CodingSafeActivityToolPresentation | undefined,
+): CodingSafeActivityToolPresentation | undefined {
+  if (presentation === undefined) return undefined;
+  const {
+    command: _command,
+    input: _input,
+    output: _output,
+    errorText: _errorText,
+    taskPrompt: _taskPrompt,
+    detailOmitted: _detailOmitted,
+    outputShortened: _outputShortened,
+    ...facts
+  } = presentation;
+  return facts;
 }
 
 // A row whose detail the feed shed stays without it until an update supplies the detail again; the

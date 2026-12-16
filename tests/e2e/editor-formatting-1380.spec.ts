@@ -46,10 +46,10 @@ interface FixtureFile {
 
 // Fixture files live at the project ROOT, one per language. The Files tree (FilesWidget) is a
 // single-level NAVIGATE-INTO browser: clicking a folder row replaces the listing with that folder's
-// contents (it does not expand inline), and selecting a file replaces the tree with a preview pane.
+// contents (it does not expand inline), and selecting a file opens its preview in the viewer.
 // Root-level files are therefore the deterministic layout: every file is a direct child row that is
 // always present in the initial listing, so reopening a different file needs no folder traversal and
-// "Back to files" returns to the same root listing (currentDirectoryPath stays null). Distinct file
+// closing the viewer returns to the same root listing (currentDirectoryPath stays null). Distinct file
 // extensions are what drive the language mode under test, so a flat root loses no coverage.
 const TS_FILE: FixtureFile = {
   relativePath: "example.ts",
@@ -212,7 +212,7 @@ async function writeServerWorkspaceLayout(page: Page, root: string): Promise<num
 }
 
 // Select a root-level file row. Clicking a `.tr-file` row sets `selectedPath`, which makes the Files
-// window render the FilePreview pane (FilesWidget.tsx:481) in place of the tree.
+// window open the FilePreview in the centred viewer above the workspace.
 async function selectTreeFile(
   filesWindow: ReturnType<Page["getByRole"]>,
   relativePath: string,
@@ -230,15 +230,18 @@ async function selectTreeFile(
 // identifies the region. Each call starts from a FRESH page load: `addInitScript` re-seeds the Files
 // window on every navigation and `seedServerWorkspaceLayout` gives the server the same layout, so the
 // tree always begins at the root listing and no editor windows from a prior open can stack and
-// occlude the FilePreview "Open in editor" button. Selecting the file
-// swaps the tree for the FilePreview pane (FilesWidget.tsx:481), which exposes "Open in editor".
+// occlude anything. Selecting the file opens the FilePreview viewer, which exposes "Open in editor"
+// and steps aside once the Editor takes the file.
 async function openInEditor(page: Page, file: FixtureFile): Promise<ReturnType<Page["getByRole"]>> {
   await seedServerWorkspaceLayout(page);
   await page.goto("/");
   const filesWindow = page.getByRole("region", { name: /^Files/u });
   await expect(filesWindow).toBeVisible();
   await selectTreeFile(filesWindow, file.relativePath);
-  await filesWindow.getByRole("button", { name: "Open in editor" }).click();
+  await page
+    .getByTestId("file-preview-viewer")
+    .getByRole("button", { name: "Open in editor" })
+    .click();
   const escaped = file.relativePath.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   const editorWindow = page.getByRole("region", { name: new RegExp(`Editor.*${escaped}`, "u") });
   await expect(editorWindow.locator(".monaco-editor")).toBeVisible();

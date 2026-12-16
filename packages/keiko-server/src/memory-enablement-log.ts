@@ -98,3 +98,63 @@ export function logWithdrawnRecall(
     activityLogEvent(MEMORY_RECALL_WITHDRAWN, { correlationId }, { stage, reason }),
   );
 }
+
+// #4698 review: a provider attempt of a Chat turn left out memories that no longer hold as the
+// turn read them (forgotten, changed, expired, or a replaced value changed), or refused to send
+// because it could not leave them out safely. Counts and closed reasons only.
+export const MEMORY_ATTEMPT_REFUSALS = ["ambiguous-fence", "unknown-fence"] as const;
+export type MemoryAttemptRefusal = (typeof MEMORY_ATTEMPT_REFUSALS)[number];
+
+const MEMORY_RECALL_LEFT_OUT = defineActivityLogOperation({
+  ...MEMORY_SWITCH_OPERATION_BASE,
+  op: "memory.recall.left-out",
+  emitter: "memory-enablement-log.writeMemoryRecallLeftOut",
+  failureClasses: ["memory-attempt-refresh"],
+  proofIds: ["memory.recall.left-out.line"],
+  fields: {
+    stage: { type: "string", dataClass: "closed-enum", required: true, values: ["attempt"] },
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["left-out", "refused"],
+    },
+    leftOutCount: { type: "integer", dataClass: "count", required: true },
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: MEMORY_ATTEMPT_REFUSALS,
+    },
+  },
+});
+
+function writeMemoryRecallLeftOut(
+  fields: {
+    readonly outcome: "left-out" | "refused";
+    readonly leftOutCount: number;
+    readonly reason?: MemoryAttemptRefusal;
+  },
+  correlationId: string | undefined,
+): void {
+  const level = fields.outcome === "refused" ? "warn" : "info";
+  getServerLogger()[level](() =>
+    activityLogEvent(MEMORY_RECALL_LEFT_OUT, { correlationId }, { stage: "attempt", ...fields }),
+  );
+}
+
+export function logMemoryLeftOutOfAttempt(
+  leftOutCount: number,
+  correlationId: string | undefined,
+): void {
+  writeMemoryRecallLeftOut({ outcome: "left-out", leftOutCount }, correlationId);
+}
+
+/** The attempt is not sent: its gone memories could not be left out safely. */
+export function logMemoryAttemptRefused(
+  reason: MemoryAttemptRefusal,
+  leftOutCount: number,
+  correlationId: string | undefined,
+): void {
+  writeMemoryRecallLeftOut({ outcome: "refused", leftOutCount, reason }, correlationId);
+}

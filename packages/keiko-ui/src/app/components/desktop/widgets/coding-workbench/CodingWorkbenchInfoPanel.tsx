@@ -1,5 +1,7 @@
 "use client";
 
+import { formatCount } from "@/lib/format";
+import { useLocale } from "@/lib/i18n";
 import {
   useCallback,
   useEffect,
@@ -198,14 +200,15 @@ function contextSegments(
   ];
 }
 
-function tokenText(tokens: number): string {
-  return new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(tokens);
+function tokenText(tokens: number, locale: string): string {
+  return formatCount(Math.round(tokens), locale);
 }
 
 function ContextLegend(props: {
   readonly capacity: number;
   readonly segments: readonly ContextSegment[];
 }): ReactNode {
+  const locale = useLocale();
   return (
     <dl className={styles.cmpContextLegend}>
       {props.segments.map((segment) => (
@@ -215,7 +218,7 @@ function ContextLegend(props: {
             {segment.label}
           </dt>
           <dd>
-            {tokenText(segment.tokens)}{" "}
+            {tokenText(segment.tokens, locale)}{" "}
             <span>{((segment.tokens / props.capacity) * 100).toFixed(1)}%</span>
           </dd>
         </div>
@@ -229,6 +232,7 @@ function ContextUsageAvailable(props: {
   readonly titleId: string;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const locale = useLocale();
   const { usage } = props;
   const segments = contextSegments(usage, t);
   const percent = Math.min(100, (usage.usedInputTokens / usage.capacityTokens) * 100);
@@ -237,7 +241,7 @@ function ContextUsageAvailable(props: {
       <div className={styles.cmpContextUsageHeading}>
         <h4 id={props.titleId}>{t("codingWorkbench.info.contextWindow")}</h4>
         <span>
-          {tokenText(usage.usedInputTokens)} / {tokenText(usage.capacityTokens)} (
+          {tokenText(usage.usedInputTokens, locale)} / {tokenText(usage.capacityTokens, locale)} (
           {percent.toFixed(1)}%)
         </span>
       </div>
@@ -263,28 +267,29 @@ function ContextUsageAvailable(props: {
 function ContextUsageSummary(props: {
   readonly usage: Extract<CodingWorkbenchContextUsage, { readonly state: "available" }>;
 }): ReactNode {
+  const locale = useLocale();
   const t = useCodingWorkbenchTranslate();
   const { usage } = props;
   return (
     <dl className={styles.cmpContextSummary}>
       <div>
         <dt>{t("codingWorkbench.info.context.current")}</dt>
-        <dd>{tokenText(usage.usedInputTokens)}</dd>
+        <dd>{tokenText(usage.usedInputTokens, locale)}</dd>
       </div>
       <div>
         <dt>{t("codingWorkbench.info.context.cumulative")}</dt>
-        <dd>{tokenText(usage.cumulativePromptTokens)}</dd>
+        <dd>{tokenText(usage.cumulativePromptTokens, locale)}</dd>
       </div>
       {usage.runPromptBudgetTokens === undefined ? null : (
         <div>
           <dt>{t("codingWorkbench.info.context.runBudget")}</dt>
-          <dd>{tokenText(usage.runPromptBudgetTokens)}</dd>
+          <dd>{tokenText(usage.runPromptBudgetTokens, locale)}</dd>
         </div>
       )}
       {usage.compaction === undefined ? null : (
         <div>
           <dt>{t("codingWorkbench.info.context.compactions")}</dt>
-          <dd>{tokenText(usage.compaction.count)}</dd>
+          <dd>{tokenText(usage.compaction.count, locale)}</dd>
         </div>
       )}
     </dl>

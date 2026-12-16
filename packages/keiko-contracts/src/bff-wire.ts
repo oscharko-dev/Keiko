@@ -48,6 +48,7 @@ import type {
 import type { HtmlManualSourceKind } from "./html-manual-source.js";
 import type { KnowledgePodRetrievalActivity } from "./local-knowledge-retrieval-activity.js";
 import type { MemorySensitivity, MemorySourceKind, MemoryStatus } from "./memory-contracts.js";
+import type { MemoryRenderedVersion } from "./memory-workflow-port.js";
 import type {
   MemoryForget,
   MemoryProposal,
@@ -1341,12 +1342,19 @@ export interface ConversationMemoryContextEntryWire {
    * under the memory for a question about what held before. The answer marker shows `bodyExcerpt`.
    */
   readonly earlierValues?: readonly string[] | undefined;
+  /**
+   * The version the entry was rendered from (#4698 review): every send boundary of the answer
+   * admits the memory only while the record and each rendered earlier value still read as it.
+   */
+  readonly version?: MemoryRenderedVersion | undefined;
 }
 
 /** One fact of the standing profile (#4228): supplied with every answer, not marked per answer. */
 export interface ConversationStandingProfileEntryWire {
   readonly memoryId: string;
   readonly text: string;
+  /** The version the line was rendered from (#4698 review), as for a recalled entry. */
+  readonly version?: MemoryRenderedVersion | undefined;
 }
 
 /** An entry as shown by the personal memory window before question-specific recall. */
@@ -1392,6 +1400,12 @@ export interface ConversationMemoryContextWire {
   readonly profileRetrievedCount?: number;
 }
 
+/**
+ * Whether a Coding run that is still live holds a forgotten memory's text: `certain` when its
+ * provenance names the memory, `possible` when that provenance cannot name all its memory text.
+ */
+export type LiveCodingSessionMemoryHold = "certain" | "possible";
+
 export type ConversationMemoryActionWire =
   | {
       readonly kind: "candidate";
@@ -1416,6 +1430,9 @@ export type ConversationMemoryActionWire =
       readonly requiresConfirmation: boolean;
       // True when the server has already forgotten the memory, so nothing is left to confirm.
       readonly forgotten?: boolean;
+      // Set when a Coding run that is still live holds, or may hold, the memory: its running session
+      // keeps that text until it ends, and the task's next continuation starts fresh (#4698 review).
+      readonly liveCodingSessionKeeps?: LiveCodingSessionMemoryHold;
     }
   | {
       readonly kind: "rejected";
@@ -2681,6 +2698,7 @@ export const CHAT_PATH_ERROR_CODES = [
   "JIRA_POD_UNAVAILABLE",
   "JIRA_POD_VERIFICATION_REQUIRED",
   "JIRA_POD_CONNECTION_CHANGED",
+  "JIRA_POD_UNSUPPORTED_VERSION",
   "KNOWLEDGE_POD_UNAVAILABLE",
   "KNOWLEDGE_STORE_UNAVAILABLE",
   // Approving, rejecting and answering a Jira action.

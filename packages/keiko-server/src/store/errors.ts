@@ -12,6 +12,7 @@ export type UiStoreErrorCode =
   | "GROUNDING_SCOPE_CHANGED"
   | "NOT_FOUND"
   | "INVALID_REQUEST"
+  | JiraPodRefusalCode
   | "INTERNAL";
 
 /** A closed, body-free reason a route may add to its error body beside the code (and a line number). */
@@ -19,6 +20,16 @@ export interface UiStoreRefusal {
   readonly reason: string;
   readonly line?: number;
 }
+
+/**
+ * Why binding a Jira Pod to a Chat was refused (#4355): the Chat reads the closed code through its
+ * own catalogs, so a German clerk reads German, instead of an English sentence under a generic code.
+ */
+export type JiraPodRefusalCode =
+  | "JIRA_POD_UNAVAILABLE"
+  | "JIRA_POD_VERIFICATION_REQUIRED"
+  | "JIRA_POD_UNSUPPORTED_VERSION"
+  | "JIRA_AUTHENTICATION_FAILED";
 
 export class UiStoreError extends Error {
   public readonly code: UiStoreErrorCode;
@@ -57,6 +68,10 @@ export function notFound(entity: string): UiStoreError {
 
 export function invalidRequest(message: string, refusal?: UiStoreRefusal): UiStoreError {
   return new UiStoreError("INVALID_REQUEST", message, 400, refusal);
+}
+
+export function jiraPodRefusal(code: JiraPodRefusalCode, message: string): UiStoreError {
+  return new UiStoreError(code, message, 400);
 }
 
 export function projectExists(): UiStoreError {

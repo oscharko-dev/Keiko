@@ -39,6 +39,8 @@ export type WindowsOwnerPrivateRefusal =
  *   SYSTEM and Administrators are accepted as owner for any process, see isAcceptedOwner.
  */
 export type WindowsForeignAccess = "read" | "none";
+export type WindowsDirectoryForeignAccess =
+  WindowsForeignAccess | "directory-ancestor" | "directory-parent";
 
 export type WindowsDescriptorVerdict =
   | { readonly kind: "owner-private" }
@@ -81,8 +83,15 @@ export const WINDOWS_WRITE_ACCESS_MASK =
   GENERIC_ALL |
   GENERIC_WRITE;
 
+// A drive can let another account create a new sibling directory without letting it replace
+// an existing checked path. All other write access remains forbidden on checked ancestors.
+const WINDOWS_ANCESTOR_MUTATION_MASK = WINDOWS_WRITE_ACCESS_MASK & ~FILE_APPEND_DATA;
+
 const LOCAL_SYSTEM_SID = "S-1-5-18";
 const BUILTIN_ADMINISTRATORS_SID = "S-1-5-32-544";
+const CREATOR_OWNER_SID = "S-1-3-0";
+// Windows Modules Installer may own system ancestors, never the private destination.
+const TRUSTED_INSTALLER_SID = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
 const ELEVATED_OWNER_SIDS: ReadonlySet<string> = new Set([
   LOCAL_SYSTEM_SID,
   BUILTIN_ADMINISTRATORS_SID,
@@ -314,31 +323,49 @@ function isAclHeaderInBounds(bytes: Uint8Array, offset: number): boolean {
 function isAcceptedOwner(
   owner: string,
   principal: WindowsDescriptorPrincipal,
-  foreignAccess: WindowsForeignAccess,
+  foreignAccess: WindowsDirectoryForeignAccess,
 ): boolean {
   if (owner === principal.userSid) return true;
+  if (foreignAccess === "directory-ancestor" && owner === TRUSTED_INSTALLER_SID) return true;
   if (!ELEVATED_OWNER_SIDS.has(owner)) return false;
-  return foreignAccess === "none" || owner === principal.tokenOwnerSid;
+  return foreignAccess !== "read" || owner === principal.tokenOwnerSid;
 }
 
 function foreignAllowRefusal(
   mask: number,
-  foreignAccess: WindowsForeignAccess,
+  foreignAccess: WindowsDirectoryForeignAccess,
 ): WindowsOwnerPrivateRefusal | undefined {
-  if ((mask & WINDOWS_WRITE_ACCESS_MASK) !== 0) return "foreign-write";
+  const writeMask =
+    foreignAccess === "directory-ancestor"
+      ? WINDOWS_ANCESTOR_MUTATION_MASK
+      : WINDOWS_WRITE_ACCESS_MASK;
+  if ((mask & writeMask) !== 0) return "foreign-write";
   return foreignAccess === "none" && mask !== 0 ? "foreign-access" : undefined;
+}
+
+function inheritedAceIgnored(
+  ace: ParsedAce,
+  foreignAccess: WindowsDirectoryForeignAccess,
+): boolean {
+  if (!ace.inheritOnly) return false;
+  if (foreignAccess === "read" || foreignAccess === "directory-ancestor") return true;
+  // Windows substitutes the owner of the newly created child for this placeholder.
+  return (
+    foreignAccess === "directory-parent" && ace.kind === "allow" && ace.sid === CREATOR_OWNER_SID
+  );
 }
 
 function evaluateDacl(
   dacl: readonly ParsedAce[],
   principal: WindowsDescriptorPrincipal,
-  foreignAccess: WindowsForeignAccess,
+  foreignAccess: WindowsDirectoryForeignAccess,
 ): WindowsOwnerPrivateRefusal | undefined {
   const trusted = new Set([principal.userSid, LOCAL_SYSTEM_SID, BUILTIN_ADMINISTRATORS_SID]);
+  if (foreignAccess === "directory-ancestor") trusted.add(TRUSTED_INSTALLER_SID);
   for (const ace of dacl) {
-    // A deny ACE can only restrict access. An inherit-only ACE does not apply to this object, so
-    // the integrity policy skips it; the confidentiality policy reads it (see WindowsForeignAccess).
-    if (ace.kind === "deny" || (ace.inheritOnly && foreignAccess === "read")) continue;
+    // A deny ACE can only restrict access. The parent and confidentiality checks also judge
+    // inherited access for new children.
+    if (ace.kind === "deny" || inheritedAceIgnored(ace, foreignAccess)) continue;
     if (ace.kind === "unsupported") return "unsupported-ace";
     if (trusted.has(ace.sid)) continue;
     const refusal = foreignAllowRefusal(ace.mask, foreignAccess);
@@ -357,6 +384,23 @@ export function evaluateWindowsSecurityDescriptor(
   descriptor: Uint8Array,
   principal: WindowsDescriptorPrincipal,
   foreignAccess: WindowsForeignAccess = "read",
+): WindowsDescriptorVerdict {
+  return evaluateDescriptor(descriptor, principal, foreignAccess);
+}
+
+/** Only a directory ancestor may allow the access that creates new sibling directories. */
+export function evaluateWindowsDirectorySecurityDescriptor(
+  descriptor: Uint8Array,
+  principal: WindowsDescriptorPrincipal,
+  foreignAccess: WindowsDirectoryForeignAccess,
+): WindowsDescriptorVerdict {
+  return evaluateDescriptor(descriptor, principal, foreignAccess);
+}
+
+function evaluateDescriptor(
+  descriptor: Uint8Array,
+  principal: WindowsDescriptorPrincipal,
+  foreignAccess: WindowsDirectoryForeignAccess,
 ): WindowsDescriptorVerdict {
   const parsed = parseDescriptor(descriptor);
   if (parsed === undefined) return refused("malformed-descriptor");

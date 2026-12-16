@@ -494,6 +494,84 @@ failed turn, its runtime stopped and its changes kept in the task workspace, and
 `refusalReasonCode`. The bounds are fixed: every refused attempt resends the run's growing context,
 so a loop spends tokens and time on nothing.
 
+**A pause holds a run's calls; it never fails them** (#4698 R10). A model call or a governed tool
+call that reaches a paused run waits at one place, the run authority's pause hold, and books
+nothing while it waits. Resume lets it through the ordinary admission; Stop or any other exit from
+the pause makes that admission refuse it; a caller that leaves ends its wait. A pause is the
+person's choice, so it is never counted as a failed turn. The hold ends when the run's own time
+limit runs out: a pause never extends the authority the person accepted. Every runtime-side bound
+on a call the pause may hold (the generated tool clients, the policy and approval asks, OpenCode's
+provider header wait) outlasts the longest hold through one rule, `outlastingPauseHold`, so the
+server and never the client ends a held call.
+
+The hold is ONE gate per run (`CodingRunPauseGate`, owned by the run authority and woken by every
+state change). Every new unit of the run's work passes it before it takes any resource: a model
+call at the gateway, a governed tool call at the tool facade, and every relayed MCP `tools/call`
+(managed or configured server) at the relay route. A call enters before its body is buffered;
+while the run is paused at most `CODING_RUN_PAUSE_GATE_MAX_CALLS` calls hold a place there, and one
+more waits for a place with its body unread. The gate never answers busy, so no model or policy
+reads its bound as a denial; the generated plugin clients read any other busy answer (429) through
+one shared reader that waits its `Retry-After` and asks again. A retry is the same call: the busy
+answer hands the call its gate generation (`x-keiko-call-generation`), the reader carries it into
+every retry, and the gate places the retry under that generation, so a replaced task's retry that
+arrives after the replacement took over is ended like its first attempt; a generation the gate
+never handed out is retired. The reader sends a retry only while the caller's signal is open and,
+for a V2 governed tool and its ask, while the invocation is still open. Keiko's loopback listeners
+(the runtime loopback and the UI listener) receive under one rule, `applyRequestReceiveDeadline` in
+`runtime-loopback.ts`, in place of Node's `requestTimeout`: a request is received whole within 30 s
+of its arrival or answered 408 and closed, and headers keep Node's 10 s. While a call waits for its
+gate place with its body unread, the gate holds that deadline (`holdRequestReceiveDeadline`) for at
+most `CODING_RUN_PAUSE_RECEIVE_HOLD_MAX_CALLS` (32) calls per run; a call beyond that waits under the
+ordinary deadline, never refused. For a gateway call one hold spans every wait before its body
+is read, its gate place and its gateway slot alike. The hold ends with those waits (Resume, Stop,
+the run gone, its deadline or the caller leaving), and the request then gets a fresh 30 s to be
+received. A call whose run ends while it waits is answered only once its caller leaves, so a Stop
+interrupts it rather than failing it. A call a
+replacement retired ends without a place and reads no body. A gateway call that waited for its place
+met the pause and passes the whole admission again; a pause that begins again while it retakes its
+gateway slot holds it again; and its waits end when its run ends. Because a retry is the same
+call, a busy answer is not a tool outcome: the tool facade settles no Workbench row for it, and the
+call's one terminal outcome comes from the attempt that is answered (or from the run's end).
+A held model call gives its gateway slot back while it waits, takes one again when it may go on
+(in arrival order as slots free, never answered busy), and passes the whole admission again (run,
+live gateway profile, continuation route). A pause that begins while a model call is already in
+flight (a provider retry, a wait for provider admission) holds each later physical provider send
+through the gateway's `sendGate`, read from the same pass: the route's backstop deadline stands
+still and the gateway slot goes to other runs' calls while the send is held. Only new work waits:
+once read, a native read's later packets and every MCP message other than `tools/call` pass at
+once, so settlement and cancellation keep flowing. While the paused run's main places are all
+taken, a request that declares a body of at most `CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES` is read in
+a separate lane of `CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS` places and classified there: one that only
+settles earlier work (an MCP cancel, a native read packet) goes on at once and never waits for
+Resume; one that starts work keeps its read body counted until a main place takes it over, in one
+of `CODING_RUN_PAUSE_READ_WAIT_MAX_CALLS` read-body places when one is free (so the lane stays free
+for settling messages) and in its lane place otherwise. Any other request waits, unread, for a main
+place. A paused run therefore buffers at most the main bound of bodies and the lane and read-body
+bounds of small bodies of at most `CODING_RUN_PAUSE_LIFECYCLE_MAX_BYTES` each. A freed
+place goes to exactly one waiting call, the longest waiting first, in the same step that records it
+on that call, so a release racing the hand-over gives the place back; the time a call waited for its
+place counts as held time. A pause that ends without Resume first lets the
+stopping runtime's own abort end the call, then answers it with the closed code
+`CODING_RUN_PAUSE_ENDED`, which the plugin clients read as an interruption. Time the gate held a
+call travels with it: a governed ask's runtime stamp and a Web Search grant are moved on by exactly
+that time, and the approval window itself still starts at admission. A follow-up that replaces a
+paused task keeps the predecessor's calls held until the predecessor's turn is terminal, then ends
+every call that entered until that moment, before the replacement is submitted; a refused
+replacement returns the run to its pause. Each hold leaves one body-free
+`coding-runtime.pause-hold` line (call kind, outcome, held time).
+
+**Relayed work asks the run's authority, and ends with it** (#4698 review). An MCP relay binding
+stays registered until the runtime is disposed, so neither the binding nor a call that met no
+pause proves the run still stands behind the work. The run authority answers ONE liveness rule
+(`watchRun`, `CodingRunLivenessWatches`): a relayed `tools/call` is dispatched only while its run
+admits new work (running or awaiting a decision, within its time limit, still this authority's
+run), checked after any wait at the gate, and is bound from then on to a signal that ends it once
+the run no longer holds its authority (Stop, a terminal state, the run released, its time limit;
+a pause holds it). A session's event stream (GET) opens only while the run holds its authority and
+ends with it. Protocol cleanup (a cancel, any message other than `tools/call`, a session DELETE)
+stays independent of that rule. A refused invocation records `run-not-live` on
+`coding-runtime.mcp-relay`; a relay without run authorities refuses it as `binding-revoked`.
+
 **A paused run says what it is waiting for.** `paused` covers two different situations and the
 operator has to be able to tell them apart, so the snapshot carries an optional `pauseReason` from a
 closed vocabulary. Absent means an operator paused the run from the Workbench, which is what
@@ -1808,7 +1886,12 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   Model Gateway, with `oauth: false` and two headers the runtime sends on every request,
   `X-Keiko-CSRF` (so the route keeps the ordinary CSRF guard, no exemption) and
   `X-Keiko-Mcp-Relay`, a capability minted for that run and that server (`mcpCredentialRelay.ts`,
-  stored as a hash, compared in constant time, at most 256 bindings). The relay refuses a browser
+  stored as a hash, compared in constant time). Its binding bound is derived in one place
+  (`codingRunCeilings.ts`): twice the parallel-session ceiling of live runs, each with the person's
+  `MCP_SERVER_MAX` servers plus Keiko's four Pod servers, so every setup the limits allow fits. A
+  run's bindings are reserved together (`bindAll`): a relay without room for every server the run
+  is bound to refuses the launch as retryable (`host-unavailable`, reason `mcp-relay-capacity`) before any tool
+  configuration is published, never a run with part of its tools. The relay refuses a browser
   origin or a wrong capability before any request leaves, adds the credential headers and forwards
   the MCP Streamable HTTP request (GET, POST, DELETE; only `accept`, `content-type`,
   `mcp-session-id`, `mcp-protocol-version` and `last-event-id` pass, 4 MiB request, 32 MiB
@@ -2997,15 +3080,19 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   reject or reorder). Only a last message that cannot carry text (an assistant prefill, a system
   message, content parts) gets a short user message. It is made at most twice per runtime request
   (a loop guard, not a work limit:
-  once spent, the response passes through unchanged, exactly as before). The text is never parsed
+  once spent, the call fails as an invalid tool call (`invalid-tool-call`, `runtimeRetry=refused`), so
+  the run settles failed with that cause instead of reporting success on a call that never ran, and
+  the markup never reaches the runtime; the last attempt is held like the first). The text is never parsed
   into a tool call and nothing is executed from it. A buffered answer is simply discarded. A live
   (streamed) turn holds back, from the first character that can start markup (a `<` followed by a
   letter or `/`, or a line-leading code fence, `{` or `[`; never `a < b`), the rest of the attempt
   until it finishes, so a discarded attempt never reaches the runtime; a held text that turns out to
   be an ordinary answer is released in one frame, and a hold past 32 KiB is released unexamined. When
   prose already reached the runtime before the markup began, a retry would deliver that prose and
-  then the retry's output, so the live turn is not retried and passes through as before
-  (`retry-skipped`): nothing is ever duplicated. The reasoning of a retried live attempt is not
+  then the retry's output, so the live turn is not retried (`retry-skipped`): it fails as an invalid
+  tool call like a spent recovery, the prose already shown stays (markup that streamed after a
+  first line settled as prose is not recalled), markup still held is dropped, and
+  nothing is ever duplicated. A textual tool call never passes through as an answer. The reasoning of a retried live attempt is not
   forwarded (the first attempt's was shown), a discarded attempt's usage is counted beside the final
   answer's (`discardedAttemptUsage`), and when a retry fails or is cancelled the discarded attempts'
   prompt tokens still settle into the run's reservation beside the estimate of the attempt that never
@@ -3013,7 +3100,10 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   reasoning continuation keeps the pass-through (its discarded attempt would leave continuation state
   behind). `coding-sidecar.gateway.outcome` records `textualToolCallRecovery` (`retried-native`,
   `retry-exhausted`, `retry-skipped`, `retry-interrupted`) and `textualToolCallRetries` (counts and
-  closed words only, never the markup) on a turn that needed it.
+  closed words only, never the markup) on a turn that needed it. Every allowed attempt runs under
+  the same route, so the turn's route backstop and its tool catalog offer are sized once, by
+  `codingSidecarGatewayTurnDeadlineMs`, to a full per-attempt budget for each allowed attempt; a
+  first attempt that finishes near its own budget never leaves a correction without time.
 - **Native child sessions inherit the parent run.** A subagent's session is admitted only when its
   `parentID` chain, read from the runtime's own session list, reaches the run's session within
   eight steps inside the run's workspace (at most 64 cached children). Its asks take the parent's
@@ -3064,8 +3154,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     came back to read a report, stops every background job of the run with `shell.remove`
     (`DELETE /api/shell/{id}`), and settles on two consecutive inactive reads; budget exhaustion
     and every settled turn reap the whole process tree through the manager. Evidence:
-    `coding-runtime.native-session-tree.observed` (`held`, `released`, `interrupted`; counts only,
-    `activeShellCount` for jobs, a line per change, never per poll).
+    `coding-runtime.native-session-tree.observed` (`held`, `released`, `interrupted`, and the
+    warning `unsettled` when the interrupt's time ran out first; counts only, `activeShellCount` for
+    jobs, a line per change, never per poll).
   - *Questions.* `opencodeNativeQuestions.ts` lists the pending forms of the primary session and of
     its owned children. The producer scopes this list by location: Keiko queries the run's workspace
     and its admitted moved locations explicitly, never the runtime service's default directory.
@@ -3148,7 +3239,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   #3907: `abortTask` advances the run's `interruptSeq` around the interrupt) ends like a read of a gone
   run, with no `.refused` line; a failure on a live, uninterrupted run still logs it. A stop closes
   the read before it revokes anything (`OpenCodeLifecycleAdapter.beginStop`, #3907), so a read
-  between the revocation and the reaping never reaches the dying runtime.
+  between the revocation and the reaping never reaches the dying runtime. A read already under way
+  when a person's Stop begins asks the coordinator, if it fails, whether the run is stopping, ended
+  or replaced, and then leaves no `.refused` line either. A run that waits for an approval is live.
 - **A healthy settled native run keeps its undo for a bounded window (#3904 AC3).** A run used to settle when its turn ended and to remove its private state,
   snapshots included, so a settled turn could not be undone, unlike standalone OpenCode. Now a
   native run that succeeded or failed with an undoable newest turn (`session.diff` names a file, or an undo
@@ -3218,7 +3311,10 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     the runtime process was reaped; an unsettled kill or timeout retains nothing) the run's `opencode.db`
     is copied with SQLite `VACUUM INTO` (a consistent, compacted copy) to
     `<stateDir>/coding-runtime/retained-sessions/<sha256(task)>/`, outside every workspace and run
-    root. One entry per task; a new entry replaces the previous one and a run that retains nothing
+    root. Every write to a staged copy (the dropped process-lifetime rows such as the MCP tool cache,
+    and a schedule edit) runs with `PRAGMA secure_delete = ON`, so no deleted cell or freed page
+    keeps connector-provided content when the copy is hashed and published; a SQLite that does not
+    turn it on fails the stage. One entry per task; a new entry replaces the previous one and a run that retains nothing
     removes it. The manifest binds the database's sha256 and size, the task, a digest of the workspace
     identity, the session id, the runtime version and the input window the history was built under.
     The copy must hold exactly one top-level session, the run's own, and no row in any grant,
@@ -3315,7 +3411,18 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     its current session only through the same strict database and binding audit as a successful run.
     Grants, credentials, pending input, staged reverts, unknown state or schema drift still refuse
     retention, remove the stale entry and use history replay. No persisted authority is restored.
-    Unsettled runs retain nothing.
+    Unsettled runs retain nothing. A stop therefore ends the turn in flight before it ends the
+    process: once the run's authority is revoked, `OpenCodeLifecycleAdapter.quiesce` interrupts the
+    session tree and waits at most 3 s for it to settle. Killed mid-turn, the runtime leaves the turn
+    suspended and the audit refuses it as `pending-input`, which is what happened to all 22
+    stopped runs in the Activity Log of 2026-12-12. An incomplete revocation, a timeout or an error never delays the reap
+    further. A message still queued in the inbox keeps refusing retention. Stop first ends the run's
+    relay bindings (MCP and repository), so no relayed exchange goes on or begins during that wait,
+    and a failed preparation ends them too. Every send that can start a turn (a prompt, a slash
+    command, an in-turn delivery) is recorded in one place (`opencodeTurnSends.ts`); Stop waits for
+    those still in flight for at most 1 s before the interrupt, which then keeps its own 3 s, and a
+    prompt whose answer was lost is never resent once Stop began. The tree's background jobs belong to the run when their session descends from its
+    primary, proven by ancestry; the child cache only spares that read.
   - **Not done.** The mapped (non-native) profile retains nothing; `session.update` (rename) stays
     refused; a fork inside the run the timeline shows is offered only as a whole-task fork.
 
@@ -3372,7 +3479,30 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
       lease after the turn is armed, and holds it again as soon as a schedule's run count grows, so
       the runtime fires what was due and nothing after it. A schedule that has not fired within two
       minutes cancels the turn; the next attempt backs off (one minute, doubling, at most an hour)
-      and three misses in a row pause the schedule.
+      and three misses in a row pause the schedule. A wake never falls back to a fresh session: it
+      posts no prompt and needs its retained session's schedules. When that session cannot be
+      continued (its memory text no longer holds for a wake, which carries no Memory, or the entry
+      is refused), the run fails before the runtime launches, the task's entry and schedules stay
+      untouched, and the schedule is paused at once for the person (`session-blocked`). A copy that
+      failed on a passing filesystem or database fault (a locked database, a full disk) is the one
+      exception (`blockedWakeMayRetry`): the wake still starts nothing and keeps the entry, but it
+      counts as a missed start (`start-failed`), so the backoff and the three-miss pause apply.
+      A wake that stops before attempting the lease handoff leaves the retained predecessor intact
+      even when its private copy reached readiness. Stop closes dispatch admission before its first
+      asynchronous shutdown step. A refused first dispatch counts as a missed start. Only an
+      accepted first dispatch reports `started` and makes the scheduler track the
+      exact run's settlement and retention. Once SQLite has prepared the release, the wake syncs an
+      ineligible marker into the exact predecessor's existing manifest and moves that entry aside
+      before writing the lease. The marker keeps the entry ineligible if the directory move is
+      rolled back after an interruption. A zero-row write restores the predecessor only after
+      verifying that Keiko still held the lease. A confirmed release or an unconfirmed handoff keeps
+      the predecessor fenced against resumption and automatic wakes. The store keeps that copy
+      through settlement and successor publication, including when retention fails. A successor
+      must carry the confirmed handoff proof for that exact predecessor and native session. The
+      store prunes that predecessor after the audited successor publishes with the prior schedule
+      consent, its database verifies, and the store confirms durable publication. A fresh session for
+      the same task may publish independently. When durable publication cannot be confirmed, the
+      store's existing age, quota and orphan pruning still applies to the fenced copy.
     - *The Workbench.* A task's schedules are listed by `GET /api/coding-workbench/runtime/schedules`
       and paused, resumed or deleted by `POST .../schedules/:scheduleId/:action`, both on the app
       session; the prompt never leaves the server, and no change is made while the task's run or
@@ -3582,3 +3712,79 @@ refused `replayed`, a reuse of only its action id or idempotency key is a `confl
 positive can only refuse a brand-new identity. Live and claimed identities always keep counting
 against the bound, and a run that is revoked drops its filter. A long run therefore no longer turns
 `busy` for good after its 2,048th governed edit.
+
+## Amendment — Knowledge Pods and MemoriaViva recall in a native run (2026-12-14, #4698)
+
+### D11 — Keiko-owned run servers are read-only, bound at start and named apart
+
+A native run may carry Keiko-owned MCP servers that read local Keiko state for it: `keiko-knowledge`
+(the Knowledge Pods the person selected) and `keiko-memory` (MemoriaViva recall within the run's
+repository scopes). The launch resolver binds them once, in `withBoundPods`, together with the Jira
+and GitHub Pods, and their digests join the start confirmation claim. Each run reads through its own
+relay entry and reader identity; nothing is shared between runs or Workbench slots except the
+run-memory ledger, which is shared on purpose so start context and recalls of one run land in one
+"Memories used" list whichever Workbench serves it.
+
+- A configured server the run selected under a Pod's managed name refuses the start
+  (`mcp-server-name-reserved`) before the one-use confirmation is consumed; the composed server list
+  repeats the check as a fail-closed backstop. Recall instead steps aside (`name-taken`), because it
+  is an offer the person did not pick per run.
+- The operator's MCP server registry is read once per run, at start admission, into an immutable
+  snapshot on the run's request (#4698). The reserved-name check, sandbox read roots, issuer
+  validation, the relay binding and the composed server list all read that snapshot, so a settings
+  change or another launch never gives one run two different definitions. Connection generations
+  and revocation stay live checks.
+- A recall answers one question, so it takes retrieval's strict relevance floor (as Chat does): a
+  pinned or corrected memory the question is not about stays out, while the start context keeps the
+  standing policy. Retrieval decides validity before its bounded read (one window of records valid
+  at its clock, one of expired records read only to omit them), and semantic recall reads only the
+  valid window. "Valid at" is one vault condition, started and not ended, so a memory that starts
+  later or has ended never takes a place in a bounded window. The answer is fitted whole entry
+  by whole entry in rank order, skipping an entry that does not fit instead of stopping there.
+- Recall answers are untrusted memory text, fenced as `<untrusted-memory>`; their use is recorded
+  only once the native response that carries the answer finished sending (the credential relay
+  tells the managed endpoint through `onResponseSettled`; a response that ends unfinished drops the
+  receipts), and the relay guards every delivery receipt so a failed receipt is reported and never
+  changes the delivered result.
+- Memory text is decided again at each send boundary, the deferred first prompt and the recall's
+  final answer: the port's `admit` checks every memory with the rule continuation uses (Memory on,
+  accepted, valid now, unchanged since retrieval, in the run's scopes), takes one that no longer
+  holds out of the text and the receipt, and delivers nothing when the text cannot be rebuilt
+  without it. A delivery admitted with Memory on keeps its body-free use audit even when Memory is
+  switched off before the receipt arrives; the disclosure stays closed then. A recovery predecessor
+  that a successor's durable start releases passes the same terminal hook, so its memory list no
+  longer counts as live.
+- The run-memory ledger settles at the orchestrator's terminal transition and forgets a run that
+  leaves the run ledger. Memory text rides only the authenticated `GET /runs/:runId/memories`
+  channel (ADR-0141), never the snapshot, the SSE projection or the Activity Log. A recall's tool
+  row is projected at its one owner (`openCodeToolDetail`) with its state, timing and closed
+  `memoryRecallCount` only, never the model-written question, which can quote remembered text. A
+  Code Mode `execute` row whose runtime-reported nested calls (`metadata.toolCalls`) include a call
+  to the recall server, or a pending or running one whose source names that server, shows its kind,
+  state and timing only, never its source, result or error. Such rows carry `textsWithheld`, and the
+  projection then drops every text an earlier update of the call carried.
+  So a Forget, an edit or Memory switched off takes the text off the screen everywhere; a server the
+  run configured under the recall name keeps ordinary rows.
+- **A retained session continues only while its memory text still holds.** OpenCode replays a
+  session's earlier tool results and context, and its history cannot be scrubbed through public
+  surfaces. So the retained entry's manifest records the memory text the session holds, by memory
+  id and body digest (at most 128; a cut run list or a run dropped from the ledger makes it
+  incomplete). The run-memory ledger is the one answer to what a run's session holds: a continued
+  run inherits its seeded session's provenance at seeding, and its own provenance is that plus what
+  it received since; retention reads only that. A resume or fork, a scheduled wake included, continues only
+  when that provenance is complete and every named memory is still accepted, valid now, unchanged
+  and readable in the scopes the run's start chose, with Memory on. Otherwise the copy is removed
+  and the run starts a fresh session with the task's history context (`memory-withdrawn`,
+  `memory-provenance-unknown`; an entry retained before provenance existed counts as unknown).
+  Forget and opt-out win over continuity. Both reasons map to the snapshot's closed
+  `freshSessionReason` `memory-changed`, which the Workbench shows through the shared calm run
+  context notice. Every `freshSessionReason` is written to the run's own snapshot row (V102
+  `fresh_session_reason`) only once the fresh session exists, so a run that fails or is cancelled
+  before then announces nothing, and the notice survives a restart and leaves with the run. A follow-up inside a session that is still running is not re-seeded; the check
+  applies where a session is continued. So a Forget never promises more than holds: the
+  run-memory ledger's `liveRunHolds` reads the provenance of every run that has not ended, and
+  every Forget response (Memory window delete, forget, delete everything, the chat's "Vergiss das")
+  carries `liveCodingSessionKeeps`: `certain` when a live run's provenance names a forgotten
+  memory, `possible` when a live run's provenance is incomplete or a run gave way before it
+  settled. The person reads that the running task keeps (or may keep) what it already received
+  until its run ends and that its next continuation starts fresh.

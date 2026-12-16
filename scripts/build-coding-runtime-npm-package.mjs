@@ -61,10 +61,14 @@ import {
 } from "../packages/keiko-server/src/coding-runtime/ripgrepRuntime.ts";
 import { NPM_PACK_STDIO_MAX_BUFFER } from "./package-surface-pack.mjs";
 import { compareStrings } from "./lib/compare-strings.mjs";
+import { compiledPinIdentity, compiledRuntimePins } from "./lib/coding-runtime-releases.mjs";
+import { compiledUpstream, loadRuntimeApproval } from "./lib/coding-runtime-compiled-pins.mjs";
 import {
   platformRuntimePackageName,
   platformRuntimePackages,
 } from "./release-workspace-policy.mjs";
+
+export { loadRuntimeApproval };
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SIDECAR_NAME = "opencode-compatible";
@@ -72,6 +76,10 @@ const SUPERVISOR_SOURCE_DIR = "native/runtime-supervisor/windows";
 const LICENSE_PATH = "runtime/opencode-compatible/payload/evidence/LICENSE";
 const SBOM_PATH = "runtime/opencode-compatible/payload/evidence/sbom.cdx.json";
 const RIPGREP_SBOM_PATH = "runtime/licenses/ripgrep/sbom.cdx.json";
+// The owner-signed approval a package may carry for a newer OpenCode release (#4679); written by
+// scripts/opencode-runtime-approval.mjs sign before the package is packed.
+export const SIGNED_APPROVAL_PATH = "runtime/opencode-runtime-approval.json";
+const SILENT_RUNTIME_LOG = Object.freeze({ write: () => undefined });
 
 /**
  * The executable paths of one target, as the npm lane reads them: Windows names its executables
@@ -90,10 +98,14 @@ export function runtimePackageLayout(target) {
   };
 }
 
-/** Every file a candidate carries; the ripgrep executable name is the target release's own. */
-function candidateFiles(target, ripgrep) {
+/**
+ * Every file a candidate carries; the ripgrep executable name is the target release's own. A
+ * signed candidate carries the owner's approval as its one extra file.
+ */
+function candidateFiles(target, ripgrep, signed = false) {
   const layout = runtimePackageLayout(target);
   return [
+    ...(signed ? [SIGNED_APPROVAL_PATH] : []),
     "LICENSE.md",
     "package.json",
     layout.helperPath,
@@ -394,22 +406,6 @@ async function stagePackageStepNode(target, outDir, runStepNodeStage) {
   return { sha256: sha256File(stepNodePath), sizeBytes: statSync(stepNodePath).size };
 }
 
-/** The approval compiled into this checkout for one target, with its pinned ripgrep. */
-export async function loadRuntimeApproval(target) {
-  const { NPM_LANE_RUNTIME_APPROVALS } =
-    await import("../packages/keiko-server/dist/coding-runtime/npmLaneRuntimeApprovals.js");
-  const approval = NPM_LANE_RUNTIME_APPROVALS[target];
-  const portableTarget = portableTargetByName(target);
-  if (approval === undefined || portableTarget === undefined) {
-    throw new TypeError("unsupported npm runtime package target");
-  }
-  const ripgrep = ripgrepRuntimeApproval(
-    ripgrepRuntimeTargetKey(portableTarget.nodePlatform, portableTarget.nodeArchitecture),
-  );
-  if (ripgrep === undefined) throw new TypeError("unsupported npm runtime package target");
-  return { ...approval, ripgrep };
-}
-
 function verifyHelperSourceCommit(commit) {
   if (!/^[a-f0-9]{40}$/u.test(commit)) throw new TypeError("invalid helper source commit");
   execFileSync(
@@ -431,9 +427,9 @@ function candidateFilePaths(root, prefix = "") {
   });
 }
 
-function candidateFileFacts(packageDir, target, ripgrep) {
+function candidateFileFacts(packageDir, target, ripgrep, signed) {
   const paths = candidateFilePaths(packageDir).sort();
-  if (!isDeepStrictEqual(paths, candidateFiles(target, ripgrep))) {
+  if (!isDeepStrictEqual(paths, candidateFiles(target, ripgrep, signed))) {
     throw new Error("runtime candidate must contain exactly the approved package files");
   }
   return fileFactsForPaths(packageDir, paths);
@@ -531,8 +527,11 @@ async function inspectRuntimeCandidate({ target, version, packageDir }, deps) {
   ) {
     throw new Error("runtime candidate manifest, version or architecture mismatch");
   }
-  const files = candidateFileFacts(packageDir, target, approval.ripgrep);
-  assertCandidatePins(files, approval, packageDir, target);
+  const signed = await signedCandidateRelease({ target, packageDir, approval }, deps);
+  // A signed approval replaces only the OpenCode identity; every helper pin stays the compiled one.
+  const identity = signed === undefined ? approval : { ...approval, ...signed.identity };
+  const files = candidateFileFacts(packageDir, target, approval.ripgrep, signed !== undefined);
+  assertCandidatePins(files, identity, packageDir, target);
   const layout = runtimePackageLayout(target);
   assertSupervisorCandidate(files, approval, layout);
   assertStepNodeCandidate(files, approval, layout);
@@ -550,17 +549,64 @@ async function inspectRuntimeCandidate({ target, version, packageDir }, deps) {
   const executableTreeSha256 = computePortableSidecarPayloadTreeDigest([
     { relativePath: layout.executableRelativePath, sha256: executable.sha256 },
   ]);
-  if (executableTreeSha256 !== approval.executableTreeSha256) {
+  if (executableTreeSha256 !== identity.executableTreeSha256) {
     throw new Error("runtime candidate OpenCode digest mismatch");
   }
   return runtimeCandidateReceipt({
     target,
     version,
     files,
-    approval,
+    approval: identity,
     helper,
     executableTreeSha256,
+    signed,
   });
+}
+
+/**
+ * The signed release a candidate carries, admitted by the shipping build's own package admission
+ * (judgeNpmLaneRuntimePackage, the one discovery runs, with the keys and pins compiled into this
+ * checkout), or `undefined` for a candidate without an approval file. A carried approval that does
+ * not hold, or a payload that does not verify under it, refuses the candidate: the publisher never
+ * ships an approval an installation would discard (#4698 review).
+ */
+async function signedCandidateRelease({ target, packageDir, approval }, deps) {
+  const approvalPath = join(packageDir, SIGNED_APPROVAL_PATH);
+  if (lstatSync(approvalPath, { throwIfNoEntry: false }) === undefined) return undefined;
+  const runtime =
+    deps.runtime ??
+    (await import("../packages/keiko-server/dist/coding-runtime/devLanePortableCodingRuntime.js"));
+  const judged = runtime.judgeNpmLaneRuntimePackage({
+    runtimeRoot: join(packageDir, "runtime"),
+    target,
+    compiled: approval,
+    log: SILENT_RUNTIME_LOG,
+    ...(deps.trustedKeys === undefined ? {} : { trustedKeys: deps.trustedKeys }),
+  });
+  if (judged.signedPin === undefined || judged.signedKeyId === undefined) {
+    throw new Error(`runtime candidate approval refused: ${judged.approvalRefusal ?? "unread"}`);
+  }
+  if (judged.discovery.outcome !== "activated") {
+    throw new Error(`runtime candidate signed release refused: ${judged.discovery.reason}`);
+  }
+  const { sidecar } = judged.discovery.runtime;
+  return {
+    identity: {
+      upstreamVersion: judged.signedPin.version,
+      executableTreeSha256: sidecar.executableTreeSha256,
+      licenseSha256: sidecar.licenseEvidenceSha256,
+      sbomSha256: sidecar.sbomEvidenceSha256,
+    },
+    commit: judged.signedPin.commit,
+    keyId: judged.signedKeyId,
+  };
+}
+
+/** The OpenCode release a receipt names: the signed one, else the catalog's compiled pin. */
+function receiptOpenCode(approval, signed) {
+  return signed === undefined
+    ? compiledUpstream(approval)
+    : { version: signed.identity.upstreamVersion, commit: signed.commit };
 }
 
 /** The Windows supervisor must be the pinned binary of the supervisor source this checkout carries. */
@@ -585,18 +631,6 @@ function assertStepNodeCandidate(files, approval, layout) {
   }
 }
 
-/** The Windows-only pins a receipt carries: the supervisor and the patched step Node.js. */
-function windowsPins(approval) {
-  return {
-    ...(approval.runtimeSupervisor === undefined
-      ? {}
-      : { runtimeSupervisor: { ...approval.runtimeSupervisor } }),
-    ...(approval.stepNode === undefined
-      ? {}
-      : { stepNode: { ...approval.stepNode, patchSha256s: [...approval.stepNode.patchSha256s] } }),
-  };
-}
-
 function runtimeCandidateReceipt({
   target,
   version,
@@ -604,42 +638,28 @@ function runtimeCandidateReceipt({
   approval,
   helper,
   executableTreeSha256,
+  signed,
 }) {
-  const catalog = JSON.parse(
-    readFileSync(join(repoRoot, "portable-runtime-approvals.json"), "utf8"),
-  );
-  const upstream = catalog.sidecarRuntimes.find(
-    (runtime) => runtime.name === SIDECAR_NAME,
-  )?.upstream;
-  if (upstream?.version !== approval.upstreamVersion) throw new Error("OpenCode approval is stale");
+  const pins = compiledRuntimePins({
+    approval,
+    helper,
+    upstream: receiptOpenCode(approval, signed),
+    executableTreeSha256,
+  });
   return {
     schemaVersion: 1,
     name: approval.packageName,
     version,
     target,
-    helper: {
-      sha256: helper.sha256,
-      sizeBytes: helper.sizeBytes,
-      sourceCommit: approval.helperSourceCommit,
-      sourceTreeSha256: approval.helperSourceTreeSha256,
-      maxBytes: approval.helperMaxBytes,
-    },
-    ...windowsPins(approval),
-    opencode: {
-      version: upstream.version,
-      sourceCommit: upstream.commit,
-      executableTreeSha256,
-      licenseSha256: approval.licenseSha256,
-      sbomSha256: approval.sbomSha256,
-    },
+    helper: pins.helper,
+    ...(pins.runtimeSupervisor === undefined ? {} : { runtimeSupervisor: pins.runtimeSupervisor }),
+    ...(pins.stepNode === undefined ? {} : { stepNode: pins.stepNode }),
+    opencode: pins.opencode,
+    // The owner key whose signature the shipping build's admission accepted; the approval file's
+    // own digest is bound by `files` below.
+    ...(signed === undefined ? {} : { signedApproval: { keyId: signed.keyId } }),
     // The release the server verifies `runtime/native/rg` against at every run launch.
-    ripgrep: {
-      version: approval.ripgrep.version,
-      sourceCommit: approval.ripgrep.sourceCommit,
-      archiveSha256: approval.ripgrep.archiveSha256,
-      binarySha256: approval.ripgrep.binarySha256,
-      licenseSha256: approval.ripgrep.licenseSha256,
-    },
+    ripgrep: pins.ripgrep,
     files,
   };
 }
@@ -764,6 +784,14 @@ export async function verifyCodingRuntimeNpmCandidate(input, deps = {}) {
 }
 
 /** The CLI stages a package or seals an existing package as a private, unpublished candidate. */
+// The reviewed register entry records a compiled package's `compiledPinSha256` beside its tarball
+// pins; a signed one records none.
+function withRegisterFacts(result) {
+  return result.receipt?.signedApproval === undefined
+    ? { ...result, compiledPinSha256: compiledPinIdentity(result.receipt) }
+    : result;
+}
+
 export async function main(
   argv,
   { build = buildCodingRuntimeNpmPackage, releaseDeps = {}, write = console } = {},
@@ -773,7 +801,7 @@ export async function main(
     const run =
       argv[0] === "--pack" ? packCodingRuntimeNpmCandidate : verifyCodingRuntimeNpmCandidate;
     const result = await run({ target, version, packageDir, artifactDir }, releaseDeps);
-    write.log(JSON.stringify(result, null, 2));
+    write.log(JSON.stringify(withRegisterFacts(result), null, 2));
     return 0;
   }
   const input = parseBuildArguments(argv);

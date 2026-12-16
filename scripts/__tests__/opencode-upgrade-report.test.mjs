@@ -4,9 +4,12 @@ import {
   admittedSurfaceDiff,
   breakingChanges,
   buildUpgradeReport,
+  RELEASE_PAGE_LIMIT,
+  newerUpstreamRelease,
   renderUpgradeReport,
   sourceTreeDiff,
   versionsBetween,
+  watchAnswer,
 } from "../opencode-upgrade-report.mjs";
 
 describe("versionsBetween", () => {
@@ -309,5 +312,102 @@ describe("renderUpgradeReport", () => {
       tree: { added: [], removed: [], modified: [] },
     });
     expect(report).toContain("## Upstream breaking changes\n\n- none");
+  });
+});
+
+describe("newerUpstreamRelease", () => {
+  const published = (tag, extra = {}) => ({
+    tag_name: tag,
+    draft: false,
+    prerelease: false,
+    ...extra,
+  });
+  const listing = (...releases) => ({
+    fetchFn: offlineFetch({ "/releases?per_page=100&page=1": releases }),
+  });
+
+  it("names the highest published release, numerically, even when a backport is newer", async () => {
+    const deps = listing(published("v2.9.9"), published("v2.10.0"), published("v2.9.4"));
+    await expect(newerUpstreamRelease(deps, "2.9.4")).resolves.toBe("2.10.0");
+  });
+
+  it("answers nothing for the pinned release, an older one, or a pin ahead of upstream", async () => {
+    await expect(
+      newerUpstreamRelease(listing(published("v2.5.1")), "2.5.1"),
+    ).resolves.toBeUndefined();
+    await expect(
+      newerUpstreamRelease(listing(published("v2.4.9")), "2.5.1"),
+    ).resolves.toBeUndefined();
+    await expect(
+      newerUpstreamRelease(listing(published("v2.5.1")), "2.6.0"),
+    ).resolves.toBeUndefined();
+  });
+
+  it("never counts a draft, a prerelease or a tag that is not a plain version", async () => {
+    const deps = listing(
+      published("v3.0.0", { draft: true }),
+      published("v2.9.0", { prerelease: true }),
+      published("v2.8.0-beta.1"),
+      published("v2.6.0"),
+    );
+    await expect(newerUpstreamRelease(deps, "2.5.1")).resolves.toBe("2.6.0");
+  });
+
+  it("refuses a listing without any published release version", async () => {
+    await expect(newerUpstreamRelease(listing(published("nightly")), "2.5.1")).rejects.toThrow(
+      "no published release version",
+    );
+  });
+
+  it("follows the release pages, so a higher release on a later page still counts", async () => {
+    const fullPage = Array.from({ length: 100 }, (_, index) =>
+      published(`v2.5.${String(index + 2)}`, { prerelease: true }),
+    );
+    const deps = {
+      fetchFn: offlineFetch({
+        "/releases?per_page=100&page=1": fullPage,
+        "/releases?per_page=100&page=2": [published("v2.7.0"), published("v2.5.1")],
+      }),
+    };
+    await expect(newerUpstreamRelease(deps, "2.5.1")).resolves.toBe("2.7.0");
+  });
+
+  it("fails without an answer when the listing is still full at the page limit", async () => {
+    const fullPage = Array.from({ length: 100 }, () => published("v2.5.1"));
+    const requested = [];
+    const deps = {
+      fetchFn: async (url) => {
+        requested.push(url);
+        return new globalThis.Response(JSON.stringify(fullPage));
+      },
+    };
+    await expect(newerUpstreamRelease(deps, "2.5.1")).rejects.toThrow("listing is incomplete");
+    expect(requested).toHaveLength(RELEASE_PAGE_LIMIT);
+  });
+
+  it("fails when a release page is not a list", async () => {
+    const deps = { fetchFn: offlineFetch({ "/releases?per_page=100&page=1": { message: "x" } }) };
+    await expect(newerUpstreamRelease(deps, "2.5.1")).rejects.toThrow(
+      "did not answer a release list",
+    );
+  });
+
+  it("fails when GitHub cannot answer, never reading that as current", async () => {
+    await expect(newerUpstreamRelease({ fetchFn: offlineFetch({}) }, "2.5.1")).rejects.toThrow(
+      "answered 404",
+    );
+  });
+});
+
+describe("watchAnswer", () => {
+  const deps = {
+    fetchFn: offlineFetch({
+      "/releases?per_page=100&page=1": [{ tag_name: "v2.6.0", draft: false, prerelease: false }],
+    }),
+  };
+
+  it("prints the one-line contract the watch lane parses", async () => {
+    await expect(watchAnswer(deps, "2.5.1")).resolves.toBe("newer=2.6.0");
+    await expect(watchAnswer(deps, "2.6.0")).resolves.toBe("current");
   });
 });

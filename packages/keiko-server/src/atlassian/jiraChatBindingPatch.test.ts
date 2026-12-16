@@ -134,4 +134,45 @@ describe("explicit administration patch admission", () => {
       text,
     );
   });
+
+  // #4355: the refusal carries a closed code, so the Chat words it in the person's language.
+  it.each([
+    ["unsupported-version", "JIRA_POD_UNSUPPORTED_VERSION"],
+    ["auth-failed", "JIRA_AUTHENTICATION_FAILED"],
+    ["unverified", "JIRA_POD_VERIFICATION_REQUIRED"],
+  ] as const)("refuses a %s Pod with the closed code %s", (verificationStatus, code) => {
+    const { deps, credential } = podAccess();
+    const changed: JiraPodAccessDeps = {
+      ...deps,
+      atlassianConnectorCredentials: {
+        custody: {
+          list: () => [{ ...credential, livePod: { ...credential.livePod, verificationStatus } }],
+        },
+      },
+    };
+    let thrown: unknown;
+    try {
+      jiraChatUpdateOptions(changed, { jiraPodId: POD }, CHAT, "pod-patch");
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toMatchObject({ code, status: 400 });
+  });
+
+  it("refuses a Pod that does not exist, and administration without a Pod, as JIRA_POD_UNAVAILABLE", () => {
+    const { deps } = podAccess();
+    const empty: JiraPodAccessDeps = {
+      ...deps,
+      atlassianConnectorCredentials: { custody: { list: () => [] } },
+    };
+    for (const patch of [{ jiraPodId: POD }, { jiraAdministrationEnabled: true }] as const) {
+      let thrown: unknown;
+      try {
+        jiraChatUpdateOptions(empty, patch, { ...CHAT, jiraPodBinding: undefined }, "pod-patch");
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toMatchObject({ code: "JIRA_POD_UNAVAILABLE" });
+    }
+  });
 });

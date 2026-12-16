@@ -28,6 +28,7 @@ import {
   sanitizeRepositoryItem,
 } from "./codingRuntimeRepositoryItemSanitizer.js";
 import { writeAdmittedRepositoryItems } from "./codingRuntimeRepositoryItems.js";
+import { processServerLogSink } from "../process-log-sink.js";
 
 /**
  * Remote skill sources (#3903 AC3, parity row T17): the original runtime pulls a skill index from a
@@ -234,7 +235,7 @@ async function pullSource(
     sourceSha256: createHash("sha256").update(source, "utf8").digest("hex"),
   } as const;
   try {
-    const index = await fetchIndex(input, source, request.signal);
+    const index = await fetchIndex(input, request.runId, source, request.signal);
     if (index === undefined) {
       recordRemoteSkills(input.activityLog, request.runId, { ...line, state: "index-invalid" });
       return;
@@ -282,7 +283,7 @@ async function pullSkills(
       continue;
     }
     const url = new URL(`${encodeURIComponent(entry.name)}/SKILL.md`, source).href;
-    const text = await fetchText(input, url, request.signal); // NOSONAR typescript:S9382 -- whether a later entry fits the cap depends on this one's outcome
+    const text = await fetchText(input, request.runId, url, request.signal); // NOSONAR typescript:S9382 -- whether a later entry fits the cap depends on this one's outcome
     const outcome =
       text === undefined
         ? ({ ok: false, reason: "skill-unavailable" } as const)
@@ -322,10 +323,17 @@ function entryRefusal(
 // `undefined`: the index is absent or not the runtime's shape; a transport failure throws.
 async function fetchIndex(
   input: RemoteSkillsAdmissionInput,
+  runId: string,
   source: string,
   signal: AbortSignal | undefined,
 ): Promise<readonly IndexEntry[] | undefined> {
-  const text = await fetchText(input, new URL("index.json", source).href, signal, MAX_INDEX_BYTES);
+  const text = await fetchText(
+    input,
+    runId,
+    new URL("index.json", source).href,
+    signal,
+    MAX_INDEX_BYTES,
+  );
   if (text === undefined) return undefined;
   const skills = plainRecord(parsedJson(text))?.skills;
   if (!Array.isArray(skills) || skills.length > MAX_INDEX_ENTRIES) return undefined;
@@ -355,6 +363,7 @@ function parsedJson(text: string): unknown {
 // bounded UTF-8. No redirect is followed, and a loopback or private target is refused.
 async function fetchText(
   input: RemoteSkillsAdmissionInput,
+  runId: string,
   url: string,
   signal: AbortSignal | undefined,
   maxBytes = REPOSITORY_ITEM_MAX_BYTES,
@@ -365,6 +374,8 @@ async function fetchText(
     egress: { ...input.egress(), denyLoopback: true, pinProxiedConnectTarget: true },
     timeoutMs: FETCH_TIMEOUT_MS,
     maxResponseBytes: maxBytes,
+    log: input.activityLog ?? processServerLogSink(),
+    logContext: { correlationId: runId },
     ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
     ...(signal === undefined ? {} : { signal }),
   });

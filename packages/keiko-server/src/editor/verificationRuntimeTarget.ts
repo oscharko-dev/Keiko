@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { DEFAULT_CONTAINER_IMAGE } from "@oscharko-dev/keiko-sandbox";
+import { WINDOWS_LOCAL_VOLUME_TIMEOUT_MS } from "@oscharko-dev/keiko-security/windows-local-volume";
+import { WINDOWS_OWNER_PRIVATE_TIMEOUT_MS } from "@oscharko-dev/keiko-security/windows-owner-private";
 import {
   CommandCancelledError,
   DEFAULT_SANDBOX_POLICY,
@@ -32,6 +34,11 @@ const METADATA_RULES: readonly CommandRule[] = Object.freeze([
 ]);
 const METADATA_MAX_BYTES = 1_024;
 const METADATA_TIMEOUT_MS = 15_000;
+// One native pre-spawn allowance covers three inbox PowerShell hosts, the volume query, two ACL
+// inspections, three DACL commands and the existing slot wait. If slot revalidation prepares
+// another copy, it uses the same allowance. The fixed Node script itself still gets 15 seconds.
+const METADATA_WINDOWS_PREPARATION_TIMEOUT_MS =
+  3 * 60_000 + WINDOWS_LOCAL_VOLUME_TIMEOUT_MS + 5 * WINDOWS_OWNER_PRIVATE_TIMEOUT_MS + 30_000;
 const METADATA_KEYS = new Set(["os", "cpu", "libc", "nodeVersion", "nodeAbi", "napiVersion"]);
 
 export interface VerificationRuntimeTargetInput {
@@ -85,6 +92,9 @@ export async function resolveVerificationRuntimeTarget(
       ...(input.windowsStepSupervisor === undefined
         ? {}
         : { windowsStepSupervisor: input.windowsStepSupervisor }),
+      ...(input.windowsStepSupervisor?.prepare === undefined
+        ? {}
+        : { windowsStepPreparationTimeoutMs: METADATA_WINDOWS_PREPARATION_TIMEOUT_MS }),
       ...(input.sandboxAvailability === undefined
         ? {}
         : { sandboxAvailability: input.sandboxAvailability }),

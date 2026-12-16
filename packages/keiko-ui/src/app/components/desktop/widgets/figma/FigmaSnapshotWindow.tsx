@@ -22,6 +22,7 @@
 //   - Focus-visible is delegated to the design system (outline tokens).
 //   - All interactive targets are ≥ 24 × 24 px (WCAG 2.5.8).
 
+import { useLocale } from "@/lib/i18n";
 import {
   useCallback,
   useEffect,
@@ -136,10 +137,11 @@ function snapshotDisplayName(
     readonly fetchedAt: string;
   },
   t: OptionalWidgetTranslate,
+  locale: string,
 ): string {
   return (
     snapshot.displayName ??
-    t("figmaSnapshotWindow.snapshot.defaultName", { date: formatDate(snapshot.fetchedAt) })
+    t("figmaSnapshotWindow.snapshot.defaultName", { date: formatDate(snapshot.fetchedAt, locale) })
   );
 }
 
@@ -1090,6 +1092,7 @@ export function FigmaSnapshotWindow({
   codegenImpl = generateFigmaCode,
   revokeImpl = revokeFigmaToken,
 }: FigmaSnapshotWindowProps): ReactNode {
+  const locale = useLocale();
   const t = useOptionalWidgetTranslate();
   const inputId = useId();
   const statusId = useId();
@@ -1897,7 +1900,7 @@ export function FigmaSnapshotWindow({
       <ul className="figma-snapshot-dashboard-list" style={NATIVE_LIST_STYLE}>
         {snapshots.map((snapshot) => {
           const isCurrent = summary?.runId === snapshot.runId;
-          const title = snapshotDisplayName(snapshot, t);
+          const title = snapshotDisplayName(snapshot, t, locale);
           const management = snapshotManagement(snapshot);
           const itemBusy = snapshotManagementBusyRunId === snapshot.runId;
           const detailsOpen = detailsSnapshotRunId === snapshot.runId;
@@ -1918,7 +1921,7 @@ export function FigmaSnapshotWindow({
                     {title}
                   </h3>
                   <span className="figma-snapshot-dashboard-item-date">
-                    {formatDate(snapshot.fetchedAt)}
+                    {formatDate(snapshot.fetchedAt, locale)}
                   </span>
                 </div>
                 {isCurrent && (
@@ -2072,7 +2075,7 @@ export function FigmaSnapshotWindow({
                   {management.updatedAt !== undefined ? (
                     <div>
                       <dt>{t("figmaSnapshotWindow.fact.nameUpdated")}</dt>
-                      <dd>{formatDate(management.updatedAt)}</dd>
+                      <dd>{formatDate(management.updatedAt, locale)}</dd>
                     </div>
                   ) : null}
                 </dl>
@@ -2142,7 +2145,7 @@ export function FigmaSnapshotWindow({
           imageByteLength={entry.kind === "rendered" ? entry.screen.imageByteLength : undefined}
           structuralReason={entry.kind === "structural" ? entry.screen.reason : undefined}
           snapshotRunId={summary.runId}
-          capturedAt={formatDate(summary.fetchedAt)}
+          capturedAt={formatDate(summary.fetchedAt, locale)}
           imageDragPayload={imageDragPayload}
         />
       );
@@ -2659,8 +2662,11 @@ export function FigmaSnapshotWindow({
           <div className="figma-snapshot-reduction">
             <div className="figma-snapshot-result-head">
               <div>
-                <h2 className="figma-snapshot-result-title" title={snapshotDisplayName(summary, t)}>
-                  {snapshotDisplayName(summary, t)}
+                <h2
+                  className="figma-snapshot-result-title"
+                  title={snapshotDisplayName(summary, t, locale)}
+                >
+                  {snapshotDisplayName(summary, t, locale)}
                 </h2>
                 <p className="figma-snapshot-result-run">{summary.runId}</p>
               </div>
@@ -2672,7 +2678,9 @@ export function FigmaSnapshotWindow({
             {/* uiux-fix F045 C250: snapshot age — the information the re-snapshot
                 decision hinges on. Same date presenter as the rest of the app. */}
             <p className="figma-snapshot-captured-at">
-              {t("figmaSnapshotWindow.result.captured", { date: formatDate(summary.fetchedAt) })}
+              {t("figmaSnapshotWindow.result.captured", {
+                date: formatDate(summary.fetchedAt, locale),
+              })}
             </p>
             <dl className="figma-snapshot-result-metadata">
               <div>
@@ -2690,7 +2698,7 @@ export function FigmaSnapshotWindow({
               {summaryManagement.updatedAt !== undefined ? (
                 <div>
                   <dt>{t("figmaSnapshotWindow.fact.nameUpdated")}</dt>
-                  <dd>{formatDate(summaryManagement.updatedAt)}</dd>
+                  <dd>{formatDate(summaryManagement.updatedAt, locale)}</dd>
                 </div>
               ) : null}
             </dl>

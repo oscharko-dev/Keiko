@@ -1595,18 +1595,20 @@ function syncDirectory(
   path: string,
   trustedRoot: string,
   artifactClass: SafeArtifactClass,
+  allowUnavailable = false,
 ): SafeArtifactDurabilityAssurance {
   const guards = captureDirectoryGuards(
     trustedRoot,
     join(path, ".keiko-directory-sync"),
     artifactClass,
   );
+  let verified: boolean;
   try {
     const parent = guards.at(-1);
     if (parent === undefined || !guards.every(directoryGuardStillMatches)) {
       throw safeFileError(artifactClass, "target-mutated");
     }
-    if (parent.descriptor !== undefined) fsyncSync(parent.descriptor);
+    verified = syncDirectoryDescriptor(parent.descriptor, allowUnavailable);
     if (!guards.every(directoryGuardStillMatches)) {
       throw safeFileError(artifactClass, "target-mutated");
     }
@@ -1615,10 +1617,32 @@ function syncDirectory(
     if (error instanceof SafeArtifactFileError) throw error;
     throw safeFileError(artifactClass, "durability-failed");
   }
-  const assurance =
-    guards.at(-1)?.descriptor === undefined ? "directory-sync-unavailable" : "verified";
   closeDirectoryGuards(guards, artifactClass);
-  return assurance;
+  return verified ? "verified" : "directory-sync-unavailable";
+}
+
+const UNSUPPORTED_DIRECTORY_SYNC = new Set(["EINVAL", "ENOTSUP", "EOPNOTSUPP"]);
+
+function syncDirectoryDescriptor(
+  descriptor: number | undefined,
+  allowUnavailable: boolean,
+): boolean {
+  if (descriptor === undefined) return false;
+  try {
+    fsyncSync(descriptor);
+    return true;
+  } catch (error) {
+    if (allowUnavailable && UNSUPPORTED_DIRECTORY_SYNC.has(errorCode(error) ?? "")) return false;
+    throw error;
+  }
+}
+
+/** Attempts a guarded directory sync before a caller discards an older recovery copy. */
+export function syncSafeArtifactDirectory(
+  path: string,
+  options: Pick<OpenSafeArtifactFileOptions, "trustedRoot" | "artifactClass">,
+): SafeArtifactDurabilityAssurance {
+  return syncDirectory(path, options.trustedRoot, options.artifactClass, true);
 }
 
 function createPublicationIntent(

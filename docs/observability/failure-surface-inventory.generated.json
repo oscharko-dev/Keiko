@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "b4fa90904065ab3f126829cabd564e06aee0343896b9d159f07383827e44ca63"
+    "catalogDigest": "12d224d1a7a52886b9d828d9d6dd4c12bde2426adec057d093a7bdafa1870bf5"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 828,
-    "proofCount": 854,
-    "resolvedProofCount": 854,
-    "failureClassCount": 444,
+    "operationCount": 834,
+    "proofCount": 860,
+    "resolvedProofCount": 860,
+    "failureClassCount": 449,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -499,12 +499,14 @@
         "coding-runtime.initial-turn.stop-failed",
         "coding-runtime.install.unqualified",
         "coding-runtime.jira-pod",
+        "coding-runtime.knowledge-pod",
         "coding-runtime.linked-files.resolved",
         "coding-runtime.location.activation-wait",
         "coding-runtime.mcp-authorization",
         "coding-runtime.mcp-credentials",
         "coding-runtime.mcp-readiness",
         "coding-runtime.mcp-relay",
+        "coding-runtime.memory-recall",
         "coding-runtime.mentions.listed",
         "coding-runtime.native-build-settings.admitted",
         "coding-runtime.native-certificates.admitted",
@@ -522,6 +524,7 @@
         "coding-runtime.operation.refused",
         "coding-runtime.operator-decision",
         "coding-runtime.operator-plugins.admitted",
+        "coding-runtime.pause-hold",
         "coding-runtime.project-memory.context",
         "coding-runtime.prompt-inputs.settled",
         "coding-runtime.provider-policy.bound",
@@ -563,6 +566,7 @@
         "coding-runtime.schedule.wake",
         "coding-runtime.session-continuity",
         "coding-runtime.sidecar-session.bound",
+        "coding-runtime.signed-runtime-admission",
         "coding-runtime.skill-discovery",
         "coding-runtime.task-replacement",
         "coding-runtime.tool-authority.denied",
@@ -724,7 +728,9 @@
         "memory.learn.pass.settled",
         "memory.learn.pass.started",
         "memory.learn.relation",
+        "memory.learn.settled",
         "memory.maintenance.candidates.selected",
+        "memory.recall.left-out",
         "memory.recall.withdrawn",
         "memory.switch.operator.resolved",
         "memory.switch.person.changed",
@@ -1060,6 +1066,10 @@
     "github-review-template": ["bff.dependency-failure"],
     "github-review-workflow": ["bff.dependency-failure"],
     "github-pod-lifecycle": ["bff.dependency-failure"],
+    "coding-runtime-knowledge-pod": ["tools-workflows.dependency-failure"],
+    "coding-runtime-pause-hold": ["tools-workflows.dependency-failure"],
+    "coding-runtime-memory-recall": ["tools-workflows.dependency-failure"],
+    "coding-runtime-signed-admission": ["tools-workflows.dependency-failure"],
     "github-connection-custody": ["bff.rejection", "editor-delivery.rejection"],
     "github-transport": ["bff.dependency-failure"],
     "atlassian-credential-custody": ["bff.rejection"],
@@ -1349,6 +1359,7 @@
     "memory-edit-conflict": ["memory-knowledge.dependency-failure"],
     "memory-audit-state-cache": ["lifecycle-crash.dependency-failure"],
     "memory-switch": ["memory-knowledge.dependency-failure"],
+    "memory-attempt-refresh": ["memory-knowledge.dependency-failure"],
     "memory-capture-novelty": ["memory-knowledge.dependency-failure"],
     "memory-explicit-statement": ["memory-knowledge.dependency-failure"],
     "memory-capture-decision": ["memory-knowledge.dependency-failure"],
@@ -2068,6 +2079,9 @@
       "packages/keiko-server/src/coding-runtime/codingJiraPodBinding.test.ts",
       "packages/keiko-server/src/coding-runtime/codingJiraPodMcp.test.ts"
     ],
+    "coding-runtime.knowledge-pod.body-free": [
+      "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.test.ts"
+    ],
     "coding-runtime.linked-files.resolved.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeNativeLinkedFiles.test.ts"
     ],
@@ -2087,6 +2101,9 @@
     "coding-runtime.mcp-relay.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeNativeMcpRelay.test.ts",
       "packages/keiko-server/src/mcp/mcpCredentialRelay.test.ts"
+    ],
+    "coding-runtime.memory-recall.body-free": [
+      "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.test.ts"
     ],
     "coding-runtime.mentions.listed.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeCommands.test.ts"
@@ -2141,6 +2158,9 @@
     ],
     "coding-runtime.operator-plugins.admitted.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeOperatorPlugins.test.ts"
+    ],
+    "coding-runtime.pause-hold.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/codingRunPauseHold.test.ts"
     ],
     "coding-runtime.project-memory.context.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts"
@@ -2268,6 +2288,9 @@
     ],
     "coding-runtime.sidecar-session.bound.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.test.ts"
+    ],
+    "coding-runtime.signed-runtime-admission.body-free": [
+      "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.test.ts"
     ],
     "coding-runtime.skill-discovery.emitted-line": [
       "packages/keiko-server/src/coding-runtime/productionAuxiliaryPorts.test.ts"
@@ -3387,13 +3410,18 @@
     ],
     "memory.explicit.remember.line": ["packages/keiko-server/src/memory-capture-autonomy.test.ts"],
     "memory.learn.dropped.line": ["packages/keiko-server/src/memory-learned-facts.test.ts"],
-    "memory.learn.extraction.line": ["packages/keiko-server/src/memory-learned-facts.test.ts"],
+    "memory.learn.extraction.line": [
+      "packages/keiko-server/src/memory-learned-facts.test.ts",
+      "packages/keiko-server/src/memory-salience.test.ts"
+    ],
     "memory.learn.pass.settled.line": ["packages/keiko-server/src/memory-learning.test.ts"],
     "memory.learn.pass.started.line": ["packages/keiko-server/src/memory-learning.test.ts"],
     "memory.learn.relation.line": ["packages/keiko-server/src/memory-learned-facts.test.ts"],
+    "memory.learn.settled.line": ["packages/keiko-server/src/memory-learned-facts.test.ts"],
     "memory.maintenance.candidates.selected.line": [
       "packages/keiko-server/src/memory-maintenance-handlers.test.ts"
     ],
+    "memory.recall.left-out.line": ["packages/keiko-server/src/memory-attempt-refresh.test.ts"],
     "memory.recall.withdrawn.line": ["packages/keiko-server/src/chat-stream-handlers.test.ts"],
     "memory.switch.operator.resolved.line": ["packages/keiko-server/src/memory-enablement.test.ts"],
     "memory.switch.person.changed.line": ["packages/keiko-server/src/memory-enablement.test.ts"],

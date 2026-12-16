@@ -1,13 +1,14 @@
 // #4496 (ADR-0043 D21, step mode): end-to-end proof of a governed verification step on Windows. It
 // speaks keiko-tools' wire protocol (KRP1 launch and KGG1 grants on descriptor 3, KRS1 answers on
-// descriptor 4, KRC1 terminate) to the supervisor under test with `--step-supervised`, which needs no
+// descriptor 4, KRC1 start/terminate) to the supervisor under test with `--step-supervised-v2`, which needs no
 // installed service and no elevation. The step is Node.js in the run's AppContainer, and it names
 // its execution root and its Node.js through `subst` drive letters, as keiko-server maps a step's
 // granted directories: no capability Windows grants an AppContainer lists `C:\`, and Node.js walks
 // every parent of its main module. The grants keep the real paths. The proof holds only when the
 // step writes its execution root, cannot read a sibling folder, reaches neither the internet nor
 // the host's loopback, ends with its own exit code, and a step that never ends is ended by KRC1
-// with 137.
+// with 137. A terminal control received during preparation refuses admission before the root
+// resumes.
 //
 // Canaries for the #4496 acceptance criteria, each printed as a body-free PASS/FAIL line and, with
 // `--json <file>`, written as booleans and error codes only:
@@ -31,7 +32,7 @@
 // every process a step starts with EPERM, including the system cmd.exe (2026-11-26, #4561), so it
 // is not a lane for this proof.
 //
-//   node scripts/testing/test-windows-step-confinement.mjs --helper <keiko-runtime-supervisor.exe> [--json <file>]
+//   node scripts/testing/test-windows-step-confinement.mjs --helper <keiko-runtime-supervisor.exe> [--json <file>] [--admission-only]
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
@@ -57,6 +58,7 @@ import {
   GRANT_READ,
   grantsFrame,
   launchFrame,
+  stepStartFrame,
   terminateFrame,
 } from "./lib/windows-relay-frames.mjs";
 
@@ -65,6 +67,7 @@ const STEP_EXIT = 7;
 const RESPONSE_LAUNCHED = 1;
 const RESPONSE_REAPED = 2;
 const RESPONSE_ERROR = 3;
+const RESPONSE_STEP_PREPARED = 4;
 const OBSERVE_SAMPLES = 10;
 const OBSERVE_INTERVAL_MS = 200;
 const CHILD_FILES = ["heartbeat.pid", "heartbeat.txt", "watcher.pid", "watcher.txt"];
@@ -107,6 +110,11 @@ async function startChildren() {
 }
 (async () => {
   const mode = process.argv[2];
+  if (mode === "admission") {
+    fs.writeFileSync("admitted.txt", "started");
+    process.exitCode = ${String(STEP_EXIT)};
+    return;
+  }
   if (mode === "forever") { setInterval(() => {}, 1000); return; }
   if (mode === "forever-detached") {
     const children = await startChildren();
@@ -237,7 +245,7 @@ async function startPipeServer() {
 }
 
 // One KRS1 answer after another, as the supervisor writes them on descriptor 4.
-function answers(stream) {
+function answers(stream, onAnswer) {
   const received = [];
   let pending = Buffer.alloc(0);
   stream.on("data", (chunk) => {
@@ -245,8 +253,10 @@ function answers(stream) {
     while (pending.length >= 12) {
       const length = pending.readUInt32LE(8);
       if (pending.length < 12 + length) return;
-      received.push({ kind: pending.readUInt16LE(6), payload: pending.subarray(12, 12 + length) });
+      const answer = { kind: pending.readUInt16LE(6), payload: pending.subarray(12, 12 + length) };
       pending = pending.subarray(12 + length);
+      received.push(answer);
+      onAnswer(answer);
     }
   });
   return received;
@@ -346,18 +356,35 @@ function stage(helper, root, context, drives, argument) {
   return { ...folders, frames };
 }
 
-function start(supervisor, frames) {
-  const child = spawn(supervisor, ["--step-supervised"], {
+function approveStep(control) {
+  control.write(stepStartFrame());
+}
+
+function start(
+  supervisor,
+  frames,
+  { closeControl = false, onPrepared = approveStep, mode = "--step-supervised-v2" } = {},
+) {
+  const child = spawn(supervisor, [mode], {
     stdio: ["pipe", "pipe", "inherit", "pipe", "pipe"],
   });
-  const received = answers(child.stdio[4]);
+  const control = child.stdio[3];
+  const received = answers(child.stdio[4], (answer) => {
+    if (
+      answer.kind === RESPONSE_STEP_PREPARED &&
+      answer.payload.length === 0 &&
+      !control.writableEnded
+    )
+      onPrepared(control);
+  });
   const output = { stdout: "" };
   child.stdout.on("data", (chunk) => {
     output.stdout += String(chunk);
   });
   // A supervisor that ended closes its control pipe; its answers decide the proof.
-  child.stdio[3].on("error", (error) => void error);
-  child.stdio[3].write(frames);
+  control.on("error", (error) => void error);
+  if (closeControl) control.end(frames);
+  else control.write(frames);
   const deadline = setTimeout(() => child.kill(), DEADLINE_MS);
   const closed = new Promise((resolve) =>
     child.once("close", (code) => {
@@ -368,8 +395,8 @@ function start(supervisor, frames) {
   return { child, received, output, closed };
 }
 
-async function run(supervisor, frames) {
-  const started = start(supervisor, frames);
+async function run(supervisor, frames, options) {
+  const started = start(supervisor, frames, options);
   const code = await started.closed;
   return { code, stdout: started.output.stdout, received: started.received };
 }
@@ -394,7 +421,8 @@ function reapedExit(received) {
     [],
     "the supervisor refused nothing",
   );
-  assert.equal(received[0]?.kind, RESPONSE_LAUNCHED, "the step launched");
+  const launch = received[0]?.kind === RESPONSE_STEP_PREPARED ? received[1] : received[0];
+  assert.equal(launch?.kind, RESPONSE_LAUNCHED, "the step launched");
   const reaped = received.find((answer) => answer.kind === RESPONSE_REAPED);
   assert.notEqual(reaped, undefined, "the supervisor reported the step's exit");
   return reaped.payload.readUInt32LE(0);
@@ -598,8 +626,78 @@ async function killedStep(helper, root, context, drives) {
   await observeChildren("killed", staged.execution, answer);
 }
 
+function checkAdmissionRefusal(label, outcome, marker, expectedAnswers) {
+  const observed = describe(outcome.received);
+  check(
+    label,
+    "admission",
+    outcome.code === 1 && expectedAnswers.includes(observed) && !existsSync(marker),
+    observed.replaceAll(",", "_"),
+  );
+}
+
+async function refuseDuringPreparation(staged, marker) {
+  // The write that completes KGG1 also queues the control bytes. Native preparation cannot
+  // finish reading the grants until this write, so it needs no artificial delay or test hook.
+  const terminal = terminateFrame();
+  const malformed = Buffer.from(terminal);
+  malformed.writeUInt16LE(0, 6);
+  for (const [label, frame, refusal] of [
+    ["terminal", terminal, 20],
+    ["partial", terminal.subarray(0, 5), 1],
+    ["malformed", malformed, 1],
+    ["premature-start", stepStartFrame(), 1],
+  ]) {
+    rmSync(marker, { force: true });
+    const outcome = await run(staged.supervisor, Buffer.concat([staged.frames, frame]));
+    // LAUNCHED is emitted only after ResumeThread. Its absence pins the boundary even when
+    // the old supervisor reaps the command before the JS file can leave its canary marker.
+    checkAdmissionRefusal(`${label}-control-refuses-step-before-resume`, outcome, marker, [
+      `3:${refusal}`,
+    ]);
+  }
+  rmSync(marker, { force: true });
+  const closed = await run(staged.supervisor, staged.frames, { closeControl: true });
+  checkAdmissionRefusal("closed-control-refuses-step-before-resume", closed, marker, [
+    "3:1",
+    "4,3:1",
+  ]);
+}
+
+async function refuseAfterPreparation(staged, marker) {
+  const terminal = terminateFrame();
+  for (const [label, response, onPrepared] of [
+    ["stop-before-start", "4,3:20", (control) => control.write(terminal)],
+    [
+      "stop-queued-with-start",
+      "4,3:20",
+      (control) => control.write(Buffer.concat([stepStartFrame(), terminal])),
+    ],
+    ["closed-control", "4,3:1", (control) => control.end()],
+  ]) {
+    rmSync(marker, { force: true });
+    const outcome = await run(staged.supervisor, staged.frames, { onPrepared });
+    checkAdmissionRefusal(`prepared-step-refuses-${label}`, outcome, marker, [response]);
+  }
+}
+
+async function admission(helper, root, context, drives) {
+  const staged = stage(helper, join(root, "admission"), context, drives, "admission");
+  const marker = join(staged.execution, "admitted.txt");
+  const positive = await run(staged.supervisor, staged.frames);
+  check(
+    "quiet-control-admits-step",
+    "admission",
+    positive.code === 0 && reapedExit(positive.received) === STEP_EXIT && existsSync(marker),
+  );
+  await refuseDuringPreparation(staged, marker);
+  await refuseAfterPreparation(staged, marker);
+  rmSync(marker, { force: true });
+  const legacyMode = await run(staged.supervisor, staged.frames, { mode: "--step-supervised" });
+  checkAdmissionRefusal("legacy-mode-refuses-step-before-resume", legacyMode, marker, ["3:1"]);
+}
+
 async function suite(helper, root, context, drives) {
-  copyStepNode(root);
   checkTasklistControl();
   await boundaries(helper, root, context, drives);
   const plain = await endedByControl(helper, root, context, drives, "forever");
@@ -631,7 +729,10 @@ async function main() {
   const pipe = await startPipeServer();
   const drives = [];
   try {
-    await suite(helper, root, { hostPort: host.port, host, pipe }, drives);
+    copyStepNode(root);
+    const context = { hostPort: host.port, host, pipe };
+    if (!process.argv.includes("--admission-only")) await suite(helper, root, context, drives);
+    await admission(helper, root, context, drives);
   } catch (error) {
     check("harness-completed", "harness", false, error instanceof Error ? error.name : undefined);
     console.log(`windows-step-confinement: ${error instanceof Error ? error.message : "failed"}`);

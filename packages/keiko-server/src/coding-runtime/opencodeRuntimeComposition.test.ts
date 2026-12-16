@@ -1,6 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { deferred } from "../_support.js";
+import { createOpenCodeGatewayReadinessRegistry } from "../coding-sidecar-gateway.js";
+import { CodingRuntimeLaunchRejectedError } from "./launchFailure.js";
 
 import { type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { createHash } from "node:crypto";
@@ -26,6 +28,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import { once } from "node:events";
+import { createServer } from "node:http";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi, type Mock } from "vitest";
 import { planLongLivedRuntimeSandbox } from "@oscharko-dev/keiko-sandbox";
@@ -41,12 +45,19 @@ import {
   createCodingSessionContinuity,
   type CodingSessionContinuity,
 } from "./codingSessionContinuity.js";
-import { retainedSessionKey, type RetainedSessionStore } from "./opencodeSessionRetention.js";
+import {
+  retainedSessionKey,
+  type RetainedSessionStore,
+  type RetainedWakePredecessor,
+} from "./opencodeSessionRetention.js";
+import { CodingRunMemoryLedger } from "./codingRuntimeProjectMemory.js";
 import { EditorAgentAuthorityRegistry } from "../editor/agentAuthorityRegistry.js";
 import { createInMemoryRuntimeCapabilityStore } from "./runtimeCapabilityStore.js";
 import type {
   CodingWorkbenchRuntimeEvent,
   McpServerDefinition,
+  MemoryId,
+  MemoryScope,
 } from "@oscharko-dev/keiko-contracts";
 import { TOOL_CATALOG_LIMITS } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS } from "@oscharko-dev/keiko-contracts/runtime/tools";
@@ -201,6 +212,7 @@ import {
   openCodeV2PromptFileData,
 } from "./opencodeV2HttpClient.js";
 import { openCodePlanDirectory } from "./opencodeLaunchProfile.js";
+import { OPENCODE_STOP_QUIESCE_TIMEOUT_MS } from "./opencodeNativeSessionTree.js";
 
 const generatedToolSources = vi.hoisted(() => ({ passes: 0, utf8Bytes: 0 }));
 // #4359: a test can take the nested-effects fact off the pin the run is verified against.
@@ -502,12 +514,16 @@ interface OpenCodeRuntimeCompositionModule {
     readonly onQuestionObserved?: (identity: string) => void;
     /** The run id under which each delivered tool result's model-facing rendering is recorded. */
     readonly toolResultCorrelationId?: string;
+    readonly mappedMcp?: boolean | undefined;
     readonly gatewayReadiness: {
+      readonly bindMappedMcpTools?:
+        ((runId: string, serverAliases: readonly (readonly string[])[]) => void) | undefined;
       readonly waitForObservedRequest: (runId: string, signal: AbortSignal) => Promise<boolean>;
       readonly verifyObserved: (runId: string) => void;
       readonly clear: (runId: string, preserveVerification?: boolean) => void;
     };
     readonly fetch: typeof globalThis.fetch;
+    readonly mcpCredentials?: OpenCodeRuntimeCompositionInput["mcpCredentials"];
     readonly supervisor: ReturnType<typeof createRuntimeProcessSupervisor>;
     readonly authorityLifecycle: {
       readonly revokeRuntime: (runId: string) => boolean | Promise<boolean>;
@@ -607,6 +623,26 @@ function turnPrompt(fields: Readonly<Record<string, unknown>>): Record<string, u
   return { ...fields, id: expect.stringMatching(NATIVE_MESSAGE_ID) as unknown };
 }
 
+/** A producer answer held until `answer()`, noting how many interrupts had gone out by then. */
+function heldAnswer(abortSessions: readonly string[]): {
+  readonly hold: () => Promise<void>;
+  readonly answer: () => void;
+  readonly abortsAtAnswer: number[];
+} {
+  let answer: () => void = () => undefined;
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  const abortsAtAnswer: number[] = [];
+  return {
+    hold: (): Promise<void> => answered.then(() => void abortsAtAnswer.push(abortSessions.length)),
+    answer: (): void => {
+      answer();
+    },
+    abortsAtAnswer,
+  };
+}
+
 function parsedBodies(bodies: readonly string[]): unknown[] {
   return bodies.map((body) => JSON.parse(body) as unknown);
 }
@@ -627,8 +663,10 @@ function storedTurnPrompt(
     (held) => receipt.id !== undefined && promptReceipt(path, held).id === receipt.id,
   );
   if (!stored) runControl.promptBodies.push(body);
-  if (acknowledgement === "lose") return Promise.reject(new TypeError("fetch failed"));
-  return Promise.resolve(v2Envelope(receipt));
+  const held = runControl.holdPromptAnswer?.() ?? Promise.resolve();
+  if (acknowledgement === "lose")
+    return held.then(() => Promise.reject(new TypeError("fetch failed")));
+  return held.then(() => v2Envelope(receipt));
 }
 
 /**
@@ -784,6 +822,7 @@ interface StartBridgeControl {
   readonly childSessions?: readonly Record<string, unknown>[];
   readonly workspaceRoot?: string;
   readonly gatewayUrl?: string;
+  readonly runtimeOrigin?: string;
   readonly signal?: AbortSignal;
   readonly sessionLocation?: {
     readonly created?: "wrong" | "missing";
@@ -799,6 +838,13 @@ interface StartBridgeControl {
   readonly pluginEntries?: (launch: RuntimeSupervisorLaunchRequest | undefined) => unknown[];
   readonly canSpawnRuntime?: (request: Parameters<CodingRuntimeManager["start"]>[0]) => boolean;
   readonly onSpawn?: (() => void) | undefined;
+  readonly onRuntime?: (runtime: OpenCodeRuntimeComposition) => void;
+  readonly observeRuntimeRequest?: (
+    url: URL | RequestInfo,
+    init: RequestInit | undefined,
+  ) => Promise<void>;
+  /** Called when the runtime's process tree is first told to end. */
+  readonly onTreeSignal?: (() => void) | undefined;
   readonly stdinLifetime?: {
     readonly supports: true;
     readonly launches: RuntimeSupervisorLaunchRequest[];
@@ -813,7 +859,12 @@ interface StartBridgeControl {
   readonly remoteSkills?: RemoteSkillsPort;
   /** The operator's MCP registry and the issuer validation of its OAuth servers (#3903 AC3). */
   readonly mcpServers?: () => readonly McpServerDefinition[];
+  readonly mappedMcp?: boolean | undefined;
+  readonly bindMappedMcpTools?:
+    ((runId: string, serverAliases: readonly (readonly string[])[]) => void) | undefined;
   readonly mcpOAuthIssuer?: McpOAuthIssuerPort;
+  readonly mcpCredentials?: OpenCodeRuntimeCompositionInput["mcpCredentials"];
+  readonly mcpCredentialResponse?: (signal: AbortSignal | null | undefined) => Promise<Response>;
   /** The managed MCP relay and the servers the human chose for the run (a Jira Pod). */
   readonly mcpRelay?: NonNullable<OpenCodeRuntimeCompositionInput["mcpRelay"]>;
   readonly mcpGrantedServers?: ReadonlySet<string>;
@@ -832,6 +883,7 @@ interface StartBridgeControl {
   readonly startTimeoutMs?: number;
   readonly shutdownTimeoutMs?: number;
   readonly onRelease?: (runId: string) => void;
+  readonly revokeRuntime?: OpenCodeRuntimeCompositionInput["authorityLifecycle"]["revokeRuntime"];
   readonly historyResponse?: Promise<Response>;
   readonly historyResponseFactory?: (signal?: AbortSignal) => Promise<Response>;
   readonly expectedStart?: Readonly<Record<string, unknown>>;
@@ -852,6 +904,8 @@ interface StartBridgeControl {
   readonly mode?: "governed-assist" | "supervised-coding" | "autonomous-delivery";
   /** The gateway route refused the readiness challenge's model request (#3603). */
   readonly gatewayRefused?: boolean;
+  readonly challengeRegistry?: ReturnType<typeof createOpenCodeGatewayReadinessRegistry>;
+  readonly onGatewayChallenge?: () => void;
   /** The runtime answers the readiness challenge's prompt with this HTTP status (#4068). */
   readonly readinessPromptStatus?: number;
   /** Native session continuity (S02/S03, #3904): the shared service and what the runtime holds. */
@@ -866,6 +920,10 @@ interface StartBridgeControl {
     readonly promptAcknowledgement?: (
       body: string,
     ) => "deliver" | "lose" | "refuse" | "unavailable";
+    /** For each interrupt the run sent, whether its request signal had already ended. */
+    readonly interruptsAborted?: boolean[];
+    /** Holds the producer's answer to a turn prompt until it resolves (after storing it). */
+    holdPromptAnswer?: (() => Promise<void>) | undefined;
     /** Each `POST /api/session/{id}/agent`, with how many prompts had been posted before it. */
     readonly agentRequests?: {
       readonly path: string;
@@ -894,6 +952,8 @@ interface StartBridgeControl {
       listingResponse?: (() => Response) | undefined;
       /** What `POST .../command` answers; the runtime's 204 by default. */
       commandResponse?: (() => Response) | undefined;
+      /** Holds the answer to `POST .../command` until it resolves. */
+      holdCommandAnswer?: (() => Promise<void>) | undefined;
     };
     /** The session inbox routes of a native run (S07): listing, withdrawal and delivery change. */
     readonly inbox?: {
@@ -973,6 +1033,8 @@ interface FixtureContinuity {
   readonly forkedSessionId?: string;
   /** The runtime answers the session listing with a server error: it cannot be asked at all. */
   readonly listFails?: boolean;
+  /** The scopes this run may read memory in, which a retained session's memory text must hold in. */
+  readonly memoryScopes?: readonly MemoryScope[];
 }
 
 function optionalSessionContinuity(control: StartBridgeControl | undefined): {
@@ -981,6 +1043,7 @@ function optionalSessionContinuity(control: StartBridgeControl | undefined): {
     readonly workspaceId: string;
     readonly freshReasoningHistory?: boolean | undefined;
   };
+  readonly memoryContinuationScopes?: readonly MemoryScope[];
 } {
   return control?.continuity === undefined
     ? {}
@@ -990,6 +1053,9 @@ function optionalSessionContinuity(control: StartBridgeControl | undefined): {
           workspaceId: control.continuity.workspaceId,
           freshReasoningHistory: control.continuity.freshReasoningHistory,
         },
+        ...(control.continuity.memoryScopes === undefined
+          ? {}
+          : { memoryContinuationScopes: control.continuity.memoryScopes }),
       };
 }
 
@@ -1187,6 +1253,7 @@ function optionalJiraPreflight(control: StartBridgeControl | undefined): {
 }
 
 function optionalMcp(control: StartBridgeControl | undefined): {
+  readonly mappedMcp?: boolean | undefined;
   readonly mcpServers?: () => readonly McpServerDefinition[];
   readonly mcpOAuthIssuer?: McpOAuthIssuerPort;
   readonly mcpRelay?: NonNullable<OpenCodeRuntimeCompositionInput["mcpRelay"]>;
@@ -1194,6 +1261,7 @@ function optionalMcp(control: StartBridgeControl | undefined): {
 } {
   return {
     ...(control?.mcpServers === undefined ? {} : { mcpServers: control.mcpServers }),
+    mappedMcp: control?.mappedMcp,
     ...(control?.mcpOAuthIssuer === undefined ? {} : { mcpOAuthIssuer: control.mcpOAuthIssuer }),
     ...(control?.mcpRelay === undefined ? {} : { mcpRelay: control.mcpRelay }),
     ...(control?.mcpGrantedServers === undefined
@@ -1266,9 +1334,10 @@ function fixtureStartupLine(
   control: StartBridgeControl | undefined,
 ): string {
   control?.stdinLifetime?.launches.push(request);
+  const origin = control?.runtimeOrigin ?? "http://127.0.0.1:43123";
   return control?.stdinLifetime === undefined
-    ? "server listening on http://127.0.0.1:43123\n"
-    : '{"url":"http://127.0.0.1:43123"}\n';
+    ? `server listening on ${origin}\n`
+    : `${JSON.stringify({ url: origin })}\n`;
 }
 
 function fixtureShutdownTimeout(control: StartBridgeControl | undefined): number {
@@ -1445,6 +1514,141 @@ function fixtureInheritedEnvAllowlist(control: StartBridgeControl | undefined): 
   return Object.keys(control?.processEnv ?? {});
 }
 
+function fixtureGatewayReadiness(
+  control: StartBridgeControl | undefined,
+): Parameters<
+  OpenCodeRuntimeCompositionModule["createOpenCodeRuntimeComposition"]
+>[0]["gatewayReadiness"] {
+  return (
+    control?.challengeRegistry ?? {
+      bindMappedMcpTools: control?.bindMappedMcpTools,
+      waitForObservedRequest: (): Promise<boolean> =>
+        Promise.resolve(control?.gatewayRefused !== true),
+      verifyObserved: (): void => undefined,
+      clear: (): void => undefined,
+    }
+  );
+}
+
+function fixtureRuntimeControls(
+  control: StartBridgeControl | undefined,
+): Pick<
+  Parameters<OpenCodeRuntimeCompositionModule["createOpenCodeRuntimeComposition"]>[0],
+  "authorityLifecycle" | "mcpCredentials"
+> {
+  return {
+    mcpCredentials: control?.mcpCredentials,
+    authorityLifecycle: {
+      revokeRuntime: control?.revokeRuntime ?? ((): true => true),
+      abortInFlightActions: (): true => true,
+      markRuntimeRecoveryRequired: (): true => true,
+      releaseRuntimeAfterReap: (runId): true => fixtureRelease(control, runId),
+    },
+  };
+}
+
+function fixtureStartTimeout(control: StartBridgeControl | undefined): number {
+  // Ordinary tests use the filesystem. Only the deadline fixtures set a short startup bound.
+  return control?.startTimeoutMs ?? 5_000;
+}
+
+function expectedFixtureStart(
+  control: StartBridgeControl | undefined,
+  runId: string,
+): Readonly<Record<string, unknown>> {
+  return control?.expectedStart ?? { ok: true, runId, status: "ready" };
+}
+
+function fixtureRuntimeFetch(
+  fetch: typeof globalThis.fetch,
+  control: StartBridgeControl | undefined,
+): typeof globalThis.fetch {
+  const observe = control?.observeRuntimeRequest;
+  if (observe === undefined) return fetch;
+  return async (url, init): Promise<Response> => {
+    await observe(url, init);
+    return fetch(url, init);
+  };
+}
+
+const STARTUP_SOCKET_PATHS = new Set([
+  "/api/info",
+  "/openapi.json",
+  "/api/plugin",
+  "/api/session",
+  "/api/event",
+  "/api/session/ses_tool/prompt",
+]);
+
+interface StartupSocketReceipt {
+  readonly method: string | undefined;
+  readonly path: string | undefined;
+  readonly socket: number;
+  readonly connection: string | undefined;
+  readonly authenticated: boolean;
+}
+
+async function observeStartupSockets(): Promise<{
+  readonly origin: string;
+  readonly requests: readonly StartupSocketReceipt[];
+  readonly observe: NonNullable<StartBridgeControl["observeRuntimeRequest"]>;
+  readonly close: () => Promise<void>;
+}> {
+  const requests: StartupSocketReceipt[] = [];
+  const sockets = new WeakMap<object, number>();
+  const server = createServer((request, response) => {
+    const socket = sockets.get(request.socket) ?? requests.length + 1;
+    sockets.set(request.socket, socket);
+    requests.push({
+      method: request.method,
+      path: request.url,
+      socket,
+      connection: request.headers.connection,
+      authenticated: request.headers.authorization !== undefined,
+    });
+    request.resume();
+    response.end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("Missing fixture address");
+  return {
+    origin: `http://127.0.0.1:${String(address.port)}`,
+    requests,
+    async observe(url, init): Promise<void> {
+      if (!STARTUP_SOCKET_PATHS.has(requestPath(url))) return;
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      expect(init?.redirect).toBe("manual");
+      const response = await globalThis.fetch(url, init);
+      await response.arrayBuffer();
+    },
+    close(): Promise<void> {
+      server.closeAllConnections();
+      return new Promise((resolve) =>
+        server.close(() => {
+          resolve();
+        }),
+      );
+    },
+  };
+}
+
+function expectIndependentStartupSockets(requests: readonly StartupSocketReceipt[]): void {
+  expect(requests.map(({ method, path, authenticated }) => [method, path, authenticated])).toEqual([
+    ["GET", "/api/info", true],
+    ["GET", "/api/info", false],
+    ["GET", "/openapi.json", true],
+    ["GET", "/api/plugin", true],
+    ["POST", "/api/session", true],
+    ["GET", "/api/session?limit=100", true],
+    ["GET", "/api/event", true],
+    ["POST", "/api/session/ses_tool/prompt", true],
+  ]);
+  expect(new Set(requests.map(({ socket }) => socket)).size).toBe(requests.length);
+  expect(requests.every(({ connection }) => connection === "close")).toBe(true);
+}
+
 async function startBridgeFixture(
   facade: CodingToolFacade,
   toolBridge: { readonly requestDeadlineMs: number; readonly maxInFlight: number } = {
@@ -1456,7 +1660,7 @@ async function startBridgeFixture(
   readonly runtime: OpenCodeRuntimeComposition;
   readonly preparation: OpenCodeLifecyclePrepareRequest;
   readonly stateBaseRoot: string;
-  stop(): Promise<void>;
+  readonly stop: () => Promise<void>;
 }> {
   const runId = fixtureRunId(control);
   const root = tempDir("keiko-opencode-tool-bridge-");
@@ -1483,7 +1687,7 @@ async function startBridgeFixture(
           onTreeExit: (): void => undefined,
         };
       },
-      signalTree: (): void => undefined,
+      signalTree: (): void => control?.onTreeSignal?.(),
       waitForCompleteTreeExit: (): Promise<true> => {
         stderr.end();
         return Promise.resolve(true);
@@ -1602,10 +1806,12 @@ async function startBridgeFixture(
         path,
         ...(typeof init?.body === "string" ? { body: init.body } : {}),
       });
-      return Promise.resolve(
-        path === "/api/command"
-          ? (commands?.listingResponse?.() ?? v2Envelope(commands?.listing ?? []))
-          : (commands?.commandResponse?.() ?? new Response(null, { status: 204 })),
+      if (path === "/api/command")
+        return Promise.resolve(
+          commands?.listingResponse?.() ?? v2Envelope(commands?.listing ?? []),
+        );
+      return (commands?.holdCommandAnswer?.() ?? Promise.resolve()).then(
+        () => commands?.commandResponse?.() ?? new Response(null, { status: 204 }),
       );
     }
     if (path.endsWith("/prompt")) {
@@ -1614,6 +1820,7 @@ async function startBridgeFixture(
         if (control?.readinessPromptStatus !== undefined)
           return Promise.resolve(new Response(null, { status: control.readinessPromptStatus }));
         readinessChallengePhase = "prompt-pending";
+        control?.onGatewayChallenge?.();
       } else if (typeof init?.body === "string" && control?.runControl !== undefined) {
         return storedTurnPrompt(control.runControl, path, init.body);
       }
@@ -1624,6 +1831,12 @@ async function startBridgeFixture(
       const listing = control.runControl.mcpStatus();
       return Promise.resolve(listing instanceof Response ? listing : v2Envelope(listing));
     }
+    if (
+      path === "/api/credential" &&
+      init?.method === "POST" &&
+      control?.mcpCredentialResponse !== undefined
+    )
+      return control.mcpCredentialResponse(init.signal);
     if (path === "/api/agent" && control?.runControl?.agentListing !== undefined) {
       return Promise.resolve(v2Envelope(control.runControl.agentListing));
     }
@@ -1640,7 +1853,10 @@ async function startBridgeFixture(
     if (path.endsWith("/interrupt")) {
       const readiness = readinessChallengePhase === "prompt-pending";
       if (readiness) readinessChallengePhase = "aborted";
-      else control?.runControl?.abortSessions.push(path.split("/")[3] ?? "");
+      else {
+        control?.runControl?.abortSessions.push(path.split("/")[3] ?? "");
+        control?.runControl?.interruptsAborted?.push(init?.signal?.aborted === true);
+      }
       if (!readiness && control?.runControl?.interruptFailureStatus !== undefined) {
         return Promise.resolve(
           new Response("SENTINEL_INTERRUPT_BODY", {
@@ -1751,21 +1967,12 @@ async function startBridgeFixture(
     ...optionalRuntimeEvents(control),
     ...optionalSpawnGuard(control),
     ...optionalSessionContinuity(control),
-    gatewayReadiness: {
-      waitForObservedRequest: (): Promise<boolean> =>
-        Promise.resolve(control?.gatewayRefused !== true),
-      verifyObserved: (): void => undefined,
-      clear: (): void => undefined,
-    },
-    fetch,
+    gatewayReadiness: fixtureGatewayReadiness(control),
+    fetch: fixtureRuntimeFetch(fetch, control),
     supervisor,
-    authorityLifecycle: {
-      revokeRuntime: (): true => true,
-      abortInFlightActions: (): true => true,
-      markRuntimeRecoveryRequired: (): true => true,
-      releaseRuntimeAfterReap: (runId): true => fixtureRelease(control, runId),
-    },
+    ...fixtureRuntimeControls(control),
   });
+  control?.onRuntime?.(runtime);
   const mode = runtimeMode(control);
   const started = await Promise.resolve(
     runtime.manager.start({
@@ -1786,8 +1993,7 @@ async function startBridgeFixture(
       args: [],
       inheritedEnvAllowlist: fixtureInheritedEnvAllowlist(control),
       shutdownTimeoutMs: fixtureShutdownTimeout(control),
-      // Ordinary tests exercise live filesystem setup; deadline tests pass their own short bound.
-      startTimeoutMs: control?.startTimeoutMs ?? 5_000,
+      startTimeoutMs: fixtureStartTimeout(control),
       signal: fixtureSignal(control),
       confinement: {
         platform: "darwin",
@@ -1797,7 +2003,7 @@ async function startBridgeFixture(
       },
     }),
   );
-  expect(started).toEqual(control?.expectedStart ?? { ok: true, runId, status: "ready" });
+  expect(started).toEqual(expectedFixtureStart(control, runId));
   await control?.afterStart?.(runtime, join(root, "state", runId));
   const preparation = fixturePreparation(
     capturedLaunch,
@@ -2442,6 +2648,91 @@ describe("private OpenCode run control", () => {
       }),
     ) as CodingToolFacade["execute"],
   };
+
+  it("keeps the configured request timeout after a slow OpenCode startup", async () => {
+    const startupSignal = new AbortController();
+    let steady = false;
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      if (!steady) return realTimeout(ms);
+      // Deterministically model a 3 s response: a request allowed less time is already expired.
+      return ms < 3_000 ? AbortSignal.abort() : new AbortController().signal;
+    });
+    try {
+      const fixture = await startBridgeFixture(facade, undefined, {
+        startTimeoutMs: 10_000,
+        signal: startupSignal.signal,
+        onSpawn: () => {
+          now += 8_000;
+        },
+        observeRuntimeRequest: (_url, init): Promise<void> => {
+          if (steady) init?.signal?.throwIfAborted();
+          return Promise.resolve();
+        },
+      });
+      try {
+        now += 3_000;
+        startupSignal.abort();
+        steady = true;
+        await expect(
+          fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "check workspace"),
+        ).resolves.toBe(true);
+      } finally {
+        timeout.mockRestore();
+        await fixture.stop();
+      }
+    } finally {
+      timeout.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  it("cancels the in-flight authenticated readiness request at the original startup cutoff", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation(() => new AbortController().signal);
+    const observed = deferred<AbortSignal | null | undefined>();
+    const response = deferred<undefined>();
+    const starting = startBridgeFixture(facade, undefined, {
+      startTimeoutMs: 100,
+      onSpawn: () => {
+        now += 90;
+      },
+      observeRuntimeRequest: async (url, init): Promise<void> => {
+        if (requestPath(url) !== "/api/info" || !new Headers(init?.headers).has("authorization"))
+          return;
+        observed.resolve(init?.signal);
+        await response.promise;
+        init?.signal?.throwIfAborted();
+      },
+      expectedStart: { ok: false, failureCode: "start-timeout", retryable: true },
+    });
+    try {
+      const signal = await Promise.race([observed.promise, starting.then(() => undefined)]);
+      expect(signal).toBeInstanceOf(AbortSignal);
+      now += 9;
+      await vi.advanceTimersByTimeAsync(9);
+      expect(signal?.aborted).toBe(false);
+      now += 1;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      response.resolve(undefined);
+      try {
+        const fixture = await starting;
+        await fixture.stop();
+      } finally {
+        timeout.mockRestore();
+        clock.mockRestore();
+        vi.useRealTimers();
+      }
+    }
+  });
 
   it("accepts an empty V2 active-session map after readiness interruption", async () => {
     const fixture = await startBridgeFixture(facade, undefined, {
@@ -3529,6 +3820,74 @@ describe("private OpenCode run control", () => {
     function mcpEntry(name: string, status: string): Readonly<Record<string, unknown>> {
       return { name, status: { status } };
     }
+
+    function mappedPluginEntries(launch: RuntimeSupervisorLaunchRequest | undefined): unknown[] {
+      return [
+        ...fixturePlugins(launch),
+        {
+          id: "keiko.governed-tools",
+          source: {
+            type: "local",
+            path: join(launch?.env.OPENCODE_CONFIG_DIR ?? "", "plugins", "keiko_governed_tools.ts"),
+          },
+          features: { server: true },
+          state: { status: "active" },
+        },
+      ];
+    }
+
+    it("uses separate HTTP connections through mapped MCP startup and creates one session", async () => {
+      const observed = await observeStartupSockets();
+      try {
+        const fixture = await startBridgeFixture(facade, undefined, {
+          readToolProfile: () => "direct",
+          mappedMcp: true,
+          bindMappedMcpTools: vi.fn(),
+          runtimeOrigin: observed.origin,
+          observeRuntimeRequest: observed.observe,
+          pluginEntries: mappedPluginEntries,
+          runControl: {
+            promptBodies: [],
+            abortSessions: [],
+            statusResponses: [{}, {}],
+            mcpStatus: () => [mcpEntry("docs", "connected")],
+          },
+          mcpServers: () => [DOCS_SERVER],
+          mcpRelay: {
+            relay: createMcpCredentialRelay(),
+            origin: "http://127.0.0.1:1984",
+            secrets: {},
+            managed: {
+              generation: () => new AbortController().signal,
+              serve: () => Promise.reject(new Error("synthetic transport offline")),
+            },
+          },
+        });
+        try {
+          expectIndependentStartupSockets(observed.requests);
+          const startupRequests = observed.requests.length;
+          await expect(
+            fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "check workspace"),
+          ).resolves.toBe(true);
+          expect(observed.requests.slice(startupRequests)).toContainEqual(
+            expect.objectContaining({
+              method: "POST",
+              path: "/api/session/ses_tool/prompt",
+              connection: "keep-alive",
+            }),
+          );
+          expect(
+            observed.requests.filter(
+              ({ method, path }) => method === "POST" && path === "/api/session",
+            ),
+          ).toHaveLength(1);
+        } finally {
+          await fixture.stop();
+        }
+      } finally {
+        await observed.close();
+      }
+    });
     function readinessLines(
       activityLog: ReturnType<typeof createBufferedServerLogSink>,
     ): readonly Readonly<Record<string, unknown>>[] {
@@ -3541,6 +3900,91 @@ describe("private OpenCode run control", () => {
           ),
         );
     }
+
+    it("reaps a mapped Start before model readiness when its selected server cannot connect", async () => {
+      const relay = createMcpCredentialRelay();
+      const names = vi.fn<(runId: string, aliases: readonly (readonly string[])[]) => void>();
+      const onRelease = vi.fn<(runId: string) => void>();
+      const onTreeSignal = vi.fn<() => void>();
+      const activityLog = createBufferedServerLogSink();
+      const fixture = await startBridgeFixture(facade, undefined, {
+        readToolProfile: () => "direct",
+        mappedMcp: true,
+        bindMappedMcpTools: names,
+        pluginEntries: mappedPluginEntries,
+        runControl: {
+          promptBodies: [],
+          abortSessions: [],
+          statusResponses: [{}, {}],
+          mcpStatus: () => [mcpEntry("docs", "failed")],
+        },
+        mcpServers: () => [DOCS_SERVER],
+        mcpRelay: {
+          relay,
+          origin: "http://127.0.0.1:1984",
+          secrets: {},
+          managed: {
+            generation: () => new AbortController().signal,
+            serve: () => Promise.reject(new Error("synthetic transport offline")),
+          },
+        },
+        activityLog,
+        onRelease,
+        onTreeSignal,
+        expectedStart: { ok: false, failureCode: "mcp-server-unavailable", retryable: false },
+      });
+      try {
+        expect(names).toHaveBeenCalledExactlyOnceWith(FIXTURE_RUN_ID, [["docs_search"]]);
+        expect(onTreeSignal).toHaveBeenCalledOnce();
+        expect(onRelease).toHaveBeenCalledExactlyOnceWith(FIXTURE_RUN_ID);
+        expect(readinessLines(activityLog)).toEqual([
+          expect.objectContaining({ outcome: "unavailable", serverCount: 1 }),
+        ]);
+      } finally {
+        await fixture.stop();
+      }
+    });
+
+    it("keeps the typed refusal when a connected mapped server omits its readiness alias", async () => {
+      const readiness = createOpenCodeGatewayReadinessRegistry("direct");
+      const modelOffer = [{ name: "docs_search", description: "", parameters: { type: "object" } }];
+      const onGatewayChallenge = vi.fn((): void => {
+        expect(readiness.mappedMcpReadiness?.(FIXTURE_RUN_ID, modelOffer)).toBe(false);
+        readiness.refuseChallenge(FIXTURE_RUN_ID);
+      });
+      const fixture = await startBridgeFixture(facade, undefined, {
+        readToolProfile: () => "direct",
+        mappedMcp: true,
+        challengeRegistry: readiness,
+        onGatewayChallenge,
+        pluginEntries: mappedPluginEntries,
+        runControl: {
+          promptBodies: [],
+          abortSessions: [],
+          statusResponses: [],
+          mcpStatus: () => [mcpEntry("docs", "connected"), mcpEntry("wiki", "connected")],
+        },
+        mcpServers: () => [DOCS_SERVER, { ...DOCS_SERVER, name: "wiki" }],
+        mcpRelay: {
+          relay: createMcpCredentialRelay(),
+          origin: "http://127.0.0.1:1984",
+          secrets: {},
+          managed: {
+            generation: () => new AbortController().signal,
+            serve: () => Promise.reject(new Error("synthetic transport stub")),
+          },
+        },
+        expectedStart: { ok: false, failureCode: "mcp-server-unavailable", retryable: false },
+      });
+      try {
+        expect(onGatewayChallenge).toHaveBeenCalledOnce();
+        expect(readiness.isVerified(FIXTURE_RUN_ID)).toBe(false);
+        expect(readiness.mappedMcpTools?.(FIXTURE_RUN_ID)).toBeUndefined();
+        expect(readiness.mappedMcpReadinessRejected?.(FIXTURE_RUN_ID)).toBe(false);
+      } finally {
+        await fixture.stop();
+      }
+    });
 
     it("accepts the first turn at once and posts its prompt once the server started", async () => {
       const status = { connected: false };
@@ -3816,6 +4260,104 @@ describe("private OpenCode run control", () => {
         ),
       ).toEqual([]);
     } finally {
+      await fixture.stop();
+    }
+  });
+
+  it("interrupts the native turn in flight when the run itself is stopped", async () => {
+    const runControl = {
+      promptBodies: [] as string[],
+      abortSessions: [] as string[],
+      statusResponses: [{}, { ses_tool: { type: "busy" } }, {}, {}, {}, {}] as unknown[],
+    };
+    const fixture = await startBridgeFixture(facade, undefined, { runControl });
+    try {
+      await expect(fixture.runtime.manager.stop(FIXTURE_RUN_ID)).resolves.toMatchObject({
+        ok: true,
+      });
+      expect(runControl.abortSessions).toContain("ses_tool");
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  it("releases the run's relay bindings before Stop waits for the native turn", async () => {
+    const runControl = {
+      promptBodies: [] as string[],
+      abortSessions: [] as string[],
+      statusResponses: [{}, { ses_tool: { type: "busy" } }, {}, {}, {}, {}] as unknown[],
+    };
+    const relay = createMcpCredentialRelay();
+    const releasedBeforeInterrupt: boolean[] = [];
+    const releaseRun = relay.releaseRun.bind(relay);
+    relay.releaseRun = (runId: string): void => {
+      releasedBeforeInterrupt.push(runControl.abortSessions.length === 0);
+      releaseRun(runId);
+    };
+    const fixture = await startBridgeFixture(facade, undefined, {
+      runControl,
+      mcpRelay: { relay, origin: "http://127.0.0.1:1983", secrets: {} },
+    });
+    try {
+      await expect(fixture.runtime.manager.stop(FIXTURE_RUN_ID)).resolves.toMatchObject({
+        ok: true,
+      });
+      expect(runControl.abortSessions).toContain("ses_tool");
+      // The first release precedes the quiescence interrupt; disposal releases again, idempotently.
+      expect(releasedBeforeInterrupt[0]).toBe(true);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  it("ends a runtime whose turn never settles after the bounded wait", async () => {
+    const runControl = {
+      promptBodies: [] as string[],
+      abortSessions: [] as string[],
+      // Idle for the start's readiness, then busy on every read of the stop.
+      statusResponses: [
+        {},
+        ...Array.from({ length: 2_000 }, () => ({ ses_tool: { type: "busy" } })),
+      ] as unknown[],
+    };
+    const activityLog = createBufferedServerLogSink();
+    const order: string[] = [];
+    let timeouts: { mockRestore: () => void } | undefined;
+    const fixture = await startBridgeFixture(facade, undefined, {
+      runControl,
+      activityLog,
+      onTreeSignal: () => void order.push("process-ended"),
+      historyResponseFactory: () =>
+        Promise.resolve(v2Envelope(completedTurnHistory().slice(0, 1).reverse())),
+    });
+    try {
+      await expect(
+        fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "a task that never settles"),
+      ).resolves.toBe(true);
+      const waiting = fixture.runtime.runPort
+        .waitForTerminal(FIXTURE_RUN_ID, new AbortController().signal)
+        .then(() => order.push("wait-released"));
+      const unread = runControl.statusResponses.length;
+      timeouts = vi.spyOn(AbortSignal, "timeout");
+      await expect(fixture.runtime.manager.stop(FIXTURE_RUN_ID)).resolves.toMatchObject({
+        ok: true,
+      });
+      // It kept asking while the turn was busy, then gave up: the stop above resolved all the same.
+      expect(runControl.statusResponses.length).toBeLessThan(unread - 1);
+      expect(timeouts).toHaveBeenCalledWith(OPENCODE_STOP_QUIESCE_TIMEOUT_MS);
+      await waiting;
+      expect(order.slice(0, 2)).toEqual(["wait-released", "process-ended"]);
+      expect(activityLog.events).toContainEqual(
+        expect.objectContaining({
+          op: "coding-runtime.native-session-tree.observed",
+          level: "warn",
+          correlationId: FIXTURE_RUN_ID,
+          extra: expect.objectContaining({ phase: "unsettled", primaryActive: true }) as unknown,
+        }),
+      );
+      expect(runControl.statusResponses.length).toBeGreaterThan(1);
+    } finally {
+      timeouts?.mockRestore();
       await fixture.stop();
     }
   });
@@ -5317,6 +5859,109 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       }
     },
   );
+
+  it("keeps Stop closed when the startup MCP credential write settles late", async () => {
+    const activityLog = createBufferedServerLogSink();
+    const readyRuntime = deferred<OpenCodeRuntimeComposition>();
+    const credentialEntered = deferred<AbortSignal | null | undefined>();
+    const credential = deferred<Response>();
+    const barrierEntered = deferred<undefined>();
+    const barrier = deferred<boolean>();
+    const mcpCredentialResponse = vi.fn(
+      (signal: AbortSignal | null | undefined): Promise<Response> => {
+        credentialEntered.resolve(signal);
+        return credential.promise;
+      },
+    );
+    const starting = startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+      mode: "autonomous-delivery",
+      readToolProfile: () => "native",
+      mcpServers: () => [OAUTH_SERVER, { ...OAUTH_SERVER, name: "docs" }],
+      mcpOAuthIssuer: () =>
+        Promise.resolve({
+          ok: true,
+          metadataUrl: METADATA_URL,
+          authorizationEndpoint: `${ISSUER}/authorize`,
+        }),
+      mcpCredentials: {
+        load: () => ({ integrationId: `mcp_${"e".repeat(16)}`, value: { type: "oauth" } }),
+        save: () => undefined,
+      },
+      mcpCredentialResponse,
+      onRuntime: readyRuntime.resolve,
+      revokeRuntime: () => {
+        barrierEntered.resolve(undefined);
+        return barrier.promise;
+      },
+      activityLog,
+      expectedStart: expect.objectContaining({ ok: false }) as Readonly<Record<string, unknown>>,
+    });
+    try {
+      const runtime = await readyRuntime.promise;
+      const signal = await Promise.race([
+        credentialEntered.promise,
+        starting.then(() => undefined),
+      ]);
+      expect(signal).toBeInstanceOf(AbortSignal);
+      const stopping = runtime.manager.stop(FIXTURE_RUN_ID);
+      await barrierEntered.promise;
+      expect(signal?.aborted).toBe(true);
+      credential.resolve(v2Envelope({}));
+      await vi.waitFor(() => {
+        expect(
+          activityLog.events.some(
+            (event) =>
+              event.op === "coding-runtime.mcp-credentials" && event.extra?.action === "seeded",
+          ),
+        ).toBe(true);
+      });
+      await expect(runtime.runPort.submitTask(FIXTURE_RUN_ID, "refused after Stop")).resolves.toBe(
+        false,
+      );
+      expect(mcpCredentialResponse).toHaveBeenCalledOnce();
+      barrier.resolve(true);
+      await expect(stopping).resolves.toMatchObject({ ok: true });
+    } finally {
+      credential.resolve(v2Envelope({}));
+      barrier.resolve(true);
+      const fixture = await starting;
+      await fixture.stop();
+    }
+  });
+
+  // #4698 review: when the host runs the MCP servers behind its relay, it owns their OAuth and
+  // checks each connection live there; the sidecar's issuer checks never delay the launch.
+  it("skips the sidecar's issuer validation when the host manages the run's MCP servers", async () => {
+    const calls: unknown[][] = [];
+    const fixture = await startBridgeFixture(facadeWith(admitWith(CHARGED)), undefined, {
+      mode: "autonomous-delivery",
+      readToolProfile: () => "native",
+      mcpServers: () => [OAUTH_SERVER],
+      mcpOAuthIssuer: (...call) => {
+        calls.push(call.slice(0, 3));
+        return Promise.resolve({ ok: false, reason: "issuer-mismatch" });
+      },
+      mcpRelay: {
+        relay: createMcpCredentialRelay(),
+        origin: "http://127.0.0.1:1983",
+        secrets: {},
+        managed: {
+          generation: (): AbortSignal => new AbortController().signal,
+          serve: (): Promise<Response> => Promise.resolve(new Response(null, { status: 403 })),
+        },
+      },
+    });
+    try {
+      expect(calls).toEqual([]);
+      const binding = JSON.parse(fixture.preparation.env.OPENCODE_CONFIG_CONTENT ?? "null") as {
+        readonly mcp?: { readonly servers?: Readonly<Record<string, Record<string, unknown>>> };
+      };
+      // The host-run server is reached through the relay, never with the sidecar's OAuth.
+      expect(binding.mcp?.servers?.issues?.oauth).toBe(false);
+    } finally {
+      await fixture.stop();
+    }
+  });
 
   // Owner decision 2026-10-30: the Jira Pod the human chose for the run is a managed MCP server of
   // that run only, reached through the relay, and the choice grants its read tools in every mode.
@@ -6959,6 +7604,32 @@ describe("private OpenCode tool bridge", () => {
     }
   });
 
+  // #4698 review: a relay without room for every server of the run ends the start as retryable and
+  // unavailable, never as a failed materialization, and names that cause on the log.
+  it("ends a start whose MCP relays found no room as retryable, with the cause on the log", async () => {
+    const diagnostics = persistedDiagnostics();
+    const fixture = await startBridgeFixture(
+      { execute: vi.fn(() => Promise.resolve(completed)) },
+      undefined,
+      {
+        diagnostics: diagnostics.sink,
+        readToolProfile: () => "native",
+        configDocuments: () =>
+          Promise.reject(
+            new CodingRuntimeLaunchRejectedError("host-unavailable", true, "mcp-relay-capacity"),
+          ),
+        expectedStart: { ok: false, failureCode: "host-unavailable", retryable: true },
+      },
+    );
+    try {
+      expect(
+        expectPersistedDiagnostic(diagnostics.read(), "opencode-runtime-composition.prepare"),
+      ).toMatchObject({ code: "mcp-relay-capacity" });
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   // Audit 2026-11-06 (#4271): a failed preparation ended the start with no trace of its cause on
   // the Activity Log, so the defect behind it could not be located from the log.
   it("records why a native run's preparation failed, body-free", async () => {
@@ -6986,6 +7657,33 @@ describe("private OpenCode tool bridge", () => {
         causeChain: ["TypeError"],
       });
       expect(diagnostics.read()).not.toContain("PRIVATE_");
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  // #4698: a preparation that failed after the relays were bound bypassed the run's disposal, so
+  // repeated failed starts kept their bindings until the shared binding store was full.
+  it("releases the run's relay bindings when its preparation fails", async () => {
+    const relay = createMcpCredentialRelay();
+    const released: string[] = [];
+    const releaseRun = relay.releaseRun.bind(relay);
+    relay.releaseRun = (runId: string): void => {
+      released.push(runId);
+      releaseRun(runId);
+    };
+    const fixture = await startBridgeFixture(
+      { execute: vi.fn(() => Promise.resolve(completed)) },
+      undefined,
+      {
+        readToolProfile: () => "native",
+        configDocuments: () => Promise.reject(new Error("prepare-failed")),
+        mcpRelay: { relay, origin: "http://127.0.0.1:1983", secrets: {} },
+        expectedStart: expect.objectContaining({ ok: false }) as Readonly<Record<string, unknown>>,
+      },
+    );
+    try {
+      expect(released).toContain(FIXTURE_RUN_ID);
     } finally {
       await fixture.stop();
     }
@@ -7660,12 +8358,13 @@ describe("private OpenCode tool bridge", () => {
     }
   });
 
-  it("settles facade busy and rejected calls as failed", async () => {
+  it("leaves a busy call open for its retry and settles a rejected call as failed", async () => {
     const activity = activityRecorder();
     const facade: CodingToolFacade = {
       execute: vi
         .fn()
         .mockResolvedValueOnce({ status: "busy", evidence: [] })
+        .mockResolvedValueOnce({ status: "completed", evidence: [] })
         .mockRejectedValueOnce(new Error("facade-rejected")),
     };
     const fixture = await startBridgeFixture(facade, undefined, {
@@ -7679,6 +8378,14 @@ describe("private OpenCode tool bridge", () => {
           body: toolBody("call_busy"),
         }),
       ).resolves.toMatchObject({ status: 429 });
+      expect(activity.settlements).toEqual([]);
+      await expect(
+        fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: toolBody("call_busy"),
+        }),
+      ).resolves.toMatchObject({ status: 200 });
       await expect(
         fixture.runtime.toolBridge.handle({
           method: "POST",
@@ -7686,8 +8393,9 @@ describe("private OpenCode tool bridge", () => {
           body: toolBody("call_rejected"),
         }),
       ).resolves.toMatchObject({ status: 502 });
+      // Every call gets exactly one terminal outcome: the busy attempt adds none of its own.
       expect(activity.settlements).toEqual([
-        expect.objectContaining({ actionId: "tool:call_busy", state: "failed" }),
+        expect.objectContaining({ actionId: "tool:call_busy", state: "succeeded" }),
         expect.objectContaining({ actionId: "tool:call_rejected", state: "failed" }),
       ]);
     } finally {
@@ -8614,6 +9322,9 @@ it("keeps real delegate admission private for duplicate and replay bridge respon
   }
 });
 
+/** More than the two idle reads a stop waits for between revocation and reap (10 ms apart). */
+const STOP_QUIESCE_POLLS_MS = 40;
+
 it("retains private state and authority release until the real admitted facade effect settles", async () => {
   let release!: (value: unknown) => void;
   let effectSettled = false;
@@ -8657,7 +9368,8 @@ it("retains private state and authority release until the real admitted facade e
     });
     vi.useFakeTimers();
     const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
-    await vi.advanceTimersByTimeAsync(21);
+    // The stop's idle reads of the native turn, then the bounded disposal.
+    await vi.advanceTimersByTimeAsync(STOP_QUIESCE_POLLS_MS + 21);
     expect(await stopping).toMatchObject({ ok: false, failureCode: "runtime-reap-unproven" });
     expect(effectSettled).toBe(false);
     expect((): void => {
@@ -8810,7 +9522,8 @@ it("never removes private state after a timed-out adapter close eventually compl
   vi.useFakeTimers();
   try {
     const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
-    await vi.advanceTimersByTimeAsync(21);
+    // The stop's idle reads of the native turn, then the bounded disposal.
+    await vi.advanceTimersByTimeAsync(STOP_QUIESCE_POLLS_MS + 21);
     expect(await stopping).toMatchObject({ ok: false, failureCode: "runtime-reap-unproven" });
     expect(closing).toHaveBeenCalledOnce();
     expect(onRelease).not.toHaveBeenCalled();
@@ -10169,6 +10882,105 @@ describe("turn prompt acknowledgement on the run port (#3897 review)", () => {
     }
   });
 
+  // #4698 review: a turn whose every acknowledgement was lost may still be stored, so its context's
+  // receipt stays possible; a definite refusal stored nothing and records nothing.
+  it.each([
+    ["every acknowledgement was lost", ["lose", "lose"], 1],
+    ["the runtime refused the prompt", ["refuse"], 0],
+  ] as const)("settles the context's receipt when %s", async (_case, answers, uncertainCalls) => {
+    const { control } = acknowledgementControl([...answers]);
+    const fixture = await startBridgeFixture(promptFacade, undefined, control);
+    const presented = vi.fn();
+    const uncertain = vi.fn();
+    try {
+      await expect(
+        fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "first task", {
+          resolve: () => "Prefer the blue inventory badges.",
+          presented,
+          uncertain,
+        }),
+      ).resolves.toBe(false);
+      expect(presented).not.toHaveBeenCalled();
+      expect(uncertain).toHaveBeenCalledTimes(uncertainCalls);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  // #4698 review: a Stop that began while the first send was unanswered owns the run. The resend
+  // must not start a turn after Stop's interrupt, and Stop waits for the send before interrupting.
+  it("never resends a prompt once a Stop began, and Stop waits for the send first", async () => {
+    const { control, posts } = acknowledgementControl(["lose"]);
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const runControl = control.runControl;
+    if (runControl === undefined) throw new Error("run control missing");
+    const abortSessions: string[] = [];
+    const abortsAtAnswer: number[] = [];
+    const fixture = await startBridgeFixture(promptFacade, undefined, {
+      ...control,
+      runControl: {
+        ...runControl,
+        abortSessions,
+        statusResponses: [{}, {}, {}, {}],
+        holdPromptAnswer: () => answered.then(() => void abortsAtAnswer.push(abortSessions.length)),
+      },
+    });
+    try {
+      const submitted = fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "first task");
+      await vi.waitFor(() => {
+        expect(posts()).toBe(1);
+      });
+      const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      answer();
+      await expect(submitted).resolves.toBe(false);
+      await expect(stopping).resolves.toMatchObject({ ok: true });
+      expect(posts()).toBe(1);
+      // The send was answered before Stop interrupted the session.
+      expect(abortsAtAnswer).toEqual([0]);
+      expect(abortSessions.length).toBeGreaterThan(0);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  // #4698 lab audit: a send that never answers must not take the interrupt's time: the wait for it
+  // has its own bound, and the interrupt still goes out.
+  it("still interrupts when a prompt's answer never comes", async () => {
+    const { control, posts } = acknowledgementControl(["deliver"]);
+    const runControl = control.runControl;
+    if (runControl === undefined) throw new Error("run control missing");
+    const abortSessions: string[] = [];
+    const interruptsAborted: boolean[] = [];
+    const fixture = await startBridgeFixture(promptFacade, undefined, {
+      ...control,
+      runControl: {
+        ...runControl,
+        abortSessions,
+        interruptsAborted,
+        statusResponses: [{}, {}, {}, {}],
+        holdPromptAnswer: () => new Promise<void>(() => undefined),
+      },
+    });
+    try {
+      void fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "never answered");
+      await vi.waitFor(() => {
+        expect(posts()).toBe(1);
+      });
+      await expect(fixture.runtime.manager.stop(FIXTURE_RUN_ID)).resolves.toMatchObject({
+        ok: true,
+      });
+      expect(abortSessions).toContain("ses_tool");
+      // The interrupt kept its own time: it went out on a live request.
+      expect(interruptsAborted[0]).toBe(false);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   it("never resends a prompt the runtime refused", async () => {
     const { control, promptBodies, diagnostics, posts } = acknowledgementControl(["refuse"]);
     const fixture = await startBridgeFixture(promptFacade, undefined, control);
@@ -10797,6 +11609,35 @@ describe("pending messages on the run port (S07)", () => {
         return extra;
       });
 
+  // #4698 lab audit: a delivery can start a turn when the turn it joins just ended, so Stop waits
+  // for it like for a prompt.
+  it("lets Stop wait for a delivery still being sent before it interrupts", async () => {
+    const { fixture, port, runControl } = await inboxFixture();
+    const gate = heldAnswer(runControl.abortSessions);
+    try {
+      await expect(port.submitTask(FIXTURE_RUN_ID, "first task")).resolves.toBe(true);
+      runControl.holdPromptAnswer = gate.hold;
+      const admittedDelivery = port.admitPromptInputs?.(FIXTURE_RUN_ID, {
+        delivery: "queue",
+        requestId: "req-held",
+      });
+      if (admittedDelivery?.ok !== true) throw new Error("expected the delivery to be admitted");
+      const delivered = port.deliverPrompt?.(FIXTURE_RUN_ID, "later", admittedDelivery.inputs);
+      await vi.waitFor(() => {
+        expect(runControl.promptBodies).toHaveLength(2);
+      });
+      const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      gate.answer();
+      await delivered;
+      await expect(stopping).resolves.toMatchObject({ ok: true });
+      expect(gate.abortsAtAnswer).toEqual([0]);
+      expect(runControl.abortSessions.length).toBeGreaterThan(0);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   it("lists the delivered messages with the operator's own preview, steered before queued", async () => {
     const { fixture, port, promptBodies, inbox, activityLog } = await inboxFixture();
     try {
@@ -11214,8 +12055,10 @@ describe("prompt inputs on the run port (ADR-0137 D10)", () => {
       readonly commands: NonNullable<NonNullable<StartBridgeControl["runControl"]>["commands"]>;
       readonly activityLog: ReturnType<typeof createBufferedServerLogSink>;
       readonly diagnostics: Parameters<ServerDiagnosticSink["record"]>[0][];
+      readonly abortSessions: string[];
     }> {
       const workspace = realpathSync(tempDir("keiko-commands-workspace-"));
+      const abortSessions: string[] = [];
       writeFileSync(join(workspace, "notes.md"), "NOTES-CANARY\n");
       const promptBodies: string[] = [];
       const diagnostics: Parameters<ServerDiagnosticSink["record"]>[0][] = [];
@@ -11226,7 +12069,7 @@ describe("prompt inputs on the run port (ADR-0137 D10)", () => {
         workspaceRoot: workspace,
         readToolProfile: () => profile,
         diagnostics: { record: (record): void => void diagnostics.push(record) },
-        runControl: { promptBodies, abortSessions: [], statusResponses: [{}], commands },
+        runControl: { promptBodies, abortSessions, statusResponses: [{}], commands },
       });
       return {
         fixture,
@@ -11236,6 +12079,7 @@ describe("prompt inputs on the run port (ADR-0137 D10)", () => {
         commands,
         activityLog,
         diagnostics,
+        abortSessions,
       };
     }
 
@@ -11323,6 +12167,34 @@ describe("prompt inputs on the run port (ADR-0137 D10)", () => {
           },
         ]);
         expect(JSON.stringify(activityLog.events)).not.toContain("main");
+      } finally {
+        await fixture.stop();
+      }
+    });
+
+    // #4698 lab audit: a slash command starts a turn like a prompt, so Stop waits for it too.
+    it("lets Stop wait for a command still being sent before it interrupts", async () => {
+      const { fixture, port, commands, abortSessions } = await commandsFixture();
+      const gate = heldAnswer(abortSessions);
+      commands.holdCommandAnswer = gate.hold;
+      try {
+        const submitted = port.submitTask(
+          FIXTURE_RUN_ID,
+          "main",
+          undefined,
+          undefined,
+          admitted(port),
+        );
+        await vi.waitFor(() => {
+          expect(commands.requests.some(({ method }) => method === "POST")).toBe(true);
+        });
+        const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        gate.answer();
+        await submitted;
+        await expect(stopping).resolves.toMatchObject({ ok: true });
+        expect(gate.abortsAtAnswer).toEqual([0]);
+        expect(abortSessions.length).toBeGreaterThan(0);
       } finally {
         await fixture.stop();
       }
@@ -13137,7 +14009,9 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     readonly checkouts: Parameters<RetainedSessionStore["checkout"]>[0][];
     readonly retains: Parameters<RetainedSessionStore["retain"]>[0][];
     readonly removed: string[];
+    readonly wakePredecessor: ("fenced" | "restored")[];
     readonly seededDirectoryExisted: boolean[];
+    readonly freshRecorded: [string, string][];
   }
 
   function continuedWorld(
@@ -13151,13 +14025,18 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
       /** False leaves every session route to the fixture's own, as for a run that continues nothing. */
       serveSessions?: boolean;
       listFails?: boolean;
+      /** The run's row cannot take the fresh-session notice (a locked or failing store). */
+      noticeFails?: boolean;
+      activityLog?: ReturnType<typeof createBufferedServerLogSink>;
     } = {},
   ): { readonly continuity: FixtureContinuity; readonly calls: StoreCalls } {
     const calls: StoreCalls = {
       checkouts: [],
       retains: [],
       removed: [],
+      wakePredecessor: [],
       seededDirectoryExisted: [],
+      freshRecorded: [],
     };
     const store: RetainedSessionStore = {
       checkout: (input) => {
@@ -13170,6 +14049,20 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
             databaseBytes: 4096,
             messageCount: 4,
             ageMs: 60_000,
+            memoryProvenance: { memories: [], complete: true },
+            ...(input.purpose === "schedule-wake"
+              ? {
+                  fenceWakePredecessor: (): RetainedWakePredecessor => {
+                    calls.wakePredecessor.push("fenced");
+                    return {
+                      scheduleModes: { aut_wake: "governed-assist" },
+                      restore: (): void => {
+                        calls.wakePredecessor.push("restored");
+                      },
+                    };
+                  },
+                }
+              : {}),
           }
         );
       },
@@ -13198,6 +14091,11 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     const service = createCodingSessionContinuity({
       store,
       taskOfRun: (runId) => (runId === FIXTURE_RUN_ID ? TASK : undefined),
+      recordFreshSession: (runId, reason) => {
+        if (options.noticeFails === true) throw new Error("SQLITE_BUSY: database is locked");
+        calls.freshRecorded.push([runId, reason]);
+      },
+      activityLog: options.activityLog,
     });
     return {
       calls,
@@ -13383,6 +14281,347 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     }
   });
 
+  // #4698 review: a scheduled wake never starts fresh; its run fails before the runtime launches.
+  it("fails a scheduled wake's readiness before launch when its entry is refused, and keeps it", async () => {
+    const activityLog = createBufferedServerLogSink();
+    const sessionCreateCalls: string[] = [];
+    const world = continuedWorld({
+      checkout: { ok: false, reason: "version-changed", removed: false },
+      serveSessions: false,
+      activityLog,
+    });
+    world.continuity.service.declare(FIXTURE_RUN_ID, {
+      kind: "resume",
+      taskId: TASK,
+      scheduled: true,
+    });
+
+    const fixture = await startBridgeFixture(facade(), undefined, {
+      ...tools,
+      continuity: world.continuity,
+      activityLog,
+      sessionCreateCalls,
+      expectedStart: { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
+    });
+
+    expect(sessionCreateCalls).toEqual([]);
+    expect(world.calls.removed).toEqual([]);
+    expect(world.continuity.service.outcome(FIXTURE_RUN_ID)).toEqual({
+      kind: "blocked",
+      reason: "version-changed",
+    });
+    expect(continuityLines(activityLog)).toMatchObject([
+      { action: "resume", outcome: "blocked", reason: "version-changed", level: "warn" },
+    ]);
+    expect(fixture.runtime.manager.health().status).toBe("stopped");
+  });
+
+  it.each([
+    ["transport failure", { listFails: true }],
+    ["private session mismatch", { sessions: ["ses_tool", "ses_unexpected"] }],
+  ] as const)(
+    "preserves the retained entry when a scheduled wake fails to bind (%s)",
+    async (_case, fault) => {
+      const activityLog = createBufferedServerLogSink();
+      const world = continuedWorld("sessions" in fault ? { sessions: [...fault.sessions] } : fault);
+      world.continuity.service.declare(FIXTURE_RUN_ID, {
+        kind: "resume",
+        taskId: TASK,
+        scheduled: true,
+      });
+
+      const fixture = await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        continuity: world.continuity,
+        activityLog,
+        expectedStart: { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
+      });
+
+      expect(world.calls.checkouts).toHaveLength(1);
+      expect(world.calls.removed).toEqual([]);
+      expect(world.calls.retains).toEqual([]);
+      expect(continuityLines(activityLog)).toMatchObject([
+        { action: "resume", outcome: "failed", reason: "session-mismatch" },
+        { action: "retain", outcome: "skipped", reason: "wake-blocked" },
+      ]);
+      expect(fixture.runtime.manager.health().status).toBe("stopped");
+    },
+  );
+
+  it.each(["refused", "cancelled"] as const)(
+    "leaves the retained entry untouched after a ready wake is %s before handing off",
+    async (outcome) => {
+      const activityLog = createBufferedServerLogSink();
+      const world = continuedWorld({ retain: { ok: false, reason: "schema-unknown" } });
+      world.continuity.service.declare(FIXTURE_RUN_ID, {
+        kind: "resume",
+        taskId: TASK,
+        scheduled: true,
+      });
+      const { runtime, stop } = await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        continuity: world.continuity,
+        activityLog,
+      });
+      try {
+        expect(world.continuity.service.outcome(FIXTURE_RUN_ID)).toEqual({ kind: "resumed" });
+        const submitted = runtime.runPort.submitTask(
+          FIXTURE_RUN_ID,
+          "wake",
+          undefined,
+          undefined,
+          undefined,
+          "schedule-wake",
+        );
+        if (outcome === "cancelled") await runtime.runPort.abortTask(FIXTURE_RUN_ID);
+        await expect(submitted).resolves.toBe(false);
+        await expect(
+          runtime.manager.stop(FIXTURE_RUN_ID, outcome === "cancelled" ? "cancelled" : "failed"),
+        ).resolves.toMatchObject({ ok: true });
+
+        expect(world.calls.wakePredecessor).toEqual([]);
+        expect(world.calls.retains).toEqual([]);
+        expect(world.calls.removed).toEqual([]);
+        expect(continuityLines(activityLog).at(-1)).toMatchObject({
+          correlationId: FIXTURE_RUN_ID,
+          action: "retain",
+          outcome: "skipped",
+          reason: "wake-blocked",
+        });
+      } finally {
+        await stop();
+      }
+    },
+  );
+
+  function giveWakeSomethingToFire(
+    path: string,
+    release: "confirmed" | "still-held" | "unheld" | "uncertain",
+  ): void {
+    const database = new DatabaseSync(path);
+    try {
+      database
+        .prepare(
+          "INSERT INTO automation (id, session_id, status, trigger, action, run_count) VALUES (?, ?, 'active', ?, ?, 0)",
+        )
+        .run(
+          "aut_wake",
+          "ses_tool",
+          JSON.stringify({ type: "at", at: 1 }),
+          JSON.stringify({ type: "prompt", prompt: "check", to: { session: "ses_tool" } }),
+        );
+      if (release === "unheld") {
+        database.exec("DELETE FROM kv WHERE key = 'automation:leader'");
+      } else if (release !== "confirmed") {
+        const refusal = release === "still-held" ? "IGNORE" : "ABORT, 'lease-write-refused'";
+        database.exec(
+          `CREATE TRIGGER refuse_release BEFORE UPDATE ON kv BEGIN SELECT RAISE(${refusal}); END`,
+        );
+      }
+    } finally {
+      database.close();
+    }
+  }
+
+  it.runIf(profile === "native")(
+    "does not release the Wake lease while Stop waits for its revocation barrier",
+    async () => {
+      const world = continuedWorld();
+      world.continuity.service.declare(FIXTURE_RUN_ID, {
+        kind: "resume",
+        taskId: TASK,
+        scheduled: true,
+      });
+      const instructionsBlocked = deferred<undefined>();
+      const instructions = deferred<boolean>();
+      const barrierEntered = deferred<undefined>();
+      const barrier = deferred<boolean>();
+      let holdInstructions = false;
+      const { runtime, stop } = await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        continuity: world.continuity,
+        repositoryInstructions: {
+          materializeForRun: () => {
+            if (!holdInstructions) return Promise.resolve(false);
+            instructionsBlocked.resolve(undefined);
+            return instructions.promise;
+          },
+        },
+        revokeRuntime: () => {
+          barrierEntered.resolve(undefined);
+          return barrier.promise;
+        },
+      });
+      try {
+        const path = world.calls.checkouts[0]?.destinationDatabase;
+        if (path === undefined) throw new Error("scheduled test run did not check out its session");
+        giveWakeSomethingToFire(path, "confirmed");
+        holdInstructions = true;
+        const submitted = runtime.runPort.submitTask(
+          FIXTURE_RUN_ID,
+          "wake",
+          undefined,
+          undefined,
+          undefined,
+          "schedule-wake",
+        );
+        await instructionsBlocked.promise;
+        const stopping = runtime.manager.stop(FIXTURE_RUN_ID);
+        await barrierEntered.promise;
+        instructions.resolve(false);
+        await expect(submitted).resolves.toBe(false);
+        expect(world.calls.wakePredecessor).toEqual([]);
+        barrier.resolve(true);
+        await expect(stopping).resolves.toMatchObject({ ok: true });
+        expect(world.calls.retains).toEqual([]);
+      } finally {
+        instructions.resolve(false);
+        barrier.resolve(true);
+        await stop();
+      }
+    },
+  );
+
+  it.each([
+    {
+      release: "confirmed",
+      steps: ["fenced"],
+      retained: 1,
+      outcome: "refused",
+      reason: "schema-unknown",
+    },
+    {
+      release: "still-held",
+      steps: ["fenced", "restored"],
+      retained: 0,
+      outcome: "skipped",
+      reason: "wake-blocked",
+    },
+    {
+      release: "unheld",
+      steps: ["fenced"],
+      retained: 0,
+      outcome: "refused",
+      reason: "wake-handoff-uncertain",
+    },
+    {
+      release: "uncertain",
+      steps: ["fenced"],
+      retained: 0,
+      outcome: "refused",
+      reason: "wake-handoff-uncertain",
+    },
+  ] as const)(
+    "restores the predecessor only if the lease write confirms it did not release ($release)",
+    async ({ release, steps, retained, outcome, reason }) => {
+      const activityLog = createBufferedServerLogSink();
+      const world = continuedWorld({ retain: { ok: false, reason: "schema-unknown" } });
+      world.continuity.service.declare(FIXTURE_RUN_ID, {
+        kind: "resume",
+        taskId: TASK,
+        scheduled: true,
+      });
+      const { runtime, stop } = await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        continuity: world.continuity,
+        activityLog,
+      });
+      try {
+        const path = world.calls.checkouts[0]?.destinationDatabase;
+        if (path === undefined) throw new Error("scheduled test run did not check out its session");
+        giveWakeSomethingToFire(path, release);
+
+        await expect(
+          runtime.runPort.submitTask(
+            FIXTURE_RUN_ID,
+            "wake",
+            undefined,
+            undefined,
+            undefined,
+            "schedule-wake",
+          ),
+        ).resolves.toBe(release === "confirmed");
+        await expect(runtime.manager.stop(FIXTURE_RUN_ID, "failed")).resolves.toMatchObject({
+          ok: true,
+        });
+
+        expect(world.calls.wakePredecessor).toEqual(steps);
+        expect(world.calls.retains).toHaveLength(retained);
+        if (retained === 1) {
+          expect(world.calls.retains[0]).toMatchObject({
+            wakePredecessor: { scheduleModes: { aut_wake: "governed-assist" } },
+          });
+        }
+        expect(world.calls.removed).toEqual([]);
+        expect(continuityLines(activityLog).at(-1)).toMatchObject({
+          correlationId: FIXTURE_RUN_ID,
+          action: "retain",
+          outcome,
+          reason,
+        });
+      } finally {
+        await stop();
+      }
+    },
+  );
+
+  it("preserves the retained entry when a fallback session also fails readiness", async () => {
+    const activityLog = createBufferedServerLogSink();
+    const world = continuedWorld({
+      checkout: { ok: false, reason: "copy-failed", removed: false },
+      serveSessions: false,
+    });
+    world.continuity.service.declare(FIXTURE_RUN_ID, { kind: "resume", taskId: TASK });
+    const sessionCreateCalls: string[] = [];
+
+    await startBridgeFixture(facade(), undefined, {
+      ...tools,
+      continuity: world.continuity,
+      sessionLocation: { created: "wrong" },
+      activityLog,
+      sessionCreateCalls,
+      expectedStart: { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
+    });
+
+    expect(sessionCreateCalls).toEqual(["ses_tool"]);
+    expect(world.calls.removed).toEqual([]);
+    expect(world.calls.retains).toEqual([]);
+    expect(continuityLines(activityLog)).toMatchObject([
+      { action: "resume", outcome: "failed", reason: "copy-failed" },
+      { action: "retain", outcome: "skipped", reason: "no-session" },
+    ]);
+  });
+
+  // #4698 lab audit: the notice is bookkeeping about a session that exists; it never fails the run.
+  it("starts the fresh session even when its notice cannot be recorded, and records that once", async () => {
+    const activityLog = createBufferedServerLogSink();
+    const sessionCreateCalls: string[] = [];
+    const world = continuedWorld({
+      checkout: { ok: false, reason: "version-changed", removed: true },
+      serveSessions: false,
+      noticeFails: true,
+      activityLog,
+    });
+    world.continuity.service.declare(FIXTURE_RUN_ID, { kind: "resume", taskId: TASK });
+
+    const fixture = await startBridgeFixture(facade(), undefined, {
+      ...tools,
+      continuity: world.continuity,
+      activityLog,
+      sessionCreateCalls,
+    });
+    try {
+      expect(sessionCreateCalls).toEqual(["ses_tool"]);
+      expect(world.calls.freshRecorded).toEqual([]);
+      expect(continuityLines(activityLog)).toMatchObject([
+        { action: "resume", outcome: "refused", reason: "version-changed" },
+        { action: "notice", outcome: "failed", level: "warn" },
+      ]);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   it("starts a fresh session with the task's history when the entry is refused, and says why", async () => {
     const activityLog = createBufferedServerLogSink();
     const sessionCreateCalls: string[] = [];
@@ -13402,6 +14641,8 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
       // The fixture's own routes answered: a new session was created, as for any fresh run.
       expect(sessionCreateCalls).toEqual(["ses_tool"]);
       expect(world.continuity.requests).toEqual([]);
+      // #4698 review: the notice is recorded with the run once that fresh session exists.
+      expect(world.calls.freshRecorded).toEqual([[FIXTURE_RUN_ID, "runtime-changed"]]);
       expect(world.continuity.service.outcome(FIXTURE_RUN_ID)).toEqual({
         kind: "fresh",
         reason: "version-changed",
@@ -13414,29 +14655,37 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
     }
   });
 
-  it("fails the run's readiness when the runtime does not hold exactly the retained session", async () => {
-    const activityLog = createBufferedServerLogSink();
-    const world = continuedWorld({ sessions: ["ses_tool", "ses_unexpected"] });
-    world.continuity.service.declare(FIXTURE_RUN_ID, { kind: "resume", taskId: TASK });
-    const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
+  it.each(["resume", "fork"] as const)(
+    "fails %s readiness when the private copy holds an unexpected session",
+    async (kind) => {
+      const activityLog = createBufferedServerLogSink();
+      const world = continuedWorld({ sessions: ["ses_tool", "ses_unexpected"] });
+      world.continuity.service.declare(
+        FIXTURE_RUN_ID,
+        kind === "resume"
+          ? { kind, taskId: TASK }
+          : { kind, sourceTaskId: "task-source", boundary: { kind: "end" } },
+      );
+      const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
 
-    const fixture = await startBridgeFixture(facade(), undefined, {
-      ...tools,
-      continuity: world.continuity,
-      activityLog,
-      diagnostics,
-      expectedStart: { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
-    });
+      const fixture = await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        continuity: world.continuity,
+        activityLog,
+        diagnostics,
+        expectedStart: { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
+      });
 
-    // The failed binding, then the disposal of the run that never started: it retains nothing.
-    expect(continuityLines(activityLog)).toMatchObject([
-      { action: "resume", outcome: "failed", reason: "session-mismatch" },
-      { action: "retain", outcome: "skipped", reason: "no-session" },
-    ]);
-    // An entry the runtime does not see the way its manifest says is never used again.
-    expect(world.calls.removed).toContain(TASK);
-    expect(fixture.runtime.manager.health().status).toBe("stopped");
-  });
+      // The failed binding, then the disposal of the run that never started: it retains nothing.
+      expect(continuityLines(activityLog)).toMatchObject([
+        { action: kind, outcome: "failed", reason: "session-mismatch" },
+        { action: "retain", outcome: "skipped", reason: "no-session" },
+      ]);
+      // The failed run never bound the copy. Corruption of the original is checked by checkout.
+      expect(world.calls.removed).toEqual([]);
+      expect(fixture.runtime.manager.health().status).toBe("stopped");
+    },
+  );
 
   it("records a runtime that cannot be asked for its sessions with its error and fails the readiness", async () => {
     const activityLog = createBufferedServerLogSink();
@@ -13458,7 +14707,98 @@ describe.each(["native", "direct", "code-mode"] as const)("%s session continuity
       reason: "session-mismatch",
     });
     expect(Array.isArray(failed?.frames)).toBe(true);
+    expect(world.calls.removed).toEqual([]);
     expect(fixture.runtime.manager.health().status).toBe("stopped");
+  });
+
+  // #4698 review: OpenCode replays a retained session's earlier memory text, so the composition
+  // hands the run's memory scopes to the continuation and records what the retained session holds.
+  describe("memory text a retained session holds", () => {
+    const held = { memoryId: "mem-held", bodySha256: "a".repeat(64) };
+    const received = { memoryId: "mem-received", bodySha256: "b".repeat(64) };
+    const scope: MemoryScope = { kind: "global" };
+
+    function memoryWorld(holds: boolean): {
+      readonly world: ReturnType<typeof continuedWorld>;
+      readonly asked: (readonly MemoryScope[])[];
+      readonly ledger: CodingRunMemoryLedger;
+    } {
+      const asked: (readonly MemoryScope[])[] = [];
+      const world = continuedWorld({
+        ...(holds ? {} : { sessions: [], messages: [] }),
+        checkout: {
+          ok: true,
+          sessionId: "ses_tool",
+          databaseBytes: 4096,
+          messageCount: 4,
+          ageMs: 60_000,
+          memoryProvenance: { memories: [held], complete: true },
+        },
+      });
+      // The real ledger: the run's own provenance is what it inherited and what it received.
+      const ledger = new CodingRunMemoryLedger();
+      world.continuity.service.useMemory({
+        heldByLiveRun: (memoryIds) => ledger.liveRunHolds(memoryIds),
+        provenanceOf: (runId) => ledger.provenance(runId),
+        inherit: (runId, scopes, provenance): void => {
+          ledger.inherit(runId, scopes, provenance);
+        },
+        holds: (_memories, scopes): boolean => {
+          asked.push(scopes);
+          return holds;
+        },
+      });
+      world.continuity.service.declare(FIXTURE_RUN_ID, { kind: "resume", taskId: TASK });
+      return { world, asked, ledger };
+    }
+
+    it("continues while it holds and retains it together with what the run received", async () => {
+      const { world, asked, ledger } = memoryWorld(true);
+      const fixture = await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        continuity: { ...world.continuity, memoryScopes: [scope] },
+      });
+      // The continued session holds the retained text from the start: a Forget now says so.
+      expect(ledger.liveRunHolds([held.memoryId])).toBe("certain");
+      ledger.record(
+        FIXTURE_RUN_ID,
+        [scope],
+        new Map([[received.memoryId as MemoryId, received.bodySha256]]),
+        "recall",
+      );
+
+      await fixture.runtime.manager.stop(FIXTURE_RUN_ID, "succeeded");
+
+      expect(asked).toEqual([[scope]]);
+      expect(world.continuity.service.outcome(FIXTURE_RUN_ID)).toEqual({ kind: "resumed" });
+      expect(world.calls.retains[0]?.memoryProvenance).toEqual({
+        memories: [held, received],
+        complete: true,
+      });
+    });
+
+    it("starts fresh when it no longer holds, and says so", async () => {
+      const activityLog = createBufferedServerLogSink();
+      const { world } = memoryWorld(false);
+      const fixture = await startBridgeFixture(facade(), undefined, {
+        ...tools,
+        continuity: { ...world.continuity, memoryScopes: [scope] },
+        activityLog,
+      });
+      try {
+        expect(world.continuity.service.outcome(FIXTURE_RUN_ID)).toEqual({
+          kind: "fresh",
+          reason: "memory-withdrawn",
+        });
+        expect(continuityLines(activityLog)).toMatchObject([
+          { action: "resume", outcome: "fresh", reason: "memory-withdrawn" },
+        ]);
+        // The run works in a fresh session: the retained one was never moved in.
+        expect(world.continuity.sessions).not.toContain("ses_tool");
+      } finally {
+        await fixture.stop();
+      }
+    });
   });
 
   it("retains the database of a run that succeeded, and only of one that did", async () => {

@@ -66,13 +66,14 @@ import {
 import { createJiraCodeContextConnector } from "../coding-context/jiraCodeContextConnector.js";
 import { handleGitBlame, handleGitStatus, handleGitStructuredDiff } from "../gitRoutes.js";
 import { openStoreForDeps } from "../local-knowledge-grounded-qa.js";
-import { vaultAsQueryPort } from "../memory-conv-handlers.js";
+import { vaultAsQueryPort } from "../memory-query-port.js";
 import { memoryEffectivelyEnabled } from "../memory-enablement.js";
 import { memoryCapturePolicyForDeps } from "../memory-capture-policy.js";
 import {
   buildConversationRetrievalSignals,
   conversationFusionMode,
   semanticRetrievalGateForText,
+  retrievalRequestSignals,
 } from "../memory-retrieval-signals.js";
 import { editorAgentRegistry } from "./agentSessionRegistry.js";
 import {
@@ -913,13 +914,7 @@ async function runMemoryRetrieval(
       budgetTokens: Math.max(1, Math.ceil((ctx.maxBytesPerExcerpt * MEMORY_MAX_ENTRIES) / 4)),
       ...(queryText !== undefined ? { queryText } : {}),
       fusion: conversationFusionMode(ctx.deps),
-      ...(signals.semanticById !== undefined ? { semanticById: signals.semanticById } : {}),
-      ...(signals.semanticMinScore !== undefined
-        ? { semanticMinScore: signals.semanticMinScore }
-        : {}),
-      ...(signals.strengthById.size > 0 ? { strengthById: signals.strengthById } : {}),
-      ...(signals.embeddingById.size > 0 ? { embeddingById: signals.embeddingById } : {}),
-      ...(signals.mmrLambda !== undefined ? { mmrLambda: signals.mmrLambda } : {}),
+      ...retrievalRequestSignals(signals),
     },
     vaultAsQueryPort(vault),
   );

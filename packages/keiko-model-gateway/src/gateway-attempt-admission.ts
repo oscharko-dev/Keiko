@@ -9,6 +9,19 @@ import type { UsageMetadata } from "./types.js";
 
 export { CallerAttemptAdmissionError } from "@oscharko-dev/keiko-security/errors/gateway";
 
+type AttemptAdmission = NonNullable<GatewayCallRequest["attemptAdmission"]>;
+export type AttemptAdmissionInput = Parameters<AttemptAdmission>[0];
+
+/** Internal gateway-to-adapter handoff; callers' attempt admission still receives counts only. */
+export const transportAttemptAdmission = Symbol("transportAttemptAdmission");
+
+export interface TransportAttemptRequest extends GatewayCallRequest {
+  readonly [transportAttemptAdmission]?: (
+    input: AttemptAdmissionInput,
+    messages: GatewayCallRequest["messages"],
+  ) => ReturnType<AttemptAdmission>;
+}
+
 export function settleCallerAttempt(
   reservation: ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>>,
   usage: Pick<UsageMetadata, "promptTokens" | "completionTokens"> | undefined,

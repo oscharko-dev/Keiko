@@ -143,7 +143,7 @@ export function encodeLaunchPacket(
   return Buffer.concat([protocolHeader("KRP1", 1, payload.length), payload]);
 }
 
-export function encodeControlPacket(kind: 2 | 3): Buffer {
+export function encodeControlPacket(kind: 1 | 2 | 3): Buffer {
   return protocolHeader("KRC1", kind, 0);
 }
 

@@ -14,6 +14,7 @@
 //
 // Every response is redacted through `deps.redactor` before serialisation to honour D9.
 
+import { liveCodingSessionKeeps } from "./memory-live-coding-session.js";
 import type {
   MemoryWindowClearPreviewWire,
   PersonalMemoryProfileEntryWire,
@@ -415,9 +416,44 @@ function memoryWithChatTitle(
   return title === undefined ? record : { ...record, sourceChatTitle: title };
 }
 
-function memoryWithinResponseGrant(deps: UiHandlerDeps, record: MemoryRecord): boolean {
-  const scopes = deps.memoryAuthorization?.authorizedScopes();
-  return scopes === undefined || scopeAuthorized(record.scope, scopes);
+function refusedMemoryMutationResponse(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  reason: "not-found" | "revision-changed",
+): RouteResult {
+  const missing = reason === "not-found";
+  const cause = missing
+    ? new MemoryStorageError("not-found", "Saved memory is unavailable.")
+    : new MemoryStoragePreconditionError("selection");
+  reportMemoryHandlerFailure(
+    deps,
+    handlerCorrelationId(ctx),
+    "memory.edit.response",
+    "memory-handlers.currentMemoryMutationResponse",
+    cause,
+  );
+  return missing
+    ? { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") }
+    : changedMemoryResult();
+}
+
+/** Async post-write work can outlive the revision or its grant. Read again before disclosure. */
+function currentMemoryMutationResponse(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  vault: MemoryVaultStore,
+  saved: MemoryRecord,
+): MemoryRecord | RouteResult {
+  const current = vault.getMemory(saved.id, deps.memoryAuthorization?.authorizedScopes());
+  if (current === undefined) return refusedMemoryMutationResponse(ctx, deps, "not-found");
+  if (
+    current.updatedAt !== saved.updatedAt ||
+    current.status !== saved.status ||
+    scopeKey(current.scope) !== scopeKey(saved.scope)
+  ) {
+    return refusedMemoryMutationResponse(ctx, deps, "revision-changed");
+  }
+  return current;
 }
 
 function redactMemories(deps: UiHandlerDeps, records: readonly MemoryRecord[]): unknown {
@@ -1037,6 +1073,7 @@ export function handleGetMemory(ctx: RouteContext, deps: UiHandlerDeps): RouteRe
 interface EditInput {
   readonly newBody: string | undefined;
   readonly expectedUpdatedAt: number | undefined;
+  readonly expectedStatus: "accepted" | undefined;
   readonly tags: readonly string[] | undefined;
   readonly sensitivity: unknown;
 }
@@ -1057,8 +1094,12 @@ function isOptionalEditTags(value: unknown): value is readonly string[] | undefi
   );
 }
 
+function isOptionalAcceptedStatus(value: unknown): value is "accepted" | undefined {
+  return value === undefined || value === "accepted";
+}
+
 function parseEditInput(raw: Record<string, unknown>): EditInput | RouteResult {
-  const { body: newBody, tags, sensitivity, expectedUpdatedAt } = raw;
+  const { body: newBody, tags, sensitivity, expectedUpdatedAt, expectedStatus } = raw;
 
   if (newBody === undefined && tags === undefined && sensitivity === undefined) {
     return {
@@ -1090,9 +1131,16 @@ function parseEditInput(raw: Record<string, unknown>): EditInput | RouteResult {
       body: errorBody("BAD_REQUEST", "expectedUpdatedAt must be a nonnegative safe integer."),
     };
   }
+  if (!isOptionalAcceptedStatus(expectedStatus)) {
+    return {
+      status: 400,
+      body: errorBody("BAD_REQUEST", "expectedStatus must be accepted."),
+    };
+  }
   return {
     newBody,
     expectedUpdatedAt,
+    expectedStatus,
     tags,
     sensitivity,
   };
@@ -1174,10 +1222,19 @@ function updateEditedMemory(
       patch: buildEditPatch(input, existing),
       nowMs: Date.now(),
       expectedUpdatedAt: input.expectedUpdatedAt ?? existing.updatedAt,
+      ...(input.expectedStatus === undefined ? {} : { expectedStatus: input.expectedStatus }),
     },
   ]);
   if (updated === undefined) throw new TypeError("Memory edit produced no record.");
   return updated;
+}
+
+function logMemoryEditRefusal(ctx: RouteContext, attempt: number, error: unknown): void {
+  if (error instanceof MemoryStoragePreconditionError) {
+    logMemoryEditSettlement(ctx, attempt, "conflict");
+  } else if (error instanceof MemoryStorageError && error.code === "not-found") {
+    logMemoryEditSettlement(ctx, attempt, "not-found");
+  }
 }
 
 function editCurrentMemoryVersion(
@@ -1188,7 +1245,7 @@ function editCurrentMemoryVersion(
   input: EditInput,
 ): MemoryRecord | undefined {
   const attempts = input.expectedUpdatedAt === undefined ? MAX_MEMORY_EDIT_ATTEMPTS : 1;
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+  for (let attempt = 1; ; attempt += 1) {
     const existing = vault.getMemory(id, deps.memoryAuthorization?.authorizedScopes());
     if (existing === undefined) {
       logMemoryEditSettlement(ctx, attempt, "not-found");
@@ -1199,16 +1256,17 @@ function editCurrentMemoryVersion(
       logMemoryEditSettlement(ctx, attempt, "updated");
       return updated;
     } catch (error) {
-      if (error instanceof MemoryStorageError && error.code === "not-found") {
-        logMemoryEditSettlement(ctx, attempt, "not-found");
+      if (
+        error instanceof MemoryStoragePreconditionError &&
+        error.field === "updatedAt" &&
+        attempt < attempts
+      ) {
+        continue;
       }
-      if (!(error instanceof MemoryStoragePreconditionError) || error.field !== "updatedAt") {
-        throw error;
-      }
+      logMemoryEditRefusal(ctx, attempt, error);
+      throw error;
     }
   }
-  logMemoryEditSettlement(ctx, attempts, "conflict");
-  throw new MemoryStoragePreconditionError("updatedAt", id);
 }
 
 async function applyMemoryEdit(
@@ -1228,10 +1286,9 @@ async function applyMemoryEdit(
   ) {
     await refreshMemoryEmbeddingAfterBodyEdit(deps, vault, updated.id, updated.body);
   }
-  if (!memoryWithinResponseGrant(deps, updated)) {
-    return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
-  }
-  return { status: 200, body: { memory: redactMemory(deps, updated) } };
+  const current = currentMemoryMutationResponse(ctx, deps, vault, updated);
+  if (isRouteResult(current)) return current;
+  return { status: 200, body: { memory: redactMemory(deps, current) } };
 }
 
 export async function handleEditMemory(
@@ -1249,6 +1306,9 @@ export async function handleEditMemory(
   try {
     return await applyMemoryEdit(ctx, deps, vault, id, input);
   } catch (err) {
+    if (err instanceof MemoryStoragePreconditionError && input.expectedStatus === "accepted") {
+      return changedMemoryResult();
+    }
     if (err instanceof MemoryStorageError) {
       reportMemoryHandlerFailure(
         deps,
@@ -1280,6 +1340,26 @@ function correctedRecord(existing: MemoryRecord, input: EditInput, nowMs: number
   return successor;
 }
 
+function memoryCorrectionRefusal(
+  ctx: RouteContext,
+  existing: MemoryRecord,
+  input: EditInput,
+  nowMs: number,
+): RouteResult | undefined {
+  if (
+    existing.status !== "accepted" ||
+    (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== existing.updatedAt) ||
+    (existing.validity.validUntil !== undefined && nowMs >= existing.validity.validUntil)
+  ) {
+    logMemoryEditSettlement(ctx, 1, "conflict");
+    return changedMemoryResult();
+  }
+  if (typeof input.newBody !== "string" || input.newBody.trim() === existing.body.trim()) {
+    return { status: 400, body: errorBody("BAD_REQUEST", "Enter a new wording for this memory.") };
+  }
+  return undefined;
+}
+
 async function commitMemoryCorrection(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -1289,10 +1369,8 @@ async function commitMemoryCorrection(
 ): Promise<RouteResult> {
   const reason = "The person corrected this memory.";
   const nowMs = Math.max(Date.now(), existing.updatedAt + 1);
-  if (existing.validity.validUntil !== undefined && nowMs >= existing.validity.validUntil) {
-    logMemoryEditSettlement(ctx, 1, "conflict");
-    return changedMemoryResult();
-  }
+  const refusal = memoryCorrectionRefusal(ctx, existing, input, nowMs);
+  if (refusal !== undefined) return refusal;
   const candidate = correctedRecord(existing, input, nowMs);
   const { record } = supersedeMemoryFact(
     vault,
@@ -1320,12 +1398,11 @@ async function commitMemoryCorrection(
     },
   );
   await embedAndStoreMemory(deps, vault, record.id, record.body);
-  if (!memoryWithinResponseGrant(deps, record)) {
-    return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
-  }
+  const current = currentMemoryMutationResponse(ctx, deps, vault, record);
+  if (isRouteResult(current)) return current;
   return {
     status: 201,
-    body: { correction: redactMemory(deps, record), originalMemoryId: existing.id },
+    body: { correction: redactMemory(deps, current), originalMemoryId: existing.id },
   };
 }
 
@@ -1343,9 +1420,6 @@ export async function handleCorrectMemory(
     return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
   if (!scopeAuthorized(existing.scope, authorizedMemoryScopes(deps, vault))) {
     return forbiddenMemoryScopeResult();
-  }
-  if (typeof input.newBody !== "string" || input.newBody.trim() === existing.body.trim()) {
-    return { status: 400, body: errorBody("BAD_REQUEST", "Enter a new wording for this memory.") };
   }
   try {
     return await commitMemoryCorrection(ctx, deps, vault, existing, input);
@@ -1952,12 +2026,16 @@ function logMemoryWindowForgetEarlyExit(result: RouteResult, correlationId: stri
   return result;
 }
 
-function formatForgetBody(memoryIds: readonly MemoryId[]): Record<string, unknown> {
+function formatForgetBody(
+  deps: UiHandlerDeps,
+  memoryIds: readonly MemoryId[],
+): Record<string, unknown> {
   return {
     forgotten: true,
     memoryIds,
     count: memoryIds.length,
     ...(memoryIds.length === 1 ? { memoryId: memoryIds[0] } : {}),
+    ...liveCodingSessionKeeps(deps, memoryIds),
   };
 }
 
@@ -2023,12 +2101,20 @@ const CHAT_BY_ID_LINE = { surface: "chat", selectorKind: "by-id" } as const;
 // protecting (the id came from the person's words, not from a row they picked). It never throws,
 // because the chat answer is already there; the caller shows the result in a plain sentence. The
 // forget leaves its own line on the Activity Log.
+/**
+ * A Chat forget by ID that removed memories: every version it removed, the chosen record and the
+ * older versions with it, so a caller warns about each one a live Coding run may hold (#4698 review).
+ */
+export interface ForgottenById {
+  readonly forgotten: readonly MemoryId[];
+}
+
 export function forgetMemoryFromStatement(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
   memoryId: MemoryId,
   correlationId: string,
-): ExplicitMemoryForgetResult {
+): ForgottenById | Exclude<ExplicitMemoryForgetResult, "forgotten"> {
   if (preflightPrivacyCriticalAudit(deps, correlationId) !== undefined) {
     logExplicitMemoryForget("failed", correlationId, { ...CHAT_BY_ID_LINE, ...NOTHING_FORGOTTEN });
     return "failed";
@@ -2055,7 +2141,7 @@ export function forgetMemoryFromStatement(
       tombstoneCount: count,
       ...skippedField(result),
     });
-    return "forgotten";
+    return { forgotten: result.memoryIds };
   } catch (error) {
     return reportFailedChatForget(deps, correlationId, error, {
       operation: "memory.forget.statement",
@@ -2078,7 +2164,7 @@ function reportFailedChatForget(
   correlationId: string,
   error: unknown,
   failure: ChatForgetFailure,
-): ExplicitMemoryForgetResult {
+): Exclude<ExplicitMemoryForgetResult, "forgotten"> {
   const outcome = forgetFailureOutcome(error);
   logExplicitMemoryForget(outcome, correlationId, { ...failure.line, ...NOTHING_FORGOTTEN });
   if (outcome !== "failed") return "refused";
@@ -2205,7 +2291,7 @@ export async function handleForgetMemory(
   try {
     const result = forgetFromMemoryWindow(deps, vault, selector, reason, correlationId);
     if (isRouteResult(result)) return result;
-    return { status: 200, body: formatForgetBody(result.memoryIds) };
+    return { status: 200, body: formatForgetBody(deps, result.memoryIds) };
   } catch (err) {
     return memoryMutationErrorBody(
       deps,
@@ -2239,7 +2325,7 @@ export async function handleForgetMemories(
   try {
     const result = forgetFromMemoryWindow(deps, vault, input.selector, input.reason, correlationId);
     if (isRouteResult(result)) return result;
-    return { status: 200, body: formatForgetBody(result.memoryIds) };
+    return { status: 200, body: formatForgetBody(deps, result.memoryIds) };
   } catch (err) {
     return memoryMutationErrorBody(
       deps,
@@ -2272,6 +2358,7 @@ export async function handleDeleteMemory(
         memoryId: id,
         memoryIds: result.memoryIds,
         count: result.memoryIds.length,
+        ...liveCodingSessionKeeps(deps, result.memoryIds),
       },
     };
   } catch (err) {

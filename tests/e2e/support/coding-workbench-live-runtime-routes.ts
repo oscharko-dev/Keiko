@@ -52,7 +52,11 @@ type RuntimeOptions = Required<
 > &
   Pick<
     LiveRuntimeFixtureOptions,
-    "executionLocations" | "startRefusalCode" | "startingMcpServerCount"
+    | "executionLocations"
+    | "startRefusalCode"
+    | "retryRefusalCode"
+    | "startingMcpServerCount"
+    | "podTools"
   >;
 
 const FIXTURE_BRIDGE_DECISION_CAPABILITY = "A".repeat(
@@ -330,6 +334,7 @@ async function handleReadinessRoute(
     ...(options.executionLocations === undefined
       ? {}
       : { executionLocations: options.executionLocations }),
+    podTools: options.podTools ?? false,
   };
   expect(validateCodingWorkbenchRuntimeReadiness(readiness).ok).toBe(true);
   await fulfillJson(route, readiness);
@@ -433,10 +438,15 @@ async function handleApprovalCommand(route: Route, fixture: RuntimeFixtureState)
   return true;
 }
 
+function retryIntentOf(value: unknown): ReturnType<typeof parseCodingWorkbenchRuntimeStartRequest> {
+  return parseCodingWorkbenchRuntimeRetryRequest(value);
+}
+
 async function handleRecoveryCommand(
   route: Route,
   pathname: string,
   fixture: RuntimeFixtureState,
+  options: RuntimeOptions,
 ): Promise<boolean> {
   if (pathname.endsWith(`/${FIXTURE_RUN_ID}/recovery-ack`)) {
     const request = await parsedRequest(
@@ -452,7 +462,12 @@ async function handleRecoveryCommand(
     return true;
   }
   if (!pathname.endsWith(`/${FIXTURE_RUN_ID}/retry`)) return false;
-  const retry = await parsedRequest(route, parseCodingWorkbenchRuntimeRetryRequest, fixture);
+  // A Retry body is the start's intent plus its stated selection; the fixture reads the intent.
+  const retry = await parsedRequest(route, retryIntentOf, fixture);
+  if (retry !== null && options.retryRefusalCode !== undefined) {
+    await refuseStart(route, options.retryRefusalCode);
+    return true;
+  }
   if (retry !== null && fixture.recoveryAcknowledged) {
     fixture.recoveryAcknowledged = false;
     await transition(route, fixture, "running");
@@ -489,7 +504,7 @@ async function handleRuntimePost(
   if (pathname.endsWith(`/${FIXTURE_RUN_ID}/approvals`))
     return handleApprovalCommand(route, fixture);
   if (await handleRunCommand(route, pathname, fixture)) return true;
-  return handleRecoveryCommand(route, pathname, fixture);
+  return handleRecoveryCommand(route, pathname, fixture, options);
 }
 
 export async function installRuntimeRoutes(
@@ -504,7 +519,9 @@ export async function installRuntimeRoutes(
     runtimeAvailable: options.runtimeAvailable ?? true,
     executionLocations: options.executionLocations,
     startRefusalCode: options.startRefusalCode,
+    retryRefusalCode: options.retryRefusalCode,
     startingMcpServerCount: options.startingMcpServerCount,
+    podTools: options.podTools,
   };
   const authStatus = options.authStatus ?? "connected";
   // #2386 fixed the product default at the supervised middle mode; the policy channel starts there

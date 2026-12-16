@@ -64,9 +64,20 @@ const PUBLIC_FACT = JSON.stringify([
 
 // A fact about the team belongs to the project, so it keeps the mode rule (project memory is step 3).
 const TEAM_SENTENCE = "We decided as a team to release only on Tuesdays.";
-const TEAM_FACT = JSON.stringify([
-  { about: "team", body: TEAM_SENTENCE, evidence: TEAM_SENTENCE, type: "decision" },
-]);
+// A choice is read only from the response schema's exact envelope (#4697).
+const TEAM_FACT = JSON.stringify({
+  items: [
+    {
+      about: "team",
+      body: TEAM_SENTENCE,
+      evidence: TEAM_SENTENCE,
+      type: "decision",
+      relation: "new",
+      related: null,
+      decision: { status: "chosen", option: "Tuesdays", reason: null },
+    },
+  ],
+});
 
 const CONFIDENTIAL_FACT = JSON.stringify([
   {
@@ -806,7 +817,9 @@ describe("explicit remember statement in chat", () => {
     expect(sink.lines().join("\n")).not.toContain("Tabellen");
   });
 
-  it("keeps one memory when the statement returns in other words", async () => {
+  // #4698: only proven sameness merges. A statement in other words is kept as a second memory,
+  // visible and deletable, rather than risk merging away a changed value.
+  it("keeps a statement that returns in other words as a second memory", async () => {
     const vault = makeVault();
     const ctx = context();
     const modelId = "text-embedding-3-large";
@@ -838,10 +851,9 @@ describe("explicit remember statement in chat", () => {
     await collectMemoryActions(deps, turnRequest("Merke dir: Tabellen sind mir am liebsten"), ctx);
 
     const records = readMemories(vault, ctx);
-    expect(records.map((record) => record.body)).toEqual(["ich Tabellen bevorzuge"]);
-    const [record] = records;
-    if (record === undefined) throw new Error("expected a memory");
-    expect(vault.getAccessStats([record.id]).get(record.id)?.accessCount).toBe(1);
+    expect(records.map((record) => record.body).sort()).toEqual(
+      ["ich Tabellen bevorzuge", "Tabellen sind mir am liebsten"].sort(),
+    );
   });
 
   it.each(ALL_MODES)("refuses an instruction to drop the assistant's rules in %s", async (mode) => {

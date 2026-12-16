@@ -42,7 +42,9 @@ import {
 import { getServerLogger } from "../observability/index.js";
 import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
 import {
+  presentCodingRuntimeInitialContext,
   resolveCodingRuntimeInitialContext,
+  uncertainCodingRuntimeInitialContext,
   type CodingRuntimeInitialContext,
   type CodingRuntimeInboxActionRequest,
   type CodingRuntimeRevertRequest,
@@ -269,7 +271,8 @@ export interface ProductionRuntimeTurnPort {
       ) => Promise<CodingRuntimeRevertResult>)
     | undefined;
   readonly revertState?:
-    ((runId: string) => Promise<CodingRuntimeRevertState | undefined>) | undefined;
+    | ((runId: string, ended?: () => boolean) => Promise<CodingRuntimeRevertState | undefined>)
+    | undefined;
   /** Commits an undo left staged when the post-completion undo window closes (#3904 AC3). */
   readonly commitStagedRevert?:
     ((runId: string) => Promise<CodingRuntimeStagedRevertOutcome>) | undefined;
@@ -442,6 +445,7 @@ function buildProductionRuntimeManager(
       context.lifetimes.manager(request.runId)?.declineApproval?.(request) ?? false,
     pause: (runId) => pauseProductionRuntime(context, runId),
     resume: (runId, requestedMode) => resumeProductionRuntime(context, runId, requestedMode),
+    keepPauseHold: (runId) => context.lifetimes.authority(runId)?.keepPauseHold(runId),
     stop: (runId, resultStatus) => stopProductionRuntime(runs, context, runId, resultStatus),
     hold: (runId, resultStatus) => holdProductionRuntime(runs, context, runId, resultStatus),
     takeover: (runId) => settleProductionRuntime(context, runId, "takeover"),
@@ -927,8 +931,13 @@ async function submitCodexTurn(
   }
   const prompt = composeInitialTurnText(text, resolveCodingRuntimeInitialContext(preparedContext));
   const turn = await control.startTurn(runId, state.threadId, prompt, options);
-  if (!turn.ok) return false;
+  if (!turn.ok) {
+    // A failed start may still have stored the prompt: its context's receipt stays possible.
+    uncertainCodingRuntimeInitialContext(preparedContext);
+    return false;
+  }
   state.turnId = turn.turnId;
+  presentCodingRuntimeInitialContext(preparedContext);
   return true;
 }
 
@@ -1001,8 +1010,8 @@ export function createProductionRuntimeTaskDispatcher(
       runs.get(runId)?.turnPort.listMentions?.(runId, correlationId) ?? Promise.resolve(undefined),
     mcpAuthorization: runMcpAuthorization(runs),
     revert: (request) => revertRuntimeTask(runs, request, diagnostics),
-    revertState: (runId) =>
-      runs.get(runId)?.turnPort.revertState?.(runId) ?? Promise.resolve(undefined),
+    revertState: (runId, ended) =>
+      runs.get(runId)?.turnPort.revertState?.(runId, ended) ?? Promise.resolve(undefined),
     commitRevert: (runId) =>
       runs.get(runId)?.turnPort.commitStagedRevert?.(runId) ?? Promise.resolve("none"),
     schedules: (runId) => runs.get(runId)?.turnPort.listSchedules?.(runId),
@@ -1235,6 +1244,7 @@ async function replaceRuntimeTask(
     // racing the predecessor's still-active turn slot.
     await record.turnPort.waitForTerminal(request.runId, record.controller.signal);
     record.controller.signal.throwIfAborted();
+    request.predecessorSettled?.();
   } catch (error) {
     reservation.release();
     return rejectedReplacement(diagnostics, request, "interrupt-exception", error);

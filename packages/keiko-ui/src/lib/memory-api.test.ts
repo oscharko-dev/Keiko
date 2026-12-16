@@ -11,6 +11,7 @@ import {
   forgetMemory,
   pinMemory,
   unpinMemory,
+  writeMemoryEnablement,
 } from "./memory-api";
 import { loadMemoryAutonomyMode, persistMemoryAutonomyMode } from "./memory-session-api";
 import {
@@ -76,6 +77,21 @@ describe("memory governance API helpers", () => {
       }
     },
   );
+
+  it("invalidates every memory view once memory is switched on or off", async () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeMemoryVaultViewChanges(listener);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(jsonResponse({ enabled: false, source: "user" }))),
+    );
+    try {
+      await writeMemoryEnablement({ enabled: false });
+      expect(listener).toHaveBeenCalledWith({ kind: "invalidated", ids: [] });
+    } finally {
+      unsubscribe();
+    }
+  });
 
   it("issues one removal for duplicate completed actions and leaves pending decisions alone", () => {
     const listener = vi.fn();

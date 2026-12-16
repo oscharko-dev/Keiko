@@ -212,6 +212,21 @@ function serverConfig(
   };
 }
 
+/**
+ * The configured servers whose process runs inside the native sidecar (#4698 review): local
+ * servers, enabled, on a platform with the environment-scrubbing launcher, and only when the host
+ * does not run them itself behind Keiko's relay. Only these lend the sidecar an executable root.
+ */
+export function sidecarExecutedMcpServers(input: {
+  readonly hostManaged: boolean;
+  readonly servers: readonly McpServerDefinition[];
+  readonly platform?: NodeJS.Platform | undefined;
+}): readonly McpServerDefinition[] {
+  if (input.hostManaged) return [];
+  if (!ENV_SCRUBBING_LAUNCHER_PLATFORMS.has(input.platform ?? process.platform)) return [];
+  return input.servers.filter((server) => server.enabled && server.transport.kind === "local");
+}
+
 /** The binding and the policy grants for one native run, from the operator's registry. */
 export function openCodeNativeMcpAdmission(input: {
   readonly managed?: boolean | undefined;

@@ -9,6 +9,8 @@
 // optional model runs only as a bounded enhancement/refinement step through the Model Gateway (AC3). No
 // secret, raw private log, or hidden system prompt is shown (the server redacts on the wire, AC4).
 
+import { formatCount } from "@/lib/format";
+import { useLocale } from "@/lib/i18n";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ApiError, enhancePrompt, fetchModels } from "@/lib/api";
@@ -420,6 +422,7 @@ function CandidateScorecards({
   readonly candidates: PromptEnhancementWireResponse["candidates"];
   readonly t: OptionalWidgetTranslate;
 }): ReactNode {
+  const locale = useLocale();
   return (
     <Section title={t("promptEnhancer.scorecards.title")}>
       <div className="c-tablewrap">
@@ -451,7 +454,7 @@ function CandidateScorecards({
                       {scorecard.aggregateScore.toFixed(3)}
                     </td>
                     <td className="num" data-label={t("promptEnhancer.scorecards.tokens")}>
-                      {scorecard.estimatedTokens.toLocaleString("en-US")}
+                      {formatCount(scorecard.estimatedTokens, locale)}
                     </td>
                     <td data-label={t("promptEnhancer.scorecards.winner")}>
                       {winner ? (

@@ -83,6 +83,8 @@ interface HarnessConfig {
   readonly now?: number;
 }
 
+const RESEARCH_LOG: ResearchEgressPortDeps["activityLog"] = { write: () => undefined };
+
 function harness(config: HarnessConfig): Harness {
   const events: CodingWorkbenchRuntimeEvent[] = [];
   const charges: { grantId: string; bytes: number }[] = [];
@@ -112,6 +114,7 @@ function harness(config: HarnessConfig): Harness {
   const deps: ResearchEgressPortDeps = {
     registry,
     resolveRunId: () => "run-1",
+    activityLog: RESEARCH_LOG,
     gatewayEgress: () => config.gatewayEgress,
     emitEvent: (event) => events.push(event),
     now: () => config.now ?? 5_000,
@@ -200,6 +203,8 @@ describe("researchEgressPort success path", () => {
     expect(sent.get("user-agent")).toBe("Keiko-Research/1");
     expect(sent.get("accept-language")).toBe("en");
     expect(test.calls[0]?.options.method).toBe("GET");
+    expect(test.calls[0]?.options.log).toBe(RESEARCH_LOG);
+    expect(test.calls[0]?.options.logContext).toEqual({ correlationId: "run-1" });
   });
 
   it("builds a distinct research egress config: denies loopback, drops private-network allowances", async () => {
@@ -768,6 +773,7 @@ describe("researchEgressPort real-registry mid-flight revoke (KEIKO-0284)", () =
     const events: CodingWorkbenchRuntimeEvent[] = [];
     const port = (await import("./researchEgressPort.js")).createResearchEgressPort({
       registry,
+      activityLog: { write: () => undefined },
       resolveRunId: () => "run-1",
       gatewayEgress: () => undefined,
       emitEvent: (event) => events.push(event),
@@ -824,6 +830,7 @@ describe("researchEgressPort abort-on-grant-expiry (regression, #2906)", () => {
     let capturedSignal: AbortSignal | null | undefined;
     const port = createResearchEgressPort({
       registry,
+      activityLog: { write: () => undefined },
       resolveRunId: () => "run-1",
       gatewayEgress: () => undefined,
       emitEvent: () => undefined,
@@ -875,6 +882,7 @@ describe("researchEgressPort abort-on-grant-expiry (regression, #2906)", () => {
     };
     const port = createResearchEgressPort({
       registry,
+      activityLog: { write: () => undefined },
       resolveRunId: () => "run-1",
       gatewayEgress: () => undefined,
       emitEvent: (event) => events.push(event),
@@ -937,6 +945,7 @@ describe("researchEgressPort abort-on-grant-expiry-during-body-read (regression,
     });
     const port = createResearchEgressPort({
       registry,
+      activityLog: { write: () => undefined },
       resolveRunId: () => "run-1",
       gatewayEgress: () => undefined,
       emitEvent: () => undefined,

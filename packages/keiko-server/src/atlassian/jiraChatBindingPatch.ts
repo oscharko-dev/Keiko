@@ -6,6 +6,8 @@ import {
 import { isMcpServerName, MCP_SERVER_MAX } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import {
   invalidRequest,
+  jiraPodRefusal,
+  type UiStoreError,
   type UpdateChatOptions,
   type UpdateChatPatch,
   type Chat,
@@ -91,15 +93,27 @@ export function jiraChatPatchFields(
   }
 }
 
-/** Names the remedy for the two closed verification outcomes a person can act on. */
-function unavailablePodMessage(credential: ReturnType<typeof findOwnedJiraPod>): string {
+/**
+ * Refuses an unready Pod with a closed code the Chat words in the person's language and that names
+ * the remedy where the person can act on it; the English message is only the fallback.
+ */
+function unavailablePodRefusal(credential: ReturnType<typeof findOwnedJiraPod>): UiStoreError {
   switch (credential?.livePod.verificationStatus) {
     case "unsupported-version":
-      return "This Jira Pod's release is not supported. Keiko requires Jira Data Center 10.3.0 or later: upgrade Jira or select another Pod.";
+      return jiraPodRefusal(
+        "JIRA_POD_UNSUPPORTED_VERSION",
+        "This Jira Pod's release is not supported. Keiko requires Jira Data Center 10.3.0 or later: upgrade Jira or select another Pod.",
+      );
     case "auth-failed":
-      return "Jira rejected this Pod's token. It may have expired or been revoked: replace the token in the Knowledge Pods hub and verify the connection.";
+      return jiraPodRefusal(
+        "JIRA_AUTHENTICATION_FAILED",
+        "Jira rejected this Pod's token. It may have expired or been revoked: replace the token in the Knowledge Pods hub and verify the connection.",
+      );
     default:
-      return "The Jira Pod is unavailable or requires verification.";
+      return jiraPodRefusal(
+        credential === undefined ? "JIRA_POD_UNAVAILABLE" : "JIRA_POD_VERIFICATION_REQUIRED",
+        "The Jira Pod is unavailable or requires verification.",
+      );
   }
 }
 
@@ -115,14 +129,17 @@ export function jiraChatUpdateOptions(
   if (podId === undefined) {
     if (patch.jiraAdministrationEnabled === true) {
       logChatScopeUpdate("denied", chat, chat, patch, correlationId);
-      throw invalidRequest("Select a ready Jira Pod before enabling administration.");
+      throw jiraPodRefusal(
+        "JIRA_POD_UNAVAILABLE",
+        "Select a ready Jira Pod before enabling administration.",
+      );
     }
     return {};
   }
   const credential = findOwnedJiraPod(deps, podId);
   if (credential === undefined || !isReadyJiraPod(credential)) {
     logChatScopeUpdate("denied", chat, chat, patch, correlationId);
-    throw invalidRequest(unavailablePodMessage(credential));
+    throw unavailablePodRefusal(credential);
   }
   return {
     verifiedJiraPod: { podId, authenticationGeneration: credential.generation },

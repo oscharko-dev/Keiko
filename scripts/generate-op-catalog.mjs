@@ -473,10 +473,9 @@ function typedCallKind(checker, node) {
   if (!ts.isCallExpression(node)) return undefined;
   const apiName = canonicalActivityLogApiName(checker, node);
   if (apiName === "activityLogEvent") return "activity-log-event";
-  const expectedKind =
-    apiName === "defineActivityLogOperation" ? "activity-log-operation" : undefined;
-  return stringLiteralType(checker, node, "contractKind") === expectedKind
-    ? expectedKind
+  if (apiName !== "defineActivityLogOperation") return undefined;
+  return stringLiteralType(checker, node, "contractKind") === "activity-log-operation"
+    ? "activity-log-operation"
     : undefined;
 }
 
@@ -936,7 +935,16 @@ function diagnosticSite(repoRoot, diagnostic) {
 }
 
 function typedRegistryDiagnostics(program, repoRoot) {
-  const diagnostics = [...program.getSyntacticDiagnostics(), ...program.getSemanticDiagnostics()];
+  const syntacticDiagnostics = program.getSyntacticDiagnostics();
+  // Check semantic diagnostics only on files that can contribute to the registry verdict.
+  // Whole-program checking would retain diagnostics and types for sources the verdict discards.
+  const semanticDiagnostics = ts.sortAndDeduplicateDiagnostics(
+    program
+      .getSourceFiles()
+      .filter(relevantRegistrySource)
+      .flatMap((sourceFile) => program.getSemanticDiagnostics(sourceFile)),
+  );
+  const diagnostics = [...syntacticDiagnostics, ...semanticDiagnostics];
   return diagnostics
     .filter(
       (diagnostic) => diagnostic.file !== undefined && relevantRegistrySource(diagnostic.file),

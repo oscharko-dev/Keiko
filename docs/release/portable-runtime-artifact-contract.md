@@ -445,10 +445,10 @@ new digests/evidence/signing status, and ship through the normal reviewed releas
 payload is an inseparable child of that whole-product release: it has no independent promotion,
 self-update, downgrade, rollback, or recovery channel.
 
-OpenCode `2.4.2` is pinned to tag commit
-`fc31a485317970bcf6be7b431a9830aaef875731`. Its HTTP/SSE adapter compatibility is bound to the raw
+OpenCode `2.5.1` is pinned to tag commit
+`d98c6c183c72d0f9aa66108721b2a27c04936df2`. Its HTTP/SSE adapter compatibility is bound to the raw
 bytes of `packages/protocol/openapi.json` at that commit, SHA-256
-`ad2b140ce534035fb7f36ac516c443b69cc453512d9ab1c4fc388499af5ca376`. The digest input is
+`c0cdde374b805791d9bedb8308b7874c12063a13f3225f94fcb07eb2dd4d6b24`. The digest input is
 `upstream-raw-bytes`; canonicalized or reformatted JSON is not interchangeable. Codex is absent
 from approved payloads and support claims until separate human redistribution and subscription-auth
 approval is recorded. Pending or missing approval fails closed as `redistribution-unapproved` and
@@ -595,9 +595,9 @@ required contract vocabulary.
         "owner": "anomalyco",
         "repository": "opencode",
         "name": "opencode",
-        "version": "2.4.2",
-        "tag": "v2.4.2",
-        "commit": "fc31a485317970bcf6be7b431a9830aaef875731"
+        "version": "2.5.1",
+        "tag": "v2.5.1",
+        "commit": "d98c6c183c72d0f9aa66108721b2a27c04936df2"
       },
       "adapterCompatibility": {
         "adapterName": "keiko-coding-sidecar",
@@ -606,8 +606,8 @@ required contract vocabulary.
       },
       "protocolSchema": {
         "path": "packages/protocol/openapi.json",
-        "url": "https://raw.githubusercontent.com/anomalyco/opencode/fc31a485317970bcf6be7b431a9830aaef875731/packages/protocol/openapi.json",
-        "sha256": "ad2b140ce534035fb7f36ac516c443b69cc453512d9ab1c4fc388499af5ca376",
+        "url": "https://raw.githubusercontent.com/anomalyco/opencode/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/protocol/openapi.json",
+        "sha256": "c0cdde374b805791d9bedb8308b7874c12063a13f3225f94fcb07eb2dd4d6b24",
         "hashAlgorithm": "sha256",
         "hashEncoding": "lowercase-hex",
         "digestInput": "upstream-raw-bytes",
@@ -625,17 +625,17 @@ required contract vocabulary.
       },
       "license": {
         "spdxId": "MIT",
-        "url": "https://raw.githubusercontent.com/anomalyco/opencode/fc31a485317970bcf6be7b431a9830aaef875731/LICENSE",
+        "url": "https://raw.githubusercontent.com/anomalyco/opencode/d98c6c183c72d0f9aa66108721b2a27c04936df2/LICENSE",
         "sha256": "625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b"
       },
       "archive": {
-        "url": "https://opencode.ai/files/bin/2.4.2/opencode-windows-x64.zip",
+        "url": "https://opencode.ai/files/bin/2.5.1/opencode-windows-x64.zip",
         "sizeBytes": 132591757,
-        "sha256": "a8ab3034ca5b3ec8476e9ee73b1dc334b6d8e93edaaf224b3d2a5205e2cbfb99",
+        "sha256": "0072544b2a8bc9c8abbd866c7989bf41e70e8ff003b077acec8edbe63e7fe430",
         "platformTarget": "windows-x64"
       },
       "executableTreeAlgorithm": "keiko-directory-tree-sha256-v1",
-      "executableTreeSha256": "d340f0ec1e6a40325355aede405fd77577f2589d82d06dd40dadd4bd54e1c4b5",
+      "executableTreeSha256": "4f8e0165ede8643abbe8e5f4b7d8b941399433bc38312bcdb1750af1eb3b3e23",
       "executableSha256": "64-hex-opencode-executable-digest",
       "platformTarget": "windows-x64",
       "payloadRootPath": "runtime/sidecars/opencode-compatible",
@@ -823,9 +823,9 @@ required contract vocabulary.
             "owner": "anomalyco",
             "repository": "opencode",
             "name": "opencode",
-            "version": "2.4.2",
-            "tag": "v2.4.2",
-            "commit": "fc31a485317970bcf6be7b431a9830aaef875731"
+            "version": "2.5.1",
+            "tag": "v2.5.1",
+            "commit": "d98c6c183c72d0f9aa66108721b2a27c04936df2"
           },
           "adapterCompatibility": {
             "adapterName": "keiko-coding-sidecar",
@@ -834,8 +834,8 @@ required contract vocabulary.
           },
           "protocolSchema": {
             "path": "packages/protocol/openapi.json",
-            "url": "https://raw.githubusercontent.com/anomalyco/opencode/fc31a485317970bcf6be7b431a9830aaef875731/packages/protocol/openapi.json",
-            "sha256": "ad2b140ce534035fb7f36ac516c443b69cc453512d9ab1c4fc388499af5ca376",
+            "url": "https://raw.githubusercontent.com/anomalyco/opencode/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/protocol/openapi.json",
+            "sha256": "c0cdde374b805791d9bedb8308b7874c12063a13f3225f94fcb07eb2dd4d6b24",
             "hashAlgorithm": "sha256",
             "hashEncoding": "lowercase-hex",
             "digestInput": "upstream-raw-bytes",
@@ -853,17 +853,17 @@ required contract vocabulary.
           },
           "license": {
             "spdxId": "MIT",
-            "url": "https://raw.githubusercontent.com/anomalyco/opencode/fc31a485317970bcf6be7b431a9830aaef875731/LICENSE",
+            "url": "https://raw.githubusercontent.com/anomalyco/opencode/d98c6c183c72d0f9aa66108721b2a27c04936df2/LICENSE",
             "sha256": "625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b"
           },
           "archive": {
             "platformTarget": "windows-x64",
-            "url": "https://opencode.ai/files/bin/2.4.2/opencode-windows-x64.zip",
+            "url": "https://opencode.ai/files/bin/2.5.1/opencode-windows-x64.zip",
             "sizeBytes": 132591757,
-            "sha256": "a8ab3034ca5b3ec8476e9ee73b1dc334b6d8e93edaaf224b3d2a5205e2cbfb99"
+            "sha256": "0072544b2a8bc9c8abbd866c7989bf41e70e8ff003b077acec8edbe63e7fe430"
           },
           "executableTreeAlgorithm": "keiko-directory-tree-sha256-v1",
-          "executableTreeSha256": "d340f0ec1e6a40325355aede405fd77577f2589d82d06dd40dadd4bd54e1c4b5",
+          "executableTreeSha256": "4f8e0165ede8643abbe8e5f4b7d8b941399433bc38312bcdb1750af1eb3b3e23",
           "executableSha256": "64-hex-opencode-executable-digest",
           "platformTarget": "windows-x64",
           "payloadRootPath": "runtime/sidecars/opencode-compatible",
@@ -980,8 +980,8 @@ Validation rules:
 - `sidecarRuntimes[]` remains optional only for legacy manifest parsing. Newly produced staging,
   candidate, and published manifests require exactly one entry named `opencode-compatible` at the
   exact payload root `runtime/sidecars/opencode-compatible`.
-- OpenCode entries are exact-key bound to repository `anomalyco/opencode`, version `2.4.2`, tag
-  `v2.4.2`, commit `fc31a485317970bcf6be7b431a9830aaef875731`, and HTTP/SSE transport.
+- OpenCode entries are exact-key bound to repository `anomalyco/opencode`, version `2.5.1`, tag
+  `v2.5.1`, commit `d98c6c183c72d0f9aa66108721b2a27c04936df2`, and HTTP/SSE transport.
 - OpenCode protocol compatibility is the raw-byte SHA-256 of commit-addressed
   `packages/protocol/openapi.json`; `hashAlgorithm`, `hashEncoding`, and `digestInput` must be `sha256`,
   `lowercase-hex`, and `upstream-raw-bytes` respectively.

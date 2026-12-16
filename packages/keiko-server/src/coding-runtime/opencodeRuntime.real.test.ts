@@ -19,7 +19,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 
 import { OPEN_CODE_V2_PINNED_PROTOCOL_SURFACE_SHA256 } from "./opencodeProtocolSurface.js";
-import { OPENCODE_PINNED_VERSION, openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
+import { openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -77,6 +77,10 @@ import {
   type RuntimeSupervisorLaunchRequest,
   type RuntimeTreeSignal,
 } from "./runtimeProcessSupervisor.js";
+import {
+  assertRealBinaryOpenCodeIdentity,
+  realBinaryOpenCodeIdentity,
+} from "../test-support/opencode-real-binary-identity.js";
 
 const FUNCTIONAL_BINARY = process.env.KEIKO_OPENCODE_REAL_BINARY;
 const FUNCTIONAL_RESOURCE_ROOT = process.env.KEIKO_OPENCODE_REAL_RESOURCE_ROOT;
@@ -90,8 +94,9 @@ const RUN_ID = "run-2254";
 const TREE_BINDING_ID = "f".repeat(64);
 const MODEL_CAPABILITY = "m".repeat(43);
 const TOOL_CAPABILITY = "t".repeat(43);
+// The raw schema of the runtime under test: the pin's, or a supplied candidate's own.
 const PROTOCOL_SCHEMA_SHA256 =
-  openCodeRuntimeVersionPin(OPENCODE_PINNED_VERSION)?.rawSchemaSha256 ?? "";
+  openCodeRuntimeVersionPin(realBinaryOpenCodeIdentity().version)?.rawSchemaSha256 ?? "";
 const PROTOCOL_HANDSHAKE_DIGEST = OPEN_CODE_V2_PINNED_PROTOCOL_SURFACE_SHA256;
 const PROTOCOL_HANDSHAKE_ALGORITHM = "keiko-opencode-protocol-surface-v2" as const;
 // Structural sentinel required only by the manager's test seam; it is not a native release receipt.
@@ -438,7 +443,7 @@ function realPortableRuntime(
       name: "opencode-compatible",
       kind: "coding-runtime",
       upstreamName: "opencode",
-      upstreamVersion: OPENCODE_PINNED_VERSION,
+      upstreamVersion: realBinaryOpenCodeIdentity().version,
       adapterName: "keiko-coding-sidecar",
       adapterVersion: "1",
       protocolVersion: "http-sse",
@@ -1383,7 +1388,7 @@ describe("[functional-only] previous OpenCode runtime under the current launch p
         const info = await client.info();
         // Pointing the variable at the current binary would otherwise pass: it must be an older one.
         expect(info.version).toEqual(expect.any(String));
-        expect(info.version).not.toBe(OPENCODE_PINNED_VERSION);
+        expect(info.version).not.toBe(realBinaryOpenCodeIdentity().version);
         expect(lease.tree.exited).toBe(false);
         // Only refusal phrases the launch profile can cause (an option or config the old binary
         // rejects); a bare "plugin" or "invalid" also appears in benign startup lines.
@@ -1427,7 +1432,7 @@ describe("[functional-only] real staged OpenCode runtime", () => {
         const unauthenticated = await globalThis.fetch(new URL("/api/info", lease.endpoint));
         expect(unauthenticated.status).toBe(401);
         await unauthenticated.body?.cancel();
-        await expect(client.info()).resolves.toMatchObject({ version: OPENCODE_PINNED_VERSION });
+        await assertRealBinaryOpenCodeIdentity(client);
         expect(lease.pipe.writableEnded).toBe(false);
         expect(lease.pipe.destroyed).toBe(false);
         expect(lease.tree.exited).toBe(false);

@@ -196,6 +196,28 @@ export function getMemoryRowsByIds(
   return rows.map((row) => decodeMemoryRow(row, cipher));
 }
 
+/**
+ * The accepted records among `ids` within `scopes`, in one statement (#4698 review): the scope
+ * clause and the status filter are part of the read, so a caller never decodes a record outside
+ * them. No scope reads nothing. The order is the store's; callers order by their own list.
+ */
+export function getAcceptedMemoryRowsByIds(
+  db: DatabaseSync,
+  ids: readonly MemoryId[],
+  scopes: readonly MemoryScope[],
+  cipher: MemoryContentCipher,
+): readonly MemoryRecord[] {
+  if (ids.length === 0) return [];
+  const query = buildScopesClause(scopes);
+  if (query === undefined) return [];
+  const sql = `SELECT * FROM memories WHERE id IN (SELECT value FROM json_each(?)) AND status = 'accepted' AND ${query.clauses.join(" AND ")}`;
+  const rows = cachedPrepare(db, sql).all(
+    JSON.stringify(ids),
+    ...query.params,
+  ) as unknown as readonly MemoryRow[];
+  return rows.map((row) => decodeMemoryRow(row, cipher));
+}
+
 export function updateMemoryRow(
   db: DatabaseSync,
   record: MemoryRecord,
@@ -256,12 +278,26 @@ function buildEnumClause(
   return { clauses: [`${column} IN (${values.map(() => "?").join(",")})`], params: values };
 }
 
+/**
+ * The one "valid at `?`" condition every current-memory read uses: started (`valid_from <= now`) and
+ * not ended. A memory that starts later is neither current nor expired, so it takes no place in
+ * either bounded window. Bind the time twice.
+ */
+function validAtSql(alias = ""): string {
+  const column = alias === "" ? "" : `${alias}.`;
+  return `(${column}valid_from <= ? AND (${column}valid_until IS NULL OR ${column}valid_until > ?))`;
+}
+
 function buildExpiryClause(
-  includeExpired: boolean | undefined,
+  options: Pick<ListMemoriesOptions, "includeExpired" | "expiredOnly">,
   nowMs: number,
 ): ListClauseBuild | undefined {
-  if (includeExpired === true) return undefined;
-  return { clauses: ["(valid_until IS NULL OR valid_until > ?)"], params: [nowMs] };
+  // Ended at `nowMs`; with the current window below no row is in both, and none that ended is missed.
+  if (options.expiredOnly === true) {
+    return { clauses: ["(valid_until IS NOT NULL AND valid_until <= ?)"], params: [nowMs] };
+  }
+  if (options.includeExpired === true) return undefined;
+  return { clauses: [validAtSql()], params: [nowMs, nowMs] };
 }
 
 function buildRetentionPolicyClause(policyKey: string | undefined): ListClauseBuild | undefined {
@@ -297,7 +333,7 @@ function appendListFilters(
     buildPinnedClause(options.pinned),
     buildRetentionPolicyClause(options.retentionPolicyKey),
     buildSourceMessageClause(options.sourceMessageId),
-    buildExpiryClause(options.includeExpired, nowMs),
+    buildExpiryClause(options, nowMs),
   ]) {
     if (built === undefined) continue;
     where.push(...built.clauses);
@@ -720,7 +756,7 @@ export function prepareStandingProfileReader(
     FROM memories m LEFT JOIN memory_access a ON a.memory_id = m.id
     WHERE m.scope_kind = 'user' AND m.scope_coordinate = ?
       AND m.status = 'accepted' AND m.sensitivity = 'public'
-      AND m.valid_from <= ? AND (m.valid_until IS NULL OR m.valid_until > ?)
+      AND ${validAtSql("m")}
       AND m.confidence > ?
       AND (m.pinned = 1 OR m.retention_policy_key = ? OR m.type IN (SELECT value FROM json_each(?)))
     ORDER BY m.pinned DESC, confirmations DESC, m.created_at DESC, keiko_profile_id_key(m.id) ASC

@@ -29,6 +29,11 @@ const env = devServerEnv({
   runtimeConfigPath: "/state/keiko.e2e.config.json",
 });
 const egress = resolveOutboundHttpEgressConfig(undefined, env);
+// Only the route is under test here.
+const UNLOGGED = {
+  log: { write: (): void => undefined },
+  logContext: { correlationId: undefined },
+};
 const REGISTRY_DIST_TAGS_URL =
   "https://registry.npmjs.org/-/package/%40oscharko-dev%2Fkeiko/dist-tags";
 
@@ -50,7 +55,12 @@ describe("the smoke dev server's outbound traffic", () => {
 
   it("cannot reach the public npm registry the update preflight reads", async () => {
     await expect(
-      gatewayFetch(REGISTRY_DIST_TAGS_URL, { method: "GET", egress, timeoutMs: 5_000 }),
+      gatewayFetch(REGISTRY_DIST_TAGS_URL, {
+        ...UNLOGGED,
+        method: "GET",
+        egress,
+        timeoutMs: 5_000,
+      }),
     ).rejects.toThrow();
   });
 
@@ -62,6 +72,7 @@ describe("the smoke dev server's outbound traffic", () => {
     try {
       const port = await listen(server);
       const response = await gatewayFetch(`http://127.0.0.1:${String(port)}/healthz`, {
+        ...UNLOGGED,
         method: "GET",
         egress,
         timeoutMs: 5_000,

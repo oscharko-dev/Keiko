@@ -783,91 +783,6 @@ output.summary {
   font-size: var(--text-caption);
 }
 
-.composerContextChip {
-  display: inline-flex;
-  max-width: min(15rem, 100%);
-  min-width: 0;
-  min-height: 1.875rem;
-  gap: var(--space-2);
-  align-items: center;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-control);
-  padding: var(--space-1) var(--space-3);
-  color: var(--text-secondary);
-  background: var(--button-secondary-surface);
-  white-space: nowrap;
-}
-
-.composerContextButton {
-  appearance: none;
-  font: inherit;
-  text-align: inherit;
-  cursor: pointer;
-}
-
-.composerContextButton:hover {
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-  background: var(--button-secondary-surface-hover);
-}
-
-.composerContextButton:focus-visible {
-  outline: var(--focus-w) solid var(--focus-ring);
-  outline-offset: var(--space-1);
-}
-
-.composerContextChip > span {
-  min-width: 0;
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
-
-.composerContextChip svg {
-  flex: 0 0 auto;
-}
-
-.composerMemoryChip {
-  appearance: none;
-  font: inherit;
-  text-align: inherit;
-  cursor: pointer;
-}
-
-.composerMemoryChip[data-enabled="true"] {
-  border-color: color-mix(in srgb, var(--text-accent) 42%, var(--border-subtle));
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--text-accent) 13%, var(--button-secondary-surface));
-}
-
-.composerMemoryChip[data-enabled="false"] {
-  color: var(--text-tertiary);
-  background: var(--button-secondary-surface);
-}
-
-.composerMemoryChip:hover:not(:disabled) {
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-  background: var(--button-secondary-surface-hover);
-}
-
-.composerMemoryChip:focus-visible {
-  outline: var(--focus-w) solid var(--focus-ring);
-  outline-offset: var(--space-1);
-}
-
-.composerMemoryChip:disabled {
-  cursor: default;
-  opacity: 0.72;
-}
-
-.composerMemoryChip[data-enabled="true"] svg {
-  color: var(--text-accent);
-}
-
-.composerMemoryChip[data-enabled="false"] svg {
-  color: var(--text-tertiary);
-}
-
 .composerConfiguration {
   min-width: 0;
   gap: var(--space-2);
@@ -877,24 +792,8 @@ output.summary {
   min-width: 0;
 }
 
-.composerSubmitNotice {
-  margin: var(--space-2) 0 0;
-  color: var(--feedback-warning);
-  font-size: var(--text-caption);
-  line-height: var(--leading-normal);
-  overflow-wrap: anywhere;
-}
-
-/* #3873 live review: a fixed 9rem chip cut "gemma-4-31b-it" to "gemma-4-…". The chip grows with
-   the model identifier up to a readable bound and ellipsizes only beyond it; its title and
-   accessible name always carry the full identifier. */
-.composerConfiguration > .modelControl {
-  flex: 0 1 auto;
-  min-width: min(9rem, 100%);
-  max-width: min(22rem, 100%);
-}
-
-.modelControl :global(.cmp-model-select),
+/* The reasoning chip, like the model chip (composer/composerParts.module.css), shows its whole
+   label instead of the select's default ellipsis bound. */
 .reasoningControl :global(.cmp-model-select) {
   max-width: none;
 }
@@ -1604,8 +1503,13 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   }
 }
 
+/* A tool row reads as one line: the tool's name, then what it worked on ("Read  src/a.ts"), which
+   gives way with an ellipsis before the name does. */
 .toolMeta {
+  display: flex;
   min-width: 0;
+  align-items: baseline;
+  gap: var(--space-2);
 }
 
 /* A tool row's title takes the free width, so its duration, failure label and chevron share one
@@ -1615,6 +1519,7 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 }
 
 .toolMeta .timelineTitle {
+  flex: 0 0 auto;
   overflow: hidden;
   color: var(--text-primary);
   font-size: var(--text-body-sm);
@@ -1625,8 +1530,8 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 
 .toolName {
   display: inline-block;
+  min-width: 0;
   max-width: 100%;
-  margin-top: var(--space-1);
   color: var(--text-tertiary);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
@@ -1647,6 +1552,22 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   color: var(--text-tertiary);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
+}
+
+/* A file change's line counts, coloured as the Changes panel colours added and removed lines. */
+.cmpChangeStat {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmpChangeAdded {
+  color: var(--accent-text);
+}
+
+.cmpChangeRemoved {
+  color: var(--danger);
 }
 
 /* A failed row says who caused it. Only a Keiko refusal that blocks the work is red; a command or
@@ -2585,10 +2506,33 @@ details[open] > .cmpCmdSummary {
   overflow-wrap: anywhere;
 }
 
+/* The excerpt is the content people read; the origin badge beside it stays caption metadata. */
+.cmp-memory-text {
+  flex: 1 1 16rem;
+  min-width: 0;
+  color: var(--text-primary);
+  /* Prose people read: the 13px small-body size as rem, so it follows the reader's text size. */
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .cmp-skills-unavailable {
   margin: var(--space-4) 0 0;
   color: var(--text-secondary);
   font-size: var(--text-caption);
+}
+
+/* The Memory disclosure's summary and status lines can be the only account of a run's memory use:
+   readable body text that follows the reader's size, not a fixed caption (#4698 review). */
+.cmp-memory-summary,
+.cmp-memory-status {
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.cmp-memory-summary {
+  min-block-size: 24px;
 }
 
 .cmp-skill-category,

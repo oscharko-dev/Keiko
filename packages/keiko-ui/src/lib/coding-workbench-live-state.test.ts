@@ -451,6 +451,19 @@ describe("Coding Workbench live state", () => {
       }),
     });
     expect(acknowledged.canRetry).toBe(true);
+    // #4698 review: a run whose start selection cannot be read offers no Retry.
+    const unreadable = codingWorkbenchRuntimeReducer(acknowledged, {
+      kind: "run-set",
+      snapshot: snapshot({
+        state: "recovery-required",
+        revision: 8,
+        failureCode: "recovery-required",
+        recoveryAcknowledged: true,
+        pendingPermission: undefined,
+        retryUnavailable: "start-selection-unreadable",
+      }),
+    });
+    expect(unreadable.canRetry).toBe(false);
     // #3390: the composer's single "Start coding run" action — not only the recovery panel's
     // separate Retry button — must become reachable once the server has recorded the
     // acknowledgement, or an operator who used the primary control after a restart sends no

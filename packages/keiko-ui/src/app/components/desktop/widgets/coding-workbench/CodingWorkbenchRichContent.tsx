@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import type { GitEditorDiffFile, GitEditorDiffLine } from "@oscharko-dev/keiko-contracts";
+import type { ClientCodingWorkbenchDiffSurface } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 
 import type { SafeMarkdownNode } from "@/lib/safe-markdown";
 import type { SafeMarkdownRichContent } from "../../SafeMarkdown";
@@ -203,34 +204,49 @@ function plainDiffFile(text: string, path: string): GitEditorDiffFile | null {
   };
 }
 
+interface ShownDiff {
+  readonly files: readonly GitEditorDiffFile[];
+  /** Files the diff named no path for: they carry the display label, never a repository path. */
+  readonly unnamed: ReadonlySet<GitEditorDiffFile>;
+}
+
 // The files a model-written diff shows. A diff whose headers parse but carry no hunk (a mode change,
 // a bare rename) has nothing to review and keeps its code view; so does anything that is not a diff.
-function diffFiles(text: string, unnamedPath: string): readonly GitEditorDiffFile[] | null {
+function diffFiles(text: string, unnamedPath: string): ShownDiff | null {
   const parsed = parseUnifiedDiff(text);
   if (parsed.files.length === 0) {
     const plain = plainDiffFile(text, unnamedPath);
-    return plain === null ? null : [plain];
+    return plain === null ? null : { files: [plain], unnamed: new Set([plain]) };
   }
-  const shown = parsed.files
+  const unnamed = new Set<GitEditorDiffFile>();
+  const files = parsed.files
     .filter((file) => file.binary || file.hunks.length > 0)
-    .map((file) => (file.path === UNKNOWN_DIFF_PATH ? { ...file, path: unnamedPath } : file));
-  return shown.length === 0 ? null : shown;
+    .map((file) => {
+      if (file.path !== UNKNOWN_DIFF_PATH) return file;
+      const labelled = { ...file, path: unnamedPath };
+      unnamed.add(labelled);
+      return labelled;
+    });
+  return files.length === 0 ? null : { files, unnamed };
 }
 
 function DiffSections({
-  files,
+  surface,
+  diff,
   labels,
   idPrefix,
 }: {
-  readonly files: readonly GitEditorDiffFile[];
+  readonly surface: ClientCodingWorkbenchDiffSurface;
+  readonly diff: ShownDiff;
   readonly labels: DiffViewLabels;
   readonly idPrefix: string;
 }): ReactNode {
   return (
     <div className="rv-body">
       <CodingWorkbenchDiffFiles
-        surface="answer-diff"
-        files={files}
+        surface={surface}
+        files={diff.files}
+        unnamed={diff.unnamed}
         idPrefix={idPrefix}
         labels={labels}
       />
@@ -238,29 +254,39 @@ function DiffSections({
   );
 }
 
-function DiffBlockView({
+/**
+ * A unified diff as the Changes panel shows it, inside a bounded, keyboard-scrollable frame: a
+ * ```diff block of a model answer, or the diff a file-change tool call made. `standard` is shown
+ * when the text is not a diff Keiko can lay out.
+ */
+export function DiffBlockView({
   text,
   standard,
+  surface = "answer-diff",
+  regionLabel,
 }: {
   readonly text: string;
   readonly standard: ReactNode;
+  readonly surface?: ClientCodingWorkbenchDiffSurface;
+  /** The frame's accessible name; the model-answer wording when absent. */
+  readonly regionLabel?: string;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const idPrefix = `coding-workbench-answer-diff-${useId()}`;
+  const idPrefix = `coding-workbench-${surface}-${useId()}`;
   const labels = useMemo(() => diffLabels(t), [t]);
   const unnamedPath = t("codingWorkbench.richContent.diff.unnamedFile");
   // Parsed and laid out once per distinct block: the element tree is memoized with its source.
   const body = useMemo(() => {
-    const files = diffFiles(text, unnamedPath);
-    return files === null ? null : (
-      <DiffSections files={files} labels={labels} idPrefix={idPrefix} />
+    const diff = diffFiles(text, unnamedPath);
+    return diff === null ? null : (
+      <DiffSections surface={surface} diff={diff} labels={labels} idPrefix={idPrefix} />
     );
-  }, [text, unnamedPath, labels, idPrefix]);
+  }, [surface, text, unnamedPath, labels, idPrefix]);
   if (body === null) return standard;
   return (
     <section
       className={`${styles.cmpDiff} review`}
-      aria-label={t("codingWorkbench.richContent.diff.region")}
+      aria-label={regionLabel ?? t("codingWorkbench.richContent.diff.region")}
       tabIndex={0}
     >
       {body}

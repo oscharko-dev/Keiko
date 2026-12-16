@@ -91,6 +91,16 @@ export function sanitizeAuditEvent(
         reason: safeSummary(event.reason, redactString),
         scopes: event.scopes.map((scope) => sanitizeMemoryScope(scope, redactString)),
       };
+    case "memory:workflow-omitted-count":
+      return {
+        ...event,
+        summary: redactedSummary,
+        omittedCounts: event.omittedCounts.map(({ reason, count }) => ({
+          reason: safeSummary(reason, redactString),
+          count,
+        })),
+        scopes: event.scopes.map((scope) => sanitizeMemoryScope(scope, redactString)),
+      };
     // "memory:workflow-write-candidate" carries the same `scope: MemoryScope` shape as every
     // other remaining kind, so it intentionally falls through to the shared default handling
     // instead of repeating an identical case block.
@@ -111,6 +121,7 @@ export function auditEventTouchesScope(
   switch (event.kind) {
     case "memory:retrieved":
     case "memory:workflow-omitted":
+    case "memory:workflow-omitted-count":
       return event.scopes.some((scope) => allowedScopeKeys.has(memoryScopeKey(scope)));
     case "memory:workflow-used":
       return false;

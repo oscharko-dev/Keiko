@@ -1,3 +1,4 @@
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import {
   KNOWLEDGE_DOCUMENTS_CONTRACT_VERSION,
   KNOWLEDGE_DOCUMENTS_TOOL_ID,
@@ -430,9 +431,18 @@ function scanSearchDocument(
   };
 }
 
-function search(environment: KnowledgeToolEnvironment, args: CatalogJsonObject): KnowledgeToolRead {
+type SearchStart =
+  | {
+      readonly ok: true;
+      readonly query: string;
+      readonly offset: number;
+      readonly fingerprint: string;
+    }
+  | { readonly ok: false; readonly result: KnowledgeToolRead };
+
+function searchStart(environment: KnowledgeToolEnvironment, args: CatalogJsonObject): SearchStart {
   if (typeof args.query !== "string" || args.query.trim().length === 0)
-    return knowledgeToolFailure("query-required");
+    return { ok: false, result: knowledgeToolFailure("query-required") };
   const { snapshot } = environment;
   const fingerprint = knowledgeDigest(`search|${snapshot.fingerprint}|${args.query}`);
   const offset = cursorOffset(args, fingerprint);
@@ -440,7 +450,42 @@ function search(environment: KnowledgeToolEnvironment, args: CatalogJsonObject):
     offset === undefined ||
     snapshot.documents[Math.floor(offset / SEARCH_DOCUMENT_STRIDE)] === undefined
   )
-    return knowledgeToolFailure("cursor-stale");
+    return { ok: false, result: knowledgeToolFailure("cursor-stale") };
+  return { ok: true, query: args.query, offset, fingerprint };
+}
+
+function nextSearchProgress(
+  progress: SearchProgress,
+  scanned: Extract<SearchScan, { ok: true }>,
+): SearchProgress {
+  const { page } = scanned;
+  const candidate: SearchProgress = {
+    ...progress,
+    offset: page.nextOffset,
+    more: page.more,
+    documentsVisited: progress.documentsVisited + 1,
+    sourceChars: progress.sourceChars + scanned.sourceChars,
+    items: [...progress.items, ...page.items],
+    unavailable: new Set(progress.unavailable),
+  };
+  if (scanned.unavailableScope !== undefined) candidate.unavailable.add(scanned.unavailableScope);
+  return candidate;
+}
+
+/**
+ * Searches document by document in cooperative steps (#4698 review): before each further document
+ * the scan hands the event loop back, so a Stop, a disconnect, a timer or another request is served
+ * while a long search runs. Each step re-checks the call's signal and authority
+ * (`scanSearchDocument`), and the source revision is checked once the page is complete
+ * (`executeKnowledgeTool`).
+ */
+async function search(
+  environment: KnowledgeToolEnvironment,
+  args: CatalogJsonObject,
+): Promise<KnowledgeToolRead> {
+  const start = searchStart(environment, args);
+  if (!start.ok) return start.result;
+  const { query, offset, fingerprint } = start;
   let progress: SearchProgress = {
     offset,
     more: true,
@@ -451,24 +496,15 @@ function search(environment: KnowledgeToolEnvironment, args: CatalogJsonObject):
   };
   const deadline = performance.now() + SEARCH_DURATION_MS;
   while (canScanSearch(progress, deadline)) {
+    if (progress.documentsVisited > 0) await yieldToEventLoop();
     const scanned = scanSearchDocument(environment, {
-      query: args.query,
+      query,
       offset: progress.offset,
       fingerprint,
       limit: SEARCH_MATCHES - progress.items.length,
     });
     if (!scanned.ok) return scanned.result;
-    const { page } = scanned;
-    const candidate: SearchProgress = {
-      ...progress,
-      offset: page.nextOffset,
-      more: page.more,
-      documentsVisited: progress.documentsVisited + 1,
-      sourceChars: progress.sourceChars + scanned.sourceChars,
-      items: [...progress.items, ...page.items],
-      unavailable: new Set(progress.unavailable),
-    };
-    if (scanned.unavailableScope !== undefined) candidate.unavailable.add(scanned.unavailableScope);
+    const candidate = nextSearchProgress(progress, scanned);
     const result = searchResult(environment, candidate, offset, fingerprint);
     if (Buffer.byteLength(JSON.stringify(result.data)) > KNOWLEDGE_TOOL_PAYLOAD_BYTES_MAX) break;
     const sameDocument =
@@ -491,7 +527,12 @@ function canScanSearch(progress: SearchProgress, deadline: number): boolean {
   );
 }
 
-function handlerForView(view: View): typeof inventory {
+type ViewHandler = (
+  environment: KnowledgeToolEnvironment,
+  args: CatalogJsonObject,
+) => KnowledgeToolRead | Promise<KnowledgeToolRead>;
+
+function handlerForView(view: View): ViewHandler {
   if (view === "inventory") return inventory;
   return view === "search" ? search : read;
 }

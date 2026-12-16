@@ -444,6 +444,13 @@ describe("buildGatewayAssembly", () => {
     ).toBeLessThanOrEqual(profile.effectiveInputBudget);
     expect(latestUserTurn.match(/Included memory context:/g) ?? []).toHaveLength(1);
     expect(latestUserTurn).toContain("# Relevant memories");
+    // #4698 review: the answer's memory result is what the prompt carries, never a trimmed entry.
+    const carried = outcome.memory.context.memories.map(({ memoryId }) => memoryId);
+    expect(carried.length).toBeLessThan(memory.context.memories.length);
+    expect(carried.length).toBeGreaterThan(0);
+    for (const entry of memory.context.memories) {
+      expect(latestUserTurn.includes(entry.bodyExcerpt)).toBe(carried.includes(entry.memoryId));
+    }
   });
 
   it("summarizes a single oversized prior history turn instead of failing the current prompt", () => {

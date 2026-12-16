@@ -34,10 +34,19 @@ export const OPENCODE_NATIVE_REQUIRED_PLUGINS = Object.freeze([
   }),
 ]);
 
+export const OPENCODE_MAPPED_MCP_REQUIRED_PLUGINS = Object.freeze([
+  ...OPENCODE_NATIVE_REQUIRED_PLUGINS.filter(({ id }) => id !== OPENCODE_NATIVE_DELIVERY_PLUGIN_ID),
+  Object.freeze({ id: "keiko.governed-tools", file: "keiko_governed_tools.ts" }),
+]);
+
 /** `pending` while the producer is still loading plugins; `failed` is final. */
 export type OpenCodeNativePluginReadiness = "active" | "pending" | "failed";
 
 type PluginEntry = Readonly<Record<string, unknown>>;
+interface RequiredPlugin {
+  readonly id: string;
+  readonly file: string;
+}
 
 function record(value: unknown): PluginEntry | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -56,7 +65,7 @@ function status(entry: PluginEntry): unknown {
 
 function requiredState(
   entries: readonly PluginEntry[],
-  plugin: { readonly id: string; readonly file: string },
+  plugin: RequiredPlugin,
   directories: readonly string[],
 ): OpenCodeNativePluginReadiness {
   const paths = new Set(directories.map((directory) => join(directory, plugin.file)));
@@ -84,10 +93,9 @@ function requiredState(
 export function openCodeNativePluginReadiness(
   entries: readonly PluginEntry[],
   directories: readonly string[],
+  required: readonly RequiredPlugin[] = OPENCODE_NATIVE_REQUIRED_PLUGINS,
 ): OpenCodeNativePluginReadiness {
-  const states = OPENCODE_NATIVE_REQUIRED_PLUGINS.map((plugin) =>
-    requiredState(entries, plugin, directories),
-  );
+  const states = required.map((plugin) => requiredState(entries, plugin, directories));
   if (states.includes("failed")) return "failed";
   return states.every((state) => state === "active") ? "active" : "pending";
 }
@@ -109,11 +117,12 @@ export async function awaitOpenCodeNativePlugins(
   pluginsDirectory: string,
   signal: AbortSignal | undefined,
   attempts: number = OPENCODE_NATIVE_PLUGIN_READINESS_ATTEMPTS,
+  required: readonly RequiredPlugin[] = OPENCODE_NATIVE_REQUIRED_PLUGINS,
 ): Promise<boolean> {
   const directories = [pluginsDirectory, realpathSync(pluginsDirectory)];
   // Each poll depends on the previous one's answer, so the polls run one after another.
   const poll = async (remaining: number): Promise<boolean> => {
-    const readiness = openCodeNativePluginReadiness(await list(signal), directories);
+    const readiness = openCodeNativePluginReadiness(await list(signal), directories, required);
     if (readiness !== "pending") return readiness === "active";
     if (remaining <= 1) return false;
     await delay(

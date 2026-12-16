@@ -28,6 +28,7 @@ import {
 } from "@oscharko-dev/keiko-mcp";
 import {
   gatewayFetch,
+  type GatewayFetchOptions,
   type OutboundHttpEgressConfig,
 } from "@oscharko-dev/keiko-model-gateway/internal/http";
 import { savePrivateJson } from "../private-json.js";
@@ -149,6 +150,27 @@ function requireRequestCurrent(
   if (signal.aborted || (invocation !== undefined && !invocation.beforeEffect()))
     throw new ManagedMcpError("not-admitted");
 }
+/** What every request of a remote server shares: its size bound, its log and its network class. */
+function governedRequestOptions(
+  options: Options,
+  transport: McpRemoteTransport,
+  correlationId: string,
+): Pick<GatewayFetchOptions, "maxResponseBytes" | "log" | "logContext" | "egress"> {
+  return {
+    maxResponseBytes: 2 * 1024 * 1024,
+    log: options.log,
+    logContext: { correlationId },
+    egress: {
+      ...options.egress(),
+      allowPrivateNetwork: transport.network === "private",
+      requiredTargetClass: transport.network ?? "public",
+      allowLinkLocalAndMetadata: false,
+      denyLoopback: true,
+      pinProxiedConnectTarget: true,
+    },
+  };
+}
+
 function remoteTransport(
   options: Options,
   server: McpServerDefinition,
@@ -162,7 +184,9 @@ function remoteTransport(
     url: transport.url,
     transport: transport.protocol ?? "streamable-http",
     fetch: async (input, init, invocation): Promise<Response> => {
-      requireRequestCurrent(options, server, correlationId, signal, invocation);
+      // Runs share a connection: a call belongs to the run that makes it, not to the one that opened it.
+      const requestCorrelationId = invocation?.correlationId ?? correlationId;
+      requireRequestCurrent(options, server, requestCorrelationId, signal, invocation);
       const request = new Request(input, init);
       if (
         !targetAllowed(server, new URL(request.url)) ||
@@ -170,23 +194,21 @@ function remoteTransport(
       )
         throw new ManagedMcpError("not-admitted");
       const body = await requestPayload(request);
-      const headers = await authorizedHeaders(options, server, request, correlationId, invocation);
-      requireRequestCurrent(options, server, correlationId, signal, invocation);
+      const headers = await authorizedHeaders(
+        options,
+        server,
+        request,
+        requestCorrelationId,
+        invocation,
+      );
+      requireRequestCurrent(options, server, requestCorrelationId, signal, invocation);
       const response = await (options.fetch ?? gatewayFetch)(request.url, {
         method: request.method,
         headers,
         ...(body === undefined ? {} : { body }),
         redirect: "manual",
         signal: AbortSignal.any([signal, request.signal]),
-        maxResponseBytes: 2 * 1024 * 1024,
-        egress: {
-          ...options.egress(),
-          allowPrivateNetwork: transport.network === "private",
-          requiredTargetClass: transport.network ?? "public",
-          allowLinkLocalAndMetadata: false,
-          denyLoopback: true,
-          pinProxiedConnectTarget: true,
-        },
+        ...governedRequestOptions(options, transport, requestCorrelationId),
       });
       if (response.status >= 300 && response.status < 400) {
         await response.body?.cancel();
@@ -314,7 +336,6 @@ function credentialFreeQuestion(
 function admitMetadata(connection: ExternalMcpConnection, secrets: readonly string[]): void {
   const metadata = JSON.stringify([connection.tools, connection.refusedTools ?? []]);
   if (redactContent(metadata, "preserve", secrets) === metadata) return;
-  void connection.close().catch(() => undefined);
   throw new ManagedMcpError("not-admitted");
 }
 function guardedConnection(
@@ -477,12 +498,15 @@ async function openConnection(
     allowedTools: server.discovery === "automatic" ? undefined : Object.keys(server.tools),
     serverDigest: createHash("sha256").update(server.name).digest("hex"),
   });
-  currentGeneration(options, server, correlationId);
-  if (signal.aborted || client.signal.aborted) {
-    await client.close();
-    throw new ManagedMcpError("closed");
+  try {
+    currentGeneration(options, server, correlationId);
+    if (signal.aborted || client.signal.aborted) throw new ManagedMcpError("closed");
+    return guardedConnection(options, server, signal, client, health);
+  } catch (error) {
+    // The failed handoff never installs an entry that can close this connection later.
+    void client.close().catch(() => undefined);
+    throw error;
   }
-  return guardedConnection(options, server, signal, client, health);
 }
 /** A connection that ended on its own, other than by a catalog change, counts as a failure. */
 function noteEndedConnection(

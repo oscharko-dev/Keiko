@@ -123,6 +123,40 @@ describe("Jira Chat write approvals", () => {
     expect(screen.queryByText("Jira change confirmed")).toBeNull();
     expect(await axe(container)).toHaveNoViolations();
   });
+  // #4355: what the person can do decides the sentence, in the person's language.
+  it.each([
+    ["CHAT_WRITE_APPROVAL_UNAVAILABLE", "Diese Anfrage ist nicht mehr verfügbar."],
+    ["VALIDATION_FAILED", "Keiko konnte das so nicht annehmen."],
+    ["JIRA_AUTHENTICATION_FAILED", "Jira hat das Token dieser Verbindung abgelehnt."],
+    ["SOMETHING_UNKNOWN", "Der aktuelle Aktionsstatus konnte nicht bestätigt werden."],
+  ])("tells a failed decision with code %s in German as: %s", async (code, expected) => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      const view = approval();
+      const observe = vi.fn().mockResolvedValue(view);
+      const decide = vi.fn().mockRejectedValue(new ApiError(code, "Private English detail", 409));
+      render(
+        <I18nProvider>
+          <JiraWriteApproval
+            approval={view}
+            call={call}
+            turnState="pending"
+            observe={observe}
+            decide={decide}
+          />
+        </I18nProvider>,
+      );
+      const approve = await screen.findByRole("button", { name: /Diese Aktion genehmigen/u });
+      await waitFor(() => expect(approve).toBeEnabled());
+      await userEvent.click(approve);
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(expected);
+      expect(alert).not.toHaveTextContent("Private English detail");
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
+
   it("presents the bound GitHub merge strategy, base and head before the person decides", async () => {
     const view: ChatToolWriteApprovalView = {
       kind: "mcp-chat-write",

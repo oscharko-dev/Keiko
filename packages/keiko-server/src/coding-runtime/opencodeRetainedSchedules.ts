@@ -7,12 +7,12 @@ import {
   RETAINED_SCHEDULE_MAX,
   UNADMITTED_AUTOMATION_PREDICATE,
 } from "./opencodeAutomationRows.js";
-import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 
-import type {
-  EditEntryResult,
-  RetainedSessionManifest,
-  RetainedSessionStore,
+import {
+  retainedUnderRuntime,
+  type EditEntryResult,
+  type RetainedSessionManifest,
+  type RetainedSessionStore,
 } from "./opencodeSessionRetention.js";
 
 /**
@@ -257,9 +257,11 @@ export function listLiveSchedules(
 }
 
 /**
- * An entry retained under another OpenCode version is refused at the task's next run
- * (`version-changed`) and its database is never opened by the runtime Keiko runs now (#4546). Its
- * schedules can therefore never wake the task: each one the consent ledger names is listed as
+ * An entry retained under another OpenCode version ({@link retainedUnderRuntime}: the exact
+ * activated version, so a signed update from A to B counts as another version) is refused at the
+ * task's next run (`version-changed`) and its database is never opened by the runtime Keiko runs
+ * now (#4546). Its schedules can therefore never wake the task, and a wake never reaches the
+ * checkout that would remove the entry (#4698 review): each one the consent ledger names is listed as
  * removed, without its prompt, name or cadence, and no wake is ever due for it.
  */
 function removedSchedules(manifest: RetainedSessionManifest): readonly RetainedSchedule[] {
@@ -284,9 +286,10 @@ function compareIds(a: string, b: string): number {
 function schedulesOf(
   database: DatabaseSync,
   manifest: RetainedSessionManifest,
+  runtimeVersion: string | undefined,
 ): readonly RetainedSchedule[] {
   if (manifest.scheduleModes === undefined) return [];
-  if (manifest.runtimeVersion !== OPENCODE_PINNED_VERSION) return removedSchedules(manifest);
+  if (!retainedUnderRuntime(manifest, runtimeVersion)) return removedSchedules(manifest);
   return readSchedules(database, manifest);
 }
 
@@ -297,6 +300,7 @@ function schedulesOf(
 export function listRetainedSchedules(
   store: Pick<RetainedSessionStore, "readEntry">,
   taskId: string,
+  runtimeVersion: string | undefined,
 ): RetainedTaskSchedules | undefined {
   return store.readEntry(taskId, (database, manifest) => ({
     taskId,
@@ -305,7 +309,7 @@ export function listRetainedSchedules(
     ...(manifest.retainedByRunId === undefined
       ? {}
       : { retainedByRunId: manifest.retainedByRunId }),
-    schedules: schedulesOf(database, manifest),
+    schedules: schedulesOf(database, manifest, runtimeVersion),
   }));
 }
 
@@ -404,16 +408,19 @@ export function controlRetainedSchedule(
   scheduleId: string,
   action: RetainedScheduleAction,
   nowMs: number,
+  runtimeVersion: string | undefined,
 ): RetainedScheduleControlResult {
+  // An entry of another runtime lists its schedules as removed, so none of them can be changed.
   const current = store.readEntry(taskId, (database, manifest) => ({
     sessionId: manifest.sessionId,
-    status: hasScheduleTable(database)
-      ? (
-          database
-            .prepare("SELECT status FROM automation WHERE id = ? AND session_id = ?")
-            .get(scheduleId, manifest.sessionId) as { readonly status?: unknown } | undefined
-        )?.status
-      : undefined,
+    status:
+      retainedUnderRuntime(manifest, runtimeVersion) && hasScheduleTable(database)
+        ? (
+            database
+              .prepare("SELECT status FROM automation WHERE id = ? AND session_id = ?")
+              .get(scheduleId, manifest.sessionId) as { readonly status?: unknown } | undefined
+          )?.status
+        : undefined,
   }));
   if (current === undefined) return { ok: false, reason: "no-retained-state" };
   const refusal = controlRefusal(current.status, action);

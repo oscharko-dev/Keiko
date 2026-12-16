@@ -1,10 +1,12 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { AtlassianConnectorMetadata } from "@/lib/atlassian-connectors-api";
 
 import type { McpServerChoice } from "../../useMcpServerChoices";
-import { useCodingWorkbenchConnectors } from "./useCodingWorkbenchConnectors";
+import { offeredCodingWorkbenchPodTools } from "@/lib/coding-workbench-live-state";
+import { useCodingWorkbenchConnectors, withPodTools } from "./useCodingWorkbenchConnectors";
 
 const mocks = vi.hoisted(() => ({
   servers: {
@@ -17,6 +19,13 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../useMcpServerChoices", () => ({
   useMcpServerChoices: (): typeof mocks.servers => mocks.servers,
 }));
+const github = vi.hoisted(() => ({
+  list: vi.fn<() => Promise<readonly GitHubPodView[]>>(),
+}));
+vi.mock("@/lib/github-pods-api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/github-pods-api")>();
+  return { ...actual, listGitHubPods: (): Promise<readonly GitHubPodView[]> => github.list() };
+});
 
 const READY_POD = "d5f5681e-ce98-4c3c-b27e-51d707c9d018";
 const OTHER_POD = "0d6c5d3e-7a41-4f0e-9a52-3c1f8e4b7a10";
@@ -50,6 +59,7 @@ function pod(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  github.list.mockResolvedValue([]);
   mocks.servers = {
     servers: [
       { name: "wiki", state: "connected" },
@@ -97,16 +107,20 @@ describe("the Jira Pod the person picks for the next run", () => {
     expect(result.current.connectorScopes).toEqual(["issue-tracker.admin"]);
     pods = [pod(READY_POD, "Acme Jira", { verificationInProgress: true })];
     act(() => result.current.menu.onOpen?.());
-    await waitFor(() => expect(result.current.jiraPodId).toBeUndefined());
-    expect(result.current.connectorScopes).toBeUndefined();
+    await waitFor(() => expect(result.current.connectorScopes).toBeUndefined());
+    // The Pod pick stays chosen and shown as unavailable; only the grant goes (#4698).
+    expect(result.current.jiraPodId).toBe(READY_POD);
     pods = [pod(READY_POD, "Acme Jira")];
     act(() => result.current.menu.onOpen?.());
-    await waitFor(() => expect(result.current.jiraPodId).toBe(READY_POD));
+    await waitFor(() => expect(result.current.menu.pods[0]?.ready).toBe(true));
+    expect(result.current.jiraPodId).toBe(READY_POD);
     expect(result.current.menu.jiraAdministrationEnabled).toBe(false);
     expect(result.current.connectorScopes).toBeUndefined();
   });
 
-  it("drops administration after a failed Pod refresh and starts a new window without a selection", async () => {
+  // Coordinator decision (#4698 lab audit): a failed read proves nothing about the Pod, in a run as
+  // in a Chat, so the grant is kept, shown and removable, like the Pod pick.
+  it("keeps administration through a failed Pod refresh and starts a new window without a selection", async () => {
     const list = vi.fn(() => Promise.resolve([pod(READY_POD, "Acme Jira")]));
     const first = renderHook(() => useCodingWorkbenchConnectors(list));
     await waitFor(() => expect(first.result.current.menu.pods).toHaveLength(1));
@@ -115,11 +129,13 @@ describe("the Jira Pod the person picks for the next run", () => {
     expect(first.result.current.connectorScopes).toEqual(["issue-tracker.admin"]);
     list.mockRejectedValueOnce(new Error("Synthetic listing unavailable"));
     act(() => first.result.current.menu.onOpen?.());
-    await waitFor(() => expect(first.result.current.menu.failed).toBe(true));
-    expect(first.result.current.connectorScopes).toBeUndefined();
+    await waitFor(() => expect(first.result.current.menu.podsFailed).toBe(true));
+    expect(first.result.current.connectorScopes).toEqual(["issue-tracker.admin"]);
+    expect(first.result.current.menu.jiraAdministrationEnabled).toBe(true);
+    expect(first.result.current.jiraPodId).toBe(READY_POD);
     act(() => first.result.current.menu.onOpen?.());
-    await waitFor(() => expect(first.result.current.menu.loading).toBe(false));
-    expect(first.result.current.connectorScopes).toBeUndefined();
+    await waitFor(() => expect(first.result.current.menu.podsLoading).toBe(false));
+    expect(first.result.current.connectorScopes).toEqual(["issue-tracker.admin"]);
     first.unmount();
     const next = renderHook(() => useCodingWorkbenchConnectors(list));
     await waitFor(() => expect(next.result.current.menu.pods).toHaveLength(1));
@@ -136,8 +152,10 @@ describe("the Jira Pod the person picks for the next run", () => {
     );
     const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
 
-    await waitFor(() => expect(result.current.menu.loading).toBe(false));
-    expect(result.current.menu.pods).toEqual([{ id: READY_POD, name: "Unverified", ready: false }]);
+    await waitFor(() => expect(result.current.menu.podsLoading).toBe(false));
+    expect(result.current.menu.pods).toEqual([
+      { id: READY_POD, name: "Unverified", ready: false, baseUrl: "https://jira.example.invalid" },
+    ]);
     expect(result.current.jiraPodId).toBeUndefined();
     expect(result.current.menu.boundPodId).toBeUndefined();
   });
@@ -159,7 +177,9 @@ describe("the Jira Pod the person picks for the next run", () => {
     expect(result.current.menu.boundPodId).toBeUndefined();
   });
 
-  it("drops a pick that is no longer ready instead of sending it unseen", async () => {
+  // #4698: a pick that lost readiness stays chosen and shown as unavailable, so the start names it
+  // and the server refuses it with `jira-pod-unavailable`; it never leaves the run unseen.
+  it("keeps a pick that is no longer ready chosen instead of dropping it unseen", async () => {
     let pods = [pod(READY_POD, "Acme Jira"), pod(OTHER_POD, "Other Jira")];
     const list = vi.fn(() => Promise.resolve(pods));
     const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
@@ -173,11 +193,11 @@ describe("the Jira Pod the person picks for the next run", () => {
     });
 
     await waitFor(() => expect(result.current.menu.pods[0]?.ready).toBe(false));
-    expect(result.current.jiraPodId).toBeUndefined();
-    expect(result.current.menu.boundPodId).toBeUndefined();
+    expect(result.current.jiraPodId).toBe(READY_POD);
+    expect(result.current.menu.boundPodId).toBe(READY_POD);
   });
 
-  it("drops a pick whose verification is running again", async () => {
+  it("keeps a pick whose verification is running again chosen", async () => {
     let pods = [pod(READY_POD, "Acme Jira")];
     const list = vi.fn(() => Promise.resolve(pods));
     const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
@@ -190,7 +210,57 @@ describe("the Jira Pod the person picks for the next run", () => {
       window.dispatchEvent(new Event("focus"));
     });
 
+    await waitFor(() => expect(result.current.menu.pods[0]?.ready).toBe(false));
+    expect(result.current.jiraPodId).toBe(READY_POD);
+  });
+
+  it("keeps a dropped pick dropped when a later read lists the Pod again", async () => {
+    let pods = [pod(READY_POD, "Acme Jira")];
+    const list = vi.fn(() => Promise.resolve(pods));
+    const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
+    await waitFor(() => expect(result.current.menu.pods).toHaveLength(1));
+    act(() => result.current.menu.onPodChange(READY_POD));
+    pods = [];
+    act(() => result.current.menu.onOpen?.());
     await waitFor(() => expect(result.current.jiraPodId).toBeUndefined());
+    pods = [pod(READY_POD, "Acme Jira")];
+    act(() => result.current.menu.onOpen?.());
+    await waitFor(() => expect(result.current.menu.pods).toHaveLength(1));
+    expect(result.current.jiraPodId).toBeUndefined();
+  });
+
+  it("keeps a grant through a failed read, removable, and refuses a new grant from that read", async () => {
+    const list = vi.fn(() => Promise.resolve([pod(READY_POD, "Acme Jira")]));
+    const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
+    await waitFor(() => expect(result.current.menu.pods).toHaveLength(1));
+    act(() => result.current.menu.onPodChange(READY_POD));
+    act(() => result.current.menu.onJiraAdministrationChange?.(true));
+    list.mockRejectedValueOnce(new Error("Synthetic listing unavailable"));
+    act(() => result.current.menu.onOpen?.());
+    await waitFor(() => expect(result.current.menu.podsFailed).toBe(true));
+    expect(result.current.connectorScopes).toEqual(["issue-tracker.admin"]);
+    act(() => result.current.menu.onJiraAdministrationChange?.(false));
+    expect(result.current.connectorScopes).toBeUndefined();
+    // Switching it on again needs a read without failure (admitsNewPick).
+    act(() => result.current.menu.onJiraAdministrationChange?.(true));
+    expect(result.current.connectorScopes).toBeUndefined();
+    act(() => result.current.menu.onOpen?.());
+    await waitFor(() => expect(result.current.menu.failed).toBe(false));
+    act(() => result.current.menu.onJiraAdministrationChange?.(true));
+    expect(result.current.jiraPodId).toBe(READY_POD);
+    expect(result.current.connectorScopes).toEqual(["issue-tracker.admin"]);
+  });
+
+  it("drops a pick that a list read without failure no longer names", async () => {
+    let pods = [pod(READY_POD, "Acme Jira")];
+    const list = vi.fn(() => Promise.resolve(pods));
+    const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
+    await waitFor(() => expect(result.current.menu.pods).toHaveLength(1));
+    act(() => result.current.menu.onPodChange(READY_POD));
+    pods = [];
+    act(() => result.current.menu.onOpen?.());
+    await waitFor(() => expect(result.current.jiraPodId).toBeUndefined());
+    expect(result.current.menu.boundPodId).toBeUndefined();
   });
 
   it("never selects an id the listing did not offer", async () => {
@@ -266,25 +336,30 @@ describe("the MCP servers the person picks for the next run", () => {
 });
 
 describe("the connector menu state", () => {
-  it("reports loading while either list loads and failure when either fails", async () => {
+  // #4698 review: each list keeps its own state; nothing is saved here, so no save alert.
+  it("reports the MCP list's loading and failure as its own", async () => {
     const list = vi.fn(() => Promise.resolve([] as AtlassianConnectorMetadata[]));
     mocks.servers = { ...mocks.servers, loading: true };
     const { result, rerender } = renderHook(() => useCodingWorkbenchConnectors(list));
     await waitFor(() => expect(list).toHaveBeenCalled());
     expect(result.current.menu.loading).toBe(true);
-    expect(result.current.menu.failed).toBe(false);
+    expect(result.current.menu.serversFailed).toBe(false);
 
     mocks.servers = { ...mocks.servers, loading: false, failed: true };
     rerender();
     await waitFor(() => expect(result.current.menu.loading).toBe(false));
-    expect(result.current.menu.failed).toBe(true);
+    expect(result.current.menu.serversFailed).toBe(true);
+    expect(result.current.menu.podsFailed).toBe(false);
+    expect(result.current.menu.failed).toBe(false);
   });
 
-  it("reports a failed Pod listing", async () => {
+  it("reports a failed Pod listing as the Jira list's own", async () => {
     const list = vi.fn(() => Promise.reject(new Error("offline")));
     const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
-    await waitFor(() => expect(result.current.menu.failed).toBe(true));
-    expect(result.current.menu.loading).toBe(false);
+    await waitFor(() => expect(result.current.menu.podsFailed).toBe(true));
+    expect(result.current.menu.podsLoading).toBe(false);
+    expect(result.current.menu.serversFailed).toBe(false);
+    expect(result.current.menu.failed).toBe(false);
   });
 
   it("reads both lists again when the menu opens", async () => {
@@ -297,5 +372,76 @@ describe("the connector menu state", () => {
 
     expect(mocks.servers.reload).toHaveBeenCalledOnce();
     await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(reads));
+  });
+});
+
+// #4698: a list that failed or shows a Pod not ready never admits a new pick of that Pod.
+describe("a Jira or GitHub Pod pick from a list that cannot admit it", () => {
+  const GITHUB_POD = "9b0f3a52-1c7e-4d8a-b6f2-5e4c3a2b1d0f";
+  const gitHubPod = (connectionCurrent: boolean): GitHubPodView =>
+    ({ id: GITHUB_POD, displayName: "Acme GitHub", connectionCurrent }) as unknown as GitHubPodView;
+
+  it("never takes a new pick from a list that failed or shows the Pod not ready", async () => {
+    github.list.mockResolvedValue([gitHubPod(false)]);
+    const { result } = renderHook(() =>
+      useCodingWorkbenchConnectors(() =>
+        Promise.reject(new Error("Synthetic listing unavailable")),
+      ),
+    );
+    await waitFor(() => expect(result.current.menu.podsFailed).toBe(true));
+    await waitFor(() => expect(result.current.menu.github?.pods).toHaveLength(1));
+    act(() => result.current.menu.onPodChange(READY_POD));
+    act(() => result.current.menu.github?.onChange(GITHUB_POD));
+    expect(result.current.jiraPodId).toBeUndefined();
+    expect(result.current.githubPodId).toBeUndefined();
+  });
+});
+
+// #4698 review: a runtime that cannot serve Pods never gets one sent, and the menu says why.
+describe("the runtime's Pod capability", () => {
+  it("sends a picked Pod only where readiness said the runtime serves Pods", async () => {
+    const list = vi.fn(() => Promise.resolve([pod(READY_POD, "Acme Jira")]));
+    const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
+    await waitFor(() => expect(result.current.menu.pods).toHaveLength(1));
+    act(() => result.current.menu.onPodChange(READY_POD));
+    await waitFor(() => expect(result.current.jiraPodId).toBe(READY_POD));
+
+    expect(withPodTools(result.current, true)).toBe(result.current);
+    for (const podTools of [false, null] as const) {
+      const masked = withPodTools(result.current, podTools);
+      expect(masked).toMatchObject({
+        jiraPodId: undefined,
+        githubPodId: undefined,
+        knowledgeScopes: undefined,
+        connectorScopes: undefined,
+      });
+      expect(masked.menu).toMatchObject({
+        pods: [],
+        boundPodId: undefined,
+        github: undefined,
+        knowledge: undefined,
+        podsUnsupported: podTools === false,
+      });
+      expect(masked.menu.servers).toBe(result.current.menu.servers);
+    }
+  });
+
+  // #4698 lab audit: a Codex subscription run has no Pod tools whatever the sidecar's readiness said.
+  it("sends no Pod for a Codex subscription run and restores the pick on the managed gateway", async () => {
+    const list = vi.fn(() => Promise.resolve([pod(READY_POD, "Acme Jira")]));
+    const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
+    await waitFor(() => expect(result.current.menu.pods).toHaveLength(1));
+    act(() => result.current.menu.onPodChange(READY_POD));
+    await waitFor(() => expect(result.current.jiraPodId).toBe(READY_POD));
+    const offered = (runtimePreference: "managed-gateway" | "codex-subscription"): boolean | null =>
+      offeredCodingWorkbenchPodTools({ runtimePreference, podTools: true });
+
+    const codex = withPodTools(result.current, offered("codex-subscription"));
+    expect(codex.jiraPodId).toBeUndefined();
+    expect(codex.menu.podsUnsupported).toBe(true);
+
+    const managed = withPodTools(result.current, offered("managed-gateway"));
+    expect(managed.jiraPodId).toBe(READY_POD);
+    expect(managed.menu.podsUnsupported).toBeUndefined();
   });
 });

@@ -336,14 +336,20 @@ export function AttachButton({ model, onFiles }: AttachButtonProps): ReactNode {
 interface AttachRejectionAlertProps {
   readonly reason: AttachmentRejectionReason | undefined;
   readonly mimeType?: string | undefined;
+  /** A composer's shared notice class; without it the alert keeps its standalone card look. */
+  readonly className?: string | undefined;
 }
 
-export function AttachRejectionAlert({ reason, mimeType }: AttachRejectionAlertProps): ReactNode {
+export function AttachRejectionAlert({
+  reason,
+  mimeType,
+  className,
+}: AttachRejectionAlertProps): ReactNode {
   const t = useTranslate();
   const optionalT = useOptionalWidgetTranslate();
   if (reason === undefined) return null;
   return (
-    <div role="alert" className="attach-rejection-alert">
+    <div role="alert" className={className ?? "attach-rejection-alert"} data-state="danger">
       {rejectionMessageFor(reason, t, optionalT, mimeType)}
     </div>
   );

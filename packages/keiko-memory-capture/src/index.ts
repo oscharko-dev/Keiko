@@ -30,13 +30,18 @@ export {
   isRememberRequest,
 } from "./intent-explicit.js";
 export { extractSalientMemories, SALIENCE_FACT_TYPES } from "./salience.js";
+export {
+  DECISION_STATUSES,
+  REASON_MOODS,
+  REASON_POLARITIES,
+  REASON_SPEAKERS,
+} from "./decision-structure.js";
 export { sameFactWord } from "./fact-text.js";
 export { FACT_DROP_REASONS, mayResolvePreviousTurn } from "./fact-admission.js";
 export {
   FACT_CHANGE_BASES,
   FACT_RELATION_LABELS,
   factReplacedByStatement,
-  statesChangedFact,
   statesSameFact,
   type FactChangeBasis,
   type FactRelationLabel,

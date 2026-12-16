@@ -61,6 +61,26 @@ describe("MemoryActions", () => {
     expect(screen.queryByRole("button", { name: /approve|accept|correct|pin/i })).toBeNull();
   });
 
+  it.each(["certain", "possible"] as const)(
+    "passes on that a running Coding task keeps the deleted memory (%s)",
+    async (held) => {
+      const deleteImpl = vi.fn().mockResolvedValue({ deleted: true, liveCodingSessionKeeps: held });
+      const onRecordChange = vi.fn();
+      const user = userEvent.setup();
+      render(
+        <MemoryActions
+          record={makeRecord()}
+          onRecordChange={onRecordChange}
+          deleteImpl={deleteImpl}
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: "Delete this memory" }));
+
+      await waitFor(() => expect(onRecordChange).toHaveBeenCalledWith(null, held));
+    },
+  );
+
   it("deletes at once with no confirmation and reports the record as gone", async () => {
     const deleteImpl = vi.fn().mockResolvedValue({ deleted: true });
     const onRecordChange = vi.fn();
@@ -78,7 +98,7 @@ describe("MemoryActions", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await waitFor(() => {
       expect(deleteImpl).toHaveBeenCalledWith("mem-actions-1", undefined, makeRecord().updatedAt);
-      expect(onRecordChange).toHaveBeenCalledWith(null);
+      expect(onRecordChange).toHaveBeenCalledWith(null, undefined);
     });
   });
 
@@ -167,7 +187,7 @@ describe("MemoryActions", () => {
     await user.click(screen.getByRole("button", { name: "Delete this memory" }));
     await waitFor(() => {
       expect(deleteImpl).toHaveBeenCalledWith("mem-actions-1", undefined, makeRecord().updatedAt);
-      expect(onRecordChange).toHaveBeenCalledWith(null);
+      expect(onRecordChange).toHaveBeenCalledWith(null, undefined);
     });
   });
 
@@ -193,6 +213,30 @@ describe("MemoryActions", () => {
     });
   });
 
+  it("hands back the view's invalidation count a pin started under (#4698)", async () => {
+    const pinned = makeRecord({ pinned: true });
+    let epoch = 3;
+    const pinImpl = vi.fn().mockImplementation(async () => {
+      // Another tab's change arrives while the pin is under way.
+      epoch = 4;
+      return { memory: pinned };
+    });
+    const onRecordChange = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <MemoryActions
+        record={makeRecord({ pinned: false })}
+        onRecordChange={onRecordChange}
+        viewEpoch={() => epoch}
+        pinImpl={pinImpl}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /^Pin /u }));
+    await waitFor(() => {
+      expect(onRecordChange).toHaveBeenCalledWith(pinned, undefined, 3);
+    });
+  });
+
   it("unpins a pinned memory", async () => {
     const unpinned = makeRecord({ pinned: false });
     const unpinImpl = vi.fn().mockResolvedValue({ memory: unpinned });
@@ -213,6 +257,37 @@ describe("MemoryActions", () => {
       expect(unpinImpl).toHaveBeenCalledWith("mem-actions-1");
       expect(onRecordChange).toHaveBeenCalledWith(unpinned);
     });
+  });
+
+  // #4698: text changed elsewhere and not read again is shown by no control, not even a label.
+  it("neither names nor opens hidden text for correction", async () => {
+    const user = userEvent.setup();
+    const record = makeRecord();
+    render(<MemoryActions record={record} textHidden onRecordChange={vi.fn()} />);
+    for (const button of screen.getAllByRole("button")) {
+      expect(button.getAttribute("aria-label") ?? "").not.toContain(record.body);
+    }
+    expect(screen.getByRole("button", { name: "Pin" })).toBeInTheDocument();
+    const correct = screen.getByRole("button", { name: "Correct this memory" });
+    expect(correct).toHaveAttribute("aria-disabled", "true");
+    await user.click(correct);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText(record.body)).not.toBeInTheDocument();
+  });
+
+  it("keeps an open correction draft while the text hides and offers the text again once read", async () => {
+    const user = userEvent.setup();
+    const record = makeRecord();
+    const { rerender } = render(<MemoryActions record={record} onRecordChange={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Correct this memory" }));
+    rerender(<MemoryActions record={record} textHidden onRecordChange={vi.fn()} />);
+    expect(screen.getByRole("dialog", { name: "Correct memory" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    rerender(<MemoryActions record={record} onRecordChange={vi.fn()} />);
+    expect(screen.getByRole("button", { name: `Pin ${record.body}` })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Correct this memory" }));
+    expect(screen.getByRole("dialog", { name: "Correct memory" })).toBeInTheDocument();
   });
 
   it("opens the correction dialog and closes it via the cancel control", async () => {
@@ -252,6 +327,7 @@ describe("MemoryActions", () => {
       expect(JSON.parse(String(init.body))).toEqual({
         body: corrected.body,
         expectedUpdatedAt: 1_700_000_000_000,
+        expectedStatus: "accepted",
       });
     } finally {
       network.mockRestore();

@@ -205,9 +205,9 @@ test(`Files window shows Git status and opens diff ${TAG}`, async ({ page }) => 
   ).toBeVisible();
 
   await filesWindow.getByRole("button", { name: "View Git diff for package.json" }).click();
-  await expect(filesWindow.getByRole("region", { name: "Git diff: package.json" })).toContainText(
-    '{"name":"new"}',
-  );
+  await expect(
+    page.getByTestId("files-diff-viewer").getByRole("region", { name: "Git diff: package.json" }),
+  ).toContainText('{"name":"new"}');
   await expect
     .poll(() => statusRoots.includes(root), { message: "status fetched with selected root" })
     .toBe(true);
@@ -236,7 +236,9 @@ test(`Files window recognizes Git after entering a nested project ${TAG}`, async
     .getByRole("button", { name: "View Git diff for SpringAI Showcase/pom.xml" })
     .click();
   await expect(
-    filesWindow.getByRole("region", { name: "Git diff: SpringAI Showcase/pom.xml" }),
+    page
+      .getByTestId("files-diff-viewer")
+      .getByRole("region", { name: "Git diff: SpringAI Showcase/pom.xml" }),
   ).toContainText("+new");
   await expect
     .poll(() => statusRoots.includes(nested), { message: "status fetched with nested root" })

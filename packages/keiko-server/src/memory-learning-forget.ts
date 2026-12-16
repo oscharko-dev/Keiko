@@ -11,11 +11,20 @@ import {
   extractCandidatesFromUserText,
   isMemoryForgetReference,
 } from "@oscharko-dev/keiko-memory-capture";
-import type { MemoryId, MemoryProposalId } from "@oscharko-dev/keiko-contracts/memory";
+import type {
+  MemoryId,
+  MemoryProposalId,
+  MemoryRecord,
+  MemoryScope,
+} from "@oscharko-dev/keiko-contracts/memory";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 
 import type { UiHandlerDeps } from "./deps.js";
-import type { PendingLearningMessage } from "./store/chatMemoryLearning.js";
+import type {
+  MemoryLearningPosition,
+  PendingLearningErasure,
+  PendingLearningMessage,
+} from "./store/chatMemoryLearning.js";
 import {
   conversationMemoryScopes,
   type ConversationMemoryRuntimeContext,
@@ -25,6 +34,7 @@ import { forgetMemoryFromStatement } from "./memory-handlers.js";
 import {
   createMemoryForgetResolver,
   createMemoryTargetResolver,
+  forgetTargetNamesRecord,
 } from "./memory-target-resolver.js";
 
 export interface PendingForgetInput {
@@ -57,22 +67,23 @@ function learnedWhilePending(
   });
 }
 
-function pendingForgetTargets(
+interface NamedForgetTarget {
+  readonly target: string;
+  readonly scope: MemoryScope;
+}
+
+// What a Forget statement names, read by the same capture policy the message-time path uses. A
+// reference to the previous message ("Vergiss das") names nothing here: it left its own forget
+// record when it was written.
+function namedForgetTargets(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
-  input: PendingForgetInput,
-): ReadonlySet<MemoryId> {
-  const matched = new Set<MemoryId>();
-  const base = createMemoryForgetResolver(vault, {
-    scopes: conversationMemoryScopes(input.context),
-    conversationId: input.context.conversationId,
-    lastTurnStartedAt: () => undefined,
-    previousMessageId: () => undefined,
-    previousStatement: () => undefined,
-  });
-  const { context } = input;
+  content: string,
+  context: ConversationMemoryRuntimeContext,
+): readonly NamedForgetTarget[] {
+  const targets: NamedForgetTarget[] = [];
   extractCandidatesFromUserText(
-    input.statement.content,
+    content,
     {
       userId: context.userId,
       nowMs: Date.now(),
@@ -88,13 +99,33 @@ function pendingForgetTargets(
       // Every pending fact the name matches is forgotten: the person asked for it while none of
       // them existed, so there was nothing to ask back about.
       forgetResolver: (target, scope) => {
-        if (isMemoryForgetReference(target)) return [];
-        const ids = base(target, scope).filter((id) => learnedWhilePending(deps, vault, id, input));
-        for (const id of ids) matched.add(id);
-        return ids;
+        if (!isMemoryForgetReference(target)) targets.push({ target, scope });
+        return [];
       },
     }),
   );
+  return targets;
+}
+
+function pendingForgetTargets(
+  deps: UiHandlerDeps,
+  vault: MemoryVaultStore,
+  input: PendingForgetInput,
+): ReadonlySet<MemoryId> {
+  const base = createMemoryForgetResolver(vault, {
+    scopes: conversationMemoryScopes(input.context),
+    conversationId: input.context.conversationId,
+    lastTurnStartedAt: () => undefined,
+    previousMessageId: () => undefined,
+    previousStatement: () => undefined,
+  });
+  const matched = new Set<MemoryId>();
+  const named = namedForgetTargets(deps, vault, input.statement.content, input.context);
+  for (const { target, scope } of named) {
+    for (const id of base(target, scope)) {
+      if (learnedWhilePending(deps, vault, id, input)) matched.add(id);
+    }
+  }
   return matched;
 }
 
@@ -115,8 +146,56 @@ export function replayPendingForget(
   let failed = false;
   for (const id of pendingForgetTargets(deps, vault, input)) {
     const result = forgetMemoryFromStatement(deps, vault, id, input.correlationId);
-    if (result === "forgotten") forgotten += 1;
+    if (typeof result !== "string") forgotten += 1;
     if (result === "failed") failed = true;
   }
   return { forgotten, failed };
+}
+
+// More Forget statements than this waiting in one Chat refuse every fact of the turn, rather than
+// store one that an unread Forget may name.
+const MAX_PENDING_ERASURES = 256;
+
+export interface LaterErasureInput {
+  readonly context: ConversationMemoryRuntimeContext;
+  /** The pending turn being learned. */
+  readonly position: MemoryLearningPosition;
+}
+
+/**
+ * Whether a Forget the person wrote after this pending turn, in the same Chat and still waiting,
+ * names a fact learned from it. Read when the fact would be stored, so a fact the person asked to
+ * forget before it existed is never stored and never shown on its way to being erased (#4698).
+ */
+export function erasedByLaterForget(
+  deps: UiHandlerDeps,
+  input: LaterErasureInput,
+): (record: MemoryRecord) => boolean {
+  // Read again for every fact, so a Forget written meanwhile counts; each row is parsed once.
+  const parsed = new Map<string, readonly NamedForgetTarget[]>();
+  const targetsOf = (
+    vault: MemoryVaultStore,
+    row: PendingLearningErasure,
+  ): readonly NamedForgetTarget[] => {
+    let targets = parsed.get(row.id);
+    if (targets === undefined) {
+      targets = namedForgetTargets(deps, vault, row.content, input.context);
+      parsed.set(row.id, targets);
+    }
+    return targets;
+  };
+  return (record) => {
+    const store = deps.store.memoryLearning;
+    const vault = deps.memoryVault;
+    if (store === undefined || vault === undefined) return false;
+    const rows = store.listPendingErasures(
+      input.context.conversationId,
+      input.position,
+      MAX_PENDING_ERASURES + 1,
+    );
+    if (rows.length > MAX_PENDING_ERASURES) return true;
+    return rows.some((row) =>
+      targetsOf(vault, row).some(({ target }) => forgetTargetNamesRecord(target, record)),
+    );
+  };
 }

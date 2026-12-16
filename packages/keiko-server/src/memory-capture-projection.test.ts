@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CODING_WORKBENCH_MODES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import type {
   MemoryAuditEvent,
@@ -342,6 +342,28 @@ describe("memory capture projection", () => {
     expect(replayed[0]).not.toEqual(expect.objectContaining({ scope: OWN_SCOPE }));
   });
 
+  it.each([true, false])(
+    "enumerates the evidence store only once (prefix support: %s)",
+    (prefix) => {
+      const store = createInMemoryEvidenceStore();
+      const events = [captureEvent("first", 100), captureEvent("second", 86_400_000)];
+      for (const event of events) {
+        recordMemoryAudit({ evidenceStore: store, redactString: TEST_AUDIT_REDACT }, event);
+      }
+      const list = vi.fn(store.list);
+      const listByPrefix = vi.fn((value: string) =>
+        store.list().filter((id) => id.startsWith(value)),
+      );
+      const evidence = { ...store, list, ...(prefix ? { listByPrefix } : {}) };
+
+      expect(replayMemoryCaptureAuditLedger(evidence, 0).map((event) => event.eventId)).toEqual(
+        events.map((event) => event.eventId),
+      );
+      expect(list).toHaveBeenCalledTimes(prefix ? 0 : 1);
+      expect(listByPrefix.mock.calls).toEqual(prefix ? [["memory-audit-"]] : []);
+    },
+  );
+
   it("fails closed when a relevant audit manifest is tampered", () => {
     const store = createInMemoryEvidenceStore();
     recordMemoryAudit(
@@ -354,6 +376,19 @@ describe("memory capture projection", () => {
     store.put(runId ?? "", original.replace("auto-accepted", "captured"));
 
     expect(() => replayMemoryCaptureAuditLedger(store, 0)).toThrow(
+      MemoryCaptureProjectionReadError,
+    );
+  });
+
+  it("fails closed when an audit manifest disappears after the listing", () => {
+    const store = createInMemoryEvidenceStore();
+    recordMemoryAudit(
+      { evidenceStore: store, redactString: TEST_AUDIT_REDACT },
+      captureEvent("missing", 100),
+    );
+    const evidence = { ...store, get: (): undefined => undefined };
+
+    expect(() => replayMemoryCaptureAuditLedger(evidence, 0)).toThrow(
       MemoryCaptureProjectionReadError,
     );
   });

@@ -58,6 +58,35 @@ describe("pending learning pages", () => {
     expect(learning.listPending("other", 1)[0]?.learningSuppressed).toBeUndefined();
   });
 
+  it("keeps an erasure and an opt-out once noted, and lists erasures after a position (#4698)", () => {
+    using db = new DatabaseSync(":memory:");
+    seedTiedChat(db);
+    rewindSchemaFixture(db, 100);
+    runMigrations(db);
+    const store = createChatMemoryLearningStore(db);
+    const start = { timestamp: -2, rowid: 0 };
+    expect(store.listPendingErasures("c", start, 8)).toEqual([]);
+    const erasureOnly = { learning: false, erasure: true };
+    expect(store.markMessage("tie-4095", { surface: "desktop" }, erasureOnly)).toBe(true);
+    expect(store.markMessage("tie-4096", { surface: "voice" }, erasureOnly)).toBe(true);
+    // A later ordinary mark neither lets the opted-out turn be learned nor drops the erasure.
+    expect(store.markMessage("tie-4095", { surface: "desktop" })).toBe(true);
+    expect(store.listPending("c", 2)[0]).toMatchObject({
+      id: "tie-4095",
+      learningSuppressed: true,
+    });
+    const erasures = store.listPendingErasures("c", start, 8);
+    expect(erasures.map((erasure) => erasure.id)).toEqual(["tie-4095", "tie-4096"]);
+    const [first] = erasures;
+    if (first === undefined) throw new Error("expected an erasure");
+    expect(store.listPendingErasures("c", first.position, 8).map((row) => row.id)).toEqual([
+      "tie-4096",
+    ]);
+    expect(store.listPendingErasures("c", start, 1)).toHaveLength(1);
+    expect(store.listPendingErasures("other", start, 8)).toEqual([]);
+    expect(() => store.listPendingErasures("c", start, 0)).toThrow();
+  });
+
   it("preserves old marks and the first known source of a new mark across store reopens", () => {
     using db = new DatabaseSync(":memory:");
     seedTiedChat(db);

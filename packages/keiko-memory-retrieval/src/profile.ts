@@ -20,6 +20,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/memory";
 
 import { clipToTokenBudget, estimateTokens } from "./context.js";
+import { memorySourceSha256 } from "./source-digest.js";
 import { isMemorySuppressed } from "./suppression.js";
 import { DEFAULT_STALE_CONFIDENCE_THRESHOLD } from "./types.js";
 
@@ -60,6 +61,8 @@ export interface StandingProfileEntry {
   readonly text: string;
   readonly tokens: number;
   readonly pinned: boolean;
+  /** `memorySourceSha256` of the record the entry was rendered from (#4698 review). */
+  readonly sourceSha256: string;
 }
 
 export type StandingProfileDropReason =
@@ -139,6 +142,18 @@ function ineligibility(
   if (!isStandingFact(record)) return "not-standing-type";
   if (record.tags.includes(PROFILE_EXCLUDED_MEMORY_TAG)) return "excluded";
   return undefined;
+}
+
+/**
+ * Why a record may not stand in the profile now, or undefined when it may: the same rule the
+ * selection applies, for a send boundary that re-checks a line it already rendered (#4698 review).
+ */
+export function standingProfileIneligibility(
+  record: MemoryRecord,
+  nowMs: number,
+  staleConfidenceThreshold: number = DEFAULT_STALE_CONFIDENCE_THRESHOLD,
+): StandingProfileDropReason | undefined {
+  return ineligibility({ record, confirmations: 0 }, nowMs, staleConfidenceThreshold);
 }
 
 /** The fields that order the standing profile; also enough to order vault metadata before reads. */
@@ -234,6 +249,7 @@ export function selectStandingProfile(
         text,
         tokens: cost,
         pinned: record.pinned,
+        sourceSha256: memorySourceSha256(record),
       });
       tokens += cost;
     }

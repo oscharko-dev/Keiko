@@ -1,8 +1,9 @@
 "use client";
 
+import { formatClockTime } from "@/lib/format";
 import type { CSSProperties, ReactElement } from "react";
 
-import { useTranslate, type I18nTranslate } from "@/lib/i18n";
+import { useTranslate, type I18nTranslate, useLocale } from "@/lib/i18n";
 import type { MessageKey } from "@/lib/i18n-messages.en";
 
 import { useActivitySubscription, type ActivityEvent } from "../shared/activityBus";
@@ -35,8 +36,8 @@ function eventText(event: ActivityEvent, translate: I18nTranslate): string {
   return event.text ?? translate("activity.event.unknown");
 }
 
-function eventTime(time: number): string {
-  return new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+function eventTime(time: number, locale: string): string {
+  return formatClockTime(time, locale);
 }
 
 function TimelineEvent({
@@ -46,6 +47,7 @@ function TimelineEvent({
   readonly event: ActivityEvent;
   readonly translate: I18nTranslate;
 }): ReactElement {
+  const locale = useLocale();
   const style = { "--activity-color": KIND_COLOR[event.type] } as CSSProperties;
   return (
     <li className="tl-row" style={style}>
@@ -58,7 +60,7 @@ function TimelineEvent({
         <span className="tl-meta">
           {event.agent ?? event.tool ?? translate("activity.actor.workspace")}
           {" · "}
-          <time dateTime={new Date(event.time).toISOString()}>{eventTime(event.time)}</time>
+          <time dateTime={new Date(event.time).toISOString()}>{eventTime(event.time, locale)}</time>
         </span>
       </div>
     </li>

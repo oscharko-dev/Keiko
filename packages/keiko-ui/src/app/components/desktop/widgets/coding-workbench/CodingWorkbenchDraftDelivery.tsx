@@ -34,7 +34,7 @@ export function CodingWorkbenchDraftDelivery({
   reviewDraft = getCodingWorkbenchRuntimeDescriptionDraft,
 }: {
   readonly snapshot: CodingWorkbenchRuntimeSnapshot | undefined;
-  readonly onReviewDescription?: (target: WorkbenchDescriptionReviewTarget) => void;
+  readonly onReviewDescription?: ((target: WorkbenchDescriptionReviewTarget) => void) | undefined;
   readonly reviewDraft?: WorkbenchDescriptionDraftReader;
 }): ReactNode {
   const parsed = validateCodingWorkbenchRuntimeSnapshot(snapshot);

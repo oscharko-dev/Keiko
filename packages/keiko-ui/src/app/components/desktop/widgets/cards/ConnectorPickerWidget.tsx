@@ -44,7 +44,7 @@ import { isLiveConnectorKind } from "@/app/local-knowledge/connector-drag";
 import { PodIcon } from "@/app/local-knowledge/pod-icon";
 import KeikoSelect from "../../KeikoSelect";
 import { NATIVE_BLOCK_STYLE } from "../../native-element-styles";
-import { useKnowledgeCatalog } from "../../knowledge-catalog";
+import { isReadyCapsule, isReadyCapsuleSet, useKnowledgeCatalog } from "../../knowledge-catalog";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -90,21 +90,8 @@ function lifecycleLabel(
 //
 // Sets used to be passed through unfiltered, so a failed set — or one whose members had all been
 // deleted — was offered in the picker as a usable grounding source.
-const SELECTABLE_SET_READINESS: ReadonlySet<string> = new Set(["ready", "degraded"]);
-
-function isSelectableKnowledgePod(capsule: CapsuleListEntry): boolean {
-  return capsule.lifecycleState === "ready";
-}
-
-function isSelectableKnowledgePodSet(set: CapsuleSetListEntry): boolean {
-  if (set.capsuleCount <= 0) return false;
-  const readiness = set.knowledgePod?.readiness;
-  // No Knowledge Pod summary echoed by the server: the member count above is the only readiness
-  // signal available, and withholding every set on a missing-metadata response would hide sets that
-  // are in fact usable. The zero-member case — the one unusable state visible without a summary — is
-  // already excluded.
-  return readiness === undefined || SELECTABLE_SET_READINESS.has(readiness);
-}
+const isSelectableKnowledgePod = isReadyCapsule;
+const isSelectableKnowledgePodSet = isReadyCapsuleSet;
 
 // A load failure keeps the server's message; without one, ErrorState states the failure in the
 // user's language.

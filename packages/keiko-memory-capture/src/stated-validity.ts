@@ -65,7 +65,6 @@ const STATED_NAMED_DATES_RE = new RegExp(
   `${GERMAN_NAMED_DAY}|${ENGLISH_NAMED_DAY}|${MONTH_END}`,
   "giu",
 );
-const REASON_RE = /(?:^|[^\p{L}])(?:weil|denn|da|because|since)\s+([^.!?…\n]{3,300})/iu;
 
 // A stated day ends at midnight where the person lives. Keiko runs on their own machine, so its local
 // time zone is theirs; a UTC day would end hours early west of UTC and run into the next day east.
@@ -136,8 +135,4 @@ export function statedDateEnd(sentence: string, nowMs: number): number | null {
 export function statedValidUntil(sentence: string, nowMs: number): number | null {
   const end = statedDateEnd(sentence, nowMs);
   return end !== null && end > nowMs ? end : null;
-}
-
-export function statedReason(sentence: string): string | null {
-  return REASON_RE.exec(sentence)?.[1]?.trim() ?? null;
 }

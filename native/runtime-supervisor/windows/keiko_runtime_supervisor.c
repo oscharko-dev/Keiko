@@ -29,8 +29,11 @@
 #define JOB_MIB (1024u * 1024u)
 #define JOB_PROCESS_LIMIT 1024u
 #define JOB_PROCESS_OBSERVATION_INTERVAL_MS 1000u
+#define STEP_ADMISSION_WAIT_MS 15000u
 
-enum response_kind { RESPONSE_LAUNCHED = 1, RESPONSE_REAPED = 2, RESPONSE_ERROR = 3 };
+enum response_kind {
+  RESPONSE_LAUNCHED = 1, RESPONSE_REAPED = 2, RESPONSE_ERROR = 3, RESPONSE_STEP_PREPARED = 4
+};
 enum resource_reason {
   RESOURCE_NONE = 0,
   RESOURCE_MEMORY = 1,
@@ -38,6 +41,7 @@ enum resource_reason {
   RESOURCE_OBSERVATION_UNAVAILABLE = 3
 };
 enum error_code {
+  ERROR_NONE = 0,
   ERROR_PROTOCOL = 1,
   ERROR_JOB_CREATE = 2,
   ERROR_PROCESS_CREATE = 3,
@@ -67,7 +71,9 @@ enum error_code {
    * where no AppContainer process can start. */
   ERROR_NO_DESKTOP = 18,
   /* #4495: this image's own path is longer than a relayed tree's root may be started from. */
-  ERROR_IMAGE_PATH = 19
+  ERROR_IMAGE_PATH = 19,
+  /* A terminal control arrived while the verification step was still suspended. */
+  ERROR_STEP_STOPPED = 20
 };
 
 struct launch_request {
@@ -529,6 +535,68 @@ static wchar_t *relay_command_line(const wchar_t *self, const wchar_t *plan, con
   return line;
 }
 
+enum control_message {
+  CONTROL_CLEAR, CONTROL_INVALID, CONTROL_START, CONTROL_INTERRUPT, CONTROL_TERMINATE
+};
+
+static enum control_message read_control_message(int reject_partial) {
+  HANDLE control = (HANDLE)_get_osfhandle(3);
+  DWORD available = 0;
+  unsigned char header[KRP_HEADER_BYTES];
+  if (!PeekNamedPipe(control, NULL, 0, NULL, &available, NULL)) return CONTROL_INVALID;
+  if (available == 0) return CONTROL_CLEAR;
+  if (available < sizeof(header)) return reject_partial ? CONTROL_INVALID : CONTROL_CLEAR;
+  if (!read_exact(3, header, sizeof(header)) || memcmp(header, "KRC1", 4) != 0 ||
+      read_u16(header + 4) != KRP_VERSION || read_u32(header + 8) != 0) return CONTROL_INVALID;
+  switch (read_u16(header + 6)) {
+    case 1: return CONTROL_START;
+    case 2: return CONTROL_INTERRUPT;
+    case 3: return CONTROL_TERMINATE;
+    default: return CONTROL_INVALID;
+  }
+}
+
+static UINT control_exit_code(enum control_message control) {
+  return control == CONTROL_INTERRUPT ? 130u : 137u;
+}
+
+static enum control_message await_step_admission(void) {
+  enum control_message control = read_control_message(1);
+  if (control != CONTROL_CLEAR) return control == CONTROL_START ? CONTROL_INVALID : control;
+  if (!send_response(RESPONSE_STEP_PREPARED, NULL, 0)) return CONTROL_INVALID;
+  const ULONGLONG deadline = GetTickCount64() + STEP_ADMISSION_WAIT_MS;
+  while (GetTickCount64() < deadline) {
+    control = read_control_message(0);
+    if (control == CONTROL_START) {
+      /* START is valid only after the prepared response. A Stop already queued behind it wins. */
+      enum control_message pending = read_control_message(1);
+      if (pending == CONTROL_CLEAR) return CONTROL_START;
+      return pending == CONTROL_START ? CONTROL_INVALID : pending;
+    }
+    if (control != CONTROL_CLEAR) return control;
+    Sleep(10);
+  }
+  return CONTROL_INVALID;
+}
+
+static enum error_code resume_job_process(HANDLE job, const PROCESS_INFORMATION *process,
+                                          int stepped) {
+  if (stepped) {
+    /* A half-closed Windows stream can look empty. Only an affirmative host response admits the
+     * suspended root; once accepted, later control belongs to the running step. */
+    enum control_message control = await_step_admission();
+    if (control != CONTROL_START) {
+      /* No other process can have started in this job. Confirm the root is gone before revoking
+       * grants and deleting the profile. The host still owns its bounded escalation. */
+      if (!TerminateJobObject(job, control_exit_code(control)) ||
+          WaitForSingleObject(process->hProcess, INFINITE) != WAIT_OBJECT_0)
+        return ERROR_JOB_OBSERVE;
+      return control == CONTROL_INVALID ? ERROR_PROTOCOL : ERROR_STEP_STOPPED;
+    }
+  }
+  return ResumeThread(process->hThread) == (DWORD)-1 ? ERROR_PROCESS_CREATE : ERROR_NONE;
+}
+
 /* The container a launch runs in: the broker's (with its loopback capability) or, for a relayed
  * launch, one this supervisor created without any network capability (#4068, ADR-0043 D21). */
 struct confinement {
@@ -543,9 +611,10 @@ struct confinement {
   int verbatim_arguments;
 };
 
-static int launch_in_job(const struct launch_request *request, HANDLE job,
-                         PROCESS_INFORMATION *process, const struct confinement *confined,
-                         struct keiko_gateway_grants *grants, int *admission_refused) {
+static enum error_code launch_in_job(const struct launch_request *request, HANDLE job,
+                                      PROCESS_INFORMATION *process,
+                                      const struct confinement *confined,
+                                      struct keiko_gateway_grants *grants, int stepped) {
   STARTUPINFOEXW startup;
   SECURITY_CAPABILITIES capabilities = {0};
   /* Retained through CreateProcessW, like the attribute list that points at it. */
@@ -568,8 +637,12 @@ static int launch_in_job(const struct launch_request *request, HANDLE job,
     capabilities.Capabilities = capabilities.CapabilityCount != 0 ? held : NULL;
     /* AppContainer process creation needs LOCALAPPDATA even when the caller submits a
      * hermetic environment. Resolve it for this user; never trust a packet-supplied path. */
-    if (FAILED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, NULL, &appdata))) return 0;
-    if (!SetEnvironmentVariableW(L"LOCALAPPDATA", appdata)) { CoTaskMemFree(appdata); return 0; }
+    if (FAILED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, NULL, &appdata)))
+      return ERROR_PROCESS_CREATE;
+    if (!SetEnvironmentVariableW(L"LOCALAPPDATA", appdata)) {
+      CoTaskMemFree(appdata);
+      return ERROR_PROCESS_CREATE;
+    }
   }
   /* UpdateProcThreadAttribute retains this pointer through CreateProcessW. A callee-local array
    * expires when startup initialization returns, causing ERROR_INVALID_PARAMETER without inlining. */
@@ -593,22 +666,21 @@ static int launch_in_job(const struct launch_request *request, HANDLE job,
   }
   DWORD flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | CREATE_NEW_PROCESS_GROUP |
                 EXTENDED_STARTUPINFO_PRESENT;
-  BOOL created = FALSE;
+  enum error_code error = ERROR_PROCESS_CREATE;
   if (executable != NULL && cwd != NULL && line != NULL && environment != NULL &&
       initialize_startup_info(&startup, inherited, &job, confined ? &capabilities : NULL)) {
-    created = CreateProcessW(image, line, NULL, NULL, TRUE, flags, environment, cwd,
-                             &startup.StartupInfo, process);
-    if (!created && confined)
+    if (CreateProcessW(image, line, NULL, NULL, TRUE, flags, environment, cwd,
+                       &startup.StartupInfo, process)) {
+      error = gateway && !admit_gateway(gateway, job, request)
+                ? ERROR_GATEWAY_ADMIT : resume_job_process(job, process, stepped);
+      if (error == ERROR_GATEWAY_ADMIT || error == ERROR_PROCESS_CREATE)
+        TerminateJobObject(job, 127);
+    } else if (confined) {
       fprintf(stderr, "confined suspended spawn failed: %lu\n", GetLastError());
-    if (created && gateway && !admit_gateway(gateway, job, request)) *admission_refused = 1;
-    if (created && (*admission_refused || ResumeThread(process->hThread) == (DWORD)-1)) {
-      TerminateJobObject(job, 127);
-      created = FALSE;
     }
     DeleteProcThreadAttributeList(startup.lpAttributeList);
     free(startup.lpAttributeList);
   }
-  if (!created && process->hProcess != NULL) CloseHandle(process->hProcess);
   if (process->hThread != NULL) CloseHandle(process->hThread);
   free(executable);
   free(cwd);
@@ -620,26 +692,13 @@ static int launch_in_job(const struct launch_request *request, HANDLE job,
     SecureZeroMemory(environment, (wcslen(environment) + 2) * sizeof(wchar_t));
     free(environment);
   }
-  return created != FALSE;
+  return error;
 }
 
 static int process_control(HANDLE job) {
-  HANDLE control = (HANDLE)_get_osfhandle(3);
-  DWORD available = 0;
-  unsigned char header[KRP_HEADER_BYTES];
-  if (!PeekNamedPipe(control, NULL, 0, NULL, &available, NULL)) {
-    TerminateJobObject(job, 137);
-    return 0;
-  }
-  if (available < sizeof(header)) return 1;
-  if (!read_exact(3, header, sizeof(header)) || memcmp(header, "KRC1", 4) != 0 ||
-      read_u16(header + 4) != KRP_VERSION || read_u32(header + 8) != 0 ||
-      (read_u16(header + 6) != 2 && read_u16(header + 6) != 3)) {
-    TerminateJobObject(job, 137);
-    return 0;
-  }
-  TerminateJobObject(job, read_u16(header + 6) == 2 ? 130 : 137);
-  return 1;
+  enum control_message control = read_control_message(0);
+  if (control != CONTROL_CLEAR) TerminateJobObject(job, control_exit_code(control));
+  return control != CONTROL_INVALID && control != CONTROL_START;
 }
 
 /*
@@ -905,8 +964,8 @@ int wmain(int argc, wchar_t **argv) {
   int brokered = argc == 2 && wcscmp(argv[1], L"--gateway-supervised") == 0;
   /* #4068 (ADR-0043 D21): the same confinement without an installed broker or elevation. */
   int relayed = argc == 2 && wcscmp(argv[1], L"--relay-supervised") == 0;
-  /* #4496: one verification step as the tree's root, with no relay and no network at all. */
-  int stepped = argc == 2 && wcscmp(argv[1], L"--step-supervised") == 0;
+  /* The step mode requires explicit host admission. Older helpers reject this mode. */
+  int stepped = argc == 2 && wcscmp(argv[1], L"--step-supervised-v2") == 0;
   int confined = brokered || relayed || stepped;
   struct relay_container relay = {0};
   struct keiko_relay_plan plan = {0};
@@ -1045,10 +1104,10 @@ int wmain(int argc, wchar_t **argv) {
     send_error(ERROR_JOB_CREATE);
     goto cleanup;
   }
-  int admission_refused = 0;
-  if (!launch_in_job(&request, job, &process, confined ? &confinement : NULL,
-                     confined ? &grants : NULL, &admission_refused)) {
-    send_error(admission_refused ? ERROR_GATEWAY_ADMIT : ERROR_PROCESS_CREATE);
+  enum error_code launch_error = launch_in_job(&request, job, &process, confined ? &confinement : NULL,
+                                               confined ? &grants : NULL, stepped);
+  if (launch_error != ERROR_NONE) {
+    send_error(launch_error);
     goto cleanup;
   }
   /* A confined launch reports its sweeps as four counts: stale tree entries removed, and directories

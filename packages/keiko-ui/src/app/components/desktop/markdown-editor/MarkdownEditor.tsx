@@ -1,5 +1,7 @@
 "use client";
 
+import { formatCount } from "@/lib/format";
+import { useLocale } from "@/lib/i18n";
 import {
   useEffect,
   useLayoutEffect,
@@ -362,10 +364,11 @@ function MarkdownStatus({
   readonly count: number;
 }): ReactNode {
   const t = useTranslate();
+  const locale = useLocale();
   return (
     <div className={styles.cmpMdeStatus}>
       <output className={styles.cmpMdeNotice}>{notice}</output>
-      <span>{t("markdownEditor.characters", { count: count.toLocaleString() })}</span>
+      <span>{t("markdownEditor.characters", { count: formatCount(count, locale) })}</span>
     </div>
   );
 }

@@ -819,6 +819,16 @@ of this view and can never be spent by looking. An unpaired read returns the sin
 `{ session: "unpaired" }` projection before run resolution, independent of run, catalog or skill
 existence, and `CodingWorkbenchRuntimeSnapshot` carries none of it.
 
+## Memories-used channel (MemoriaViva in the Workbench)
+
+The memories a run used are the person's own memory text, so they ride the authenticated channel
+only: `GET /runs/:runId/memories` answers the paired operator with each memory's id, a redacted
+excerpt and how it came (`start` context or `recall`), read now within the run's own scopes, so a
+memory forgotten or moved since is no longer listed; `partial` says the run used more than the list
+holds. The list comes from one shared ledger, so it stays readable for a retained run after its
+actor retired. An unpaired read returns the single `{ session: "unpaired" }` projection before run
+resolution, and neither the snapshot, the SSE projection nor the Activity Log carries memory text.
+
 ## Slash-command channel (ADR-0137 D10, C02)
 
 The slash commands a run's runtime lists are the runtime's own untrusted display text, so they ride

@@ -685,6 +685,7 @@ describe("portable update staging", () => {
       stager.stage({
         candidate: candidate(archive),
         sessionId: "session-metadata-404",
+        correlationId: "correlation-session-metadata-404",
         targetVersion: TARGET_VERSION,
         installMode: portableMode(),
         runtimeFacts: { packageRoot: install.packageRoot },
@@ -713,6 +714,7 @@ describe("portable update staging", () => {
         {
           candidate: candidate(archive),
           sessionId: "session-oversized-stream",
+          correlationId: "correlation-session-oversized-stream",
           targetVersion: TARGET_VERSION,
           installMode: portableMode(),
         },
@@ -744,6 +746,7 @@ describe("portable update staging", () => {
       {
         candidate: candidate(archive),
         sessionId: "session-aborted-stream",
+        correlationId: "correlation-session-aborted-stream",
         targetVersion: TARGET_VERSION,
         installMode: portableMode(),
         signal: controller.signal,
@@ -776,6 +779,7 @@ describe("portable update staging", () => {
       stager.stage({
         candidate: candidate(archive),
         sessionId: "session-rebound-release",
+        correlationId: "correlation-session-rebound-release",
         targetVersion: TARGET_VERSION,
         installMode: portableMode(),
         runtimeFacts: { packageRoot: install.packageRoot },
@@ -809,6 +813,7 @@ describe("portable update staging", () => {
       stager.stage({
         candidate: candidate(archive),
         sessionId: "session-rebound-evidence",
+        correlationId: "correlation-session-rebound-evidence",
         targetVersion: TARGET_VERSION,
         installMode: portableMode(),
         runtimeFacts: { packageRoot: install.packageRoot },
@@ -835,6 +840,7 @@ describe("portable update staging", () => {
           portable: { ...snapshot.portable, checksumSha256: "f".repeat(64) },
         },
         sessionId: "session-rebound-checksum",
+        correlationId: "correlation-session-rebound-checksum",
         targetVersion: TARGET_VERSION,
         installMode: portableMode(),
         runtimeFacts: { packageRoot: install.packageRoot },
@@ -857,6 +863,7 @@ describe("portable update staging", () => {
       stager.stage({
         candidate: candidate(archive),
         sessionId: "session-low-disk",
+        correlationId: "correlation-session-low-disk",
         targetVersion: TARGET_VERSION,
         installMode: portableMode(),
         runtimeFacts: { packageRoot: install.packageRoot },
@@ -881,6 +888,7 @@ describe("portable update staging", () => {
       stager.stage({
         candidate: candidate(archive),
         sessionId: "session-missing-root",
+        correlationId: "correlation-session-missing-root",
         targetVersion: TARGET_VERSION,
         installMode: portableMode(),
         runtimeFacts: { packageRoot: join(base, "Programs", "Keiko", "app") },
@@ -903,6 +911,7 @@ describe("portable update staging", () => {
       stager.stage({
         candidate: candidate(archive),
         sessionId: "session-cancel-extraction",
+        correlationId: "correlation-session-cancel-extraction",
         targetVersion: TARGET_VERSION,
         installMode: portableMode(),
         runtimeFacts: { packageRoot: install.packageRoot },
@@ -931,6 +940,7 @@ describe("portable update staging", () => {
     const summary = await stager.stage({
       candidate: candidate(archive),
       sessionId: "session-1",
+      correlationId: "correlation-session-1",
       targetVersion: TARGET_VERSION,
       installMode: portableMode(),
       runtimeFacts: { packageRoot: install.packageRoot },
@@ -971,6 +981,7 @@ describe("portable update staging", () => {
       await stager.stage({
         candidate: selected,
         sessionId: "small-entry-progress",
+        correlationId: "correlation-small-entry-progress",
         targetVersion: TARGET_VERSION,
         installMode: portableMode(),
         runtimeFacts: { packageRoot: install.packageRoot },
@@ -1011,6 +1022,7 @@ describe("portable update staging", () => {
       stager.stage({
         candidate: candidate(archive),
         sessionId: `session-${fault}`,
+        correlationId: `correlation-${fault}`,
         targetVersion: TARGET_VERSION,
         installMode: portableMode(),
         runtimeFacts: { packageRoot: install.packageRoot },
@@ -1037,6 +1049,7 @@ describe("portable update staging", () => {
       stager.stage({
         candidate: candidate(archive),
         sessionId: "session-missing-non-target-archive",
+        correlationId: "correlation-session-missing-non-target-archive",
         targetVersion: TARGET_VERSION,
         installMode: portableMode(),
         runtimeFacts: { packageRoot: install.packageRoot },
@@ -1062,6 +1075,7 @@ describe("portable update staging", () => {
     const summary = await stager.stage({
       candidate: candidate(archive, [sidecar]),
       sessionId: "session-sidecar",
+      correlationId: "correlation-session-sidecar",
       targetVersion: TARGET_VERSION,
       installMode: portableMode(),
       runtimeFacts: { packageRoot: install.packageRoot },
@@ -1096,6 +1110,7 @@ describe("portable update staging", () => {
       stager.stage({
         candidate: candidate(archive, [sidecar]),
         sessionId: "session-sidecar-fail",
+        correlationId: "correlation-session-sidecar-fail",
         targetVersion: TARGET_VERSION,
         installMode: portableMode(),
         runtimeFacts: { packageRoot: install.packageRoot },
@@ -1124,6 +1139,7 @@ describe("portable update staging", () => {
       stager.stage({
         candidate: candidate(archive, [sidecar]),
         sessionId: "session-sidecar-stale-executable-digest",
+        correlationId: "correlation-session-sidecar-stale-executable-digest",
         targetVersion: TARGET_VERSION,
         installMode: portableMode(),
         runtimeFacts: { packageRoot: install.packageRoot },
@@ -1147,6 +1163,7 @@ describe("portable update staging", () => {
       stager.stage({
         candidate: candidate(archive),
         sessionId: "session-2",
+        correlationId: "correlation-session-2",
         targetVersion: TARGET_VERSION,
         installMode: portableMode(),
         runtimeFacts: { packageRoot: install.packageRoot },
@@ -1169,6 +1186,7 @@ describe("portable update staging", () => {
       stager.stage({
         candidate: candidate(archive),
         sessionId: "session-3",
+        correlationId: "correlation-session-3",
         targetVersion: TARGET_VERSION,
         installMode: portableMode(),
         runtimeFacts: { packageRoot: install.packageRoot },
@@ -1199,6 +1217,7 @@ describe("portable update staging", () => {
       stager.stage({
         candidate: candidate(archive),
         sessionId: "session-platform-fail",
+        correlationId: "correlation-session-platform-fail",
         targetVersion: TARGET_VERSION,
         installMode: portableMode(),
         runtimeFacts: { packageRoot: install.packageRoot },

@@ -425,14 +425,19 @@ describe("semantic candidate validity before the bounded sweep", () => {
 });
 
 describe("semantic candidate read window and history (#4223, audit A3)", () => {
-  it("is not filled by superseded records that are newer than the live one", async () => {
+  it("is not filled by superseded, expired or later records that are newer than the live one", async () => {
     const memoryDir = mkdtempSync(join(realpathSync(tmpdir()), "keiko-history-window-"));
     const vault = createMemoryVault({
       memoryDir,
       vaultKey: Buffer.alloc(32, 3),
       now: () => NOW_MS,
     });
-    const put = (id: string, status: MemoryRecord["status"], createdAt: number): void => {
+    const put = (
+      id: string,
+      status: MemoryRecord["status"],
+      createdAt: number,
+      validity: MemoryRecord["validity"] = { validFrom: 1 },
+    ): void => {
       const record: MemoryRecord = {
         id: memoryId(id),
         schemaVersion: "1",
@@ -446,7 +451,7 @@ describe("semantic candidate read window and history (#4223, audit A3)", () => {
           confidence: 1,
           capturedAt: 1,
         },
-        validity: { validFrom: 1 },
+        validity,
         createdAt,
         updatedAt: createdAt,
         pinned: false,
@@ -464,6 +469,15 @@ describe("semantic candidate read window and history (#4223, audit A3)", () => {
       put("live", "accepted", 1);
       for (let index = 0; index < 501; index += 1)
         put(`history-${String(index)}`, "superseded", 10 + index);
+      // Architecture audit: newer accepted memories whose validity ended, or that start later, take
+      // no place in the bounded read window either.
+      for (let index = 0; index < 501; index += 1) {
+        put(`expired-${String(index)}`, "accepted", 600 + index, {
+          validFrom: 1,
+          validUntil: NOW_MS - 1,
+        });
+        put(`later-${String(index)}`, "accepted", 1200 + index, { validFrom: NOW_MS + 1 });
+      }
       const signals = await collectSignals(vault);
       expect([...(signals.semanticById?.keys() ?? [])]).toEqual([memoryId("live")]);
     } finally {
