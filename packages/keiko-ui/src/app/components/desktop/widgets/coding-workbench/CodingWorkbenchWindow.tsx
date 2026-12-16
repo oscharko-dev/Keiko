@@ -4476,56 +4476,58 @@ function RecoveryPanel(props: RecoveryPanelProps): ReactNode {
         runId={snapshot.runId}
       />
       <RecoveryPanelFooter
-        panel={props}
+        toolStarted={props.anyToolStarted}
+        onNewTask={props.onNewTask}
+        newTaskDisabled={busy || props.newTaskPending || recovery.newTaskBlocked}
+        shownMode={state.requestedMode}
         recovery={recovery}
         snapshot={snapshot}
         titleId={titleId}
         retryDescriptionId={retryDescriptionId}
         retryPending={retryPending}
         cancelRetry={cancelRetry}
-        busy={busy}
       />
     </section>
   );
 }
 
 function RecoveryPanelFooter({
-  panel,
+  toolStarted,
+  onNewTask,
+  newTaskDisabled,
+  shownMode,
   recovery,
   snapshot,
   titleId,
   retryDescriptionId,
   retryPending,
   cancelRetry,
-  busy,
 }: {
-  readonly panel: RecoveryPanelProps;
+  readonly toolStarted: boolean | undefined;
+  readonly onNewTask: () => void;
+  readonly newTaskDisabled: boolean;
+  readonly shownMode: CodingWorkbenchMode;
   readonly recovery: RecoveryPanelState;
   readonly snapshot: CodingWorkbenchRuntimeSnapshot;
   readonly titleId: string;
   readonly retryDescriptionId: string | undefined;
   readonly retryPending: boolean;
   readonly cancelRetry: (() => void) | undefined;
-  readonly busy: boolean;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   return (
     <>
       {retryDescriptionId !== undefined && (
-        <RecoveryRetryAccess
-          id={retryDescriptionId}
-          shownMode={panel.state.requestedMode}
-          snapshot={snapshot}
-        />
+        <RecoveryRetryAccess id={retryDescriptionId} shownMode={shownMode} snapshot={snapshot} />
       )}
       <RecoveryTaskActions
         cancelRetry={cancelRetry}
-        onNewTask={panel.onNewTask}
-        newTaskDisabled={busy || panel.newTaskPending || recovery.newTaskBlocked}
+        onNewTask={onNewTask}
+        newTaskDisabled={newTaskDisabled}
       />
       <RecoverySummary
         titleId={titleId}
-        toolStarted={panel.anyToolStarted}
+        toolStarted={toolStarted}
         retryPending={retryPending}
         memoryWait={snapshot.startupMemoryWait}
         retryUnavailable={recovery.retryUnavailable}
@@ -4630,9 +4632,9 @@ function RecoverySummary({
   const next = newTaskBlocked
     ? "codingWorkbench.recovery.retryUnavailableNeedsAcknowledgement"
     : "codingWorkbench.recovery.retryUnavailable";
-  const summary = retryUnavailable
-    ? [t(activity), t(next)].join(" ")
-    : t(toolStarted === false ? "codingWorkbench.recovery.summaryNoAction" : activity);
+  const defaultMessage =
+    toolStarted === false ? "codingWorkbench.recovery.summaryNoAction" : activity;
+  const summary = retryUnavailable ? [t(activity), t(next)].join(" ") : t(defaultMessage);
   return (
     <output className={styles.summary} aria-atomic="true" aria-labelledby={titleId}>
       {retryPending

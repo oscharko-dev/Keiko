@@ -48,8 +48,7 @@ export function freshSessionNoticeOnDisplay(
     | undefined,
   shownTaskId: string | undefined,
 ): FreshSessionNoticeFields | undefined {
-  if (snapshot === null || snapshot === undefined || snapshot.freshSessionReason === undefined)
-    return undefined;
+  if (snapshot?.freshSessionReason === undefined) return undefined;
   if (shownTaskId === undefined || snapshot.conversationId !== shownTaskId) return undefined;
   return {
     freshSessionReason: snapshot.freshSessionReason,
