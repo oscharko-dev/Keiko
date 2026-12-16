@@ -3766,13 +3766,15 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   read in every common wording ("means", "here means", "is short for", "by CI we mean",
   "customer interview (CI)"). It is another meaning when other words spell the same letters, such as
   "customer interview" for `CI`. Established expansions are a closed list that covers the major
-  European languages; a similar spelling is not enough. A wording that the list does not know is
-  only unrecognized. Unquoted it is neutral. Quoted it counts as literal text, unless the text itself
+  European languages; a similar spelling is not enough. A colon or a dash
+  alone defines nothing, because "CI: cache invalidation" is a heading. A wording that the list does
+  not know is only unrecognized. Unquoted it is neutral. Quoted it counts as literal text, unless the text itself
   spells the established expansion out, or the quotation shares a word with it or is written in
   another script. A stated other meaning holds for every mention in the text, before and after it,
   except for a mention with its own technical proof, such as "CI as infrastructure" or
   "continuous integration (CI)". `Go` needs positive evidence of a name wherever a verb can stand: at
-  the start of a clause, after "now" or "please", and after "you can". A finite verb, a list, a
+  the start of a sentence, after "now", "please" or "you can", and after a condition, a request or a
+  finished statement. A finite verb, a list, a
   question without a command, or a number after it is such evidence. A name in backticks is a topic.
   A name in quotation marks is one when the sentence goes on with it, as in 'the "CI" job'; a
   quotation that only ends a phrase is literal text.

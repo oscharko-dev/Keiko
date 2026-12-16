@@ -35,6 +35,8 @@ const DEFINITIONS = [
   "X is the acronym of {meaning}.",
   "X refers to {meaning}.",
   "X stands here for {meaning}.",
+  "X is our {meaning}.",
+  "X is the {meaning}.",
   "X, short for {meaning}, is old.",
   "X (short for {meaning}) is old.",
   "By X we mean {meaning}.",
@@ -45,13 +47,11 @@ const DEFINITIONS = [
   "X, aka {meaning}, is old.",
   "**X** means **{meaning}**.",
   "X [{meaning}] is old.",
-  "X → {meaning}",
   "{meaning}, abbreviated X, is old.",
   "X meint hier {meaning}.",
   "X heißt bei uns {meaning}.",
   "Unter X verstehen wir {meaning}.",
   'X = "{meaning}"',
-  "X: {meaning}.",
   'The "{meaning}" (X) notes are old.',
   "{meaning} (X) notes are old.",
   "{meaning}, kurz X, ist alt.",
@@ -115,6 +115,8 @@ describe("the interface names", () => {
   it.each([
     ["Which UI label conventions apply?", "UI retains the present view."],
     ["What are our UX icon rules?", "UX follows the handbook."],
+    ["The UI tab is slow.", "UI retains the present view."],
+    ["Der UI-Button ist neu.", "UI retains the present view."],
   ])("own their interface nouns in %s", (query, fact) => {
     expect(sharedCodingInformativeWordCountInText(query, fact)).toBe(1);
   });
@@ -135,6 +137,12 @@ describe("words that do not belong to the name", () => {
       "X is no button.",
       "In X, buttons are tested how?",
       "Explain **X**.",
+      "Our first option was X.",
+      "Use this option: X.",
+      "On the login screen X is irrelevant.",
+      "When I click merge X starts.",
+      "Teach us how X works.",
+      "What does X mean during migrations?",
       "_X_ rules apply.",
       'X is "flaky" again. Why?',
       "X is `slow` today.",
@@ -159,6 +167,10 @@ describe("a label", () => {
       "The label should be X.",
       "Button label: X",
       "Clicking on X does nothing.",
+      "Click Save, then X.",
+      "Click here: X.",
+      "Click Save, X and Close.",
+      "Klicke auf Speichern, dann auf X.",
       "X was a button once.",
       "The X tab is grey.",
       "X (button) is green.",
@@ -180,6 +192,7 @@ describe("a marked name", () => {
       "In the '90s we had none. Does X run?",
       "“Build“ is red. Does X run?",
       "‚Build‘ ist rot. Läuft X noch?",
+      'Er sagte „Klick auf "OK"“. Läuft X noch?',
     ]),
   )("is read in %s", (query, name) => {
     expect(recalls(query, name)).toBe(true);
@@ -229,6 +242,14 @@ describe("Go where a verb can stand", () => {
     "We are good to Go.",
     "Ready to Go?",
     "Let it Go.",
+    "Go live next week?",
+    "Go/No-Go meeting notes?",
+    "Looks good, Go for it.",
+    "Tests are green, Go celebrate.",
+    "Don't Go overboard.",
+    "How did it Go?",
+    "Squash the commits and Go celebrate.",
+    "Merge it after lunch when Prettier passes, Go celebrate.",
     "Do we have a Go from legal?",
     "When is the Go-Live?",
     "Wann ist der Go-Live?",
@@ -265,8 +286,35 @@ describe("Go where a verb can stand", () => {
     "We use Rust, Go.",
     "We use postgres and Go.",
     "The Go worker was rewritten.",
+    "We use Rust for tools and Go for services. Why?",
+    "We use python and Go in production.",
+    "How do docker and Go interact?",
+    "For new services, Go or Rust?",
+    "Last year, Go code replaced Python.",
+    "Docker, Go, Kubernetes: which one do we pin?",
+    "Stack: postgres, Go, redis.",
+    "Wir nutzen python und Go in Produktion.",
+    "Why are the Go and Rust services slow?",
+    "We like the Go we write.",
+    "Das Go in unserem Monorepo ist alt.",
+    "Go: version 1.22 is pinned.",
+    "Go: error handling rules",
+    "### Go: naming rules",
+    "Our game servers and Go workers share a cache.",
+    "Teach us Go.",
   ])("has it in %s", (query) => {
     expect(recalls(query, "Go")).toBe(true);
+  });
+});
+
+// A heading and a definition have the same form here, so the punctuation alone proves nothing.
+describe("a heading with the same initials", () => {
+  it.each([
+    ["CI: cache invalidation. What did we decide?", "CI"],
+    ["DB - disk backups", "DB"],
+    ["QA → queue alerts", "QA"],
+  ] as const)("keeps the name in %s", (query, name) => {
+    expect(recalls(query, name)).toBe(true);
   });
 });
 

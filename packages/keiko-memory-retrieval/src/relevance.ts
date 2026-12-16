@@ -290,11 +290,11 @@ const LABEL_WORDS = new Set(
 );
 // The other established meaning of the language's name.
 const BOARD_GAME_WORDS = new Set(tokenize("game games brettspiel brettspiele spiel spiele"));
+const PLAY_FORMS = new Set(
+  tokenize("play plays played playing spielen spielst spielt spielte spielten gespielt"),
+);
 // Directly before the name these words say that it is played.
-const PLAYED_NAME_CUES = new Set([
-  ...BOARD_GAME_WORDS,
-  ...tokenize("play plays played playing spielen spielst spielt spielte spielten gespielt"),
-]);
+const PLAYED_NAME_CUES = new Set([...BOARD_GAME_WORDS, ...PLAY_FORMS]);
 const GERMAN_PLAY_FORMS = new Set(tokenize("spielen gespielt"));
 const APPROVAL_ARTICLES: ReadonlySet<string> = new Set("a the ein das".split(" "));
 const TECHNICAL_TOPIC_WORDS = new Set(
@@ -364,6 +364,19 @@ const DESCRIPTION_MODIFIERS: ReadonlySet<string> = new Set(
 // is an auxiliary or carries an inflected ending. Plural nouns share the English one, and they follow
 // only a name as well. Adverbs with such an ending do follow the verb.
 // Words that open a request. Directly after one of them "Go" starts a clause, as at a sentence start.
+const CLAUSE_CONDITIONS: ReadonlySet<string> = new Set(
+  "if when while once after before until unless wenn während sobald falls nachdem bevor".split(" "),
+);
+// "Fix the lint and Go celebrate" joins two requests. "Use python and Go" names two objects.
+const REQUEST_VERBS: ReadonlySet<string> = new Set(
+  (
+    "fix run test build merge push commit rebase deploy finish wait stop start clean format lint " +
+    "install open close update remove delete add revert restart refactor rename"
+  ).split(" "),
+);
+const OBJECT_REQUESTS: ReadonlySet<string> = new Set(
+  "use compare explain describe define inspect prefer show like".split(" "),
+);
 const CLAUSE_LEAD_INS: ReadonlySet<string> = new Set(
   (
     "now please then okay ok so well first next finally afterwards also just yes no hey hi thanks " +
@@ -375,7 +388,7 @@ const CLAUSE_LEAD_INS: ReadonlySet<string> = new Set(
 // What a person is told to "go" and do. A name is rarely followed by one of these.
 const COMMAND_VERBS: ReadonlySet<string> = new Set(
   (
-    "to ahead back through over check fix see look find get make read open update remove delete add " +
+    "to live ahead back through over check fix see look find get make read open update remove delete add " +
     "ask tell verify inspect review try refactor rename investigate ensure confirm resolve repair " +
     "replace write create show explain search"
   ).split(" "),
@@ -402,10 +415,6 @@ const NAMING_NOUNS: ReadonlySet<string> = new Set(
 const OWNERSHIP_LINKS: ReadonlySet<string> = new Set(["has", "hat"]);
 const PARTITIVE_LINKS: ReadonlySet<string> = new Set(["of", "von"]);
 const PROJECT_LINKS: ReadonlySet<string> = new Set("in within for im fur".split(" "));
-const PLACE_LINKS: ReadonlySet<string> = new Set([
-  ...PROJECT_LINKS,
-  ..."on at under unlike like among auf bei unter".split(" "),
-]);
 const TOPIC_SCOPE_LINKS: ReadonlySet<string> = new Set([
   ...PROJECT_LINKS,
   ..."at from of on to with an bei mit nach von zu".split(" "),
@@ -443,6 +452,8 @@ const CAPTION_WORDS = new Set(
     "button buttons caption captions label labels knopf schaltfläche schaltflächen beschriftung",
   ),
 );
+// Elements that show the name as their text. An option or a screen is something else as well.
+const TEXT_CARRIERS = new Set([...CAPTION_WORDS, ...tokenize("checkbox icon menu tab toggle")]);
 // Inside a phrase these words start the next one: "the language our game uses".
 const PHRASE_START_WORDS: ReadonlySet<string> = new Set([
   ...DIRECT_DETERMINERS,
@@ -486,6 +497,7 @@ const DEFINITION_PATTERN = new RegExp(
 );
 const DEFINITION_WORDS = 12;
 // A label says the name: "the button labelled CI", "Auf dem Button steht CI".
+const ACTION_LINKS: ReadonlySet<string> = new Set("then next dann danach".split(" "));
 const CAPTION_VERBS: ReadonlySet<string> = new Set(
   "be say says said reads labelled labeled called named titled steht lautet namens".split(" "),
 );
@@ -494,7 +506,7 @@ const CAPTION_FILLERS: ReadonlySet<string> = new Set("text name should must will
 const NAMING_PREFIXES: ReadonlySet<string> = new Set(
   "short kurz abbreviated abgekurzt called genannt".split(" "),
 );
-const SPEAKERS: ReadonlySet<string> = new Set("i you we they let us".split(" "));
+const SPEAKERS: ReadonlySet<string> = new Set("i you we they it let us".split(" "));
 // Only a verb forms these compounds: "the Go-Live", "a go-ahead".
 const COMPARISON_LINKS: ReadonlySet<string> = new Set("vs versus".split(" "));
 const READY_WORDS: ReadonlySet<string> = new Set("good ready set".split(" "));
@@ -538,6 +550,17 @@ function isOpeningMark(text: string, start: number): boolean {
   );
 }
 
+const MAX_QUOTATION_LOOKAHEAD = 200;
+
+/** „Build" may close with a straight mark, unless its own closing mark still follows. */
+function closingMarks(text: string, start: number): string | undefined {
+  const mark = text.charAt(start);
+  const closing = SHORT_TOPIC_QUOTES.get(mark);
+  if (mark !== "„" || closing === undefined) return closing;
+  const ahead = text.slice(start + 1, start + MAX_QUOTATION_LOOKAHEAD);
+  return /^[^„.!?\n]*[“”]/u.test(ahead) ? "“”" : closing;
+}
+
 /** Whether the mark closes the quotation instead of standing inside a word. */
 function isClosingMark(text: string, start: number, closing: string): boolean {
   const mark = text.charAt(start);
@@ -551,7 +574,7 @@ function codingQuotations(text: string): CodingQuotation[] {
   for (const match of text.matchAll(/['"“”„‚‘’`]/gu)) {
     const start = match.index;
     if (opening === undefined) {
-      const closing = isOpeningMark(text, start) ? SHORT_TOPIC_QUOTES.get(match[0]) : undefined;
+      const closing = isOpeningMark(text, start) ? closingMarks(text, start) : undefined;
       if (closing !== undefined) opening = { start, closing };
     } else if (isClosingMark(text, start, opening.closing)) {
       quotations.push({
@@ -573,6 +596,8 @@ interface CodingContext {
   readonly offset: number;
   readonly quotations: readonly CodingQuotation[];
   readonly isQuestion: boolean;
+  /** Whether "when" or "if" opens this part of the sentence. */
+  readonly isConditional: boolean;
 }
 
 function* codingContexts(text: string): Iterable<CodingContext> {
@@ -580,6 +605,7 @@ function* codingContexts(text: string): Iterable<CodingContext> {
   let offset = 0;
   let firstQuote = 0;
   let quoteIndex = 0;
+  let isConditional = false;
   for (const boundary of text.matchAll(CODING_CONTEXT_BOUNDARY)) {
     let quote = quotations[quoteIndex];
     while (quote !== undefined && quote.end <= boundary.index) {
@@ -592,7 +618,9 @@ function* codingContexts(text: string): Iterable<CodingContext> {
       offset,
       quotations: quotations.slice(firstQuote, quoteIndex),
       isQuestion: boundary[0] === "?",
+      isConditional,
     };
+    isConditional = CLAUSE_CONDITIONS.has(boundary[0].toLowerCase());
     offset = boundary.index + boundary[0].length;
     firstQuote = quoteIndex;
   }
@@ -601,6 +629,7 @@ function* codingContexts(text: string): Iterable<CodingContext> {
     offset,
     quotations: quotations.slice(firstQuote),
     isQuestion: false,
+    isConditional,
   };
 }
 
@@ -638,6 +667,9 @@ interface CodingMention {
   readonly isQuestion: boolean;
   /** Whether an interface action before the name is still open, so that the name can be its operand. */
   readonly isActionOpen: boolean;
+  readonly isConditional: boolean;
+  /** The first word of the clause that ends before the name. */
+  readonly clauseStart: number;
   /** Whether the words before the role define the name ("means", "is short for"). */
   readonly defines?: boolean;
 }
@@ -840,6 +872,8 @@ function topicTail(mention: CodingMention, tail: number | undefined): CodingMent
 /** The role after any definitional wording, wherever it starts in the clause after the name. */
 function definedRole(mention: CodingMention): CodingMention | undefined {
   const { sentence, words, next, end } = mention;
+  // "What does CI mean during migrations?" asks for the meaning.
+  if (isAskedSubject(mention)) return undefined;
   const spoken = words
     .slice(next, next + DEFINITION_WORDS)
     .map((_, offset) => `${codingWord(words, next + offset)} `)
@@ -1169,19 +1203,16 @@ function isOtherExpansion(role: CodingMention): boolean {
   return spellsOtherMeaning(spelling, expansionWords(role, spelling.length));
 }
 
-/** "CI (customer interview)", 'CI = "customer interview"' and a whole line "CI: customer interview". */
-function hasOtherGlossAfter(mention: CodingMention, spelling: string): boolean {
+/**
+ * "CI (customer interview)" and 'CI = "customer interview"'. A colon or a dash is no definition:
+ * "CI: cache invalidation" is a heading.
+ */
+function hasOtherGlossAfter(mention: CodingMention): boolean {
   const { sentence, words, next, end } = mention;
   const following = words[next];
   if (following === undefined) return false;
   const gap = sentence.slice(end, following.index);
-  if (/^\s*(?:[([]|==?)\s*["'“„‘`]?$/u.test(gap)) return isOtherExpansion(mention);
-  return (
-    /^\s*(?::|->|→|\s[-–—]\s)\s*["'“„‘`]?$/u.test(gap) &&
-    words.length - next === spelling.length &&
-    !COMMAND_VERBS.has(codingWord(words, next)) &&
-    isOtherExpansion(mention)
-  );
+  return /^\s*(?:[([]|==?)\s*["'“„‘`]?$/u.test(gap) && isOtherExpansion(mention);
 }
 
 /** "customer interview (CI)" and "customer interview, kurz CI" */
@@ -1205,7 +1236,7 @@ function hasOtherGlossBefore(mention: CodingMention, spelling: string): boolean 
 function hasOtherGloss(mention: CodingMention, spelling: string): boolean {
   return (
     CANONICAL_DEFINITIONS.has(spelling) &&
-    (hasOtherGlossAfter(mention, spelling) || hasOtherGlossBefore(mention, spelling))
+    (hasOtherGlossAfter(mention) || hasOtherGlossBefore(mention, spelling))
   );
 }
 
@@ -1221,6 +1252,17 @@ function hasEstablishedGloss(mention: CodingMention, spelling: string): boolean 
   );
 }
 
+/** "CI is our customer interview": an article and exactly one word for each letter. */
+function namesOneThing(role: CodingMention): boolean {
+  const { words, next, index } = role;
+  const letters = words[index]?.[0].length ?? 0;
+  return (
+    DEFINITION_LINKS.has(codingWord(words, next - 1)) &&
+    PROJECT_DETERMINERS.has(codingWord(words, next)) &&
+    expansionWords(role, letters).length === letters
+  );
+}
+
 /** Whether an attached role gives the name a meaning of its own, such as "customer interview". */
 function hasOtherDefinition(role: CodingMention): boolean {
   const { sentence, words, next, end } = role;
@@ -1229,7 +1271,7 @@ function hasOtherDefinition(role: CodingMention): boolean {
   const quote = role.quotations.get(end + gap.length - gap.trimStart().length);
   const link = codingWord(words, next - 1);
   const defines = role.defines === true || MEANING_LINKS.has(link) || /^f[ou]r$/u.test(link);
-  if (quote === undefined) return defines && isOtherExpansion(role);
+  if (quote === undefined) return (defines || namesOneThing(role)) && isOtherExpansion(role);
   // "CI is "flaky"" describes it. Only a wording that spells the name defines it there.
   return defines ? isOtherQuotation(role, quote.content) : isOtherExpansion(role);
 }
@@ -1249,8 +1291,8 @@ function isDescribedName(mention: CodingMention, gap: string): boolean {
   const following = codingWord(words, next);
   return (
     /^\s*\(\s*$/u.test(gap) ||
-    // "Go: how do we pin it?" has a heading; "Go: fix the tests" has not.
-    (/^\s*:\s*$/u.test(gap) && FUNCTION_WORDS.has(following)) ||
+    // "Go: error handling rules" has a heading; "Go: fix the tests" has not.
+    (/^\s*:\s*$/u.test(gap) && words.length - next > 1 && !precedesCommandVerb(mention)) ||
     (/^,\s+$/u.test(gap) && RELATIVE_WORDS.has(following)) ||
     (COORDINATORS.has(following) && DIRECT_DETERMINERS.has(codingWord(words, next + 1)))
   );
@@ -1276,16 +1318,55 @@ function followsLeadIn({ sentence, words, index }: CodingMention): boolean {
 }
 
 /**
- * Whether a new clause can start at the name: after a comma, after "and" unless it joins two names,
- * and after "you can" or "let's".
+ * Whether a request can start at the name, so that "Go" would be its verb. The clause before it
+ * decides: a condition, a request or a finished statement can be followed by one. "We use python and
+ * Go" and "For new services, Go" cannot.
  */
 function canStartClause(mention: CodingMention): boolean {
   const { sentence, words, index, start } = mention;
   const previous = words[index - 1];
-  if (previous === undefined || sentence.slice(endOfWord(previous), start).includes(","))
-    return true;
+  if (previous === undefined) return true;
+  if (sentence.slice(endOfWord(previous), start).includes(",")) {
+    return followsCondition(mention) || followsRequest(mention) || followsStatement(mention);
+  }
   if (!COORDINATORS.has(codingWord(words, index - 1))) return followsSpeaker(mention);
-  return words[mention.next] !== undefined && !/^\p{Lu}/u.test(words[index - 2]?.[0] ?? "");
+  return words[mention.next] !== undefined && followsRequest(mention);
+}
+
+/** "If the build passes, Go", "With Prettier passing, Go" */
+function followsCondition(mention: CodingMention): boolean {
+  const { words, index, clauseStart, isConditional } = mention;
+  const first = codingWord(words, clauseStart);
+  if (isConditional || CLAUSE_CONDITIONS.has(first)) return true;
+  if (CLAUSE_CONDITIONS.has(codingWord(words, 0))) return true;
+  return first === "with" && codingWord(words, index - 1).endsWith("ing");
+}
+
+/** "Fix the lint and Go", "Squash the commits and Go" */
+function followsRequest({ words, index, clauseStart }: CodingMention): boolean {
+  let first = clauseStart;
+  while (first < index && CLAUSE_LEAD_INS.has(codingWord(words, first))) first += 1;
+  // "Docker and Go" has no object, so the first word is the other name.
+  if (index - first < 3) return false;
+  const verb = codingWord(words, first);
+  if (REQUEST_VERBS.has(verb)) return true;
+  const object = codingWord(words, first + 1);
+  return (
+    !FUNCTION_WORDS.has(verb) &&
+    !OBJECT_REQUESTS.has(verb) &&
+    !TOPIC_SCOPE_LINKS.has(verb) &&
+    (DIRECT_DETERMINERS.has(object) || OBJECT_PRONOUNS.has(object))
+  );
+}
+
+const MAX_STATEMENT_WORDS = 16;
+
+/** "Tests are green, Go" */
+function followsStatement({ words, index, clauseStart }: CodingMention): boolean {
+  const first = Math.max(clauseStart, index - MAX_STATEMENT_WORDS);
+  return words
+    .slice(first, index)
+    .some((_, offset) => FINITE_AUXILIARIES.has(codingWord(words, first + offset)));
 }
 
 /** "You can Go", "let's Go" */
@@ -1293,6 +1374,9 @@ function followsSpeaker({ words, index }: CodingMention): boolean {
   const word = codingWord(words, index - 1);
   const before = codingWord(words, index - 2);
   if (word === "s") return before === "let";
+  if (word === "us") return before === "let";
+  // "Don't Go overboard"
+  if (word === "t") return before === "don" || before === "didn";
   if (word === "let") return false;
   return SPEAKERS.has(word) || (SPEAKERS.has(before) && FINITE_AUXILIARIES.has(word));
 }
@@ -1306,15 +1390,21 @@ function precedesCommandVerb({ words, next }: CodingMention): boolean {
   const verb = codingWord(words, index);
   const object = codingWord(words, index + 1);
   if (COMMAND_VERBS.has(verb)) return true;
+  if (OBJECT_PRONOUNS.has(object) && verb === "for") return true;
+  return isContentVerb(verb) && startsObject(object);
+}
+
+function isContentVerb(word: string): boolean {
   return (
-    !FUNCTION_WORDS.has(verb) &&
-    !PHRASE_START_WORDS.has(verb) &&
-    !TOPIC_SCOPE_LINKS.has(verb) &&
-    !isFiniteVerb(verb) &&
-    (DIRECT_DETERMINERS.has(object) ||
-      PROJECT_DETERMINERS.has(object) ||
-      OBJECT_PRONOUNS.has(object))
+    !FUNCTION_WORDS.has(word) &&
+    !PHRASE_START_WORDS.has(word) &&
+    !TOPIC_SCOPE_LINKS.has(word) &&
+    !isFiniteVerb(word)
   );
+}
+
+function startsObject(word: string): boolean {
+  return DIRECT_DETERMINERS.has(word) || PROJECT_DETERMINERS.has(word) || OBJECT_PRONOUNS.has(word);
 }
 
 /** "Go and Rust are fast" and "Go, Rust and Java are pinned" list the name with others. */
@@ -1336,35 +1426,42 @@ function isListedSubject({ sentence, words, next, end }: CodingMention): boolean
   return false;
 }
 
-/** "Rust, Go and Python", "We use Rust, Go." and "Our stack: Go, Rust" list the name with others. */
-function isListItem({ sentence, words, index, next, start, end }: CodingMention): boolean {
+/** "Rust, Go and Python", "postgres, Go, redis" and "Our stack: Go, Rust" list the name with others. */
+function isListItem(mention: CodingMention): boolean {
+  const { sentence, words, index, next, start, end, clauseStart } = mention;
   const previous = words[index - 1];
   if (previous === undefined) return false;
   const gap = sentence.slice(endOfWord(previous), start);
   const isValue = /^\s*:\s+$/u.test(gap);
-  if (!isValue && !(index > 1 && gap.includes(",") && /^\p{Lu}/u.test(previous[0]))) return false;
+  // The item before is one word, or it ends with a name: "We use Rust, Go."
+  const isFollower =
+    gap.includes(",") &&
+    !followsLeadIn(mention) &&
+    (index - clauseStart === 1 || /^\p{Lu}/u.test(previous[0]));
+  return (isValue || isFollower) && continuesList(sentence, words, next, end);
+}
+
+function continuesList(sentence: string, words: CodingWords, next: number, end: number): boolean {
   const item = COORDINATORS.has(codingWord(words, next)) ? next + 1 : next;
   const following = words[item];
   if (following === undefined) return true;
-  const joined = item !== next || sentence.slice(end, following.index).includes(",");
-  return joined && /^\p{Lu}/u.test(following[0]);
+  const isJoined = item !== next || sentence.slice(end, following.index).includes(",");
+  const after = words[item + 1];
+  const isOneWord =
+    after === undefined || /[,:]/u.test(sentence.slice(endOfWord(following), after.index));
+  return isJoined && (isOneWord || /^\p{Lu}/u.test(following[0]));
+}
+
+/** "Rust and Go check types" joins two names although a command verb follows. */
+function joinsNames({ words, index }: CodingMention): boolean {
+  return (
+    COORDINATORS.has(codingWord(words, index - 1)) && /^\p{Lu}/u.test(words[index - 2]?.[0] ?? "")
+  );
 }
 
 function gapBefore(sentence: string, words: CodingWords, index: number): string {
   const previous = words[index - 1];
   return previous === undefined ? "" : sentence.slice(endOfWord(previous), words[index]?.index);
-}
-
-/** "In our stack, Go worker pools help": a place comes first, then a subject of several words. */
-function isPlacedSubject(mention: CodingMention): boolean {
-  const { sentence, words, index, next } = mention;
-  let first = index - 1;
-  while (first > 0 && !/[,:;—–]/u.test(gapBefore(sentence, words, first))) first -= 1;
-  if (!PLACE_LINKS.has(codingWord(words, first)) || precedesCommandVerb(mention)) return false;
-  const following = [0, 1, 2, 3, 4].map((offset) => codingWord(words, next + offset));
-  if (TOPIC_SCOPE_LINKS.has(following[0] ?? ""))
-    return following.some((word) => FINITE_AUXILIARIES.has(word));
-  return following.slice(0, 3).every((word) => word !== "" && !TOPIC_SCOPE_LINKS.has(word));
 }
 
 /** Whether the words before the capital show a name. Where a verb can stand they do not. */
@@ -1375,7 +1472,9 @@ function hasNamePosition(mention: CodingMention): boolean {
   if (previous === undefined) return false;
   const gap = sentence.slice(endOfWord(previous), start);
   if (!/^,?[\t\p{Zs}]+$/u.test(gap) || followsLeadIn(mention)) return false;
-  return !canStartClause(mention) || (gap.includes(",") && isPlacedSubject(mention));
+  if (canStartClause(mention)) return false;
+  const isBoundary = gap.includes(",") || COORDINATORS.has(codingWord(words, index - 1));
+  return !isBoundary || joinsNames(mention) || !precedesCommandVerb(mention);
 }
 
 /** "Go version?", "Go 1.22" and "Go-Service" cannot be a request. */
@@ -1407,10 +1506,15 @@ function hasNominalSuffix(mention: CodingMention, following: RegExpExecArray): b
 
 /** Whether the sentence around the capital shows a name, where a verb could not stand. */
 function isWrittenName(mention: CodingMention): boolean {
-  const { sentence, words, next, end } = mention;
   if (hasNamePosition(mention) || isListedSubject(mention)) return true;
-  const following = words[next];
-  if (following === undefined) return mention.isQuestion;
+  const following = mention.words[mention.next];
+  if (following === undefined) return mention.isQuestion && !followsSpeaker(mention);
+  return isFollowedAsName(mention, following);
+}
+
+/** Whether the words after the capital could not follow a verb. */
+function isFollowedAsName(mention: CodingMention, following: RegExpExecArray): boolean {
+  const { sentence, end } = mention;
   const gap = sentence.slice(end, following.index);
   const possessive = /^['’]$/u.test(gap) && following[0] === "s";
   return (
@@ -1450,7 +1554,7 @@ function isPlayedName(mention: CodingMention): boolean {
   if (matchesCodingWord(words, next, GERMAN_PLAY_FORMS)) return true;
   if (!hasHorizontalGap(sentence, endOfWord(previous), start)) return false;
   const link = codingWord(words, index - 1);
-  if (COORDINATORS.has(link)) return matchesCodingWord(words, index - 3, PLAYED_NAME_CUES);
+  if (COORDINATORS.has(link)) return matchesCodingWord(words, index - 3, PLAY_FORMS);
   const cue = PARTITIVE_LINKS.has(link) ? index - 2 : index - 1;
   return matchesCodingWord(words, cue, PLAYED_NAME_CUES) && !isScopeNoun(mention, cue);
 }
@@ -1461,26 +1565,34 @@ function isVerbalNoun(mention: CodingMention): boolean {
   if (!isGoMention(mention)) return false;
   const following = words[next];
   const gap = following === undefined ? "" : sentence.slice(end, following.index);
-  if (/^[-‐‑]$/u.test(gap) && VERB_COMPOUNDS.has(codingWord(words, next))) return true;
+  if (/^[-‐‑/]$/u.test(gap) && VERB_COMPOUNDS.has(codingWord(words, next))) return true;
   return isVerbIdiom(mention) || isApproval(mention, following, gap);
 }
 
-/** "good to Go", "let it Go" */
+/** "good to Go", "let it Go", "a No-Go" */
 function isVerbIdiom({ words, index }: CodingMention): boolean {
   const link = codingWord(words, index - 1);
   const before = codingWord(words, index - 2);
+  if (link === "no") return true;
   return (link === "to" && READY_WORDS.has(before)) || (link === "it" && before === "let");
 }
 
-/** "give it a Go": the article has no other noun. */
+/** "give it a Go", "the Go from legal": the article has no other noun. */
 function isApproval(
   { words, index, next }: CodingMention,
   following: RegExpExecArray | undefined,
   gap: string,
 ): boolean {
-  if (!APPROVAL_ARTICLES.has(codingWord(words, index - 1))) return false;
-  if (following === undefined || TOPIC_SCOPE_LINKS.has(codingWord(words, next))) return true;
-  return /^\s+$/u.test(gap) && informativeWords(following[0], FUNCTION_WORDS).length === 0;
+  const article = codingWord(words, index - 1);
+  if (!APPROVAL_ARTICLES.has(article)) return false;
+  const link = codingWord(words, next);
+  if (link === "from" || link === "von") return true;
+  if (article === "the" || article === "das" || COORDINATORS.has(link)) return false;
+  return (
+    following === undefined ||
+    TOPIC_SCOPE_LINKS.has(link) ||
+    (/^\s+$/u.test(gap) && informativeWords(following[0], FUNCTION_WORDS).length === 0)
+  );
 }
 
 function hasOtherPhrase(mention: CodingMention): boolean {
@@ -1555,7 +1667,9 @@ function attachedLabelNoun(
   mention: CodingMention,
 ): { word: RegExpExecArray; index: number } | undefined {
   const { sentence, words, next, end } = mention;
-  if (isAskedSubject(mention)) return undefined;
+  // An icon or a tab is what the UI and the UX are about.
+  if (INTERFACE_NAMES.has(words[mention.index]?.[0] ?? "") || isAskedSubject(mention))
+    return undefined;
   let previousEnd = end;
   let index = next;
   let word = words[index];
@@ -1576,10 +1690,7 @@ function isPhraseGap(gap: string): boolean {
 
 /** "The CI launch button starts" names a button; "the UI button color" names a color. */
 function headsNamePhrase(mention: CodingMention, index: number): boolean {
-  if (headsItsPhrase(mention, index)) return true;
-  // An icon or a label is what the UI and the UX are about.
-  const spelling = mention.words[mention.index]?.[0] ?? "";
-  return !INTERFACE_NAMES.has(spelling) && isFiniteVerb(mention.words[index + 1]?.[0] ?? "");
+  return headsItsPhrase(mention, index) || isFiniteVerb(mention.words[index + 1]?.[0] ?? "");
 }
 
 function hasAttachedLabel(mention: CodingMention, cue: number | undefined): boolean {
@@ -1596,7 +1707,7 @@ function isCaption({ sentence, words }: CodingMention, cue: number): boolean {
   if (!DEFINITION_LINKS.has(link) && !CAPTION_VERBS.has(link)) return false;
   const skipped = CAPTION_FILLERS.has(codingWord(words, cue - 1)) ? cue - 2 : cue - 1;
   return (
-    matchesCodingWord(words, skipped, LABEL_WORDS) &&
+    matchesCodingWord(words, skipped, TEXT_CARRIERS) &&
     areAdjacentWords(sentence, words[cue - 1], words[cue])
   );
 }
@@ -1604,7 +1715,7 @@ function isCaption({ sentence, words }: CodingMention, cue: number): boolean {
 /** "Button label: CI" and "the button CI is green" */
 function isLabelName({ sentence, words, index, next, start }: CodingMention): boolean {
   const label = words[index - 1];
-  if (label === undefined || !matchesCodingWord(words, index - 1, LABEL_WORDS)) return false;
+  if (label === undefined || !matchesCodingWord(words, index - 1, TEXT_CARRIERS)) return false;
   const gap = sentence.slice(endOfWord(label), start);
   if (/^\s*:\s*$/u.test(gap)) return true;
   const following = codingWord(words, next);
@@ -1654,7 +1765,10 @@ function codingMention(
   word: RegExpExecArray,
   index: number,
   quote: CodingQuotation | undefined,
-  surroundings: Pick<CodingMention, "quotations" | "isExplained" | "isQuestion" | "isActionOpen">,
+  surroundings: Pick<
+    CodingMention,
+    "quotations" | "isExplained" | "isQuestion" | "isActionOpen" | "isConditional" | "clauseStart"
+  >,
 ): CodingMention | undefined {
   const start = quote === undefined ? word.index : quote.start;
   const end = quote === undefined ? endOfWord(word) : quote.end;
@@ -1761,13 +1875,23 @@ function readTopic(
   return evidence === "proven" || hasEstablishedGloss(mention, spelling) ? "proven" : "topic";
 }
 
+/** "When I click merge CI starts": the name has its own finite verb, so it is no operand. */
+function isStatementSubject({ sentence, words, next, end }: CodingMention): boolean {
+  const following = words[next];
+  return (
+    following !== undefined &&
+    hasHorizontalGap(sentence, end, following.index) &&
+    isFiniteVerb(following[0])
+  );
+}
+
 /** Whether the text uses the name as a name, outside an interface action and a literal quotation. */
 function isWrittenTopic(
   mention: CodingMention,
   spelling: string,
   quote: CodingQuotation | undefined,
 ): boolean {
-  if (mention.isActionOpen) return false;
+  if (mention.isActionOpen && !isStatementSubject(mention)) return false;
   if (quote !== undefined && !isMarkedName(mention, spelling, quote)) return false;
   return CANONICAL_DEFINITIONS.has(spelling) || isCodeSpan(mention) || isWrittenName(mention);
 }
@@ -1819,15 +1943,35 @@ function opensAction(words: CodingWords, index: number): boolean {
   );
 }
 
-/** Whether the word starts a new statement, which the action before it does not reach. */
+/** "Click Save, then CI" goes on with the action; "I clicked rerun, but CI fails" does not. */
 function closesAction(sentence: string, words: CodingWords, index: number): boolean {
-  const previous = words[index - 1];
-  const word = words[index];
-  if (previous === undefined || word === undefined) return false;
+  const word = codingWord(words, index);
+  if (FINITE_AUXILIARIES.has(word)) return true;
+  const gap = gapBefore(sentence, words, index);
+  if (/[;—–]/u.test(gap)) return true;
   return (
-    /[,;:—–]/u.test(sentence.slice(endOfWord(previous), word.index)) ||
-    FINITE_AUXILIARIES.has(codingWord(words, index))
+    gap.includes(",") &&
+    !ACTION_LINKS.has(word) &&
+    !COORDINATORS.has(word) &&
+    !isCodingAlias(words[index]?.[0] ?? "")
   );
+}
+
+type WordPosition = Pick<CodingMention, "isActionOpen" | "clauseStart">;
+
+const FIRST_POSITION: WordPosition = { isActionOpen: false, clauseStart: 0 };
+
+/** What stands before each word: an open interface action, and the clause that ends there. */
+function wordPositions(sentence: string, words: CodingWords): readonly WordPosition[] {
+  let isActionOpen = false;
+  let nextClause = 0;
+  return words.map((_, index) => {
+    const clauseStart = nextClause;
+    if (/[,;:—–]/u.test(gapBefore(sentence, words, index))) nextClause = index;
+    isActionOpen =
+      opensAction(words, index) || (isActionOpen && !closesAction(sentence, words, index));
+    return { isActionOpen, clauseStart };
+  });
 }
 
 type TopicReadings = Map<string, Set<TopicReading>>;
@@ -1852,11 +1996,9 @@ function collectSentenceTopics(
   const quotationsByStart = new Map(quotations.map((quote) => [quote.start, quote]));
   let quoteIndex = 0;
   let quote = quotations[quoteIndex];
-  let isActionOpen = false;
+  const positions = wordPositions(sentence, words);
   for (const [index, word] of words.entries()) {
     const [spelling] = word;
-    isActionOpen =
-      opensAction(words, index) || (isActionOpen && !closesAction(sentence, words, index));
     if (!isCodingAlias(spelling)) continue;
     while (quote !== undefined && word.index >= quote.end) {
       quoteIndex += 1;
@@ -1873,7 +2015,8 @@ function collectSentenceTopics(
       quotations: quotationsByStart,
       isExplained,
       isQuestion: context.isQuestion,
-      isActionOpen,
+      isConditional: context.isConditional,
+      ...(positions[index] ?? FIRST_POSITION),
     });
     if (mention !== undefined)
       addReading(readings, spelling, readTopic(mention, spelling, quotation));
