@@ -341,10 +341,18 @@ describe("npm runtime admission failure evidence", () => {
       runtimeStartupFsOperation,
       runtimeStartupPathRole,
     };
+    const runtimeStartupPathDisposition = "outside-known-roots";
+    const unmatched = {
+      ...event,
+      runtimeStartupPathRole: undefined,
+      runtimeStartupPathDisposition,
+    };
     try {
       const lines = [
-        { ...event, message: privateText, path: privateText },
-        { ...event, correlationId: "another-start" },
+        { ...event, message: privateText, path: privateText, runtimeStartupPathDisposition },
+        unmatched,
+        { ...unmatched, runtimeStartupPathDisposition: privateText },
+        { ...unmatched, correlationId: "another-start" },
         {
           ...event,
           runtimeStartupFsOperation: privateText,
@@ -373,6 +381,21 @@ describe("npm runtime admission failure evidence", () => {
           runtimeStartupFailure,
           runtimeStartupFsOperation,
           runtimeStartupPathRole,
+        },
+        {
+          op,
+          diagnosticOperation,
+          runRelated: true,
+          runtimeStartupFailure,
+          runtimeStartupFsOperation,
+          runtimeStartupPathDisposition,
+        },
+        {
+          op,
+          diagnosticOperation,
+          runRelated: true,
+          runtimeStartupFailure,
+          runtimeStartupFsOperation,
         },
         { op, diagnosticOperation, runRelated: false },
         {

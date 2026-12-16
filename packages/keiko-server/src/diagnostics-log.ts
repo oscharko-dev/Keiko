@@ -67,10 +67,19 @@ export const RUNTIME_STARTUP_PATH_ROLES = [
 ] as const;
 export type RuntimeStartupPathRole = (typeof RUNTIME_STARTUP_PATH_ROLES)[number];
 
+const RUNTIME_STARTUP_PATH_DISPOSITIONS = [
+  "omitted",
+  "unsupported-form",
+  "outside-known-roots",
+  "conflicting",
+] as const;
+type RuntimeStartupPathDisposition = (typeof RUNTIME_STARTUP_PATH_DISPOSITIONS)[number];
+
 export interface RuntimeStartupFields {
   readonly runtimeStartupFailure?: RuntimeStartupFailure | undefined;
   readonly runtimeStartupFsOperation?: RuntimeStartupFsOperation | undefined;
   readonly runtimeStartupPathRole?: RuntimeStartupPathRole | undefined;
+  readonly runtimeStartupPathDisposition?: RuntimeStartupPathDisposition | undefined;
 }
 
 function diagnosticRuntimeStartupFields(record: ServerDiagnosticRecord): RuntimeStartupFields {
@@ -81,13 +90,20 @@ function diagnosticRuntimeStartupFields(record: ServerDiagnosticRecord): Runtime
     runtimeStartupFailure === "filesystem-access-denied"
       ? RUNTIME_STARTUP_FS_OPERATIONS.find((value) => value === record.runtimeStartupFsOperation)
       : undefined;
+  const runtimeStartupPathRole =
+    runtimeStartupFsOperation === undefined
+      ? undefined
+      : RUNTIME_STARTUP_PATH_ROLES.find((value) => value === record.runtimeStartupPathRole);
   return {
     runtimeStartupFailure,
     runtimeStartupFsOperation,
-    runtimeStartupPathRole:
-      runtimeStartupFsOperation === undefined
+    runtimeStartupPathRole,
+    runtimeStartupPathDisposition:
+      runtimeStartupFsOperation === undefined || runtimeStartupPathRole !== undefined
         ? undefined
-        : RUNTIME_STARTUP_PATH_ROLES.find((value) => value === record.runtimeStartupPathRole),
+        : RUNTIME_STARTUP_PATH_DISPOSITIONS.find(
+            (value) => value === record.runtimeStartupPathDisposition,
+          ),
   };
 }
 
@@ -165,6 +181,12 @@ const SERVER_DIAGNOSTIC_FAILURE_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: false,
       values: RUNTIME_STARTUP_PATH_ROLES,
+    },
+    runtimeStartupPathDisposition: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: RUNTIME_STARTUP_PATH_DISPOSITIONS,
     },
     diagnosticOutcome: {
       type: "string",

@@ -8,6 +8,7 @@ import {
   type RuntimeStartupFsOperation,
   type RuntimeStartupPathRole,
 } from "../diagnostics-log.js";
+import { isWindowsLocalDriveFilePath } from "../windowsHostPath.js";
 
 export const CODING_RUNTIME_MAX_LINE_BYTES = 8 * 1024;
 const CODING_RUNTIME_MAX_SUMMARY_BYTES = 1_073_741_824;
@@ -84,11 +85,15 @@ const FILESYSTEM_STARTUP_ERROR =
 const FILESYSTEM_STARTUP_PATHS = /^ '([^'\r\n]+)'(?: -> '([^'\r\n]+)')?\s*$/u;
 
 function windowsStartupPath(value: string | undefined): string | undefined {
-  if (value === undefined || !/^[a-z]:[\\/]/iu.test(value)) return undefined;
-  const segments = value.slice(3).split(/[\\/]/u);
-  if (segments.some((segment) => /[. ]$/u.test(segment) || /[:*?"<>|\p{Cc}]/u.test(segment)))
+  if (value === undefined) return undefined;
+  // Compare only a canonical drive-local spelling after the DOS extended prefix.
+  const path = /^\\\\\?\\[A-Za-z]:\\/u.test(value) ? value.slice(4) : value;
+  if (!isWindowsLocalDriveFilePath(path)) return undefined;
+  const segments = path.slice(3).split(/[\\/]/u);
+  if (segments.some((segment) => /[. ]$/u.test(segment) || /[*?"<>|\p{Cc}]/u.test(segment)))
     return undefined;
-  return win32.normalize(value);
+  const normalized = win32.normalize(path);
+  return path === value || normalized === path ? normalized : undefined;
 }
 
 function startupPathMatches(
@@ -106,17 +111,24 @@ function startupPathMatches(
   );
 }
 
-function startupPathRole(
+type StartupFilesystemPath = Pick<
+  RuntimeStartupFields,
+  "runtimeStartupPathRole" | "runtimeStartupPathDisposition"
+>;
+
+function startupFilesystemPath(
   value: string | undefined,
   paths: WindowsStartupPaths,
-): RuntimeStartupPathRole | undefined {
+): StartupFilesystemPath {
   const candidate = windowsStartupPath(value);
-  if (candidate === undefined) return undefined;
-  const matches = RUNTIME_STARTUP_PATH_ROLES.filter((role) => {
+  if (candidate === undefined) return { runtimeStartupPathDisposition: "unsupported-form" };
+  const [role, overlap] = RUNTIME_STARTUP_PATH_ROLES.filter((role) => {
     const root = windowsStartupPath(paths[role]);
     return root !== undefined && startupPathMatches(root, candidate, role);
   });
-  return matches.length === 1 ? matches[0] : undefined;
+  if (role === undefined) return { runtimeStartupPathDisposition: "outside-known-roots" };
+  if (overlap !== undefined) return { runtimeStartupPathDisposition: "conflicting" };
+  return { runtimeStartupPathRole: role };
 }
 
 function classifyStartupFilesystemError(
@@ -141,14 +153,15 @@ function filesystemDenialDetails(
   suffix: string,
   operation: RuntimeStartupFsOperation,
   paths: WindowsStartupPaths,
-): Pick<RuntimeStartupFields, "runtimeStartupFsOperation" | "runtimeStartupPathRole"> {
+): Pick<RuntimeStartupFields, "runtimeStartupFsOperation"> & StartupFilesystemPath {
   const reportedPaths = FILESYSTEM_STARTUP_PATHS.exec(suffix);
-  if (reportedPaths === null && suffix.trim() !== "") return {};
-  const singlePath = reportedPaths?.[2] === undefined ? reportedPaths?.[1] : undefined;
-  return {
-    runtimeStartupFsOperation: operation,
-    runtimeStartupPathRole: startupPathRole(singlePath, paths),
-  };
+  const syscall = { runtimeStartupFsOperation: operation };
+  if (reportedPaths === null) {
+    return suffix.trim() === "" ? { ...syscall, runtimeStartupPathDisposition: "omitted" } : {};
+  }
+  if (reportedPaths[2] !== undefined)
+    return { ...syscall, runtimeStartupPathDisposition: "conflicting" };
+  return { ...syscall, ...startupFilesystemPath(reportedPaths[1], paths) };
 }
 
 function classifyStartupLine(
@@ -170,12 +183,16 @@ function combineStartupObservations(
     return { runtimeStartupFailure: "multiple-startup-errors" };
   if (previous.runtimeStartupFsOperation !== next.runtimeStartupFsOperation)
     return { runtimeStartupFailure: previous.runtimeStartupFailure };
-  return previous.runtimeStartupPathRole === next.runtimeStartupPathRole
-    ? previous
-    : {
-        runtimeStartupFailure: previous.runtimeStartupFailure,
-        runtimeStartupFsOperation: previous.runtimeStartupFsOperation,
-      };
+  if (
+    previous.runtimeStartupPathRole === next.runtimeStartupPathRole &&
+    previous.runtimeStartupPathDisposition === next.runtimeStartupPathDisposition
+  )
+    return previous;
+  return {
+    runtimeStartupFailure: previous.runtimeStartupFailure,
+    runtimeStartupFsOperation: previous.runtimeStartupFsOperation,
+    runtimeStartupPathDisposition: "conflicting",
+  };
 }
 
 /** Inspects a bounded startup prefix and keeps only closed observations. */

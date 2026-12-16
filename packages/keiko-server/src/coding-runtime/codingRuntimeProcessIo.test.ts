@@ -98,52 +98,93 @@ describe("coding runtime process I/O", () => {
     expect(startup.finish()).toEqual({ runtimeStartupFailure: expected });
   });
 
-  it("reduces a split Bun filesystem error to the known run path role", () => {
-    const privateRoot = String.raw`C:\synthetic\run\state`;
-    const path = String.raw`c:\synthetic\run\state\private-data`;
-    const startup = createCodingRuntimeStartupStderr({ "run-state": privateRoot });
+  it.each([
+    String.raw`c:\synthetic\run\state\private-data`,
+    String.raw`\\?\c:\synthetic\run\state\private-data`,
+  ])("reduces a split Bun filesystem error to the known run path role", (path) => {
+    const startup = createCodingRuntimeStartupStderr({
+      "run-state": String.raw`C:\synthetic\run\state`,
+    });
     startup.push(Buffer.from("Error: EAC"));
-    startup.push(Buffer.from(`CES: permission denied, mkdir '${path}'\r\n`));
+    startup.push(Buffer.from(`CES: permission denied, realpath '${path}'\r\n`));
     const facts = startup.finish();
     expect(facts).toEqual({
       runtimeStartupFailure: "filesystem-access-denied",
-      runtimeStartupFsOperation: "mkdir",
+      runtimeStartupFsOperation: "realpath",
       runtimeStartupPathRole: "run-state",
     });
     expect(JSON.stringify(facts)).not.toContain("private-data");
   });
 
   it.each([
-    String.raw`C:\synthetic\run\state-unrelated`,
-    String.raw`C:\synthetic\run\state\..\unrelated`,
-    String.raw`\\untrusted\share\state\private-data`,
-    String.raw`\\?\C:\synthetic\run\state\private-data`,
-  ])("holds the reported operation without assigning an unowned path role", (path) => {
+    [String.raw`C:\synthetic\run\state-unrelated`, "outside-known-roots"],
+    [String.raw`\\?\C:\synthetic\run\state-unrelated`, "outside-known-roots"],
+    [String.raw`C:\synthetic\run\state\..\unrelated`, "unsupported-form"],
+    [String.raw`\\?\C:\synthetic\run\state\..\unrelated`, "unsupported-form"],
+    [String.raw`\\untrusted\share\state\private-data`, "unsupported-form"],
+    [String.raw`\\?\UNC\untrusted\share\state\private-data`, "unsupported-form"],
+    [String.raw`\\?\GLOBALROOT\Device\HarddiskVolume1\private-data`, "unsupported-form"],
+    [String.raw`\\.\C:\synthetic\run\state\private-data`, "unsupported-form"],
+    [String.raw`\\?\C:\synthetic\run\state\private-data:stream`, "unsupported-form"],
+    [String.raw`\\?\C:\synthetic\run\state\NUL.txt`, "unsupported-form"],
+    [String.raw`C:\synthetic\run\state\CON .txt`, "unsupported-form"],
+    [String.raw`C:synthetic\run\state\private-data`, "unsupported-form"],
+    [String.raw`\\?\C:/synthetic/run/state/private-data`, "unsupported-form"],
+  ])(
+    "distinguishes an unmatched Windows path from an unsupported path form",
+    (path, disposition) => {
+      const startup = createCodingRuntimeStartupStderr({
+        "run-state": String.raw`C:\synthetic\run\state`,
+      });
+      startup.push(`EPERM: operation not permitted, realpath '${path}'\n`);
+      expect(startup.finish()).toEqual({
+        runtimeStartupFailure: "filesystem-access-denied",
+        runtimeStartupFsOperation: "realpath",
+        runtimeStartupPathDisposition: disposition,
+      });
+    },
+  );
+
+  it("records that Bun reported the syscall without a path", () => {
     const startup = createCodingRuntimeStartupStderr({
       "run-state": String.raw`C:\synthetic\run\state`,
     });
-    startup.push(`EPERM: operation not permitted, open '${path}'\n`);
-    const facts = startup.finish();
-    expect(facts).toMatchObject({
+    startup.push("EACCES: permission denied, realpath\n");
+    expect(startup.finish()).toEqual({
       runtimeStartupFailure: "filesystem-access-denied",
-      runtimeStartupFsOperation: "open",
+      runtimeStartupFsOperation: "realpath",
+      runtimeStartupPathDisposition: "omitted",
     });
-    expect(facts.runtimeStartupPathRole).toBeUndefined();
   });
 
-  it("holds the reported operation and omits the role for a two-path error", () => {
+  it("withholds the role for a two-path error", () => {
     const startup = createCodingRuntimeStartupStderr({
       "run-state": String.raw`C:\synthetic\run\state`,
     });
     startup.push(
       String.raw`EACCES: permission denied, rename 'C:\synthetic\run\state\private' -> 'C:\other\private'`,
     );
-    const facts = startup.finish();
-    expect(facts).toMatchObject({
+    expect(startup.finish()).toEqual({
       runtimeStartupFailure: "filesystem-access-denied",
       runtimeStartupFsOperation: "rename",
+      runtimeStartupPathDisposition: "conflicting",
     });
-    expect(facts.runtimeStartupPathRole).toBeUndefined();
+  });
+
+  it("withholds disagreeing path observations for the same syscall", () => {
+    const startup = createCodingRuntimeStartupStderr({
+      "run-state": String.raw`C:\synthetic\run\state`,
+      "run-temp": String.raw`C:\synthetic\run\tmp`,
+    });
+    startup.push(
+      String.raw`EACCES: permission denied, realpath 'C:\synthetic\run\state\one'` + "\n",
+    );
+    startup.push(String.raw`EACCES: permission denied, realpath 'C:\synthetic\run\tmp\two'`);
+    expect(startup.finish()).toEqual({
+      runtimeStartupFailure: "filesystem-access-denied",
+      runtimeStartupFsOperation: "realpath",
+      runtimeStartupPathDisposition: "conflicting",
+    });
   });
 
   it("omits conflicting details for repeated filesystem refusals", () => {

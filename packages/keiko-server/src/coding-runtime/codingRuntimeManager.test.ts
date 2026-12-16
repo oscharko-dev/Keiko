@@ -25,7 +25,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative, win32 } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultServerDiagnosticSink, type ServerDiagnosticRecord } from "../diagnostics-log.js";
@@ -5316,13 +5316,25 @@ describe("coding runtime manager", () => {
       const stateDir = tempDir("keiko-startup-classification-");
       const runStateRoot = String.raw`C:\synthetic\private-state`;
       const confidentialPath = `${runStateRoot}\\synthetic-private-startup-path`;
-      const runtimeFacts =
-        kind === "ordinary"
-          ? {}
-          : {
-              runtimeStartupFsOperation: "open",
-              runtimeStartupPathRole: "run-state",
-            };
+      const windowsPath = win32.toNamespacedPath(confidentialPath);
+      const diagnosticsByLaunch = {
+        ordinary: { suffix: ` '${confidentialPath}'`, runtimeFacts: {} },
+        "windows-sync": {
+          suffix: ` '${windowsPath}'`,
+          runtimeFacts: {
+            runtimeStartupFsOperation: "realpath",
+            runtimeStartupPathRole: "run-state",
+          },
+        },
+        "windows-async": {
+          suffix: "",
+          runtimeFacts: {
+            runtimeStartupFsOperation: "realpath",
+            runtimeStartupPathDisposition: "omitted",
+          },
+        },
+      };
+      const { suffix, runtimeFacts } = diagnosticsByLaunch[kind];
       vi.stubEnv("KEIKO_STATE_DIR", stateDir);
       resetServerLogger();
       try {
@@ -5362,7 +5374,7 @@ describe("coding runtime manager", () => {
         });
         child.stderr.write("Error: EAC");
         child.notifyExit(1);
-        child.stderr.end(`CES: permission denied, open '${confidentialPath}'\r\n`);
+        child.stderr.end(`CES: permission denied, realpath${suffix}\r\n`);
         child.stdout.end();
         await expect(starting).resolves.toMatchObject({ ok: false });
         await vi.waitFor(() => {

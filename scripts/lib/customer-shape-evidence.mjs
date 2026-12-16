@@ -681,13 +681,17 @@ function npmRuntimeStartupFields(line, schema, runRelated) {
     return {};
   const failure = npmDiagnosticField(line, schema, "runtimeStartupFailure");
   if (line.runtimeStartupFailure !== "filesystem-access-denied") return Object.fromEntries(failure);
+  return Object.fromEntries([...failure, ...npmStartupFilesystemFields(line, schema)]);
+}
+
+function npmStartupFilesystemFields(line, schema) {
   const operation = npmDiagnosticField(line, schema, "runtimeStartupFsOperation");
   const reportedOperation = operation[0]?.[1];
-  const role =
-    reportedOperation === undefined || reportedOperation === "[redacted]"
-      ? []
-      : npmDiagnosticField(line, schema, "runtimeStartupPathRole");
-  return Object.fromEntries([...failure, ...operation, ...role]);
+  if (reportedOperation === undefined || reportedOperation === "[redacted]") return operation;
+  const role = npmDiagnosticField(line, schema, "runtimeStartupPathRole");
+  if (role.length !== 0) return [...operation, ...role];
+  const disposition = npmDiagnosticField(line, schema, "runtimeStartupPathDisposition");
+  return disposition[0]?.[1] === "[redacted]" ? operation : [...operation, ...disposition];
 }
 
 function npmRuntimeFailureTimeline(lines, runId) {
