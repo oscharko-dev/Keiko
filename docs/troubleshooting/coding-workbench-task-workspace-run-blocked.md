@@ -474,10 +474,11 @@ model is affected, on this machine only.
 
 **Root Cause**
 
-OpenCode resolves its temporary directory at startup. Windows answers that lookup through its mount
-manager, and stock Windows 11 lets application containers query it. On some machines that
-permission is missing, so the lookup is refused inside the run's AppContainer (ADR-0043, "Mount
-manager access"). Rebinding the repository, restarting or changing the model cannot help.
+`EPERM` on `realpath` is a symptom: Windows refused a path lookup inside the run's AppContainer. One
+known cause is a missing mount manager permission. OpenCode resolves its temporary directory at
+startup, Windows answers that lookup through the mount manager, and stock Windows 11 lets
+application containers query it. Some machines lack that permission (ADR-0043, "Mount manager
+access"). Other missing file system permissions give the same three fields.
 
 **Diagnostic Steps**
 
@@ -485,10 +486,16 @@ manager access"). Rebinding the repository, restarting or changing the model can
    `runtimeStartupFailure: filesystem-access-denied`, `runtimeStartupErrno: EPERM` and
    `runtimeStartupFsOperation: realpath`.
 2. A different operation or errno is a different problem.
+3. Compare repositories. A failure in only one repository points to that folder's permissions, not to
+   the mount manager.
+4. If every repository fails, the signature is consistent with the mount manager cause but does not
+   prove it. The Activity Log records neither the path nor the device's permission, so only a check
+   of that device's access entries on the machine confirms it.
 
 **Resolution**
 
-There is no setting in Keiko that repairs this yet. The fix is tracked in
+For the mount manager cause there is no setting in Keiko that repairs it yet. The fix and a product
+diagnostic that names the cause are tracked in
 [#4774](https://github.com/oscharko-dev/Keiko/issues/4774). Do not turn off Keiko's confinement.
 
 ## A run fails `runtime-failed` right after a long model turn, with `GATEWAY_MALFORMED_TOOL_CALL`
