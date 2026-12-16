@@ -3763,9 +3763,10 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   A phrase withholds the alias only when it says that the name is something else. "Go is a board
   game" does; "Go supports game development" and "CI for the game" do not. A stated meaning ("means",
   "stands for") withholds the alias when it spells the same letters with other words, such as
-  "customer interview" for `CI`. A quoted meaning withholds it unless it is the established
-  expansion. The established expansion counts in any word order and in related languages, and any
-  other unquoted wording is neutral.
+  "customer interview" for `CI`. The same holds for "customer interview (CI)". A quoted
+  meaning withholds it unless it is an established expansion or written in another script, which
+  cannot be compared. The established expansions are a closed list that covers the major European
+  languages; a similar spelling is not enough. Any other unquoted wording is neutral.
   A linked alternative needs its own technical proof. A separate predicate does not change the
   preceding technical description. Technical modifiers alone do not qualify a nontechnical
   heading or a label. `Go` counts as a name

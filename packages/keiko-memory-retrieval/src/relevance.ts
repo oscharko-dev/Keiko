@@ -81,35 +81,187 @@ const MIN_INFORMATIVE_CHARS = 3;
 //
 // One rule decides every mention: a written name is its topic, and only evidence of another reading
 // withholds it. There are four other readings: an interface label, a literal quotation, a different
-// meaning (another expansion of the same letters, or the board game), and "Go" as a verb. A phrase is
+// meaning (another expansion of the same letters, another quoted one, or the board game), and "Go" as
+// a verb. A phrase is
 // evidence only if it says what the name is: "Go is a board game" does, "Go supports game
 // development" and "CI for the game" do not. An unrecognized wording is no reason to lose a topic. "Go" can be a verb only where
 // a sentence starts; inside one its capital marks a name.
-const CANONICAL_DEFINITIONS: ReadonlyMap<string, readonly string[]> = new Map([
-  ["AI", ["artificial intelligence", "kunstliche intelligenz"]],
-  [
-    "CD",
+// The established expansions in the languages of most European teams. The list is closed evidence: a
+// similar spelling is not enough, because "continuous integrity" is not "continuous integration".
+const CANONICAL_DEFINITIONS: ReadonlyMap<string, readonly string[]> = new Map(
+  (
     [
-      "continuous delivery",
-      "continuous deployment",
-      "kontinuierliche auslieferung",
-      "kontinuierliche bereitstellung",
-    ],
-  ],
-  ["CI", ["continuous integration", "kontinuierliche integration"]],
-  ["DB", ["database", "datenbank"]],
-  ["GC", ["garbage collection", "speicherbereinigung"]],
-  ["IO", ["input and output", "input output", "eingabe und ausgabe"]],
-  ["IP", ["internet protocol", "internetprotokoll"]],
-  ["JS", ["javascript"]],
-  ["OS", ["operating system", "betriebssystem"]],
-  ["PR", ["pull request"]],
-  ["QA", ["quality assurance", "qualitatssicherung"]],
-  ["TS", ["typescript"]],
-  ["UI", ["user interface", "benutzeroberflache", "benutzerschnittstelle"]],
-  ["UX", ["user experience", "nutzererlebnis", "benutzererlebnis"]],
-  ["VM", ["virtual machine", "virtuelle maschine"]],
-]);
+      [
+        "AI",
+        [
+          "artificial intelligence",
+          "künstliche intelligenz",
+          "intelligence artificielle",
+          "inteligencia artificial",
+          "intelligenza artificiale",
+          "kunstmatige intelligentie",
+          "sztuczna inteligencja",
+        ],
+      ],
+      [
+        "CD",
+        [
+          "continuous delivery",
+          "continuous deployment",
+          "kontinuierliche auslieferung",
+          "kontinuierliche bereitstellung",
+          "livraison continue",
+          "déploiement continu",
+          "entrega continua",
+          "despliegue continuo",
+          "implantação contínua",
+          "distribuzione continua",
+          "continue levering",
+          "ciągłe dostarczanie",
+        ],
+      ],
+      [
+        "CI",
+        [
+          "continuous integration",
+          "kontinuierliche integration",
+          "intégration continue",
+          "integración continua",
+          "integração contínua",
+          "integrazione continua",
+          "continue integratie",
+          "ciągła integracja",
+        ],
+      ],
+      [
+        "DB",
+        [
+          "database",
+          "datenbank",
+          "base de données",
+          "base de datos",
+          "base de dados",
+          "banco de dados",
+          "base di dati",
+          "base dati",
+          "databank",
+          "baza danych",
+        ],
+      ],
+      [
+        "GC",
+        [
+          "garbage collection",
+          "garbage collector",
+          "speicherbereinigung",
+          "ramasse miettes",
+          "recolección de basura",
+          "recolector de basura",
+          "coleta de lixo",
+          "coletor de lixo",
+        ],
+      ],
+      [
+        "IO",
+        [
+          "input and output",
+          "input output",
+          "eingabe und ausgabe",
+          "ein und ausgabe",
+          "ein ausgabe",
+          "entrée sortie",
+          "entrées sorties",
+          "entrada y salida",
+          "entrada salida",
+          "entrada e saída",
+          "ingresso e uscita",
+          "invoer en uitvoer",
+        ],
+      ],
+      [
+        "IP",
+        [
+          "internet protocol",
+          "internetprotokoll",
+          "protocole internet",
+          "protocolo de internet",
+          "protocollo internet",
+          "internetprotocol",
+          "protokół internetowy",
+        ],
+      ],
+      ["JS", ["javascript", "java script"]],
+      [
+        "OS",
+        [
+          "operating system",
+          "betriebssystem",
+          "système d exploitation",
+          "sistema operativo",
+          "sistema operacional",
+          "besturingssysteem",
+          "system operacyjny",
+        ],
+      ],
+      ["PR", ["pull request", "demande de tirage", "solicitud de extracción"]],
+      [
+        "QA",
+        [
+          "quality assurance",
+          "qualitätssicherung",
+          "assurance qualité",
+          "aseguramiento de calidad",
+          "aseguramiento de la calidad",
+          "garantia de qualidade",
+          "garanzia di qualità",
+          "kwaliteitsborging",
+          "zapewnienie jakości",
+        ],
+      ],
+      ["TS", ["typescript"]],
+      [
+        "UI",
+        [
+          "user interface",
+          "benutzeroberfläche",
+          "benutzerschnittstelle",
+          "interface utilisateur",
+          "interfaz de usuario",
+          "interface de usuário",
+          "interface do usuário",
+          "interfaccia utente",
+          "gebruikersinterface",
+          "interfejs użytkownika",
+        ],
+      ],
+      [
+        "UX",
+        [
+          "user experience",
+          "nutzererlebnis",
+          "benutzererlebnis",
+          "expérience utilisateur",
+          "experiencia de usuario",
+          "experiência do usuário",
+          "esperienza utente",
+          "gebruikerservaring",
+        ],
+      ],
+      [
+        "VM",
+        [
+          "virtual machine",
+          "virtuelle maschine",
+          "machine virtuelle",
+          "máquina virtual",
+          "macchina virtuale",
+          "virtuele machine",
+          "maszyna wirtualna",
+        ],
+      ],
+    ] as const
+  ).map(([name, definitions]) => [name, definitions.map(normalizeMemoryText)]),
+);
 
 function isCodingAlias(spelling: string): boolean {
   return spelling === "Go" || CANONICAL_DEFINITIONS.has(spelling);
@@ -264,7 +416,7 @@ const RELATIVE_WORDS: ReadonlySet<string> = new Set(
 const PHRASE_ADVERBS: ReadonlySet<string> = new Set(
   "here there now today currently too hier dort jetzt heute derzeit auch".split(" "),
 );
-const MIN_COGNATE_PREFIX = 5;
+const NON_LATIN_LETTER = /[^\P{L}\p{Script=Latin}]/u;
 const PROJECT_DETERMINERS: ReadonlySet<string> = new Set(
   "this the our dieses dem diesem unser".split(" "),
 );
@@ -758,39 +910,67 @@ function namesOtherReading(mention: CodingMention, start: number): boolean {
   return describesAs(mention, start, [BOARD_GAME_WORDS, LABEL_WORDS]);
 }
 
-function isCognate(left: string, right: string): boolean {
-  if (left === right) return true;
-  const prefix = left.slice(0, MIN_COGNATE_PREFIX);
-  return prefix.length === MIN_COGNATE_PREFIX && right.startsWith(prefix);
+/** Whether the wording contains an established expansion. A short inflection is the same word. */
+function isEstablishedExpansion(spelling: string, wording: readonly string[]): boolean {
+  return (CANONICAL_DEFINITIONS.get(spelling) ?? []).some((definition) => {
+    const expected = definition.split(" ");
+    return wording.some((_, start) =>
+      expected.every((word, offset) => sameMemoryWord(wording[start + offset] ?? "", word)),
+    );
+  });
 }
 
-/** Whether the expansion says the established one in any order, as related languages do. */
-function isEstablishedExpansion(spelling: string, expansion: readonly string[]): boolean {
-  return (CANONICAL_DEFINITIONS.get(spelling) ?? []).some((definition) =>
-    definition
-      .split(" ")
-      .every((expected) =>
-        expansion.some((word) => isCognate(normalizeMemoryText(word), expected)),
-      ),
-  );
+/**
+ * Whether a quotation states another meaning. One in another script cannot be compared with the
+ * letters or with the list, so it is neutral.
+ */
+function isOtherQuotation(spelling: string, content: string | undefined): boolean {
+  if (content === undefined) return true;
+  if (NON_LATIN_LETTER.test(content)) return false;
+  const words = [...content.matchAll(CODING_WORD)].map(([word]) => normalizeMemoryText(word));
+  return !isEstablishedExpansion(spelling, words);
 }
 
-/** Whether an expansion gives the letters a meaning of their own. Any other wording is neutral. */
-function isOtherExpansion(role: CodingMention, quote: CodingQuotation | undefined): boolean {
+/** The words that describe the subject, across "and" only until they can spell the name. */
+function expansionWords(role: CodingMention, letters: number): string[] {
   const { words, next } = role;
-  const spelling = words[role.index]?.[0] ?? "";
-  if (quote !== undefined) {
-    const content = [...(quote.content ?? "").matchAll(CODING_WORD)].map(([word]) => word);
-    return !isEstablishedExpansion(spelling, content);
-  }
   const expansion: string[] = [];
-  for (let index = next; continuesDescription(role, next, index); index += 1) {
+  for (let index = next; index < words.length; index += 1) {
     const word = codingWord(words, index);
+    if (COORDINATORS.has(word) && expansion.length > 0 && expansion.length < letters) continue;
+    if (!continuesDescription(role, next, index)) break;
     if (!DESCRIPTION_MODIFIERS.has(word)) expansion.push(word);
   }
+  return expansion;
+}
+
+/** Whether other words than the established ones spell the name. Any other wording is neutral. */
+function spellsOtherMeaning(spelling: string, expansion: readonly string[]): boolean {
   const initials = expansion.map((word) => word.charAt(0)).join("");
   return (
     initials.startsWith(spelling.toLowerCase()) && !isEstablishedExpansion(spelling, expansion)
+  );
+}
+
+function isOtherExpansion(role: CodingMention): boolean {
+  const spelling = role.words[role.index]?.[0] ?? "";
+  return spellsOtherMeaning(spelling, expansionWords(role, spelling.length));
+}
+
+/** Whether "CI (customer interview)", "CI = ..." or "customer interview (CI)" spells it out. */
+function hasOtherGloss(mention: CodingMention, spelling: string): boolean {
+  const { sentence, words, index, next, start, end } = mention;
+  if (!CANONICAL_DEFINITIONS.has(spelling)) return false;
+  const following = words[next];
+  if (following !== undefined && /^\s*[(=]\s*$/u.test(sentence.slice(end, following.index)))
+    return isOtherExpansion(mention);
+  const first = index - spelling.length;
+  const last = words[index - 1];
+  if (first < 0 || last === undefined) return false;
+  if (!/^\s*\($/u.test(sentence.slice(endOfWord(last), start))) return false;
+  const expansion = words.slice(first, index).map((_, offset) => codingWord(words, first + offset));
+  return (
+    !hasVocabulary(DESCRIPTION_END_WORDS, expansion) && spellsOtherMeaning(spelling, expansion)
   );
 }
 
@@ -804,12 +984,14 @@ function hasOtherRole(role: CodingMention): boolean {
   const link = codingWord(words, next - 1);
   const expands = MEANING_LINKS.has(link) || link === "for" || link === "fur";
   return quote === undefined
-    ? expands && isOtherExpansion(role, undefined)
-    : isOtherExpansion(role, quote);
+    ? expands && isOtherExpansion(role)
+    : isOtherQuotation(words[role.index]?.[0] ?? "", quote.content);
 }
 
-function isFiniteVerb(word: string): boolean {
-  if (FINITE_AUXILIARIES.has(normalizeMemoryText(word))) return true;
+function isFiniteVerb(written: string): boolean {
+  if (FINITE_AUXILIARIES.has(normalizeMemoryText(written))) return true;
+  // Capitals say nothing about the role: "Go Check Prettier" is the same command.
+  const word = written.toLowerCase();
   if (word.length <= 3 || VERB_ADVERBS.has(word)) return false;
   // A German stem change ("läuft", "fällt") marks the third person as well.
   return INFLECTED_ENDING.test(word) || (word.endsWith("t") && /[äöü]/u.test(word));
@@ -826,12 +1008,11 @@ function isDescribedName(mention: CodingMention, gap: string): boolean {
   );
 }
 
-/** "Go tool is fine" and "Go Module" continue the name with a noun, which a command cannot do. */
+/** "Go tool is fine": a finite verb after the next word makes that word part of the subject. */
 function isNounSubject({ sentence, words, next }: CodingMention, noun: RegExpExecArray): boolean {
   return (
-    /^\p{Lu}\p{Ll}/u.test(noun[0]) ||
-    (areAdjacentWords(sentence, noun, words[next + 1]) &&
-      FINITE_AUXILIARIES.has(codingWord(words, next + 1)))
+    areAdjacentWords(sentence, noun, words[next + 1]) &&
+    FINITE_AUXILIARIES.has(codingWord(words, next + 1))
   );
 }
 
@@ -1050,6 +1231,7 @@ function isTechnicalAlias(
   const cue = precedingTopicCue(mention);
   if (cue !== undefined && isInterfaceOperand(mention, cue)) return false;
   if (hasAttachedLabel(mention, cue) || isPlayedName(mention)) return false;
+  if (hasOtherGloss(mention, spelling)) return false;
   const project = adjacentProjectNoun(mention);
   const direct = hasDirectTopicRequest(mention, cue);
   const evidence = attachedTopicEvidence(mention, direct, project, spelling);
