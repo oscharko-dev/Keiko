@@ -1536,6 +1536,9 @@ The browser reconciles a timed-out transport against the server's run state. Sto
 client wait of the mutation in flight, drops queued mutations, and stays enabled
 while another mutation is pending. Closed values and one duration only.
 
+`client.stage.settled` records direct focus on the diff viewport at info on the routine budget. Its
+closed stage is `diff-viewport-focus`. The event carries no path, line number or diff content.
+
 `client.editor.line-ending.adopted` records, at info and on the routine budget, that the Editor's
 Monaco model adopted the line ending of text Keiko wrote into it (#4123): `lineEnding` (`lf`,
 `crlf`) and `source` (`buffer-sync` for a controlled sync such as a reload from disk, `host-edit`).
