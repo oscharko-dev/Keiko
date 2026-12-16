@@ -1030,14 +1030,15 @@ attestation on the registry. The governed local publish is a recovery path when 
 cannot complete. When a version ships that way, record that it carries no publish attestation — of
 the 0.3.x line only 0.3.8 does.
 
-Run local stable recovery on **Linux** using the artifact and receipts from the same authorized
-tagged release run. Download the `npm-root-release-<attempt>` artifact and all
-`npm-runtime-release-<artifact-id>-<attempt>-<target>` receipts for that artifact. Keep the receipt
-artifacts in distinct subdirectories. Set `KEIKO_NPM_PRODUCT_TARBALL` to the downloaded
-`keiko-root.tgz`, `KEIKO_NPM_PRODUCT_SHA256` to the SHA-256 printed by the staging job, and
-`KEIKO_NPM_RUNTIME_RECEIPT_DIR` to their parent directory. The script checks the exact tag and
-archive and refuses a missing or mismatched receipt before release changes. Any Linux host with
-Node, `gh`, and the credentials below can use those artifacts. The `gates` container
+Run local stable recovery on **Linux** from the exact release tag. Set `KEIKO_NPM_RELEASE_RUN_ID`
+to the authorized tagged `release.yml` run ID and `KEIKO_NPM_PRODUCT_ARTIFACT_ID` to its
+`npm-root-release-<attempt>` artifact ID. Look up both IDs in GitHub Actions. The publisher checks the
+workflow, tag, commit, authorization, successful staging attempt, the customer-shape and macOS native
+boundary results, and the three effective native job attempts. It downloads the root tarball and its matching receipts by immutable artifact ID and checks
+the GitHub archive digests, exact package bytes, and runtime identities. It checks the run attempt
+again at that verification point before changing the release.
+The GitHub credential needs **Actions read** access. Any Linux host with Node, `gh`, and the
+credentials below can run the recovery. The `gates` container
 (`docker/gates/docker-compose.yml`) is the closest ready-made Linux userland, but it is a gate
 image, not a release image, so a publish from it needs three things added in the same
 `docker compose run` invocation:
@@ -1047,7 +1048,8 @@ image, not a release image, so a publish from it needs three things added in the
   it, so install a pinned `gh` release binary into a writable path (`$HOME/bin` — the container runs
   as non-root and `/usr/local/bin` is read-only).
 - **Credentials and the allowlist, forwarded explicitly**: the Compose service declares none, so
-  pass `-e GH_TOKEN -e NPM_TOKEN -e KEIKO_RELEASE_OWNER_GITHUB_LOGINS` from the operator's shell.
+  pass `-e GH_TOKEN -e NPM_TOKEN -e KEIKO_RELEASE_OWNER_GITHUB_LOGINS` from the operator's shell,
+  together with `-e KEIKO_NPM_RELEASE_RUN_ID -e KEIKO_NPM_PRODUCT_ARTIFACT_ID`.
 - **A container-local clone of the tag**, not the bind-mounted checkout: `git clone --depth 1
 --branch v<version>` into a path under `/tmp`, then `npm ci` and `npm run provision:usearch`
   there. A checkout mounted from a git worktree carries a `.git` _file_ pointing at a main

@@ -134,7 +134,12 @@ describe("native npm runtime qualification", () => {
     ).toBe(true);
     const publish = release.jobs.publish.steps.find((step) => step.name === "Publish package");
     expect(publish.env.KEIKO_NPM_PRODUCT_SHA256).toBe("${{ needs.stage-npm-root.outputs.sha256 }}");
-    expect(publish.env.KEIKO_NPM_RUNTIME_RECEIPT_DIR).toBeDefined();
+    expect(publish.env.KEIKO_NPM_RELEASE_RUN_ID).toBe("${{ github.run_id }}");
+    expect(publish.env.KEIKO_NPM_PRODUCT_ARTIFACT_ID).toBe(
+      "${{ needs.stage-npm-root.outputs.artifact-id }}",
+    );
+    expect(publish.env.KEIKO_NPM_PRODUCT_TARBALL).toBeUndefined();
+    expect(publish.env.KEIKO_NPM_RUNTIME_RECEIPT_DIR).toBeUndefined();
   });
 
   it.each(reviewedRelease(register, "1.1.11"))("binds the installed $target archive", (entry) => {

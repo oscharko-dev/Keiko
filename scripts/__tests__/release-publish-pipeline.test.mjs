@@ -76,16 +76,93 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       lastRun = undefined;
     });
 
+    it("refuses a staged root digest that disagrees with the verified artifact", () => {
+      lastRun = runPublish({
+        npmBody: npmStub("", { failOnPublish: true }),
+        initState: { published: false },
+        qualificationEnv: { KEIKO_NPM_PRODUCT_SHA256: "f".repeat(64) },
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain("does not match the staged release digest");
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    it("refuses local root bytes and matching receipts without a verified tagged workflow run", () => {
+      lastRun = runPublish({
+        npmBody: npmStub("", { failOnPublish: true }),
+        initState: { published: false },
+        qualificationEnv: { KEIKO_NPM_RELEASE_RUN_ID: undefined },
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain(
+        "stable latest requires an authorized tagged npm qualification run",
+      );
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
     it.each([
-      [undefined, "requires the staged root npm tarball"],
-      ["f".repeat(64), "does not match the staged release digest"],
+      [
+        "foreign commit",
+        { run: { head_sha: "f".repeat(40) } },
+        "does not match the authorized release workflow",
+      ],
+      [
+        "unauthorized run",
+        { jobs: { authorization: { conclusion: "skipped" } } },
+        "did not authorize and stage its npm root",
+      ],
+      [
+        "failed latest authorization",
+        { laterFailedAuthorization: true },
+        "did not authorize and stage its npm root",
+      ],
+      [
+        "a job newer than the run snapshot",
+        { laterFailedAuthorization: true, run: { run_attempt: 1 } },
+        "qualification run changed attempt",
+      ],
+      [
+        "a new attempt during artifact verification",
+        { afterRunAttempt: 2 },
+        "qualification run changed attempt",
+      ],
+      [
+        "foreign artifact",
+        { archive: { metadata: { workflow_run: { id: 1 } } } },
+        "has no verified identity in the tagged run",
+      ],
+      [
+        "wrong native attempt",
+        { receiptAttempts: { "windows-x64": 2 }, jobs: { "windows-x64": { run_attempt: 1 } } },
+        "no unique successful native receipt for windows-x64",
+      ],
+      [
+        "failed latest native attempt",
+        { laterFailedTarget: "windows-x64" },
+        "no unique successful native receipt for windows-x64",
+      ],
+      [
+        "failed customer-shape job",
+        { jobs: { customerShape: { conclusion: "failure" } } },
+        "qualification did not succeed for Qualify staged Coding Workbench on customer shape",
+      ],
+      [
+        "failed macOS native boundary",
+        { jobs: { nativeBoundary: { conclusion: "failure" } } },
+        "qualification did not succeed for Prove the macOS native boundary",
+      ],
+      [
+        "tampered archive",
+        { archive: { tamper: true } },
+        "does not match GitHub's artifact identity",
+      ],
     ])(
-      "refuses missing or wrong staged root digest %j before any publication",
-      (digest, message) => {
+      "refuses npm qualification with %s before any publication",
+      (_case, npmQualificationOptions, message) => {
         lastRun = runPublish({
           npmBody: npmStub("", { failOnPublish: true }),
           initState: { published: false },
-          qualificationEnv: { KEIKO_NPM_PRODUCT_SHA256: digest },
+          npmQualificationOptions,
         });
         expect(lastRun.status).toBe(1);
         expect(lastRun.stderr).toContain(message);
@@ -995,7 +1072,8 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       lastRun = runPublish({
         npmBody,
         initState: { published: false },
-        qualificationEnv: NO_REGISTRY_TOKEN_ENV,
+        qualificationEnv: { ...NO_REGISTRY_TOKEN_ENV, KEIKO_NPM_PRODUCT_SHA256: undefined },
+        npmQualificationOptions: { receiptAttempts: { "macos-x64": 2, "windows-x64": 2 } },
       });
 
       expect(lastRun.status).toBe(0);
@@ -1005,6 +1083,8 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expect(publishLine).toMatch(/npm \["publish","[^"]*keiko-root\.tgz",/u);
       expect(lastRun.calls.some((line) => line.startsWith('npm ["run","prepack"'))).toBe(false);
       expect(lastRun.calls.some((line) => line.startsWith('npm ["pack"'))).toBe(false);
+      expect(lastRun.calls.filter((line) => line.includes('"--config","-"'))).toHaveLength(4);
+      expect(lastRun.calls.join("\n")).not.toContain("actions-store.example.invalid");
       // Where the OIDC endpoint exists, the publish attests provenance — and only there.
       expect(publishLine).toContain('"--provenance"');
       // The whole point of this scenario: no dist-tag WRITE was needed or attempted.

@@ -651,14 +651,16 @@ function assertReleaseReceiptBinding(receipt, release) {
   }
 }
 
+const shippingRuntimePackages = new Set(requiredPlatformRuntimePackageNames);
+export const NPM_RELEASE_RUNTIME_TARGETS = Object.freeze(
+  Object.keys(platformRuntimePackages).filter((target) =>
+    shippingRuntimePackages.has(platformRuntimePackageName(target)),
+  ),
+);
+
 /** Every shipping target must attest the same release bytes and its exact locked npm runtime. */
 export function assertNpmReleaseReceipts(release) {
-  const shipping = new Set(requiredPlatformRuntimePackageNames);
-  const targets = new Set(
-    Object.keys(platformRuntimePackages).filter((target) =>
-      shipping.has(platformRuntimePackageName(target)),
-    ),
-  );
+  const targets = new Set(NPM_RELEASE_RUNTIME_TARGETS);
   const qualified = new Set();
   for (const receipt of release.receipts) {
     assertReleaseReceiptBinding(receipt, release);
@@ -673,6 +675,153 @@ export function assertNpmReleaseReceipts(release) {
   if (qualified.size !== targets.size) {
     throw new Error("the staged release does not have admission receipts for every npm target");
   }
+}
+
+const RELEASE_WORKFLOW_PATH = ".github/workflows/release.yml";
+const TAG_AUTHORIZATION_JOB = "Authorize the publish of this tag";
+const ROOT_STAGING_JOB = "Stage the single root npm tarball";
+const NATIVE_ADMISSION_JOB = "Qualify the selected npm runtimes on their native targets";
+const OTHER_PRODUCT_QUALIFICATION_JOBS = [
+  "Qualify staged Coding Workbench on customer shape",
+  "Prove the macOS native boundary / macOS native boundary from the model's shell",
+];
+
+function positiveReleaseId(id) {
+  return Number.isSafeInteger(id) && id > 0;
+}
+
+/** Authenticate the workflow dispatch independently of artifact metadata and local environment. */
+export function assertNpmQualificationRun(run, expected) {
+  const record = run ?? {};
+  const checks = [
+    [record.id, expected.runId],
+    [String(record.path ?? "").split("@")[0], RELEASE_WORKFLOW_PATH],
+    [record.event, "workflow_dispatch"],
+    [record.head_branch, expected.tag],
+    [record.head_sha, expected.commit],
+    [record.repository?.full_name, expected.repository],
+    [record.head_repository?.full_name, expected.repository],
+    [positiveReleaseId(record.repository?.id), true],
+    [positiveReleaseId(record.run_attempt), true],
+  ];
+  if (checks.some(([actual, expectedValue]) => actual !== expectedValue)) {
+    throw new Error(
+      "the npm qualification run does not match the authorized release workflow, tag, or commit",
+    );
+  }
+}
+
+function npmArtifactBelongsToRun(artifact, run) {
+  return (
+    artifact.workflow_run?.id === run.id &&
+    artifact.workflow_run.head_sha === run.head_sha &&
+    artifact.workflow_run.head_branch === run.head_branch &&
+    artifact.workflow_run.repository_id === run.repository.id &&
+    artifact.workflow_run.head_repository_id === run.repository.id
+  );
+}
+
+function assertNpmQualificationArtifact(artifact, run, maximumSize) {
+  if (
+    !positiveReleaseId(artifact?.id) ||
+    !positiveReleaseId(artifact.size_in_bytes) ||
+    artifact.size_in_bytes > maximumSize ||
+    artifact.expired !== false ||
+    !/^sha256:[a-f0-9]{64}$/u.test(artifact.digest ?? "") ||
+    !npmArtifactBelongsToRun(artifact, run)
+  ) {
+    throw new Error("an npm qualification artifact has no verified identity in the tagged run");
+  }
+}
+
+function latestQualificationJob(jobs, run, name, maximumAttempt = run.run_attempt) {
+  const matching = jobs.filter(
+    (job) =>
+      job.name === name &&
+      job.run_id === run.id &&
+      job.head_sha === run.head_sha &&
+      positiveReleaseId(job.run_attempt) &&
+      job.run_attempt <= maximumAttempt,
+  );
+  const latest = Math.max(...matching.map((job) => job.run_attempt));
+  const effective = matching.filter((job) => job.run_attempt === latest);
+  return effective.length === 1 ? effective[0] : undefined;
+}
+
+function successfulQualificationJob(job) {
+  return job?.status === "completed" && job.conclusion === "success";
+}
+
+function assertNpmStageAuthorization({ stage, artifactId, run, jobs, archiveLimit }) {
+  assertNpmQualificationArtifact(stage, run, archiveLimit);
+  const stageAttempt = Number(/^npm-root-release-([1-9]\d*)$/u.exec(stage.name)?.[1]);
+  if (
+    stage.id !== artifactId ||
+    !positiveReleaseId(stageAttempt) ||
+    stageAttempt > run.run_attempt
+  ) {
+    throw new Error("the staged npm root artifact does not name this release attempt");
+  }
+  const stageAuthorization = latestQualificationJob(jobs, run, TAG_AUTHORIZATION_JOB, stageAttempt);
+  const currentAuthorization = latestQualificationJob(jobs, run, TAG_AUTHORIZATION_JOB);
+  const stageJob = latestQualificationJob(jobs, run, ROOT_STAGING_JOB);
+  if (
+    !successfulQualificationJob(stageAuthorization) ||
+    !successfulQualificationJob(currentAuthorization) ||
+    !successfulQualificationJob(stageJob) ||
+    stageJob.run_attempt !== stageAttempt
+  ) {
+    throw new Error("the tagged release attempt did not authorize and stage its npm root");
+  }
+  return stageAttempt;
+}
+
+function qualifyingNpmReceiptArtifact({
+  artifacts,
+  jobs,
+  run,
+  stage,
+  stageAttempt,
+  target,
+  receiptLimit,
+}) {
+  const jobName = `${NATIVE_ADMISSION_JOB} / Qualify fresh npm runtime admission on ${target}`;
+  const job = latestQualificationJob(jobs, run, jobName);
+  if (!successfulQualificationJob(job) || job.run_attempt < stageAttempt) {
+    throw new Error(`the tagged release has no unique successful native receipt for ${target}`);
+  }
+  const artifactName = `npm-runtime-release-${String(stage.id)}-${String(job.run_attempt)}-${target}`;
+  const matches = artifacts.filter(
+    (artifact) => artifact.name === artifactName && artifact.expired === false,
+  );
+  if (matches.length !== 1)
+    throw new Error(`the tagged release has no unique successful native receipt for ${target}`);
+  const [artifact] = matches;
+  assertNpmQualificationArtifact(artifact, run, receiptLimit);
+  return { target, artifact };
+}
+
+/** Match each immutable artifact to the successful job in the attempt that produced it. */
+export function qualifiedNpmArtifactSet(input) {
+  if (
+    input.jobs.some((job) => job.run_id === input.run.id && job.run_attempt > input.run.run_attempt)
+  ) {
+    throw new Error("the npm qualification run changed attempt while resolving its jobs");
+  }
+  const stageAttempt = assertNpmStageAuthorization(input);
+  for (const name of OTHER_PRODUCT_QUALIFICATION_JOBS) {
+    if (!successfulQualificationJob(latestQualificationJob(input.jobs, input.run, name))) {
+      throw new Error(`the tagged release qualification did not succeed for ${name}`);
+    }
+  }
+  const receipts = NPM_RELEASE_RUNTIME_TARGETS.map((target) =>
+    qualifyingNpmReceiptArtifact({
+      ...input,
+      stageAttempt,
+      target,
+    }),
+  );
+  return { stage: input.stage, receipts };
 }
 
 /** Find the one npm-resolved runtime in the fresh consumer of the exact staged root tarball. */

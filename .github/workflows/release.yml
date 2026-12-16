@@ -323,17 +323,6 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: node scripts/resolve-release-portable-assets.mjs
-      - name: Download the qualified root release tarball
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.stage-npm-root.outputs.artifact-id }}
-          path: ${{ runner.temp }}/keiko-npm-product
-          merge-multiple: true
-      - name: Download native npm runtime receipts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: npm-runtime-release-${{ needs.stage-npm-root.outputs.artifact-id }}-*
-          path: ${{ runner.temp }}/keiko-npm-runtime-receipts
       - name: Publish package
         # No NODE_AUTH_TOKEN/NPM_TOKEN here by design: this job authenticates to the npm
         # registry via OIDC trusted publishing (id-token: write above), scoped to this exact
@@ -341,9 +330,9 @@ jobs:
         # token; recovery for a delayed npm registry write is wait/re-verify, not adding a secret.
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          KEIKO_NPM_PRODUCT_TARBALL: ${{ runner.temp }}/keiko-npm-product/keiko-root.tgz
+          KEIKO_NPM_RELEASE_RUN_ID: ${{ github.run_id }}
+          KEIKO_NPM_PRODUCT_ARTIFACT_ID: ${{ needs.stage-npm-root.outputs.artifact-id }}
           KEIKO_NPM_PRODUCT_SHA256: ${{ needs.stage-npm-root.outputs.sha256 }}
-          KEIKO_NPM_RUNTIME_RECEIPT_DIR: ${{ runner.temp }}/keiko-npm-runtime-receipts
           KEIKO_PORTABLE_ASSETS_ARTIFACT_NAME: ${{ env.PORTABLE_ASSETS_ARTIFACT_NAME }}
           KEIKO_PORTABLE_ASSETS_MANIFEST: ${{ steps.portable_assets.outputs.manifest }}
           KEIKO_PORTABLE_ASSETS_REPOSITORY: ${{ github.repository }}

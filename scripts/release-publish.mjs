@@ -38,7 +38,11 @@ import {
   WINDOWS_PORTABLE_SETUP_ASSET_NAME,
 } from "./portable-runtime.mjs";
 import { internalDependencyEntries, scope } from "./release-workspace-policy.mjs";
-import { readZipArchiveUncompressedSize } from "./lib/zip-archive.mjs";
+import {
+  extractZipArchiveEntries,
+  readZipArchiveEntryNames,
+  readZipArchiveUncompressedSize,
+} from "./lib/zip-archive.mjs";
 import { renderReleaseImpactNotes } from "./release-impact-notes.mjs";
 import { parseDotEnvTokenLine } from "./dotenv-token.mjs";
 import {
@@ -56,9 +60,12 @@ import {
 } from "./lib/portable-release-verification.mjs";
 import { sha256, sha256FileChunked } from "./lib/digest.mjs";
 import {
+  assertNpmQualificationRun,
   assertNpmReleaseReceipts,
   assertNpmReleaseTarball,
+  qualifiedNpmArtifactSet,
 } from "./lib/customer-shape-evidence.mjs";
+import { readFound } from "./lib/github-api.mjs";
 import { HOST_COMMAND_MAX_BUFFER_BYTES } from "./lib/host-command.mjs";
 import { readJsonFile } from "./lib/json.mjs";
 import { resolveGithubRepository } from "./lib/github-repository.mjs";
@@ -1832,32 +1839,265 @@ function packageRecord(manifest, packageDir) {
   };
 }
 
-function loadQualifiedNpmRoot(manifest, options) {
-  if (!stableLatestRelease(manifest, options) || options.dryRun) return undefined;
-  const { KEIKO_NPM_PRODUCT_TARBALL, KEIKO_NPM_PRODUCT_SHA256, KEIKO_NPM_RUNTIME_RECEIPT_DIR } =
-    process.env;
-  if (!KEIKO_NPM_PRODUCT_TARBALL || !KEIKO_NPM_PRODUCT_SHA256 || !KEIKO_NPM_RUNTIME_RECEIPT_DIR) {
-    fail("stable latest requires the staged root npm tarball and its native admission receipts.");
-  }
-  const tarballPath = resolve(KEIKO_NPM_PRODUCT_TARBALL);
-  assertNpmReleaseTarball(tarballPath, KEIKO_NPM_PRODUCT_SHA256);
-  const receipts = readdirSync(KEIKO_NPM_RUNTIME_RECEIPT_DIR, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) =>
-      readJsonFile(join(KEIKO_NPM_RUNTIME_RECEIPT_DIR, entry.name, "npm-runtime-receipt.json")),
+function npmQualificationGithub(args) {
+  return commandResult("gh", [...args, "--hostname", "github.com"], {
+    env: githubEnvironment(),
+    killSignal: "SIGKILL",
+    timeout: REGISTRY_OBSERVATION_TIMEOUT_MS,
+  });
+}
+
+function readNpmQualificationList(path, field, label) {
+  const entries = [];
+  for (let page = 1; page <= 20; page += 1) {
+    const response = readFound(
+      npmQualificationGithub,
+      `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${String(page)}`,
+      label,
     );
+    const batch = response?.[field];
+    if (!Array.isArray(batch) || !batch.every(isRecord)) fail(`${label} is malformed.`);
+    entries.push(...batch);
+    if (batch.length < 100) return entries;
+  }
+  return fail(`${label} exceeds the listing bound.`);
+}
+
+function npmQualificationCoordinates(manifest) {
+  const runId = Number(process.env.KEIKO_NPM_RELEASE_RUN_ID);
+  const artifactId = Number(process.env.KEIKO_NPM_PRODUCT_ARTIFACT_ID);
+  if (
+    !Number.isSafeInteger(runId) ||
+    runId <= 0 ||
+    !Number.isSafeInteger(artifactId) ||
+    artifactId <= 0
+  ) {
+    fail(
+      "stable latest requires an authorized tagged npm qualification run and its staged artifact id.",
+    );
+  }
+  const repository = githubRepository();
+  const canonical = new URL(manifest.repository.url);
+  if (canonical.origin !== "https://github.com" || canonical.pathname !== `/${repository}`) {
+    fail("the npm qualification run must belong to the product repository.");
+  }
+  const commit = run("git", ["rev-parse", "HEAD"]).stdout.trim();
+  const tag = releaseTag(manifest.version);
+  return { repository, runId, artifactId, commit, tag };
+}
+
+function readQualifiedNpmArtifactSet(manifest) {
+  const coordinates = npmQualificationCoordinates(manifest);
+  const { repository, runId, artifactId, commit, tag } = coordinates;
+  const base = `repos/${repository}/actions`;
+  const runPath = `${base}/runs/${String(runId)}`;
+  const workflowRun = readFound(npmQualificationGithub, runPath, "the npm qualification run");
+  assertNpmQualificationRun(workflowRun, coordinates);
+  const tagFailure = releaseTagAtHeadFailure({
+    head: commit,
+    repository,
+    runGh: npmQualificationGithub,
+    tag,
+  });
+  if (tagFailure !== undefined) fail(tagFailure);
+  const stage = readFound(
+    npmQualificationGithub,
+    `${base}/artifacts/${String(artifactId)}`,
+    "the staged npm root artifact",
+  );
+  const artifacts = readNpmQualificationList(
+    `${runPath}/artifacts`,
+    "artifacts",
+    "the tagged run artifacts",
+  );
+  const jobs = readNpmQualificationList(
+    `${runPath}/jobs?filter=all`,
+    "jobs",
+    "the tagged run jobs",
+  );
+  return {
+    ...coordinates,
+    runPath,
+    runAttempt: workflowRun.run_attempt,
+    ...qualifiedNpmArtifactSet({
+      run: workflowRun,
+      stage,
+      artifacts,
+      jobs,
+      artifactId,
+      archiveLimit: maxPortableArchiveBytes,
+      receiptLimit: maxPortableEvidenceBytes,
+    }),
+  };
+}
+
+function npmQualificationToken() {
+  const result = npmQualificationGithub(["auth", "token"]);
+  const token = result.stdout?.trim();
+  if (result.status !== 0 || !/^[A-Za-z0-9._~+/=-]+$/u.test(token ?? "")) {
+    fail("authenticated GitHub access is required to download npm qualification artifacts.");
+  }
+  return token;
+}
+
+function npmArtifactDownloadLocation(repository, artifact, token, directory) {
+  // Ask GitHub for its short-lived storage URL without sending the token to that host.
+  const apiUrl = `https://api.github.com/repos/${repository}/actions/artifacts/${String(artifact.id)}/zip`;
+  const result = commandResult(
+    "curl",
+    [
+      "-q",
+      "--silent",
+      "--show-error",
+      "--proto",
+      "=https",
+      "--max-time",
+      "15",
+      "--max-filesize",
+      String(maxPortableEvidenceBytes),
+      "--header",
+      "@-",
+      "--output",
+      join(directory, "redirect-body"),
+      "--write-out",
+      "%{http_code}\n%{redirect_url}",
+      apiUrl,
+    ],
+    {
+      input: `Authorization: Bearer ${token}\n`,
+      env: networkEnvironment(),
+      killSignal: "SIGKILL",
+      timeout: REGISTRY_OBSERVATION_TIMEOUT_MS,
+    },
+  );
+  const [status, location] = result.stdout?.split("\n") ?? [];
+  if (result.status !== 0 || status !== "302" || !URL.canParse(location)) {
+    fail("GitHub did not provide an npm qualification artifact download.");
+  }
+  const url = new URL(location);
+  if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.hash !== "") {
+    fail("GitHub provided an invalid npm qualification artifact download.");
+  }
+  return url.href;
+}
+
+function downloadNpmQualificationZip(repository, artifact, token, directory) {
+  const archivePath = join(directory, "qualified.zip");
+  const location = npmArtifactDownloadLocation(repository, artifact, token, directory);
+  const maxTimeSeconds = portableDownloadMaxTimeSeconds();
+  const args = portableDownloadCurlArgs({
+    expectedSize: artifact.size_in_bytes,
+    destination: archivePath,
+    maxTimeSeconds,
+    followRedirects: false,
+  });
+  const command = boundedCurlCommand([...args, "--config", "-"], artifact.size_in_bytes);
+  const result = commandResult(command.cmd, command.args, {
+    // The signed URL is a download credential in its own right. Keep it out of argv and logs.
+    input: `url = ${JSON.stringify(location)}\n`,
+    env: networkEnvironment(),
+    killSignal: "SIGKILL",
+    timeout: portableDownloadTimeoutMs(maxTimeSeconds),
+  });
+  if (
+    result.status !== 0 ||
+    !existsSync(archivePath) ||
+    statSync(archivePath).size !== artifact.size_in_bytes ||
+    `sha256:${sha256FileChunked(archivePath, artifact.size_in_bytes)}` !== artifact.digest
+  ) {
+    fail("the downloaded npm qualification archive does not match GitHub's artifact identity.");
+  }
+  return archivePath;
+}
+
+function extractNpmQualificationFile({
+  repository,
+  artifact,
+  token,
+  directory,
+  file,
+  maximumBytes,
+}) {
+  mkdirSync(directory);
+  const archivePath = downloadNpmQualificationZip(repository, artifact, token, directory);
+  const names = readZipArchiveEntryNames(archivePath, { requireRegularEntries: true });
+  if (
+    names.length !== 1 ||
+    names[0] !== file ||
+    readZipArchiveUncompressedSize(archivePath) > maximumBytes
+  ) {
+    fail("the npm qualification artifact does not contain its one expected bounded file.");
+  }
+  extractZipArchiveEntries(archivePath, directory, { requireRegularEntries: true });
+  rmSync(archivePath);
+  return join(directory, file);
+}
+
+function readQualifiedNpmRoot(
+  manifest,
+  { repository, commit, stage, receipts: receiptArtifacts },
+  root,
+) {
+  const token = npmQualificationToken();
+  const tarballPath = extractNpmQualificationFile({
+    repository,
+    artifact: stage,
+    token,
+    directory: join(root, "product"),
+    file: "keiko-root.tgz",
+    maximumBytes: maxPortableArchiveBytes,
+  });
+  const productSha256 = sha256FileChunked(tarballPath);
+  assertNpmReleaseTarball(tarballPath, process.env.KEIKO_NPM_PRODUCT_SHA256 ?? productSha256);
+  const receipts = receiptArtifacts.map(({ target, artifact }) => {
+    const path = extractNpmQualificationFile({
+      repository,
+      artifact,
+      token,
+      directory: join(root, target),
+      file: "npm-runtime-receipt.json",
+      maximumBytes: maxPortableEvidenceBytes,
+    });
+    const receipt = readJsonFile(path);
+    if (receipt?.target !== target)
+      fail(`the verified npm runtime receipt does not name ${target}.`);
+    return receipt;
+  });
   assertNpmReleaseReceipts({
     manifest,
     lockfile: readJson("package-lock.json"),
     register: readCodingRuntimeReleases(),
-    commit: run("git", ["rev-parse", "HEAD"]).stdout.trim(),
+    commit,
     manifestSha256: sha256FileChunked(join(repoRoot, "package.json")),
     lockfileSha256: sha256FileChunked(join(repoRoot, "package-lock.json")),
-    productSha256: KEIKO_NPM_PRODUCT_SHA256,
+    productSha256,
     receipts,
   });
   const sha512 = createHash("sha512").update(readFileSync(tarballPath)).digest("base64");
-  return { tarballPath, sha256: KEIKO_NPM_PRODUCT_SHA256, integrity: `sha512-${sha512}` };
+  return { tarballPath, sha256: productSha256, integrity: `sha512-${sha512}` };
+}
+
+function loadQualifiedNpmRoot(manifest, options) {
+  if (!stableLatestRelease(manifest, options) || options.dryRun) return undefined;
+  const artifacts = readQualifiedNpmArtifactSet(manifest);
+  const root = mkdtempSync(join(tmpdir(), "keiko-qualified-npm-"));
+  const cleanup = () => rmSync(root, { force: true, recursive: true });
+  try {
+    const product = readQualifiedNpmRoot(manifest, artifacts, root);
+    const verifiedRun = readFound(
+      npmQualificationGithub,
+      artifacts.runPath,
+      "the current npm qualification run",
+    );
+    assertNpmQualificationRun(verifiedRun, artifacts);
+    if (verifiedRun.run_attempt !== artifacts.runAttempt) {
+      fail("the npm qualification run changed attempt during artifact verification.");
+    }
+    return { ...product, cleanup };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
 }
 
 function assertPublishedNpmRootIntegrity(pkg, npmEnv, registry) {
@@ -2121,11 +2361,11 @@ if (!options.allowUntagged) {
   ensureReleaseTag(rootManifest.version);
 }
 ensureTrackedTreeIsClean();
-rootPackage.qualifiedRoot = loadQualifiedNpmRoot(rootManifest, options);
 
 const { cleanup, env: npmEnv, hasToken } = createNpmEnvironment(options.registry);
 let stagedPackage;
 try {
+  rootPackage.qualifiedRoot = loadQualifiedNpmRoot(rootManifest, options);
   // Stable latest already passed prepack in the credential-free stage and is published as the
   // exact tarball the native consumers installed. Local previews and prereleases use the same
   // staging producer to make their own package.
@@ -2178,5 +2418,6 @@ try {
   console.log(`release-publish: PASS - ${rootPackage.spec} published as ${options.tag}.`);
 } finally {
   stagedPackage?.cleanup();
+  rootPackage.qualifiedRoot?.cleanup();
   cleanup();
 }
