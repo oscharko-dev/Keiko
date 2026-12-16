@@ -55707,6 +55707,22 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
         values: ["grounded-pack-validation", "grounded-turn-completion"],
       },
+      runtimeStartupFailure: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: [
+          "database-open-failed",
+          "filesystem-access-denied",
+          "filesystem-path-missing",
+          "listener-unavailable",
+          "module-load-failed",
+          "multiple-startup-errors",
+          "no-startup-output",
+          "startup-output-incomplete",
+          "unclassified-startup-output",
+        ],
+      },
       diagnosticOutcome: {
         type: "string",
         dataClass: "closed-enum",

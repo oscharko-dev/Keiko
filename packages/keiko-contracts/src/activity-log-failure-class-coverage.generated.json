@@ -55181,6 +55181,12 @@
               "required": false
             },
             {
+              "name": "runtimeStartupFailure",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "semanticCandidateCount",
               "type": "integer",
               "dataClass": "count",
