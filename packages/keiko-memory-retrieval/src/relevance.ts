@@ -413,7 +413,8 @@ function attachedRoleDescription(
   }
   const role = words[next];
   if (role === undefined || !TOPIC_ROLES.has(codingWord(words, next))) return undefined;
-  if (!/^[\t\p{Zs}]*,?[\t\p{Zs}]+$/u.test(sentence.slice(end, role.index))) return undefined;
+  if (!/^(?:[\t\p{Zs}]+|[\t\p{Zs}]*,[\t\p{Zs}]+)$/u.test(sentence.slice(end, role.index)))
+    return undefined;
   return { ...mention, next, end };
 }
 
