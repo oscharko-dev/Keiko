@@ -12,6 +12,15 @@ import {
   type ConnectedFolderToolResult,
 } from "@oscharko-dev/keiko-contracts/runtime/connected-folder-tool";
 import {
+  connectedDocumentAtom,
+  connectedDocumentLines,
+  handlesDocument,
+  searchScopeDocuments,
+  type ConnectedFolderDocuments,
+  type RankedDocumentLine,
+  type ScopeDocumentSearch,
+} from "./connectedFolderDocuments.js";
+import {
   FileTooLargeError,
   PathDeniedError,
   PathEscapeError,
@@ -93,6 +102,8 @@ export interface ConnectedFolderToolOptions {
   readonly deadlineAtMs?: number | undefined;
   readonly workspaceIndex?: WorkspaceIndex | undefined;
   readonly budget?: ConnectedFolderToolBudget | undefined;
+  /** Reads the PDF, Word and Excel files of the folder as text. Absent: they stay `not-text`. */
+  readonly documents?: ConnectedFolderDocuments | undefined;
   /**
    * Receives the cause of every failed result, and of every search hit whose lines could no longer
    * be read (that call still succeeds and counts the hit), so the owning layer can log it body-free.
@@ -114,6 +125,7 @@ interface ToolContext {
   readonly startedAtMs: number;
   readonly workspaceIndex: WorkspaceIndex | undefined;
   readonly budget: ConnectedFolderToolBudget | undefined;
+  readonly documents: ConnectedFolderDocuments | undefined;
   readonly onFailure: ConnectedFolderToolOptions["onFailure"];
   readonly onExcerpt: ConnectedFolderToolOptions["onExcerpt"];
 }
@@ -133,6 +145,7 @@ function createContext(scope: SearchScope, options: ConnectedFolderToolOptions):
     startedAtMs: nowMs(),
     workspaceIndex: options.workspaceIndex,
     budget: options.budget,
+    documents: options.documents,
     onFailure: options.onFailure,
     onExcerpt: options.onExcerpt,
   };
@@ -152,6 +165,65 @@ function byteLength(text: string): number {
 
 /** What is left of the turn's result bytes cannot hold even the path of the requested file. */
 class ResultBudgetExhaustedError extends Error {}
+
+/** A document without usable text, or a window behind its last line. */
+class DocumentRefusedError extends Error {
+  constructor(
+    readonly reason: ConnectedFolderToolFailureReason,
+    cause?: unknown,
+  ) {
+    super("connected document refused", { cause });
+  }
+}
+
+function ownsDocument(context: ToolContext, path: string): boolean {
+  return context.documents !== undefined && handlesDocument(context.documents, path);
+}
+
+async function documentLines(context: ToolContext, path: string): Promise<readonly string[]> {
+  const read = await context.documents?.read(path, context.control);
+  if (read === undefined) throw new DocumentRefusedError("not-text");
+  if (!read.ok) throw new DocumentRefusedError(read.reason, read.cause);
+  return connectedDocumentLines(read.text);
+}
+
+function clippedToBytes(text: string, maxBytes: number): string {
+  const bytes = Buffer.from(text, "utf8").subarray(0, maxBytes).toString("utf8");
+  return bytes.replace(/\uFFFD$/u, "");
+}
+
+/** The complete lines of a document window that fit the byte bound; a too wide first line is cut. */
+function documentExcerpt(
+  context: ToolContext,
+  path: string,
+  lines: readonly string[],
+  window: { readonly startLine: number; readonly endLine: number; readonly maxBytes: number },
+): ConnectedFolderToolExcerpt {
+  const requested = lines.slice(window.startLine - 1, window.endLine);
+  let bytes = 0;
+  let count = 0;
+  for (const line of requested) {
+    bytes += byteLength(line) + (count === 0 ? 0 : 1);
+    if (bytes > window.maxBytes) break;
+    count += 1;
+  }
+  const text =
+    count === 0
+      ? clippedToBytes(requested[0] ?? "", window.maxBytes)
+      : requested.slice(0, count).join("\n");
+  const excerpt = {
+    path,
+    startLine: window.startLine,
+    endLine: window.startLine + Math.max(1, count) - 1,
+    text,
+    truncated: count < requested.length,
+  };
+  context.onExcerpt?.(
+    excerpt,
+    connectedDocumentAtom(context.scope, path, excerpt, context.control.nowMs()),
+  );
+  return excerpt;
+}
 
 /** A narrowed directory or a read target must lie inside what the person connected. */
 function selectedScopeContains(scope: SearchScope, path: string): boolean {
@@ -314,6 +386,10 @@ async function listView(
 
 // ─── search ──────────────────────────────────────────────────────────────────────
 
+/** Extracted text carries no blank context of its own, so a hit shows the lines that follow it. */
+const DOCUMENT_SNIPPET_LINES_AFTER = 4;
+const DOCUMENT_SEARCH_MS = 25_000;
+
 function retrievalQuery(request: ConnectedFolderSearchRequest, nowMs: number): RetrievalQuery {
   return {
     kind: request.mode === "keywords" ? "natural-language" : "exact-symbol",
@@ -354,6 +430,51 @@ async function snippetFor(
   }
 }
 
+async function documentSnippetFor(
+  context: ToolContext,
+  hit: RankedDocumentLine,
+  maxBytes: number,
+): Promise<ConnectedFolderToolExcerpt | undefined> {
+  try {
+    const lines = await documentLines(context, hit.path);
+    const before = hit.line > 1 && byteLength(lines[hit.line - 2] ?? "") < maxBytes / 2 ? 1 : 0;
+    return documentExcerpt(context, hit.path, lines, {
+      startLine: hit.line - before,
+      endLine: hit.line + DOCUMENT_SNIPPET_LINES_AFTER,
+      maxBytes,
+    });
+  } catch (error) {
+    assertStructuralExecutionActive(context.control);
+    reportUnavailableHit(context, error);
+    return undefined;
+  }
+}
+
+/** One match to show: a text file's atom, or the line of a document. */
+type SearchMatch =
+  | { readonly kind: "text"; readonly path: string; readonly atom: EvidenceAtom }
+  | { readonly kind: "document"; readonly path: string; readonly hit: RankedDocumentLine };
+
+/**
+ * Text files and documents are ranked by different searches whose scores do not compare, so their
+ * matches alternate: neither kind can push the other out of a small result.
+ */
+function mergedMatches(
+  atoms: readonly EvidenceAtom[],
+  ranked: readonly RankedDocumentLine[],
+  maxResults: number,
+): readonly SearchMatch[] {
+  const merged: SearchMatch[] = [];
+  const rounds = Math.min(Math.max(atoms.length, ranked.length), maxResults);
+  for (let index = 0; index < rounds; index += 1) {
+    const atom = atoms[index];
+    const hit = ranked[index];
+    if (atom !== undefined) merged.push({ kind: "text", path: atom.scopePath, atom });
+    if (hit !== undefined) merged.push({ kind: "document", path: hit.path, hit });
+  }
+  return merged.slice(0, maxResults);
+}
+
 interface ProjectedHits {
   readonly hits: readonly ConnectedFolderToolExcerpt[];
   readonly resultBytes: number;
@@ -361,21 +482,22 @@ interface ProjectedHits {
   readonly truncated: boolean;
 }
 
-// `searchText` already returns no more atoms than the query asked for.
 async function projectHits(
   context: ToolContext,
-  atoms: readonly EvidenceAtom[],
+  matches: readonly SearchMatch[],
 ): Promise<ProjectedHits> {
   const hits: ConnectedFolderToolExcerpt[] = [];
   let resultBytes = 0;
   let unavailableHits = 0;
-  for (const atom of atoms) {
-    const remaining = remainingResultBytes(context) - resultBytes - byteLength(atom.scopePath);
+  for (const match of matches) {
+    const remaining = remainingResultBytes(context) - resultBytes - byteLength(match.path);
     if (remaining <= 0) {
       return { hits, resultBytes, unavailableHits, truncated: true };
     }
     const maxBytes = Math.min(CONNECTED_FOLDER_TOOL_LIMITS.snippetBytes, remaining);
-    const hit = await snippetFor(context, atom, maxBytes); // NOSONAR typescript:S9382 -- each snippet's byte limit is what the earlier ones left of the turn's budget
+    const hit = await (match.kind === "text" // NOSONAR typescript:S9382 -- each snippet's byte limit is what the earlier ones left of the turn's budget
+      ? snippetFor(context, match.atom, maxBytes)
+      : documentSnippetFor(context, match.hit, maxBytes));
     if (hit === undefined) {
       unavailableHits += 1;
       continue;
@@ -384,6 +506,47 @@ async function projectHits(
     resultBytes += byteLength(hit.path) + byteLength(hit.text);
   }
   return { hits, resultBytes, unavailableHits, truncated: false };
+}
+
+const NO_DOCUMENTS: ScopeDocumentSearch = {
+  ranked: [],
+  searched: [],
+  unreadable: [],
+  fileCount: 0,
+  incomplete: false,
+};
+
+/** Reading many documents for the first time is slow; a later call continues with the cached ones. */
+async function documentMatches(
+  context: ToolContext,
+  scope: SearchScope,
+  request: ConnectedFolderSearchRequest,
+): Promise<ScopeDocumentSearch> {
+  if (context.documents === undefined) return NO_DOCUMENTS;
+  const { nowMs } = context.control;
+  return searchScopeDocuments({
+    scope,
+    documents: context.documents,
+    request,
+    fs: context.fs,
+    control: {
+      ...context.control,
+      deadlineAtMs: Math.min(searchDeadlineAtMs(context), nowMs() + DOCUMENT_SEARCH_MS),
+    },
+  });
+}
+
+function textMatches(
+  context: ToolContext,
+  scope: SearchScope,
+  request: ConnectedFolderSearchRequest,
+): ReturnType<typeof searchText> {
+  return searchText(scope, retrievalQuery(request, context.startedAtMs), DEFAULT_SEARCH_LIMITS, {
+    ...readDeps(context),
+    deadlineAtMs: searchDeadlineAtMs(context),
+    ...(request.mode === "literal" ? { queryInterpretation: { kind: "literal" } as const } : {}),
+    ...(context.workspaceIndex === undefined ? {} : { workspaceIndex: context.workspaceIndex }),
+  });
 }
 
 async function searchView(
@@ -395,26 +558,28 @@ async function searchView(
     request.directory === ""
       ? context.scope
       : { ...context.scope, relativePaths: [request.directory] };
-  const result = await searchText(
-    scope,
-    retrievalQuery(request, context.startedAtMs),
-    DEFAULT_SEARCH_LIMITS,
-    {
-      ...readDeps(context),
-      deadlineAtMs: searchDeadlineAtMs(context),
-      ...(request.mode === "literal" ? { queryInterpretation: { kind: "literal" } as const } : {}),
-      ...(context.workspaceIndex === undefined ? {} : { workspaceIndex: context.workspaceIndex }),
-    },
-  );
+  const result = await textMatches(context, scope, request);
   assertStructuralExecutionActive(context.control);
-  const projected = await projectHits(context, result.atoms);
+  const documents = await documentMatches(context, scope, request);
+  assertStructuralExecutionActive(context.control);
+  // A document whose bytes happen to look like text still belongs to its reader.
+  const atoms = result.atoms.filter((atom) => !ownsDocument(context, atom.scopePath));
+  const projected = await projectHits(
+    context,
+    mergedMatches(atoms, documents.ranked, request.maxResults),
+  );
   return {
     ok: true,
     view: "search",
     hits: projected.hits,
-    filesScanned: result.filesScanned,
-    truncated: result.truncated || projected.truncated,
+    filesScanned: result.filesScanned + documents.searched.length,
+    truncated:
+      result.truncated ||
+      documents.incomplete ||
+      projected.truncated ||
+      atoms.length + documents.ranked.length > request.maxResults,
     unavailableHits: projected.unavailableHits,
+    unreadableDocuments: documents.unreadable.length,
     durationMs: elapsedMs(context),
     resultBytes: projected.resultBytes,
   };
@@ -438,6 +603,45 @@ function continuationLine(
   return excerpt.endLine >= requestedEndLine ? excerpt.endLine + 1 : undefined;
 }
 
+interface ReadWindow {
+  readonly excerpt: ConnectedFolderToolExcerpt;
+  readonly nextStartLine: number | undefined;
+}
+
+async function documentWindow(
+  context: ToolContext,
+  request: ConnectedFolderReadRequest,
+  endLine: number,
+  maxBytes: number,
+): Promise<ReadWindow> {
+  const lines = await documentLines(context, request.path);
+  if (request.startLine > lines.length) throw new DocumentRefusedError("out-of-range");
+  const excerpt = documentExcerpt(context, request.path, lines, {
+    startLine: request.startLine,
+    endLine,
+    maxBytes,
+  });
+  return {
+    excerpt,
+    nextStartLine: excerpt.endLine < lines.length ? excerpt.endLine + 1 : undefined,
+  };
+}
+
+async function textWindow(
+  context: ToolContext,
+  request: ConnectedFolderReadRequest,
+  endLine: number,
+  maxBytes: number,
+): Promise<ReadWindow> {
+  const read = await readExcerpt(
+    context.scope,
+    { scopePath: request.path, startLine: request.startLine, endLine, maxBytes },
+    readDeps(context),
+  );
+  const excerpt = excerptOf(context, request.path, read, request.startLine, endLine);
+  return { excerpt, nextStartLine: continuationLine(excerpt, endLine) };
+}
+
 async function readView(
   context: ToolContext,
   request: ConnectedFolderReadRequest,
@@ -449,13 +653,8 @@ async function readView(
     remainingResultBytes(context) - byteLength(request.path),
   );
   if (maxBytes <= 0) throw new ResultBudgetExhaustedError();
-  const read = await readExcerpt(
-    context.scope,
-    { scopePath: request.path, startLine: request.startLine, endLine, maxBytes },
-    readDeps(context),
-  );
-  const excerpt = excerptOf(context, request.path, read, request.startLine, endLine);
-  const nextStartLine = continuationLine(excerpt, endLine);
+  const readWindow = ownsDocument(context, request.path) ? documentWindow : textWindow;
+  const { excerpt, nextStartLine } = await readWindow(context, request, endLine, maxBytes);
   return {
     ok: true,
     view: "read",
@@ -500,6 +699,7 @@ const UNSUPPORTED_FILE_REASONS: ReadonlyMap<string, ConnectedFolderToolFailureRe
 function failureReason(error: unknown): ConnectedFolderToolFailureReason {
   if (isScopeDenial(error)) return "scope-denied";
   if (isInvalidRequest(error)) return "invalid-request";
+  if (error instanceof DocumentRefusedError) return error.reason;
   if (error instanceof RepoSearchUnsupportedFileError) {
     return UNSUPPORTED_FILE_REASONS.get(error.reason) ?? "unreadable";
   }

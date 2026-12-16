@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "12d224d1a7a52886b9d828d9d6dd4c12bde2426adec057d093a7bdafa1870bf5"
+    "catalogDigest": "ed9e03511faf22f40a4608bffbf72c60667c39165634fc26dc22a8a1bff9056b"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 834,
-    "proofCount": 860,
-    "resolvedProofCount": 860,
+    "operationCount": 835,
+    "proofCount": 861,
+    "resolvedProofCount": 861,
     "failureClassCount": 449,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -743,6 +743,7 @@
         "search.connected-context.clarification-needed",
         "search.connected-context.completed",
         "search.connected-context.completion-details",
+        "search.connected-context.document-details",
         "search.connected-context.evidence-details",
         "search.connected-context.failed",
         "search.connected-context.metadata-unavailable",
@@ -2611,7 +2612,10 @@
     ],
     "files.copy.refused.link": ["packages/keiko-server/src/files.test.ts"],
     "files.search.completed.line": ["packages/keiko-server/src/files.search-availability.test.ts"],
-    "folder.files.operation.line": ["packages/keiko-server/src/connectedFolderTool.test.ts"],
+    "folder.files.operation.line": [
+      "packages/keiko-server/src/connected-folder-documents.test.ts",
+      "packages/keiko-server/src/connectedFolderTool.test.ts"
+    ],
     "folder.files.turn-selected.line": [
       "packages/keiko-server/src/connected-folder-chat-turn.test.ts"
     ],
@@ -3574,6 +3578,9 @@
       "packages/keiko-server/src/grounded-orchestrator.activity-log.test.ts",
       "packages/keiko-server/src/grounded-query-facet-ranges.test.ts",
       "packages/keiko-server/src/grounded-ring-decisions.activity-log.test.ts"
+    ],
+    "search.connected-context.document-details.line": [
+      "packages/keiko-server/src/grounded-orchestrator.folder-documents.test.ts"
     ],
     "search.connected-context.evidence-details.line": [
       "packages/keiko-server/src/grounded-orchestrator.activity-log-proof.test.ts",
