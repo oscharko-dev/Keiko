@@ -370,7 +370,8 @@ function acquireManifestLock(realBase: string, runId: string): () => void {
   assertValidRunId(runId);
   assertLockFilenameFits(runId);
   const lockPath = resolveWithinWorkspace(realBase, `${runId}${MANIFEST_LOCK_SUFFIX}`);
-  retryOwnedManifestLockRelease(lockPath);
+  const pendingReleaseFailure = retryOwnedManifestLockRelease(lockPath);
+  if (pendingReleaseFailure !== undefined) throw pendingReleaseFailure;
   const deadline = performance.now() + MANIFEST_LOCK_TIMEOUT_MS;
   let stamp = tryPublishManifestLock(realBase, lockPath);
   while (stamp === undefined) {
@@ -389,13 +390,15 @@ function acquireManifestLock(realBase: string, runId: string): () => void {
   };
 }
 
-function releaseManifestLock(lockPath: string, stamp: string): void {
-  // A later acquisition, including in the same process, owns a different stamp.
-  if (readLockStamp(lockPath) !== stamp) return;
+function releaseManifestLock(lockPath: string, stamp: string): EvidenceWriteError | undefined {
   try {
-    rmSync(lockPath, { force: true });
-  } catch {
-    throw new EvidenceWriteError("evidence update lock could not be released");
+    // A later acquisition, including in the same process, owns a different stamp.
+    if (readLockStamp(lockPath) === stamp) rmSync(lockPath, { force: true });
+    return undefined;
+  } catch (error) {
+    return error instanceof EvidenceWriteError
+      ? error
+      : new EvidenceWriteError("evidence update lock could not be released");
   }
 }
 
@@ -405,33 +408,29 @@ function releaseManifestLock(lockPath: string, stamp: string): void {
  * process can obtain the lock without waiting for a later operation from this process.
  */
 function finishManifestLock(lockPath: string, stamp: string): void {
-  try {
-    releaseManifestLock(lockPath, stamp);
-  } catch {
-    pendingManifestLockReleases.set(lockPath, {
-      stamp,
-      retryUntil: performance.now() + MANIFEST_LOCK_TIMEOUT_MS,
-    });
-    try {
-      retryOwnedManifestLockRelease(lockPath);
-    } catch {
-      queuedManifestLockReleases.add(lockPath);
-      armManifestReleaseTimer();
-      warnPendingManifestLockRelease();
-    }
-  }
+  if (releaseManifestLock(lockPath, stamp) === undefined) return;
+  pendingManifestLockReleases.set(lockPath, {
+    stamp,
+    retryUntil: performance.now() + MANIFEST_LOCK_TIMEOUT_MS,
+  });
+  if (retryOwnedManifestLockRelease(lockPath) === undefined) return;
+  queuedManifestLockReleases.add(lockPath);
+  armManifestReleaseTimer();
+  warnPendingManifestLockRelease();
 }
 
-function retryOwnedManifestLockRelease(lockPath: string): void {
+function retryOwnedManifestLockRelease(lockPath: string): EvidenceWriteError | undefined {
   const pending = pendingManifestLockReleases.get(lockPath);
-  if (pending === undefined) return;
-  releaseManifestLock(lockPath, pending.stamp);
+  if (pending === undefined) return undefined;
+  const failure = releaseManifestLock(lockPath, pending.stamp);
+  if (failure !== undefined) return failure;
   pendingManifestLockReleases.delete(lockPath);
   queuedManifestLockReleases.delete(lockPath);
   if (queuedManifestLockReleases.size === 0 && manifestReleaseTimer !== undefined) {
     clearTimeout(manifestReleaseTimer);
     manifestReleaseTimer = undefined;
   }
+  return undefined;
 }
 
 function armManifestReleaseTimer(): void {
@@ -455,13 +454,11 @@ function drainManifestReleaseQueue(): void {
 function retryQueuedManifestLockRelease(lockPath: string): void {
   const pending = pendingManifestLockReleases.get(lockPath);
   if (pending === undefined) return;
-  try {
-    // Stamp verification and unlink stay in one synchronous turn, also against local acquisitions.
-    retryOwnedManifestLockRelease(lockPath);
-  } catch {
-    // An expired retry remains recoverable on demand without keeping the owner busy.
-    if (performance.now() < pending.retryUntil) queuedManifestLockReleases.add(lockPath);
-  }
+  // Stamp verification and unlink stay in one synchronous turn, also against local acquisitions.
+  const failure = retryOwnedManifestLockRelease(lockPath);
+  // An expired retry remains recoverable on demand without keeping the owner busy.
+  if (failure !== undefined && performance.now() < pending.retryUntil)
+    queuedManifestLockReleases.add(lockPath);
 }
 
 function warnPendingManifestLockRelease(): void {

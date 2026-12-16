@@ -386,6 +386,16 @@ const REVIEWED_FAILURE_PATH_EXEMPTIONS = new Map(
   }),
 );
 
+const EVIDENCE_MANIFEST_LOCK_OWNER = "packages/keiko-evidence/src/store.ts";
+REVIEWED_FAILURE_PATH_EXEMPTIONS.set(
+  `${EVIDENCE_MANIFEST_LOCK_OWNER}:releaseManifestLock`,
+  "A failed release returns its closed EvidenceWriteError. Local acquisition propagates it. A completed update retains its exact owner stamp for retry and emits KEIKO_EVIDENCE_LOCK_RELEASE_PENDING once if both inline attempts fail. The locking tests cover failure to read or unlink, idle exclusive retry, and another live owner.",
+);
+REVIEWED_FAILURE_PATH_EXEMPTIONS.set(
+  `${EVIDENCE_MANIFEST_LOCK_OWNER}:warnPendingManifestLockRelease`,
+  "A throwing terminal Node warning channel must preserve the already settled write or transform refusal. The exact owner stamp is already retained and queued before the warning. The locking test forces this warning failure and proves original-outcome preservation and exact recovery.",
+);
+
 function isReviewedFailurePath(path, owner) {
   return REVIEWED_FAILURE_PATH_EXEMPTIONS.has(`${path}:${owner}`);
 }

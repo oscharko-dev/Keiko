@@ -429,7 +429,9 @@ describe("acquireManifestLock — non-blocking reclaim (GEN-PERF-PERSISTENCE-007
   it("preserves a precommit failure while keeping the completed lock release recoverable", async () => {
     const fixture = await faultedRelease(freshDir());
     const failure = new Error("synthetic transform refusal");
-    const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined);
+    const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {
+      throw new Error("synthetic warning channel failure");
+    });
     try {
       expect(() =>
         fixture.store.update?.("run-1", () => {
@@ -437,6 +439,9 @@ describe("acquireManifestLock — non-blocking reclaim (GEN-PERF-PERSISTENCE-007
           throw failure;
         }),
       ).toThrow(failure);
+      expect(warn).toHaveBeenCalledExactlyOnceWith("Evidence update lock cleanup is pending.", {
+        code: "KEIKO_EVIDENCE_LOCK_RELEASE_PENDING",
+      });
       expect(fixture.store.get("run-1")).toBe("[1]");
       expect(existsSync(fixture.lockPath)).toBe(true);
       fixture.fail("stamp", 0);
