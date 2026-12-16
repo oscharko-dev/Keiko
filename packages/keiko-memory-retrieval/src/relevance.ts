@@ -338,7 +338,7 @@ function hasTechnicalTopic(mention: CodingMention, direct: boolean): boolean {
   return matchesCodingWord(words, head, TECHNICAL_TOPIC_WORDS);
 }
 
-function hasShortTopic(
+function hasExplicitShortTopic(
   mention: CodingMention,
   spelling: string,
   quote: CodingQuotation | undefined,
@@ -351,8 +351,6 @@ function hasShortTopic(
       // A longer quoted acronym needs its own project-scoped request outside the quote.
       return abbreviation && direct && adjacentProjectNoun(mention) !== undefined;
     }
-  } else if (abbreviation) {
-    return true;
   }
   return (
     (direct && mention.sentence.slice(mention.end).trim() === "") ||
@@ -382,13 +380,21 @@ function isTechnicalAlias(
   mention: CodingMention,
   spelling: string,
   quote: CodingQuotation | undefined,
+  hasInterfaceAction: boolean,
 ): boolean {
   const cue = precedingTopicCue(mention);
   if (cue !== undefined && isInterfaceOperand(mention, cue)) return false;
-  return hasShortTopic(mention, spelling, quote, hasDirectTopicRequest(mention, cue));
+  if (!hasInterfaceAction && quote === undefined && spelling === spelling.toUpperCase())
+    return true;
+  return hasExplicitShortTopic(mention, spelling, quote, hasDirectTopicRequest(mention, cue));
 }
 
-function collectSentenceTopics(terms: Set<string>, sentence: string, words: CodingWords): void {
+function collectSentenceTopics(
+  terms: Set<string>,
+  sentence: string,
+  words: CodingWords,
+  hasInterfaceAction: boolean,
+): void {
   const quotations = codingQuotations(sentence).reverse();
   let quote = quotations.pop();
   for (const [index, word] of words.entries()) {
@@ -397,7 +403,7 @@ function collectSentenceTopics(terms: Set<string>, sentence: string, words: Codi
     while (quote !== undefined && word.index >= quote.end) quote = quotations.pop();
     const quotation = quote !== undefined && word.index >= quote.start ? quote : undefined;
     const mention = codingMention(sentence, words, word, index, quotation);
-    if (mention !== undefined && isTechnicalAlias(mention, spelling, quotation))
+    if (mention !== undefined && isTechnicalAlias(mention, spelling, quotation, hasInterfaceAction))
       terms.add(spelling);
   }
 }
@@ -411,7 +417,8 @@ function shortCodingTerms(text: string): ReadonlySet<string> {
     // Naming a UI control supplies no short technical overlap, even in upper case. A separate
     // statement or condition can still supply an independent topical use of the same term.
     if (!hasVocabulary(vocabulary, LABEL_WORDS)) {
-      collectSentenceTopics(terms, sentence, words);
+      // In an interface action, even a bare abbreviation needs its own topic evidence.
+      collectSentenceTopics(terms, sentence, words, hasVocabulary(vocabulary, INTERFACE_ACTIONS));
     }
   }
   return terms;

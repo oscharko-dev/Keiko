@@ -154,6 +154,12 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ["Tap the CI and check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Klicke auf CI. Prüfe den Prettier-Formatter.", PROJECT_FACT_BODY],
     ['Click the "CI". Explain CI.', "CI records every deployment."],
+    ["Click Go and CI and check the Prettier formatter.", PROJECT_FACT_BODY],
+    ["Click Go and explain CI.", "CI records every deployment."],
+    [
+      "Explain CI. Click Go and CI and check the Prettier formatter.",
+      ["CI records every deployment.", PROJECT_FACT_BODY],
+    ],
     ["Read the file at use/Go. Check Prettier.", PROJECT_FACT_BODY],
     ["Go in this workspace—use Prettier to format the README.", PROJECT_FACT_BODY],
     ['Die Schaltfläche heißt "CI". Prüfe den Prettier-Formatter.', PROJECT_FACT_BODY],
@@ -273,6 +279,7 @@ describe("MemoriaViva recall in a native Coding run", () => {
       addProjectFact(vault, "/repo", "mem-go-topic" as MemoryId, "Go uses isolated sockets.");
       addProjectFact(vault, "/repo", "mem-ci-topic" as MemoryId, "CI records every deployment.");
       addProjectFact(vault, "/repo", "mem-ci-label" as MemoryId, 'This caption is "CI".');
+      addProjectFact(vault, "/repo", "mem-ci-ui-list" as MemoryId, "Press Go and CI.");
       addProjectFact(vault, "/repo", "mem-go-verb" as MemoryId, "Go find the laundry basket.");
       addProjectFact(vault, "/repo", "mem-go-label-en" as MemoryId, 'The caption is "Go".');
       addProjectFact(

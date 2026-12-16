@@ -3753,11 +3753,11 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   standing policy. Coding recall also matches exact, case-sensitive short technical terms such as
   `CI` and `DB` in the substantive text, including a decision's stored reason. Explicit UI-control
   or label vocabulary withholds short technical terms in its own statement. An explicit interface
-  action such as click or press withholds the alias it addresses, whether bare or quoted. Both
-  rules apply to uppercase aliases. A new line, a separate sentence, or an explicit condition
-  bounds that context. An
-  ambiguous alias such as `Go` needs a direct technical description, a standalone use, explanation
-  or definition request, or an explicit project-use phrase. The use verb can immediately precede
+  action such as click or press withholds the alias it addresses, whether bare or quoted. In the
+  same segment every other alias needs independent technical or request evidence. A new line,
+  separate sentence, or explicit condition bounds that context. An ambiguous alias such as `Go`
+  needs a direct technical description, a standalone use, explanation or definition request, or
+  an explicit project-use phrase. The use verb can immediately precede
   the alias or follow its project phrase. A later technical word about something else supplies no
   evidence. A quoted alias also needs an explicit reference outside the quotation. A quoted
   multiword acronym phrase needs a direct project-scoped request. The rule applies to the question

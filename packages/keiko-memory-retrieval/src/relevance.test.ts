@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { lexicalRelevance, tokenize } from "./relevance.js";
+import { lexicalRelevance, sharedCodingInformativeWordCountInText, tokenize } from "./relevance.js";
 import { buildRecord } from "./_support.js";
 
 describe("tokenize", () => {
@@ -82,5 +82,82 @@ describe("lexicalRelevance", () => {
     const a = lexicalRelevance("alpha gamma", record);
     const b = lexicalRelevance("alpha gamma", record);
     expect(a).toBe(b);
+  });
+});
+
+describe("the strict Coding topic floor", () => {
+  const ci = "CI records every deployment.";
+  const go = "Go uses isolated sockets.";
+
+  it.each([
+    "Explain CI.",
+    'Explain "CI".',
+    'Inspect the "CI runner" in our project.',
+    "Click Go and explain CI.",
+    "How does CI run when the button is disabled?",
+    "Explain CI. Click Go and CI.",
+  ])("recognizes independently stated CI in %s", (query) => {
+    expect(sharedCodingInformativeWordCountInText(query, ci)).toBe(1);
+  });
+
+  it.each([
+    "Click CI.",
+    "Tap the CI.",
+    "Klicke auf CI.",
+    'Click "CI" for the build.',
+    'Click the "CI toggle" and open Settings.',
+    "Click Go and CI.",
+    'Inspect "CI runner".',
+    'Explain "CI',
+    "Inspect CICD.",
+    "Inspect ci.",
+  ])("does not use a literal, UI operand, or larger word as CI in %s", (query) => {
+    expect(sharedCodingInformativeWordCountInText(query, ci)).toBe(0);
+  });
+
+  it.each(['This caption is "CI".', "Press Go and CI.", "The CICD panel is current."])(
+    "withholds a stored use of CI that does not establish a technical topic: %s",
+    (fact) => {
+      expect(sharedCodingInformativeWordCountInText("Explain CI.", fact)).toBe(0);
+    },
+  );
+
+  it.each([
+    "Was ist Go?",
+    "What do we know about Go?",
+    "Explain ‘Go’.",
+    'Use "Go" in this project.',
+    "Erkläre, wie wir Go im Projekt nutzen, und nenne Beispiele.",
+    "Our project uses Go and TypeScript.",
+    "We use Go as the project's programming language.",
+    "Explain Go — a statically typed programming language.",
+    "Go is a widely used statically typed programming language.",
+    'Compare the "CI runner" output. Go compiler tooling?',
+  ])("recognizes an attached technical reference to Go in %s", (query) => {
+    expect(sharedCodingInformativeWordCountInText(query, go)).toBe(1);
+  });
+
+  it.each([
+    "Go check the compiler.",
+    "Go is a board game, and this compiler visualizes matches.",
+    "Use Go for the launch button.",
+    "Read the file at use/Go.",
+    "Go in this workspace—use Prettier.",
+    "Go in the project's build archive.",
+    'Use "Go compiler".',
+    'The "Go" label opens another view.',
+    "Explain Go,\nthe UI toggle.",
+  ])("withholds an ambiguous Go mention without its own technical evidence in %s", (query) => {
+    expect(sharedCodingInformativeWordCountInText(query, go)).toBe(0);
+  });
+
+  it("counts a substantive overlap even if the request has no short technical term", () => {
+    expect(sharedCodingInformativeWordCountInText("Which formatter uses Prettier?", ci)).toBe(0);
+    expect(
+      sharedCodingInformativeWordCountInText(
+        "Which formatter uses Prettier?",
+        "Our formatter uses Prettier.",
+      ),
+    ).toBe(2);
   });
 });

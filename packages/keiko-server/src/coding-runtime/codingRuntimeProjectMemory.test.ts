@@ -239,6 +239,12 @@ describe("memories a Coding run used", () => {
     ["Tap the CI and check the Prettier formatter.", PROJECT_FACT_ID],
     ["Klicke auf CI. Prüfe den Prettier-Formatter.", PROJECT_FACT_ID],
     ['Click the "CI". Explain CI.', "mem-ci-topic"],
+    ["Click Go and CI and check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Click Go and explain CI.", "mem-ci-topic"],
+    [
+      "Explain CI. Click Go and CI and check the Prettier formatter.",
+      ["mem-ci-topic", PROJECT_FACT_ID],
+    ],
     ["Read the file at use/Go. Check Prettier.", PROJECT_FACT_ID],
     ["Go in this workspace—use Prettier to format the README.", PROJECT_FACT_ID],
     ['Die Schaltfläche heißt "CI". Prüfe den Prettier-Formatter.', PROJECT_FACT_ID],
@@ -341,6 +347,7 @@ describe("memories a Coding run used", () => {
     addProjectFact(vault, "/repo", "mem-go-topic" as MemoryId, "Go uses isolated sockets.");
     addProjectFact(vault, "/repo", "mem-ci-topic" as MemoryId, "CI records every deployment.");
     addProjectFact(vault, "/repo", "mem-ci-label" as MemoryId, 'This caption is "CI".');
+    addProjectFact(vault, "/repo", "mem-ci-ui-list" as MemoryId, "Press Go and CI.");
     addProjectFact(vault, "/repo", "mem-go-verb" as MemoryId, "Go find the laundry basket.");
     addProjectFact(vault, "/repo", "mem-go-label-en" as MemoryId, 'The caption is "Go".');
     addProjectFact(
