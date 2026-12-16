@@ -127,8 +127,9 @@ After losing the response, a currently paired session of the same installation c
 receipt and slot with `POST /api/task-workspaces/folder/reconcile`. This endpoint closes only that
 attempt. A 202 means the claim is still settling, including release of any runtime reservation. A 200
 acknowledges settlement and lets the current owner read the active workspace. Unknown and expired
-receipts cannot authorize a selection. The receipt and workspace contents stay out of reconciliation
-responses and the Activity Log.
+receipts cannot authorize a selection. A session that expires while reconciliation is in flight
+receives an authentication refusal so the browser can repair the pairing and retry the same receipt.
+The receipt and workspace contents stay out of reconciliation responses and the Activity Log.
 
 The module defines eight entities. All schema-versioned objects carry `schemaVersion:
 TASK_WORKSPACE_SCHEMA_VERSION = "1"`.

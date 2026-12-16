@@ -1276,6 +1276,80 @@ describe("POST /api/task-workspaces/folder (owner decision 2026-10-30)", () => {
     },
   );
 
+  function splitReconcile(): {
+    readonly request: ReturnType<typeof httpRequest>;
+    readonly response: Promise<Response>;
+  } {
+    const request = httpRequest(`${baseUrl()}/api/task-workspaces/folder/reconcile`, {
+      method: "POST",
+      headers: {
+        ...csrfHeaders(),
+        cookie: browser.cookie,
+        "X-Keiko-Correlation-Id": "folder-reconcile-expiry",
+      },
+    });
+    const response = new Promise<Response>((resolve, reject) => {
+      request.on("error", reject);
+      request.on("response", (incoming) => {
+        let body = "";
+        incoming.setEncoding("utf8").on("data", (chunk: string) => {
+          body += chunk;
+        });
+        incoming.on("error", reject);
+        incoming.on("end", () => {
+          resolve(new Response(body, { status: incoming.statusCode ?? 500 }));
+        });
+      });
+    });
+    return { request, response };
+  }
+
+  it("requires a current browser session when the reconcile body finishes", async () => {
+    let now = Date.now();
+    const lifetime = 60_000;
+    browser = createPairedBrowserFixture({ now: () => now, absoluteTtlMs: lifetime });
+    const fixture = await folderRouteFixture();
+    const attemptToken = await issuedFolderToken();
+    const admission = holdFolderAdmission(fixture, true);
+    const write = folderPost("", { ...intent(), attemptToken });
+    await admission.entered.promise;
+
+    const verified = deferred<undefined>();
+    const verify = browser.channel.verifySession;
+    const spy = vi
+      .spyOn(browser.channel, "verifySession")
+      .mockImplementation((cookie, observation, options) => {
+        const session = verify(cookie, observation, options);
+        if (
+          observation?.correlationId === "folder-reconcile-expiry" &&
+          options?.refreshInactivity === false &&
+          session !== undefined
+        )
+          verified.resolve(undefined);
+        return session;
+      });
+    const { request, response } = splitReconcile();
+    try {
+      request.write('{"attemptToken":');
+      await verified.promise;
+      now += lifetime;
+      request.end(`${JSON.stringify(attemptToken)}}`);
+      const expired = await response;
+      expect(expired.status).toBe(401);
+      expect(await expired.json()).toMatchObject({ error: { code: "BROWSER_SESSION_REQUIRED" } });
+      const cookie = browser.mintCookie();
+      const pending = await folderPost("/reconcile", { attemptToken }, { cookie });
+      expect(pending.status).toBe(202);
+      expect(await pending.json()).toEqual({ settled: false });
+    } finally {
+      spy.mockRestore();
+      request.destroy();
+      admission.gate.resolve(undefined);
+      await write;
+    }
+    expect(fixture.pointer.get()).toBeUndefined();
+  });
+
   it("never admits a missing or retired token and does not close an unrelated attempt", async () => {
     const fixture = await folderRouteFixture();
     const live = await issuedFolderToken();

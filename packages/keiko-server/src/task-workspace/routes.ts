@@ -798,7 +798,10 @@ function folderSelectionScope(ctx: RouteContext, deps: UiHandlerDeps): FolderSel
   const slot = ctx.workbenchSlot;
   const session = resolveAppSessionReadAuthority(deps, ctx.req, { refreshInactivity: false });
   if (installation === undefined || slot === undefined || session === undefined)
-    throw folderAttemptUnavailable();
+    throw new TaskWorkspaceError(
+      "BROWSER_SESSION_REQUIRED",
+      "Connect a browser to use this route.",
+    );
   return { installation, sessionId: session.sessionId, slot };
 }
 

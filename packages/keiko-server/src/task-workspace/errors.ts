@@ -20,6 +20,7 @@ export type TaskWorkspaceErrorCode =
   // workspace lock, and retrying unchanged cannot succeed.
   | "RUN_ACTIVE"
   | "FOLDER_SELECTION_ATTEMPT_UNAVAILABLE"
+  | "BROWSER_SESSION_REQUIRED"
   | "POINTER_DRIFT"
   | "PROVISIONING_FAILED"
   | "WORKSPACE_NOT_FOUND"
@@ -70,6 +71,7 @@ const ERROR_SPECS: Readonly<Record<TaskWorkspaceErrorCode, TaskWorkspaceErrorSpe
   LOCK_CONTENTION: { status: 409, outcome: "retry-required" },
   RUN_ACTIVE: { status: 409, outcome: "blocked" },
   FOLDER_SELECTION_ATTEMPT_UNAVAILABLE: { status: 404, outcome: "blocked" },
+  BROWSER_SESSION_REQUIRED: { status: 401, outcome: "blocked" },
   POINTER_DRIFT: { status: 409, outcome: "retry-required" },
   PROVISIONING_FAILED: { status: 500, outcome: "failed" },
   WORKSPACE_NOT_FOUND: { status: 404, outcome: "blocked" },
@@ -98,6 +100,7 @@ const STATUS_MAP: Readonly<Record<TaskWorkspaceErrorCode, number>> = {
   LOCK_CONTENTION: ERROR_SPECS.LOCK_CONTENTION.status,
   RUN_ACTIVE: ERROR_SPECS.RUN_ACTIVE.status,
   FOLDER_SELECTION_ATTEMPT_UNAVAILABLE: ERROR_SPECS.FOLDER_SELECTION_ATTEMPT_UNAVAILABLE.status,
+  BROWSER_SESSION_REQUIRED: ERROR_SPECS.BROWSER_SESSION_REQUIRED.status,
   POINTER_DRIFT: ERROR_SPECS.POINTER_DRIFT.status,
   PROVISIONING_FAILED: ERROR_SPECS.PROVISIONING_FAILED.status,
   WORKSPACE_NOT_FOUND: ERROR_SPECS.WORKSPACE_NOT_FOUND.status,
@@ -137,6 +140,7 @@ const WORKSPACE_FAILURE_CLASS_BY_CODE: Readonly<
   LOCK_CONTENTION: "retryable",
   RUN_ACTIVE: "blocked",
   FOLDER_SELECTION_ATTEMPT_UNAVAILABLE: "blocked",
+  BROWSER_SESSION_REQUIRED: "policy-denied",
   POINTER_DRIFT: "repairable",
   PROVISIONING_FAILED: "terminal",
   WORKSPACE_NOT_FOUND: "blocked",
