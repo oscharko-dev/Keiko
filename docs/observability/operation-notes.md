@@ -1829,6 +1829,11 @@ parts take the same per-part media reserve as images. A positive reported count
 replaces the image reserve even when the local text/tool/schema floor determines the final total;
 a zero count retains the reserve. The recorded candidates make those decisions distinguishable.
 
+`http.gateway.fetch.started` precedes connection work, including proxy and TLS setup.
+`chat.request.dispatch` records the size and fitted controls of the serialized request after the
+transport is ready and the caller grants the send. A refused late grant records a correlated HTTP
+attempt and failure. Only an admitted send records the Chat dispatch before its transport outcome.
+
 Circuit admission that cannot fit a caller's remaining budget emits `gateway.circuit.wait` with
 `budget-refused`, `remainingMs` and `delayMs`; it does not fabricate a provider attempt or retry.
 Parallel retryable responses may extend the recovery minimum of the same open outage, while probe
