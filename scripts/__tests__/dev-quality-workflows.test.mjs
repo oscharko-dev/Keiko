@@ -78,6 +78,7 @@ describe("dev quality workflows", () => {
         "scripts/lib/windows-msvc.mjs",
         "scripts/lib/windows-runtime-toolchain.json",
         "scripts/install-windows-runtime-toolchain.ps1",
+        "scripts/__tests__/windows-runtime-toolchain-installer-fixtures.ps1",
         "scripts/verify-windows-runtime-helper-build.mjs",
         ".github/workflows/windows-native-toolchain.yml",
       ]),
@@ -124,6 +125,7 @@ describe("dev quality workflows", () => {
       "node scripts/check-runtime-toolchain.mjs --exact",
       "npm ci --ignore-scripts --no-audit --no-fund",
       "npm run build:packages",
+      "pwsh -NoLogo -NoProfile -NonInteractive -File scripts/__tests__/windows-runtime-toolchain-installer-fixtures.ps1",
       "pwsh -File scripts/install-windows-runtime-toolchain.ps1",
       "node scripts/verify-windows-runtime-helper-build.mjs",
     ]);

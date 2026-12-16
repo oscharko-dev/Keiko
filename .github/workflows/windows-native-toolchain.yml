@@ -32,6 +32,7 @@ on:
       - "scripts/stage-portable-runtime.mjs"
       - "scripts/verify-windows-runtime-helper-build.mjs"
       - "scripts/__tests__/dev-quality-workflows.test.mjs"
+      - "scripts/__tests__/windows-runtime-toolchain-installer-fixtures.ps1"
   schedule:
     - cron: "27 4 * * *"
 
@@ -71,6 +72,8 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Build the compiled runtime approvals
         run: npm run build:packages
+      - name: Run Windows runtime toolchain installer fixtures
+        run: pwsh -NoLogo -NoProfile -NonInteractive -File scripts/__tests__/windows-runtime-toolchain-installer-fixtures.ps1
       - name: Install approved Windows runtime toolchain
         run: pwsh -File scripts/install-windows-runtime-toolchain.ps1
       - name: Verify reproducible Windows runtime helper bytes
