@@ -280,17 +280,19 @@ function testSupervisor(
     setTimer: (callback, delayMs): ReturnType<typeof setTimeout> => setTimeout(callback, delayMs),
   },
   supportsStdinLifetime?: true,
+  planSandbox = testSandboxPlanner,
 ): RuntimeProcessSupervisor {
   return createRuntimeProcessSupervisor({
     backend: new TestRuntimeProcessBackend(spawn, timer, TEST_QUALIFICATION, supportsStdinLifetime),
     qualifications: [TEST_QUALIFICATION],
-    planSandbox: testSandboxPlanner,
+    planSandbox,
   });
 }
 
 function testAsyncSupervisor(
   spawn: CodingRuntimeSpawnFn,
   prepare: (signal: AbortSignal) => Promise<void>,
+  planSandbox = testSandboxPlanner,
 ): RuntimeProcessSupervisor {
   const backend = new TestRuntimeProcessBackend(
     spawn,
@@ -311,7 +313,7 @@ function testAsyncSupervisor(
     }),
     runId: "run-1988",
     qualifications: [TEST_QUALIFICATION],
-    planSandbox: testSandboxPlanner,
+    planSandbox,
   });
 }
 
@@ -347,6 +349,17 @@ function testSandboxPlanner(
           }
         : {}),
     },
+  };
+}
+
+function testWindowsStartupSandbox(
+  request: LongLivedRuntimeSandboxRequest,
+): LongLivedRuntimeSandboxDecision {
+  const planned = testSandboxPlanner(request);
+  if (planned.kind !== "wrapped") throw new Error("test sandbox must own its launch");
+  return {
+    ...planned,
+    attestation: { ...planned.attestation, backend: "windows-wfp", platform: "win32" },
   };
 }
 
@@ -5295,61 +5308,90 @@ describe("coding runtime manager", () => {
     expect(exits[0]?.runtimeStartupFailure).toBeUndefined();
   });
 
-  it("classifies an unexpected pre-readiness exit after draining its split startup diagnostic", async () => {
-    const fixture = createManagedFixture();
-    const child = fakeChild();
-    const stateDir = tempDir("keiko-startup-classification-");
-    const confidentialPath = "synthetic-private-startup-path";
-    vi.stubEnv("KEIKO_STATE_DIR", stateDir);
-    resetServerLogger();
-    try {
-      const diagnostics = {
-        record: vi.fn((record: ServerDiagnosticRecord): void => {
-          defaultServerDiagnosticSink.record(record);
-        }),
-      };
-      const handshake = vi.fn(async ({ startupOutput }: OpenCodeLifecycleHandshakeRequest) => {
-        await startupOutput.nextLine();
-        return { ok: true as const };
-      });
-      const manager = createTestCodingRuntimeManager({
-        processEnv: {},
-        diagnostics,
-        supervisor: testSupervisor(() => child.handle),
-        openCodeLifecycleAdapter: { handshake },
-      });
-      const starting = manager.start(
-        launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
-      );
-      await vi.waitFor(() => {
-        expect(handshake).toHaveBeenCalledOnce();
-      });
-      child.stderr.write("Error: EAC");
-      child.notifyExit(1);
-      child.stderr.end(`CES: permission denied, open '${confidentialPath}'\r\n`);
-      child.stdout.end();
-      await expect(starting).resolves.toMatchObject({ ok: false });
-      await vi.waitFor(() => {
-        expect(diagnostics.record).toHaveBeenCalledWith(
-          expect.objectContaining({
-            correlationId: "run-1988",
-            operation: "coding-runtime.exit",
-            runtimeStartupFailure: "filesystem-access-denied",
-          }),
-        );
-      });
-      const persisted = readPersistedActivityLog(stateDir);
-      expect(persisted).toContain('"runtimeStartupFailure":"filesystem-access-denied"');
-      expect(persisted).not.toContain(confidentialPath);
-      expect(diagnostics.record).toHaveBeenCalledWith(
-        expect.objectContaining({ operation: "coding-runtime.exit", code: "1" }),
-      );
-    } finally {
-      closeFileServerLogSinks();
+  it.each(["ordinary", "windows-sync", "windows-async"] as const)(
+    "classifies an unexpected pre-readiness exit after draining its split %s startup diagnostic",
+    async (kind) => {
+      const fixture = createManagedFixture();
+      const child = fakeChild();
+      const stateDir = tempDir("keiko-startup-classification-");
+      const runStateRoot = String.raw`C:\synthetic\private-state`;
+      const confidentialPath = `${runStateRoot}\\synthetic-private-startup-path`;
+      const runtimeFacts =
+        kind === "ordinary"
+          ? {}
+          : {
+              runtimeStartupFsOperation: "open",
+              runtimeStartupPathRole: "run-state",
+            };
+      vi.stubEnv("KEIKO_STATE_DIR", stateDir);
       resetServerLogger();
-      vi.unstubAllEnvs();
-    }
-  });
+      try {
+        const diagnostics = {
+          record: vi.fn((record: ServerDiagnosticRecord): void => {
+            defaultServerDiagnosticSink.record(record);
+          }),
+        };
+        const handshake = vi.fn(async ({ startupOutput }: OpenCodeLifecycleHandshakeRequest) => {
+          await startupOutput.nextLine();
+          return { ok: true as const };
+        });
+        const spawn = (): CodingRuntimeSpawnHandle => child.handle;
+        const supervisor =
+          kind === "windows-async"
+            ? testAsyncSupervisor(spawn, () => Promise.resolve(), testWindowsStartupSandbox)
+            : testSupervisor(
+                spawn,
+                undefined,
+                undefined,
+                kind === "windows-sync" ? testWindowsStartupSandbox : undefined,
+              );
+        const manager = createTestCodingRuntimeManager({
+          processEnv: {},
+          diagnostics,
+          supervisor,
+          openCodeLifecycleAdapter: {
+            handshake,
+            prepare: () => Promise.resolve({ ok: true, env: { XDG_STATE_HOME: runStateRoot } }),
+          },
+        });
+        const starting = manager.start(
+          launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+        );
+        await vi.waitFor(() => {
+          expect(handshake).toHaveBeenCalledOnce();
+        });
+        child.stderr.write("Error: EAC");
+        child.notifyExit(1);
+        child.stderr.end(`CES: permission denied, open '${confidentialPath}'\r\n`);
+        child.stdout.end();
+        await expect(starting).resolves.toMatchObject({ ok: false });
+        await vi.waitFor(() => {
+          expect(diagnostics.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+              correlationId: "run-1988",
+              operation: "coding-runtime.exit",
+              runtimeStartupFailure: "filesystem-access-denied",
+              ...runtimeFacts,
+            }),
+          );
+        });
+        const persisted = readPersistedActivityLog(stateDir);
+        expect(persisted).toContain('"runtimeStartupFailure":"filesystem-access-denied"');
+        expect(persisted).not.toContain("synthetic-private-startup-path");
+        for (const [field, value] of Object.entries(runtimeFacts)) {
+          expect(persisted).toContain(`"${field}":"${value}"`);
+        }
+        if (kind === "ordinary") expect(persisted).not.toContain("runtimeStartupFsOperation");
+        expect(diagnostics.record).toHaveBeenCalledWith(
+          expect.objectContaining({ operation: "coding-runtime.exit", code: "1" }),
+        );
+      } finally {
+        closeFileServerLogSinks();
+        resetServerLogger();
+        vi.unstubAllEnvs();
+      }
+    },
+  );
 
   // The Codex start folds onto the exit's teardown the same way the OpenCode one does: the attach
   // fails while the exit's own teardown is reaping the real native tree, so the start must not reap

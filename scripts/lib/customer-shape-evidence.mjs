@@ -679,7 +679,15 @@ function npmRuntimeStartupFields(line, schema, runRelated) {
     line.source !== "coding-runtime-manager.exit"
   )
     return {};
-  return Object.fromEntries(npmDiagnosticField(line, schema, "runtimeStartupFailure"));
+  const failure = npmDiagnosticField(line, schema, "runtimeStartupFailure");
+  if (line.runtimeStartupFailure !== "filesystem-access-denied") return Object.fromEntries(failure);
+  const operation = npmDiagnosticField(line, schema, "runtimeStartupFsOperation");
+  const reportedOperation = operation[0]?.[1];
+  const role =
+    reportedOperation === undefined || reportedOperation === "[redacted]"
+      ? []
+      : npmDiagnosticField(line, schema, "runtimeStartupPathRole");
+  return Object.fromEntries([...failure, ...operation, ...role]);
 }
 
 function npmRuntimeFailureTimeline(lines, runId) {

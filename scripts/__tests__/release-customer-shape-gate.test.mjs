@@ -330,11 +330,26 @@ describe("npm runtime admission failure evidence", () => {
     const diagnosticOperation = "coding-runtime.exit";
     const runtimeStartupFailure = "filesystem-access-denied";
     const privateText = "synthetic-unregistered-startup-field";
-    const event = { op, correlationId: runId, source, diagnosticOperation, runtimeStartupFailure };
+    const runtimeStartupFsOperation = "mkdir";
+    const runtimeStartupPathRole = "run-state";
+    const event = {
+      op,
+      correlationId: runId,
+      source,
+      diagnosticOperation,
+      runtimeStartupFailure,
+      runtimeStartupFsOperation,
+      runtimeStartupPathRole,
+    };
     try {
       const lines = [
         { ...event, message: privateText, path: privateText },
         { ...event, correlationId: "another-start" },
+        {
+          ...event,
+          runtimeStartupFsOperation: privateText,
+          runtimeStartupPathRole: privateText,
+        },
         { ...event, runtimeStartupFailure: privateText },
         { ...event, source: "another-producer" },
         { ...event, diagnosticOperation: "coding-runtime.handshake" },
@@ -351,8 +366,22 @@ describe("npm runtime admission failure evidence", () => {
 
       const json = readFileSync(f.diagnosticPath, "utf8");
       expect(JSON.parse(json).timeline).toEqual([
-        { op, diagnosticOperation, runRelated: true, runtimeStartupFailure },
+        {
+          op,
+          diagnosticOperation,
+          runRelated: true,
+          runtimeStartupFailure,
+          runtimeStartupFsOperation,
+          runtimeStartupPathRole,
+        },
         { op, diagnosticOperation, runRelated: false },
+        {
+          op,
+          diagnosticOperation,
+          runRelated: true,
+          runtimeStartupFailure,
+          runtimeStartupFsOperation: "[redacted]",
+        },
         { op, diagnosticOperation, runRelated: true, runtimeStartupFailure: "[redacted]" },
         { op, diagnosticOperation, runRelated: true },
         { op, diagnosticOperation: "coding-runtime.handshake", runRelated: true },

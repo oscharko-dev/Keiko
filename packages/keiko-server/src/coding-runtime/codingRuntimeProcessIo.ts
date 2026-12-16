@@ -1,5 +1,13 @@
 import { createHash, type Hash } from "node:crypto";
-import type { RuntimeStartupFailure } from "../diagnostics-log.js";
+import { win32 } from "node:path";
+import {
+  RUNTIME_STARTUP_FS_OPERATIONS,
+  RUNTIME_STARTUP_PATH_ROLES,
+  type RuntimeStartupFailure,
+  type RuntimeStartupFields,
+  type RuntimeStartupFsOperation,
+  type RuntimeStartupPathRole,
+} from "../diagnostics-log.js";
 
 export const CODING_RUNTIME_MAX_LINE_BYTES = 8 * 1024;
 const CODING_RUNTIME_MAX_SUMMARY_BYTES = 1_073_741_824;
@@ -40,7 +48,15 @@ export interface CodingRuntimeStderrDrainerOptions {
 
 export interface CodingRuntimeStartupStderr {
   push(chunk: Buffer | string): void;
-  finish(): RuntimeStartupFailure;
+  finish(): StartupObservation;
+}
+
+export type WindowsStartupPaths = Readonly<
+  Partial<Record<RuntimeStartupPathRole, string | undefined>>
+>;
+
+interface StartupObservation extends RuntimeStartupFields {
+  readonly runtimeStartupFailure: RuntimeStartupFailure;
 }
 
 const STARTUP_STDERR_MAX_BYTES = 16 * 1024;
@@ -57,29 +73,123 @@ const STARTUP_FAILURE_MATCHERS: readonly [RegExp, RuntimeStartupFailure][] = [
     /^\s*(?:Error:\s+)?(?:listen|bind) (?:EACCES|EADDRINUSE|EADDRNOTAVAIL|EPERM)\b/u,
     "listener-unavailable",
   ],
-  [
-    /^\s*(?:Error:\s+)?(?:EACCES|EPERM): (?:permission denied|operation not permitted), (?:access|mkdir|open|read|realpath|rename|stat|unlink|write)\b/u,
-    "filesystem-access-denied",
-  ],
-  [
-    /^\s*(?:Error:\s+)?ENOENT: no such file or directory, (?:access|mkdir|open|read|realpath|rename|stat|unlink|write)\b/u,
-    "filesystem-path-missing",
-  ],
   [/^\s*(?:Error:\s+)?Cannot find (?:module|package)\b/u, "module-load-failed"],
 ];
 
-/** Inspects a bounded startup prefix and keeps only a closed classification. */
-export function createCodingRuntimeStartupStderr(): CodingRuntimeStartupStderr {
+const FILESYSTEM_STARTUP_ERROR =
+  /^\s*(?:Error:\s+)?(?:(?<denied>EACCES|EPERM): (?:permission denied|operation not permitted)|ENOENT: no such file or directory), (?<operation>[a-z]+)\b/u;
+
+// Bun 1.4.4's SystemError formatter emits the path in single quotes and appends the
+// destination with " -> " for two-path operations. It does not escape embedded quotes.
+const FILESYSTEM_STARTUP_PATHS = /^ '([^'\r\n]+)'(?: -> '([^'\r\n]+)')?\s*$/u;
+
+function windowsStartupPath(value: string | undefined): string | undefined {
+  if (value === undefined || !/^[a-z]:[\\/]/iu.test(value)) return undefined;
+  const segments = value.slice(3).split(/[\\/]/u);
+  if (segments.some((segment) => /[. ]$/u.test(segment) || /[:*?"<>|\p{Cc}]/u.test(segment)))
+    return undefined;
+  return win32.normalize(value);
+}
+
+function startupPathMatches(
+  root: string,
+  candidate: string,
+  role: RuntimeStartupPathRole,
+): boolean {
+  const relative = win32.relative(root, candidate);
+  if (relative === "") return true;
+  return (
+    role !== "runtime-image" &&
+    relative !== ".." &&
+    !relative.startsWith("..\\") &&
+    !win32.isAbsolute(relative)
+  );
+}
+
+function startupPathRole(
+  value: string | undefined,
+  paths: WindowsStartupPaths,
+): RuntimeStartupPathRole | undefined {
+  const candidate = windowsStartupPath(value);
+  if (candidate === undefined) return undefined;
+  const matches = RUNTIME_STARTUP_PATH_ROLES.filter((role) => {
+    const root = windowsStartupPath(paths[role]);
+    return root !== undefined && startupPathMatches(root, candidate, role);
+  });
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function classifyStartupFilesystemError(
+  line: string,
+  paths?: WindowsStartupPaths,
+): StartupObservation | undefined {
+  const match = FILESYSTEM_STARTUP_ERROR.exec(line);
+  if (match === null) return undefined;
+  const operation = RUNTIME_STARTUP_FS_OPERATIONS.find(
+    (value) => value === match.groups?.operation,
+  );
+  if (operation === undefined) return undefined;
+  if (match.groups?.denied === undefined)
+    return { runtimeStartupFailure: "filesystem-path-missing" };
+  const denial: StartupObservation = { runtimeStartupFailure: "filesystem-access-denied" };
+  if (paths === undefined) return denial;
+
+  return { ...denial, ...filesystemDenialDetails(line.slice(match[0].length), operation, paths) };
+}
+
+function filesystemDenialDetails(
+  suffix: string,
+  operation: RuntimeStartupFsOperation,
+  paths: WindowsStartupPaths,
+): Pick<RuntimeStartupFields, "runtimeStartupFsOperation" | "runtimeStartupPathRole"> {
+  const reportedPaths = FILESYSTEM_STARTUP_PATHS.exec(suffix);
+  if (reportedPaths === null && suffix.trim() !== "") return {};
+  const singlePath = reportedPaths?.[2] === undefined ? reportedPaths?.[1] : undefined;
+  return {
+    runtimeStartupFsOperation: operation,
+    runtimeStartupPathRole: startupPathRole(singlePath, paths),
+  };
+}
+
+function classifyStartupLine(
+  line: string,
+  paths?: WindowsStartupPaths,
+): StartupObservation | undefined {
+  const failure = STARTUP_FAILURE_MATCHERS.find(([pattern]) => pattern.test(line))?.[1];
+  return failure === undefined
+    ? classifyStartupFilesystemError(line, paths)
+    : { runtimeStartupFailure: failure };
+}
+
+function combineStartupObservations(
+  previous: StartupObservation | undefined,
+  next: StartupObservation,
+): StartupObservation {
+  if (previous === undefined) return next;
+  if (previous.runtimeStartupFailure !== next.runtimeStartupFailure)
+    return { runtimeStartupFailure: "multiple-startup-errors" };
+  if (previous.runtimeStartupFsOperation !== next.runtimeStartupFsOperation)
+    return { runtimeStartupFailure: previous.runtimeStartupFailure };
+  return previous.runtimeStartupPathRole === next.runtimeStartupPathRole
+    ? previous
+    : {
+        runtimeStartupFailure: previous.runtimeStartupFailure,
+        runtimeStartupFsOperation: previous.runtimeStartupFsOperation,
+      };
+}
+
+/** Inspects a bounded startup prefix and keeps only closed observations. */
+export function createCodingRuntimeStartupStderr(
+  paths?: WindowsStartupPaths,
+): CodingRuntimeStartupStderr {
   let inspectedBytes = 0;
   let incomplete = false;
-  let observed: RuntimeStartupFailure | undefined;
+  let observed: StartupObservation | undefined;
   const parser = createCodingRuntimeLineParser({
     maxLineBytes: STARTUP_STDERR_MAX_LINE_BYTES,
     onLine: (line) => {
-      const match = STARTUP_FAILURE_MATCHERS.find(([pattern]) => pattern.test(line))?.[1];
-      if (match !== undefined) {
-        observed = observed === undefined || observed === match ? match : "multiple-startup-errors";
-      }
+      const observation = classifyStartupLine(line, paths);
+      if (observation !== undefined) observed = combineStartupObservations(observed, observation);
     },
   });
   return {
@@ -92,10 +202,11 @@ export function createCodingRuntimeStartupStderr(): CodingRuntimeStartupStderr {
       const parsed = parser.push(prefix);
       incomplete = !parsed.ok || input.length > remaining || chunk.length > remaining;
     },
-    finish(): RuntimeStartupFailure {
-      if (incomplete || !parser.finish().ok) return "startup-output-incomplete";
-      if (inspectedBytes === 0) return "no-startup-output";
-      return observed ?? "unclassified-startup-output";
+    finish(): StartupObservation {
+      if (incomplete || !parser.finish().ok)
+        return { runtimeStartupFailure: "startup-output-incomplete" };
+      if (inspectedBytes === 0) return { runtimeStartupFailure: "no-startup-output" };
+      return observed ?? { runtimeStartupFailure: "unclassified-startup-output" };
     },
   };
 }

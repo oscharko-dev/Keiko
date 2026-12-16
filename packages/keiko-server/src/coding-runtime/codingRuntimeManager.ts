@@ -118,6 +118,7 @@ import {
   type CodingRuntimeProcessSummary,
   type CodingRuntimeProcessSummaryAccumulator,
   type CodingRuntimeStartupStderr,
+  type WindowsStartupPaths,
   type CodingRuntimeStderrDrainer,
   type CodingRuntimeStderrSummary,
 } from "./codingRuntimeProcessIo.js";
@@ -1431,11 +1432,12 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     };
     if (this.deps.supervisor.spawnOwnedTreeAsync !== undefined) {
       return this.launchPreparedTree(request, launch, deadline).then((launched) =>
-        this.finishAttestedSpawn(request, launched, deadline, lifecycleAdapter),
+        this.finishAttestedSpawn(request, launch, launched, deadline, lifecycleAdapter),
       );
     }
     return this.finishAttestedSpawn(
       request,
+      launch,
       this.deps.supervisor.spawnOwnedTree(launch),
       deadline,
       lifecycleAdapter,
@@ -1444,6 +1446,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
 
   private finishAttestedSpawn(
     request: CodingRuntimeLaunchRequest,
+    launch: RuntimeSupervisorLaunchRequest,
     launched: RuntimeSupervisorSpawnResult | FailureResult,
     deadline: number,
     lifecycleAdapter?: OpenCodeLifecycleAdapter,
@@ -1459,7 +1462,11 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     }
     const active = createActiveRuntime(request, launched.tree, this.deps, lifecycleAdapter);
     this.active = active;
-    this.attachRuntime(active);
+    const startupPaths =
+      launched.sandboxAttestation.backend === "windows-wfp"
+        ? windowsStartupPaths(launch)
+        : undefined;
+    this.attachRuntime(active, startupPaths);
     if (!observeSandboxAttestation(this.deps, request.runId, launched.sandboxAttestation)) {
       return this.failCodexStart(request, active, "runtime-egress-unenforceable");
     }
@@ -1901,9 +1908,9 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     }
   }
 
-  private attachRuntime(active: ActiveRuntime): void {
+  private attachRuntime(active: ActiveRuntime, startupPaths?: WindowsStartupPaths): void {
     if (active.openCodeLifecycleAdapter !== undefined) {
-      active.startupStderr = createCodingRuntimeStartupStderr();
+      active.startupStderr = createCodingRuntimeStartupStderr(startupPaths);
     }
     active.tree.onTreeExit((code) => {
       this.handleExit(active, code);
@@ -2061,7 +2068,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       source: "coding-runtime-manager.exit",
       errorClass: "RuntimeUnexpectedExit",
       message: "runtime-start-failed",
-      runtimeStartupFailure: startup.finish(),
+      ...startup.finish(),
     });
   }
 
@@ -3486,6 +3493,18 @@ function proveSpawnWorkspaceRoot(
   } catch {
     return { ok: false };
   }
+}
+
+// Only paths from the admitted launch packet can supply a role for the child's startup error.
+function windowsStartupPaths(launch: RuntimeSupervisorLaunchRequest): WindowsStartupPaths {
+  return {
+    "run-config": launch.env.XDG_CONFIG_HOME,
+    "run-state": launch.env.XDG_STATE_HOME,
+    "run-home": launch.env.USERPROFILE,
+    "run-temp": launch.env.TEMP,
+    workspace: launch.cwd,
+    "runtime-image": launch.executable,
+  };
 }
 
 function supervisorLaunchRequest(

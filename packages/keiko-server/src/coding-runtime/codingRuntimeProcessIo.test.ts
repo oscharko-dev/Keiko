@@ -95,31 +95,89 @@ describe("coding runtime process I/O", () => {
     const startup = createCodingRuntimeStartupStderr();
     startup.push(Buffer.from(line.slice(0, 3)));
     startup.push(Buffer.from(line.slice(3) + " 'synthetic-private-path'"));
-    expect(startup.finish()).toBe(expected);
+    expect(startup.finish()).toEqual({ runtimeStartupFailure: expected });
+  });
+
+  it("reduces a split Bun filesystem error to the known run path role", () => {
+    const privateRoot = String.raw`C:\synthetic\run\state`;
+    const path = String.raw`c:\synthetic\run\state\private-data`;
+    const startup = createCodingRuntimeStartupStderr({ "run-state": privateRoot });
+    startup.push(Buffer.from("Error: EAC"));
+    startup.push(Buffer.from(`CES: permission denied, mkdir '${path}'\r\n`));
+    const facts = startup.finish();
+    expect(facts).toEqual({
+      runtimeStartupFailure: "filesystem-access-denied",
+      runtimeStartupFsOperation: "mkdir",
+      runtimeStartupPathRole: "run-state",
+    });
+    expect(JSON.stringify(facts)).not.toContain("private-data");
+  });
+
+  it.each([
+    String.raw`C:\synthetic\run\state-unrelated`,
+    String.raw`C:\synthetic\run\state\..\unrelated`,
+    String.raw`\\untrusted\share\state\private-data`,
+    String.raw`\\?\C:\synthetic\run\state\private-data`,
+  ])("holds the reported operation without assigning an unowned path role", (path) => {
+    const startup = createCodingRuntimeStartupStderr({
+      "run-state": String.raw`C:\synthetic\run\state`,
+    });
+    startup.push(`EPERM: operation not permitted, open '${path}'\n`);
+    const facts = startup.finish();
+    expect(facts).toMatchObject({
+      runtimeStartupFailure: "filesystem-access-denied",
+      runtimeStartupFsOperation: "open",
+    });
+    expect(facts.runtimeStartupPathRole).toBeUndefined();
+  });
+
+  it("holds the reported operation and omits the role for a two-path error", () => {
+    const startup = createCodingRuntimeStartupStderr({
+      "run-state": String.raw`C:\synthetic\run\state`,
+    });
+    startup.push(
+      String.raw`EACCES: permission denied, rename 'C:\synthetic\run\state\private' -> 'C:\other\private'`,
+    );
+    const facts = startup.finish();
+    expect(facts).toMatchObject({
+      runtimeStartupFailure: "filesystem-access-denied",
+      runtimeStartupFsOperation: "rename",
+    });
+    expect(facts.runtimeStartupPathRole).toBeUndefined();
+  });
+
+  it("omits conflicting details for repeated filesystem refusals", () => {
+    const startup = createCodingRuntimeStartupStderr({
+      "run-state": String.raw`C:\synthetic\run\state`,
+      "run-temp": String.raw`C:\synthetic\run\tmp`,
+    });
+    startup.push(String.raw`EACCES: permission denied, mkdir 'C:\synthetic\run\state\one'` + "\n");
+    startup.push(String.raw`EACCES: permission denied, open 'C:\synthetic\run\tmp\two'`);
+    expect(startup.finish()).toEqual({ runtimeStartupFailure: "filesystem-access-denied" });
   });
 
   it("keeps incomplete, empty, ambiguous and unrelated output distinct", () => {
     const empty = createCodingRuntimeStartupStderr();
-    expect(empty.finish()).toBe("no-startup-output");
+    expect(empty.finish().runtimeStartupFailure).toBe("no-startup-output");
     const unknown = createCodingRuntimeStartupStderr();
     unknown.push("trace=Error: EACCES: permission denied");
-    expect(unknown.finish()).toBe("unclassified-startup-output");
+    expect(unknown.finish().runtimeStartupFailure).toBe("unclassified-startup-output");
     const ambiguous = createCodingRuntimeStartupStderr();
     ambiguous.push("Error: EACCES: permission denied, open\nError: listen EADDRINUSE\n");
-    expect(ambiguous.finish()).toBe("multiple-startup-errors");
+    expect(ambiguous.finish().runtimeStartupFailure).toBe("multiple-startup-errors");
     const malformed = createCodingRuntimeStartupStderr();
     malformed.push(Buffer.of(0xc3));
-    expect(malformed.finish()).toBe("startup-output-incomplete");
+    expect(malformed.finish().runtimeStartupFailure).toBe("startup-output-incomplete");
   });
 
   it("does not classify a truncated line or a fatal record beyond the startup byte budget", () => {
     const longLine = createCodingRuntimeStartupStderr();
     longLine.push("Error: EACCES: permission denied, open " + "x".repeat(4096));
-    expect(longLine.finish()).toBe("startup-output-incomplete");
+    expect(longLine.finish().runtimeStartupFailure).toBe("startup-output-incomplete");
     const longPrefix = createCodingRuntimeStartupStderr();
     longPrefix.push("startup trace\n".repeat(2000));
     longPrefix.push("Error: EACCES: permission denied, open");
-    expect(longPrefix.finish()).toBe("startup-output-incomplete");
+    expect(longPrefix.finish().runtimeStartupFailure).toBe("startup-output-incomplete");
   });
 
   it("drains a 1 MiB stderr producer without retaining producer content or buffering it", () => {
