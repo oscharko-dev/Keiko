@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useSyncExternalStore, type RefObject } from "react";
+import { useEffect, useRef, useSyncExternalStore, type RefObject } from "react";
 import { CLIENT_STAGE_DURATION_MS_MAX } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -10,6 +10,8 @@ const modalLockListeners = new Set<() => void>();
 interface ModalInteractionLockOptions {
   readonly active?: boolean;
   readonly initialFocusRef?: RefObject<HTMLElement | null>;
+  readonly modalFocusScopeRef?: RefObject<HTMLElement | null> | undefined;
+  readonly returnFocusFallback?: (() => HTMLElement | null) | undefined;
 }
 
 function emitModalLockChange(): void {
@@ -115,19 +117,55 @@ function holdRestoredFocus(trigger: HTMLElement, correlationId: string): void {
   });
 }
 
-export function restoreModalTriggerFocus(trigger: HTMLElement | null, remainingFrames = 60): void {
+interface FocusRestorationOptions {
+  readonly modalScope?: HTMLElement | null;
+  readonly fallback?: (() => HTMLElement | null) | undefined;
+}
+
+function returnFocusTarget(
+  trigger: HTMLElement | null,
+  fallback: FocusRestorationOptions["fallback"],
+): HTMLElement | null {
+  if (trigger?.isConnected !== true) return fallback?.() ?? null;
+  if (fallback !== undefined && (trigger === document.body || trigger === document.documentElement))
+    return fallback();
+  return trigger;
+}
+
+function focusWasOutsideClosingScope(
+  scope: HTMLElement | null | undefined,
+  focused: Element | null,
+  trigger: HTMLElement | null,
+): boolean {
+  return (
+    scope != null &&
+    focused?.isConnected === true &&
+    focused !== document.body &&
+    focused !== trigger &&
+    !scope.contains(focused)
+  );
+}
+
+export function restoreModalTriggerFocus(
+  trigger: HTMLElement | null,
+  remainingFrames = 60,
+  options: FocusRestorationOptions = {},
+): void {
   const correlationId = newClientCorrelationId();
   const settle = startFocusRestoration(correlationId);
   const initialFocus = document.activeElement;
+  const initiallyOutside = focusWasOutsideClosingScope(options.modalScope, initialFocus, trigger);
   const restore = (frames: number): void => {
     window.requestAnimationFrame(() => {
-      if (trigger?.isConnected !== true) return settle("unavailable");
-      if (focusMovedAway(initialFocus, trigger)) return settle("cancelled");
-      if (!triggerBlocked(trigger)) {
-        trigger.focus();
-        const applied = document.activeElement === trigger;
+      if (initiallyOutside) return settle("cancelled");
+      const target = returnFocusTarget(trigger, options.fallback);
+      if (target?.isConnected !== true) return settle("unavailable");
+      if (focusMovedAway(initialFocus, target)) return settle("cancelled");
+      if (!triggerBlocked(target)) {
+        target.focus();
+        const applied = document.activeElement === target;
         settle(applied ? "applied" : "unavailable");
-        if (applied) holdRestoredFocus(trigger, correlationId);
+        if (applied) holdRestoredFocus(target, correlationId);
         return undefined;
       }
       if (frames > 1) restore(frames - 1);
@@ -153,11 +191,17 @@ export function useModalInteractionLockState(): boolean {
 export function useModalInteractionLock({
   active = true,
   initialFocusRef,
+  modalFocusScopeRef,
+  returnFocusFallback,
 }: ModalInteractionLockOptions = {}): void {
+  const fallbackRef = useRef(returnFocusFallback);
+  fallbackRef.current = returnFocusFallback;
   useEffect(() => {
     if (!active) return undefined;
     const root = document.documentElement;
     const trigger = document.activeElement as HTMLElement | null;
+    const fallback = fallbackRef.current;
+    const modalScope = modalFocusScopeRef?.current ?? null;
     const previousCount = Number(root.dataset.keikoModalOpenCount ?? "0");
     root.dataset.keikoModalOpenCount = String(previousCount + 1);
     root.dataset.keikoModalOpen = "true";
@@ -181,7 +225,7 @@ export function useModalInteractionLock({
         root.dataset.keikoModalOpenCount = String(nextCount);
       }
       emitModalLockChange();
-      restoreModalTriggerFocus(trigger);
+      restoreModalTriggerFocus(trigger, undefined, { modalScope, fallback });
     };
-  }, [active, initialFocusRef]);
+  }, [active, initialFocusRef, modalFocusScopeRef]);
 }

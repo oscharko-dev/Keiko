@@ -899,6 +899,15 @@ function emptyDirectory(state: DirectoryState | undefined): boolean {
   );
 }
 
+function filesReturnFocus(
+  tree: HTMLDivElement | null,
+  path: string | undefined,
+): HTMLElement | null {
+  if (tree === null || path === undefined) return tree;
+  const rows = tree.querySelectorAll<HTMLElement>('[role="treeitem"][data-path]');
+  return Array.from(rows).find((row) => row.dataset.path === path) ?? tree;
+}
+
 export function FilesWidget({
   root,
   resolvedRoot: hostResolvedRoot,
@@ -927,6 +936,11 @@ export function FilesWidget({
   const [directoryRoot, setDirectoryRoot] = useState(apiRoot);
   const resolvedRoot = rootForCache(directoryRoot, apiRoot, resolvedRootValue);
   const effectiveRoot = fallbackString(resolvedRoot, apiRoot);
+  const focusTreeRef = useRef<HTMLDivElement | null>(null);
+  const focusTreeRoot = useRef(effectiveRoot);
+  useLayoutEffect(() => {
+    focusTreeRoot.current = effectiveRoot;
+  }, [effectiveRoot]);
   // Root bar draft: what the user is typing as the next folder to open. Synced to the resolved
   // (real) root whenever the widget loads a folder, so it always shows where we are.
   const [rootDraft, setRootDraft] = useState<string>("");
@@ -2419,6 +2433,14 @@ export function FilesWidget({
     );
   };
 
+  const returnViewerFocus =
+    (path: string): (() => HTMLElement | null) =>
+    () =>
+      filesReturnFocus(
+        focusTreeRef.current,
+        focusTreeRoot.current === effectiveRoot ? path : undefined,
+      );
+
   const renderGitDiffView = (state: GitDiffState): ReactNode => {
     const diff = state.response?.diff ?? "";
     return (
@@ -2427,7 +2449,7 @@ export function FilesWidget({
         icon={<DiffIcon size={16} />}
         meta={<span>{diffViewerMeta(state.path, t("filesWidget.diff.langLabel"))}</span>}
         closeLabel={t("filesWidget.diff.close")}
-        // The viewer hands the focus back to the button that opened it.
+        returnFocusFallback={returnViewerFocus(state.path)}
         onClose={closeGitDiff}
         testId="files-diff-viewer"
       >
@@ -2492,7 +2514,7 @@ export function FilesWidget({
                 return result;
               }
         }
-        // The viewer hands the focus back to the file row that opened it.
+        returnFocusFallback={returnViewerFocus(selectedPath)}
         onClose={(): void => {
           setSelectedPath(null);
           activeFileChangeRef.current?.(null, effectiveRoot);
@@ -2613,6 +2635,7 @@ export function FilesWidget({
             (#2605). The keyboard host moves with the role: arrow traversal is a tree behaviour and
             every row it navigates is inside this element. */}
         <div
+          ref={focusTreeRef}
           role="tree"
           aria-label={t("filesWidget.tree.label")}
           aria-busy={directories[currentDirectoryPath ?? ""]?.loading === true}

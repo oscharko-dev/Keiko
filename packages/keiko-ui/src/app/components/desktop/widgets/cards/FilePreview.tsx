@@ -39,6 +39,7 @@ interface FilePreviewProps {
   readonly root: string;
   readonly path: string;
   readonly onClose: () => void;
+  readonly returnFocusFallback?: (() => HTMLElement | null) | undefined;
   readonly revealLineStart?: number | undefined;
   readonly revealLineEnd?: number | undefined;
   readonly revealRequestId?: string | undefined;
@@ -774,9 +775,11 @@ function RefreshStatusOutput({ chrome }: { readonly chrome: PreviewChrome }): Re
 function ViewerPreviewFrame({
   chrome,
   children,
+  returnFocusFallback,
 }: {
   readonly chrome: PreviewChrome;
   readonly children: ReactNode;
+  readonly returnFocusFallback: FilePreviewProps["returnFocusFallback"];
 }): ReactNode {
   const { t } = chrome;
   return (
@@ -805,6 +808,7 @@ function ViewerPreviewFrame({
       }
       closeLabel={t("filePreview.closePreview")}
       onClose={chrome.onClose}
+      returnFocusFallback={returnFocusFallback}
       testId="file-preview-viewer"
     >
       {children}
@@ -928,6 +932,7 @@ export function FilePreview({
   root,
   path,
   onClose,
+  returnFocusFallback,
   onOpenInEditor,
   revealLineStart,
   revealLineEnd,
@@ -1134,7 +1139,9 @@ export function FilePreview({
     onClose,
   };
   return variant === "viewer" ? (
-    <ViewerPreviewFrame chrome={chrome}>{body}</ViewerPreviewFrame>
+    <ViewerPreviewFrame chrome={chrome} returnFocusFallback={returnFocusFallback}>
+      {body}
+    </ViewerPreviewFrame>
   ) : (
     <PanelPreviewFrame chrome={chrome} backRef={backRef} onKeyDown={onPreviewKeyDown}>
       {body}

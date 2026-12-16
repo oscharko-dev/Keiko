@@ -157,6 +157,60 @@ function findDiffButton(path: string): Promise<HTMLElement> {
   return screen.findByRole("button", { name: `View Git diff for ${path}` });
 }
 
+async function openPreviewAndRemoveItsRow(): Promise<{
+  readonly viewer: HTMLElement;
+  readonly other: HTMLElement;
+}> {
+  installFakeEventSource();
+  mockDiffFiles();
+  vi.mocked(fetchFilesPreview).mockResolvedValueOnce({
+    root: "/diff-repo",
+    path: "first.ts",
+    name: "first.ts",
+    sizeBytes: 12,
+    modifiedAt: 1,
+    extension: "ts",
+    mime: "text/plain",
+    symlink: false,
+    kind: "text",
+    content: "const x = 1;",
+    truncated: false,
+    maxBytes: 1_000_000,
+  });
+  render(
+    <>
+      <button type="button">Other window control</button>
+      <FilesWidget root="/diff-repo" />
+    </>,
+  );
+  await userEvent.click(await screen.findByRole("treeitem", { name: /first\.ts/u }));
+  const viewer = await screen.findByRole("dialog", { name: "first.ts" });
+  await waitFor(() => expect(viewer.contains(document.activeElement)).toBe(true));
+  await waitFor(() => expect(workspaceWatchEventSources()).toHaveLength(1));
+
+  vi.mocked(fetchFilesTree).mockResolvedValue({
+    root: "/diff-repo",
+    path: "",
+    truncated: false,
+    entries: [{ ...treeEntryBase, name: "second.ts", path: "second.ts", kind: "file" }],
+  });
+  act(() => {
+    workspaceWatchEventSources()[0]?.emit("editor-watch:changed", {
+      schemaVersion: "1",
+      sequence: 10,
+      kind: "changed",
+      relativePath: "first.ts",
+      metadataHash: "0123456789abcdef",
+    });
+  });
+  await waitFor(() =>
+    expect(screen.queryByRole("treeitem", { name: /first\.ts/u })).not.toBeInTheDocument(),
+  );
+
+  const other = screen.getByRole("button", { name: "Other window control" });
+  return { viewer, other };
+}
+
 function mockProjectVersioningTree(): void {
   vi.mocked(fetchGitStatus).mockResolvedValue(
     availableGitStatus(
@@ -910,6 +964,59 @@ describe("FilesWidget", () => {
     expect(diffRegion).toHaveAttribute("data-text-selectable", "true");
     expect(diffRegion).toHaveClass(selectableTextClass("cmp-selectable-text"));
   });
+
+  it("prefers the surviving diff trigger when its original row still has a diff", async () => {
+    mockDiffFiles();
+    vi.mocked(fetchGitDiff).mockResolvedValueOnce(diffResponse("first.ts", "+new"));
+    render(<FilesWidget root="/diff-repo" watchActive={false} />);
+    const trigger = await findDiffButton("first.ts");
+    await userEvent.click(trigger);
+    const viewer = screen.getByTestId("files-diff-viewer");
+    await waitFor(() => expect(viewer.contains(document.activeElement)).toBe(true));
+
+    await userEvent.keyboard("{Escape}");
+
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it("returns focus to the current file row when its diff button disappears", async () => {
+    mockDiffFiles();
+    vi.mocked(fetchGitDiff).mockResolvedValueOnce(diffResponse("first.ts", "+new"));
+    render(<FilesWidget root="/diff-repo" watchActive={false} />);
+    const trigger = await findDiffButton("first.ts");
+    await userEvent.click(trigger);
+    const viewer = screen.getByTestId("files-diff-viewer");
+    await waitFor(() => expect(viewer.contains(document.activeElement)).toBe(true));
+
+    vi.mocked(fetchGitStatus).mockResolvedValue(
+      availableGitStatus([], { root: "/diff-repo", repositoryRoot: "/diff-repo" }),
+    );
+    act(() => window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(trigger).not.toBeInTheDocument());
+
+    const backdrop = viewer.parentElement;
+    if (backdrop === null) throw new TypeError("The Files diff viewer has no backdrop");
+    fireEvent.click(backdrop);
+    await waitFor(() => expect(screen.getByRole("treeitem", { name: /first\.ts/u })).toHaveFocus());
+  });
+
+  it.each(["tree", "existing focus"] as const)(
+    "restores a removed preview row to the %s",
+    async (destination) => {
+      const { viewer, other } = await openPreviewAndRemoveItsRow();
+      if (destination === "existing focus") {
+        other.focus();
+        fireEvent.keyDown(document, { key: "Escape" });
+      } else {
+        await userEvent.click(within(viewer).getByRole("button", { name: "Close preview" }));
+      }
+      await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+      expect(
+        destination === "tree" ? screen.getByRole("tree", { name: "Files" }) : other,
+      ).toHaveFocus();
+      expect(viewer).not.toBeInTheDocument();
+    },
+  );
 
   it("keeps a dismissed Files diff closed after a successful response", async () => {
     mockDiffFiles();
