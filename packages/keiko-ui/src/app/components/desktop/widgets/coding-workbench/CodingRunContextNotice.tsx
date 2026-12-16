@@ -54,11 +54,18 @@ export function freshSessionReasonOnDisplay(
  * notice (a fresh session, a forgotten memory) uses this one component.
  */
 export function CodingRunContextNotice({ text }: { readonly text: string | undefined }): ReactNode {
-  if (text === undefined) return null;
   return (
-    <output className={styles.cmpRunContextNotice}>
-      <InfoIcon />
-      <span className={styles.cmpRunContextNoticeText}>{text}</span>
+    <output
+      className={text === undefined ? "sr-only" : styles.cmpRunContextNotice}
+      aria-live="polite"
+      aria-atomic="true"
+    >
+      {text === undefined ? null : (
+        <>
+          <InfoIcon />
+          <span className={styles.cmpRunContextNoticeText}>{text}</span>
+        </>
+      )}
     </output>
   );
 }

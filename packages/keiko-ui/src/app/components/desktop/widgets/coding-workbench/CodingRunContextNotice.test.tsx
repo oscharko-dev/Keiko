@@ -15,10 +15,16 @@ import {
 // Lab 2026-12-14: a follow-up whose previous session was not kept started fresh without a word.
 // The notice says why and what stays, calmly: a status, never an alert.
 describe("the fresh-session notice", () => {
-  it("renders nothing while the run continued its session", () => {
-    const { container } = render(<FreshSessionNotice reason={undefined} />);
+  it("updates the existing polite region when a fresh session arrives", () => {
+    const { rerender } = render(<FreshSessionNotice reason={undefined} />);
+    const standing = screen.getByRole("status");
+    expect(standing).toBeEmptyDOMElement();
+    expect(standing).toHaveClass("sr-only");
 
-    expect(container).toBeEmptyDOMElement();
+    rerender(<FreshSessionNotice reason="previous-session-not-kept" />);
+    expect(screen.getByRole("status")).toBe(standing);
+    expect(standing).toHaveTextContent("fresh session");
+    expect(standing).not.toHaveClass("sr-only");
   });
 
   it.each(CODING_WORKBENCH_FRESH_SESSION_REASONS)(
@@ -75,11 +81,28 @@ describe("the fresh-session notice", () => {
 });
 
 describe("CodingRunContextNotice", () => {
-  it("renders nothing without text and the text as a status with it", () => {
-    const { container, rerender } = render(<CodingRunContextNotice text={undefined} />);
-    expect(container).toBeEmptyDOMElement();
+  it("leaves focus with the composer and clears the same region when the message leaves", () => {
+    function view(text: string | undefined): React.ReactElement {
+      return (
+        <>
+          <textarea aria-label="Task" />
+          <CodingRunContextNotice text={text} />
+        </>
+      );
+    }
+    const { rerender } = render(view(undefined));
+    const standing = screen.getByRole("status");
+    const composer = screen.getByRole("textbox", { name: "Task" });
+    composer.focus();
 
-    rerender(<CodingRunContextNotice text="The run continues from the task's history." />);
-    expect(screen.getByRole("status")).toHaveTextContent("continues from the task's history");
+    rerender(view("Your earlier conversation is in Coding History."));
+    expect(screen.getByRole("status")).toBe(standing);
+    expect(standing).toHaveTextContent("Coding History");
+    expect(composer).toHaveFocus();
+
+    rerender(view(undefined));
+    expect(screen.getByRole("status")).toBe(standing);
+    expect(standing).toBeEmptyDOMElement();
+    expect(composer).toHaveFocus();
   });
 });
