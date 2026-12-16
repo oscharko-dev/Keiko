@@ -1,0 +1,35 @@
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+import { resolveHostExecutable } from "./lib/host-executable.mjs";
+import { isMainModule } from "./lib/is-main-module.mjs";
+import {
+  resolveWindowsRuntimeMsvcEnv,
+  WINDOWS_RUNTIME_TOOLCHAIN,
+  windowsToolFromPath,
+} from "./lib/windows-msvc.mjs";
+
+export function runWindowsNativeQuality() {
+  const env = resolveWindowsRuntimeMsvcEnv();
+  const compiler = windowsToolFromPath(env.PATH, "cl.exe");
+  const { msvc, windowsSdk } = WINDOWS_RUNTIME_TOOLCHAIN;
+  process.stdout.write(
+    `Windows native quality toolchain: MSVC ${msvc.compilerVersion}, linker ${msvc.linkerVersion}, Windows SDK ${windowsSdk.version}\n`,
+  );
+
+  const result = spawnSync(
+    resolveHostExecutable("pwsh.exe"),
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-File",
+      join(import.meta.dirname, "native-quality", "windows-native-quality.ps1"),
+      "-CompilerPath",
+      compiler,
+    ],
+    { env, stdio: "inherit" },
+  );
+  if (result.status === null) throw new Error("Windows native quality analysis did not complete");
+  return result.status;
+}
+
+if (isMainModule(import.meta.url)) process.exitCode = runWindowsNativeQuality();

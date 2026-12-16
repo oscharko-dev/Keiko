@@ -1286,7 +1286,7 @@ describe("dev quality workflows", () => {
     // defeating the fail-closed aggregation the .if/.run pins above assume. Neither smoke step
     // carries it today; this pin catches the one edit that would silently disarm them.
     expect(cmdSpawnSmoke["continue-on-error"]).toBeUndefined();
-    // #2992: the setup bootstrap smoke compiles the C stub, so it MUST run after MSVC is configured.
+    // #2992: the setup bootstrap smoke compiles the C stub with its production builder.
     const setupSteps = ciWorkflow.jobs["cross-platform-smoke"].steps;
     const setupBootstrapSmoke = setupSteps.find(
       (step) => step.name === "Smoke the Windows setup bootstrap",
@@ -1298,18 +1298,12 @@ describe("dev quality workflows", () => {
     );
     // Same fail-closed reasoning as the command-spawn smoke step above.
     expect(setupBootstrapSmoke["continue-on-error"]).toBeUndefined();
-    const msvcIndex = setupSteps.findIndex(
-      (step) => step.name === "Configure MSVC for native quality analysis",
+    const qualityIndex = setupSteps.findIndex(
+      (step) => step.name === "Verify productive native sources on Windows",
     );
-    const setupSmokeIndex = setupSteps.findIndex(
-      (step) => step.name === "Smoke the Windows setup bootstrap",
-    );
-    expect(msvcIndex).toBeGreaterThanOrEqual(0);
-    expect(setupSmokeIndex).toBeGreaterThan(msvcIndex);
-    expect(crossPlatform).toContain("Configure MSVC for native quality analysis");
-    expect(crossPlatform).toContain('Join-Path $env:RUNNER_TEMP "keiko-vcvars-env.cmd"');
-    expect(crossPlatform).toContain("$environment = & cmd.exe /d /c $vcvarsWrapper");
-    expect(crossPlatform).toContain("MSVC environment initialization failed");
+    const setupSmokeIndex = setupSteps.indexOf(setupBootstrapSmoke);
+    expect(qualityIndex).toBeGreaterThanOrEqual(0);
+    expect(setupSmokeIndex).toBeGreaterThan(qualityIndex);
     expect(crossPlatform).not.toContain(
       "github.event_name == 'pull_request' && github.base_ref == 'feat/keiko-editor'",
     );

@@ -15,7 +15,7 @@ const repoRoot = resolve(here, "..", "..");
 
 const ci = readFileSync(resolve(repoRoot, ".github/workflows/ci.yml"), "utf8");
 const windowsNativeQuality = readFileSync(
-  resolve(repoRoot, "scripts/check-windows-native-quality.ps1"),
+  resolve(repoRoot, "scripts/native-quality/windows-native-quality.ps1"),
   "utf8",
 );
 const linuxPortableLauncher = readFileSync(

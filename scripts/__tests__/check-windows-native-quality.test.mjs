@@ -17,19 +17,125 @@
 // What they cannot do: run `cl.exe`. The compile-and-analyze half of that gate is genuinely
 // Windows-only and stays CI's job; these tests cover the flag-derivation half, which is where the
 // drift risk lives.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { parse } from "yaml";
+import { runWindowsNativeQuality } from "../check-windows-native-quality.mjs";
+import { resolveHostExecutable } from "../lib/host-executable.mjs";
+import { resolveWindowsRuntimeMsvcEnv, windowsToolFromPath } from "../lib/windows-msvc.mjs";
 
-const GATE = "scripts/check-windows-native-quality.ps1";
+vi.mock("node:child_process", async (importOriginal) => ({
+  ...(await importOriginal()),
+  spawnSync: vi.fn(),
+}));
+vi.mock("../lib/host-executable.mjs", () => ({ resolveHostExecutable: vi.fn() }));
+vi.mock("../lib/windows-msvc.mjs", async (importOriginal) => ({
+  ...(await importOriginal()),
+  resolveWindowsRuntimeMsvcEnv: vi.fn(),
+  windowsToolFromPath: vi.fn(),
+}));
+
+const GATE_ENTRY = "scripts/check-windows-native-quality.ps1";
+const GATE = "scripts/native-quality/windows-native-quality.ps1";
 const RFC3161_PROJECT = "scripts/native-quality/windows-rfc3161-quality.csproj";
 const RFC3161_LOCK = "scripts/native-quality/packages.lock.json";
 const PRODUCTION_LAUNCHER = "scripts/stage-portable-runtime.mjs";
 const PRODUCTION_SETUP_BOOTSTRAP = "scripts/build-windows-portable-setup.mjs";
 const PRODUCTION_SECURE_READ = "scripts/build-secure-workspace-read.mjs";
 const PRODUCTION_RUNTIME_SUPERVISOR = "scripts/build-runtime-supervisor.mjs";
+
+it("runs both shipped helper analyses through the pinned Windows compiler", () => {
+  const workflow = parse(readFileSync(".github/workflows/ci.yml", "utf8"));
+  const steps = workflow.jobs["cross-platform-smoke"].steps;
+  const quality = steps.find((step) => step.name === "Verify productive native sources on Windows");
+  const installation = steps.findIndex(
+    (step) => step.name === "Install the pinned Windows runtime toolchain",
+  );
+  expect(quality.run).toBe("npm run check:native:windows");
+  expect(installation).toBeGreaterThanOrEqual(0);
+  expect(installation).toBeLessThan(steps.indexOf(quality));
+  expect(steps.some((step) => step.name === "Configure MSVC for native quality analysis")).toBe(
+    false,
+  );
+
+  const scripts = JSON.parse(readFileSync("package.json", "utf8")).scripts;
+  expect(scripts["check:native:windows"]).toBe(
+    `pwsh -NoProfile -NonInteractive -File ${GATE_ENTRY}`,
+  );
+  expect(readFileSync(GATE_ENTRY, "utf8")).toContain(
+    '& node (Join-Path $PSScriptRoot "check-windows-native-quality.mjs")',
+  );
+  const gate = readFileSync(GATE, "utf8");
+  expect(gate).toMatch(/& \$CompilerPath @c11Flags[^\n]*\$secureRead \/link/u);
+  expect(gate).toMatch(/& \$CompilerPath @c11Flags[^\n]*\$supervisor @gatewaySources \/link/u);
+  expect(gate).not.toContain("& cl.exe");
+});
+
+describe("Windows native quality launcher", () => {
+  afterEach(() => {
+    vi.resetAllMocks();
+    vi.restoreAllMocks();
+  });
+
+  function mockAdmittedToolchain() {
+    const env = {
+      PATH: String.raw`C:\Pinned\bin`,
+      INCLUDE: String.raw`C:\Pinned\include`,
+      LIB: String.raw`C:\Pinned\lib`,
+    };
+    const compiler = String.raw`C:\Pinned\bin\cl.exe`;
+    const powershell = String.raw`C:\PowerShell\pwsh.exe`;
+    vi.mocked(resolveWindowsRuntimeMsvcEnv).mockReturnValue(env);
+    vi.mocked(windowsToolFromPath).mockReturnValue(compiler);
+    vi.mocked(resolveHostExecutable).mockReturnValue(powershell);
+    const output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    return { env, compiler, powershell, output };
+  }
+
+  it("passes the admitted compiler and environment to the actual gate and propagates its exit", () => {
+    const { env, compiler, powershell, output } = mockAdmittedToolchain();
+    vi.mocked(spawnSync).mockReturnValue({ status: 7 });
+    expect(runWindowsNativeQuality()).toBe(7);
+    expect(windowsToolFromPath).toHaveBeenCalledExactlyOnceWith(env.PATH, "cl.exe");
+    expect(resolveHostExecutable).toHaveBeenCalledExactlyOnceWith("pwsh.exe");
+    expect(spawnSync).toHaveBeenCalledExactlyOnceWith(
+      powershell,
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+        join(import.meta.dirname, "..", "native-quality", "windows-native-quality.ps1"),
+        "-CompilerPath",
+        compiler,
+      ],
+      { env, stdio: "inherit" },
+    );
+    expect(output).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(
+        /^Windows native quality toolchain: MSVC [0-9.]+, linker [0-9.]+, Windows SDK [0-9.]+\n$/u,
+      ),
+    );
+  });
+
+  it("fails closed when no approved compiler can be admitted", () => {
+    vi.mocked(resolveWindowsRuntimeMsvcEnv).mockImplementation(() => {
+      throw new Error("approved compiler unavailable");
+    });
+    expect(() => runWindowsNativeQuality()).toThrow("approved compiler unavailable");
+    expect(spawnSync).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when the analyzer process does not complete", () => {
+    mockAdmittedToolchain();
+    vi.mocked(spawnSync).mockReturnValue({ status: null });
+    expect(() => runWindowsNativeQuality()).toThrow(
+      "Windows native quality analysis did not complete",
+    );
+  });
+});
 
 it("runs native and shared Windows locality authorities against a mapped SMB root", () => {
   const gate = readFileSync(GATE, "utf8");
@@ -69,7 +175,7 @@ function derivationAccepts({
 } = {}) {
   const gate = readFileSync(GATE, "utf8");
   const start = gate.indexOf("function Get-ActiveNativeProducerSource");
-  const end = gate.indexOf("$root = Split-Path");
+  const end = gate.indexOf("$scriptsRoot = Split-Path");
   expect(start, "derivation helper start marker missing from the gate").toBeGreaterThan(-1);
   expect(end, "derivation block end marker missing from the gate").toBeGreaterThan(start);
   const helpers = gate.slice(start, end);
@@ -162,26 +268,26 @@ describe("Windows immutable-generation native quality wiring", () => {
     const required = [
       `$generationDefine = '/DKEIKO_PORTABLE_GENERATION_ID="6c88e790a0339797e4941fec266c2f861e7515fb667739e297b8c42c622e6eaa"'`,
       '$productionLauncherLinkFlags = @("/SUBSYSTEM:WINDOWS", "/ENTRY:wmainCRTStartup") + $productionLinkFlags',
-      "& cl.exe @nativeFlags $productionMTFlag $windowsVersionDefine $generationDefine",
+      "& $CompilerPath @nativeFlags $productionMTFlag $windowsVersionDefine $generationDefine",
       '"/Fo:$generationLauncherObject" "/Fe:$generationLauncherOut" $launcher /link @productionLauncherLinkFlags',
       'throw "MSVC generation launcher quality analysis failed"',
-      "& cl.exe @nativeFlags $windowsVersionDefine $generationDefine",
+      "& $CompilerPath @nativeFlags $windowsVersionDefine $generationDefine",
       '"/Fo:$generationLauncherTestObject" "/Fe:$generationLauncherTestOut" $launcherTest',
       'throw "MSVC generation launcher behavior build failed"',
       "& $generationLauncherTestOut",
       'throw "Windows generation launcher behavior verification failed"',
       '$treeHashTest = Join-Path $root "native/portable-launcher/keiko-portable-tree-hash.test.c"',
-      '& cl.exe @nativeFlags $windowsVersionDefine "/Fo:$treeHashTestObject"',
+      '& $CompilerPath @nativeFlags $windowsVersionDefine "/Fo:$treeHashTestObject"',
       'throw "MSVC tree-hash behavior build failed"',
       "& $treeHashTestOut",
       'throw "Windows tree-hash behavior verification failed"',
       '$cutoverProbe = Join-Path $root "native/portable-launcher/windows-cutover-probe.test.c"',
-      '& cl.exe @nativeFlags "/D_WIN32_WINNT=0x0A00" "/Fo:$cutoverProbeObject" "/Fe:$cutoverProbeOut" $cutoverProbe',
+      '& $CompilerPath @nativeFlags "/D_WIN32_WINNT=0x0A00" "/Fo:$cutoverProbeObject" "/Fe:$cutoverProbeOut" $cutoverProbe',
       'throw "Windows cutover primitive probe build failed"',
       "& $cutoverProbeOut",
       'throw "Windows cutover primitive probe failed"',
       '$coordinatorTest = Join-Path $root "native/portable-launcher/keiko-portable-update-coordinator.windows.test.c"',
-      "& cl.exe @nativeFlags $windowsVersionDefine '/DKEIKO_PORTABLE_TARGET=\"windows-x64\"'",
+      "& $CompilerPath @nativeFlags $windowsVersionDefine '/DKEIKO_PORTABLE_TARGET=\"windows-x64\"'",
       'throw "MSVC Windows update coordinator mechanics build failed"',
       "& $coordinatorTestOut",
       'throw "Windows update coordinator mechanics verification failed"',
@@ -290,6 +396,38 @@ describe.skipIf(!hasPwsh())("check-windows-native-quality flag derivation", () =
   function copyRuntimeSupervisorBuildWith(transform) {
     return copyWith(PRODUCTION_RUNTIME_SUPERVISOR, "build-runtime-supervisor.mjs", transform);
   }
+
+  it("rejects compiler overrides at the public PowerShell entry", () => {
+    expect(() =>
+      execFileSync(
+        "pwsh",
+        ["-NoProfile", "-NonInteractive", "-File", GATE_ENTRY, "-CompilerPath", "other-cl.exe"],
+        {
+          stdio: "pipe",
+        },
+      ),
+    ).toThrow("Windows native quality takes no arguments");
+  });
+
+  it("reaches the analyzer compiler after resolving its inputs from an unrelated working directory", () => {
+    const dir = mkdtempSync(join(tmpdir(), "keiko-analyzer-entry-"));
+    scratch.push(dir);
+    const compiler = join(dir, "compiler-fixture.ps1");
+    const marker = "Reached the analyzer compiler fixture";
+    writeFileSync(compiler, `throw '${marker}'\n`);
+    const gate = join(import.meta.dirname, "..", "native-quality", "windows-native-quality.ps1");
+    expect(() =>
+      execFileSync(
+        "pwsh",
+        ["-NoProfile", "-NonInteractive", "-File", gate, "-CompilerPath", compiler],
+        {
+          cwd: dir,
+          env: { ...process.env, RUNNER_TEMP: dir, INCLUDE: dir },
+          stdio: "pipe",
+        },
+      ),
+    ).toThrow(marker);
+  });
 
   it("accepts the real production launcher with its nested generation-define arrays", () => {
     expect(derivationAccepts()).toContain("ACCEPTED");
