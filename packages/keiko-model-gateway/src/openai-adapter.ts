@@ -2074,6 +2074,17 @@ export class OpenAiAdapter implements ProviderAdapter {
     );
   }
 
+  private toolCatalog(request: GatewayRequest): GatewayToolCatalogBridge {
+    return createGatewayToolCatalogBridge(
+      request,
+      {
+        offerNow: this.catalogNow,
+        wallNow: this.catalogNow === this.now ? undefined : this.now,
+      },
+      this.log,
+    );
+  }
+
   call = async (
     request: GatewayCallRequest,
     config: ModelProviderConfig,
@@ -2092,7 +2103,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       );
     }
     const start = this.now();
-    const catalog = createGatewayToolCatalogBridge(request, this.catalogNow, this.log);
+    const catalog = this.toolCatalog(request);
     const toolRequest = {
       ...request,
       tools: catalog.tools.length === 0 ? undefined : catalog.tools,
@@ -2147,7 +2158,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       );
     }
     const start = this.now();
-    const catalog = createGatewayToolCatalogBridge(request, this.catalogNow, this.log);
+    const catalog = this.toolCatalog(request);
     const dispatched = await this.dispatchCompatibleStream(
       { ...request, tools: catalog.tools.length === 0 ? undefined : catalog.tools },
       config,

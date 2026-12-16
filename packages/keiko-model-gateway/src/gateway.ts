@@ -1770,6 +1770,7 @@ export class Gateway {
       correlationId: ids.correlationId,
       log: this.log,
       now: () => callClock.now(),
+      catalogWallNow: this.clock.now,
       counter: this.promptCounter,
       calibration: this.promptCalibration,
       fetchImpl: this.fetchImpl,
@@ -2090,7 +2091,7 @@ export class Gateway {
     const maxOutputTokens = request.maxOutputTokens ?? profile.reservedOutputTokens;
     const tools = createGatewayToolCatalogBridge(
       request,
-      (): number => callClock.now(),
+      { offerNow: (): number => callClock.now(), wallNow: this.clock.now },
       withCorrelationId(this.log, correlationId),
       false,
     ).tools;

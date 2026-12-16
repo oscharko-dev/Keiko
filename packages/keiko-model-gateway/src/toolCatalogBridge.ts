@@ -491,13 +491,16 @@ function isNativeExtensionAlias(normalizer: ToolInvocationNormalizer, alias: str
   );
 }
 
-function normalizerFor(advertisement: GatewayToolCatalogAdvertisement): ToolInvocationNormalizer {
+function normalizerFor(
+  advertisement: GatewayToolCatalogAdvertisement,
+  wallNow: (() => number) | undefined,
+): ToolInvocationNormalizer {
   const binding: ToolInvocationBinding = {
     catalog: advertisement.catalog,
     projection: advertisement.projection,
     offered: advertisement.offered,
   };
-  return createToolInvocationNormalizer(binding);
+  return createToolInvocationNormalizer(binding, wallNow);
 }
 /**
  * The argument ceilings the call is captured under: the changeset ceilings for the governed
@@ -1012,12 +1015,18 @@ function recordBoundOffer(
   );
 }
 
+interface CatalogClocks {
+  readonly offerNow: () => number;
+  readonly wallNow?: (() => number) | undefined;
+}
+
 function prepare(
   request: GatewayRequest,
-  now: () => number,
+  clocks: CatalogClocks,
   log: ModelGatewayLogSink,
   recordProjection: boolean,
 ): GatewayToolCatalogBridge {
+  const now = clocks.offerNow;
   const input = dataField(request, "toolCatalog");
   const oldTools = dataField(request, "tools");
   if (input === undefined) {
@@ -1038,7 +1047,7 @@ function prepare(
       );
     return nativeBridge(advertisement, now, log);
   }
-  const normalizer = normalizerFor(advertisement);
+  const normalizer = normalizerFor(advertisement, clocks.wallNow);
   const tools = definitions(normalizer, now());
   const mapped = bridge(normalizer, tools, now, log);
   const mcp = advertisement.runtimeMcpTools;
@@ -1054,13 +1063,14 @@ function prepare(
  */
 export function createGatewayToolCatalogBridge(
   request: GatewayRequest,
-  now: () => number,
+  clock: (() => number) | CatalogClocks,
   sink?: ModelGatewayLogSink,
   recordProjection = true,
 ): GatewayToolCatalogBridge {
   const log = resolveLogSink(sink);
+  const clocks = typeof clock === "function" ? { offerNow: clock } : clock;
   try {
-    return prepare(request, now, log, recordProjection);
+    return prepare(request, clocks, log, recordProjection);
   } catch (cause) {
     return recordAndReject(log, "projection", cause);
   }
