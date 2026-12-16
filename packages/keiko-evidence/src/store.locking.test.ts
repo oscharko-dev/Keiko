@@ -656,6 +656,50 @@ describe("acquireManifestLock — mutual exclusion across processes", () => {
     expect(readdirSync(dir)).toEqual(["run-1.json"]);
   });
 
+  it.each(["new lock", "dead owner"])(
+    "keeps the published lock after a staged cleanup fault (%s)",
+    async (priorLock) => {
+      const dir = freshDir();
+      const actualFs = await vi.importActual<typeof import("node:fs")>("node:fs");
+      const lockPath = join(actualFs.realpathSync(dir), "run-1.lock");
+      let publishedStage: Parameters<typeof linkSync>[0] | undefined;
+      let cleanupFailed = false;
+      vi.resetModules();
+      vi.doMock("node:fs", () => ({
+        ...actualFs,
+        default: actualFs,
+        linkSync: (...args: Parameters<typeof linkSync>): void => {
+          actualFs.linkSync(...args);
+          if (args[1] === lockPath) publishedStage = args[0];
+        },
+        rmSync: (
+          path: Parameters<typeof rmSync>[0],
+          options?: Parameters<typeof rmSync>[1],
+        ): void => {
+          if (path === publishedStage && !cleanupFailed) {
+            cleanupFailed = true;
+            throw Object.assign(new Error("synthetic staged path EBUSY"), { code: "EBUSY" });
+          }
+          actualFs.rmSync(path, options);
+        },
+      }));
+      const { createNodeEvidenceStore: createStore } = await import("./store.js");
+      const store = createStore(dir);
+      store.put("run-1", "[1]");
+      if (priorLock === "dead owner") writeFileSync(lockPath, "2147483646\n");
+
+      expect(store.update?.("run-1", (existing) => `${existing ?? "[]"}a`)).toMatch(
+        /run-1\.json$/u,
+      );
+      expect(cleanupFailed).toBe(true);
+      expect(existsSync(lockPath)).toBe(false);
+      expect(readdirSync(dir).some((entry) => entry.endsWith(".pidtmp"))).toBe(false);
+
+      createStore(dir).update?.("run-1", (existing) => `${existing ?? "[]"}b`);
+      expect(store.get("run-1")).toBe("[1]ab");
+    },
+  );
+
   it("wraps a staging failure as EvidenceWriteError and leaves no temp file behind", async () => {
     // Staging the owner stamp can fail for reasons unrelated to contention (disk full, EACCES, a
     // transient fs fault). That throw must not escape the evidence boundary raw: a Node fs error

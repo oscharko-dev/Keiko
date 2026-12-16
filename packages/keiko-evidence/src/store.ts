@@ -56,10 +56,11 @@ const SQLITE_LOCK_CONTENTION = new Set([5, 6]);
 interface PendingManifestLockRelease {
   readonly stamp: string;
   readonly retryUntil: number;
+  readonly pathKind: "canonical" | "staged";
 }
 
-// Only completed critical sections can enter either collection. The queue bounds background
-// retries; the exact stamp stays available for local recovery after that window expires.
+// Only settled lock operations can enter either collection. The queue bounds background retries;
+// a canonical stamp stays available for the next acquisition even after retries expire.
 const pendingManifestLockReleases = new Map<string, PendingManifestLockRelease>();
 const queuedManifestLockReleases = new Set<string>();
 const MANIFEST_RELEASES_PER_TICK = 8;
@@ -349,17 +350,28 @@ function linkManifestLock(staged: string, canonical: string): boolean {
   }
 }
 
+function discardStagedManifestLock(staged: string, stamp: string | undefined): void {
+  try {
+    rmSync(staged, { force: true });
+  } catch (error) {
+    if (stamp === undefined) throw error;
+    // Once a stamp has been published, cleanup of its private link cannot revoke the owner.
+    retryManifestLockCleanup(staged, stamp, "staged");
+  }
+}
+
 function tryPublishManifestLock(realBase: string, lockPath: string): string | undefined {
   const nonce = randomUUID();
   // The fixed-length staged basename also fits when the canonical run id uses the entire limit.
   const staged = resolveWithinWorkspace(realBase, `.${nonce}.pidtmp`);
   try {
     const fd = openSync(staged, "wx", 0o600);
+    let stamp: string | undefined;
     try {
-      const stamp = stageLockOwner(fd, nonce);
+      stamp = stageLockOwner(fd, nonce);
       return linkManifestLock(staged, lockPath) ? stamp : undefined;
     } finally {
-      rmSync(staged, { force: true });
+      discardStagedManifestLock(staged, stamp);
     }
   } catch {
     throw new EvidenceWriteError("evidence update lock could not be acquired");
@@ -409,9 +421,18 @@ function releaseManifestLock(lockPath: string, stamp: string): EvidenceWriteErro
  */
 function finishManifestLock(lockPath: string, stamp: string): void {
   if (releaseManifestLock(lockPath, stamp) === undefined) return;
+  retryManifestLockCleanup(lockPath, stamp, "canonical");
+}
+
+function retryManifestLockCleanup(
+  lockPath: string,
+  stamp: string,
+  pathKind: PendingManifestLockRelease["pathKind"],
+): void {
   pendingManifestLockReleases.set(lockPath, {
     stamp,
     retryUntil: performance.now() + MANIFEST_LOCK_TIMEOUT_MS,
+    pathKind,
   });
   if (retryOwnedManifestLockRelease(lockPath) === undefined) return;
   queuedManifestLockReleases.add(lockPath);
@@ -456,9 +477,13 @@ function retryQueuedManifestLockRelease(lockPath: string): void {
   if (pending === undefined) return;
   // Stamp verification and unlink stay in one synchronous turn, also against local acquisitions.
   const failure = retryOwnedManifestLockRelease(lockPath);
-  // An expired retry remains recoverable on demand without keeping the owner busy.
-  if (failure !== undefined && performance.now() < pending.retryUntil)
+  if (failure === undefined) return;
+  if (performance.now() < pending.retryUntil) {
     queuedManifestLockReleases.add(lockPath);
+  } else if (pending.pathKind === "staged") {
+    // Each private link has a unique name. No future acquisition needs to recover it.
+    pendingManifestLockReleases.delete(lockPath);
+  }
 }
 
 function warnPendingManifestLockRelease(): void {
