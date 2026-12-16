@@ -292,24 +292,24 @@ jobs:
           '@ | node --input-type=module
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm install --package-lock-only --include=optional --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
+      - name: Install dependencies for npm runtime qualification
+        shell: pwsh
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Build the unpublished root package
         if: ${{ inputs.npm_runtime_candidate }}
         shell: pwsh
+        run: npm run build
+      - name: Assemble the unpublished root package
+        if: ${{ inputs.npm_runtime_candidate }}
+        shell: pwsh
         run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npm run build
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run prepare:bin
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run build:ui
       - name: Build the released-artifact qualification harness
         if: ${{ inputs.qualify_npm_runtime }}
         shell: pwsh
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npm run build:packages
+        run: npm run build:packages
       - name: Download the staged root release tarball
         if: ${{ inputs.qualify_npm_runtime }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

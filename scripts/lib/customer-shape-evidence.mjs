@@ -652,7 +652,7 @@ function assertReleaseReceiptBinding(receipt, release) {
 }
 
 const shippingRuntimePackages = new Set(requiredPlatformRuntimePackageNames);
-export const NPM_RELEASE_RUNTIME_TARGETS = Object.freeze(
+const NPM_RELEASE_RUNTIME_TARGETS = Object.freeze(
   Object.keys(platformRuntimePackages).filter((target) =>
     shippingRuntimePackages.has(platformRuntimePackageName(target)),
   ),
