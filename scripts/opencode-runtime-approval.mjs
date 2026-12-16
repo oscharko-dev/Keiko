@@ -55,7 +55,7 @@ import {
 } from "node:fs";
 import { machine, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL, URL } from "node:url";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 
@@ -309,7 +309,7 @@ function runWindowsConfinement(supervisor) {
 function runWindowsCandidate(input) {
   const run = spawnSync(
     process.execPath,
-    [join(REPO_ROOT, "scripts", "testing", "qualify-opencode-windows-candidate.mjs")],
+    [fileURLToPath(new URL("./testing/qualify-opencode-windows-candidate.mjs", import.meta.url))],
     {
       cwd: REPO_ROOT,
       input: JSON.stringify(input),
