@@ -59,6 +59,7 @@ describe("jiraIssueSuggestion", () => {
     ["Siehe „https://ctx.test/jira/browse/PAY-42“ für Details.", "PAY-42", ctx],
     ["Siehe ‚https://ctx.test/jira/browse/PAY-42‘ für Details.", "PAY-42", ctx],
     ["Siehe »https://ctx.test/jira/browse/PAY-42« für Details.", "PAY-42", ctx],
+    ["Siehe ›https://ctx.test/jira/browse/PAY-42‹ für Details.", "PAY-42", ctx],
     [
       "Link https://jira.acme.test/secure/RapidBoard.jspa?selectedIssue=OPS-7, please.",
       "OPS-7",

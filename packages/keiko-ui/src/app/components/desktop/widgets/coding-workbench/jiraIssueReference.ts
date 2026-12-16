@@ -11,7 +11,7 @@ export interface JiraIssueSuggestion {
 // found by a single linear scan and read by the URL parser, so no pattern can backtrack.
 const ISSUE_SCAN_MAX_CHARS = 4096;
 const LINK_CANDIDATE = /\bhttps?:\/\/[^\s<>"')\]]+/gu;
-const LINK_END_PUNCTUATION = new Set(".,;:!?}…‘’“”«»›");
+const LINK_END_PUNCTUATION = new Set(".,;:!?}…‘’“”«»‹›");
 const EXACT_ISSUE_KEY = /^[A-Z][A-Z0-9_]{1,19}-[1-9]\d{0,8}$/u;
 const BROWSE_PREFIX = "/browse/";
 // A bare key counts only where the draft itself says it is a Jira issue: "Jira APP-12" or
