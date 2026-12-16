@@ -1,7 +1,8 @@
 import { execFileSync, spawn } from "node:child_process";
 import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -30,7 +31,12 @@ import { CODING_SAFE_ACTIVITY_MAX_MESSAGE_UTF8_BYTES } from "@oscharko-dev/keiko
 import { codingWorkbenchRunStartSelection } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { WORKBENCH_SLOT_QUERY_PARAM } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
-import type { GatewayRequest, NormalizedResponse } from "@oscharko-dev/keiko-model-gateway";
+import {
+  loadConfigFromFile,
+  type GatewayRequest,
+  type NormalizedResponse,
+} from "@oscharko-dev/keiko-model-gateway";
+import { signOpenCodeRuntimeApproval } from "@oscharko-dev/keiko-security/opencode-runtime-approval-trust";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
@@ -76,7 +82,17 @@ import {
   stagedFunctionalPortable,
   type ScriptedOpenCodeHarness,
 } from "./opencodeFunctionalHarness/_support.js";
-import { devLaneEnvEnabled } from "./devLanePortableCodingRuntime.js";
+import {
+  devLaneEnvEnabled,
+  judgeNpmLaneRuntimePackage,
+  type DevLanePortableOpenCodeRuntime,
+} from "./devLanePortableCodingRuntime.js";
+import { NPM_LANE_RUNTIME_APPROVALS } from "./npmLaneRuntimeApprovals.js";
+import {
+  OPENCODE_RUNTIME_APPROVAL_FILE,
+  parseOpenCodeRuntimeApprovalBody,
+  settleSignedRuntimeAdmission,
+} from "./opencodeRuntimeAdmission.js";
 import { openCodeSelectableAgents, runtimeServesPods } from "./opencodeAgents.js";
 import { openCodePromptInputs } from "./opencodePromptInputs.js";
 import {
@@ -120,6 +136,7 @@ import {
   withFunctionalChat,
 } from "../test-support/functional-bff-server.js";
 
+const windowsQualificationInput = process.env.KEIKO_OPENCODE_WINDOWS_QUALIFICATION_INPUT;
 const SECRET = "TASK_SECRET_2258";
 const OLD = "export const value = 'ORIGINAL_SECRET_2258';\n";
 const NEW = "export const value = 'NEW_SECRET_2258';\n";
@@ -194,6 +211,35 @@ afterEach(async () => {
 });
 
 describe("production OpenCode backend functional pipeline", () => {
+  it.skipIf(
+    process.platform !== "win32" ||
+      process.arch !== "x64" ||
+      windowsQualificationInput === undefined,
+  )(
+    "completes the exact Windows candidate turn through the shipping supervisor",
+    async () => {
+      if (windowsQualificationInput === undefined) throw new Error("Windows proof input missing");
+      const input = JSON.parse(
+        readFileSync(windowsQualificationInput, "utf8"),
+      ) as WindowsCandidateInput;
+      const fixture = await setupWorkspace();
+      const portable = admitWindowsCandidate(fixture.root, input);
+      const { base, deps } = await bootWindowsCandidate(fixture, portable, input);
+      await completeWindowsCandidateTurn(base, deps, input.model);
+      writeFileSync(
+        input.evidencePath,
+        JSON.stringify({
+          candidateExecutableTreeSha256: portable.sidecar.executableTreeSha256,
+          supervisorSha256: portable.nativeHelperSha256,
+          readiness: "ready",
+          turn: "succeeded",
+        }),
+        { flag: "wx" },
+      );
+    },
+    150_000,
+  );
+
   it("leaves no available feed when backend construction fails", async () => {
     const fixture = await setupWorkspace();
     const portable = scriptedFunctionalPortable(fixture.root);
@@ -926,6 +972,168 @@ async function proveParallelNativeRuns(
   await waitForParallelSuccess(base, peers);
 }
 
+interface WindowsCandidateInput {
+  readonly packageDir: string;
+  readonly body: unknown;
+  readonly supervisorSha256: string;
+  readonly configPath: string;
+  readonly evidencePath: string;
+  readonly model: { readonly id: string; readonly key: string; readonly reply: string };
+}
+
+function admitWindowsCandidate(
+  root: string,
+  input: WindowsCandidateInput,
+): DevLanePortableOpenCodeRuntime {
+  const body = parseOpenCodeRuntimeApprovalBody(input.body);
+  const compiled = NPM_LANE_RUNTIME_APPROVALS["windows-x64"];
+  if (
+    body?.target !== "windows-x64" ||
+    compiled.runtimeSupervisor?.sha256 !== input.supervisorSha256
+  )
+    throw new Error("Windows candidate and shipping supervisor identity required");
+
+  // Give only this worker's private package copy an in-memory ephemeral trust root. The normal
+  // judge checks the same payload and every compiled helper pin before returning the npm runtime.
+  const runtimeRoot = join(root, "candidate", "runtime");
+  cpSync(join(input.packageDir, "runtime"), runtimeRoot, {
+    recursive: true,
+    verbatimSymlinks: true,
+  });
+  const key = generateKeyPairSync("ed25519");
+  const document = signOpenCodeRuntimeApproval(
+    { ...body },
+    {
+      privateKeyPem: key.privateKey.export({ type: "pkcs8", format: "pem" }),
+      signedAt: new Date().toISOString(),
+    },
+  );
+  const approvalPath = join(runtimeRoot, OPENCODE_RUNTIME_APPROVAL_FILE);
+  rmSync(approvalPath, { force: true });
+  writeFileSync(approvalPath, JSON.stringify(document), { flag: "wx" });
+  const log = { write: (): void => undefined };
+  const { discovery, signedPin } = judgeNpmLaneRuntimePackage({
+    runtimeRoot,
+    target: "windows-x64",
+    compiled,
+    log,
+    trustedKeys: [
+      {
+        keyId: document.trust.keyId,
+        publicKeyPem: key.publicKey.export({ type: "spki", format: "pem" }),
+      },
+    ],
+  });
+  if (signedPin === undefined || discovery.outcome !== "activated")
+    throw new Error("Windows candidate refused by the shipping package judge");
+  settleSignedRuntimeAdmission({ log, pin: signedPin, verdict: "selected" });
+  return discovery.runtime;
+}
+
+interface FunctionalListeners {
+  readonly port: number;
+  readonly runtimePort: number;
+  readonly mount: (deps: UiHandlerDeps, root: string) => string;
+}
+
+async function openFunctionalListeners(): Promise<FunctionalListeners> {
+  // Keep the OS-assigned human listener while composing the routes that require its port.
+  const listener = createServer();
+  await listenOnLoopback(listener, 0);
+  servers.push(listener);
+  const address = listener.address();
+  if (address === null || typeof address === "string")
+    throw new Error("functional-ui-port-missing");
+  const { port } = address;
+  const runtimeLoopback = await listenRuntimeLoopback();
+  disposers.push(() => runtimeLoopback.close());
+  return {
+    port,
+    runtimePort: runtimeLoopback.port,
+    mount: (deps, root): string => {
+      const routed = createUiServer({
+        port,
+        handlerDeps: deps,
+        staticRoot: root,
+        csp: "default-src 'none'",
+        runtimeLoopback,
+      });
+      listener.on("request", (request, response) => routed.emit("request", request, response));
+      listener.once("close", () => routed.emit("close"));
+      return `http://${UI_HOST}:${String(port)}`;
+    },
+  };
+}
+
+async function bootWindowsCandidate(
+  fixture: FunctionalWorkspaceFixture,
+  portable: DevLanePortableOpenCodeRuntime,
+  input: WindowsCandidateInput,
+): Promise<{ readonly base: string; readonly deps: UiHandlerDeps }> {
+  const { mount, port, runtimePort } = await openFunctionalListeners();
+  const env = {
+    PATH: process.env.PATH ?? "",
+    KEIKO_OS_KEYCHAIN: "off",
+    KEIKO_STATE_DIR: join(fixture.root, "state"),
+    KEIKO_DEFAULT_API_KEY: input.model.key,
+    KEIKO_UI_PORT: String(port),
+    [KEIKO_RUNTIME_PORT_ENV]: String(runtimePort),
+  };
+  const resolver = createFunctionalRuntimeResolver({
+    portable,
+    runtimeStateRoot: env.KEIKO_STATE_DIR,
+    gatewayUrl: `http://${UI_HOST}:${String(runtimePort)}/api/coding-sidecar/gateway`,
+    workspaceLifecycle: fixture.lifecycle,
+    managedTaskWorkspaceRoot: fixture.managedRoot,
+    readWorkspaceHead: readProductionWorkspaceHead,
+    verificationRunner: createVerification(fixture.workspace).manager,
+    runtimeEvidence: createCodingRuntimeEvidenceAggregator(fixture.evidenceStore),
+    nativeGatewayConfig: loadConfigFromFile(input.configPath, env),
+  });
+  const deps = buildUiHandlerDeps({
+    configPath: input.configPath,
+    evidenceDir: join(fixture.root, "evidence"),
+    uiDbPath: join(fixture.root, "keiko-ui.db"),
+    env,
+    workspaceLifecycle: fixture.lifecycle,
+    workspaceProvisioning: fixture.provisioning,
+    codingRuntimeResolver: resolver,
+    codingRuntimeDeploymentCeiling: "autonomous-delivery",
+    codingRuntimeServerPrincipal: () => "windows-candidate-operator",
+    sessionPairingPort: createFakeSessionPairingPort(),
+  });
+  disposers.unshift(async () => {
+    await deps.codingRuntimeOrchestrator?.shutdown();
+    await deps.dispose?.();
+  });
+  return { base: mount(deps, fixture.root), deps };
+}
+
+async function completeWindowsCandidateTurn(
+  base: string,
+  deps: UiHandlerDeps,
+  model: WindowsCandidateInput["model"],
+): Promise<void> {
+  const activation = await post(base, "/api/gateway/readiness", {
+    modelId: model.id,
+    options: { probes: ["chat"] },
+  });
+  expect(activation.status).toBe(200);
+  const started = await post(base, "/api/coding-workbench/runtime/runs", {
+    ...startBody("windows-candidate-qualification"),
+    taskIntent: "Return a short synthetic confirmation without changing any files.",
+    modelId: model.id,
+  });
+  expect(started.status).toBe(200);
+  const run = (await started.json()) as CodingWorkbenchRuntimeSnapshot;
+  expect(["running", "succeeded"]).toContain(run.state);
+  if (run.runId === undefined) throw new Error("Windows candidate run id missing");
+  await waitForParallelSuccess(base, [run.runId]);
+  expect(JSON.stringify(deps.codingSafeActivityProjection?.currentContent(run.runId))).toContain(
+    model.reply,
+  );
+}
+
 async function bootParallelDiscovery(
   root: string,
   checkouts: readonly ParallelCheckout[],
@@ -939,16 +1147,8 @@ async function bootParallelDiscovery(
       mode: 0o600,
     },
   );
-  // Keep the OS-assigned human listener while composing the routes that require its port.
-  const listener = createServer();
-  await listenOnLoopback(listener, 0);
-  servers.push(listener);
-  const address = listener.address();
-  if (address === null || typeof address === "string") throw new Error("parallel-ui-port-missing");
-  const { port } = address;
-  const runtimeLoopback = await listenRuntimeLoopback();
-  disposers.push(() => runtimeLoopback.close());
-  const deps = parallelDiscoveryDeps(root, port, runtimeLoopback.port);
+  const { mount, port, runtimePort } = await openFunctionalListeners();
+  const deps = parallelDiscoveryDeps(root, port, runtimePort);
   disposers.unshift(async () => {
     await deps.codingRuntimeOrchestrator?.shutdown();
     await deps.dispose?.();
@@ -959,16 +1159,7 @@ async function bootParallelDiscovery(
     deps,
     withFunctionalChat(deps, (request) => parallelModel(request, checkouts, observedReads)),
   );
-  const routed = createUiServer({
-    port,
-    handlerDeps: deps,
-    staticRoot: root,
-    csp: "default-src 'none'",
-    runtimeLoopback,
-  });
-  listener.on("request", (request, response) => routed.emit("request", request, response));
-  listener.once("close", () => routed.emit("close"));
-  const base = `http://${UI_HOST}:${String(port)}`;
+  const base = mount(deps, root);
   await activateFunctionalModel(base, assertResponseMetadata);
   return { base, snapshots: deps.codingRuntimeSnapshotStore };
 }

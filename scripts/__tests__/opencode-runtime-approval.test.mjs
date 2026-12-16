@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import {
   chmodSync,
@@ -15,6 +16,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 import * as admission from "../../packages/keiko-server/dist/coding-runtime/opencodeRuntimeAdmission.js";
 import * as runtime from "../../packages/keiko-server/dist/coding-runtime/devLanePortableCodingRuntime.js";
@@ -28,6 +30,7 @@ import {
   keygen,
   main,
   QUALIFICATION_KIND,
+  qualificationProvenanceArguments,
   qualify,
   sign,
   verify,
@@ -119,6 +122,7 @@ function deps(overrides = {}) {
     shippingCheckout: () => CHECKOUT,
     readNativeHost: () => MAC_HOST,
     runRealSuites: ({ suites }) => suiteReport(suites),
+    verifyQualificationProvenance: () => true,
     now: () => new Date("2026-12-12T06:00:00.000Z"),
     readKey: () => (stored === undefined ? { kind: "absent" } : { kind: "found", secret: stored }),
     // Like the keychain's create-only add: an existing item is left alone.
@@ -172,13 +176,21 @@ function windowsOwner(overrides = {}) {
     readNativeHost: () => WINDOWS_HOST,
     runRealSuites: ({ suites }) => suiteReport(suites),
     runWindowsConfinement: () => true,
+    runWindowsCandidate: ({ body, supervisorSha256 }) => ({
+      candidateExecutableTreeSha256: body.payload.executableTreeSha256,
+      supervisorSha256,
+      readiness: "ready",
+      turn: "succeeded",
+    }),
     ...overrides,
   });
 }
 
+const receiptBytes = (receipt) => Buffer.from(`${JSON.stringify(receipt, null, 2)}\n`, "utf8");
+
 /** The sign options with a receipt of the package as it is now, qualified in the shipping build. */
 function qualified(packageDir, owner, options = OPTIONS) {
-  return { ...options, qualification: qualify(packageDir, options, owner) };
+  return { ...options, qualification: receiptBytes(qualify(packageDir, options, owner)) };
 }
 
 const OPTIONS = {
@@ -486,7 +498,7 @@ describe("opencode-runtime-approval", () => {
       target: "macos-arm64",
       packageName: PACKAGE_NAME,
       shippingCommit: CHECKOUT.commit,
-      schemaVersion: 2,
+      schemaVersion: 3,
       hostTarget: "macos-arm64",
       suites: MAC_SUITES.map((name) => ({ name, passed: 1, skipped: [] })),
       qualifiedAgainst: {
@@ -498,10 +510,14 @@ describe("opencode-runtime-approval", () => {
     // Body-free: no path of the operator's machine.
     expect(JSON.stringify(receipt)).not.toContain(packageDir);
     const approval = join(packageDir, "runtime", "opencode-runtime-approval.json");
-    const withReceipt = { ...OPTIONS, qualification: receipt };
+    const withReceipt = { ...OPTIONS, qualification: receiptBytes(receipt) };
     expect(() => sign(packageDir, OPTIONS, owner)).toThrow(/not a qualification receipt/u);
     expect(() =>
-      sign(packageDir, { ...withReceipt, qualification: { ...receipt, kind: "other" } }, owner),
+      sign(
+        packageDir,
+        { ...withReceipt, qualification: receiptBytes({ ...receipt, kind: "other" }) },
+        owner,
+      ),
     ).toThrow(/not a qualification receipt/u);
     expect(() => sign(packageDir, { ...withReceipt, commit: "9".repeat(40) }, owner)).toThrow(
       /not the one that was qualified/u,
@@ -639,6 +655,15 @@ describe("opencode-runtime-approval", () => {
     expect(receipt.windowsConfinement).toBeUndefined();
   });
 
+  it("refuses Windows qualification when the exact candidate never reaches readiness through the shipping supervisor", () => {
+    const owner = windowsOwner({
+      runWindowsCandidate: () => undefined,
+    });
+    expect(() => qualify(runtimePackage(WINDOWS_PACKAGE), OPTIONS, owner)).toThrow(
+      /candidate did not complete the supervised Windows turn/u,
+    );
+  });
+
   it("binds the Windows suite set and shipped relay proof when signing on macOS", () => {
     const packageDir = runtimePackage(WINDOWS_PACKAGE);
     const runs = [];
@@ -673,13 +698,19 @@ describe("opencode-runtime-approval", () => {
     expect(probes).toHaveLength(1);
     expect(() => readFileSync(probes[0])).toThrow();
     expect(receipt).toMatchObject({
-      schemaVersion: 2,
+      schemaVersion: 3,
       hostTarget: "windows-x64",
       target: "windows-x64",
       suites: WINDOWS_SUITES.map((name) => ({ name, passed: 1, skipped: [] })),
       windowsConfinement: {
         probe: "windows-relay-confinement",
         supervisorSha256: WINDOWS_PIN.sha256,
+      },
+      windowsCandidateExecution: {
+        candidateExecutableTreeSha256: receipt.payload.executableTreeSha256,
+        supervisorSha256: WINDOWS_PIN.sha256,
+        readiness: "ready",
+        turn: "succeeded",
       },
     });
     expect(JSON.stringify(receipt)).not.toContain(packageDir);
@@ -698,23 +729,170 @@ describe("opencode-runtime-approval", () => {
       },
       { windowsConfinement: { ...receipt.windowsConfinement, supervisorSha256: "f".repeat(64) } },
       { windowsConfinement: undefined },
+      { windowsCandidateExecution: undefined },
+      {
+        windowsCandidateExecution: {
+          ...receipt.windowsCandidateExecution,
+          candidateExecutableTreeSha256: "f".repeat(64),
+        },
+      },
+      {
+        windowsCandidateExecution: {
+          ...receipt.windowsCandidateExecution,
+          supervisorSha256: "f".repeat(64),
+        },
+      },
     ]) {
       expect(() =>
-        sign(packageDir, { ...OPTIONS, qualification: { ...receipt, ...patch } }, signer),
+        sign(
+          packageDir,
+          { ...OPTIONS, qualification: receiptBytes({ ...receipt, ...patch }) },
+          signer,
+        ),
       ).toThrow(/missing required native target or suite evidence/u);
     }
     const legacy = { ...receipt, schemaVersion: 1 };
-    expect(() => sign(packageDir, { ...OPTIONS, qualification: legacy }, signer)).toThrow(
-      /not a qualification receipt/u,
-    );
+    expect(() =>
+      sign(packageDir, { ...OPTIONS, qualification: receiptBytes(legacy) }, signer),
+    ).toThrow(/not a qualification receipt/u);
     const supervisor = join(packageDir, "runtime", "native", "keiko-runtime-supervisor.exe");
     write(supervisor, "x".repeat(WINDOWS_SUPERVISOR.length));
-    expect(() => sign(packageDir, { ...OPTIONS, qualification: receipt }, signer)).toThrow(
-      /shipping Windows runtime supervisor/u,
-    );
+    expect(() =>
+      sign(packageDir, { ...OPTIONS, qualification: receiptBytes(receipt) }, signer),
+    ).toThrow(/shipping Windows runtime supervisor/u);
     write(supervisor, WINDOWS_SUPERVISOR);
-    expect(sign(packageDir, { ...OPTIONS, qualification: receipt }, signer).version).toBe(NEWER);
+    expect(
+      sign(packageDir, { ...OPTIONS, qualification: receiptBytes(receipt) }, signer).version,
+    ).toBe(NEWER);
     expect(probes).toHaveLength(1);
+  });
+
+  it("refuses a locally declared receipt before opening the owner key", () => {
+    const owner = deps();
+    keygen(owner);
+    const packageDir = runtimePackage();
+    const options = qualified(packageDir, owner);
+    let read = false;
+    const signer = {
+      ...owner,
+      verifyQualificationProvenance: () => false,
+      readKey: () => {
+        read = true;
+        return owner.readKey();
+      },
+    };
+    expect(() => sign(packageDir, options, signer)).toThrow(/trusted qualification provenance/u);
+    expect(read).toBe(false);
+  });
+
+  it("checks attestation of the exact transferred bytes before reading the owner key", () => {
+    const owner = deps();
+    keygen(owner);
+    const packageDir = runtimePackage();
+    const attested = qualified(packageDir, owner);
+    const otherCandidate = qualified(packageDir, owner, { ...OPTIONS, commit: "a".repeat(40) });
+    const differentlyEncoded = {
+      ...attested,
+      qualification: Buffer.from(
+        JSON.stringify(JSON.parse(attested.qualification.toString("utf8"))),
+      ),
+    };
+    const seen = [];
+    let opened = 0;
+    const signer = {
+      ...owner,
+      verifyQualificationProvenance: (snapshot, shippingCommit) => {
+        const bytes = readFileSync(snapshot);
+        seen.push({ path: snapshot, bytes, shippingCommit });
+        return bytes.equals(attested.qualification);
+      },
+      readKey: () => {
+        opened += 1;
+        return owner.readKey();
+      },
+    };
+    expect(() => sign(packageDir, otherCandidate, signer)).toThrow(
+      /trusted qualification provenance/u,
+    );
+    expect(() => sign(packageDir, differentlyEncoded, signer)).toThrow(
+      /trusted qualification provenance/u,
+    );
+    expect(opened).toBe(0);
+    expect(sign(packageDir, attested, signer).version).toBe(NEWER);
+    expect(opened).toBe(1);
+    expect(seen).toHaveLength(3);
+    for (const proof of seen) {
+      expect(proof.shippingCommit).toBe(CHECKOUT.commit);
+      expect(() => readFileSync(proof.path)).toThrow();
+    }
+    expect(seen[2].bytes).toEqual(attested.qualification);
+  });
+
+  it("trusts only the hosted qualification workflow at the exact shipping revision", () => {
+    const path = "/private/qualification.json";
+    const sourceRef = "refs/tags/v1.5.15";
+    expect(qualificationProvenanceArguments(path, CHECKOUT.commit, sourceRef)).toEqual([
+      "attestation",
+      "verify",
+      path,
+      "--hostname",
+      "github.com",
+      "--repo",
+      "oscharko-dev/Keiko",
+      "--signer-workflow",
+      "oscharko-dev/Keiko/.github/workflows/opencode-runtime-qualification.yml",
+      "--signer-digest",
+      CHECKOUT.commit,
+      "--source-digest",
+      CHECKOUT.commit,
+      "--source-ref",
+      sourceRef,
+      "--deny-self-hosted-runners",
+      "--predicate-type",
+      "https://slsa.dev/provenance/v1",
+    ]);
+  });
+
+  it("issues provenance only from the isolated job gated on the native receipt artifact", () => {
+    const path = new URL(
+      "../../.github/workflows/opencode-runtime-qualification.yml",
+      import.meta.url,
+    );
+    const workflow = parse(readFileSync(path, "utf8"));
+    const { qualify, attest } = workflow.jobs;
+    expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
+    expect(workflow.permissions).toEqual({});
+    expect(qualify.if).toContain("github.ref_type == 'tag'");
+    expect(qualify.permissions).toEqual({ contents: "read", actions: "read" });
+    expect(qualify["continue-on-error"]).toBeUndefined();
+    const [download, run, upload] = [
+      qualify.steps.findIndex(({ uses }) => uses?.startsWith("actions/download-artifact@")),
+      qualify.steps.findIndex(
+        ({ name }) => name === "Qualify the exact candidate on the native host",
+      ),
+      qualify.steps.findIndex(({ id }) => id === "receipt"),
+    ];
+    expect(download).toBeGreaterThan(0);
+    expect(run).toBeGreaterThan(download);
+    expect(upload).toBeGreaterThan(run);
+    expect(qualify.steps[run].run).toContain("Get-FileHash -LiteralPath $candidateTarball");
+    expect(qualify.steps[run].run).toContain("opencode-runtime-approval.mjs qualify");
+    expect(qualify.steps[upload].with.path).toBe("${{ runner.temp }}/qualification.json");
+    expect(qualify.outputs["receipt-artifact-id"]).toBe("${{ steps.receipt.outputs.artifact-id }}");
+    expect(qualify.steps.some(({ uses }) => uses?.startsWith("actions/attest@"))).toBe(false);
+
+    expect(attest.needs).toBe("qualify");
+    expect(attest.if).toBeUndefined();
+    expect(attest.permissions["id-token"]).toBe("write");
+    expect(attest.permissions.attestations).toBe("write");
+    expect(attest.steps).toHaveLength(2);
+    expect(attest.steps[0].with["artifact-ids"]).toBe(
+      "${{ needs.qualify.outputs.receipt-artifact-id }}",
+    );
+    expect(attest.steps[1].uses).toMatch(/^actions\/attest@[a-f0-9]{40}$/u);
+    expect(attest.steps[1].with["subject-path"]).toBe(
+      "${{ runner.temp }}/attested-opencode-qualification/qualification.json",
+    );
   });
 
   it("writes the receipt from the command line and requires it to sign", async () => {

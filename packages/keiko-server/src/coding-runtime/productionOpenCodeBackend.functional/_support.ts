@@ -34,7 +34,11 @@ import {
 } from "../researchContentQuarantine.js";
 import { createFakeSessionPairingPort } from "../../coding-app-session/_support.js";
 import { SESSION_PAIRING_LAUNCHER_SECRET_ENV } from "../../coding-app-session/launcherSessionPairingPort.js";
-import { buildUiHandlerDeps, type UiHandlerDeps } from "../../deps.js";
+import {
+  buildUiHandlerDeps,
+  productionOpenCodeToolProfile,
+  type UiHandlerDeps,
+} from "../../deps.js";
 import {
   contentFreeErrorClass,
   emitServerDiagnostic,
@@ -138,7 +142,6 @@ interface FunctionalRuntimeResolverBaseInput {
   readonly runtimeEvidence: Pick<CodingRuntimeEvidenceAggregator, "observe">;
   /** Shares the resolver's per-run coordinators with the BFF editor commit boundary. */
   readonly runtimeMutationLeaseBroker?: CodingRuntimeEditorMutationLeaseBroker;
-  readonly createSupervisor: NonNullable<ProductionOpenCodeBackendInput["createSupervisor"]>;
   readonly diagnostics?: ServerDiagnosticSink;
   /** Uses the same configured-profile qualification as the mounted gateway when supplied. */
   readonly resolveManagedModelProfile?: ProductionCodingRuntimeResolverInput["workspaceAuthority"]["resolveManagedModelProfile"];
@@ -167,8 +170,13 @@ type FunctionalChildModelInput =
       readonly childModelId: string;
     };
 
+type FunctionalExecutionInput =
+  | { readonly createSupervisor: NonNullable<ProductionOpenCodeBackendInput["createSupervisor"]> }
+  | { readonly nativeGatewayConfig: GatewayConfig };
+
 export type FunctionalRuntimeResolverInput = FunctionalRuntimeResolverBaseInput &
-  FunctionalChildModelInput;
+  FunctionalChildModelInput &
+  FunctionalExecutionInput;
 
 export interface FunctionalChildModelCandidate {
   readonly childModelPortFactory?: unknown;
@@ -204,6 +212,13 @@ function isChildModelId(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value === value.trim();
 }
 
+function functionalReadiness(
+  input: FunctionalExecutionInput,
+): ReturnType<typeof createOpenCodeGatewayReadinessRegistry> {
+  const profile = "nativeGatewayConfig" in input ? productionOpenCodeToolProfile() : undefined;
+  return createOpenCodeGatewayReadinessRegistry(profile);
+}
+
 /**
  * Composes the production OpenCode backend + resolver for the functional harness and attaches the
  * single gateway-readiness registry both to the backend (challenge wait side) and to the resolved
@@ -212,7 +227,7 @@ function isChildModelId(value: unknown): value is string {
 export function createFunctionalRuntimeResolver(
   input: FunctionalRuntimeResolverInput,
 ): ProductionCodingRuntimeResolver {
-  const readiness = createOpenCodeGatewayReadinessRegistry();
+  const readiness = functionalReadiness(input);
   const activeRoot = (): string | undefined =>
     input.workspaceLifecycle.getActive()?.binding.activeRoot;
   const resolver = createProductionCodingRuntimeResolver({
@@ -223,7 +238,7 @@ export function createFunctionalRuntimeResolver(
       readWorkspaceHead: input.readWorkspaceHead,
       verifiedCommitResult: (runId) =>
         input.verifiedCommit?.snapshots.getLastSuccessfulVerifiedCommit?.(runId),
-      resolveManagedModelProfile: input.resolveManagedModelProfile ?? functionalManagedModelProfile,
+      resolveManagedModelProfile: functionalManagedModelProfile(input),
       researchEgressEnabled: input.researchEgressEnabled,
     },
     ...(input.researchFetchImpl ? { researchFetchImpl: input.researchFetchImpl } : {}),
@@ -259,14 +274,23 @@ export function createFunctionalRuntimeResolver(
   };
 }
 
-function functionalManagedModelProfile(modelId: string | undefined): {
-  readonly profileId: string;
-} {
-  const resolved = resolveCodingSafeSidecarGatewayProfile(functionalGatewayConfig(), {
-    ...(modelId === undefined ? {} : { modelId }),
-  });
-  if (resolved.status !== "available") throw new Error("functional model is unavailable");
-  return { profileId: resolved.modelAlias };
+function functionalExecutionConfig(input: FunctionalExecutionInput): GatewayConfig {
+  return "nativeGatewayConfig" in input ? input.nativeGatewayConfig : functionalGatewayConfig();
+}
+
+function functionalManagedModelProfile(
+  input: FunctionalRuntimeResolverInput,
+): ProductionCodingRuntimeResolverInput["workspaceAuthority"]["resolveManagedModelProfile"] {
+  return (
+    input.resolveManagedModelProfile ??
+    ((modelId): { readonly profileId: string } => {
+      const resolved = resolveCodingSafeSidecarGatewayProfile(functionalExecutionConfig(input), {
+        ...(modelId === undefined ? {} : { modelId }),
+      });
+      if (resolved.status !== "available") throw new Error("functional model is unavailable");
+      return { profileId: resolved.modelAlias };
+    })
+  );
 }
 
 function functionalBackend(
@@ -278,7 +302,9 @@ function functionalBackend(
     runtimeStateRoot: input.runtimeStateRoot,
     gatewayUrl: input.gatewayUrl,
     resolveGatewayRunMetadata: (modelId): CodingWorkbenchSidecarGatewayRunMetadata | undefined => {
-      const result = resolveCodingSafeSidecarGatewayProfile(functionalGatewayConfig(), { modelId });
+      const result = resolveCodingSafeSidecarGatewayProfile(functionalExecutionConfig(input), {
+        modelId,
+      });
       return result.status === "available" ? result.runMetadata : undefined;
     },
     // ADR-0043 D11-D14 (#3390): the SAME single attested loopback origin as `gatewayUrl` above,
@@ -287,7 +313,7 @@ function functionalBackend(
     toolFacadeUrl: `${new URL(input.gatewayUrl).origin}/api/coding-sidecar/tool`,
     runtimeEvidence: input.runtimeEvidence,
     gatewayReadiness: readiness,
-    createSupervisor: input.createSupervisor,
+    ...("createSupervisor" in input ? { createSupervisor: input.createSupervisor } : {}),
     ...(input.diagnostics === undefined ? {} : { diagnostics: input.diagnostics }),
   });
   return {

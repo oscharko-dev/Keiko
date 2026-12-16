@@ -73,7 +73,11 @@ const TARGET_BY_PACKAGE = {
 const SILENT_SINK = Object.freeze({ write: () => undefined });
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const QUALIFICATION_KIND = "keiko-opencode-runtime-qualification";
-const QUALIFICATION_SCHEMA = 2;
+const QUALIFICATION_SCHEMA = 3;
+const MAX_QUALIFICATION_BYTES = 64 * 1024;
+const QUALIFICATION_REPOSITORY = "oscharko-dev/Keiko";
+const QUALIFICATION_WORKFLOW = `${QUALIFICATION_REPOSITORY}/.github/workflows/opencode-runtime-qualification.yml`;
+const SHIPPING_VERSION = /^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/u;
 const SERVER_ROOT = join(REPO_ROOT, "packages", "keiko-server");
 const SUITE_ROOT = join(SERVER_ROOT, "src", "coding-runtime");
 const WINDOWS_TARGET = "windows-x64";
@@ -300,8 +304,25 @@ function runWindowsConfinement(supervisor) {
   return run.status === 0 && /^windows-relay-confinement: PASS \(/mu.test(run.stdout);
 }
 
-/** Capture at most one byte beyond the compiled size to detect a growing or replaced file. */
-function readSupervisorSnapshot(path, size) {
+function runWindowsCandidate(input) {
+  const run = spawnSync(
+    process.execPath,
+    [join(REPO_ROOT, "scripts", "testing", "qualify-opencode-windows-candidate.mjs")],
+    {
+      cwd: REPO_ROOT,
+      input: JSON.stringify(input),
+      encoding: "utf8",
+      stdio: ["pipe", "pipe", "inherit"],
+      timeout: 240_000,
+      maxBuffer: 64 * 1024,
+      windowsHide: true,
+    },
+  );
+  return run.status === 0 ? JSON.parse(run.stdout) : undefined;
+}
+
+/** Capture at most one byte beyond the expected size to detect a growing or replaced file. */
+function readExactSnapshot(path, size) {
   const descriptor = openSync(path, "r");
   try {
     const held = fstatSync(descriptor);
@@ -329,7 +350,7 @@ function approvedWindowsSupervisor(packageDir, deps) {
   const status = lstatSync(path, { throwIfNoEntry: false });
   if (pin === undefined || !status?.isFile() || status.size !== pin.sizeBytes)
     throw new Error("the package needs the shipping Windows runtime supervisor");
-  const bytes = readSupervisorSnapshot(path, pin.sizeBytes);
+  const bytes = readExactSnapshot(path, pin.sizeBytes);
   if (bytes === undefined || createHash("sha256").update(bytes).digest("hex") !== pin.sha256)
     throw new Error("the package needs the shipping Windows runtime supervisor");
   return { bytes, sha256: pin.sha256 };
@@ -345,6 +366,96 @@ function proveWindowsConfinement(packageDir, deps) {
       throw new Error("the shipped supervisor did not pass Windows confinement");
     approvedWindowsSupervisor(packageDir, deps);
     return { probe: WINDOWS_RELAY_PROBE, supervisorSha256: supervisor.sha256 };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+function windowsCandidateMatches(evidence, payload, supervisorSha256) {
+  return (
+    evidence?.readiness === "ready" &&
+    evidence.turn === "succeeded" &&
+    evidence.candidateExecutableTreeSha256 === payload.executableTreeSha256 &&
+    evidence.supervisorSha256 === supervisorSha256
+  );
+}
+
+function proveWindowsQualification(packageDir, body, deps) {
+  const windowsConfinement = proveWindowsConfinement(packageDir, deps);
+  const { supervisorSha256 } = windowsConfinement;
+  const windowsCandidateExecution = deps.runWindowsCandidate({
+    packageDir,
+    body,
+    supervisorSha256,
+  });
+  if (!windowsCandidateMatches(windowsCandidateExecution, body.payload, supervisorSha256)) {
+    throw new Error("the candidate did not complete the supervised Windows turn");
+  }
+  approvedWindowsSupervisor(packageDir, deps);
+  const { candidateExecutableTreeSha256, readiness, turn } = windowsCandidateExecution;
+  return {
+    windowsConfinement,
+    windowsCandidateExecution: { candidateExecutableTreeSha256, supervisorSha256, readiness, turn },
+  };
+}
+
+function readQualificationFile(path) {
+  const size = lstatSync(path, { throwIfNoEntry: false });
+  if (!size?.isFile() || size.size === 0 || size.size > MAX_QUALIFICATION_BYTES)
+    throw new Error("--qualification needs a bounded regular receipt file");
+  const bytes = readExactSnapshot(path, size.size);
+  if (bytes === undefined) throw new Error("the qualification file changed while it was read");
+  return bytes;
+}
+
+function readQualificationDocument(bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length === 0 || bytes.length > MAX_QUALIFICATION_BYTES)
+    return undefined;
+  return JSON.parse(bytes.toString("utf8"));
+}
+
+export function qualificationProvenanceArguments(path, shippingCommit, sourceRef) {
+  return [
+    "attestation",
+    "verify",
+    path,
+    "--hostname",
+    "github.com",
+    "--repo",
+    QUALIFICATION_REPOSITORY,
+    "--signer-workflow",
+    QUALIFICATION_WORKFLOW,
+    "--signer-digest",
+    shippingCommit,
+    "--source-digest",
+    shippingCommit,
+    "--source-ref",
+    sourceRef,
+    "--deny-self-hosted-runners",
+    "--predicate-type",
+    "https://slsa.dev/provenance/v1",
+  ];
+}
+
+function verifyQualificationProvenance(path, shippingCommit) {
+  const { version } = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
+  if (typeof version !== "string" || !SHIPPING_VERSION.test(version)) return false;
+  const args = qualificationProvenanceArguments(path, shippingCommit, `refs/tags/v${version}`);
+  const result = spawnSync(resolveHostExecutable("gh"), args, {
+    cwd: REPO_ROOT,
+    stdio: "ignore",
+    timeout: 30_000,
+  });
+  return result.status === 0;
+}
+
+/** The verifier and parser use one captured receipt, including its original encoding. */
+function hasTrustedQualificationProvenance(bytes, shippingCommit, deps) {
+  const scratch = mkdtempSync(join(tmpdir(), "keiko-qualification-provenance-"));
+  try {
+    const path = join(scratch, "qualification.json");
+    writeFileSync(path, bytes, { flag: "wx", mode: 0o600 });
+    return deps.verifyQualificationProvenance(path, shippingCommit) === true;
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -376,6 +487,8 @@ async function defaultDeps() {
     readNativeHost: () => readNativeHost(windowsSystem),
     runRealSuites,
     runWindowsConfinement,
+    runWindowsCandidate,
+    verifyQualificationProvenance,
     now: () => new Date(),
     readKey: () =>
       keychain.readMacosKeychainSecret(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, { sink: SILENT_SINK }),
@@ -561,8 +674,8 @@ export function qualify(packageDir, options, deps) {
   if (!requiredSuiteEvidence(suites, names)) {
     throw new Error("the required real-binary suites did not qualify this release");
   }
-  const windowsConfinement =
-    hostTarget === WINDOWS_TARGET ? proveWindowsConfinement(packageDir, deps) : undefined;
+  const windowsEvidence =
+    hostTarget === WINDOWS_TARGET ? proveWindowsQualification(packageDir, body, deps) : {};
   // The payload is read again after qualification: changed bytes qualify nothing.
   if (qualifiedFacts(approvalBody(packageDir, options, deps)) !== qualifiedFacts(body)) {
     throw new Error("the package payload changed while it was qualified");
@@ -577,7 +690,7 @@ export function qualify(packageDir, options, deps) {
     hostTarget,
     shippingCommit: checkout.commit,
     suites,
-    ...(windowsConfinement === undefined ? {} : { windowsConfinement }),
+    ...windowsEvidence,
     qualifiedAt: deps.now().toISOString(),
   };
 }
@@ -588,11 +701,14 @@ function sameCleanCheckout(commit, deps) {
 }
 
 function boundaryEvidenceMatches(receipt, packageDir, deps) {
-  const evidence = receipt.windowsConfinement;
-  if (receipt.target !== WINDOWS_TARGET) return evidence === undefined;
+  const { windowsConfinement, windowsCandidateExecution } = receipt;
+  if (receipt.target !== WINDOWS_TARGET)
+    return windowsConfinement === undefined && windowsCandidateExecution === undefined;
+  const { sha256 } = approvedWindowsSupervisor(packageDir, deps);
   return (
-    evidence?.probe === WINDOWS_RELAY_PROBE &&
-    evidence.supervisorSha256 === approvedWindowsSupervisor(packageDir, deps).sha256
+    windowsConfinement?.probe === WINDOWS_RELAY_PROBE &&
+    windowsConfinement.supervisorSha256 === sha256 &&
+    windowsCandidateMatches(windowsCandidateExecution, receipt.payload, sha256)
   );
 }
 
@@ -621,8 +737,19 @@ export function sign(packageDir, options, deps) {
   const out = join(packageDir, ...APPROVAL_PATH);
   if (existsSync(out)) throw new Error("the package already carries an approval; build it afresh");
   const body = approvalBody(packageDir, options, deps);
-  const refusal = qualificationRefusal(options.qualification, packageDir, body, deps);
+  const qualification = readQualificationDocument(options.qualification);
+  const refusal = qualificationRefusal(qualification, packageDir, body, deps);
   if (refusal !== undefined) throw new Error(refusal);
+  if (!hasTrustedQualificationProvenance(options.qualification, qualification.shippingCommit, deps))
+    throw new Error("trusted qualification provenance could not be verified");
+  if (!sameCleanCheckout(qualification.shippingCommit, deps))
+    throw new Error("the shipping checkout changed while verifying qualification provenance");
+  if (qualifiedFacts(approvalBody(packageDir, options, deps)) !== qualifiedFacts(body))
+    throw new Error("the package payload changed while verifying qualification provenance");
+  if (!boundaryEvidenceMatches(qualification, packageDir, deps))
+    throw new Error(
+      "the package boundary evidence changed while verifying qualification provenance",
+    );
   const stored = deps.readKey();
   if (stored.kind !== "found") throw new Error("no owner key in the keychain; run keygen first");
   const privateKeyPem = createPrivateKey({
@@ -737,7 +864,7 @@ function runSign(packageDir, rest, deps, print) {
   if (options.qualification === undefined) {
     throw new TypeError("sign needs --qualification <file>, the receipt qualify wrote");
   }
-  const qualification = JSON.parse(readFileSync(resolve(options.qualification), "utf8"));
+  const qualification = readQualificationFile(resolve(options.qualification));
   const result = sign(resolve(packageDir), { ...candidateOptions(options), qualification }, deps);
   print(`Signed OpenCode ${result.version} with key ${result.keyId}: ${result.path}`);
   return 0;

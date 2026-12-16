@@ -84,16 +84,19 @@ The owner's steps:
    report must show an unchanged protocol surface digest; a changed one needs a regular upgrade.
    Then build the runtime packages with `node scripts/build-coding-runtime-npm-package.mjs`. This
    checkout now carries the new pin, so it cannot sign: its build refuses the release it just staged.
-3. Qualify each staged package on its own native target, using an unmodified checkout of the
-   shipping Keiko version (its release tag), built with `npm ci && npm run build:packages`. Run
-   `npm run provision:ripgrep` from that checkout on each Mac for the pinned search tests:
-   `node scripts/opencode-runtime-approval.mjs qualify /absolute/path/to/scratch/<package-dir> --upstream-version <v> --commit <sha> --raw-schema-sha256 <hex> --protocol-surface-sha256 <hex> --receipt <receipt-file>`.
+3. Start the `Qualify a signed OpenCode update` workflow on the shipping Keiko release tag.
+   Select the native target and provide the staging run ID, the artifact ID containing its one npm
+   tarball and the reviewed tarball SHA-256. Also provide the upstream version, commit, raw OpenAPI
+   SHA-256 and protocol surface SHA-256. The workflow qualifies the candidate from that artifact
+   with the unmodified shipping checkout and hands the exact receipt to its separate attestation job.
+   Download `qualification.json` from the successful run and retain its original bytes.
+   The Windows receipt binds both the candidate executable tree and the compiled supervisor's image.
 
-   | Verified host                      | Required coverage                                                                                                                                                                                                                                                               |
-   | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | Apple silicon macOS, ARM64 Node.js | Real service inventory and retained sessions, both cross-root and resumed. Native child lifecycle, delivery, filesystem, formatting, media input, project boundary, prompt inputs, qualification, repository items, revert and pinned ripgrep, plus the composed runtime suite. |
-   | Intel macOS, x64 Node.js           | The same real-binary and Seatbelt coverage, using the Intel target's ripgrep.                                                                                                                                                                                                   |
-   | Windows x64, x64 Node.js           | Real service inventory and retained sessions, both cross-root and resumed. The Windows AppContainer and pipe-relay confinement proof runs separately against the package's exact supervisor binary from the shipping build's compiled pin.                                      |
+   | Verified host                      | Required coverage                                                                                                                                                                                                                                                                                       |
+   | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | Apple silicon macOS, ARM64 Node.js | Real service inventory and retained sessions, both cross-root and resumed. Native child lifecycle, delivery, filesystem, formatting, media input, project boundary, prompt inputs, qualification, repository items, revert and pinned ripgrep, plus the composed runtime suite.                         |
+   | Intel macOS, x64 Node.js           | The same real-binary and Seatbelt coverage, using the Intel target's ripgrep.                                                                                                                                                                                                                           |
+   | Windows x64, x64 Node.js           | Real service inventory and retained sessions, both cross-root and resumed. The exact candidate must reach readiness and complete a synthetic model turn through the shipping Workbench BFF, supervisor, and AppContainer pipe relay. A separate confinement probe exercises the same pinned supervisor. |
 
    The tool verifies the processor and Node.js architecture. Each required Vitest file must
    report passing assertions. The previous binary and opt-in credential canaries can be skipped.
@@ -111,7 +114,9 @@ The owner's steps:
 4. Sign and verify on the Mac that holds the owner key. Use a built, unmodified checkout of the
    same shipping commit as the qualification host. For each package, pass its absolute path and
    the receipt from its native run. Signing verifies the host target, required suite evidence,
-   candidate, pin, commit and current payload digests before accessing the owner key:
+   candidate, pin, commit and current payload digests. It uses authenticated `gh` to verify the
+   exact receipt against the approved GitHub-hosted workflow at that shipping tag and commit before
+   accessing the owner key:
    `node scripts/opencode-runtime-approval.mjs sign /absolute/path/to/scratch/<package-dir> --upstream-version <v> --commit <sha> --raw-schema-sha256 <hex> --protocol-surface-sha256 <hex> --qualification <receipt-file>`.
    Then run the publication check `verify /absolute/path/to/scratch/<package-dir>`. `verify` runs
    the shipping build's own package admission (`judgeNpmLaneRuntimePackage`, the one discovery
