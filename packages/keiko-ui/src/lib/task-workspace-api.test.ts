@@ -16,9 +16,9 @@ import {
   reconcileTaskWorkspaces,
   repairTaskWorkspace,
   resumeTaskWorkspace,
-  selectFolderWorkspace,
   setActiveTaskWorkspace,
 } from "./task-workspace-api";
+import { selectFolderWorkspace } from "./verified-task-workspace-binding";
 
 const gitStatusMock = vi.hoisted(() => vi.fn());
 

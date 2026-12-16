@@ -86,7 +86,6 @@ import {
   codingWorkbenchHandoffReviewAllowsClose,
   codingWorkbenchWindowId,
 } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
-import { readCodingWorkbenchDraft, writeCodingWorkbenchDraft } from "@/lib/chat-draft-api";
 import type { ChatConnectedScope, ChatGitChangeScope, ChatConnectorSelection } from "@/lib/types";
 import type { WorkspaceUiSelectionState } from "@oscharko-dev/keiko-contracts";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -137,6 +136,9 @@ async function acknowledgeWorkbenchReviewClose(
   key: string,
   isLive: () => boolean,
 ): Promise<boolean> {
+  const { readCodingWorkbenchDraft, writeCodingWorkbenchDraft } =
+    await import("@/lib/chat-draft-api");
+  if (!isLive()) return false;
   const { text, revision } = await readCodingWorkbenchDraft(key);
   if (!codingWorkbenchHandoffReviewAllowsClose(text) || !isLive()) return false;
   const acknowledged = await writeCodingWorkbenchDraft(key, {

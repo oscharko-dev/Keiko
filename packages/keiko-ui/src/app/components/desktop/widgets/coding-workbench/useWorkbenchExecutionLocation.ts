@@ -15,10 +15,11 @@ import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import type { ClientCodingWorkbenchActivationTrigger } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { reportCodingWorkbenchActivationRequested } from "@/lib/coding-workbench-interaction";
 import { ApiError, fetchGitStatus, fetchProjects } from "@/lib/api";
-import { selectFolderWorkspace, selectLocalCheckout } from "@/lib/task-workspace-api";
+import { selectLocalCheckout } from "@/lib/task-workspace-api";
 import {
   VERIFIED_TASK_WORKSPACE_BIND_RETIRED,
   bindVerifiedTaskWorkspace,
+  selectFolderWorkspace,
 } from "@/lib/verified-task-workspace-binding";
 import { PRIMARY_WORKBENCH_SLOT, useWorkbenchSlot } from "@/lib/workbench-slot";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";

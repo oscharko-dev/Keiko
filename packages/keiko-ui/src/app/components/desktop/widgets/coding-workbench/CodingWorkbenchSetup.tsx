@@ -41,12 +41,12 @@ import {
   VERIFIED_TASK_WORKSPACE_BIND_RETIRED,
   bindVerifiedTaskWorkspace,
   repairAndBindVerifiedTaskWorkspace,
+  selectFolderWorkspace,
   type VerifiedTaskWorkspaceBindFailure,
   type VerifiedTaskWorkspaceBindInput,
   type VerifiedTaskWorkspaceBindResult,
   type VerifiedTaskWorkspaceRepairOffer,
 } from "@/lib/verified-task-workspace-binding";
-import { selectFolderWorkspace } from "@/lib/task-workspace-api";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import {
   reconcileSlotAfterRetiredWorkspaceWrite,

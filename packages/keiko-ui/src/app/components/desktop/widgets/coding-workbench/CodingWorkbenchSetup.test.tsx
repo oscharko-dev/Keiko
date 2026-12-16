@@ -73,14 +73,18 @@ vi.mock("../../hooks/useRepositoryBranchState", () => ({
   }),
 }));
 
-vi.mock("@/lib/task-workspace-api", () => ({
+vi.mock("@/lib/task-workspace-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/task-workspace-api")>()),
   provisionTaskWorkspace: provisionMock,
   reconcileTaskWorkspaces: reconcileMock,
   setActiveTaskWorkspace: setActiveMock,
   listTaskWorkspaces: listMock,
   repairTaskWorkspace: repairMock,
-  selectFolderWorkspace: selectFolderMock,
   getActiveTaskWorkspace: readActiveMock,
+}));
+vi.mock("@/lib/verified-task-workspace-binding", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/verified-task-workspace-binding")>()),
+  selectFolderWorkspace: selectFolderMock,
 }));
 
 // The persisted row provisioning refused for the (repository, task) pair the setup card derives
@@ -1265,7 +1269,10 @@ describe("CodingWorkbenchSetup in an ordinary folder", () => {
     const route = await vi.importActual<typeof import("@/lib/task-workspace-api")>(
       "@/lib/task-workspace-api",
     );
-    selectFolderMock.mockImplementationOnce(route.selectFolderWorkspace);
+    const binding = await vi.importActual<typeof import("@/lib/verified-task-workspace-binding")>(
+      "@/lib/verified-task-workspace-binding",
+    );
+    selectFolderMock.mockImplementationOnce(binding.selectFolderWorkspace);
     readActiveMock.mockImplementation(route.getActiveTaskWorkspace);
     listMock.mockResolvedValue([]);
     const write = deferredRequest<Response>();

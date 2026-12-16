@@ -24,13 +24,14 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   fetchGitStatus: mocks.fetchGitStatus,
   fetchProjects: mocks.fetchProjects,
 }));
-vi.mock("@/lib/task-workspace-api", () => ({
+vi.mock("@/lib/task-workspace-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/task-workspace-api")>()),
   selectLocalCheckout: mocks.selectLocalCheckout,
-  selectFolderWorkspace: mocks.selectFolderWorkspace,
 }));
 vi.mock("@/lib/verified-task-workspace-binding", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/verified-task-workspace-binding")>()),
   bindVerifiedTaskWorkspace: mocks.bindVerifiedTaskWorkspace,
+  selectFolderWorkspace: mocks.selectFolderWorkspace,
 }));
 vi.mock("@/lib/client-diagnostics", () => ({ reportClientDiagnostic: vi.fn() }));
 
@@ -949,10 +950,10 @@ describe("workbench execution location in an ordinary folder", () => {
   });
 
   it("does not use a folder attempt issued to a location owner that was re-paired", async () => {
-    const route = await vi.importActual<typeof import("@/lib/task-workspace-api")>(
-      "@/lib/task-workspace-api",
+    const binding = await vi.importActual<typeof import("@/lib/verified-task-workspace-binding")>(
+      "@/lib/verified-task-workspace-binding",
     );
-    mocks.selectFolderWorkspace.mockImplementationOnce(route.selectFolderWorkspace);
+    mocks.selectFolderWorkspace.mockImplementationOnce(binding.selectFolderWorkspace);
     let issue!: (response: Response) => void;
     const issuance = new Promise<Response>((resolve) => {
       issue = resolve;

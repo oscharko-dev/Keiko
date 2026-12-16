@@ -6,12 +6,9 @@
  * it consumes only the #444 contract TYPES and reaches the BFF over fetch.
  */
 
-import { ApiError, fetchGitStatus } from "./api";
-import { isRecordValue } from "./api-shared-primitives";
+import { fetchGitStatus, type ApiError } from "./api";
 import { runtimeIssueFailure } from "./coding-workbench-issue-errors";
 import { bffFetchJson } from "./http";
-import { reportClientDiagnostic } from "./client-diagnostics";
-import { clientErrorSummary, correlationIdOf } from "./client-error-summary";
 import { withWorkbenchSlot } from "./workbench-slot";
 import type {
   TaskWorkspaceDriftMarker,
@@ -23,16 +20,7 @@ import type {
   WorkspaceReconciliationStatus,
   WorkspaceRecoveryStrategy,
 } from "@oscharko-dev/keiko-contracts";
-import {
-  FOLDER_SELECTION_ATTEMPT_UNAVAILABLE,
-  isWorkspaceFailureClass,
-  validateWorkspaceBinding,
-  validateWorkspaceInstance,
-  type FolderWorkspaceSelectionAttempt,
-  type FolderWorkspaceSelectionIntent,
-  type FolderWorkspaceSelectionRequest,
-  type FolderWorkspaceSelectionSettlement,
-} from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
+import { isWorkspaceFailureClass } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 
 // A task-workspace BFF error that also carries the caller-facing failure class (#449, ADR-0093 D3) when
 // the server surfaced one. Modelled as a TYPE on the existing `ApiError` (not a subclass) so this module
@@ -68,7 +56,7 @@ export interface WorkspaceMutationResult {
 // the parsed envelope onto the thrown `ApiError` (#449, ADR-0093 D3) via the `enrichError` hook.
 // `ApiError` is referenced only in that hook (runtime throw path), never at module load, so a partial
 // `@/lib/api` mock in unrelated UI tests is unaffected.
-async function taskWorkspaceFetch<T>(
+export async function taskWorkspaceFetch<T>(
   path: string,
   init?: RequestInit,
   correlationId?: string,
@@ -214,156 +202,6 @@ export async function selectLocalCheckout(
     workbenchSlot,
   );
   return body.active;
-}
-
-type FolderSelectionInput = WorkbenchSlotScope &
-  FolderWorkspaceSelectionIntent & {
-    readonly correlationId?: string;
-  };
-
-interface FolderSelectionControl {
-  readonly isCurrent: () => boolean;
-  readonly onUnsettled: (settle: () => Promise<void>) => void;
-}
-
-const FOLDER_SELECTION_SETTLEMENT_INTERVAL_MS = 500;
-const FOLDER_SELECTION_SETTLEMENT_CHECK_MS = 30_000;
-
-function folderSelectionRefused(error: unknown): boolean {
-  return (
-    error instanceof ApiError &&
-    error.status >= 400 &&
-    error.status < 500 &&
-    error.status !== 408 &&
-    error.status !== 499 &&
-    error.code !== "TIMEOUT" &&
-    error.code !== "REQUEST_CANCELLED"
-  );
-}
-
-async function folderSelectionSettled(
-  attemptToken: string,
-  workbenchSlot: number | undefined,
-  signal: AbortSignal,
-): Promise<boolean> {
-  try {
-    const response = await taskWorkspaceFetch<FolderWorkspaceSelectionSettlement>(
-      "/api/task-workspaces/folder/reconcile",
-      { method: "POST", body: JSON.stringify({ attemptToken }), signal },
-      undefined,
-      workbenchSlot,
-    );
-    if (typeof response?.settled !== "boolean")
-      throw new Error("Folder selection settlement was not confirmed.");
-    return response.settled;
-  } catch (error) {
-    // The slot and token are those of a real issued attempt. The BFF keeps every executing
-    // attempt until its effects have settled, so this exact absence closes the fence too.
-    if (
-      error instanceof ApiError &&
-      error.status === 404 &&
-      error.code === FOLDER_SELECTION_ATTEMPT_UNAVAILABLE
-    )
-      return true;
-    reportClientDiagnostic("Folder selection settlement could not be confirmed.", {
-      correlationId: correlationIdOf(error),
-    });
-    throw error;
-  }
-}
-
-function reconcileFolderSelection(
-  attemptToken: string,
-  workbenchSlot: number | undefined,
-): Promise<void> {
-  const controller = new AbortController();
-  const { signal } = controller;
-  const deadline = setTimeout(() => controller.abort(), FOLDER_SELECTION_SETTLEMENT_CHECK_MS);
-  let nextPoll: ReturnType<typeof setTimeout> | undefined;
-  return new Promise<void>((resolve, reject) => {
-    signal.addEventListener(
-      "abort",
-      () => reject(new Error("Folder selection is still settling.")),
-      { once: true },
-    );
-    const poll = (): void => {
-      void folderSelectionSettled(attemptToken, workbenchSlot, signal).then((settled) => {
-        if (signal.aborted) return;
-        if (settled) resolve();
-        else nextPoll = setTimeout(poll, FOLDER_SELECTION_SETTLEMENT_INTERVAL_MS);
-      }, reject);
-    };
-    poll();
-  }).finally(() => {
-    clearTimeout(deadline);
-    clearTimeout(nextPoll);
-  });
-}
-
-function pointsToSelectedFolder({ instance, binding, pointer }: ActiveWorkspaceView): boolean {
-  return (
-    isRecordValue(pointer) &&
-    instance.workspaceId === pointer.workspaceId &&
-    instance.workspaceId === binding.workspaceId &&
-    instance.repositoryRoot === binding.activeRoot &&
-    typeof pointer.setBy === "string" &&
-    typeof pointer.setAt === "string" &&
-    typeof pointer.updatedAt === "string"
-  );
-}
-
-function confirmedFolderSelection(
-  body: { readonly active?: ActiveWorkspaceView } | null | undefined,
-): ActiveWorkspaceView {
-  const active = body?.active;
-  if (
-    !isRecordValue(active) ||
-    !validateWorkspaceInstance(active.instance).ok ||
-    !validateWorkspaceBinding(active.binding).ok ||
-    active.instance.workspaceKind !== "folder" ||
-    !pointsToSelectedFolder(active)
-  )
-    throw new Error("Folder selection response is incomplete.");
-  return active;
-}
-
-// Binds an ordinary folder in place. The issued attempt is single-use, and reconciliation after
-// an uncertain response can close it or wait for all its effects before the current owner reads.
-export async function selectFolderWorkspace(
-  input: FolderSelectionInput,
-  { isCurrent, onUnsettled }: FolderSelectionControl,
-): Promise<ActiveWorkspaceView | null> {
-  const { correlationId, workbenchSlot, ...intent } = input;
-  const { attemptToken } = await taskWorkspaceFetch<FolderWorkspaceSelectionAttempt>(
-    "/api/task-workspaces/folder/attempt",
-    { method: "POST", body: JSON.stringify(intent) },
-    correlationId,
-    workbenchSlot,
-  );
-  if (!isCurrent()) return null;
-
-  const request: FolderWorkspaceSelectionRequest = { ...intent, attemptToken };
-  let dispatched = false;
-  try {
-    const body = await taskWorkspaceFetch<{ active?: ActiveWorkspaceView }>(
-      "/api/task-workspaces/folder",
-      { method: "POST", body: JSON.stringify(request) },
-      correlationId,
-      workbenchSlot,
-      () => {
-        dispatched = true;
-      },
-    );
-    return confirmedFolderSelection(body);
-  } catch (error) {
-    if (!dispatched || folderSelectionRefused(error)) throw error;
-    reportClientDiagnostic(
-      `Folder selection response was inconclusive: ${clientErrorSummary(error)}`,
-      { correlationId: correlationIdOf(error) ?? correlationId },
-    );
-    onUnsettled(() => reconcileFolderSelection(attemptToken, workbenchSlot));
-    return null;
-  }
 }
 
 export async function clearActiveTaskWorkspace(workbenchSlot?: number): Promise<void> {
