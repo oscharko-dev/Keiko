@@ -119,7 +119,7 @@ jobs:
           $receipt = Join-Path $env:RUNNER_TEMP 'qualification.json'
           node scripts/opencode-runtime-approval.mjs qualify $candidate --upstream-version $env:UPSTREAM_VERSION --commit $env:UPSTREAM_COMMIT --raw-schema-sha256 $env:RAW_SCHEMA_SHA256 --protocol-surface-sha256 $env:PROTOCOL_SURFACE_SHA256 --receipt $receipt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: receipt
         with:
           name: opencode-qualification-${{ inputs.target }}-${{ github.run_attempt }}
