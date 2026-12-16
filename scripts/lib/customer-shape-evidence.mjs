@@ -604,6 +604,8 @@ const NPM_FAILURE_STAGES = new Set([
 ]);
 const NPM_FAILURE_RUN_STATES = new Set(CODING_WORKBENCH_RUNTIME_STATE_NAMES);
 const NPM_FAILURE_CODES = new Set(CODING_WORKBENCH_RUNTIME_FAILURE_CODES);
+const WINDOWS_TREE_REAPED_OPERATION = "runtime.confinement.tree-reaped";
+const MAX_WINDOWS_EXIT_CODE = 2 ** 32 - 1;
 const NPM_FAILURE_OPERATIONS = new Set([
   ...DIAGNOSTIC_OPERATIONS,
   "cli.gateway-service.failed",
@@ -613,6 +615,7 @@ const NPM_FAILURE_OPERATIONS = new Set([
   "coding-runtime.workbench-activation",
   "coding-runtime.workbench-checkout.refused",
   "coding-runtime.workbench-slot.refused",
+  WINDOWS_TREE_REAPED_OPERATION,
   "security.windows-local-volume.refused",
   "security.windows-owner-private.refused",
 ]);
@@ -649,18 +652,41 @@ function npmDiagnosticField(line, schema, name) {
   return [[name, known ? value : "[redacted]"]];
 }
 
+function isWindowsExitCode(value) {
+  return Number.isInteger(value) && value >= 0 && value <= MAX_WINDOWS_EXIT_CODE;
+}
+
+// The Windows supervisor emits this unsigned DWORD in its typed reap proof. Free-form diagnostic
+// codes and process output use the existing redaction.
+function npmRuntimeReapFields(line, schema) {
+  const definition = schema?.fields.rootExitCode;
+  const backends = schema?.fields.backend?.values;
+  const { rootExitCode } = line;
+  return definition?.type === "integer" &&
+    definition.dataClass === "count" &&
+    Array.isArray(backends) &&
+    backends.includes(line.backend) &&
+    isWindowsExitCode(rootExitCode)
+    ? { rootExitCode }
+    : {};
+}
+
 function npmRuntimeFailureTimeline(lines, runId) {
   return lines
     .filter((line) => NPM_FAILURE_OPERATIONS.has(line?.op))
     .slice(-24)
     .map((line) => {
       const schema = REGISTERED_OPERATIONS.get(line.op);
+      const runRelated = runId === undefined ? undefined : line.correlationId === runId;
       return {
         op: line.op,
-        ...(runId === undefined ? {} : { runRelated: line.correlationId === runId }),
+        ...(runRelated === undefined ? {} : { runRelated }),
         ...Object.fromEntries(
           NPM_DIAGNOSTIC_FIELDS.flatMap((name) => npmDiagnosticField(line, schema, name)),
         ),
+        ...(runRelated === true && line.op === WINDOWS_TREE_REAPED_OPERATION
+          ? npmRuntimeReapFields(line, schema)
+          : {}),
       };
     });
 }
