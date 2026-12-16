@@ -368,8 +368,10 @@
             A row reads left to right: state icon, the tool's name in words, its subject in mono
             (the file, pattern, address or agent and task the model passed), then a right-hand
             column with counts, duration or state, and the disclosure chevron. The subject yields to
-            an ellipsis before the name does; the full value is its tooltip. An unknown tool (an MCP
-            server's, a newer runtime's) reads "Tool" and keeps its raw id in the tooltip.
+            an ellipsis before the name does. Keyboard focus wraps the displayed subject in the row,
+            and the same value is its tooltip. Workspace-relative paths keep every segment. An
+            unknown tool (an MCP server's, a newer runtime's) reads "Tool" and keeps its raw id in
+            the tooltip.
           </p>
         </div>
         <div class="wb-run">

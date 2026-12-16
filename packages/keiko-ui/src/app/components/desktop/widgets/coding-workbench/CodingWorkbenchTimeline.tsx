@@ -2597,14 +2597,14 @@ function ToolRowBody({
 // file, pattern or address the model passed a native tool ("Read  src/a.ts").
 function ToolSubject({ tool }: { readonly tool: CodingSafeActivityTool }): ReactNode {
   const path = tool.presentation?.relativePath;
-  if (path !== undefined) return <code className={styles.toolName}>{path}</code>;
   const task = subagentSubject(tool);
-  if (task !== undefined) return <span className={styles.toolName}>{task}</span>;
-  const subject = toolArgumentSubject(tool);
-  return subject === undefined ? null : (
-    <code className={styles.toolName} title={subject} translate="no">
+  const subject = path ?? task ?? toolArgumentSubject(tool);
+  if (subject === undefined) return null;
+  const Subject = path === undefined && task !== undefined ? "span" : "code";
+  return (
+    <Subject className={styles.toolName} title={subject} translate="no">
       {subject}
-    </code>
+    </Subject>
   );
 }
 

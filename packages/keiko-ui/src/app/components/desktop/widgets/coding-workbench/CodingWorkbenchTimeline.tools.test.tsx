@@ -698,6 +698,27 @@ describe("tool rows name what they worked on", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
+  it("keeps the complete projected subject available on a focusable row", () => {
+    const relative = "src/server/features/memory/assistant/prompt/long-workspace-relative.ts";
+    const brief = "Review the complete governed test report and count affected source files";
+    const container = renderTools([
+      native("governed-path", "edit", { relativePath: relative }),
+      native("governed-brief", "subagent", {
+        agentName: { text: "explore", truncated: false },
+        taskDescription: { text: brief, truncated: false },
+      }),
+      native("argument-path", "edit", { input: args({ filePath: relative }) }),
+    ]);
+    const names = [relative, `explore — ${brief}`, relative];
+    for (const [index, name] of names.entries()) {
+      const summary = row(container, index).querySelector("summary");
+      if (summary === null) throw new Error("Missing tool summary");
+      summary.focus();
+      expect(summary).toHaveFocus();
+      expect.soft(within(summary).getByText(name)).toHaveAttribute("title", name);
+    }
+  });
+
   it("names the subject of folded rows too, and nothing for an unknown tool", () => {
     const container = renderTools([
       native("c1", "read", { input: args({ filePath: "/home/dev/repo/src/ui/Row.tsx" }) }),
