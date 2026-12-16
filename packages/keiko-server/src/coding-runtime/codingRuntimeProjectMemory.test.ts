@@ -361,6 +361,18 @@ describe("memories a Coding run used", () => {
     ],
     ['CI means "intégration continue".', "mem-ci-topic"],
     ["Go check Prettier.", PROJECT_FACT_ID],
+    [
+      "CI means customer interview on the research board. How do we configure CI in GitHub Actions?",
+      "mem-ci-topic",
+    ],
+    [
+      "What did we decide about CI? I use CI to mean customer interview in these notes. Check Prettier.",
+      PROJECT_FACT_ID,
+    ],
+    [
+      'This is not continuous integration. CI means "the green light". Check Prettier.',
+      PROJECT_FACT_ID,
+    ],
     ["When Prettier passes, Go celebrate.", PROJECT_FACT_ID],
     ["CI here means customer interview. Check Prettier.", PROJECT_FACT_ID],
     ["CI is short for customer interview. Check Prettier.", PROJECT_FACT_ID],

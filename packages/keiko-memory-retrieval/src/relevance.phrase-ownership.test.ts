@@ -36,6 +36,14 @@ const DEFINITIONS = [
   "X refers to {meaning}.",
   "X stands here for {meaning}.",
   "X is our {meaning}.",
+  "I use X to mean {meaning}.",
+  "We use X to refer to {meaning}.",
+  "We use X as an abbreviation for {meaning}.",
+  "We use X as short for {meaning}.",
+  "We call our {meaning} X.",
+  "Our {meaning}, or X, is old.",
+  "Our {meaning} is abbreviated as X.",
+  "Wir nutzen X als Abkürzung für {meaning}.",
   "X is the {meaning}.",
   "X, short for {meaning}, is old.",
   "X (short for {meaning}) is old.",
@@ -106,6 +114,7 @@ describe("a stated meaning", () => {
     ["CI means customer interview. Explain CI as infrastructure.", "CI"],
     ["Go is a board game here. Explain Go as a programming language.", "Go"],
     ["CI means customer interview here. Our continuous integration (CI) is slow.", "CI"],
+    ["Marketing says CI means corporate identity. We mean continuous integration. Is it CI?", "CI"],
   ] as const)("does not reach a mention with its own technical proof: %s", (query, name) => {
     expect(recalls(query, name)).toBe(true);
   });
@@ -116,10 +125,62 @@ describe("the interface names", () => {
     ["Which UI label conventions apply?", "UI retains the present view."],
     ["What are our UX icon rules?", "UX follows the handbook."],
     ["The UI tab is slow.", "UI retains the present view."],
+    ["Rename the UI label.", "UI retains the present view."],
     ["Der UI-Button ist neu.", "UI retains the present view."],
   ])("own their interface nouns in %s", (query, fact) => {
     expect(sharedCodingInformativeWordCountInText(query, fact)).toBe(1);
   });
+});
+
+describe("a technical use after another meaning", () => {
+  it.each([
+    "How do we configure X in GitHub Actions?",
+    "Why does the X pipeline fail?",
+    "Which server runs X?",
+    "How does X trigger builds?",
+    "Warum startet X den Build nicht?",
+  ])("is read on its own in: %s", (question) => {
+    for (const name of NAMES) {
+      const meaning = `${name} means ${OTHER_EXPANSION[name]} on the research board.`;
+      expect(recalls(`${meaning} ${question.replaceAll("X", name)}`, name)).toBe(true);
+      expect(recalls(`${question.replaceAll("X", name)} ${meaning}`, name)).toBe(true);
+    }
+  });
+});
+
+describe("a denied meaning explains nothing", () => {
+  it.each([
+    'This is not continuous integration. CI means "the green light".',
+    'We do not mean continuous integration. CI means "the green light".',
+    'It isn\'t about continuous integration. CI means "the green light".',
+    "Das ist keine kontinuierliche Integration. CI bedeutet „grünes Licht“.",
+  ])("in %s", (query) => {
+    expect(recalls(query, "CI")).toBe(false);
+  });
+
+  it("while an affirmed one does", () => {
+    expect(recalls('This is continuous integration. CI means "the green light".', "CI")).toBe(true);
+  });
+});
+
+describe("a Go tool invocation", () => {
+  it.each([
+    "Go test ./... is our verification command.",
+    "Go build ./cmd/server is slow.",
+    "Go test -race is required.",
+    "Go vet is required.",
+    "Go mod tidy runs first.",
+    "Then Go test ./... must pass.",
+  ])("names the tool in %s", (query) => {
+    expect(recalls(query, "Go")).toBe(true);
+  });
+
+  it.each(["Go run ./build.sh now.", "Go test the parser.", "Go vet it."])(
+    "is a request in %s",
+    (query) => {
+      expect(recalls(query, "Go")).toBe(false);
+    },
+  );
 });
 
 describe("words that do not belong to the name", () => {
@@ -190,6 +251,7 @@ describe("a marked name", () => {
       "„Build” ist rot. Läuft X noch?",
       'The screen is 5" wide. Does X test it?',
       "In the '90s we had none. Does X run?",
+      'We pin node 22"stable". Does X use it?',
       "“Build“ is red. Does X run?",
       "‚Build‘ ist rot. Läuft X noch?",
       'Er sagte „Klick auf "OK"“. Läuft X noch?',
@@ -242,6 +304,12 @@ describe("Go where a verb can stand", () => {
     "We are good to Go.",
     "Ready to Go?",
     "Let it Go.",
+    "Status: Go.",
+    "Go what next?",
+    "Branch feature/Go-123",
+    "Launch decision: Go.",
+    "Final answer: Go!",
+    "After the last check passes, Go celebrate.",
     "Go live next week?",
     "Go/No-Go meeting notes?",
     "Looks good, Go for it.",
@@ -281,6 +349,7 @@ describe("Go where a verb can stand", () => {
     "When compiling, Go must be pinned.",
     "Can Go call C?",
     "Should Go be pinned?",
+    "Is it Go?",
     "We migrated to Go.",
     "Why did you and Go fans disagree?",
     "We use Rust, Go.",
@@ -300,10 +369,24 @@ describe("Go where a verb can stand", () => {
     "Go: version 1.22 is pinned.",
     "Go: error handling rules",
     "### Go: naming rules",
+    "Go: why?",
+    "### Go: open questions",
+    "After the migration, Go code lives in services. Is that current?",
     "Our game servers and Go workers share a cache.",
     "Teach us Go.",
   ])("has it in %s", (query) => {
     expect(recalls(query, "Go")).toBe(true);
+  });
+});
+
+describe("a form with two meanings is refused", () => {
+  it.each([
+    // "CI (customer interview) is old. Explain CI." has the same form.
+    ["Is CI (cached images) slow? Why is CI red?", "CI"],
+    // "Tests are green, Go and celebrate." has the same form.
+    ["Our tools are docker, Go and redis.", "Go"],
+  ] as const)("in %s", (query, name) => {
+    expect(recalls(query, name)).toBe(false);
   });
 });
 

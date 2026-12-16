@@ -3771,8 +3771,13 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   not know is only unrecognized. Unquoted it is neutral. Quoted it counts as literal text, unless the text itself
   spells the established expansion out, or the quotation shares a word with it or is written in
   another script. A stated other meaning holds for every mention in the text, before and after it,
-  except for a mention with its own technical proof, such as "CI as infrastructure" or
-  "continuous integration (CI)". `Go` needs positive evidence of a name wherever a verb can stand: at
+  except for a mention with its own technical proof: a technical description, the
+  established expansion, or a sentence about building, testing or running software. Examples are
+  "How do we configure CI in GitHub Actions?", "CI as infrastructure" or
+  "continuous integration (CI)", and unless the text corrects it ("we mean continuous integration").
+  Where one form has two readings, the rule refuses the topic: "CI (cached images)" looks like
+  "CI (customer interview)", and "docker, Go and redis" after a finished statement looks like a
+  request. `Go` needs positive evidence of a name wherever a verb can stand: at
   the start of a sentence, after "now", "please" or "you can", and after a condition, a request or a
   finished statement. A finite verb, a list, a
   question without a command, or a number after it is such evidence. A name in backticks is a topic.
@@ -3780,10 +3785,8 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   quotation that only ends a phrase is literal text.
   A linked alternative needs its own technical proof. A separate predicate does not change the
   preceding technical description. Technical modifiers alone do not qualify a nontechnical
-  heading or a label. `Go` counts as a name
-  inside a sentence, where the verb would be lowercase, and before a finite verb, a plural
-  noun or a possessive. Where a
-  sentence starts, it otherwise needs a direct technical description or an explicit project-use
+  heading or a label. A tool invocation such as
+  "Go test ./..." names the tool. Where a sentence starts, `Go` otherwise needs a direct technical description or an explicit project-use
   phrase. The use verb can
   immediately precede the alias or follow its project phrase. A quoted alias also needs an
   explicit reference outside the quotation. A quoted multiword acronym phrase needs a direct
