@@ -1,7 +1,9 @@
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath, URL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -16,6 +18,49 @@ afterEach(async () => {
     temporaryDirectories
       .splice(0)
       .map((directory) => rm(directory, { recursive: true, force: true })),
+  );
+});
+
+describe("Windows runtime helper source custody", () => {
+  it.each([
+    [
+      "build-secure-workspace-read.mjs",
+      "runSecureWorkspaceReadBuild",
+      "secure-workspace-read/secure_workspace_read.c",
+    ],
+    [
+      "build-runtime-supervisor.mjs",
+      "runRuntimeSupervisorBuild",
+      "runtime-supervisor/windows/keiko_runtime_supervisor.c",
+    ],
+  ])(
+    "compiles %s from its checkout when the caller uses a different directory",
+    async (file, name, source) => {
+      const cwd = await mkdtemp(join(tmpdir(), "keiko-runtime-builder-cwd-"));
+      temporaryDirectories.push(cwd);
+      const moduleUrl = new URL(`../${file}`, import.meta.url);
+      const expected = fileURLToPath(new URL(`../../native/${source}`, import.meta.url));
+      const code = [
+        "const [moduleUrl, buildName, output] = process.argv.slice(1);",
+        "const build = (await import(moduleUrl))[buildName];",
+        "const result = await build({",
+        "  argv: [process.execPath, moduleUrl, 'windows-x64', output],",
+        "  resolveMsvcEnvImpl: () => ({}),",
+        "  resolveCompilerImpl: () => 'cl.exe',",
+        "  spawnSyncImpl: (_compiler, args) => { process.stdout.write(JSON.stringify(args)); return { status: 0 }; },",
+        "});",
+        "process.exitCode = result;",
+      ].join("\n");
+      const output = execFileSync(
+        process.execPath,
+        ["--input-type=module", "-e", code, moduleUrl.href, name, join(cwd, "helper.exe")],
+        {
+          cwd,
+          encoding: "utf8",
+        },
+      );
+      expect(JSON.parse(output)).toContain(expected);
+    },
   );
 });
 
@@ -43,19 +88,19 @@ describe("secure workspace read compiler environment", () => {
     });
   });
 
-  it("uses a Developer Command Prompt environment without resolving (#3084)", () => {
+  it("resolves the Windows runtime toolchain even in a Developer Command Prompt", () => {
     let resolved = 0;
     const environment = buildCompilerEnvironment(
       "windows-x64",
       { PATH: "C:\\MSVC\\bin", INCLUDE: "C:\\inc", LIB: "C:\\lib" },
-      () => {
+      (base) => {
         resolved += 1;
-        return {};
+        return { ...base, PATH: "C:\\pinned\\bin" };
       },
     );
-    expect(resolved).toBe(0);
+    expect(resolved).toBe(1);
     expect(environment).toEqual({
-      PATH: "C:\\MSVC\\bin",
+      PATH: "C:\\pinned\\bin",
       INCLUDE: "C:\\inc",
       LIB: "C:\\lib",
     });
@@ -82,7 +127,7 @@ describe("secure workspace read compiler environment", () => {
   });
 
   it("forwards exact Windows toolchain paths and excludes injection variables", () => {
-    const environment = buildCompilerEnvironment("windows-x64", {
+    const raw = {
       PATH: "C:\\MSVC\\bin;C:\\Windows\\System32",
       INCLUDE: "C:\\SDK\\include;C:\\MSVC\\include",
       LIB: "C:\\SDK\\lib;C:\\MSVC\\lib",
@@ -93,7 +138,8 @@ describe("secure workspace read compiler environment", () => {
       HOME: "C:\\Users\\ignored",
       TMP: "C:\\ignored",
       UNDEFINED_VALUE: undefined,
-    });
+    };
+    const environment = buildCompilerEnvironment("windows-x64", raw, (resolved) => resolved);
 
     expect(environment).toEqual({
       PATH: "C:\\MSVC\\bin;C:\\Windows\\System32",
@@ -174,6 +220,7 @@ describe("secure workspace read compiler environment", () => {
         invocation = { args, command, options };
         return { status: 0 };
       },
+      resolveMsvcEnvImpl: (environment) => environment,
       resolveCompilerImpl: (_envPath, tool) => `C:\\MSVC\\bin\\${tool}`,
     });
 
@@ -215,6 +262,7 @@ describe("secure workspace read compiler environment", () => {
         expect(existsSync(objectDirectory)).toBe(true);
         return { status: 0 };
       },
+      resolveMsvcEnvImpl: (environment) => environment,
       resolveCompilerImpl: (_envPath, tool) => `C:\\MSVC\\bin\\${tool}`,
     });
 

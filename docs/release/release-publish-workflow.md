@@ -445,20 +445,21 @@ supervisor that requires host admission for verification steps (`aea85853…`, 2
 The `relay-confinement` job built it from `27cc4f19f` in CI run 49596134207, artifact 16906092916.
 The secure-read helper, patched step Node.js, ripgrep and both macOS runtime payloads retain their
 approved bytes. Two independent candidate preparations produced byte-identical tarballs and receipts
-for every target. The release owner publishes 1.1.11 on npm from `dev` after #4698 merges. The manifest
-and lockfile selection then follows in #4707 after the three native fresh-install and
-runtime-admission checks pass. Until that follow-up, the root `optionalDependencies` keep 1.1.9 and the release gate
-`selectedCodingRuntimeFailures` blocks a product release.
+for every target. The release owner published 1.1.11 from `dev` on 2026-12-16. Run
+[49697976594](https://github.com/oscharko-dev/Keiko/actions/runs/49697976594) verified and published
+all three packages. #4707 selects them together in the root `optionalDependencies` and lockfile.
+The product release still requires fresh native installs and successful runtime admission on both
+macOS targets and Windows x64.
 
-Run the trusted publisher as an allowlisted release owner:
+For the historical trusted publication, the allowlisted release owner ran:
 
 ```sh
 gh workflow run coding-runtime-publish.yml --repo oscharko-dev/Keiko --ref dev -f version=1.1.11
 ```
 
-This command supersedes the 1.1.10 publication handoff in #4698. After it succeeds, verify all three
-npm `dist.integrity` values against the release register. Run the native qualification with the
-release candidate's Git ref in `CANDIDATE_REF` before committing its manifest and lockfile selection.
+The command superseded the 1.1.10 publication handoff in #4698. The npm `dist.integrity` values for
+all three targets match the release register. Run the native qualification with the candidate's
+exact Git ref in `CANDIDATE_REF` before the product release.
 
 ```sh
 gh workflow run coding-workbench-customer-shape.yml --repo oscharko-dev/Keiko \
@@ -477,10 +478,46 @@ gh run download "$QUALIFICATION_RUN_ID" --repo oscharko-dev/Keiko \
 
 Record the run with the three target receipts in #4707. Each receipt names the candidate commit,
 manifest and lockfile digests, the packed root digest, the target, and that target's exact 1.1.11
-package identity, registry integrity, and successful admission. Select the verified candidate pins
-only once every receipt agrees with the release register and the candidate inputs. The tagged
-product publish workflow independently requires the same native matrix on the exact release
-checkout before the publish job can access release credentials.
+package identity, registry integrity, and successful admission. The tagged product publish workflow
+independently requires the same native matrix on the exact release checkout before the publish job
+can access release credentials.
+
+### Reproducing the Windows runtime helpers
+
+| Runner image     | Visual Studio build | MSVC toolset folder | Compiler        | Linker          | Windows SDK    |
+| ---------------- | ------------------- | ------------------- | --------------- | --------------- | -------------- |
+| `20261207.335.1` | `18.12.12412.261`   | `14.52.37025`       | `19.52.37029.0` | `14.52.37029.0` | `10.0.26100.0` |
+| `20261213.340.1` | `18.13.12503.80`    | `14.52.37025`       | `19.52.37032.0` | `14.52.37032.0` | `10.0.26100.0` |
+
+The compiler and linker versions come from the checksummed Microsoft tool payloads for each fixed
+Visual Studio release. The runner inventories record the SDK and IDE versions. The last green
+Portable assets run checked the current secure-read pin and the supervisor pin then in force. The
+current supervisor pin comes from the Windows confinement run for `27cc4f19f` on the same runner
+image. [Green portable run](https://github.com/oscharko-dev/Keiko/actions/runs/49494656393/job/152369731336)
+[Approved supervisor build](https://github.com/oscharko-dev/Keiko/actions/runs/49596134207/job/152726551710)
+[Green runner inventory](https://github.com/actions/runner-images/blob/win25-vs2026/20261207.335/images/windows/Windows2025-VS2026-Readme.md)
+[Fixed 18.12.1 channel](https://aka.ms/vs/18/stable/1eb1d4b3723574ad_-558830371/channel)
+[Fixed 18.13.0 channel](https://aka.ms/vs/18/stable/1c88b9217df60755_762474685/channel)
+
+The failing run's unpinned compiler selection built secure-read `2e748551…` and the supervisor
+`e11480aa…`. The pins are `8699612e…` and `aea85853…`. MSVC servicing can replace the
+compiler and linker inside the same toolset directory. `/Brepro` makes repeated builds from
+the same inputs reproducible, so the build also checks the actual compiler and linker builds.
+[Failing portable run](https://github.com/oscharko-dev/Keiko/actions/runs/49658944545/job/152952260818#step:14:1)
+[Failing runner inventory](https://github.com/actions/runner-images/blob/win25-vs2026/20261213.340/images/windows/Windows2025-VS2026-Readme.md)
+
+`scripts/install-windows-runtime-toolchain.ps1` uses the pinned Visual Studio Build Tools 18.12.1
+bootstrapper when the approved installation is absent. It checks Microsoft's Authenticode signature
+and the bootstrapper digest before a side-by-side installation. Both helper builders resolve that
+installation through `scripts/lib/windows-msvc.mjs`, which requests x64, the exact toolset and SDK
+and verifies the compiler and linker before compiling. Portable staging still compares both
+unsigned helpers with the existing server pins. [Microsoft release history](https://learn.microsoft.com/en-us/visualstudio/releases/2026/release-history)
+[MSVC command-line toolchain selection](https://learn.microsoft.com/en-us/cpp/build/building-on-the-command-line?view=msvc-170)
+
+The Windows native toolchain workflow runs the two shipping builders and checks their byte digests
+and source identity on pull requests that touch those inputs and once a day on `dev`. A toolchain
+installation, version or hash failure stops that run. Use the existing Portable assets workflow on
+the same head to verify the staged Windows artifact.
 
 _Reproducing the pinned bytes._ The reviewed 1.1.7 candidate has 10 files, every file mode 0644
 (`--pack` fixes the modes of a `windows-x64` package by target, so a POSIX host cannot change the

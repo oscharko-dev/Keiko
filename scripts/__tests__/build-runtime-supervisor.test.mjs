@@ -103,6 +103,7 @@ describe("runtime supervisor build", () => {
         argv: ["node", "script", "windows-x64", output],
         environment,
         spawnSyncImpl: success,
+        resolveMsvcEnvImpl: (environment) => environment,
         resolveCompilerImpl: (_envPath, tool) => "C:\\Program Files\\MSVC\\bin\\" + tool,
       }),
     ).resolves.toBe(0);
@@ -132,6 +133,7 @@ describe("runtime supervisor build", () => {
         argv: ["node", "script", "windows-x64", output],
         environment,
         spawnSyncImpl: () => ({ status: null }),
+        resolveMsvcEnvImpl: (environment) => environment,
         resolveCompilerImpl: (_envPath, tool) => "C:\\Program Files\\MSVC\\bin\\" + tool,
       }),
     ).resolves.toBe(1);
@@ -158,6 +160,7 @@ describe("runtime supervisor build", () => {
           LIBPATH: String.raw`C:\Program Files\MSVC\libpath`,
         },
         spawnSyncImpl,
+        resolveMsvcEnvImpl: (environment) => environment,
         resolveCompilerImpl: () => "cl.exe",
       }),
     ).resolves.toBe(0);
