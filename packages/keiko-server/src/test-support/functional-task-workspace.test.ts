@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { afterEach, describe, expect, it } from "vitest";
@@ -52,8 +52,9 @@ describe("functional task-workspace owners", () => {
         "task-4713",
       );
       expect(owners.managedRoot).toBe(join(target, "task-workspaces"));
-      expect(worktree.startsWith(owners.managedRoot)).toBe(true);
+      expect(worktree.startsWith(`${owners.managedRoot}${sep}`)).toBe(true);
       expect(realpathSync.native(worktree)).toBe(worktree);
+      expect(owners.instances.listAll().map((row) => row.managedWorktreePath)).toEqual([worktree]);
     } finally {
       owners.db.close();
     }
