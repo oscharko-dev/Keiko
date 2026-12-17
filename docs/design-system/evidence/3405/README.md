@@ -1445,3 +1445,10 @@ merge with #4698. The committed captures were kept.
 The epic branch took over #4760 from `dev`. The nine Chromium cases passed in the Linux gates image
 with Node 26.13.1. The three records were renewed from a clean clone of the merge commit `ebbed8539`.
 The committed captures were kept.
+
+## Window help merged with the 1.5.16 release preparation — 2026-12-17 (#4656)
+
+The epic branch took over #4713, #4776 and #4778 from `dev`, and opening or closing a guide now
+loads with the lazy help module. The nine Chromium cases passed in the Linux gates image with
+Node 26.13.1. The three records were renewed from a clean clone of commit `0e1dc6bb2`. The committed
+captures were kept.

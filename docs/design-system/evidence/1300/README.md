@@ -914,3 +914,10 @@ provenance.
 The epic branch took over #4760 from `dev`. All four original producers passed in the Linux gates
 image (Node 26.13.1) on a clean checkout of the signed merge commit the records name. The checked-in
 PNGs retain their original capture provenance.
+
+## Window help merged with the 1.5.16 release preparation — 2026-12-17 (#4656)
+
+The epic branch took over #4713, #4776 and #4778 from `dev`, and opening or closing a guide now
+loads with the lazy help module. All four original producers passed in the Linux gates image
+(Node 26.13.1) on a clean checkout of commit `0e1dc6bb2`. The checked-in PNGs retain their original
+capture provenance.

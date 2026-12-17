@@ -69,7 +69,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "1f93b9712755b692495730296d4b05e9bf82b390d43b049999c6891610eaaffa"
+      "sha256": "f475d68cc833e462d734b3fb15fe17172edde37d9a782722190885c6097179cc"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -97,7 +97,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "f712a680dae2bcc855d7514e8e893e7e77baf1f38fc9dc140181fcd0469d7a17"
+      "sha256": "c84ccd34629dc5856ee36d2d7670c86b0b7815e530134bf80bb0d2c91f88f50f"
     },
     {
       "path": "packages/keiko-ui/src/app/memoriaviva/components/MemoryEnablementControl.module.css",
@@ -128,10 +128,10 @@
       "sha256": "def885e0621a21a7d998dbedce5c5994c5391a3c8a0c1d1fb4070502d1ff0d7f"
     }
   ],
-  "postCssSha256": "d52ececafab284bdd30038631838e2bcfa3351006cd85ceb307424ea711393fe",
+  "postCssSha256": "e7da2de809f0085694168b3d198eab4978d3ce9d276390af3e0dd40fe08c0bf1",
   "run": {
-    "generatedAt": "2026-12-15T07:48:51.419Z",
-    "repoHeadSha": "5e35afc5d6d7cc33f0d3fda44d333e899c750ab2"
+    "generatedAt": "2026-12-17T11:32:25.760Z",
+    "repoHeadSha": "0e1dc6bb2b690929e55bdc4c0a1e43ca28cf004b"
   },
   "gate": "zero serious/critical violations, zero undispositioned axe incomplete rules, and deterministic focus/name/keyboard/motion/forced-colors checks passing in every theme/contrast/motion mode",
   "coverage": "contrast (color-contrast), name/role/value (aria-*, label, button-name, link-name), keyboard semantics (tablist/grid/listbox roles), reduced-motion, forced-colors, prefers-contrast",
