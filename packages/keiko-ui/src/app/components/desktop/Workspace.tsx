@@ -69,7 +69,7 @@ import { syncDeferredPdfPreviewWorkspace } from "./widgets/cards/pdf-citation-pr
 import selectionStyles from "./WorkspaceSelection.module.css";
 import controlStyles from "./WorkspaceControls.module.css";
 import clipboardStatusStyles from "./WorkspaceClipboardStatus.module.css";
-import { SCENE_BACKDROP_CLASS, WorkspaceEmptyScene } from "./KeikoAvatarScene";
+import sceneStyles from "./KeikoAvatarScene.module.css";
 
 const WORKSPACE_DRAG_TYPES: ReadonlySet<string> = new Set([
   LOCAL_KNOWLEDGE_CONNECTOR_DRAG_TYPE,
@@ -96,6 +96,13 @@ const WorkspaceShader = dynamic(
     ssr: false,
     loading: () => null,
   },
+);
+
+// The empty-state scene is only needed while the workspace has no windows, so its code stays out of
+// the initial desktop bundle; the stable `.ws-empty` container remains mounted while it loads.
+const WorkspaceEmptyScene = dynamic(
+  () => import("./KeikoAvatarScene").then((mod) => mod.WorkspaceEmptyScene),
+  { ssr: false, loading: () => null },
 );
 
 interface WorkspaceProps {
@@ -1482,7 +1489,7 @@ export function Workspace({ ws, wsRef, onNewChat, children }: WorkspaceProps): R
       <WorkspaceShader viewportRef={wsRef} />
       <div
         ref={gridRef}
-        className={empty ? `ws-grid ${SCENE_BACKDROP_CLASS}` : "ws-grid"}
+        className={empty ? `ws-grid ${sceneStyles.cmpSceneBackdrop ?? ""}` : "ws-grid"}
         style={bgStyle}
         aria-hidden="true"
       />

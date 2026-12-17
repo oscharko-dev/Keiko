@@ -155,9 +155,6 @@ function useSceneBackdropFade(
   }, [backdropRef, sceneRef]);
 }
 
-/** Class for the layer behind the workspace scene that fades out where the scene stands. */
-export const SCENE_BACKDROP_CLASS: string = styles.cmpSceneBackdrop ?? "";
-
 interface WorkspaceEmptySceneProps {
   readonly onNewChat: () => void;
   /** The workspace's dot grid; it fades out behind the scene. */

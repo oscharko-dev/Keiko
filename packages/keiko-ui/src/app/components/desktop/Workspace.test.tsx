@@ -4,7 +4,7 @@ import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-l
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { otherConnectionEndpoint, Workspace, workspaceDropPointToWindowOrigin } from "./Workspace";
-import { SCENE_BACKDROP_CLASS } from "./KeikoAvatarScene";
+import sceneStyles from "./KeikoAvatarScene.module.css";
 import type { UseWorkspaceResult, WorkspaceApi } from "./hooks/useWorkspace.types";
 import type { AppWindow, Connection } from "./windows/types";
 import {
@@ -134,7 +134,7 @@ describe("M1 — empty startup layout", () => {
     );
     await screen.findByRole("button", { name: "Start a new chat" });
     const grid = container.querySelector(".ws-grid");
-    expect(grid).toHaveClass(SCENE_BACKDROP_CLASS);
+    expect(grid).toHaveClass(sceneStyles.cmpSceneBackdrop ?? "");
     expect((grid as HTMLElement).style.getPropertyValue("--scene-fade-rx")).not.toBe("");
 
     rerender(
@@ -144,7 +144,7 @@ describe("M1 — empty startup layout", () => {
         onNewChat={() => undefined}
       />,
     );
-    expect(container.querySelector(".ws-grid")).not.toHaveClass(SCENE_BACKDROP_CLASS);
+    expect(container.querySelector(".ws-grid")).not.toHaveClass(sceneStyles.cmpSceneBackdrop ?? "");
     expect((grid as HTMLElement).style.getPropertyValue("--scene-fade-rx")).toBe("");
   });
 

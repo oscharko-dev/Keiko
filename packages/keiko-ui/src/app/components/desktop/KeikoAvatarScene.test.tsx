@@ -5,9 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   KEIKO_AVATAR_SCENE_IMAGES,
   KeikoAvatarScene,
-  SCENE_BACKDROP_CLASS,
   WorkspaceEmptyScene,
 } from "./KeikoAvatarScene";
+import styles from "./KeikoAvatarScene.module.css";
 
 function rect(left: number, top: number, width: number, height: number): DOMRect {
   return {
@@ -27,7 +27,7 @@ function WorkspaceHarness({ onNewChat }: { readonly onNewChat: () => void }): Re
   const gridRef = useRef<HTMLDivElement>(null);
   return (
     <div>
-      <div ref={gridRef} data-testid="grid" className={SCENE_BACKDROP_CLASS} />
+      <div ref={gridRef} data-testid="grid" className={styles.cmpSceneBackdrop} />
       <WorkspaceEmptyScene onNewChat={onNewChat} backdropRef={gridRef} />
     </div>
   );
