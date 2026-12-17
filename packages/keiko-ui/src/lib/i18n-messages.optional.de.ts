@@ -5831,6 +5831,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.memory.panel": "Konversationsspeicher",
   "chat.memory.enableForChat": "MemoriaViva für diesen Chat aktivieren",
   "chat.memory.disableForChat": "MemoriaViva für diesen Chat deaktivieren",
+  "chat.memory.notAllowed":
+    "Das Gedächtnis ist aus. Schalte im MemoriaViva-Fenster „Gedächtnis erlauben“ ein, um es hier zu nutzen.",
   "chat.memory.included": "{count} Erinnerungen einbezogen",
   "chat.memory.noneIncluded": "Keine Erinnerungen einbezogen",
   "chat.memory.profileIncluded": "Profilfakten im Kontext ({count})",
@@ -5840,8 +5842,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.memory.usedTokens": "{used} von {tokens} MemoriaViva-Token verwendet.",
   "chat.memory.retrievalTokens":
     "Für den Abruf zur Frage wurden {used} von {tokens} Token verwendet.",
-  "chat.memory.disabledLast":
-    "MemoriaViva war für die letzte Anfrage deaktiviert. Im MemoriaViva-Fenster siehst du, ob das Gedächtnis erlaubt ist.",
+  "chat.memory.disabledLast": "MemoriaViva war für die letzte Anfrage deaktiviert.",
   "chat.memory.retrievedHeading": "Für diese Frage abgerufene Erinnerungen",
   "chat.memory.noneRetrieved": "Für diese Frage wurden keine Erinnerungen abgerufen.",
   "chat.memory.profileHeading": "Persönliches Profil",

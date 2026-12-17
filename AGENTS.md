@@ -138,6 +138,8 @@ before you change that area.
   authority. Reaching the limit shows a notice (ADR-0137, ADR-0187).
 - **Knowledge Pods (2026-11-04):** local storage, no sharing roadmap or placeholders; the create
   dialog asks only for a name.
+- **Memory is off until a person allows it (2026-12-17):** without a stored **Allow memory** decision
+  no surface recalls or learns; `memory-enablement.ts` decides it once (ADR-0146 D4e).
 - **Memory logic stays out of the chat path (2026-12-05):** new memory logic goes into the
   `keiko-memory-*` packages or the server's `memory-*.ts` modules behind ports; `chat-handlers.ts`
   and `grounded-qa.ts` call them and decide nothing about memory themselves (#4637).

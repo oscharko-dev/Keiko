@@ -5411,7 +5411,7 @@
       "stateImpact": [
         {
           "store": "ui-store-schema",
-          "description": "UI schema 88 to 105 adds GitHub review receipts, the person's memory switch, one workspace pointer per further Coding Workbench, and the workspace, selection, mode and session facts of Coding runs. Existing Chats, tasks and history carry forward. An installation without a stored memory decision runs without memory until the person switches on Allow memory. A downgrade uses its matching pre-update backup.",
+          "description": "UI schema 87 to 105 adds GitHub review receipts, the person's memory switch, one workspace pointer per further Coding Workbench, and the workspace, selection, mode and session facts of Coding runs. Existing Chats, tasks and history carry forward. An installation without a stored memory decision runs without memory until the person switches on Allow memory, and facts still waiting to be learned at the update are not learned. A downgrade uses its matching pre-update backup.",
           "remediation": "no-action-required",
           "userActionRequired": false
         },
@@ -5433,7 +5433,7 @@
       "oneClickEligible": true,
       "releaseNoteBullets": [
         "Documents: a Chat reads PDF, Word and Excel files in a connected folder, as single files and through a Knowledge Pod, and names a file it cannot read together with the reason. #4757",
-        "MemoriaViva is off until you switch on Allow memory in its window. This also applies to Coding, which read project memory without asking before. Stored memories are kept. #4214",
+        "MemoriaViva is off until you switch on Allow memory in its window. This also applies to Coding, which read project memory without asking before. If you already use memory, switch it on once after the update; stored memories are kept. #4214",
         "MemoriaViva: one window to see, search, correct, pin and delete what Keiko knows, and stored answers no longer keep a copy of memory text. #4214",
         "Parallel work: up to five Chats and Coding Workbenches are open at once, each with its own run. #4681",
         "Slow gateways: Keiko keeps waiting while a connection is alive, shows a calm notice and the model's speed, and lets you cancel at any time. #4689",

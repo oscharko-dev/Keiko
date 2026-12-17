@@ -289,7 +289,8 @@ learned. The Activity Log operation `memory.switch.operator.resolved` records th
 setting. With the variable unset or set to `on`, the person's **Allow memory** switch and the Chat's
 own setting still apply. **Allow memory** is off until the person switches it on, so a new or
 updated installation without a stored decision runs Chat, Coding Workbench and every other surface
-without memory (owner decision 2026-12-17). New Chats also start with memory off.
+without memory (owner decision 2026-12-17). Learning that still waits when such an installation
+starts is suppressed, as after switching off. New Chats also start with memory off.
 
 The personal switch takes effect immediately and survives a restart. Disabling it stops private
 and project memory recall and learning. A person can still inspect, correct and delete stored
