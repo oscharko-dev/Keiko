@@ -923,7 +923,7 @@ describe("extractSalientMemories", () => {
       expect(outcomes).toEqual([]);
     });
 
-    it.each([
+    it.each<readonly [string, string, string?]>([
       ["an event that shares the number", "I saw 132 points on the board."],
       ["another thing counted", "I reached 132 km."],
       ["a number without what it counts", "I reached 132."],

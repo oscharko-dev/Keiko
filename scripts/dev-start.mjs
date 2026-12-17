@@ -1,4 +1,3 @@
-import { Buffer } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
@@ -24,6 +23,7 @@ import {
   stageDevCodingRuntime,
 } from "./stage-dev-coding-runtime.mjs";
 import { probePortFree } from "./lib/port-probe.mjs";
+import { windowsStdinOpener } from "./lib/windows-stdin-opener.mjs";
 import {
   LAUNCHER_SECRET_CHANNEL_ENV,
   LAUNCHER_SECRET_ENV,
@@ -113,34 +113,10 @@ export async function pairedDevBrowserUrl(pairingSecret, baseUrl = publicBrowser
   return `${baseUrl}/${fragment}`;
 }
 
-// `cmd /c start` percent-expands its argument, which corrupts a percent-encoded pairing fragment
-// (#2478); on Windows the URL therefore never travels through cmd.exe. It does not travel in the
-// opener's arguments either: the fixed PowerShell program reads it from standard input (ADR-0141),
-// like the installed launcher's opener (`resolveWindowsUrlOpener`).
-const WINDOWS_STDIN_URL_PROGRAM = [
-  "$keikoUrl = [Console]::In.ReadLine()",
-  "if ([string]::IsNullOrEmpty($keikoUrl)) { exit 3 }",
-  "Start-Process -FilePath $keikoUrl",
-].join("\n");
-
-// The opener admits only Keiko's own loopback origin, as `resolveWindowsUrlOpener` does.
-const WINDOWS_OPENER_URL =
-  /^http:\/\/(?:127\.0\.0\.1|localhost):\d{1,5}(?:[/#][!#-&(-;=?-_a-~]*)?$/u;
-
 export function resolveExternalOpener(url, platform = process.platform) {
   if (platform === "darwin") return { command: "open", args: [url] };
   if (platform === "win32") {
-    if (!WINDOWS_OPENER_URL.test(url)) throw new TypeError("windows-url-opener-url-invalid");
-    return {
-      command: "powershell.exe",
-      args: [
-        "-NoProfile",
-        "-NonInteractive",
-        "-EncodedCommand",
-        Buffer.from(WINDOWS_STDIN_URL_PROGRAM, "utf16le").toString("base64"),
-      ],
-      stdin: `${url}\n`,
-    };
+    return { command: "powershell.exe", ...windowsStdinOpener(url) };
   }
   return { command: "xdg-open", args: [url] };
 }

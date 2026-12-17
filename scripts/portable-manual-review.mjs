@@ -33,6 +33,7 @@ import {
   runtimeActivationManifest,
 } from "./runtime-activation-manifest.mjs";
 import { sha256, sha256File } from "./lib/digest.mjs";
+import { windowsStdinOpener } from "./lib/windows-stdin-opener.mjs";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const rootPackage = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
@@ -1776,34 +1777,12 @@ export async function pairedReviewHandoff(
   });
 }
 
-// `cmd /c start` percent-expands its argument and would corrupt a pairing fragment (#2478), and an
-// argument list is readable by every process of the user (ADR-0141): on Windows the fixed program
-// reads the URL from standard input, like the installed launcher's opener.
-const WINDOWS_STDIN_URL_PROGRAM = [
-  "$keikoUrl = [Console]::In.ReadLine()",
-  "if ([string]::IsNullOrEmpty($keikoUrl)) { exit 3 }",
-  "Start-Process -FilePath $keikoUrl",
-].join("\n");
-
-// The opener admits only Keiko's own loopback origin, as `resolveWindowsUrlOpener` does.
-const WINDOWS_OPENER_URL =
-  /^http:\/\/(?:127\.0\.0\.1|localhost):\d{1,5}(?:[/#][!#-&(-;=?-_a-~]*)?$/u;
-
 /** The platform opener for `url`: its arguments, and what it reads from standard input, if anything. */
 export function browserOpener(url, platform = process.platform) {
   const command = browserOpenCommand(platform);
   if (platform !== "win32") return { command, args: [url] };
-  if (!WINDOWS_OPENER_URL.test(url)) throw new TypeError("windows-url-opener-url-invalid");
-  return {
-    command,
-    args: [
-      "-NoProfile",
-      "-NonInteractive",
-      "-EncodedCommand",
-      Buffer.from(WINDOWS_STDIN_URL_PROGRAM, "utf16le").toString("base64"),
-    ],
-    input: `${url}\n`,
-  };
+  const { args, stdin } = windowsStdinOpener(url);
+  return { command, args, input: stdin };
 }
 
 export function openBrowserIfRequested(url, open) {

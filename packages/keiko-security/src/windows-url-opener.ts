@@ -38,7 +38,7 @@ export interface WindowsUrlOpener {
 // a percent-encoded pairing fragment: one line of printable ASCII without a quote, a backtick or an
 // angle bracket. A URL on port 80 carries no port once it is normalized. Anything else, a program path or a share included, never reaches `Start-Process`.
 const LOOPBACK_URL =
-  /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?(?:[/#][!#-&(-;=?-_a-~]*)?$/u;
+  /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?(?:[/#][\w.~:/?#[\]@!$&()*+,;=%-]*)?$/u;
 
 // The program reads the URL as data and passes it as one argument, so no quoting can let it become
 // PowerShell source. An empty read (a closed or unwritten input) exits without opening anything.

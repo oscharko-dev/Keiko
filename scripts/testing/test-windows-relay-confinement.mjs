@@ -7,10 +7,11 @@
 // with large bodies in both directions, and both direct paths are refused. ADR-0141: the BFF's
 // human port (a second host listener here) is never reached, neither directly nor through the relay,
 // which forwards to the runtime port the open names and to nothing else. ADR-0141: the tree cannot
-// read another process's command line either (the browser's carries the pairing URL on Windows): a
-// canary process of the same user holds a random token in its arguments, the tree asks WMI for that
-// command line and opens the process for query, and both fail; the same probe outside the
-// AppContainer sees the token and opens the process, so the refusal is not vacuous.
+// open another process of the same user either, which reading its command line needs (the browser's
+// carries the pairing URL on Windows). A canary process holds a random token in its arguments; the
+// same probe outside the AppContainer opens it and reads the token, so the refusal is not vacuous.
+// The probe also asks through PowerShell; where PowerShell does not start in the AppContainer, as on
+// the hosted runner, the result names its exit code and the proof rests on the refused open alone.
 //
 //   node scripts/testing/test-windows-relay-confinement.mjs --helper <keiko-runtime-supervisor.exe>
 import assert from "node:assert/strict";
@@ -358,7 +359,7 @@ async function main() {
     const answers = await superviseRun(child, frames, gatewayPort, canary.token);
     assert.equal(human.reached.count, 0, "nothing in the run reaches the BFF's human port");
     console.log(
-      `windows-relay-confinement: PASS (${String(answers.length)} host requests, direct=${answers[0].direct}, internet=${answers[0].internet}, canary command line unread)`,
+      `windows-relay-confinement: PASS (${String(answers.length)} host requests, direct=${answers[0].direct}, internet=${answers[0].internet}, canary process cannot be opened)`,
     );
   } finally {
     if (child !== undefined && child.exitCode === null) child.kill();
