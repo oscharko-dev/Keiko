@@ -409,28 +409,40 @@ function writeLocalSessionDenial(
   );
 }
 
-// The summary is written from a window timer, from the next denial after the window and from graph
-// disposal. None of those may let a failing sink escape as an uncaught exception, so a write that
-// throws takes the existing structured diagnostic path under the denial's correlation (#4370).
-function writeLocalSessionDenialGuarded(
+// A denial summary is written from a window timer, from the next denial after the window and from
+// graph disposal. None of those may let a failing sink escape as an uncaught exception, so a write
+// that throws takes the existing structured diagnostic path under the denial's correlation (#4370).
+// Both denial summaries (local session and pairing) pass through this one guard.
+function writeDenialSummaryGuarded(
   deps: UiHandlerDeps,
   correlationId: string,
-  summary: LocalSessionDenialSummary,
+  operation: "coding-app-session.local-session.denied" | "coding-app-session.pairing.denied",
+  write: () => void,
 ): void {
   try {
-    writeLocalSessionDenial(deps, correlationId, summary);
+    write();
   } catch (error) {
     emitServerDiagnostic(
       deps.diagnostics,
       serverDiagnosticFromError({
         correlationId,
-        operation: "coding-app-session.local-session.denied",
+        operation,
         source: "coding-app-session-routes",
         error,
         redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
       }),
     );
   }
+}
+
+function writeLocalSessionDenialGuarded(
+  deps: UiHandlerDeps,
+  correlationId: string,
+  summary: LocalSessionDenialSummary,
+): void {
+  writeDenialSummaryGuarded(deps, correlationId, "coding-app-session.local-session.denied", () => {
+    writeLocalSessionDenial(deps, correlationId, summary);
+  });
 }
 
 function writePairingDenial(
@@ -460,27 +472,14 @@ function writePairingDenial(
   );
 }
 
-// Written from the window timer, the next denial and disposal, like the local-session summary, so a
-// failing sink takes the structured diagnostic path instead of escaping.
 function writePairingDenialGuarded(
   deps: UiHandlerDeps,
   correlationId: string,
   summary: PairingDenialSummary,
 ): void {
-  try {
+  writeDenialSummaryGuarded(deps, correlationId, "coding-app-session.pairing.denied", () => {
     writePairingDenial(deps, correlationId, summary);
-  } catch (error) {
-    emitServerDiagnostic(
-      deps.diagnostics,
-      serverDiagnosticFromError({
-        correlationId,
-        operation: "coding-app-session.pairing.denied",
-        source: "coding-app-session-routes",
-        error,
-        redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
-      }),
-    );
-  }
+  });
 }
 
 function recordPairingDenied(
