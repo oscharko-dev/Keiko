@@ -862,3 +862,12 @@ The diff from `0707a6079` changes only the three optional coding-runtime version
 `package-lock.json`. The other 29 declared inputs match the recorded proofs. Under the documented
 metadata-only exception, the two manifest digests were rebound in all four existing proof records.
 The captures and results retain their original provenance.
+
+## Release 1.5.17 input metadata — 2026-12-17
+
+The release changes the version fields of `package.json`, `package-lock.json` and
+`packages/keiko-ui/package.json`. No stylesheet or capture reads them. The diff of the three files
+against `dev` was checked: every changed line is a `version` field or an internal
+`@oscharko-dev/*` version specifier, so the version-only exception above applies. Only those three
+input digests were updated in the four proofs; everything else in them is unchanged, and no producer
+was rerun.

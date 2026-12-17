@@ -5453,6 +5453,87 @@
         "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4774#7792869918",
         "rationale": "On 2026-12-17 the repository owner ordered the 1.5.16 patch release without the fix for #4774 and with MemoriaViva off by default. The preparation pull request merges only after the required checks pass on its exact head with no open review conversation; the owner starts the governed release workflow."
       }
+    },
+    {
+      "packageName": "@oscharko-dev/keiko",
+      "distTag": "latest",
+      "registry": "https://registry.npmjs.org/",
+      "publishGates": [
+        "version-consistency",
+        "publish-manifests",
+        "release-impact",
+        "workspace-supply-chain",
+        "package-surface",
+        "qi-supply-chain",
+        "install-smoke"
+      ],
+      "portableRuntimeArtifactContract": {
+        "programEpic": 1944,
+        "parentEpic": 1942,
+        "issue": 1948,
+        "stagingOnly": true,
+        "signingScope": "evaluation",
+        "targets": ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"]
+      },
+      "id": "2026-12-17-keiko-1.5.17-reliable-git-and-memory",
+      "packageVersion": "1.5.17",
+      "releaseTag": "v1.5.17",
+      "supportedFrom": [
+        "0.2.0",
+        "1.5.0",
+        "1.5.1",
+        "1.5.2",
+        "1.5.3",
+        "1.5.4",
+        "1.5.5",
+        "1.5.6",
+        "1.5.7",
+        "1.5.8",
+        "1.5.9",
+        "1.5.10",
+        "1.5.11",
+        "1.5.12",
+        "1.5.13",
+        "1.5.14",
+        "1.5.15",
+        "1.5.16"
+      ],
+      "releaseNoteCategory": "fixes",
+      "releaseNotePriority": "normal",
+      "userVisibleChange": "behavioral",
+      "userVisibleSummary": "Git work no longer stops on a busy computer, memory keeps facts that some models quoted with an added full stop, and searches that end with a full stop find the same documents as without it. On Windows computers that cannot start a Coding run because of a missing system permission, the Coding Workbench names the cause. The empty workspace and a new Coding Workbench show Keiko's avatar.",
+      "internalOnly": false,
+      "observableImpact": true,
+      "defaultPatchNotes": true,
+      "affectedStateStores": ["ui-store-schema"],
+      "stateImpact": [
+        {
+          "store": "ui-store-schema",
+          "description": "UI schema 106 lets a Coding run record the new reason for a start that Windows ended. Existing Chats, tasks and history carry forward. A downgrade uses its matching pre-update backup.",
+          "remediation": "no-action-required",
+          "userActionRequired": false
+        }
+      ],
+      "userActionRequired": false,
+      "remediation": "no-action-required",
+      "oneClickEligible": true,
+      "releaseNoteBullets": [
+        "Git: pull, push and fetch, choosing a local checkout, and reading changes no longer stop after five seconds on a busy computer.",
+        "Memory: a fact is kept when the model adds a full stop or a closing quotation mark to the end of the words it quotes. #4787",
+        "Knowledge Pods: a question that ends with a full stop finds the same documents as without it. #4781",
+        "Windows: on computers without a system permission that the Coding runtime needs, a Coding run still cannot start. The Coding Workbench now names the cause and points to the troubleshooting page. The fix has to come from the Bun runtime that OpenCode is built on. #4774",
+        "Keiko's avatar greets you on the empty workspace, where it opens a new Chat, and in a new Coding Workbench. #4783",
+        "Documentation: a trust overview explains what Keiko sends where, what administrators can control, and how releases are supported and verified. #4783",
+        "Maintenance: updated third-party packages, including upstream security fixes for the WebSocket library. #4777"
+      ],
+      "review": {
+        "status": "reviewed",
+        "reviewer": "release-owner",
+        "reviewedAt": "2026-12-17",
+        "humanApproved": true,
+        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4774#7800655909",
+        "rationale": "On 2026-12-17 the repository owner ordered version 1.5.17 without the upstream fix for #4774 and without a workaround in Keiko; a run ended by that cause names it. The release pull request merges only after the required checks pass on its exact head with no open review conversation; the protected dev checks and the exact-commit release workflow govern publication."
+      }
     }
   ]
 }

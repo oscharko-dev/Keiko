@@ -133,6 +133,16 @@ client, see the [standalone connector guide](https://github.com/oscharko-dev/Kei
 
 ## What's new
 
+### What's new in 1.5.17
+
+- **Git on a busy computer.** Pull, push and fetch, choosing a local checkout, and reading changes no longer stop after five seconds when the computer is slow to answer.
+- **Memory.** A fact is kept when the model adds a full stop or a closing quotation mark to the end of the words it quotes.
+- **Knowledge Pods.** A question that ends with a full stop finds the same documents as without it.
+- **Windows.** On computers without a system permission that the Coding runtime needs, a Coding run still cannot start. The Coding Workbench now names the cause and points to the troubleshooting page. The fix has to come from the Bun runtime that OpenCode is built on.
+- **Keiko's avatar.** It greets you on the empty workspace, where it opens a new Chat, and in a new Coding Workbench.
+- **Trust overview.** The documentation explains what Keiko sends where, what administrators can control, and how releases are supported and verified.
+- **Third-party packages.** Updated, including upstream security fixes for the WebSocket library.
+
 ### What's new in 1.5.16
 
 - **Documents in connected folders.** A Chat reads PDF, Word and Excel files in a connected folder, as single files and through a Knowledge Pod. A file it cannot read is named together with the reason.
