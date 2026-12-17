@@ -33,8 +33,10 @@ To be notified, watch the repository on GitHub and choose **Releases** and **Sec
 ## How an update is verified
 
 - **npm package.** The package and its platform runtimes are published with npm registry
-  signatures and SLSA provenance attestations, so you can trace each package to the GitHub workflow
-  run and commit that built it.
+  signatures. Releases published through the release workflow also carry Sigstore provenance
+  attestations, so you can trace each package to the GitHub workflow run and commit that built it.
+  A release published through the local recovery path has no provenance attestation
+  ([release publishing](../release/release-publish-workflow.md#which-publish-path-a-release-uses)).
 - **Portable, standalone and setup downloads.** Each release asset has a GitHub build provenance
   attestation. The portable updater installs a release only when its manifest carries a valid Keiko
   Ed25519 release signature, and checks the archive's SHA-256 digest and size before it replaces

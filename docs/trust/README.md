@@ -21,9 +21,10 @@ this page is a legal statement or a statement of regulatory compliance.
 ## The five questions
 
 **1. Which package did we receive, and where does it come from?**
-Keiko is distributed as an npm package and as portable, standalone and setup downloads, with
-signed build provenance for each. The updater installs only releases that carry Keiko's release
-signature. See [support and updates](support-and-updates.md#how-an-update-is-verified) and
+Keiko is distributed as an npm package and as portable, standalone and setup downloads. Releases
+carry signed build provenance; a release published through the local recovery path carries no npm
+provenance attestation. The portable updater installs only releases that carry Keiko's Ed25519
+release signature; npm installations rely on npm's registry signatures and provenance instead. See [support and updates](support-and-updates.md#how-an-update-is-verified) and
 [ADR-0121](../adr/ADR-0121-portable-managed-install-and-release-asset-update-authority.md).
 
 **2. Which data stays on this device, and what goes to a service we select?**
@@ -58,10 +59,11 @@ paths or credentials, and Keiko never sends it anywhere. See the
   configuration file holds references only
   ([ADR-0046](../adr/ADR-0046-local-credential-vault.md),
   [ADR-0128](../adr/ADR-0128-atlassian-connector-authority-and-security-design.md)).
-- Memory and the local knowledge store are encrypted at rest
-  ([ADR-0035](../adr/ADR-0035-memory-vault-encryption-at-rest.md),
-  [ADR-0047](../adr/ADR-0047-local-knowledge-content-encryption.md)). Memory is off until a person
-  allows it.
+- Memory is encrypted at rest ([ADR-0035](../adr/ADR-0035-memory-vault-encryption-at-rest.md)) and
+  off until a person allows it. The local knowledge store encrypts its source records, vectors and path labels, but
+  keeps the text of each indexed chunk in a plaintext index for keyword search
+  ([ADR-0047](../adr/ADR-0047-local-knowledge-content-encryption.md)); full-disk encryption covers
+  that index.
 - The chat database is not encrypted by Keiko. Where chat content must be protected at rest, use
   full-disk encryption ([local runtime state](../local-runtime-state-contract.md)).
 - The activity log holds no content and no personal data, and its size is bounded
@@ -96,15 +98,15 @@ project's own scripts; and local files can be changed by anyone with access to t
 
 ## Status
 
-| Area                                           | Status   | Where                                                                             |
-| ---------------------------------------------- | -------- | --------------------------------------------------------------------------------- |
-| Private vulnerability reporting and advisories | In place | [SECURITY.md](../../SECURITY.md)                                                  |
-| Build provenance for every release             | In place | [support and updates](support-and-updates.md#how-an-update-is-verified)           |
-| Outbound connection inventory                  | In place | [what leaves your machine](what-leaves-your-machine.md)                           |
-| Operating-system confinement of Coding runs    | In place | [security boundaries](../security-and-audit-boundaries.md#coding-run-confinement) |
-| Verification commands for every delivery form  | Partial  | [#4754](https://github.com/oscharko-dev/Keiko/issues/4754)                        |
-| Complete software bill of materials (SBOM)     | Partial  | [#4764](https://github.com/oscharko-dev/Keiko/issues/4764)                        |
-| Switch for the automatic update check          | Not yet  | [#4784](https://github.com/oscharko-dev/Keiko/issues/4784)                        |
-| Platform code signing (Apple, Windows)         | Not yet  | [#4004](https://github.com/oscharko-dev/Keiko/issues/4004)                        |
-| Reproducible builds                            | Not yet  | [#3996](https://github.com/oscharko-dev/Keiko/issues/3996)                        |
-| Pre-answered security questionnaire            | Not yet  | [#4785](https://github.com/oscharko-dev/Keiko/issues/4785)                        |
+| Area                                           | Status                                    | Where                                                                             |
+| ---------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------- |
+| Private vulnerability reporting and advisories | In place                                  | [SECURITY.md](../../SECURITY.md)                                                  |
+| Build provenance for releases                  | In place, except local recovery publishes | [support and updates](support-and-updates.md#how-an-update-is-verified)           |
+| Outbound connection inventory                  | In place                                  | [what leaves your machine](what-leaves-your-machine.md)                           |
+| Operating-system confinement of Coding runs    | In place                                  | [security boundaries](../security-and-audit-boundaries.md#coding-run-confinement) |
+| Verification commands for every delivery form  | Partial                                   | [#4754](https://github.com/oscharko-dev/Keiko/issues/4754)                        |
+| Complete software bill of materials (SBOM)     | Partial                                   | [#4764](https://github.com/oscharko-dev/Keiko/issues/4764)                        |
+| Switch for the automatic update check          | Not yet                                   | [#4784](https://github.com/oscharko-dev/Keiko/issues/4784)                        |
+| Platform code signing (Apple, Windows)         | Not yet                                   | [#4004](https://github.com/oscharko-dev/Keiko/issues/4004)                        |
+| Reproducible builds                            | Not yet                                   | [#3996](https://github.com/oscharko-dev/Keiko/issues/3996)                        |
+| Pre-answered security questionnaire            | Not yet                                   | [#4785](https://github.com/oscharko-dev/Keiko/issues/4785)                        |
