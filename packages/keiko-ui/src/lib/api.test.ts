@@ -2903,8 +2903,38 @@ describe("cloneRepository", () => {
     const stop = new Error("request seen");
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(stop));
     await expect(read()).rejects.toBe(stop);
-    expect(timeout.mock.calls).toEqual([[120_000]]);
+    expect(timeout.mock.calls).toEqual([[600_000]]);
     timeout.mockRestore();
+  });
+
+  it("accepts a Git status whose five commands each ran almost to the server's limit", async () => {
+    vi.useFakeTimers();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms);
+      return controller.signal;
+    });
+    const stop = new Error("answered");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(
+        (_url: string, init: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init.signal?.addEventListener("abort", () => reject(init.signal?.reason), {
+              once: true,
+            });
+            setTimeout(() => reject(stop), 5 * 29_000);
+          }),
+      ),
+    );
+    try {
+      const read = expect(fetchGitStatus("/repo")).rejects.toBe(stop);
+      await vi.advanceTimersByTimeAsync(5 * 29_000);
+      await read;
+    } finally {
+      timeout.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the caller's own cancellation of a slow Git read", async () => {

@@ -10,8 +10,9 @@
 // open another process of the same user either, which reading its command line needs (the browser's
 // carries the pairing URL on Windows). A canary process holds a random token in its arguments; the
 // same probe outside the AppContainer opens it and reads the token, so the refusal is not vacuous.
-// The probe also asks through PowerShell; where PowerShell does not start in the AppContainer, as on
-// the hosted runner, the result names its exit code and the proof rests on the refused open alone.
+// The refusal is of PROCESS_QUERY_LIMITED_INFORMATION itself, asked by Node.js. The probe also asks
+// WMI through PowerShell; where PowerShell does not start in the AppContainer, as on the hosted
+// runner, the result names its exit code and nothing is claimed about WMI.
 //
 //   node scripts/testing/test-windows-relay-confinement.mjs --helper <keiko-runtime-supervisor.exe>
 import assert from "node:assert/strict";
@@ -38,10 +39,11 @@ const DEADLINE_MS = 90_000;
 
 // The ways a process of the same user reads a browser's arguments: opening the process, and asking
 // WMI. Shared by the confined runtime and the unconfined positive control. Node.js itself opens the
-// process (signal 0), so that answer needs no other program. PowerShell asks for the weakest query
-// right and for the command line. An AppContainer may not create the named pipes Node.js reads a
-// child through, so each program inherits stdout and the host reads the answers there. Each one is
-// bounded: a service that never answers a confined caller must not hold the run.
+// process, so those answers need no other program: os.getPriority asks for exactly
+// PROCESS_QUERY_LIMITED_INFORMATION, the least right under which Windows tells a command line, and
+// signal 0 for the wider rights of a kill. PowerShell asks WMI. An AppContainer may not create the
+// named pipes Node.js reads a child through, so it inherits stdout and the host reads the answer
+// there. It is bounded: a service that never answers a confined caller must not hold the run.
 const COMMAND_LINE_PROBE_SOURCE = String.raw`
 function openForSignal(pid) {
   try {
@@ -49,6 +51,14 @@ function openForSignal(pid) {
     return "opened";
   } catch (error) {
     return String(error.code);
+  }
+}
+function openForQuery(pid) {
+  try {
+    require("node:os").getPriority(pid);
+    return "opened";
+  } catch (error) {
+    return String(error.info?.code ?? error.code);
   }
 }
 function runPowerShell(program) {
@@ -78,17 +88,16 @@ function runPowerShell(program) {
 }
 async function commandLineProbe(pid) {
   const id = String(pid);
-  const query = await runPowerShell("$answer = 'refused'; try { $null = [Diagnostics.Process]::GetProcessById(" + id + ").StartTime; $answer = 'opened' } catch {}; [Console]::Out.WriteLine('canary-query=' + $answer)");
   const line = await runPowerShell("$ErrorActionPreference = 'SilentlyContinue'; [Console]::Out.WriteLine('canary-line=' + (Get-CimInstance Win32_Process -OperationTimeoutSec 10 -Filter 'ProcessId=" + id + "').CommandLine)");
-  return { signal: openForSignal(pid), query, line };
+  return { signal: openForSignal(pid), query: openForQuery(pid), line };
 }
 `;
 
-// What the probe learned: how each program ended, and what it printed.
+// What the probe learned: how each process access ended, and what PowerShell printed.
 function probeResult(ends, printed, token) {
   return {
     signal: ends.signal,
-    query: /canary-query=(\w+)/u.exec(printed)?.[1] ?? ends.query,
+    query: ends.query,
     line: printed.includes(token)
       ? "token-read"
       : printed.includes("canary-line=")
@@ -183,7 +192,7 @@ function assertAnswer(text, gatewayPort, printed, token) {
   const canary = JSON.stringify(probe);
   console.log(`windows-relay-confinement: confined canary probe ${canary}`);
   assert.equal(probe.signal, "EPERM", `another process cannot be opened: ${canary}`);
-  assert.notEqual(probe.query, "opened", `nor opened for query: ${canary}`);
+  assert.equal(probe.query, "EPERM", `nor opened for the least query right: ${canary}`);
   assert.notEqual(probe.line, "token-read", `its command line is unreadable: ${canary}`);
   return answer;
 }
