@@ -8,6 +8,7 @@ import {
   canonicalChatTurnIdentityContent,
   type CanonicalChatTurnSemanticProjection,
 } from "./chat-turn-identity.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 type PlainProjection = Extract<CanonicalChatTurnSemanticProjection, { routeKind: "plain" }>;
 
@@ -117,7 +118,7 @@ describe("canonicalChatTurnIdentityContent", () => {
   it("persists neither document nor memory identity content in the UI database", () => {
     const root = mkdtempSync(join(realpathSync(tmpdir()), "keiko-turn-identity-"));
     const dbPath = join(root, "ui.db");
-    const store = createNodeUiStore(dbPath);
+    const store = withMemoryAllowed(createNodeUiStore(dbPath));
     let closed = false;
     try {
       store.createProject(root, "identity audit");

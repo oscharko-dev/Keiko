@@ -269,6 +269,7 @@ import type {
 } from "@/lib/types";
 import { isConversationEligibleModel } from "@/lib/types";
 import { latestRegenerableAssistantId } from "./chat-regenerate-eligibility";
+import { useMemoryRefused } from "./hooks/useMemoryRefused";
 
 // The model picker trigger: the global look plus the chip's own unbounded width.
 const MODEL_CHIP_SELECT_CLASS = `cmp-model-select ${composerParts.cmpModelChipSelect ?? ""}`;
@@ -5682,6 +5683,11 @@ function MemoryDisclosureButton({
   );
 }
 
+const MEMORY_REFUSAL_KEYS = {
+  operator: "chat.memory.operatorOff",
+  person: "chat.memory.notAllowed",
+} as const;
+
 function MemoryActivationButton({
   enabled,
   onChange,
@@ -5690,20 +5696,30 @@ function MemoryActivationButton({
   readonly onChange: (next: boolean) => void;
 }): ReactNode {
   const t = useTranslate();
+  const refusal = useMemoryRefused(enabled);
+  const refused = refusal !== undefined;
+  const refusalId = useId();
   const label = enabled ? t("chat.memory.disableForChat") : t("chat.memory.enableForChat");
+  const hint = refusal === undefined ? label : t(MEMORY_REFUSAL_KEYS[refusal]);
   return (
     <button
       type="button"
       className={`chat-memory-activation-toggle ui-tip cmp-tip-end ${styles.memoryActivationButton}`}
       aria-label={label}
       aria-pressed={enabled}
-      data-enabled={enabled ? "true" : "false"}
-      data-tip={label}
+      aria-describedby={refused ? refusalId : undefined}
+      data-enabled={enabled && !refused ? "true" : "false"}
+      data-tip={hint}
       onClick={() => {
         onChange(!enabled);
       }}
     >
       <BrainIcon size={16} />
+      {refused ? (
+        <span id={refusalId} className="sr-only">
+          {hint}
+        </span>
+      ) : null}
     </button>
   );
 }

@@ -179,6 +179,7 @@ import { assertManagedRootOwned } from "./task-workspace/managed-root.js";
 import { deriveManagedWorktreePath } from "./task-workspace/naming.js";
 import { inspectManagedGitdirIdentity } from "./task-workspace/gitdir-identity.js";
 import type { WorkspaceProvisioningService } from "./task-workspace/types.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const NOW = 1_700_000_000_000;
 const CHAT_MODEL = "example-chat-model";
@@ -925,7 +926,7 @@ function assertAttributablePackReport(
 }
 
 beforeEach(() => {
-  store = createInMemoryUiStore();
+  store = withMemoryAllowed(createInMemoryUiStore());
   tmp = mkdtempSync(join(realpathSync(tmpdir()), "keiko-grounded-qa-"));
 });
 

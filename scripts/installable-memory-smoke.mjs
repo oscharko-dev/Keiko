@@ -527,6 +527,19 @@ function assertNoFreshMemories(body, label) {
   assert(body.total === 0, `${label} returned total=${String(body.total)} before user action`);
 }
 
+async function assertMemoryOffUntilAllowed(baseUrl) {
+  const fresh = await api(baseUrl, "/api/memory/enablement");
+  assert(
+    fresh?.effective === false && fresh.decidedBy === "person",
+    "a fresh installation did not start with memory off",
+  );
+  const allowed = await api(baseUrl, "/api/memory/enablement", {
+    method: "PUT",
+    body: JSON.stringify({ enabled: true }),
+  });
+  assert(allowed?.effective === true, "allowing memory did not take effect");
+}
+
 async function assertFreshMemoryState(baseUrl) {
   assertNoFreshMemories(await api(baseUrl, "/api/memory?limit=10"), "fresh /api/memory");
   assertNoFreshMemories(
@@ -560,6 +573,7 @@ async function main() {
     const homeHtml = await fetchText(`${ui.baseUrl}/`);
     assert(homeHtml.includes("Keiko"), "home page did not contain the Keiko shell marker");
     await assertFreshMemoryState(ui.baseUrl);
+    await assertMemoryOffUntilAllowed(ui.baseUrl);
     await verifyConversationReady(ui.baseUrl);
 
     const memoryId = await rememberProjectFact(

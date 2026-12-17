@@ -14,6 +14,7 @@ import type { MemoryRetrievalRequest } from "@oscharko-dev/keiko-memory-retrieva
 import type { UiHandlerDeps } from "../index.js";
 import { createInMemoryUiStore, type UiStore } from "../store/index.js";
 import type { ProviderContext } from "./codingContextProviders.js";
+import { withMemoryAllowed } from "../test-support/memory-on-store.js";
 
 const { requests, signalsMock } = vi.hoisted(() => ({
   requests: [] as unknown[],
@@ -58,7 +59,7 @@ function providerContext(): ProviderContext {
   tmpDirs.push(root);
   const vault = createMemoryVault({ memoryDir: join(root, "vault"), redactString: (s) => s });
   vaults.push(vault);
-  const store = createInMemoryUiStore();
+  const store = withMemoryAllowed(createInMemoryUiStore());
   stores.push(store);
   vault.insertMemory({
     id: "floor-memory" as unknown as MemoryId,

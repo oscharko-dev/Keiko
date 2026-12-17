@@ -26,6 +26,7 @@ import type { ConversationMemoryRuntimeContext } from "./memory-conversation-con
 import { applyLearnedSupersession } from "./memory-learned-facts.js";
 import { standingProfileForUser, standingProfileWire } from "./memory-profile.js";
 import { createInMemoryUiStore } from "./store/index.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const USER = "local-operator" as UserId;
 const NOW = 1_800_000_000_000;
@@ -358,7 +359,7 @@ describe("Chat memory with the standing profile (#4228)", () => {
       env: {},
       redactor: buildRedactor({}),
       registry: createRunRegistry(),
-      store: createInMemoryUiStore(),
+      store: withMemoryAllowed(createInMemoryUiStore()),
       memoryVault: store,
       modelPortFactory: (): undefined => undefined,
     };

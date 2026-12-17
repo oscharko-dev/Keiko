@@ -50,7 +50,9 @@ function readPersonState(deps: MemoryEnablementDeps): PersonState {
       return reportUnreadable(deps, new Error("Invalid memory person setting"));
     }
     reportedUnreadable.delete(deps.store);
-    return preference?.enabled === false ? "off" : "on";
+    // Memory is opt-in (owner decision 2026-12-17): without a stored decision it is off, for Chat,
+    // Coding and every other reader of this switch.
+    return preference?.enabled === true ? "on" : "off";
   } catch (error) {
     return reportUnreadable(deps, error);
   }

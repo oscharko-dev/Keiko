@@ -68,6 +68,7 @@ import { captureSalientFromTurn, learnStoredTurn } from "./memory-salience.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import type { RouteContext } from "./routes.js";
 import { createInMemoryUiStore } from "./store/index.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const DAY_MS = 86_400_000;
 
@@ -185,7 +186,7 @@ function makeDeps(
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => scriptedModel(items),
-    store: createInMemoryUiStore(),
+    store: withMemoryAllowed(createInMemoryUiStore()),
     memoryVault: vault,
     codingRuntimeDeploymentCeiling: mode,
   };

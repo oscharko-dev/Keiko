@@ -67,6 +67,7 @@ import type { RouteContext, RouteResult } from "./routes.js";
 import { recordMemoryAudit } from "./memory-audit-handler.js";
 import { buildMemoryCaptureDecisionAuditEvent } from "./memory-capture-projection.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 // Real security-layer redactor: `recordMemoryAudit` requires one by name, so a fixture must not
 // reinstate the identity default that made the evidence-redaction boundary fail open.
@@ -100,7 +101,7 @@ function makeDeps(overrides: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => undefined,
-    store: createInMemoryUiStore(),
+    store: withMemoryAllowed(createInMemoryUiStore()),
     ...overrides,
   };
 }

@@ -30,7 +30,7 @@ import {
   recordOpenCodeTurnImage,
   type OpenCodeRevertRun,
 } from "./opencodeRevert.js";
-import { auditDatabase } from "./opencodeSessionRetention.js";
+import { auditDatabase, dropProcessLifetimeRows } from "./opencodeSessionRetention.js";
 import { openCodeV2StepChanges } from "./opencodeV2History.js";
 import {
   OPEN_CODE_V2_PINNED_PROTOCOL_SURFACE_SHA256,
@@ -869,6 +869,8 @@ describe("pinned native OpenCode undo semantics", () => {
         });
         live.prepare("VACUUM INTO ?").run(copy);
         live.close();
+        // Retention drops the rows the runtime keeps for its own process before it audits the copy.
+        dropProcessLifetimeRows(copy, realBinaryOpenCodeIdentity().version);
         expect(
           auditDatabase(copy, {
             sessionId: run.sessionId,

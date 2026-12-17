@@ -574,7 +574,9 @@ membership, order and caps:
 The operator's `KEIKO_MEMORY` setting and the person's persisted **Allow memory** switch govern
 recall and learning in private and project scopes (#4214). The operator resolves at startup. An
 absent value permits the person's choice, while an invalid value fails closed. An unreadable
-personal setting fails closed. Chat still requires its own opt-in and remains off by default.
+personal setting fails closed. A person who never decided counts as off on every surface, so Coding
+Workbench starts without memory until **Allow memory** is switched on (owner decision, 2026-12-17).
+Chat still requires its own opt-in and remains off by default.
 Coding Workbench has no per-run Memory control in its window: the global Memory switch is the one
 control a person uses (owner decision, 2026-12-14). The server keeps the per-run `projectMemory`
 selection and enforces it: a run's start selection is frozen, a Retry restates it and may not widen
