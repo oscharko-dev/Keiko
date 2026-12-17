@@ -32,8 +32,10 @@ To be notified, watch the repository on GitHub and choose **Releases** and **Sec
 
 ## How an update is verified
 
-- **npm package.** The package and its platform runtimes are published with npm registry
-  signatures. Releases published through the release workflow also carry Sigstore provenance
+- **npm package.** An in-app update runs the package manager's install of the exact version, with
+  the package manager's own integrity checks; Keiko adds no verification step on this path. The
+  package and its platform runtimes are published with npm registry signatures, which you can
+  check separately. Releases published through the release workflow also carry Sigstore provenance
   attestations, so you can trace each package to the GitHub workflow run and commit that built it.
   A release published through the local recovery path has no provenance attestation
   ([release publishing](../release/release-publish-workflow.md#which-publish-path-a-release-uses)).

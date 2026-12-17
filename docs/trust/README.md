@@ -24,7 +24,9 @@ this page is a legal statement or a statement of regulatory compliance.
 Keiko is distributed as an npm package and as portable, standalone and setup downloads. Releases
 carry signed build provenance; a release published through the local recovery path carries no npm
 provenance attestation. The portable updater installs only releases that carry Keiko's Ed25519
-release signature; npm installations rely on npm's registry signatures and provenance instead. See [support and updates](support-and-updates.md#how-an-update-is-verified) and
+release signature. An npm installation updates by running npm for the exact version; Keiko adds
+no verification step there, and the published signatures and attestations let you verify a
+package separately. See [support and updates](support-and-updates.md#how-an-update-is-verified) and
 [ADR-0121](../adr/ADR-0121-portable-managed-install-and-release-asset-update-authority.md).
 
 **2. Which data stays on this device, and what goes to a service we select?**
