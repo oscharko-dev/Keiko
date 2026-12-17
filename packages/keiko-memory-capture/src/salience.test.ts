@@ -1318,7 +1318,7 @@ describe("a reason for a decision Keiko learned before", () => {
       decision: { status: "retracted", option: "Kork", reason: null },
     });
     const copied = fact(stored, stored, { type: "fact" });
-    expect(candidates(await learn(said, [copied])).length).toBe(1);
+    expect(candidates(await learn(said, [copied]))).toHaveLength(1);
     expect(candidates(await learn(said, [copied, rejected]))).toEqual([]);
   });
 

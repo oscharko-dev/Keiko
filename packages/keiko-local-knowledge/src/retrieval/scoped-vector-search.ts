@@ -2457,7 +2457,7 @@ export async function searchVectorsForScope(
     );
     lexicalCollections.push(lexicalForQuery);
     for (const capsule of capsules) {
-      await processCapsule({
+      await /* NOSONAR typescript:S9382 -- capsules share state and cache. */ processCapsule({
         store,
         embeddingAdapter,
         capsule,
