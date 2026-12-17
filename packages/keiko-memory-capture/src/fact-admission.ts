@@ -1780,7 +1780,8 @@ function endWithCondition(text: string, end: number, sentenceEnd: number): numbe
   if (lead === undefined) return end;
   let at = end + lead.length;
   while (at < sentenceEnd && !/^[,;:–—](?:\s|$)/u.test(text.slice(at, at + 2))) at += 1;
-  return end + text.slice(end, at).replace(/[\s.!?…]+$/u, "").length;
+  while (at > end && /[\s.!?…]/u.test(text.charAt(at - 1))) at -= 1;
+  return at;
 }
 
 interface CopiedSpan {
