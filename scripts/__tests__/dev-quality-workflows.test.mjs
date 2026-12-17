@@ -449,7 +449,7 @@ describe("dev quality workflows", () => {
       /- name: Refresh workspace performance evidence\n[\s\S]*?(?=\n\s+- name: Performance evidence freshness)/u,
     )?.[0];
     const freshnessStep = uiJob?.match(
-      /- name: Performance evidence freshness \+ budget gate\n[\s\S]*?(?=\n\s+- name: Build package and UI assets)/u,
+      /- name: Performance evidence freshness \+ budget gate\n[\s\S]*?(?=\n\s+# The packaged payload and its \/api\/health smoke)/u,
     )?.[0];
     expect(uiJob).toBeDefined();
     expect(uiJob).toContain("Release smoke E2E");
@@ -1128,15 +1128,33 @@ describe("dev quality workflows", () => {
     }
   });
 
-  it("reuses the successful prepack only for the immediately following optional install smoke", () => {
+  // #4810: the prepack chain runs step by step, each gate once, so both smokes pack the payload
+  // those steps judged instead of re-running the chain.
+  it("judges every prepack gate once before packing the payload for both install smokes", () => {
     const job = ciWorkflow.jobs["build-scan-sbom-smoke"];
-    const ordinaryAt = job.steps.findIndex((step) => step.run === "npm run smoke:install");
-    const optionalAt = job.steps.findIndex((step) => step.run === "npm run smoke:install:optional");
+    const runs = job.steps.map((step) => step.run ?? "");
+    const at = (command) => runs.findIndex((run) => run.split("\n").includes(command));
+    const ordinaryAt = at("npm run smoke:install");
+    const optionalAt = at("npm run smoke:install:optional");
     expect(ordinaryAt).toBeGreaterThan(-1);
     expect(optionalAt).toBe(ordinaryAt + 1);
     expect(job.env?.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS).toBeUndefined();
-    expect(job.steps[ordinaryAt].env?.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS).toBeUndefined();
+    expect(job.steps[ordinaryAt].env?.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS).toBe("1");
     expect(job.steps[optionalAt].env?.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS).toBe("1");
+    const seedAt = at("npm run provision:smoke");
+    const pruneAt = at("npm run prune:package-native-optionals");
+    expect(seedAt).toBeGreaterThan(-1);
+    expect(pruneAt).toBeGreaterThan(seedAt);
+    for (const gate of [
+      "npm run check:package-surface",
+      "npm run check:shell-spawn-guardrails",
+      "npm run check:security-regression-matrix",
+      "npm run check:publish-manifests",
+      "npm run check:portable-manifest",
+    ]) {
+      expect(at(gate), gate).toBeGreaterThan(pruneAt);
+      expect(at(gate), gate).toBeLessThan(ordinaryAt);
+    }
     for (const index of [ordinaryAt, optionalAt]) {
       expect(job.steps[index].if).toBeUndefined();
       expect(job.steps[index]["continue-on-error"]).toBeUndefined();

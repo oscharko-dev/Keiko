@@ -568,12 +568,18 @@ describe("CI test/gate wiring guard", () => {
     expect(ci).not.toContain("RUNTIME_QUALIFICATION_RESULT");
   });
 
-  it("executes typecheck, build, and install smokes on Linux, macOS, and Windows", () => {
+  it("executes build and install smokes on macOS and Windows and typechecks once, on Linux", () => {
     const start = ci.indexOf("  cross-platform-smoke:");
     const end = ci.indexOf("\n  firefox-smoke:", start);
     const crossPlatform = ci.slice(start, end);
     expect(crossPlatform).toContain("fromJSON(needs.change-scope.outputs.cross-platform-os)");
-    expect(crossPlatform).toContain("Typecheck the complete package graph");
+    // #4810: TypeScript checking is OS-independent, so it runs once, in Core quality.
+    expect(crossPlatform).not.toContain("npm run typecheck");
+    expect(crossPlatform).toContain("run: npm run build:packages");
+    const coreTypecheck = parse(ci).jobs["core-quality"].steps.filter(
+      (step) => step.run === "npm run typecheck",
+    );
+    expect(coreTypecheck).toHaveLength(1);
     expect(crossPlatform).toContain("- name: Build");
     expect(crossPlatform).toContain("Installable-package smoke with native optional dependencies");
     expect(crossPlatform).toContain("Verify productive native sources on macOS");
@@ -587,7 +593,6 @@ describe("CI test/gate wiring guard", () => {
     const crossPlatform = ci.slice(start, end);
     expect(ci).not.toContain("windows-cross-platform-smoke");
     expect(crossPlatform).toContain("fromJSON(needs.change-scope.outputs.cross-platform-os)");
-    expect(crossPlatform).toContain("npm run typecheck");
     expect(crossPlatform).toContain("npm run build");
     expect(crossPlatform).toContain("npm run prepare:bin");
     expect(crossPlatform).toContain("npm run build:ui");
@@ -635,7 +640,10 @@ describe("CI test/gate wiring guard", () => {
     expect(capture).toBeGreaterThan(verification);
     expect(upload).toBeGreaterThan(capture);
     expect(steps[verification].if).toContain("steps.packaged-assets.outcome == 'success'");
-    expect(steps[verification].if).toContain("github.event_name == 'pull_request'");
+    // #4810: this is the single freshness gate, on every event; only the capture is PR-only.
+    expect(steps[verification].if).not.toContain("github.event_name");
+    expect(steps[verification]).not.toHaveProperty("continue-on-error");
+    expect(steps[capture].if).toContain("github.event_name == 'pull_request'");
     expect(steps[capture].if).toContain(
       "steps.updater-ui-evidence-drift.outputs.capture == 'true'",
     );
@@ -647,16 +655,16 @@ describe("CI test/gate wiring guard", () => {
         "if-no-files-found": "error",
       },
     });
-    const coreGate = jobs["core-quality"].steps.find((step) =>
-      step.run?.includes("npm run check:update-ui-evidence"),
+    const fail = steps.findIndex((step) => step.name === "Fail on drifted updater UI evidence");
+    expect(fail).toBeGreaterThan(upload);
+    expect(steps[fail].if).toBe(
+      "${{ !cancelled() && steps.updater-ui-evidence-drift.outputs.capture == 'true' }}",
     );
-    const uiGate = jobs.ui.steps.find((step) =>
-      step.run?.includes("npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage"),
+    expect(steps[fail].run).toMatch(/^\s*exit 1$/mu);
+    const freshnessRuns = Object.values(jobs).flatMap((job) =>
+      (job.steps ?? []).filter((step) => step.run?.includes("npm run check:update-ui-evidence")),
     );
-    for (const gate of [coreGate, uiGate]) {
-      expect(gate?.run).toMatch(/^npm run check:update-ui-evidence$/mu);
-      expect(gate).not.toHaveProperty("continue-on-error");
-    }
+    expect(freshnessRuns).toEqual([steps[verification]]);
   });
 
   it("keeps the replacement quality gates in required ci", () => {

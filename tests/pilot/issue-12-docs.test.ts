@@ -120,7 +120,10 @@ describe("Issue #12 docs drift", () => {
   });
 
   it("prunes publisher-native optional dependencies before manual package-surface gates", () => {
-    expectPruneBeforePackageSurface(readWorkflowJobBlock(".github/workflows/ci.yml", "ui"));
+    // #4810: the package surface is judged once, in the packaging job.
+    expectPruneBeforePackageSurface(
+      readWorkflowJobBlock(".github/workflows/ci.yml", "build-scan-sbom-smoke"),
+    );
 
     // #3498 Phase 2 retired the wait-for-required-checks `release-verify` job. ADR-0177 D9 starts the
     // publish from release-advance.yml once the required checks are green, while `publish` still

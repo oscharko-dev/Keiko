@@ -573,27 +573,9 @@ jobs:
         # the same build dependency the retrieval gates above rely on. Drives the deterministic lane
         # allocator over a fixed offline corpus and enforces context-quality invariants.
         run: npm run check:context-quality
-      - name: Keiko Editor static-export bundle gate
-        run: |
-          npm run build:ui
-          npm run check:editor-bundle-size -- --require-static-export
-          npm run check:editor-release-evidence
-          npm run check:update-ui-evidence
-      - name: Prepare trusted Corepack from the locked dependency tree
-        shell: bash
-        run: node scripts/prepare-trusted-corepack.mjs >> "$GITHUB_PATH"
-      - name: Package surface and installable smoke
-        timeout-minutes: 45
-        run: |
-          npm run build
-          npm run prepare:bin
-          # Seeds the offline smoke registry BEFORE the prune below deletes the native optional
-          # packages; a seed taken afterwards would serve stubs where the host binding belongs.
-          npm run provision:smoke
-          npm run prune:package-build-artifacts
-          npm run prune:package-native-optionals
-          npm run check:package-surface
-          KEIKO_SMOKE_PACK_IGNORE_SCRIPTS=1 npm run smoke:install
+      # The packaged payload (Editor bundle, updater UI evidence, package surface, installable
+      # smokes and the prepack-only release gates) is judged once, in `build-scan-sbom-smoke`, on
+      # the payload that job builds (#4810).
 
   # A change to the SonarJS rule engine (its packages, the quality profile or the gate itself) can
   # turn untouched code into findings, so such a pull request is checked over every source file
@@ -1601,6 +1583,8 @@ jobs:
       - name: Check Editor release evidence
         id: editor-release-evidence
         run: npm run check:editor-release-evidence
+      - name: Keiko Editor static-export bundle gate
+        run: npm run check:editor-bundle-size -- --require-static-export
       - name: Record the current Editor bundle inventory after an evidence failure
         id: editor-release-evidence-artifact
         if: ${{ failure() && steps.editor-release-evidence.outcome == 'failure' }}
@@ -1629,11 +1613,31 @@ jobs:
         # is already bounded inside the script; this bounds anything outside it.
         timeout-minutes: 10
         run: npm run provision:smoke
+      # The prepack chain, step by step, each gate once (#4810). Every other prepack gate already
+      # runs once on this tree: the toolchain and the build above, the Editor release evidence
+      # above, the workspace supply chain below, version consistency and the Quality Intelligence
+      # supply chain in Core quality, and arch:check, arch:check:negative and release impact
+      # inside Core quality's Activity Log gate. The offline registry above is seeded BEFORE the
+      # prune deletes the native optional packages; a seed taken afterwards would serve stubs where
+      # the host binding belongs.
+      - name: Prune the publish payload
+        run: |
+          npm run prune:package-build-artifacts
+          npm run prune:package-native-optionals
+      - name: Verify package surface
+        run: npm run check:package-surface
+      - name: Prepack release gates not run elsewhere on this tree
+        run: |
+          npm run check:shell-spawn-guardrails
+          npm run check:security-regression-matrix
+          npm run check:publish-manifests
+          npm run check:portable-manifest
       - name: Installable-package smoke (Issue #169 AC2)
+        # Packs the payload judged above without re-running the prepack chain.
+        env:
+          KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
         run: npm run smoke:install
       - name: Installable-package smoke with optional dependencies
-        # The preceding required smoke already ran the complete prepack gate on this checkout.
-        # Repack its unchanged built payload; retain all optional-dependency install assertions.
         env:
           KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
         run: npm run smoke:install:optional
@@ -1672,6 +1676,15 @@ jobs:
           code=$?
           if [ "$code" -ne 2 ]; then echo "expected exit 2, got $code"; exit 1; fi
           echo "unknown-command exit code correct: $code"
+      - name: Smoke - keiko ui serves /api/health
+        run: |
+          set -euo pipefail
+          node dist/cli/index.js ui --port 4399 &
+          ui_pid=$!
+          trap 'kill "$ui_pid" 2>/dev/null || true' EXIT
+          body=$(curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4399/api/health)
+          echo "health: $body"
+          echo "$body" | grep -q '"status":"ok"'
       - name: Upload SBOM
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -1684,13 +1697,13 @@ jobs:
           name: workspace-sboms-cyclonedx
           path: sbom/
           retention-days: 90
-      # Keep the canonical generated records available on a PR even when another check stops
-      # the normal updater E2E step before it can run. Core quality and UI still require the
-      # committed records to match the checked-out sources and run their existing gates. Run this
-      # producer after the packaged smoke, so its independent rebuild cannot change that payload.
+      # The single updater UI evidence gate (#4810). On drift a pull request also captures the
+      # canonical records from its own candidate, so the author can commit them, and the job still
+      # fails below. Run this producer after the packaged smoke, so its independent rebuild cannot
+      # change that payload.
       - name: Check tracked updater UI evidence for candidate capture
         id: updater-ui-evidence-drift
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.packaged-assets.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.packaged-assets.outcome == 'success' }}
         shell: bash
         run: |
           if npm run check:update-ui-evidence; then
@@ -1700,7 +1713,7 @@ jobs:
           fi
       - name: Generate the updater UI evidence from the PR candidate
         id: updater-ui-evidence-capture
-        if: ${{ !cancelled() && steps.updater-ui-evidence-drift.outputs.capture == 'true' }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.updater-ui-evidence-drift.outputs.capture == 'true' }}
         timeout-minutes: 10
         run: |
           npm ci --ignore-scripts
@@ -1713,6 +1726,11 @@ jobs:
           path: test-results/e2e-evidence/design-system/evidence/3405
           if-no-files-found: error
           retention-days: 7
+      - name: Fail on drifted updater UI evidence
+        if: ${{ !cancelled() && steps.updater-ui-evidence-drift.outputs.capture == 'true' }}
+        run: |
+          echo "The tracked updater UI evidence does not match this tree; commit the captured records (docs/design-system/evidence/3405/README.md)."
+          exit 1
 
   cross-platform-smoke:
     name: Cross-platform smoke (${{ matrix.os }})
@@ -1759,8 +1777,10 @@ jobs:
       - name: Verify productive native sources on macOS
         if: runner.os == 'macOS'
         run: npm run check:native:macos
-      - name: Typecheck the complete package graph
-        run: npm run typecheck
+      # TypeScript checking does not depend on the operating system; it runs once, in Core
+      # quality (#4810). The packages are still built here for the suites below.
+      - name: Build internal packages
+        run: npm run build:packages
       - name: Provision the approved USearch native runtime
         run: npm run provision:usearch
       - name: Verify local paths, timezone and runtime selection on this OS
@@ -2130,8 +2150,7 @@ jobs:
         # Same shipped-graph scope as the audit in the build job; the UI's dev toolchain (eslint,
         # next lint plugins) is not part of the static export this job builds.
         run: node scripts/run-npm-audit-with-retry.mjs --audit-level=moderate --omit=dev --workspace=@oscharko-dev/keiko-ui
-      - name: Lint UI
-        run: npm run lint --workspace @oscharko-dev/keiko-ui
+      # The UI lint runs once, inside Core quality's `npm run lint` (#4810).
       - name: Typecheck UI
         run: npm run typecheck --workspace @oscharko-dev/keiko-ui
       - name: Verify UI source compatibility with TypeScript 7
@@ -2168,9 +2187,7 @@ jobs:
       - name: Governed updater real-BFF outage E2E (#3405)
         if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
         timeout-minutes: 10
-        run: |
-          npm run check:update-ui-evidence
-          npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage
+        run: npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage
       # The Playwright config records a trace for every failed test (`trace: "retain-on-failure"`),
       # and until now the runner threw it away: a browser smoke failure left only the truncated call
       # log in the check annotation, so the same failure had to be re-run to be understood. AGENTS.md
@@ -2213,28 +2230,8 @@ jobs:
             docs/release/1580-workspace-perf-evidence.json
           if-no-files-found: warn
           retention-days: 30
-      - name: Build package and UI assets
-        if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
-        run: |
-          npm run build
-          npm run prepare:bin
-          npm run build:ui
-          npm run check:editor-release-evidence
-          npm run prune:package-build-artifacts
-          npm run prune:package-native-optionals
-      - name: Verify package surface
-        if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
-        run: npm run check:package-surface
-      - name: Smoke - keiko ui serves /api/health
-        if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
-        run: |
-          set -euo pipefail
-          node dist/cli/index.js ui --port 4399 &
-          ui_pid=$!
-          trap 'kill "$ui_pid" 2>/dev/null || true' EXIT
-          body=$(curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4399/api/health)
-          echo "health: $body"
-          echo "$body" | grep -q '"status":"ok"'
+      # The packaged payload and its /api/health smoke are judged once, in
+      # `build-scan-sbom-smoke` (#4810).
       - name: Upload UI SBOM
         if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
