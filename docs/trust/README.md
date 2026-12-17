@@ -12,7 +12,7 @@ this page is a legal statement or a statement of regulatory compliance.
 
 ## In short
 
-- Keiko runs on your computer with the model provider that you choose. The vendor runs no service
+- Keiko runs on your computer with the model provider that you choose. Its vendor runs no service
   that receives your prompts, files, conversations or logs.
 - A person chooses each task and how much an agent may do without asking. An installation can cap
   that for everyone.
@@ -29,7 +29,8 @@ signature. See [support and updates](support-and-updates.md#how-an-update-is-ver
 **2. Which data stays on this device, and what goes to a service we select?**
 Conversations, files, memory, knowledge indexes, credentials and logs stay on the device. Content
 goes only to services that you configure, such as your model provider, Jira, Confluence, GitHub or
-an MCP server. The one other connection is an anonymous update check. See
+an MCP server, or that a person uses deliberately. The one connection that Keiko makes without
+such a choice is an anonymous update check. See
 [what leaves your machine](what-leaves-your-machine.md).
 
 **3. Who authorizes a task, what can the agent do, and how can a person stop it?**
@@ -90,7 +91,7 @@ browser must be paired with the running Keiko before it can use it
 ## Known limits
 
 See [security boundaries](../security-and-audit-boundaries.md#known-limits). In particular: at Full
-access a Coding run can reach the internet, so project content can leave the computer; checks run a
+access a Coding run can use the internet, so project content can leave the computer; checks run a
 project's own scripts; and local files can be changed by anyone with access to the account.
 
 ## Status
