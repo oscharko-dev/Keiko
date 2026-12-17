@@ -19,7 +19,7 @@ import {
   type OrchestratorOutput,
 } from "./grounded-orchestrator.js";
 import { buildRedactor, type UiHandlerDeps } from "./deps.js";
-import { createInMemoryUiStore, type ChatMessage } from "./store/index.js";
+import { createInMemoryUiStore, type ChatMessage, type UiStore } from "./store/index.js";
 import { createRunRegistry } from "./runs.js";
 import { observedGitRunner } from "./gitProcessActivity.js";
 import { processServerLogSink } from "./process-log-sink.js";
@@ -171,10 +171,14 @@ export interface ConnectedRetrievalEvalInput {
   readonly contentRedaction?: OrchestratorDeps["contentRedaction"];
   /** Fault-injecting filesystem port over the materialized fixture, e.g. a locked entry. */
   readonly fs?: OrchestratorDeps["fs"];
+  /**
+   * An empty store the caller already opened; the eval closes it. Opening one replays the whole
+   * schema history, which a caller that times the run must keep out of its measurement.
+   */
+  readonly store?: UiStore;
 }
 
-function connectedEvalRuntime(): UiHandlerDeps {
-  const store = createInMemoryUiStore();
+function connectedEvalRuntime(store: UiStore): UiHandlerDeps {
   return {
     config: undefined,
     configPresent: false,
@@ -331,7 +335,7 @@ export async function runConnectedRetrievalEval(fixture: ConnectedRetrievalEvalI
 }> {
   const owned = fixture.root === undefined;
   const root = fixture.root ?? mkdtempSync(join(tmpdir(), "keiko-connected-retrieval-eval-"));
-  const deps = connectedEvalRuntime();
+  const deps = connectedEvalRuntime(fixture.store ?? createInMemoryUiStore());
   try {
     if (owned) await materializeConnectedFixture(root, fixture.files);
     deps.store.createProject(root, "Connected retrieval fixture");

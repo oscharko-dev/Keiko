@@ -54,7 +54,7 @@ import { DEFAULT_CIRCUIT_BREAKER_CONFIG } from "@oscharko-dev/keiko-model-gatewa
 import type { UiHandlerDeps } from "./deps.js";
 import { buildRedactor } from "./deps.js";
 import { createRunRegistry } from "./runs.js";
-import { createInMemoryUiStore } from "./store/index.js";
+import { createInMemoryUiStore, type UiStore } from "./store/index.js";
 import {
   configuredRepoSemanticSearchProviderFor,
   type RepositoryPodRetrievalObservation,
@@ -439,7 +439,25 @@ interface EvalRuntime {
   readonly audit: EmbeddingAudit;
 }
 
-function evalRuntime(mode: GroundedRetrievalEvalMode): EvalRuntime {
+/** The two empty stores one eval run works on. */
+export interface GroundedRetrievalEvalStores {
+  readonly uiStore: UiStore;
+  readonly knowledgeStore: KnowledgeStore;
+}
+
+/**
+ * Opens the stores one run needs. Opening replays every schema migration ever shipped, a cost that
+ * grows with each release and is no part of retrieval, so a caller that times the run opens them
+ * first and hands them over.
+ */
+export function openGroundedRetrievalEvalStores(): GroundedRetrievalEvalStores {
+  return {
+    uiStore: createInMemoryUiStore(),
+    knowledgeStore: openKnowledgeStore({ dbPath: ":memory:" }),
+  };
+}
+
+function evalRuntime(mode: GroundedRetrievalEvalMode, store: UiStore): EvalRuntime {
   const config = evalGatewayConfig();
   const env: Record<string, string> = {};
   const audit: EmbeddingAudit = {
@@ -455,7 +473,7 @@ function evalRuntime(mode: GroundedRetrievalEvalMode): EvalRuntime {
     redactor: buildRedactor(env, config),
     registry: createRunRegistry(),
     modelPortFactory: () => undefined,
-    store: createInMemoryUiStore(),
+    store,
     localKnowledgeEmbeddingRequest: scriptedEmbeddingPort(mode, audit),
     rerankRequest: scriptedRerankPort(mode),
   };
@@ -463,7 +481,6 @@ function evalRuntime(mode: GroundedRetrievalEvalMode): EvalRuntime {
 }
 
 interface EvalRepositoryPod {
-  readonly store: KnowledgeStore;
   readonly fs: WorkspaceFs;
   readonly fingerprintCount: number;
   readonly indexedPathCount: number;
@@ -492,10 +509,12 @@ function alignedVectorCount(store: KnowledgeStore): number {
   }).length;
 }
 
-async function seedEvalRepositoryPod(deps: UiHandlerDeps): Promise<EvalRepositoryPod> {
+async function seedEvalRepositoryPod(
+  deps: UiHandlerDeps,
+  store: KnowledgeStore,
+): Promise<EvalRepositoryPod> {
   const provider = evalGatewayConfig().providers[0];
   if (provider === undefined) throw new Error("expected eval embedding provider");
-  const store = openKnowledgeStore({ dbPath: ":memory:" });
   const fs = evalWorkspaceFs();
   const embeddingAdapter = localKnowledgeEmbeddingAdapterForProvider(deps, provider);
   const verified = await verifyEmbeddingCapability(embeddingAdapter, {
@@ -533,7 +552,6 @@ async function seedEvalRepositoryPod(deps: UiHandlerDeps): Promise<EvalRepositor
     listRepositoryChunkLineRanges(store, EVAL_CAPSULE_ID).map((range) => range.relativePath),
   );
   return {
-    store,
     fs,
     fingerprintCount: fingerprints.size,
     indexedPathCount: indexedPaths.size,
@@ -668,17 +686,20 @@ function observeEvalRetrieval(
   };
 }
 
+/** Runs the eval once and closes `stores`, whether the caller opened them or the default did. */
 export async function runGroundedRetrievalQualityEval(
   mode: GroundedRetrievalEvalMode = "baseline",
+  stores: GroundedRetrievalEvalStores = openGroundedRetrievalEvalStores(),
 ): Promise<GroundedRetrievalScorecard> {
-  const runtime = evalRuntime(mode);
-  const { deps } = runtime;
-  const pod = await seedEvalRepositoryPod(deps);
+  const { uiStore, knowledgeStore } = stores;
   try {
+    const runtime = evalRuntime(mode, uiStore);
+    const { deps } = runtime;
+    const pod = await seedEvalRepositoryPod(deps, knowledgeStore);
     const provider = configuredRepoSemanticSearchProviderFor(deps, undefined, {
       fs: pod.fs,
       maxCandidates: CORPUS.length,
-      repositoryPod: { store: pod.store, repositoryRoot: EVAL_REPOSITORY_ROOT },
+      repositoryPod: { store: knowledgeStore, repositoryRoot: EVAL_REPOSITORY_ROOT },
       observePodRetrieval: observeEvalRetrieval(runtime.audit),
     });
     if (provider === undefined) throw new Error("expected a configured semantic search provider");
@@ -707,8 +728,8 @@ export async function runGroundedRetrievalQualityEval(
       retrievalModeCounts: Object.fromEntries(runtime.audit.retrievalModeCounts),
     };
   } finally {
-    pod.store.close();
-    deps.store.close();
+    knowledgeStore.close();
+    uiStore.close();
   }
 }
 
