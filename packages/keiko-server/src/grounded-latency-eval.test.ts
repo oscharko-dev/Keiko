@@ -6,6 +6,47 @@ import {
 
 import { FIXTURE_ANSWER_CLAIMS, runGroundedRetrievalLatencyEval } from "./grounded-latency-eval.js";
 
+// Charges the faked clock for two kinds of work that otherwise cost no controlled time: opening an
+// empty fixture store (which replays its whole schema history) and indexing the corpus. Outside
+// controlled time both wrappers only count and delegate.
+const STORE_OPEN_COST_MS = 1_000;
+const INDEXING_COST_MS = 50;
+const charged = vi.hoisted(() => ({ storeOpens: 0 }));
+
+function chargeStoreOpen<T>(store: T): T {
+  charged.storeOpens += 1;
+  if (vi.isFakeTimers()) vi.advanceTimersByTime(STORE_OPEN_COST_MS);
+  return store;
+}
+
+vi.mock("./store/index.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./store/index.js")>();
+  return {
+    ...actual,
+    createInMemoryUiStore: (
+      ...args: Parameters<typeof actual.createInMemoryUiStore>
+    ): ReturnType<typeof actual.createInMemoryUiStore> =>
+      chargeStoreOpen(actual.createInMemoryUiStore(...args)),
+  };
+});
+
+vi.mock("@oscharko-dev/keiko-local-knowledge", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@oscharko-dev/keiko-local-knowledge")>();
+  return {
+    ...actual,
+    openKnowledgeStore: (
+      ...args: Parameters<typeof actual.openKnowledgeStore>
+    ): ReturnType<typeof actual.openKnowledgeStore> =>
+      chargeStoreOpen(actual.openKnowledgeStore(...args)),
+    refreshRepositoryPod: (
+      ...args: Parameters<typeof actual.refreshRepositoryPod>
+    ): ReturnType<typeof actual.refreshRepositoryPod> => {
+      if (vi.isFakeTimers()) vi.advanceTimersByTime(INDEXING_COST_MS);
+      return actual.refreshRepositoryPod(...args);
+    },
+  };
+});
+
 // Audit KEIKO-0053. The gate script owns the budget decision; this suite owns the measurement's
 // two load-bearing properties: it really runs both stages, and the injected-delay lever really
 // moves the entailment measurement. Without the second, the gate's non-tautology proof is vacuous.
@@ -73,6 +114,30 @@ describe("runGroundedRetrievalLatencyEval", () => {
     expect(sample.entailmentMs).toBeGreaterThan(0);
     expect(sample.totalMs).toBeCloseTo(sample.retrievalMs + sample.entailmentMs, 6);
     expect(sample.followUp).toBeUndefined();
+  });
+
+  // An empty store replays every schema migration ever shipped, so its cost grows with each release
+  // and says nothing about retrieval: it had reached four fifths of the semantic sample and
+  // failed the gate on a slow runner with the retrieval path unchanged. Indexing stays measured.
+  it("keeps opening the fixture stores out of the semantic sample but measures indexing", async () => {
+    const opensBefore = charged.storeOpens;
+    const sample = await underControlledTime(() => runGroundedRetrievalLatencyEval());
+
+    expect(charged.storeOpens - opensBefore).toBe(2);
+    expect(sample.retrievalMs).toBeGreaterThanOrEqual(INDEXING_COST_MS);
+    expect(sample.totalMs).toBeLessThan(STORE_OPEN_COST_MS);
+  });
+
+  it("keeps opening the fixture store out of the bounded follow-up sample", async () => {
+    const opensBefore = charged.storeOpens;
+    const injectedFollowUpDelayMs = 40;
+    const sample = await underControlledTime(() =>
+      runGroundedRetrievalLatencyEval({ scenario: "bounded-follow-up", injectedFollowUpDelayMs }),
+    );
+
+    expect(charged.storeOpens - opensBefore).toBe(1);
+    expect(sample.totalMs).toBeGreaterThanOrEqual(injectedFollowUpDelayMs);
+    expect(sample.totalMs).toBeLessThan(STORE_OPEN_COST_MS);
   });
 
   // The entailment stage short-circuits a claim to `unavailable` WITHOUT calling the judge when the
