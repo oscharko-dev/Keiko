@@ -3752,10 +3752,10 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   pinned or corrected memory the question is not about stays out, while the start context keeps the
   standing policy. Coding recall compares the informative words of the question with the
   substantive text, including a decision's stored reason. Shared ordinary usage verbs alone do not
-  qualify a Coding fact. A name below the three-letter bound, such as `CI`, `DB` or `Go`, is never
+  qualify a Coding fact. A name below three characters, such as `CI`, `DB` or `Go`, is never
   evidence on its own. Its meaning depends on the sentence around it, and no field of a record states
-  that meaning. Reading it from the wording was tried and rejected: every version delivered an
-  unrelated memory for some ordinary sentence. "Explain CI" therefore finds nothing by word overlap.
+  that meaning. Reading it from the wording was tried and rejected: each reviewed
+  version delivered an unrelated memory or lost the right one for some ordinary sentence. "Explain CI" therefore finds nothing by word overlap.
   "Explain the CI deployment" finds the memory by its longer word, and semantic recall finds one
   where an embedder is set up.
   Retrieval decides validity before its bounded read (one window of records valid at its clock,

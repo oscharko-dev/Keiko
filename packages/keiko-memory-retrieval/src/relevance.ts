@@ -69,7 +69,7 @@ const FUNCTION_WORDS: ReadonlySet<string> = new Set(
 const CODING_FUNCTION_WORDS: ReadonlySet<string> = new Set([
   ...FUNCTION_WORDS,
   ...tokenize(
-    "what which use uses used using " +
+    "use uses used using " +
       "nutze nutzt nutzen nutzte nutzten benutze benutzt benutzen benutzte benutzten " +
       "verwende verwendet verwenden verwendete verwendeten",
   ),
@@ -118,7 +118,7 @@ function countSharedTopicWords(
 /**
  * The count for Coding recall, where a shared usage verb names no topic either.
  *
- * A name below the three-letter bound ("CI", "Go") is never evidence. Its meaning depends on the
+ * A name below three characters ("CI", "Go") is never evidence. Its meaning depends on the
  * sentence around it, no field of a record states that meaning, and a reading guessed from the
  * wording can hand an unrelated memory to the model. Such a memory is found by its longer words or
  * by semantic recall.
