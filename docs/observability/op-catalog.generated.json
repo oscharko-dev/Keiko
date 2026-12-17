@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "5a7dc2f08b4834e34bc9307c7248650bc2c4aa401fcc9621378222ae898fcb7e",
+    "catalogDigest": "94b3ca5b89a5755d9ff59a1a05192fc59ee24fba043bed541399c679df2b89bb",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36471,6 +36471,11 @@
             "dataClass": "closed-enum",
             "required": true
           },
+          "readDeadlineSpent": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          },
           "credentialHelperSource": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -36490,8 +36495,8 @@
         "failureClasses": ["git-process-failure"],
         "proofIds": ["git.process.failed.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitProcessActivity.ts:160",
-        "emitterSites": ["packages/keiko-server/src/gitProcessActivity.ts:472"]
+        "registrationSite": "packages/keiko-server/src/gitProcessActivity.ts:162",
+        "emitterSites": ["packages/keiko-server/src/gitProcessActivity.ts:476"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -36549,6 +36554,11 @@
             "dataClass": "closed-enum",
             "required": true
           },
+          "readDeadlineSpent": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          },
           "credentialHelperSource": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -36580,8 +36590,8 @@
         "failureClasses": ["git-process-refusal"],
         "proofIds": ["git.process.refused.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitProcessActivity.ts:129",
-        "emitterSites": ["packages/keiko-server/src/gitProcessActivity.ts:444"]
+        "registrationSite": "packages/keiko-server/src/gitProcessActivity.ts:131",
+        "emitterSites": ["packages/keiko-server/src/gitProcessActivity.ts:448"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -118446,6 +118456,12 @@
                   "required": true
                 },
                 {
+                  "name": "readDeadlineSpent",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "signal",
                   "type": "string",
                   "dataClass": "safe-platform-class",
@@ -118549,6 +118565,12 @@
                   "type": "string",
                   "dataClass": "error-kind",
                   "required": true
+                },
+                {
+                  "name": "readDeadlineSpent",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
                 },
                 {
                   "name": "refusal",
@@ -143862,14 +143884,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitRoutes.ts:1528",
+      "site": "packages/keiko-server/src/gitRoutes.ts:1529",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitRoutes.ts:1871",
+      "site": "packages/keiko-server/src/gitRoutes.ts:1872",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147642,13 +147664,13 @@
     {
       "op": "git.process.failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitProcessActivity.ts:163",
+      "site": "packages/keiko-server/src/gitProcessActivity.ts:165",
       "package": "keiko-server"
     },
     {
       "op": "git.process.refused",
       "category": "security",
-      "site": "packages/keiko-server/src/gitProcessActivity.ts:132",
+      "site": "packages/keiko-server/src/gitProcessActivity.ts:134",
       "package": "keiko-server"
     },
     {

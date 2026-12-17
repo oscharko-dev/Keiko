@@ -12,7 +12,8 @@
 //   an AppContainer can read the browser's command line for the moment it lives, but it could read an
 //   owner-private page just as well: the page protected nothing more there, and managed browsers that
 //   refuse `file:` pages by policy could not open Keiko at all. What such a process can take is the
-//   one attestation: single-use and fresh for 30 s, and a stolen redemption leaves the person's
+//   one attestation: single-use and fresh for `CODING_APP_SESSION_PAIRING_MAX_AGE_MS`, and a stolen
+//   redemption leaves the person's
 //   window visibly unpaired (ADR-0141 F3).
 //
 // keiko-security owns it because the CLI and the server both open browsers and both import it.

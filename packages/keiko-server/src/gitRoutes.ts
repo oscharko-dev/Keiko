@@ -494,6 +494,7 @@ const DEADLINE_SPENT_RESULT: GitProcessResult = {
   truncated: true,
   timedOut: true,
   aborted: false,
+  readDeadlineSpent: true,
 };
 
 /**

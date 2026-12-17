@@ -80,9 +80,10 @@ function emptyHistogram<Reason extends string>(reasons: readonly Reason[]): Reco
 }
 
 /**
- * A reason-histogram window (local-session repairs, pairings) keeps its reason histogram and reports it twice at most per window: once
- * when the alert threshold is crossed and once when the window closes. The closing summary is what
- * makes an isolated refusal visible: below the threshold it used to leave no line at all. Closing
+ * A denial window for local-session repairs and for pairings keeps its reason histogram and reports
+ * it twice at most per window: once when the alert threshold is crossed and once when the window
+ * closes. The closing summary is what makes an isolated refusal visible: below the threshold it used
+ * to leave no line at all. Closing
  * happens on the window's own (unref'd) timer and, deterministically, when the next denial arrives
  * after the window ended, so a window is never reported twice and never lost.
  */

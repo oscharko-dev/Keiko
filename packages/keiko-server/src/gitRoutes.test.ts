@@ -24,7 +24,7 @@ import {
   createRunRegistry,
   type UiHandlerDeps,
 } from "./index.js";
-import { matchRoute, type RouteContext } from "./routes.js";
+import { matchRoute, type RouteContext, type RouteResult } from "./routes.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import type { ServerLogSink } from "./observability/index.js";
 import type { UiStore } from "./store/index.js";
@@ -49,7 +49,7 @@ import {
   selectedRootPathspecArgs,
   type GitProcessRunner,
 } from "./gitRoutes.js";
-import { handleGitSummary } from "./gitRepositoryReads.js";
+import { handleGitHistory, handleGitRemotes, handleGitSummary } from "./gitRepositoryReads.js";
 
 let root: string;
 let store: UiStore;
@@ -178,15 +178,39 @@ describe("one deadline for a whole Git read (#4795)", () => {
   it.each([
     [
       "diff",
-      (c: RouteContext, d: UiHandlerDeps) => handleGitDiff(c, d),
+      (c: RouteContext, d: UiHandlerDeps): Promise<RouteResult> => handleGitDiff(c, d),
       "/api/git/diff?scope=worktree&path=a.ts&",
     ],
     [
       "structured diff",
-      (c: RouteContext, d: UiHandlerDeps) => handleGitStructuredDiff(c, d),
+      (c: RouteContext, d: UiHandlerDeps): Promise<RouteResult> => handleGitStructuredDiff(c, d),
       "/api/git/diff/structured?scope=unstaged&",
     ],
-    ["summary", (c: RouteContext, d: UiHandlerDeps) => handleGitSummary(c, d), "/api/git/summary?"],
+    [
+      "summary",
+      (c: RouteContext, d: UiHandlerDeps): Promise<RouteResult> => handleGitSummary(c, d),
+      "/api/git/summary?",
+    ],
+    [
+      "branches",
+      (c: RouteContext, d: UiHandlerDeps): Promise<RouteResult> => handleGitBranches(c, d),
+      "/api/git/branches?",
+    ],
+    [
+      "blame",
+      (c: RouteContext, d: UiHandlerDeps): Promise<RouteResult> => handleGitBlame(c, d),
+      "/api/git/blame?path=src%2Fapp.ts&startLine=1&maxLines=20&",
+    ],
+    [
+      "history",
+      (c: RouteContext, d: UiHandlerDeps): Promise<RouteResult> => handleGitHistory(c, d),
+      "/api/git/history?",
+    ],
+    [
+      "remotes",
+      (c: RouteContext, d: UiHandlerDeps): Promise<RouteResult> => handleGitRemotes(c, d),
+      "/api/git/remotes?",
+    ],
   ])("bounds the %s read by the same deadline", async (_name, handle, path) => {
     const runner = vi.fn<GitProcessRunner>(() => Promise.resolve(ok(`${root}\n`)));
     const base = deps(runner);
@@ -203,15 +227,31 @@ describe("one deadline for a whole Git read (#4795)", () => {
 
   it("answers a status read whose deadline is spent as unavailable without starting Git", async () => {
     const runner = vi.fn<GitProcessRunner>(() => Promise.resolve(ok("")));
+    const activity = captureActivityLog();
     const base = deps(runner);
-    const result = await handleGitStatus(ctx(`/api/git/status?root=${encodeURIComponent(root)}`), {
-      ...base,
-      gitRouteOptions: { ...base.gitRouteOptions, readDeadlineMs: 0 },
-    });
+    const result = await handleGitStatus(
+      { ...ctx(`/api/git/status?root=${encodeURIComponent(root)}`), correlationId: "deadline-cid" },
+      {
+        ...base,
+        gitRouteOptions: {
+          ...base.gitRouteOptions,
+          readDeadlineMs: 0,
+          activityLog: activity.sink,
+        },
+      },
+    );
 
     expect(runner).not.toHaveBeenCalled();
     expect(result.status).toBe(200);
     expect(result.body).toMatchObject({ available: false });
+    // The log tells a spent read deadline (Git never started) apart from a Git that hung.
+    const failures = activity.withOp("git.process.failed");
+    expect(failures.length).toBeGreaterThan(0);
+    expect(failures[0]).toMatchObject({
+      correlationId: "deadline-cid",
+      errorKind: "timeout",
+      extra: { endedBy: "not-started", timedOut: true, readDeadlineSpent: true },
+    });
   });
 });
 

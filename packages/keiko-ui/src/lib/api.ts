@@ -268,9 +268,9 @@ function validateBffResponse<T>(
 // long-running mutations (git operations, index builds) are legitimate — and a
 // caller-supplied signal is COMBINED with the deadline, never replaced by it.
 const DEFAULT_READ_TIMEOUT_MS = 15_000;
-// The server owns the limit of a Git read: it ends each Git command that hangs after 30 s, and one
-// read runs several in turn (a Files status with ignored files runs five). This bound only covers a
-// server that never answers, so it lies far above any sequence the server still lets finish.
+// The server owns the limit of a Git read: it ends a whole Git read after 60 s, however many Git
+// commands it runs (#4795). This bound only covers a server that never answers, so it lies far
+// above anything the server still lets finish.
 const GIT_READ_TIMEOUT_MS = 600_000;
 
 function defaultReadTimeoutMs(path: string): number {

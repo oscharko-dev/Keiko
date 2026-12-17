@@ -2443,8 +2443,10 @@ counts each closed reason: `staleCount` (the link arrived after `CODING_APP_SESS
 `futureSkewCount` (more than 30 s ahead of the server's clock), `replayedCount` (the link was already
 used once), `clockInvalidCount` (the server's clock went backwards or is invalid), `capacityCount`,
 `claimMismatchCount`, `malformedCount` and `authorityUnavailableCount` (this process has no pairing
-authority). It never carries the request id, the claim or the time. The browser always receives the
-same content-free answer (#4801).
+authority). It never carries the request id, the claim or the time. Its `correlationId` is that of
+the last denied request of the window, while the counts cover the whole window, as on
+`coding-app-session.local-session.denied`. The browser always receives the same content-free answer
+(#4801).
 
 ## Failed first pairing
 

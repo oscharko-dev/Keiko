@@ -35048,6 +35048,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: true,
       },
+      readDeadlineSpent: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       credentialHelperSource: {
         type: "string",
         dataClass: "closed-enum",
@@ -35123,6 +35128,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "boolean",
         dataClass: "closed-enum",
         required: true,
+      },
+      readDeadlineSpent: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
       },
       credentialHelperSource: {
         type: "string",

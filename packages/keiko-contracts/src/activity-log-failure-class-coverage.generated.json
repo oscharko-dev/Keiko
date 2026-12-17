@@ -40801,6 +40801,12 @@
               "required": true
             },
             {
+              "name": "readDeadlineSpent",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "signal",
               "type": "string",
               "dataClass": "safe-platform-class",
@@ -40904,6 +40910,12 @@
               "type": "string",
               "dataClass": "error-kind",
               "required": true
+            },
+            {
+              "name": "readDeadlineSpent",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
             },
             {
               "name": "refusal",
