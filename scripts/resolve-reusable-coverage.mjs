@@ -30,7 +30,7 @@ const RUN_ID = /^[1-9]\d{0,19}$/u;
  * @returns {{ reusable: true } | { reusable: false, reason: string }}
  */
 export function acceptCoverageArtifacts(payload) {
-  const artifacts = /** @type {{ artifacts?: unknown }} */ (payload ?? {}).artifacts;
+  const artifacts = /** @type {{ artifacts?: unknown } | null | undefined} */ (payload)?.artifacts;
   if (!Array.isArray(artifacts)) return { reusable: false, reason: "artifact list unreadable" };
   for (const name of REUSABLE_COVERAGE_ARTIFACTS) {
     const matches = artifacts.filter(
