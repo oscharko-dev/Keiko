@@ -2119,7 +2119,7 @@ describe("searchVectorsForScope — citation fields", () => {
     async function seed(): Promise<void> {
       await seedCapsuleWithVectors(getFixture().store, {
         capsuleId: "cap-sentence-end",
-        text: "Vitamin supplements lower readings. Doctors measured the pressure. Release v1.5.15 changed config.json for ABC-123. Pressure. Blood pressure falls with vitamin intake.",
+        text: "Vitamin supplements lower readings. Doctors measured the pressure. Release v1.5.15 changed config.json and max_size_ for ABC-123. Pressure. Blood pressure falls with vitamin intake.",
       });
     }
 
@@ -2137,7 +2137,7 @@ describe("searchVectorsForScope — citation fields", () => {
       },
     );
 
-    it.each(["v1.5.15", "config.json", "ABC-123"])(
+    it.each(["v1.5.15", "config.json", "ABC-123", "max_size_"])(
       "keeps %s an exact term at the end of a sentence",
       async (term) => {
         await seed();

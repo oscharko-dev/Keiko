@@ -106,7 +106,8 @@ const CLAIM_STOPWORDS = new Set([
   "zu",
 ]);
 
-const SIGNIFICANT_TOKEN_PATTERN = /[\p{L}\p{N}][\p{L}\p{N}_./:-]{2,}/gu;
+// A token ends in a name character: the full stop of a sentence is no part of its last word (#4781).
+const SIGNIFICANT_TOKEN_PATTERN = /[\p{L}\p{N}][\p{L}\p{N}_./:-]+[\p{L}\p{N}_]/gu;
 // A period only ends a sentence when it is NOT inside a token. Repository-pod answers routinely
 // name files and members ("implemented in code-parser.ts", "calls parser.parse"), and treating the
 // dot in those as a sentence break shatters the claim: the sentence around a trailing [n] marker

@@ -72,8 +72,8 @@ const LEXICAL_RECALL_MIN_TOKEN_LENGTH = 3;
 const MAX_DECODED_VECTOR_CACHE_ENTRIES = 16;
 const DEFAULT_MAX_EXACT_VECTOR_SCAN_ROWS = 20_000;
 const GUIDED_DENSE_RERANK_MAX_ROWS = 1_000;
-// A term ends in a letter or digit, as in the index: a closing mark belongs to the sentence (#4781).
-const EXACT_TERM_PATTERN = /[\p{L}\p{N}][\p{L}\p{N}._:/#-]+[\p{L}\p{N}]/gu;
+// A term ends in a name character: a closing mark belongs to the sentence (#4781).
+const EXACT_TERM_PATTERN = /[\p{L}\p{N}][\p{L}\p{N}._:/#-]+[\p{L}\p{N}_]/gu;
 const EXACT_QUOTED_PHRASE_PATTERN = /"([^"\r\n]{3,})"/gu;
 const BROAD_QUERY_PATTERN =
   /\b(compare|comparez|summari[sz]e|overview|explain|describe|analyse|analyze|erkl[aä]re|ueberblick|überblick|vergleiche|zusammenfassung)\b/iu;
