@@ -16,7 +16,7 @@ function refusalOf(state: MemoryEnablementWire): MemoryRefusal | undefined {
 /**
  * Who keeps the server from giving this Chat the memory it asks for: the person, who has not
  * allowed memory, or the operator. Reads only while the Chat asks for memory, and again whenever a
- * memory view reports a change. An unread state names no refusal; the Chat's own choice stands.
+ * memory view reports a change. A failed read keeps what was last known.
  */
 export function useMemoryRefused(requested: boolean): MemoryRefusal | undefined {
   const [refusal, setRefusal] = useState<MemoryRefusal>();
@@ -33,7 +33,6 @@ export function useMemoryRefused(requested: boolean): MemoryRefusal | undefined 
         },
         (error: unknown) => {
           if (current.signal.aborted) return;
-          setRefusal(undefined);
           reportClientDiagnostic("Keiko chat could not read the memory switch.", {
             correlationId: correlationIdOf(error),
             errorKind: "unavailable",
