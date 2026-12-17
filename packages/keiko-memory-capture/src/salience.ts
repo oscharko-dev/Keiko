@@ -16,6 +16,7 @@ import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
 import {
   admitProposedFact,
   FACT_TIMES,
+  type FactDropReason,
   type FactTime,
   isMarkedAsQuoted,
   mayResolvePreviousTurn,
@@ -28,6 +29,7 @@ import {
   mostSimilarFacts,
   statesPreference,
   statesSameFact,
+  type FactRelationDecision,
   type FactRelationLabel,
   type KnownFact,
 } from "./fact-relation.js";
@@ -1368,6 +1370,17 @@ function outcomeForItem(
   return reasoned === undefined ? admittedOutcome(item, index, turn, accepted) : reasoned;
 }
 
+// What is over or was one occasion says nothing against what holds now (#4792), and a fact without a
+// subject stands only as a change of a known one.
+function relationDropReason(
+  fact: AdmittedFact & { readonly subjectless: boolean },
+  decision: FactRelationDecision,
+): FactDropReason | null {
+  const replaces = decision.kind === "supersede";
+  if (replaces && fact.item.time === "over") return "past-statement";
+  return fact.subjectless && !replaces ? "no-first-person" : null;
+}
+
 function admittedOutcome(
   item: RawSalienceItem,
   index: number,
@@ -1387,13 +1400,9 @@ function admittedOutcome(
     remark: sentenceBefore(turn.sentences, fact.evidence),
     time: item.time,
   });
-  // What is over or was one occasion says nothing against what holds now (#4792).
-  if (item.time === "over" && decision.kind === "supersede") {
-    turn.drop("past-statement");
-    return null;
-  }
-  if (fact.subjectless && decision.kind !== "supersede") {
-    turn.drop("no-first-person");
+  const refused = relationDropReason(fact, decision);
+  if (refused !== null) {
+    turn.drop(refused);
     return null;
   }
   if (decision.kind === "confirm") return confirmationOf(fact, decision.factId, turn);
