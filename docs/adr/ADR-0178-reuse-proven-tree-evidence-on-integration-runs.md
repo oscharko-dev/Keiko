@@ -4,6 +4,9 @@
 
 Accepted (owner decision, 2026-09-20). Amended 2026-09-25 (owner decision): the coverage chain and
 the SonarCloud analysis run on every push to `dev` even for a proven tree — see D1 and Consequences.
+Amended 2026-12-17 (owner order, #4796): on a proven `dev` tree the analysis merges the proving
+pull-request run's coverage instead of re-running the coverage suites, while that coverage is still
+downloadable — see the second D1 amendment.
 Amended 2026-11-21 (owner order to stop paying for runs that cannot tell anything, PR #4513): a
 pull-request run of a title- or body-only edit reuses the evidence of an earlier run that measured
 the same candidate merge tree — see D6.
@@ -92,6 +95,25 @@ the plain guard. Cost: about 25 minutes of wall time per `dev` merge for this ch
 aggregate needs no change: it already accepts `success` from a gated job that ran anyway and fails
 closed on any other state, so a red `dev` analysis turns the integration run red.
 
+**Amendment (owner order, 2026-12-17, #4796) — the analysis reuses the proven coverage.** The
+coverage suites re-ran on every `dev` push only to feed that analysis: ten jobs, about 200 runner
+minutes, measuring bytes the proving run had already measured, and a wall-clock-sensitive test that
+flaked on the second execution turned `dev` red after a green merge. The proving run executed every
+coverage suite on the identical tree (D2 refuses a run where one of them did not conclude `success`)
+and uploaded the blobs the analysis merges. So on a `push` to `refs/heads/dev` whose tree is proven,
+`Verified tree` also asks whether all ten coverage artifacts (`coverage-blob-packages-1..6`,
+`coverage-blob-scripts-1..3`, `coverage-report-ui`) are still present, once each and unexpired, on
+exactly the evidence run (`scripts/resolve-reusable-coverage.mjs`). Only then do the three coverage
+jobs skip, and `coverage-sonar` downloads those artifacts from that run (`actions: read`), accepts
+the three suites only as `skipped` under that claim, and merges, evaluates the per-file floors and
+runs the whole-project analysis on `dev` exactly as before. Any other answer — artifacts expired
+(they are kept for one day), missing, duplicated, an unreadable API answer, an unproven tree —
+leaves `coverage-reusable` false and the suites run as before; a download that fails after the
+check fails the analysis, and with it `ci`, closed. The trust is unchanged: the blobs were produced
+by the same tree's code in a run D2 already accepted as the tree's evidence. The release-required
+checks are unaffected: none of the coverage jobs is one, and `ci` still requires the analysis to
+succeed.
+
 ### D2 — Reuse requires a complete, unambiguous evidence chain
 
 `scripts/resolve-verified-tree-evidence.mjs` answers `true` only when every one of these holds:
@@ -174,8 +196,9 @@ head, finds no green run for it, and measures the full matrix in the push run's 
 ## Consequences
 
 - An integration run of an already-proven tree completes in about two minutes for the reused gates
-  instead of 48; on `dev` the coverage chain and the SonarCloud analysis still run (about 25
-  minutes, amendment of 2026-09-25), and the reused gates cannot be turned red by infrastructure
+  instead of 48; on `dev` the SonarCloud analysis still runs (amendment of 2026-09-25), over the
+  proving run's coverage while it is downloadable and over freshly run coverage suites otherwise
+  (amendment of 2026-12-17), and the reused gates cannot be turned red by infrastructure
   flake against code that is already proven.
 - The pull-request run remains the complete arbiter. A title- or body-only edit run reuses it only
   for the identical candidate merge tree (D6). The quality bar is untouched: the same gates decide,

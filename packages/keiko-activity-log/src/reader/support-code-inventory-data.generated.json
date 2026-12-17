@@ -4876,6 +4876,7 @@
     "coding-app-session.launcher-secret",
     "coding-app-session.local-session.denied",
     "coding-app-session.operation.state",
+    "coding-app-session.pairing.denied",
     "coding-app-session.session-channel.publish",
     "coding-context.handleCodingContextPack",
     "coding-context.handleCodingWorkbenchIssuePreview",

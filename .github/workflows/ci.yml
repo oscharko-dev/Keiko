@@ -214,6 +214,7 @@ jobs:
       evidence-run-id: ${{ steps.resolve.outputs.evidence-run-id }}
       evidence-head-sha: ${{ steps.resolve.outputs.evidence-head-sha }}
       evidence-tree-sha: ${{ steps.resolve.outputs.evidence-tree-sha }}
+      coverage-reusable: ${{ steps.coverage.outputs.coverage-reusable }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -267,6 +268,19 @@ jobs:
           KEIKO_TOKEN: ${{ github.token }}
           KEIKO_WORKFLOW_FILE: ci.yml
         run: node scripts/resolve-verified-tree-evidence.mjs
+      # ADR-0178 D1 (#4796): a proven tree on `dev` merges the proving run's coverage instead of
+      # re-running the ten coverage suites, but only while every artifact is still there. Any other
+      # answer, an unreadable one included, leaves `coverage-reusable` false and the suites run.
+      - id: coverage
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.resolve.outputs.tree-verified == 'true' }}
+        env:
+          KEIKO_EVENT_NAME: ${{ github.event_name }}
+          KEIKO_EVIDENCE_RUN_ID: ${{ steps.resolve.outputs.evidence-run-id }}
+          KEIKO_REF: ${{ github.ref }}
+          KEIKO_REPOSITORY: ${{ github.repository }}
+          KEIKO_TOKEN: ${{ github.token }}
+          KEIKO_TREE_VERIFIED: ${{ steps.resolve.outputs.tree-verified }}
+        run: node scripts/resolve-reusable-coverage.mjs
 
   # Zero-tolerance semantic-clone gate. Fallow compares only files changed since the immutable
   # event base, so this closes the renamed-variable clone class without charging every pull request
@@ -661,7 +675,7 @@ jobs:
     # The coverage chain feeds the SonarCloud analysis, which files under the branch the scanner
     # names: a proven tree's pull-request analysis never advances `dev`'s branch history. So this
     # chain runs on every push to `dev` even when the tree is proven (ADR-0178 D1, 2026-09-25).
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -785,7 +799,7 @@ jobs:
     name: Coverage suite (keiko-ui)
     needs: verified-tree
     # Runs on every push to `dev` even for a proven tree: see coverage-packages (ADR-0178 D1).
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -856,7 +870,7 @@ jobs:
     name: Coverage shard (scripts ${{ matrix.shard }}/3)
     needs: verified-tree
     # Runs on every push to `dev` even for a proven tree: see coverage-packages (ADR-0178 D1).
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -951,6 +965,9 @@ jobs:
     # of reused pull-request evidence had left `dev`'s overview, new-code period and version events
     # at the last full run. The `ci` aggregate treats its `success` as an always-on gate that ran
     # and fails closed on any other state, so a red `dev` analysis turns the run red.
+    # Since #4796 (ADR-0178 D1, 2026-12-17) it merges the proving pull-request run's coverage on a
+    # proven `dev` tree while `Verified tree` finds every coverage artifact still there; otherwise
+    # the coverage suites run here as before.
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}
     needs:
       - verified-tree
@@ -980,15 +997,37 @@ jobs:
     # final permitted attempt.
     timeout-minutes: 150
     permissions:
+      # `actions: read` only downloads the proving run's coverage on a proven `dev` tree (#4796).
+      actions: read
       contents: read
     steps:
       - name: Require every coverage suite to have executed
         env:
+          COVERAGE_REUSED: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true' }}
+          EVIDENCE_RUN_ID: ${{ needs.verified-tree.outputs.evidence-run-id }}
           PACKAGES_RESULT: ${{ needs.coverage-packages.result }}
           SCRIPTS_RESULT: ${{ needs.coverage-scripts.result }}
           UI_RESULT: ${{ needs.coverage-ui.result }}
+          VERIFIED_TREE_RESULT: ${{ needs.verified-tree.result }}
         run: |
           set -euo pipefail
+          # ADR-0178 D1 (#4796): on a proven `dev` tree the suites EXECUTED in the proving
+          # pull-request run, whose blobs are merged below; here they must all be skipped, and
+          # nothing else is accepted in their place.
+          if [ "${COVERAGE_REUSED}" = "true" ]; then
+            if [ "${VERIFIED_TREE_RESULT}" != "success" ] || ! [[ "${EVIDENCE_RUN_ID}" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Coverage reuse was claimed without a successful tree proof and run id."
+              exit 1
+            fi
+            for entry in "packages:${PACKAGES_RESULT}" "keiko-ui:${UI_RESULT}" "scripts:${SCRIPTS_RESULT}"; do
+              if [ "${entry#*:}" != "skipped" ]; then
+                echo "Coverage suite '${entry%%:*}' is ${entry#*:} although run ${EVIDENCE_RUN_ID} is reused."
+                exit 1
+              fi
+            done
+            echo "Every coverage suite executed in run ${EVIDENCE_RUN_ID} on the identical tree."
+            exit 0
+          fi
           unexecuted=0
           for entry in "packages:${PACKAGES_RESULT}" "keiko-ui:${UI_RESULT}" "scripts:${SCRIPTS_RESULT}"; do
             if [ "${entry#*:}" != "success" ]; then
@@ -1036,7 +1075,7 @@ jobs:
       # structural rather than a convention: a per-file floor read off one shard's partial summary
       # would silently under-report, so no gate below ever sees a shard-local view.
       - name: Download package coverage shard evidence
-        if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
+        if: ${{ (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           # The reporter default directory the shard script writes to, so that script followed by
@@ -1046,19 +1085,48 @@ jobs:
           path: .vitest-reports
           pattern: coverage-blob-packages-*
           merge-multiple: true
+      - name: Download package coverage shard evidence from the proving run
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.verified-tree.outputs.evidence-run-id }}
+          path: .vitest-reports
+          pattern: coverage-blob-packages-*
+          merge-multiple: true
       - name: Download keiko-ui coverage evidence
-        if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
+        if: ${{ (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coverage-report-ui
           path: packages/keiko-ui/coverage
+      - name: Download keiko-ui coverage evidence from the proving run
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.verified-tree.outputs.evidence-run-id }}
+          name: coverage-report-ui
+          path: packages/keiko-ui/coverage
       - name: Download script coverage shard evidence
-        if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
+        if: ${{ (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           # A SEPARATE directory from the package blobs: `test:coverage:packages:merge` reads
           # `.vitest-reports` wholesale, so script blobs landing there would be merged under the
           # packages configuration. `test:coverage:scripts:merge` reads exactly this directory.
+          path: .vitest-reports-scripts
+          pattern: coverage-blob-scripts-*
+          merge-multiple: true
+      - name: Download script coverage shard evidence from the proving run
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.verified-tree.outputs.evidence-run-id }}
           path: .vitest-reports-scripts
           pattern: coverage-blob-scripts-*
           merge-multiple: true

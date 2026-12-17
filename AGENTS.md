@@ -554,7 +554,8 @@ growing this always-loaded file. Reviewers use the existing
   authorize integration: green gates and settled threads are necessary, not merge authority. No
   additional approving review is required for `dev`.
 - **The `dev` run reuses the pull request's evidence** for a byte-identical tree and fails closed on
-  any difference; coverage and the full SonarCloud analysis always run on `dev`
+  any difference; the full SonarCloud analysis always runs on `dev`, over the proving run's
+  coverage while it is still downloadable and over fresh coverage suites otherwise
   ([ADR-0178](docs/adr/ADR-0178-reuse-proven-tree-evidence-on-integration-runs.md)). Never treat a
   fast `dev` run as permission to leave a pull request unmeasured.
 - **Agent reaction SLO.** Within 10 minutes of a review finding on the current head, push one repair
