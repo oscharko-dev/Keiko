@@ -1343,9 +1343,28 @@ describe("a quote the model closed itself", () => {
     ["a changed case", "Ich bevorzuge tabellen."],
     ["a mark added inside", "Ich bevorzuge. Tabellen."],
     ["a comma at the end", "Ich bevorzuge Tabellen,"],
-    ["marks alone", "..."],
   ])("still drops %s", (_, evidence) => {
     expect(reasonOf(SAID, evidence, QUOTE)).toBe("evidence-not-verbatim");
+  });
+
+  it.each([".", "...", '."', "\u2026 "])(
+    "takes no words from a quote of marks alone: %j",
+    (evidence) => {
+      const text = "Ich bevorzuge Tabellen. Ich brauche Hilfe beim Bericht.";
+      expect(reasonOf(text, evidence, "Hat einen Hund")).toBe("no-evidence");
+    },
+  );
+
+  it("keeps the marks the person wrote", () => {
+    expect(admit('Ich mag "Tabellen" und Listen', 'Ich mag "Tabellen".')).toMatchObject({
+      admitted: true,
+      evidence: 'Ich mag "Tabellen"',
+    });
+  });
+
+  it("answers a quote far too long to be admitted without searching for it", () => {
+    expect(reasonOf(SAID, "x".repeat(60_000), QUOTE)).toBe("evidence-too-long");
+    expect(reasonOf(SAID, `${"x ".repeat(30_000)}...`, QUOTE)).toBe("evidence-too-long");
   });
 
   it("still drops a mark removed inside the quote", () => {

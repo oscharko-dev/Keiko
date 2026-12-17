@@ -421,7 +421,7 @@ interface SalienceAnswer {
   readonly unreadChoices: readonly string[];
 }
 
-// Every quote of the answer is resolved to the person's own words here, once, so learning a fact,
+// Every quote of the answer is resolved to the person's own words as it enters, so learning a fact,
 // verifying a decision and blocking a rejected choice all read the same span (#4787).
 function parseSalienceAnswer(raw: string, userText: string): SalienceAnswer {
   const unreadChoices: string[] = [];

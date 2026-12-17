@@ -1580,22 +1580,29 @@ function spanIn(text: string, quoted: string): string | undefined {
   return new RegExp(words.map(escapedPattern).join(String.raw`\s+`), "u").exec(text)?.[0];
 }
 
+function hasWords(text: string): boolean {
+  return /[\p{L}\p{N}]/u.test(text);
+}
+
 export function originalSpan(userText: string, evidence: string): string {
   const text = userText.normalize("NFC");
   const quoted = evidence.normalize("NFC").trim();
+  // Too long to be admitted, so the message is never searched for it.
+  if (quoted.length > EVIDENCE_MAX_CHARS + MAX_CLOSING_MARKS) return evidence;
   const exact = spanIn(text, quoted);
   if (exact !== undefined) return exact;
   // Mark by mark, so a mark the person wrote stays; a longer run of marks is no sentence's end.
-  for (let end = quoted.length - 1; end >= quoted.length - MAX_CLOSING_MARKS; end -= 1) {
-    if (!QUOTE_CLOSING_MARK_RE.test(quoted.charAt(end))) break;
-    const span = spanIn(text, quoted.slice(0, end).trimEnd());
-    if (span !== undefined) return span;
+  let open = quoted;
+  for (let marks = 0; marks < MAX_CLOSING_MARKS; marks += 1) {
+    if (!QUOTE_CLOSING_MARK_RE.test(open.slice(-1))) break;
+    open = open.slice(0, -1).trimEnd();
+    if (hasWords(open) && text.includes(open)) return open;
   }
-  return evidence;
+  return (hasWords(open) ? spanIn(text, open) : undefined) ?? evidence;
 }
 
 function spanDropReason(evidence: string, text: string): FactDropReason | null {
-  if (evidence.length === 0) return "no-evidence";
+  if (!hasWords(evidence)) return "no-evidence";
   if (evidence.length > EVIDENCE_MAX_CHARS) return "evidence-too-long";
   if (!text.includes(evidence)) {
     return quotesMaskedIdentifier(evidence, text) ? "personal-identifier" : "evidence-not-verbatim";
