@@ -72,7 +72,7 @@ Not applicable, with reason:
 ## Review and closure
 
 - [ ] The PR implements only the linked issue scope.
-- [ ] Every review thread is resolved before merge, only after its finding was fixed and the producing reviewer accepted the new head, and never without a reply that names the fix or the evidence that refutes it ([review settlement](https://github.com/oscharko-dev/Keiko/blob/dev/docs/qa/review-settlement.md)); checks are repeated after the latest fix.
+- [ ] Every review thread is resolved before merge, never without a reply, and only after the producing reviewer accepted one of two outcomes on the current head: an evidenced fix whose reply names the fix reference, or an evidenced refutation whose reply names the guard, line or call that disproves the finding. Temporary containment never resolves a finding ([review settlement](https://github.com/oscharko-dev/Keiko/blob/dev/docs/qa/review-settlement.md)); checks are repeated on the exact head after the latest change.
 - [ ] The linked issue records the reuse, extension, generalization or new-gap rationale before closure.
 - [ ] Acceptance criteria and closure evidence in the issue are updated only where evidence exists.
 - [ ] `Resolves #<issue_number>` is used only when this PR should close the issue.

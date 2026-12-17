@@ -7,9 +7,10 @@ which lever is left. The measurements behind every claim are in
 
 ## The rule that nothing below may bend
 
-A review conversation is resolved **only** after its finding was fixed and the producing reviewer
-accepted the new head. No automation, bulk action, timer, dismissal, override, or scheduled sweep in
-this repository resolves a conversation, and none may be added. Resolution is an ADR-0135 merge
+A review conversation is resolved **only** after its finding was fixed, or refuted with evidence,
+and the producing reviewer accepted that outcome on the current head. No automation, bulk action,
+timer, dismissal, override, or scheduled sweep in this repository resolves a conversation, and none
+may be added. Resolution is an ADR-0135 merge
 precondition; converting it into a process step would turn a settlement guarantee into a formality.
 
 ## What the measurement changed about the diagnosis
