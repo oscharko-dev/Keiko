@@ -73,10 +73,12 @@ at the commit and names `v<version>`, and `scripts/verify-release-required-check
 the required check runs of the tagged commit. It still validates the release workflow authority
 (`check:release-required-workflows`) and the approved runtime inputs (`check:portable-approvals`).
 
-**Amendment (owner decision, 2026-12-17, #4810).** Both checks are pure functions of the tree, and
-Core quality judges them once on the pull-request-proven tree that every dev push and every stable
-tag carry. The staging legs no longer judge them again; only a manual dispatch, whose ref no pull
-request has to prove, still runs `check:portable-approvals` in `portable-assets.yml`.
+**Amendment (owner decision, 2026-12-17, #4810).** Both checks are pure functions of the one tree
+every staging leg builds, so each event judges them exactly once. A dev push leaves them to Core
+quality, which judged the same tree on its pull request. A stable tag is its own input and judges
+both in `stage-linux-production`'s tag authority step, whose success `assemble` needs. A manual
+dispatch runs `check:portable-approvals` once in `stage-linux-manual`. The Windows and macOS
+staging legs judge neither.
 `release.yml` is not rehearsed: Keiko release-trust signing, npm publish, and the GitHub Release
 upload stay with an explicit human dispatch on the tag.
 

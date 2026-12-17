@@ -630,17 +630,32 @@ describe("stable release rehearsal on dev", () => {
       // ADR-0177 D8: the tag build runs beside the commit's CI, so the release-required checks
       // gate the publish handoff after assemble (release-candidate-workflow.test.mjs) instead.
       expect(authority.run).not.toContain("verify-release-required-checks.mjs");
-      // #4810: both file checks are pure functions of the tree, and Core quality judged this
-      // pull-request-proven tree once; a push must not judge it again on every staging leg.
-      const pushRuns = job.steps
-        .filter((step) => !String(step.if ?? "").includes("workflow_dispatch"))
-        .map((step) => step.run ?? "");
-      expect(pushRuns.join("\n")).not.toContain("npm run check:release-required-workflows");
-      expect(pushRuns.join("\n")).not.toContain("npm run check:portable-approvals");
     }
-    expect(namedStep(workflowJob("stage"), "Validate approved runtime inputs").if).toBe(
-      "${{ github.event_name == 'workflow_dispatch' }}",
-    );
+    // #4810: both file checks are pure functions of the one tree every leg builds, so each event
+    // judges them exactly once, in its Linux job. A dev push leaves them to Core quality, which
+    // judged the pull-request-proven tree; a tag is its own input and judges them in
+    // stage-linux-production, whose success the assemble job needs.
+    const runsOf = (job) => job.steps.map((step) => step.run ?? "").join("\n");
+    for (const check of [
+      "npm run check:release-required-workflows",
+      "npm run check:portable-approvals",
+    ]) {
+      expect(runsOf(workflowJob("stage")), `stage legs: ${check}`).not.toContain(check);
+      const production = namedStep(
+        workflowJob("stage-linux-production"),
+        "Validate stable tag and governed release authority",
+      );
+      expect(production.if).toBe("${{ startsWith(github.ref, 'refs/tags/v') }}");
+      expect(production.run).toContain(check);
+      expect(
+        runsOf(workflowJob("stage-linux-production")).split(check).length - 1,
+        `stage-linux-production: ${check} once`,
+      ).toBe(1);
+    }
+    expect(jobNeeds(workflowJob("assemble"))).toContain("stage-linux-production");
+    expect(
+      namedStep(workflowJob("stage-linux-manual"), "Validate approved runtime inputs").run,
+    ).toBe("npm run check:portable-approvals");
     const core = parse(readFileSync(".github/workflows/ci.yml", "utf8")).jobs[
       "core-quality"
     ].steps.map((step) => step.run);

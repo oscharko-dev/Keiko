@@ -120,13 +120,10 @@ jobs:
             throw new Error("Portable release staging requires the exact stable package tag.");
           }
           NODE
-      # A dev push, and the stable tag the release-candidate App points at a dev head (ADR-0177
-      # D8), carry a tree its pull request proved byte for byte: Core quality judged the approved
-      # runtime inputs and the release workflow authority on it once (#4810). Only a manual
-      # dispatch, whose ref no pull request has to prove, judges the inputs here.
-      - name: Validate approved runtime inputs
-        if: ${{ github.event_name == 'workflow_dispatch' }}
-        run: npm run check:portable-approvals
+      # The release workflow authority and the approved runtime inputs are pure file checks of
+      # the one tree every leg builds, so each event judges them once, in its Linux job: Core
+      # quality for a pull-request-proven dev push, stage-linux-production for a stable tag and
+      # stage-linux-manual for a manual dispatch (#4810). The assemble job needs that Linux job.
       - name: Install the pinned Windows runtime toolchain
         if: matrix.platform_target == 'windows-x64'
         shell: pwsh
@@ -272,8 +269,11 @@ jobs:
             throw new Error("Portable release staging requires the exact stable package tag.");
           }
           NODE
-      # Core quality judged the release workflow authority and the approved runtime inputs on
-      # this pull-request-proven tree once (#4810).
+          # A tag is its own input: nothing proves it points at a pull-request-proven dev head,
+          # so the tag build judges both here, once for every leg (#4810). A dev push leaves
+          # them to Core quality, which judged this tree on its pull request.
+          npm run check:release-required-workflows
+          npm run check:portable-approvals
       - name: Setup Linux sandbox isolation
         uses: ./.github/actions/setup-sandbox-isolation
       - name: Run Linux portable launcher native quality

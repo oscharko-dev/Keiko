@@ -31,16 +31,12 @@ const BACKEND_ONLY_PACKAGES = Object.freeze([
   "keiko-quality-intelligence",
   "keiko-sandbox",
   "keiko-sdk",
-  "keiko-security",
   "keiko-tool-catalog",
   "keiko-tools",
   "keiko-verification",
   "keiko-workflows",
   "keiko-workspace",
 ]);
-
-// Repository tooling that neither builds, serves nor drives the UI.
-const BROWSER_TOOLING = /(?:^|[/-])(?:ui|e2e|playwright|browser|design|css|static)(?:[/.-]|$)/u;
 
 const KNOWN_IRRELEVANT_PATTERNS = Object.freeze([
   /^docs\//u,
@@ -53,6 +49,10 @@ const KNOWN_IRRELEVANT_PATTERNS = Object.freeze([
   /^\.coderabbit\.yaml$/u,
   /^\.gitleaks\.toml$/u,
   /^\.gitignore$/u,
+  // The tooling's own unit tests run in Node only. Every other script may build, serve or drive
+  // the UI (build-ui.mjs, dev-runner.mjs and dev-bff.mjs import helpers and even check scripts),
+  // so it stays relevant.
+  /^scripts\/__tests__\//u,
   new RegExp(`^packages/(?:${BACKEND_ONLY_PACKAGES.join("|")})/`, "u"),
 ]);
 
@@ -61,7 +61,6 @@ function hasTraversalComponent(path) {
 }
 
 function isKnownIrrelevant(path) {
-  if (path.startsWith("scripts/")) return !BROWSER_TOOLING.test(path.slice("scripts/".length));
   return KNOWN_IRRELEVANT_PATTERNS.some((pattern) => pattern.test(path));
 }
 

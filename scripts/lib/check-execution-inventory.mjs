@@ -6,17 +6,44 @@ import { join } from "node:path";
 import { parse } from "yaml";
 
 const CHECK_SCRIPT = /^(?:check:|lint$|typecheck$|format:check$|smoke:|test:|qualify:|arch:check)/u;
-const NPM_RUN = /^npm run ([\w:.-]+)(.*)$/u;
-const NODE_CHECK = /^node (scripts\/check-[\w-]+\.mjs)(.*)$/u;
+const CHECK_FILE = /^scripts\/check-[\w-]+\.mjs$/u;
 const NON_PR_EVENT = /github\.event_name == '(?:push|schedule|workflow_dispatch|merge_group)'/u;
-const SHARD_ARGUMENT = /\s+--shard[= ]\S+/gu;
+const SHELL_KEYWORDS = new Set(["if", "then", "else", "elif", "do", "!"]);
+const ENVIRONMENT_ASSIGNMENT = /^[A-Z_]+=/u;
 
-function isWrapper(body) {
-  return body !== undefined && NODE_CHECK.test(body.trim()) && !body.includes("&&");
+// Commands are split into whitespace tokens and matched token by token, never by one regular
+// expression over the whole line, so no input can make the matcher backtrack.
+function tokensOf(command) {
+  return command.split(/\s/u).filter((token) => token !== "");
 }
 
-const SHELL_KEYWORD = /^(?:if|then|else|elif|do|!)\s+/u;
-const WORKSPACE_RUN = /^npm (--workspace[= ]\S+) run (\S+)(.*)$/u;
+/** `npm run NAME ARGS…` → { name, rest }; anything else → null. */
+function npmRun(command) {
+  const tokens = tokensOf(command);
+  if (tokens[0] !== "npm" || tokens[1] !== "run" || tokens[2] === undefined) return null;
+  return { name: tokens[2], rest: tokens.slice(3) };
+}
+
+/** `node scripts/check-x.mjs ARGS…` → { file, rest }; anything else → null. */
+function nodeCheck(command) {
+  const tokens = tokensOf(command);
+  if (tokens[0] !== "node" || !CHECK_FILE.test(tokens[1] ?? "")) return null;
+  return { file: tokens[1], rest: tokens.slice(2) };
+}
+
+function isWrapper(body) {
+  return body !== undefined && nodeCheck(body) !== null && !body.includes("&&");
+}
+
+// `npm --workspace W run X …` (or `--workspace=W`) is spelled as `npm run X … --workspace W`.
+function workspaceRunSpelling(tokens) {
+  if (tokens[0] !== "npm" || !tokens[1]?.startsWith("--workspace")) return null;
+  const inline = tokens[1].includes("=");
+  const runAt = inline ? 2 : 3;
+  if (tokens[runAt] !== "run" || tokens[runAt + 1] === undefined) return null;
+  const workspace = inline ? [tokens[1]] : tokens.slice(1, 3);
+  return ["npm", "run", ...tokens.slice(runAt + 1), ...workspace].join(" ");
+}
 
 // One command per entry: shell lists, conditions and inline environment assignments are peeled
 // off, and `npm --workspace W run X` is spelled as `npm run X --workspace W`.
@@ -24,46 +51,45 @@ function commandLines(run) {
   return run
     .split(/\n|&&|;/u)
     .map((line) => {
-      let command = line.trim();
-      while (SHELL_KEYWORD.test(command)) command = command.replace(SHELL_KEYWORD, "");
-      command = command.replace(/^(?:[A-Z_]+=\S+\s+)+/u, "");
-      const workspace = WORKSPACE_RUN.exec(command);
-      return workspace === null
-        ? command
-        : `npm run ${workspace[2]}${workspace[3]} ${workspace[1]}`;
+      const tokens = tokensOf(line);
+      while (SHELL_KEYWORDS.has(tokens[0] ?? "") || ENVIRONMENT_ASSIGNMENT.test(tokens[0] ?? "")) {
+        tokens.shift();
+      }
+      return workspaceRunSpelling(tokens) ?? tokens.join(" ");
     })
     .filter((line) => line !== "" && !line.startsWith("#"));
 }
 
+// Shards split one execution across runners, and a leading `--` only forwards the arguments.
 function normalizedArguments(rest) {
-  return rest
-    .replace(SHARD_ARGUMENT, "")
-    .replace(/^\s*--(?=\s|$)/u, " ")
-    .trim();
+  const kept = rest.filter(
+    (token, index) => !token.startsWith("--shard") && !(index > 0 && rest[index - 1] === "--shard"),
+  );
+  return (kept[0] === "--" ? kept.slice(1) : kept).join(" ");
 }
 
 // `npm run check:x` whose whole body is `node scripts/check-x.mjs` is that script, so both
 // spellings of one check share a key.
 function checkKey(name, rest, body) {
-  const node = body === undefined ? null : NODE_CHECK.exec(body.trim());
-  const base = node === null ? name : `${node[1]} ${node[2].trim()}`.trim();
+  const node = body === undefined ? null : nodeCheck(body);
+  const base = node === null ? name : [node.file, ...node.rest].join(" ");
   return `${base} ${normalizedArguments(rest)}`.trim();
 }
 
 /** Expands one shell line into every check it executes, following package scripts. */
 export function checksOfLine(line, scripts, depth = 0) {
-  const npm = NPM_RUN.exec(line);
+  const npm = npmRun(line);
   if (npm !== null) {
-    const [, name, rest] = npm;
+    const { name, rest } = npm;
     // A workspace script is that package's own, never the root script of the same name.
-    const body = rest.includes("--workspace") ? undefined : scripts[name];
+    const body = rest.some((token) => token.startsWith("--workspace")) ? undefined : scripts[name];
     const own = CHECK_SCRIPT.test(name) ? [checkKey(name, rest, body)] : [];
     const nested = body === undefined || depth > 8 ? [] : checksOfRun(body, scripts, depth + 1);
     // A pure wrapper of one node script is that script: checkKey already named it.
     return [...own, ...(isWrapper(body) ? [] : nested)];
   }
-  const node = NODE_CHECK.exec(line);
-  return node === null ? [] : [`${node[1]} ${normalizedArguments(node[2])}`.trim()];
+  const node = nodeCheck(line);
+  return node === null ? [] : [`${node.file} ${normalizedArguments(node.rest)}`.trim()];
 }
 
 export function checksOfRun(run, scripts, depth = 0) {

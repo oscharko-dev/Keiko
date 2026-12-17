@@ -86,8 +86,11 @@ is provably outside what a browser renders or executes (documentation, native co
 packages, non-browser tooling); it publishes `true` on any unknown path, a missing base revision or
 its own error. Chromium journeys keep running on every change. The same change drops the Ubuntu leg
 of `cross-platform-smoke`: its only unique assertion, the local-path and timezone suite, now runs in
-`core-quality`, and the Windows leg keeps only the ignore-scripts optional-dependency install smoke
-because the plain install smoke repeats it.
+`core-quality`. The Windows leg keeps only the ignore-scripts optional-dependency install smoke and
+drops the plain install smoke, which `build-scan-sbom-smoke` runs on Linux. That is a deliberate
+trade, accepted with the owner's no-duplicate rule: a plain-install defect that only Windows shows
+is no longer caught on the pull request; the Windows ignore-scripts install smoke still installs
+the packed tarball there.
 
 For admitted lifecycle events (ADR-0139 D4), `protected-branch-gate`, `secret-scan`,
 `change-scope`, and the resolver itself always run: they cost

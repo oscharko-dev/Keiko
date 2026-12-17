@@ -131,6 +131,16 @@ describe("isBrowserEngineRelevantChange", () => {
     [".github/workflows/ci.yml"],
     ["scripts/lib/ui-browser-evidence.mjs"],
     ["scripts/check-e2e-suite-wiring.mjs"],
+    // The Playwright webServer, the BFF it starts, the package build and their helpers (#4810
+    // review): a tooling script that does not name the UI can still build, serve or drive it.
+    ["scripts/dev-runner.mjs"],
+    ["scripts/dev-bff.mjs"],
+    ["scripts/lib/dev-bff-env.mjs"],
+    ["scripts/build-packages.mjs"],
+    ["scripts/lib/host-executable.mjs"],
+    ["scripts/check-dependency-currency.mjs"],
+    // keiko-security feeds the Content-Security-Policy the BFF sends to every engine.
+    ["packages/keiko-security/src/hashing.ts"],
     ["src/index.ts"],
     ["an-unknown-top-level-file"],
   ])("runs Firefox and WebKit for %s", (path) => {
@@ -145,7 +155,6 @@ describe("isBrowserEngineRelevantChange", () => {
         "native/windows/helper.c",
         "packages/keiko-memory-vault/src/vault.ts",
         "packages/keiko-model-gateway/src/http.ts",
-        "scripts/check-dependency-currency.mjs",
         "scripts/__tests__/check-dependency-currency.test.mjs",
       ]),
     ).toBe(false);

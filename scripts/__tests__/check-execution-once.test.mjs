@@ -8,6 +8,11 @@ import {
 // Owner decision 2026-12-17 (#4810): a check runs once per tree on a pull request. A second
 // execution is allowed only on another platform, or where its input genuinely differs. These are
 // per-runner preconditions: each verifies the runner or checkout it executes on, not the tree.
+//
+// This is a regression pin, not a complete proof: it sees `run:` steps of workflows that trigger on
+// pull_request, follows root package scripts and the installable smokes' prepack, and reads only
+// the simple event conditions. Checks hidden inside a script's own child processes, a composite
+// action or a reusable workflow are outside its view; the audit table covers those by hand.
 const RUNNER_PRECONDITIONS = new Set([
   "scripts/check-runtime-toolchain.mjs --exact",
   "scripts/check-ci-merge-candidate.mjs",
