@@ -378,7 +378,7 @@ const EXECUTION_COMPOUNDS = new Set(
 const PLATFORM = "(?:github|gitlab|jenkins|docker|kubernetes|azure devops|circleci)";
 // Only words without an everyday sense: an interview has a script, and a brand has an image.
 const MACHINERY = `(?:${PLATFORM}(?: image| container| workflow| pipeline)?|server|runner|cluster|linter)s?`;
-const SOFTWARE = `(?:${PLATFORM} \\S+|build|binary|binaries|artifact|deployment|commit|pull request|linter|server|runner|cluster)s?`;
+const SOFTWARE = String.raw`(?:${PLATFORM} \S+|build|binary|binaries|artifact|deployment|commit|pull request|linter|server|runner|cluster)s?`;
 const DETERMINER =
   "(?:(?:the|our|an?|every|all|each|den|die|das|einen?|unsere?n?|der|unserem|unserer) )?";
 const PLACE = `(?:in|on|via|inside|auf) ${DETERMINER}`;
