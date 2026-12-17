@@ -347,9 +347,7 @@ describe("CI test/gate wiring guard", () => {
       expect(evidenceStep).not.toContain(pin);
     }
     expect(performanceStep).toContain("npm run check:perf-evidence\n");
-    expect(ci.indexOf("Validate tool-catalog performance evidence")).toBeLessThan(
-      ci.indexOf("Install Playwright browser"),
-    );
+    expect(ci).not.toContain("Validate tool-catalog performance evidence");
     expect(performanceStep).toContain("Upload redacted performance evidence");
     expect(performanceStep).toContain("if-no-files-found: warn");
     expect(performanceStep).not.toContain("always()");

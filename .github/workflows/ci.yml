@@ -2128,7 +2128,7 @@ jobs:
       # step and forced reference-machine re-measurements mid-review. A push to dev usually reuses
       # this job's pull-request evidence (ADR-0178), so the pins are not judged there either: the
       # nightly lane reports drift, and `prepack` blocks the release on it when the release tarball
-      # is staged.
+      # is staged. A dev push that cannot reuse it still runs `npm run check:perf-evidence` below.
       - name: Security audit UI dependencies (moderate and above)
         # Same shipped-graph scope as the audit in the build job; the UI's dev toolchain (eslint,
         # next lint plugins) is not part of the static export this job builds.
