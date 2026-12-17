@@ -28,7 +28,8 @@ An actual inline review conversation is different from an absent provider result
 evidence attached to the pull request. GitHub already protects `dev` with required conversation
 resolution, and live PR #2878 proves that both Apps create native review threads. The safe boundary
 is therefore conditional settlement: absence does not authorize or deny merge, while every emitted
-inline finding blocks until genuinely repaired and resolved.
+inline finding blocks until it is genuinely repaired, or refuted with evidence that its reviewer
+accepts on the current head, and resolved.
 
 ## Decision
 

@@ -51,7 +51,10 @@ waiting for unpublished producers costs.
 ## Agent reaction SLO
 
 **When a review finding is published on the current head, the delivering agent pushes one repair
-within 10 minutes of its appearance.** Auto-merge arming is not a prerequisite for that clock.
+within 10 minutes of its appearance.** For a finding that is false, the reaction is an evidenced
+refutation posted in the finding's thread within the same 10 minutes; it needs no push and settles
+only when the producing reviewer accepts it on the current head. Auto-merge arming is not a
+prerequisite for that clock.
 
 This formalizes the proactive-monitoring practice that already exists as an operating habit. It is an
 SLO, not a gate: nothing fails a check because a reaction was slow. Its measurement hook is the
