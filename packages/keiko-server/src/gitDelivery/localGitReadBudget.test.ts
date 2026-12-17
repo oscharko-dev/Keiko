@@ -10,6 +10,7 @@ import {
   type GitProcessOptions,
   type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
+import { optionsWithDefaults } from "../gitRoutes.js";
 import { prepareGitHubFetchNegotiation } from "./githubFetchNegotiation.js";
 import { readGitHubFetchRefspecs } from "./githubFetchRefspecs.js";
 import { configuredSyncRemote } from "./githubNativeSync.js";
@@ -82,5 +83,11 @@ describe("local Git reads of a sync", () => {
     expect(answer).toBeDefined();
     expect(budgets.length).toBeGreaterThan(0);
     expect(new Set(budgets)).toEqual(new Set([SYNC_BUDGET_MS]));
+  });
+});
+
+describe("local Git reads of the Git routes", () => {
+  it("get the same time by default", () => {
+    expect(optionsWithDefaults(undefined).timeoutMs).toBe(SYNC_BUDGET_MS);
   });
 });
