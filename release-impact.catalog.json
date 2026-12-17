@@ -5356,6 +5356,103 @@
         "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4632#7413555118",
         "rationale": "On 2026-12-04 the repository owner ordered a new release as soon as dev is green. The pull request carrying the 1.5.15 preparation and the root-cause fix for the red dev run merges only after the required checks pass on its exact head with no open review conversation; the protected dev checks and the exact-commit release workflow govern publication."
       }
+    },
+    {
+      "packageName": "@oscharko-dev/keiko",
+      "distTag": "latest",
+      "registry": "https://registry.npmjs.org/",
+      "publishGates": [
+        "version-consistency",
+        "publish-manifests",
+        "release-impact",
+        "workspace-supply-chain",
+        "package-surface",
+        "qi-supply-chain",
+        "install-smoke"
+      ],
+      "portableRuntimeArtifactContract": {
+        "programEpic": 1944,
+        "parentEpic": 1942,
+        "issue": 1948,
+        "stagingOnly": true,
+        "signingScope": "evaluation",
+        "targets": ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"]
+      },
+      "id": "2026-12-17-keiko-1.5.16-parallel-work-and-documents",
+      "packageVersion": "1.5.16",
+      "releaseTag": "v1.5.16",
+      "supportedFrom": [
+        "0.2.0",
+        "1.5.0",
+        "1.5.1",
+        "1.5.2",
+        "1.5.3",
+        "1.5.4",
+        "1.5.5",
+        "1.5.6",
+        "1.5.7",
+        "1.5.8",
+        "1.5.9",
+        "1.5.10",
+        "1.5.11",
+        "1.5.12",
+        "1.5.13",
+        "1.5.14",
+        "1.5.15"
+      ],
+      "releaseNoteCategory": "new-additions",
+      "releaseNotePriority": "normal",
+      "userVisibleChange": "behavioral",
+      "userVisibleSummary": "Chats read PDF, Word and Excel files in connected folders. Several Chats and Coding Workbenches work side by side, Coding runs on OpenCode 2.5.1 with Knowledge Pods and MCP servers, and GitHub work in Chat covers reviews, issues, pull requests, failed checks and releases. MemoriaViva has a new window and stays off until a person switches on Allow memory.",
+      "internalOnly": false,
+      "observableImpact": true,
+      "defaultPatchNotes": true,
+      "affectedStateStores": ["ui-store-schema", "memory-vault-store", "chat-history"],
+      "stateImpact": [
+        {
+          "store": "ui-store-schema",
+          "description": "UI schema 88 to 105 adds GitHub review receipts, the person's memory switch, one workspace pointer per further Coding Workbench, and the workspace, selection, mode and session facts of Coding runs. Existing Chats, tasks and history carry forward. An installation without a stored memory decision runs without memory until the person switches on Allow memory. A downgrade uses its matching pre-update backup.",
+          "remediation": "no-action-required",
+          "userActionRequired": false
+        },
+        {
+          "store": "memory-vault-store",
+          "description": "Memory vault schema 18 adds a nullable column for the surface on which a fact was learned. Stored memories are kept, also while memory is off. An earlier Keiko refuses a schema-18 vault as newer than it supports.",
+          "remediation": "no-action-required",
+          "userActionRequired": false
+        },
+        {
+          "store": "chat-history",
+          "description": "Stored answers from Knowledge Pods and connected folders lose the copy of memory text they held, and the freed bytes are overwritten. The answers themselves stay.",
+          "remediation": "no-action-required",
+          "userActionRequired": false
+        }
+      ],
+      "userActionRequired": false,
+      "remediation": "no-action-required",
+      "oneClickEligible": true,
+      "releaseNoteBullets": [
+        "Documents: a Chat reads PDF, Word and Excel files in a connected folder, as single files and through a Knowledge Pod, and names a file it cannot read together with the reason. #4757",
+        "MemoriaViva is off until you switch on Allow memory in its window. This also applies to Coding, which read project memory without asking before. Stored memories are kept. #4214",
+        "MemoriaViva: one window to see, search, correct, pin and delete what Keiko knows, and stored answers no longer keep a copy of memory text. #4214",
+        "Parallel work: up to five Chats and Coding Workbenches are open at once, each with its own run. #4681",
+        "Slow gateways: Keiko keeps waiting while a connection is alive, shows a calm notice and the model's speed, and lets you cancel at any time. #4689",
+        "Coding Workbench: OpenCode 2.5.1, Knowledge Pods and MCP servers in a run, a composer shared with Chat, and runs that stay in one language, German or English. #4679",
+        "Coding Workbench: a missing model selection is named as the reason a run cannot start, and Undo, Pull and Retry act on the run they belong to. #4682",
+        "GitHub in Chat: create and edit issues and pull requests, review with team templates, reply to threads, merge after confirmation, and manage branches and local Git. #4613",
+        "GitHub: analyse failed checks, re-run them, read and publish releases, and audit reviews across pull requests. #4617",
+        "Repositories: remove a repository from Keiko without touching its files, and register a folder again after you moved it. #4666",
+        "MCP servers: Keiko sets aside only the tools it cannot use and keeps the server's other tools. #4663",
+        "Security: Keiko's browser routes require the paired browser session, and the repository relay, the read-only terminal and the voice connections check their input more strictly. #4673"
+      ],
+      "review": {
+        "status": "reviewed",
+        "reviewer": "release-owner",
+        "reviewedAt": "2026-12-17",
+        "humanApproved": true,
+        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4774#7792869918",
+        "rationale": "On 2026-12-17 the repository owner ordered the 1.5.16 patch release without the fix for #4774 and with MemoriaViva off by default. The preparation pull request merges only after the required checks pass on its exact head with no open review conversation; the owner starts the governed release workflow."
+      }
     }
   ]
 }

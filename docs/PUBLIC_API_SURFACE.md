@@ -1,4 +1,4 @@
-# Public API surface — 1.5.15
+# Public API surface — 1.5.16
 
 This document summarizes the current approved customer-facing surface for
 `@oscharko-dev/keiko`. It is current-state only: the heading names the product version whose surface
@@ -112,10 +112,13 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 
 ## Stability notes
 
-- 1.5.15: CLI entrypoints and UI stores are unchanged. The root barrel only adds exports: the
-  document port of the connected-folder tool (`ConnectedFolderDocuments`, `ConnectedDocumentRead`,
-  `ScopeDocumentSearch`, `searchScopeDocuments`, `connectedDocumentLines`,
-  `rankConnectedDocumentLines`) (#4757). The
+- 1.5.16: CLI entrypoints are unchanged. The root barrel only adds exports: the document port of the
+  connected-folder tool (`ConnectedFolderDocuments`, `ConnectedDocumentRead`, `ScopeDocumentSearch`,
+  `searchScopeDocuments`, `connectedDocumentLines`, `rankConnectedDocumentLines`) (#4757). The
+  `@oscharko-dev/keiko-contracts` barrel adds the Coding run selection, run memory, Chat model status
+  and launcher secret exports, and drops the retired memory proposal, consolidation and health scan
+  wire types (#4214, #4681, #4679).
+- 1.5.15: CLI entrypoints, root exports and UI stores are unchanged. The
   `@oscharko-dev/keiko-contracts` barrel adds the `GitHubChatToolAuthoritySubject` type for the
   GitHub connector. The new private package `@oscharko-dev/keiko-connector-runtime`, split out
   of the server in #4618, is bundled like the other workspace packages.
