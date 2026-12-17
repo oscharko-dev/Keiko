@@ -77,6 +77,20 @@ export const HELP_EXCLUSIONS: Readonly<
   pdfCitationPreview: "deferred",
 };
 
+/** The guide topic of each Help window among `ids`, read before they close. */
+export function helpTopicsByWindowId(
+  ids: readonly string[],
+  windowsById: ReadonlyMap<string, Pick<AppWindow, "type" | "cfg">>,
+): ReadonlyMap<string, HelpTopic> {
+  const topics = new Map<string, HelpTopic>();
+  for (const id of ids) {
+    const win = windowsById.get(id);
+    const topic = win?.type === "help" ? win.cfg["topic"] : undefined;
+    if (isHelpTopic(topic)) topics.set(id, topic);
+  }
+  return topics;
+}
+
 export function helpTopicForWindow(type: WindowType): HelpTopic | null {
   if (isHelpTopic(type)) return type;
   return (RELATED_WINDOW_TOPICS as Partial<Record<WindowType, HelpTopic>>)[type] ?? null;

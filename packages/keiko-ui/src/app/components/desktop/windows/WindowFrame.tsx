@@ -54,7 +54,8 @@ import {
   localizedWindowInstanceTitle,
   type HelpTopic,
 } from "../help/helpTopics";
-import { openWindowHelp, type WindowHelpTrigger } from "../help/openWindowHelp";
+import { loadHelpModule } from "../help/loadHelpModule";
+import type { WindowHelpTrigger } from "../help/openWindowHelp";
 import helpStyles from "../help/WindowFrameHelp.module.css";
 import { startingProjectRoot } from "./startingProjectRoot";
 import { useHeaderFocusContinuity } from "./useHeaderFocusContinuity";
@@ -903,7 +904,7 @@ function openHelpForInteraction(
   trigger: WindowHelpTrigger,
 ): void {
   noteWindowInteraction();
-  openWindowHelp(api, topic, trigger);
+  void loadHelpModule().then((help) => help?.openWindowHelp(api, topic, trigger));
 }
 
 // Only a window showing its content offers its guide; a compact or "too small" body does not.

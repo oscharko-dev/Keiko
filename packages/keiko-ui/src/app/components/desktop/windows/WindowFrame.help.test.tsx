@@ -104,21 +104,26 @@ describe("WindowFrame help button", () => {
     const add = vi.fn(() => "help");
     renderFrame("localKnowledge", add);
     fireEvent.click(await screen.findByRole("button", { name: helpLabel("localKnowledge") }));
-    expect(add).toHaveBeenCalledWith("help", { topic: "localKnowledge" });
+    // The guide opens once the lazy help module is in, outside the first page load.
+    await vi.waitFor(() => {
+      expect(add).toHaveBeenCalledWith("help", { topic: "localKnowledge" });
+    });
   });
 
-  it("opens the guide with F1 from anywhere inside the window", () => {
+  it("opens the guide with F1 from anywhere inside the window", async () => {
     const add = vi.fn(() => "help");
     const section = renderFrame("files", add);
     const inner = section.querySelector<HTMLElement>("[data-window-body]");
     if (inner === null) throw new Error("window body not rendered");
     const f1 = createEvent.keyDown(inner, { key: "F1" });
     fireEvent(inner, f1);
-    expect(add).toHaveBeenCalledWith("help", { topic: "files" });
     expect(f1.defaultPrevented).toBe(true);
+    await vi.waitFor(() => {
+      expect(add).toHaveBeenCalledWith("help", { topic: "files" });
+    });
   });
 
-  it("keeps the Help window in front when F1 follows a click into a text field", () => {
+  it("keeps the Help window in front when F1 follows a click into a text field", async () => {
     vi.useFakeTimers();
     try {
       const add = vi.fn(() => "help");
@@ -142,7 +147,10 @@ describe("WindowFrame help button", () => {
       field.focus();
       fireEvent.keyDown(field, { key: "F1" });
       vi.runAllTimers();
-      expect(add).toHaveBeenCalledWith("help", { topic: "files" });
+      vi.useRealTimers();
+      await vi.waitFor(() => {
+        expect(add).toHaveBeenCalledWith("help", { topic: "files" });
+      });
       expect(activateWindow).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();

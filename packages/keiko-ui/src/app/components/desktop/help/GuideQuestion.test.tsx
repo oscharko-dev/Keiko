@@ -5,7 +5,8 @@ import type {
   HelpAnswerResponseWire,
   HelpAnswerSourceWire,
 } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
-import { ApiError, askHelpQuestion } from "@/lib/api";
+import { ApiError } from "@/lib/api";
+import { askHelpQuestion } from "./helpAnswerApi";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { translateOptionalWidget } from "@/lib/optional-widget-i18n";
 import { useOptionalChatSessionCatalog } from "../context/ChatSessionContext";
@@ -17,10 +18,7 @@ vi.mock("@/lib/client-diagnostics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/client-diagnostics")>()),
   reportClientDiagnostic: vi.fn(),
 }));
-vi.mock("@/lib/api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/api")>()),
-  askHelpQuestion: vi.fn(),
-}));
+vi.mock("./helpAnswerApi", () => ({ askHelpQuestion: vi.fn() }));
 vi.mock("../context/ChatSessionContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../context/ChatSessionContext")>()),
   useOptionalChatSessionCatalog: vi.fn(),

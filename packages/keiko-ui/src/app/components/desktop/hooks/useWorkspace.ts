@@ -102,7 +102,8 @@ import { chatConnectedScopeIdentity } from "@oscharko-dev/keiko-contracts/bff-wi
 import { DEFAULT_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { connectedScopeFingerprint } from "./workspaceScopeIdentity";
 import { findWindowByIdentity, windowIdentity } from "./windowIdentity";
-import { helpTopicsByWindowId, reportHelpWindowsClosed } from "../help/openWindowHelp";
+import { helpTopicsByWindowId } from "../help/helpTopics";
+import { loadHelpModule } from "../help/loadHelpModule";
 import { protectWorkspaceLayout, useWorkspaceLayoutLock } from "./useWorkspaceLayoutLock";
 import { useBeforeDraftUnload } from "./useChatDraft";
 import {
@@ -3349,7 +3350,8 @@ export function useWorkspace(
         current,
       );
       const closed = await closeGuardedWindows(targets);
-      reportHelpWindowsClosed(closed, helpTopics);
+      if (helpTopics.size > 0)
+        void loadHelpModule().then((help) => help?.reportHelpWindowsClosed(closed, helpTopics));
       return closed;
     },
     [closeGuardedWindows, winsRef],

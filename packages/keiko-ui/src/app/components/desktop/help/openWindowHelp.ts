@@ -2,8 +2,7 @@ import type { ClientWindowHelpEvidence } from "@oscharko-dev/keiko-contracts/run
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import type { WorkspaceApi } from "../hooks/useWorkspace.types";
-import type { AppWindow } from "../windows/types";
-import { isHelpTopic, type HelpTopic } from "./helpTopics";
+import type { HelpTopic } from "./helpTopics";
 
 const STAGE = "window help";
 
@@ -43,20 +42,6 @@ export function openWindowHelp(
   const id = api.add("help", { topic });
   reportHelpStage(correlationId, windowHelp, id === null ? "unavailable" : "applied");
   return id;
-}
-
-/** The guide topic of each Help window among `ids`, read before they close. */
-export function helpTopicsByWindowId(
-  ids: readonly string[],
-  windowsById: ReadonlyMap<string, Pick<AppWindow, "type" | "cfg">>,
-): ReadonlyMap<string, HelpTopic> {
-  const topics = new Map<string, HelpTopic>();
-  for (const id of ids) {
-    const win = windowsById.get(id);
-    const topic = win?.type === "help" ? win.cfg["topic"] : undefined;
-    if (isHelpTopic(topic)) topics.set(id, topic);
-  }
-  return topics;
 }
 
 /** Records that the Help windows among `closedIds` left the workspace. */
