@@ -196,12 +196,12 @@ describe("browser handoff page", () => {
       const page = fileURLToPath(writeBrowserHandoffPage(directory, PAIRING_URL));
       const writtenAtMs = statSync(page).mtimeMs;
       vi.advanceTimersByTime(61_000);
-      sweepBrowserHandoffPages(directory, writtenAtMs + 61_000, nullSecurityLogSink);
+      sweepBrowserHandoffPages(directory, writtenAtMs + 61_000, nullSecurityLogSink());
       expect(existsSync(page)).toBe(true);
       sweepBrowserHandoffPages(
         directory,
         writtenAtMs + CODING_APP_SESSION_PAIRING_MAX_AGE_MS,
-        nullSecurityLogSink,
+        nullSecurityLogSink(),
       );
       expect(existsSync(page)).toBe(false);
     } finally {
