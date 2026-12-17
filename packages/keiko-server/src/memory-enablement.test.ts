@@ -19,7 +19,15 @@ import {
   memoryTurnEnabled,
   resolveMemoryOperatorSwitch,
 } from "./memory-enablement.js";
-import type { CodingRuntimeProjectMemoryPort } from "./coding-runtime/codingRuntimeProjectMemory.js";
+import {
+  codingRuntimeProjectMemoryScopes,
+  type CodingRuntimeProjectMemoryPort,
+} from "./coding-runtime/codingRuntimeProjectMemory.js";
+import {
+  addProjectFact,
+  PROJECT_FACT_BODY,
+  PROJECT_FACT_ID,
+} from "./coding-runtime/test-support/projectMemory.js";
 import type { RouteContext } from "./routes.js";
 import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
@@ -153,6 +161,30 @@ describe("memory enablement", () => {
       expect(memoryTurnEnabled(deps, { enabled: false })).toBe(false);
       expect(coding.isEnabled?.()).toBe(true);
       expect(memoryLearningState(deps)).toBe("on");
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  // The proof through the product's own wiring: a stored fact reaches a Coding run only once allowed.
+  it("gives a Coding run no stored memory until the person allows it", async () => {
+    const { deps } = start(stateDirectory());
+    try {
+      if (deps.memoryVault === undefined) throw new Error("Missing memory vault");
+      addProjectFact(deps.memoryVault, "/repo", PROJECT_FACT_ID, PROJECT_FACT_BODY);
+      const coding = codingProjectMemory(deps);
+      const request = {
+        runId: "run-undecided",
+        taskIntent: "format the repository with Prettier",
+        scopes: codingRuntimeProjectMemoryScopes("/repo"),
+      };
+      const nothing = { text: "", includedMemoryIds: [] };
+      expect(await coding.getContextForRun(request)).toEqual(nothing);
+      expect(await coding.recallForRun?.(request)).toEqual(nothing);
+
+      await handlePutMemoryEnablement(enablementRequest('{"enabled":true}'), deps);
+      expect((await coding.getContextForRun(request)).includedMemoryIds).toEqual([PROJECT_FACT_ID]);
+      expect((await coding.recallForRun?.(request))?.includedMemoryIds).toEqual([PROJECT_FACT_ID]);
     } finally {
       await deps.dispose?.();
     }

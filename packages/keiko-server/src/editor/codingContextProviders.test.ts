@@ -56,7 +56,7 @@ import { editorAgentRegistry } from "./agentSessionRegistry.js";
 import { buildLocalKnowledgeScope } from "./localKnowledgeRetrieval.js";
 import type { GitHubCodeContextApiPort } from "../coding-context/githubCodeContextConnector.js";
 import type { JiraCodeContextHttpPort } from "../coding-context/jiraCodeContextConnector.js";
-import { withMemoryAllowed } from "../test-support/memory-on-store.js";
+import { stateMemoryDecision, withMemoryAllowed } from "../test-support/memory-on-store.js";
 
 const tmpDirs: string[] = [];
 const vaults: MemoryVaultStore[] = [];
@@ -790,17 +790,18 @@ describe("runMemoryProvider", () => {
 
   // #4214: the editor's coding-context route retrieves nothing while memory is switched off.
   it.each([
-    ["operator off", { memoryOperatorSwitch: "off" as const }, false],
-    ["operator invalid", { memoryOperatorSwitch: "invalid" as const }, false],
-    ["person off", {}, true],
-  ])("omits memory as denied and retrieves nothing when %s", async (_name, extra, personOff) => {
+    ["operator off", { memoryOperatorSwitch: "off" as const }, "allowed" as const],
+    ["operator invalid", { memoryOperatorSwitch: "invalid" as const }, "allowed" as const],
+    ["person off", {}, "off" as const],
+    ["person undecided", {}, "undecided" as const],
+  ])("omits memory as denied and retrieves nothing when %s", async (_name, extra, decision) => {
     const vault = makeVault();
     insertMemory(vault, "switched-off-memory", "Prefer strict mode in this project.", {
       kind: "project",
       projectId: CONNECTED_PROJECT_ROOT as ProjectId,
     });
     const deps = { ...baseDeps({ memoryVault: vault }), ...extra };
-    if (personOff) deps.store.writeMemoryPersonSetting(false);
+    stateMemoryDecision(deps.store, decision);
     const outcome = await runMemoryProvider(providerCtx({ deps }), { queryText: undefined });
     expect(outcome.excerpts).toEqual([]);
     expect(outcome.omission).toEqual({ sourceKind: "memory", reason: "denied" });

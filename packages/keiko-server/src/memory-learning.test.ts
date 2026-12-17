@@ -50,7 +50,7 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
-import { withMemoryAllowed } from "./test-support/memory-on-store.js";
+import { stateMemoryDecision, withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const USER_SAID = "User said:\n";
 
@@ -498,6 +498,18 @@ describe("memory learning passes", () => {
     );
     expect(learner.calls()).toBe(1);
     expect(bodies(deps, chat)).toEqual(["I prefer tables for numbers."]);
+  });
+
+  it("learns nothing while the person has never decided", async () => {
+    const learner = fakeLearner();
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    expect(deps.store.memoryLearning?.hasPendingMarkedUser(chat.chatId)).toBe(true);
+    stateMemoryDecision(deps.store, "undecided");
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(learner.calls()).toBe(0);
+    expect(bodies(deps, chat)).toEqual([]);
   });
 
   // An unreadable setting is a fault, not the person's decision: nothing is learned while it lasts,

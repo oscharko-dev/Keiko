@@ -255,7 +255,7 @@ The records are body-free: counts, statuses, hashes and closed values, never a f
 | Chat                  | Yes, when on for the chat: profile and recall as above                                                                                                                            | Yes: explicit statements at once, the rest in passes |
 | Grounded answers      | Yes: the same `buildMemoryResult`; profile and recalled memories sit after the question (`grounded-qa.ts`)                                                                        | Yes: the same capture and learning marks             |
 | Voice                 | Through the Chat pipeline on the final transcript; the realtime session receives no memory (`voice-realtime.ts`, [ADR-0154](../adr/ADR-0154-canonical-twin-voice-pipeline.md) D5) | As a typed turn                                      |
-| Coding Workbench      | Yes: `project` and `workspace` scopes of the repository root, 2,000 tokens, with a per-run switch that is on by default (`codingRuntimeProjectMemory.ts`)                         | No                                                   |
+| Coding Workbench      | Yes: `project` and `workspace` scopes of the repository root, 2,000 tokens, while **Allow memory** is on; no per-run control (`codingRuntimeProjectMemory.ts`)                    | No                                                   |
 | Editor coding context | Yes: `project` scope of the root, at most 8 entries, one source among others (`codingContextProviders.ts`)                                                                        | No                                                   |
 | Workflows             | Bug investigation reads the `project` scope of the workspace root, 2,048 tokens (`bug-investigation/memory.ts`); no other workflow reads memory                                   | No                                                   |
 
@@ -350,7 +350,6 @@ A malformed active retention variable disables only the retention step of the pa
 These are in the plan (epic #4205) but do not exist in the code, so do not look for them:
 
 - project memory as files in the project;
-- memory on by default;
 - a marker on every stored answer that drew on memory (the disclosure covers the latest answer);
 - export and import of memory;
 - episodes;

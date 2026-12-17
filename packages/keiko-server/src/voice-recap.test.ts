@@ -32,7 +32,7 @@ import {
   createVoiceRecapContentAttestationStore,
   type VoiceRecapContentAttestationStore,
 } from "./voice-recap-provenance.js";
-import { withMemoryAllowed } from "./test-support/memory-on-store.js";
+import { stateMemoryDecision, withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const CHAT_MODEL = "chat-model";
 const VOICE_MODEL = "keiko-realtime";
@@ -228,12 +228,13 @@ describe("handleBuildVoiceRecap", () => {
 
   // #4214: a recap writes memories, so it stops with the operator's and the person's switches.
   it.each([
-    ["operator off", { memoryOperatorSwitch: "off" as const }, false],
-    ["operator invalid", { memoryOperatorSwitch: "invalid" as const }, false],
-    ["person off", {}, true],
-  ])("refuses a recap and stores nothing when %s", async (_name, extra, personOff) => {
+    ["operator off", { memoryOperatorSwitch: "off" as const }, "allowed" as const],
+    ["operator invalid", { memoryOperatorSwitch: "invalid" as const }, "allowed" as const],
+    ["person off", {}, "off" as const],
+    ["person undecided", {}, "undecided" as const],
+  ])("refuses a recap and stores nothing when %s", async (_name, extra, decision) => {
     const chat = createChat();
-    if (personOff) store.writeMemoryPersonSetting(false);
+    stateMemoryDecision(store, decision);
     const result = await handleBuildVoiceRecap(
       ctx(recapBody(chat, ["remember that I prefer dark mode"])),
       { ...deps(), ...extra },
