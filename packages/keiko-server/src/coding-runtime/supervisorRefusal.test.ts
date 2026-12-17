@@ -37,5 +37,8 @@ describe("supervisorRefusalFailureCode", () => {
   it("keeps every other start failure on its existing code", () => {
     expect(classifyManagerStartFailure("protocol-schema-mismatch")).toBe("runtime-failed");
     expect(classifyManagerStartFailure("workspace-unqualified")).toBe("workspace-unqualified");
+    expect(classifyManagerStartFailure("runtime-path-lookup-denied")).toBe(
+      "runtime-path-lookup-denied",
+    );
   });
 });

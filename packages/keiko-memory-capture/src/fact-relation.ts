@@ -41,6 +41,8 @@ export const FACT_CHANGE_BASES = [
   "polarity-changed",
   "slot-changed",
   "stated-change",
+  // The person told of something they did or reached whose result holds now (#4792).
+  "completed-change",
   // The person repeated the fact with a new end date (#4212).
   "validity-changed",
   // The person gave a reason for a learned decision it did not have yet (#4697).
@@ -503,11 +505,156 @@ function statesChange(body: string, evidence: string, knownBody: string): boolea
   return factWords(body).filter((word) => hasWord(known, word)).length >= MIN_CLAUSE_WORDS;
 }
 
-function labelledChange(
-  body: string,
-  evidence: string,
-  related: KnownFact,
-): FactRelationDecision | null {
+// A completed change the person tells of themself (#4792) is a closed form: the whole sentence is the
+// change and its new value, with nothing but a time that has passed around it. Anything more may turn
+// it into something else ("I moved to Hamburg for three months", "I joined the Initech waiting list",
+// "I helped Anna who moved to Hamburg", "I wish I moved to Hamburg"), so it ends nothing.
+const MONTH =
+  "(?:january|february|march|april|may|june|july|august|september|october|november|december|januar|februar|marz|mai|juni|juli|oktober|dezember)";
+const WEEKDAY =
+  "(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)";
+const PERIOD = `(?:week|month|year|spring|summer|autumn|fall|winter|woche|monat|jahr|fruhling|sommer|herbst|${MONTH}|${WEEKDAY})`;
+const PASSED_TIME = `(?:${[
+  "just|now|recently|finally|yesterday|today",
+  "gerade|eben|jetzt|nun|kurzlich|neulich|endlich|vorgestern|gestern|heute",
+  String.raw`(?:last|this|(?:letzte|vorige|vergangene|diese)[nrs]?)\s+${PERIOD}`,
+  String.raw`(?:in|im)\s+${MONTH}`,
+  String.raw`(?:on|am)\s+${WEEKDAY}`,
+  String.raw`(?:an?|one|two|three|\d{1,2})\s+(?:day|week|month)s?\s+ago`,
+  String.raw`vor\s+(?:einem|einer|zwei|drei|\d{1,2})\s+(?:tag|woche|monat)(?:en|n)?`,
+].join("|")})`;
+const TIMES = String.raw`(?:${PASSED_TIME}\s+){0,2}`;
+const VALUE = "(.{1,100}?)";
+
+function iDid(verb: string): RegExp {
+  return new RegExp(
+    String.raw`^(?:${PASSED_TIME},?\s+)?i(?:['’]ve|\s+have)?\s+${TIMES}(?:${verb})\s+${VALUE}(?:\s+${PASSED_TIME})?$`,
+    "u",
+  );
+}
+
+function ichHabe(before: string, verb: string): RegExp {
+  const opening = String.raw`(?:ich\s+(?:bin|habe?)|${PASSED_TIME}\s+(?:bin|habe?)\s+ich)`;
+  return new RegExp(String.raw`^${opening}\s+${TIMES}${before}${VALUE}\s+(?:${verb})$`, "u");
+}
+
+const EMPLOYER_CHANGE_RES: readonly RegExp[] = [
+  iDid(String.raw`joined|started\s+(?:working\s+)?(?:at|with|for)`),
+  ichHabe(String.raw`bei\s+`, "angefangen|begonnen|eingestiegen"),
+];
+const HOME_CHANGE_RES: readonly RegExp[] = [
+  iDid(String.raw`(?:moved|relocated)\s+(?:back\s+)?to`),
+  ichHabe(String.raw`nach\s+`, "(?:um)?gezogen"),
+];
+// For the one-at-a-time slots above at the same place; a slot without a form changes only by a stated
+// value of its own.
+const SLOT_CHANGE_RES: readonly (readonly RegExp[])[] = [
+  EMPLOYER_CHANGE_RES,
+  EMPLOYER_CHANGE_RES,
+  HOME_CHANGE_RES,
+  HOME_CHANGE_RES,
+];
+const NUMBER_CHANGE_RES: readonly RegExp[] = [
+  iDid("reached|scored|achieved|attained|hit"),
+  ichHabe("", "erreicht|erzielt|geschafft"),
+];
+const ARTICLES: ReadonlySet<string> = new Set(
+  "a an the der die das den dem ein eine einen einem einer".split(" "),
+);
+
+function plainWords(text: string): readonly string[] {
+  const words = normalizeMemoryText(text).match(/[\p{L}\p{N}]+/gu) ?? [];
+  return words.filter((word) => !ARTICLES.has(word));
+}
+
+// The new values the sentence tells, each only when the state holds every word of it: "the Hamburg
+// office" is not the "Hamburg" the model states.
+function changedValues(
+  sentence: string,
+  state: string,
+  forms: readonly RegExp[],
+): readonly (readonly string[])[] {
+  const told = normalizeMemoryText(sentence)
+    .trim()
+    .replace(/[.!]{1,3}$/u, "");
+  const stated = plainWords(state);
+  return forms
+    .map((form) => plainWords(form.exec(told)?.[1] ?? ""))
+    .filter((value) => value.length > 0 && value.every((word) => hasWord(stated, word)));
+}
+
+// What a known fact may say around its number without naming anything the person left out: "My high
+// score is 124 points" says no more than "I reached 132 points". "My chess high score" does.
+const RECORD_WORDS: readonly string[] = factWords(
+  "high score highscore record best personal rekord bestleistung bestwert punktestand liegt",
+);
+
+function onlyNumber(words: readonly string[]): number | undefined {
+  const numbers = words.filter(isNumberWord);
+  return numbers.length === 1 ? Number(numbers[0]) : undefined;
+}
+
+// A number the person reached replaces a smaller record of the same thing. Everything the known fact
+// names besides its number must stand in the sentence or only say that it is a record, and no other
+// known fact may count the same thing; otherwise it is unclear which number the person means.
+function reachesNumber(
+  sentence: string,
+  state: string,
+  knownBody: string,
+  known: readonly KnownFact[],
+): boolean {
+  if (compareFacts(state, knownBody) !== "number-changed") return false;
+  const before = factWords(knownBody);
+  const changed = unmatched(factWords(state), before);
+  const [older, newer] = [onlyNumber(before), onlyNumber(changed)];
+  if (older === undefined || newer === undefined || newer <= older) return false;
+  return changedValues(sentence, state, NUMBER_CHANGE_RES).some((value) => {
+    const counted = unmatched(value, changed);
+    return (
+      counted.length > 0 &&
+      counted.length < value.length &&
+      unmatched(before, [...value, ...RECORD_WORDS]).every(isNumberWord) &&
+      !known.some((fact) => fact.body !== knownBody && countsToo(fact.body, counted))
+    );
+  });
+}
+
+function countsToo(body: string, counted: readonly string[]): boolean {
+  const words = factWords(body);
+  return words.some(isNumberWord) && counted.every((word) => hasWord(words, word));
+}
+
+function changesSlot(sentence: string, state: string, knownBody: string): boolean {
+  const before = slotValues(knownBody);
+  return slotValues(state).some((value, index) => {
+    const known = before[index];
+    if (value === undefined || known === undefined || sameWords(value, known)) return false;
+    return (
+      value.length > 0 &&
+      changedValues(sentence, state, SLOT_CHANGE_RES[index] ?? []).some((told) =>
+        value.every((word) => hasWord(told, word)),
+      )
+    );
+  });
+}
+
+// "I just reached 132 points" ends "My high score is 124 points" and "I moved to Hamburg" ends "I live
+// in Berlin", although the words share little. Two things must agree: the model states what is true now
+// in the known fact's words ("I live in Hamburg"), and the person's whole sentence tells the change of
+// that very value.
+function completesChange(input: FactRelationInput, knownBody: string): boolean {
+  const { state } = input;
+  if (state === undefined || state === null) return false;
+  const sentence = input.sentence ?? input.evidence;
+  return (
+    reachesNumber(sentence, state, knownBody, input.known) ||
+    changesSlot(sentence, state, knownBody)
+  );
+}
+
+function labelledChange(input: FactRelationInput, related: KnownFact): FactRelationDecision | null {
+  const { body } = input;
+  const evidence = changeEvidence(input.evidence, input.remark);
   if (!sameSubject(body, related.body) || addsRatherThanReplaces(evidence)) return null;
   // A model label alone replaces only a one-at-a-time value; anything else needs a stated change.
   if (
@@ -523,12 +670,17 @@ function labelledChange(
   ) {
     return { kind: "supersede", factId: related.id, basis: "stated-change" };
   }
+  if (completesChange(input, related.body)) {
+    return { kind: "supersede", factId: related.id, basis: "completed-change" };
+  }
   return null;
 }
 
 export interface FactRelationInput {
   readonly body: string;
   readonly evidence: string;
+  // The whole sentence the evidence stands in; without it the evidence is the sentence.
+  readonly sentence?: string;
   readonly label: FactRelationLabel;
   // The known fact the model named, when it named one.
   readonly related?: KnownFact;
@@ -536,6 +688,8 @@ export interface FactRelationInput {
   // The person's sentence just before the evidence. A bare remark there ("Das war falsch.") states
   // the change the fact itself does not mention.
   readonly remark?: string | undefined;
+  // What is true now, as the model states it, when the person told of something they did or reached.
+  readonly state?: string | null;
 }
 
 // A remark that states a change and no fact of its own: "Das war falsch.", "Korrektur:".
@@ -561,12 +715,12 @@ export function decideFactRelation(input: FactRelationInput): FactRelationDecisi
 }
 
 function relationOf(input: FactRelationInput): FactRelationDecision {
-  const { body, evidence, label, related, known, remark } = input;
+  const { body, evidence, label, related, known } = input;
   const certain = deterministicRelation(body, evidence, known);
   if (certain !== null) return certain;
   if (related === undefined) return { kind: "new" };
   if (label === "update" || label === "contradiction") {
-    return labelledChange(body, changeEvidence(evidence, remark), related) ?? { kind: "new" };
+    return labelledChange(input, related) ?? { kind: "new" };
   }
   // A "same" label the words do not prove is a new fact (#4698): keeping a fact twice is visible and
   // deletable, a dropped value is lost.

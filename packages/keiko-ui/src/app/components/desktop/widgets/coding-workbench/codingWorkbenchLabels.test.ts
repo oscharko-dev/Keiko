@@ -344,6 +344,7 @@ describe("eventDetail auxiliary outcome", () => {
       "codingWorkbench.event.failure.runtime-supervisor-image-path",
     ],
     ["runtime-supervisor-refused", "codingWorkbench.event.failure.runtime-supervisor-refused"],
+    ["runtime-path-lookup-denied", "codingWorkbench.event.failure.runtime-path-lookup-denied"],
   ] as const)("renders a run that failed with %s as %s", (failureCode, key) => {
     const settled = runtimeEvent({ kind: "status", state: "failed", failureCode });
     expect(eventTitle(settled, t)).toBe("codingWorkbench.event.runFailed");
@@ -1286,6 +1287,10 @@ describe("visibleAlert mutation failures (F-09a)", () => {
       "CODING_RUNTIME_RUNTIME_SUPERVISOR_REFUSED",
       "codingWorkbench.event.failure.runtime-supervisor-refused",
     ],
+    [
+      "CODING_RUNTIME_RUNTIME_PATH_LOOKUP_DENIED",
+      "codingWorkbench.event.failure.runtime-path-lookup-denied",
+    ],
     ["CODING_RUNTIME_NATIVE_MEMORY_BOUND", "codingWorkbench.event.failure.native-memory-bound"],
     ["CODING_RUNTIME_NATIVE_PROCESS_BOUND", "codingWorkbench.event.failure.native-process-bound"],
     [
@@ -1325,6 +1330,7 @@ describe("visibleAlert mutation failures (F-09a)", () => {
         "RUNTIME_SUPERVISOR_NO_DESKTOP",
         "RUNTIME_SUPERVISOR_IMAGE_PATH",
         "RUNTIME_SUPERVISOR_REFUSED",
+        "RUNTIME_PATH_LOOKUP_DENIED",
       ].map((name) => `CODING_RUNTIME_${name}`);
       for (const code of codes) {
         const alert = visibleAlert(failedMutationState(undefined, code), real, false);

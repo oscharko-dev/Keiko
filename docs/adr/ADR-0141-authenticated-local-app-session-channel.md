@@ -709,6 +709,26 @@ project working directory, state directory, and gateway configuration environmen
 Platform browser openers receive only the allowlisted OS session environment. The launcher secret,
 launch identity, and provider credentials never enter the browser process tree.
 
+**Opener delivery (amended 2026-12-17).** No browser opener receives the pairing URL as an
+argument. One rule, `browserHandoffUrl` in keiko-security, decides what it receives instead, for
+`keiko start`/`restart`, the running UI's browser request, the server's Connect browser action,
+`dev:start` and the portable review harness alike. On macOS and Linux it is the `file:` URL of a
+one-shot owner-only page in Keiko's state that forwards to the pairing URL, because a confined run
+there can read other processes' arguments (`KERN_PROCARGS2`) but not that directory. On Windows it
+is the loopback URL itself, read by the fixed PowerShell opener from its standard input: managed
+browsers commonly refuse `file:` pages by policy, which left Keiko impossible to open, and the page
+added no protection there. A Windows Coding run is confined in an AppContainer without a network
+capability (ADR-0043 D21), which cannot open another process of the user to read its command line
+and cannot reach the human port (`scripts/testing/test-windows-relay-confinement.mjs` proves both
+against a canary, with an unconfined positive control). Accepted residual risk, named precisely: on
+Windows the URL is in the browser's own command line while that process starts, where a process of
+the same user running outside an AppContainer (a language server, a Git hook, a verification step
+without the step supervisor) could read it, exactly as it could read an owner-private page. Such a
+process obtains at most the one attestation, single-use and fresh for 30 s, and a stolen redemption
+leaves the person's window visibly unpaired. The opener itself still starts the inbox PowerShell
+host as since #4358; script-host restrictions of hardened hosts are measured in the hardened-browser
+lab. `security.browser-handoff.delivery` records the decision (`handoff-page` or `opener-stdin`).
+
 `cli.lifecycle.browser-handoff` records the headless/requested/delegated/failed/refused/restart-required
 outcome and whether the hand-off
 carried an attestation, without recording the URL, fragment, cookies, or secret.

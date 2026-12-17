@@ -103,7 +103,8 @@ export type {
 const DEFAULT_STATUS_MAX_BYTES = 512 * 1024;
 const DEFAULT_DIFF_MAX_BYTES = 128 * 1024;
 export const DEFAULT_MAX_CHANGES = 500;
-const DEFAULT_TIMEOUT_MS = 5_000;
+// Long enough for a healthy read on a stalled machine; it only ends a Git that hangs.
+const DEFAULT_TIMEOUT_MS = 30_000;
 
 export interface GitRouteOptions {
   readonly runner?: GitProcessRunner | undefined;

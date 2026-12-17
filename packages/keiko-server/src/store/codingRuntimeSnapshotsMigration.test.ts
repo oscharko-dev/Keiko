@@ -498,6 +498,42 @@ describe("the persisted Wake fence reason", () => {
   });
 });
 
+describe("V106 denied path lookup (#4774)", () => {
+  it("denies the cause at v105 and admits it after v106, keeping every later column", () => {
+    const db = databaseAtVersion(105);
+    db.exec(`UPDATE coding_runtime_snapshots SET stop_cause = 'server-shutdown-working',
+      workbench_slot = 2, workspace_id = 'workspace-1', start_selection = '{}',
+      allowed_mode = 'supervised-coding', admitted_identities = '[]',
+      fresh_session_reason = 'wake-predecessor-fenced', fresh_history_dispatched = 1
+      WHERE run_id = 'run-1'`);
+    const row = (): unknown =>
+      db.prepare("SELECT * FROM coding_runtime_snapshots WHERE run_id = 'run-1'").get();
+    const shape = (): unknown => [
+      tableDefinition(db),
+      db.prepare("PRAGMA table_info(coding_runtime_snapshots)").all(),
+      db
+        .prepare(
+          "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'coding_runtime_snapshots' ORDER BY name",
+        )
+        .all(),
+    ];
+    const before = { row: row(), shape: shape() };
+    expect(() => {
+      settle(db, "runtime-path-lookup-denied");
+    }).toThrow(/CHECK constraint failed/u);
+
+    runMigrations(db);
+
+    expect({ row: row(), shape: shape() }).toEqual(before);
+    settle(db, "runtime-path-lookup-denied");
+    expect(() => {
+      settle(db, "runtime-path-lookup-invented");
+    }).toThrow(/CHECK constraint failed/u);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM chat_tool_mutations").get()).toEqual({ n: 1 });
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+});
+
 // The stored CREATE TABLE text with the one part V81 is allowed to change taken out.
 // The columns v83 and v85 appended to the table; the V81 and V82 rebuilds are judged without it.
 const LATER_COLUMNS = [

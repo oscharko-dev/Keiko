@@ -7,9 +7,10 @@ which lever is left. The measurements behind every claim are in
 
 ## The rule that nothing below may bend
 
-A review conversation is resolved **only** after its finding was fixed and the producing reviewer
-accepted the new head. No automation, bulk action, timer, dismissal, override, or scheduled sweep in
-this repository resolves a conversation, and none may be added. Resolution is an ADR-0135 merge
+A review conversation is resolved **only** after its finding was fixed, or refuted with evidence,
+and the producing reviewer accepted that outcome on the current head. No automation, bulk action,
+timer, dismissal, override, or scheduled sweep in this repository resolves a conversation, and none
+may be added. Resolution is an ADR-0135 merge
 precondition; converting it into a process step would turn a settlement guarantee into a formality.
 
 ## What the measurement changed about the diagnosis
@@ -29,7 +30,8 @@ the wall clock.
 
 - **CodeRabbit:** conditional request-changes review on every `dev` pull request and new push; quota
   can omit a current-head review. An omitted review creates no required status, but every emitted
-  inline finding blocks until repaired and its conversation is resolved. Review-body and summary
+  inline finding blocks until it is repaired, or refuted with evidence that CodeRabbit accepts on the
+  current head, and its conversation is resolved. Review-body and summary
   output remains advisory because it has no resolvable native thread. Never use ignore,
   bulk-resolve, dismissal, or bypass controls.
 - **SonarCloud:** native gate plus issues that may sit below summary thresholds. Query the PR issue
@@ -48,15 +50,21 @@ waiting for unpublished producers costs.
 
 ## Agent reaction SLO
 
-**When a review finding is published on the current head, the delivering agent pushes one repair
-within 10 minutes of its appearance.** Auto-merge arming is not a prerequisite for that clock.
+**When a review finding is published on the current head, the delivering agent reacts within 10
+minutes of its appearance: one pushed repair carrying every real finding, and an evidenced refutation
+in the thread of each false one (no push when every finding is false).** A refutation settles only
+when the producing reviewer accepts it on the current head. Auto-merge arming is not a
+prerequisite for that clock.
 
 This formalizes the proactive-monitoring practice that already exists as an operating habit. It is an
 SLO, not a gate: nothing fails a check because a reaction was slow. Its measurement hook is the
 `in-SLO` column of `npm run report:settlement-latency` (counts produced by the reporter, never a
-hand-restated percentage). A repair round yields a sample only when a finding was actually published
-while the previous head was live — a round pushed for any other reason (a rebase, a merge from `dev`,
-an author-initiated change) answered no finding and is deliberately left unmeasured, so the reaction
+hand-restated percentage). The reporter times a published finding against the next head CI
+observed, whatever that head was pushed for. It cannot see a refutation-only reaction, so such a
+reaction is timed against the next push that follows it, even an unrelated one; read the column as
+the repair-push measure it is. A repair round yields a sample only when a finding was actually published
+while the previous head was live — a round with no such finding (a rebase, a merge from `dev`, an
+author-initiated change on a quiet head) is deliberately left unmeasured, so the reaction
 figures are never diluted by rounds that had nothing to react to. Adherence is therefore visible per
 pull request and in the cohort median over the rounds that did answer something.
 
@@ -74,12 +82,13 @@ Every enabled reviewer is configured to re-run on each ready pull-request update
 review does not bind a new SHA.
 
 **Harvest window.** From the first finding published on a head, the delivering agent has 10 minutes
-to push one repair. During that window it enumerates every finding already published by every
-producer into that one head. It does not wait for CI to turn green or for a reviewer that has not
-yet spoken. A
-finding that appears after the head is pushed starts a new 10-minute window on the new head.
+to react: it pushes one repair that carries every real finding already published by every producer,
+and answers each false finding with an evidenced refutation in its thread. When every finding is
+false, the reaction is the refutations alone and no head is pushed. The agent does not wait for CI
+to turn green or for a reviewer that has not yet spoken. A finding that appears after the head is
+pushed starts a new 10-minute window on the new head.
 
-If the same session cannot push the repair within 10 minutes, the next agent that touches the pull
+If the same session cannot react within 10 minutes, the next agent that touches the pull
 request starts from CI logs, Sonar issues, and unresolved threads immediately.
 
 ## The remaining lever, reserved to the owner

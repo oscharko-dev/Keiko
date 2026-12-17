@@ -1796,6 +1796,12 @@ jobs:
         # and descriptor inspection, and have the bundled npm read the protected file, on a genuine
         # Windows host; the suite is skipped everywhere else.
         run: node node_modules/vitest/vitest.mjs run packages/keiko-verification/src/registryEgressUserconfig.windows.real.test.ts
+      - name: Verify the browser opener's stdin handoff on Windows
+        if: runner.os == 'Windows'
+        # ADR-0141: the pairing URL reaches the inbox PowerShell opener on standard input, never in
+        # its arguments, and Windows writes no `file:` handoff page that a managed browser may refuse.
+        # The real host runs the production program with `Start-Process` echoed instead of started.
+        run: node node_modules/vitest/vitest.mjs run packages/keiko-security/src/windows-url-opener.windows.real.test.ts
       - name: Verify Windows path and watch pins
         if: runner.os == 'Windows'
         # Each of these pins proves a Windows-only form (letter case, host separators, a watched

@@ -140,6 +140,8 @@ before you change that area.
   dialog asks only for a name.
 - **Memory is off until a person allows it (2026-12-17):** without a stored **Allow memory** decision
   no surface recalls or learns; `memory-enablement.ts` decides it once (ADR-0146 D4e).
+- **Keiko answers in the language of the question (2026-12-17):** every Chat answer prompt takes
+  `ANSWER_LANGUAGE_RULE` from `keiko-contracts`; the interface language decides nothing (ADR-0107 D4).
 - **Memory logic stays out of the chat path (2026-12-05):** new memory logic goes into the
   `keiko-memory-*` packages or the server's `memory-*.ts` modules behind ports; `chat-handlers.ts`
   and `grounded-qa.ts` call them and decide nothing about memory themselves (#4637).
@@ -555,9 +557,10 @@ growing this always-loaded file. Reviewers use the existing
   any difference; coverage and the full SonarCloud analysis always run on `dev`
   ([ADR-0178](docs/adr/ADR-0178-reuse-proven-tree-evidence-on-integration-runs.md)). Never treat a
   fast `dev` run as permission to leave a pull request unmeasured.
-- **Agent reaction SLO.** Push one repair within 10 minutes of a review finding on the current head,
-  harvesting every already-published finding into that head; do not wait for CI to turn green or for
-  a reviewer that has not yet spoken
+- **Agent reaction SLO.** Within 10 minutes of a review finding on the current head, push one repair
+  that harvests every already-published real finding, and answer each false one with an evidenced
+  refutation in its thread (no push when all are false); do not wait for CI to turn green or for a
+  reviewer that has not yet spoken
   ([`docs/qa/review-settlement.md`](docs/qa/review-settlement.md)).
 - **Branch naming** `type/short-slug` (`feat/…`, `fix/…`, `issue/<n>-…`, `codex/…`, `claude/…`,
   `release/…`). Never work directly on `dev`.
@@ -565,7 +568,8 @@ growing this always-loaded file. Reviewers use the existing
   the PR/issue (`(#1234)`).
 - **Required checks** are listed in [`CONTRIBUTING.md`](CONTRIBUTING.md), which is authoritative.
   CodeRabbit reviews every push; its status is not required, but every inline finding blocks until
-  repaired and its conversation resolved. Qodo (ADR-0167), Keiko for Quality (ADR-0176) and the
+  repaired, or refuted with evidence that CodeRabbit accepts on the current head, and its
+  conversation resolved. Qodo (ADR-0167), Keiko for Quality (ADR-0176) and the
   ADR-0169 dashboard and paced reviewer are retired; do not reintroduce them.
 - **A review finding thread is never resolved without a reply** — by any agent, human or script,
   including one that only waits for a merge. The resolution carries a **fix reference**

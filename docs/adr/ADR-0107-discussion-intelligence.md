@@ -134,7 +134,10 @@ persisted in compacted history and does not affect the model-gateway layer.
 
 This additive design preserves the invariant that `CONVERSATION_SYSTEM_PROMPT` is the single governed
 immutable contract, and that any future system-prompt expansion remains a deliberate, auditable change
-rather than a mode injection.
+rather than a mode injection. One such change is the answer language (owner decision 2026-12-17,
+#4789): Keiko answers in the language of the question. The sentence lives in
+`ANSWER_LANGUAGE_RULE` (`keiko-contracts` `runtime/answer-language`), and every Chat answer prompt
+(plain, connected files, Knowledge Pods, Chat tools) takes it from there.
 
 ### D5 — No new authority; action intent routes through the existing governed handoff (AC5)
 

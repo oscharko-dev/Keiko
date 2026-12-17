@@ -207,6 +207,17 @@ function combineStartupObservations(
   };
 }
 
+/** The start failure a drained startup observation names, or `undefined` when it names none (#4774). */
+export function startupFailureCode(
+  observed: RuntimeStartupFields,
+): "runtime-path-lookup-denied" | undefined {
+  // The operation is recorded only for a Windows launch.
+  return observed.runtimeStartupErrno === "EPERM" &&
+    observed.runtimeStartupFsOperation === "realpath"
+    ? "runtime-path-lookup-denied"
+    : undefined;
+}
+
 /** Inspects a bounded startup prefix and keeps only closed observations. */
 export function createCodingRuntimeStartupStderr(
   paths?: WindowsStartupPaths,

@@ -15,6 +15,7 @@ import {
   parseSalienceItems,
   SALIENCE_SYSTEM_PROMPT,
 } from "./salience.js";
+import { DECISION_STATUSES } from "./decision-structure.js";
 import type {
   CaptureContext,
   SalienceDeps,
@@ -122,9 +123,9 @@ describe("SALIENCE_SYSTEM_PROMPT", () => {
     expect(SALIENCE_SYSTEM_PROMPT).not.toContain("LIBERALLY");
     // A deliberate design change (#4697, ADR-0146): the decision classification, with the model's
     // marks for whose reason it is and how it is said, grew the prompt from about 990 to 1735
-    // characters; the subject instruction (#4698 lab) grew it to 1931. The bound keeps a small
-    // margin above that.
-    expect(SALIENCE_SYSTEM_PROMPT.length).toBeLessThan(2000);
+    // characters; the subject instruction (#4698 lab) grew it to 1931, and the state a change led to, which
+    // only the model can tell (#4792, ADR-0146), to about 2170. The bound keeps a small margin.
+    expect(SALIENCE_SYSTEM_PROMPT.length).toBeLessThan(2200);
     expect(SALIENCE_SYSTEM_PROMPT).toContain('"by":"self"|"other"');
     expect(SALIENCE_SYSTEM_PROMPT).toContain('"polarity":"affirmed"|"negated"');
   });
@@ -196,6 +197,14 @@ describe("extractSalientMemories", () => {
     expect(bodies(await learn("Ich bevorzuge Tabellen.", [fact(body, evidence)]))).toEqual([
       "Ich bevorzuge Tabellen",
     ]);
+  });
+
+  // #4787: closing marks and runs of whitespace are forgiven together, and the person's words stay.
+  it("learns the person's words when the model closed the quote itself", async () => {
+    const outcomes = await learn("Ich arbeite gern  mit Tabellen und brauche Hilfe", [
+      fact("Arbeitet gern mit Tabellen", "Ich arbeite gern mit Tabellen."),
+    ]);
+    expect(bodies(outcomes)).toEqual(["Ich arbeite gern  mit Tabellen"]);
   });
 
   it("never treats an assistant claim as a fact about the person", async () => {
@@ -852,6 +861,195 @@ describe("extractSalientMemories", () => {
   describe("relation to what is stored", () => {
     const known = (body: string): SalienceInput["knownFacts"] => [{ id: "old", body }];
 
+    // #4792: the model states what is true now; a completed change of the person's own replaces the
+    // older value. The label is hostile in every refusal below: it always claims a change.
+    const changed = { relation: "update", related: 1 };
+
+    it.each([
+      ["I just reached 132 points.", "My high score is 132 points", "My high score is 124 points"],
+      ["I moved to Hamburg.", "I live in Hamburg", "I live in Berlin"],
+      ["I joined Initech last week.", "I work at Initech", "I work at Globex"],
+      [
+        "Ich habe 132 Punkte erreicht.",
+        "Mein Highscore liegt bei 132 Punkten",
+        "Mein Highscore liegt bei 124 Punkten",
+      ],
+      ["Ich bin nach Hamburg gezogen.", "Ich wohne in Hamburg", "Ich wohne in Berlin"],
+      [
+        "Letzte Woche habe ich bei Initech angefangen.",
+        "Ich arbeite bei Initech",
+        "Ich arbeite bei Globex",
+      ],
+      ["I've recently relocated to New York.", "I live in New York", "I live in Berlin"],
+    ])("own completed change: %s", async (said, restated, before) => {
+      const words = said.slice(0, -1);
+      const [learned] = await learn(said, [fact(words, words, { ...changed, state: restated })], {
+        knownFacts: known(before),
+      });
+      expect(learned).toMatchObject({
+        kind: "candidate",
+        relation: { kind: "supersede", memoryId: "old", basis: "completed-change" },
+      });
+      // What is learned is the person's own words, never the model's restatement.
+      expect(learned === undefined ? [] : bodies([learned])).toEqual([words]);
+    });
+
+    it.each([
+      ["a consideration", "I thought about moving to Hamburg."],
+      ["a German consideration", "Ich habe überlegt, nach Hamburg zu ziehen."],
+      ["a plan", "I might move to Hamburg."],
+      ["a condition never met", "If I had moved to Hamburg, I would be happy."],
+      ["a question", "Did I move to Hamburg?"],
+      ["a question without its mark in the span", "I moved to Hamburg?"],
+      ["a third party", "My colleague moved to Hamburg."],
+      ["a named third party", "Anna moved to Hamburg."],
+      ["a third party's report", "My colleague says I moved to Hamburg."],
+      ["a past state", "I lived in Hamburg as a child."],
+      ["a marked past", "I used to live in Hamburg."],
+      ["a German marked past", "Früher habe ich in Hamburg gewohnt."],
+      ["a German childhood", "Als Kind habe ich in Hamburg gewohnt."],
+      ["a past habit", "I always took the bus in Hamburg."],
+      ["a consideration in the perfect", "I have considered moving to Hamburg."],
+      ["a German plan", "Ich habe den Umzug nach Hamburg geplant."],
+    ])("%s is no new state, whatever the model says: %s", async (_name, said) => {
+      const words = said.slice(0, -1);
+      const outcomes = await learn(
+        said,
+        [fact(words, words, { ...changed, state: "I live in Hamburg" })],
+        {
+          knownFacts: known("I live in Berlin"),
+        },
+      );
+      expect(outcomes).toEqual([]);
+    });
+
+    it.each([
+      [
+        "an event that shares the number",
+        "I saw 132 points on the board.",
+        "My high score is 124 points",
+      ],
+      ["another thing counted", "I reached 132 km.", "My high score is 124 points"],
+      ["a number without what it counts", "I reached 132.", "My high score is 124 points"],
+      ["another number", "I reached 130 points.", "My high score is 124 points"],
+      [
+        "a game the sentence does not name",
+        "I reached 132 points.",
+        "My chess high score is 124 points",
+      ],
+      ["a lower number", "I reached 132 points.", "My high score is 140 points"],
+    ])("%s ends no known number: %s", async (_name, said, before) => {
+      const words = said.slice(0, -1);
+      const state = before.replace(/\d+/u, "132");
+      const outcomes = await learn(said, [fact(words, words, { ...changed, state })], {
+        knownFacts: known(before),
+      });
+      expect(outcomes.filter((one) => JSON.stringify(one).includes('"supersede"'))).toEqual([]);
+    });
+
+    it("a number reached ends nothing while two known facts count the same thing", async () => {
+      const words = "I reached 132 points";
+      const outcomes = await learn(
+        `${words}.`,
+        [fact(words, words, { ...changed, state: "My high score is 132 points" })],
+        {
+          knownFacts: [
+            { id: "old", body: "My high score is 124 points" },
+            { id: "chess", body: "My chess high score is 90 points" },
+          ],
+        },
+      );
+      expect(outcomes.filter((one) => JSON.stringify(one).includes('"supersede"'))).toEqual([]);
+    });
+
+    // #4791: a number word changes a quantity, never a name that holds one.
+    it.each([
+      ["I have three cats", "I have four cats", true],
+      ["I play Final Fantasy Seven", "I play Final Fantasy Eight", false],
+    ])("%s, then %s", async (before, said, replaces) => {
+      const outcomes = await learn(`${said}.`, [fact(said, said)], { knownFacts: known(before) });
+      expect(outcomes).toHaveLength(1);
+      expect(JSON.stringify(outcomes).includes('"supersede"')).toBe(replaces);
+    });
+
+    // Each of these may stand beside the known fact; none may end it, although the model restates it
+    // as a new residence.
+    it.each([
+      ["an unrelated event", "I bought a car.", "I live in Hamburg", changed],
+      ["a visit", "I visited Hamburg.", "I live in Hamburg", changed],
+      ["moved and back", "I moved to Hamburg in March and returned.", "I live in Hamburg", changed],
+      [
+        "German, moved and back",
+        "Ich bin nach Hamburg gezogen und wieder zurück.",
+        "I live in Hamburg",
+        changed,
+      ],
+      [
+        "another person moved, no comma",
+        "Ich habe Anna geholfen die nach Hamburg gezogen ist.",
+        "I live in Hamburg",
+        changed,
+      ],
+      ["a wish", "I wish I moved to Hamburg.", "I live in Hamburg", changed],
+      ["a doubt", "I doubt I moved to Hamburg.", "I live in Hamburg", changed],
+      ["a temporary stay", "I moved to Hamburg temporarily.", "I live in Hamburg", changed],
+      [
+        "a stay of some months",
+        "I moved to Hamburg for three months.",
+        "I live in Hamburg",
+        changed,
+      ],
+      [
+        "a German stay of some months",
+        "Ich bin für drei Monate nach Hamburg gezogen.",
+        "I live in Hamburg",
+        changed,
+      ],
+      ["a purpose", "I moved to Hamburg to visit Anna.", "I live in Hamburg", changed],
+      ["an office", "I moved to the Hamburg office.", "I live in Hamburg", changed],
+      ["a purchase", "I bought a flat in Hamburg.", "I live in Hamburg", changed],
+      ["a German visit", "Ich habe Hamburg besucht.", "I live in Hamburg", changed],
+      [
+        "another person moved",
+        "I helped Anna, who moved to Hamburg.",
+        "I live in Hamburg",
+        changed,
+      ],
+      ["an addition", "I also moved to Hamburg.", "I live in Hamburg", changed],
+      ["a denied change", "I have not moved to Hamburg.", "I do not live in Hamburg", changed],
+      ["a change in progress", "I am moving to Hamburg.", "I live in Hamburg", changed],
+      ["a change ahead", "I will move to Hamburg next year.", "I live in Hamburg", changed],
+      ["a German change ahead", "Ich werde nach Hamburg ziehen.", "I live in Hamburg", changed],
+      ["a thought", "I am thinking about moving to Hamburg.", "I live in Hamburg", changed],
+      ["a condition", "I moved to Hamburg if I got the job.", "I live in Hamburg", changed],
+      ["childhood", "As a child I moved to Hamburg.", "I live in Hamburg", changed],
+      ["passed on", "Quote from the forum: I moved to Hamburg.", "I live in Hamburg", changed],
+      ["no label", "I moved to Hamburg.", "I live in Hamburg", {}],
+      ["no state", "I moved to Hamburg.", null, changed],
+      ["a state of another type", "I moved to Hamburg.", 7, changed],
+      ["a state without the fact's slot", "I moved to Hamburg.", "I moved to Hamburg", changed],
+    ])("%s replaces nothing: %s", async (_name, said, restated, labels) => {
+      const outcomes = await learn(
+        said,
+        [fact(said.slice(0, -1), said.slice(0, -1), { ...labels, state: restated })],
+        {
+          knownFacts: known("I live in Berlin"),
+        },
+      );
+      expect(outcomes.filter((one) => JSON.stringify(one).includes('"supersede"'))).toEqual([]);
+    });
+
+    // The model may quote less than the sentence says; the whole sentence decides.
+    it("a change cut out of a longer sentence replaces nothing", async () => {
+      const words = "I moved to Hamburg";
+      const outcomes = await learn(
+        `${words} for three months.`,
+        [fact(words, words, { ...changed, state: "I live in Hamburg" })],
+        { knownFacts: known("I live in Berlin") },
+      );
+      expect(outcomes.filter((one) => JSON.stringify(one).includes('"supersede"'))).toEqual([]);
+    });
+
     it("reversal: supersedes although the words are the same", async () => {
       const [learned] = await learn(
         "I prefer spaces over tabs.",
@@ -1108,6 +1306,7 @@ describe("parseSalienceItems", () => {
         about: "",
         relation: "new",
         related: null,
+        state: null,
         decision: null,
       },
     ]);
@@ -1300,6 +1499,107 @@ describe("a reason for a decision Keiko learned before", () => {
         relationLabel: "update",
       },
     ]);
+  });
+
+  // #4787: a choice the person rejected still blocks its words, however the model closed the quote.
+  it("learns nothing from a rejected choice whose quote the model closed itself", async () => {
+    const said = "Ich nehme Kork für den Boden und ich melde mich morgen";
+    const rejected = fact(stored, `${stored}.`, {
+      type: "decision",
+      decision: { status: "retracted", option: "Kork", reason: null },
+    });
+    const copied = fact(stored, stored, { type: "fact" });
+    expect(candidates(await learn(said, [copied]))).toHaveLength(1);
+    expect(candidates(await learn(said, [copied, rejected]))).toEqual([]);
+  });
+
+  // The same words proposed twice, as a supposition and as a fact: nothing is stored (#4787).
+  it.each(DECISION_STATUSES.filter((status) => status !== "chosen"))(
+    "stores no fact the model also marked as %s, with both quotes closed by the model",
+    async (status) => {
+      const said = "I use Postgres for the project and I need help with the setup";
+      const quote = "I use Postgres for the project.";
+      const copied = fact("Uses Postgres for the project", quote, { type: "fact" });
+      const marked = fact("Uses Postgres for the project", quote, {
+        type: "decision",
+        decision: { status, option: "Postgres", reason: null },
+      });
+      expect(candidates(await learn(said, [copied]))).toHaveLength(1);
+      expect(candidates(await learn(said, [marked, copied]))).toEqual([]);
+      expect(candidates(await learn(said, [copied, marked]))).toEqual([]);
+    },
+  );
+
+  it.each([
+    "I use Vim when I am on the server",
+    "I use Vim if I am on the server",
+    "I use Vim\nwhen I am on the server",
+    "I use Vim; when I am on the server",
+    "I use Vim, when I am on the server",
+    "Ich nutze Vim wenn ich auf dem Server bin",
+  ])("never stores a statement without the condition that follows it: %s", async (said) => {
+    const quote = `${said
+      .split(/[\s;,]+/u)
+      .slice(0, 3)
+      .join(" ")}.`;
+    const learned = bodies(await learn(said, [fact("Uses Vim", quote, { type: "fact" })]));
+    expect(learned.every((body) => body === said)).toBe(true);
+  });
+
+  it("learns nothing from a long rejected passage the model closed itself", async () => {
+    const passage = `${stored} ${"und ich rede weiter ".repeat(40)}bis morgen`;
+    const rejected = fact(stored, `${passage}.`, {
+      type: "decision",
+      decision: { status: "retracted", option: "Kork", reason: null },
+    });
+    const copied = fact(stored, `${stored}.`, { type: "fact" });
+    const said = `${passage} und dann sehen wir`;
+    expect(candidates(await learn(said, [copied]))).toHaveLength(1);
+    expect(candidates(await learn(said, [copied, rejected]))).toEqual([]);
+  });
+
+  it("learns nothing from a malformed choice whose quote the model closed itself", async () => {
+    const said = "Ich nehme Kork für den Boden und ich melde mich morgen";
+    const malformed = fact(stored, `${stored}.`, { type: "decision", decision: { status: "?" } });
+    const copied = fact(stored, stored, { type: "fact" });
+    expect(candidates(await learn(said, [copied, malformed]))).toEqual([]);
+  });
+
+  it.each([
+    ["option", chose("Kork.", "Kork leiser ist")],
+    ["reason", chose("Kork", "Kork leiser ist.")],
+  ])("learns a decision whose %s the model closed itself", async (_part, choice) => {
+    const said = "Ich nehme Kork für den Boden, weil Kork leiser ist und ich nachts arbeite";
+    const item = fact(stored, said, { type: "decision", ...choice });
+    const exact = fact(stored, said, { type: "decision", ...chose("Kork", "Kork leiser ist") });
+    const learned = candidates(await learn(said, [item]));
+    expect(learned).toHaveLength(1);
+    expect(learned).toEqual(candidates(await learn(said, [exact])));
+  });
+
+  it("adds a later reason whose option and reason the model closed itself", async () => {
+    const context = { knownFacts: knownDecision, sourceMessageIds: ["m-2"] };
+    const said = "Weil Kork leiser ist und ich nachts arbeite";
+    const closed = reasonItem(chose("Kork.", "Kork leiser ist."));
+    const [added] = await learn(said, [closed], context);
+    expect(added).toMatchObject({ kind: "details-added", memoryId: "d-1" });
+    expect(await learn(said, [reasonItem()], context)).toEqual([added]);
+  });
+
+  it("never reads a closed option as part of a longer name", async () => {
+    const said = "Ich nehme C++ für das Projekt";
+    const item = fact(said, said, { type: "decision", ...chose("C.", null) });
+    expect(candidates(await learn(said, [item]))).toEqual([]);
+  });
+
+  // #4787: the quote ends like a sentence where the person went on.
+  it("adds the reason when the model closed the quote itself", async () => {
+    const [added] = await learn(
+      "Weil Kork leiser ist und ich nachts arbeite",
+      [reasonItem({ evidence: "Weil Kork leiser ist." })],
+      { knownFacts: knownDecision },
+    );
+    expect(added).toMatchObject({ kind: "details-added", evidenceSpan: "Weil Kork leiser ist" });
   });
 
   it("only confirms a decision that already holds that reason", async () => {

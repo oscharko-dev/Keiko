@@ -393,6 +393,10 @@ doubt Keiko learns too little rather than too much, because nobody approves what
     counts the labels (`subjectSelfCount`, `subjectTeamCount`, `subjectOtherCount`,
     `subjectUnclearCount`) so a lab sees a mislabel.
 - **Admission.** The span appears verbatim in the person's message and ends at a clause boundary.
+  Capture resolves each quote of an answer once, as it enters (`originalSpan`, #4787): evidence,
+  option and reason then hold the person's own words for admission, the veto of a rejected choice,
+  reasons and repeats. Only one full stop that ends the model's quote may be missing from the
+  message; any other difference drops the item.
   A bare announcement such as "Ich habe eine neue Regel für meine Berichte" or "I have a new rule
   for my reports" states no rule content and is dropped as `not-entailed`. A concrete rule,
   restriction or exception in the admitted span is kept under the existing checks. Dropping the
@@ -431,12 +435,26 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   followed by a single value on its line ("Meine Mail: a@b.de") covers that line alone. Tense and
   pronouns are judged on the claim itself, not on its reason or condition, so "Ich nutze Tabellen,
   weil sie übersichtlich sind" stands; a decision, switch or migration made in the past holds now.
+  Every item also carries a typed `state` (#4792, owner decision 2026-12-17): what is true now when
+  the person told of something they did or reached ("I live in Hamburg" for "I moved to Hamburg"),
+  else null. A stated change lets a completed event or a German perfect stand. A marked past
+  ("früher", "used to"), a past habit ("I lived …"), something weighed or planned ("I thought about
+  …", "Ich habe überlegt …"), a change of childhood and one under a condition gain nothing from it.
+  With the label `update` or `contradiction` a completed change replaces the named fact (basis
+  `completed-change`) only when the state and the person's whole sentence agree on one new value: the
+  sentence is nothing but the move ("I moved to Hamburg"), the new employer ("joined", "bei …
+  angefangen") or the number reached with what it counts, and at most a time that has passed. A
+  longer sentence ("I moved to Hamburg for three months") ends nothing; both facts stay. What is stored is always the person's
+  wording, never the model's state. A denied or coming change, an addition ("also") and words after
+  a colon replace nothing; both facts then stand. An answer without the field is read by its words
+  alone.
   The rest of the sentence after a span is read too, because a span that stops at a comma would
   otherwise store the opposite: a retraction ("…, aber nicht mehr seit Mai", "…; stimmt gar nicht",
   "…, nein, …"), a restriction ("…, außer montags", "…, aber nur wenn …") or a change ahead ("…, but
   I'm quitting tomorrow") drops the fact, while "…, nicht Numbers" and "…, aber auch VS Code" take
-  nothing back. A trailing reason or condition stays part of the claim as before, so "Ich bevorzuge
-  Tabellen, wenn du mir Zahlen zeigst" stands; a condition the span leaves out is not stored with it.
+  nothing back. A trailing reason or condition stays part of the claim, so "Ich bevorzuge
+  Tabellen, wenn du mir Zahlen zeigst" stands; a condition right after the span that the model left
+  out is stored with it, so "I use Vim when I am on the server" never becomes "I use Vim" (#4787).
   A clause after "dass" holds what its main clause says of it: a main clause without the person's
   own subject in which someone else wants or says it ("Mein Chef will, dass ich …") makes the claim
   theirs, and a span copied with its "dass" opens at the subject.
@@ -472,7 +490,9 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   0.4, plus 0.3 for a first-person subject, plus 0.15 when the model's statement covers at least half of the
   span. A thin fact without a subject stays below the D4 promotion gate.
 - **Relation.** The model labels `new`, `same`, `update` or `contradiction`; checks confirm it. A
-  reversal, a changed number or a changed polarity replaces the older fact on its own. A new value
+  reversal, a changed number or a changed polarity replaces the older fact on its own. A number may
+  be written as a word: a closed set (two to twenty and the tens to ninety, English and German) is
+  read as its digits; "one", "ein" and "eine" are not, being a pronoun and articles too (#4791). A new value
   in the same slot, or a stated change ("ab jetzt", "from now on"), replaces it only with the
   model's label. A clear correction ("Das war falsch", "I meant") is a stated change, also as a bare remark in the sentence just before the fact; a return to
   an earlier value ("wieder", "again") is one only for a labelled fact whose frame it repeats, never

@@ -1,0 +1,32 @@
+// The Windows browser opener of the repository scripts. They run before the packages are built, so
+// they cannot import `resolveWindowsUrlOpener` from keiko-security; this is the one copy they share,
+// and its test holds both to the same answers (ADR-0141).
+//
+// `cmd /c start` percent-expands its argument and would corrupt a pairing fragment (#2478), and an
+// argument list is readable by every process of the user: the fixed program reads the URL from
+// standard input instead.
+import { Buffer } from "node:buffer";
+
+const PROGRAM = [
+  "$keikoUrl = [Console]::In.ReadLine()",
+  "if ([string]::IsNullOrEmpty($keikoUrl)) { exit 3 }",
+  "Start-Process -FilePath $keikoUrl",
+].join("\n");
+
+// Only Keiko's own loopback origin. A URL on port 80 carries no port once it is normalized.
+const LOOPBACK_URL =
+  /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?(?:[/#][\w.~:/?#[\]@!$&()*+,;=%-]*)?$/u;
+
+/** The arguments of PowerShell that opens `url`, and the line it reads from standard input. */
+export function windowsStdinOpener(url) {
+  if (!LOOPBACK_URL.test(url)) throw new TypeError("windows-url-opener-url-invalid");
+  return {
+    args: [
+      "-NoProfile",
+      "-NonInteractive",
+      "-EncodedCommand",
+      Buffer.from(PROGRAM, "utf16le").toString("base64"),
+    ],
+    stdin: `${url}\n`,
+  };
+}

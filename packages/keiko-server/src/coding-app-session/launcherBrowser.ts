@@ -6,8 +6,8 @@ import { join } from "node:path";
 import {
   resolveWindowsUrlOpener,
   BROWSER_HANDOFF_DIRECTORY_NAME,
+  browserHandoffUrl,
   startBrowserHandoffSweeper,
-  writeBrowserHandoffPage,
   type WindowsBrowserApp,
 } from "@oscharko-dev/keiko-security";
 import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session-pairing";
@@ -73,7 +73,7 @@ export function nativeBrowserCommand(
   target: LauncherBrowserTarget,
   url: string,
   platform: NodeJS.Platform,
-): { command: string; args: string[]; timeoutMs?: number } | undefined {
+): { command: string; args: string[]; stdin?: string; timeoutMs?: number } | undefined {
   if (platform === "darwin") {
     const ids = {
       chrome: "com.google.Chrome",
@@ -98,7 +98,12 @@ export function nativeBrowserCommand(
     // The shared Windows opener bounds `Start-Process` from the program's first statement and the
     // inbox PowerShell host start separately (#4358); 5 s for both killed it before it ran.
     const opener = resolveWindowsUrlOpener(url, process.env, app);
-    return { command: opener.command, args: [...opener.args], timeoutMs: opener.timeoutMs };
+    return {
+      command: opener.command,
+      args: [...opener.args],
+      stdin: opener.stdin,
+      timeoutMs: opener.timeoutMs,
+    };
   }
   if (platform !== "linux" || target === "safari") return undefined;
   return {
@@ -167,7 +172,7 @@ function openNativeBrowser(target: LauncherBrowserTarget, url: string): Promise<
     }
     // The server owns no console on Windows, so an opener started without `windowsHide` would get
     // a console window of its own on every "Connect browser" click (#4621).
-    execFile(
+    const child = execFile(
       command.command,
       command.args,
       {
@@ -182,12 +187,17 @@ function openNativeBrowser(target: LauncherBrowserTarget, url: string): Promise<
         else reject(new TypeError("Browser opener failed"));
       },
     );
+    // The Windows opener reads its URL from standard input, never from its arguments (ADR-0141).
+    // An opener that exits before reading reports its own failure through the callback above.
+    child.stdin?.on("error", () => undefined);
+    child.stdin?.end(command.stdin ?? "");
   });
 }
 
 /**
- * `stateRoot` is Keiko's own runtime state, which a native run cannot read: the opener gets a
- * one-shot page there, never the pairing URL as an argument (ADR-0141).
+ * `stateRoot` is Keiko's own runtime state, which a native run cannot read. What the opener gets in
+ * place of the pairing URL is decided by `browserHandoffUrl` (ADR-0141): a one-shot page there on
+ * macOS and Linux, the loopback URL on the Windows opener's standard input.
  */
 export function resolveLauncherBrowser(
   env: EnvSource,
@@ -219,7 +229,7 @@ export function resolveLauncherBrowser(
     open: (target, url) =>
       openNativeBrowser(
         target,
-        writeBrowserHandoffPage(handoffDirectory, url, { securityLogSink: processServerLogSink() }),
+        browserHandoffUrl(handoffDirectory, url, { securityLogSink: processServerLogSink() }),
       ),
   });
   return { ...browser, close: stopSweeper };

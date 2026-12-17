@@ -83,7 +83,8 @@ CodeRabbit high-level summary or a PR-body edit (both remain disabled).
 After the initial review, concentrate subsequent passes on the new diff, affected callers and
 previous findings. Expand scope when a concrete dependency or security risk warrants it. Do not
 repost an already answered finding without new evidence. Collect already published findings from
-all producers into one repair, following the existing
+all producers into one repair (or into refutation replies alone when every finding is false),
+following the existing
 [settlement cadence](review-settlement.md); do not wait for unpublished findings.
 
 After three unsuccessful repair rounds, reassess the root cause and scope in the PR before another

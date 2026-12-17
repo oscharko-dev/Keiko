@@ -7,6 +7,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
+import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
@@ -20,6 +21,7 @@ import { extractZipArchiveEntries } from "../lib/zip-archive.mjs";
 import {
   approvedNodeVersion,
   browserOpenCommand,
+  browserOpener,
   latestManualArtifactRoot,
   manualReviewPlan,
   openBrowserIfRequested,
@@ -334,7 +336,7 @@ describe("pairedReviewHandoff", () => {
     const stateDir = mkdtempSync(join(tmpdir(), "keiko-review-pairing-"));
     tmpRoots.push(stateDir);
     const secret = "f".repeat(64);
-    const page = await pairedReviewHandoff("http://127.0.0.1:4173", secret, stateDir);
+    const page = await pairedReviewHandoff("http://127.0.0.1:4173", secret, stateDir, "linux");
     const html = readFileSync(fileURLToPath(page), "utf8");
     const target = new URL(/href="([^"]+)"/u.exec(html)?.[1]?.replaceAll("&amp;", "&") ?? "");
     expect(target.origin).toBe("http://127.0.0.1:4173");
@@ -355,13 +357,49 @@ describe("pairedReviewHandoff", () => {
   });
 });
 
+describe("pairedReviewHandoff on Windows", () => {
+  it("returns the loopback pairing URL itself and writes no page", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "keiko-review-pairing-"));
+    tmpRoots.push(stateDir);
+    const url = await pairedReviewHandoff(
+      "http://127.0.0.1:4173",
+      "f".repeat(64),
+      stateDir,
+      "win32",
+    );
+    expect(url.startsWith("http://127.0.0.1:4173/#keiko-app-session=")).toBe(true);
+    expect(existsSync(join(stateDir, "browser-handoff"))).toBe(false);
+  });
+});
+
+describe("browserOpener", () => {
+  it("hands a Windows URL to the fixed PowerShell program on stdin, never in its arguments", () => {
+    const url = "http://127.0.0.1:4173/#keiko-app-session=%7B%22r%22%7D";
+    const opener = browserOpener(url, "win32");
+    expect(opener.command).toBe(browserOpenCommand("win32"));
+    expect(opener.input).toBe(`${url}\n`);
+    const program = Buffer.from(opener.args.at(-1) ?? "", "base64").toString("utf16le");
+    expect(`${opener.args.join(" ")} ${program}`).not.toContain("keiko-app-session");
+    expect(program).toContain("[Console]::In.ReadLine()");
+  });
+
+  it("passes the URL as the only argument elsewhere", () => {
+    expect(browserOpener("file:///tmp/page.html", "linux")).toEqual({
+      command: "/usr/bin/xdg-open",
+      args: ["file:///tmp/page.html"],
+    });
+  });
+});
+
 describe("browserOpenCommand", () => {
   it("uses the macOS opener on darwin", () => {
     expect(browserOpenCommand("darwin")).toBe("/usr/bin/open");
   });
 
   it("uses the Windows opener on win32", () => {
-    expect(browserOpenCommand("win32")).toBe(String.raw`C:\Windows\System32\cmd.exe`);
+    expect(browserOpenCommand("win32")).toBe(
+      String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`,
+    );
   });
 
   it("falls back to xdg-open on every other platform", () => {
@@ -386,9 +424,11 @@ describe("openBrowserIfRequested", () => {
     openBrowserIfRequested("http://127.0.0.1:19830", true);
 
     expect(spawnSync).toHaveBeenCalledTimes(1);
-    const [command, args] = vi.mocked(spawnSync).mock.calls[0];
+    const [command, args, options] = vi.mocked(spawnSync).mock.calls[0];
     expect(command).toBe(browserOpenCommand(process.platform));
-    expect(args).toContain("http://127.0.0.1:19830");
+    const expected = browserOpener("http://127.0.0.1:19830");
+    expect(args).toEqual(expected.args);
+    expect(options?.input).toBe(expected.input);
   });
 
   it("raises a clear failure when the opener exits nonzero", () => {
@@ -423,7 +463,7 @@ describe("openPairedReview", () => {
     };
 
     await expect(
-      openPairedReview("http://127.0.0.1:4173", "f".repeat(64), stateDir, failingOpener),
+      openPairedReview("http://127.0.0.1:4173", "f".repeat(64), stateDir, failingOpener, "linux"),
     ).rejects.toThrow("opener failed");
 
     expect(opened).toBeDefined();
@@ -439,6 +479,7 @@ describe("openPairedReview", () => {
       "f".repeat(64),
       stateDir,
       () => undefined,
+      "linux",
     );
 
     expect(existsSync(page)).toBe(true);

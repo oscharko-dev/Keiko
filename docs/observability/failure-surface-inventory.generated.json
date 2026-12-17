@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "c525479854c9b85ff85d4eeae5a837f5ee098f5bae781656cf99ce0008400c0c"
+    "catalogDigest": "9d0451a4e4a5071303cc4317806139d63b7c450aa16bdf2f3d6386db63a0af71"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 836,
-    "proofCount": 862,
-    "resolvedProofCount": 862,
+    "operationCount": 837,
+    "proofCount": 863,
+    "resolvedProofCount": 863,
     "failureClassCount": 449,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -967,6 +967,7 @@
         "portable.normal-startup-recovery.required",
         "portable.windows-authenticode.system-binary-refused",
         "security.browser-handoff.cleanup-failed",
+        "security.browser-handoff.delivery",
         "security.fs.atomic-rename-failed",
         "security.fs.atomic-rename-retried",
         "security.java-parser.unavailable",
@@ -1046,7 +1047,7 @@
     "markdown-skill-library": ["bff.dependency-failure"],
     "client-scope-notice": ["client-diagnostics.dependency-failure"],
     "client-evidence-inspection": ["client-diagnostics.dependency-failure"],
-    "browser-handoff": ["ui.dependency-failure"],
+    "browser-handoff": ["runtime-packages.dependency-failure", "ui.dependency-failure"],
     "chat-context-management": ["bff.dependency-failure"],
     "gateway-alias-intersection": ["model-gateway.dependency-failure"],
     "gateway-setup-target": ["model-gateway.dependency-failure"],
@@ -3665,6 +3666,9 @@
       "packages/keiko-server/src/grounded-symbol-read-failure.test.ts"
     ],
     "security.browser-handoff.cleanup-failed.phase": [
+      "packages/keiko-security/src/browser-handoff-page.test.ts"
+    ],
+    "security.browser-handoff.delivery.line": [
       "packages/keiko-security/src/browser-handoff-page.test.ts"
     ],
     "security.fs.atomic-rename-failed.attempts": [

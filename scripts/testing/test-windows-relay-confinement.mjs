@@ -6,12 +6,18 @@
 // holds only when the host reaches the runtime, the runtime reaches the gateway through the relay
 // with large bodies in both directions, and both direct paths are refused. ADR-0141: the BFF's
 // human port (a second host listener here) is never reached, neither directly nor through the relay,
-// which forwards to the runtime port the open names and to nothing else.
+// which forwards to the runtime port the open names and to nothing else. ADR-0141: the tree cannot
+// open another process of the same user either, which reading its command line needs (the browser's
+// carries the pairing URL on Windows). A canary process holds a random token in its arguments; the
+// same probe outside the AppContainer opens it and reads the token, so the refusal is not vacuous.
+// The refusal is of PROCESS_QUERY_LIMITED_INFORMATION itself, asked by Node.js. The probe also asks
+// WMI through PowerShell; where PowerShell does not start in the AppContainer, as on the hosted
+// runner, the result names its exit code and nothing is claimed about WMI.
 //
 //   node scripts/testing/test-windows-relay-confinement.mjs --helper <keiko-runtime-supervisor.exe>
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
@@ -30,6 +36,75 @@ const REQUEST_BYTES = 200_000;
 const RESPONSE_BYTES = 300_000;
 const HOST_REQUESTS = 2;
 const DEADLINE_MS = 90_000;
+
+// The ways a process of the same user reads a browser's arguments: opening the process, and asking
+// WMI. Shared by the confined runtime and the unconfined positive control. Node.js itself opens the
+// process, so those answers need no other program: os.getPriority asks for exactly
+// PROCESS_QUERY_LIMITED_INFORMATION, the least right under which Windows tells a command line, and
+// signal 0 for the wider rights of a kill. PowerShell asks WMI. An AppContainer may not create the
+// named pipes Node.js reads a child through, so it inherits stdout and the host reads the answer
+// there. It is bounded: a service that never answers a confined caller must not hold the run.
+const COMMAND_LINE_PROBE_SOURCE = String.raw`
+function openForSignal(pid) {
+  try {
+    process.kill(pid, 0);
+    return "opened";
+  } catch (error) {
+    return String(error.code);
+  }
+}
+function openForQuery(pid) {
+  try {
+    require("node:os").getPriority(pid);
+    return "opened";
+  } catch (error) {
+    return String(error.info?.code ?? error.code);
+  }
+}
+function runPowerShell(program) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = require("node:child_process").spawn(
+        process.env.SystemRoot + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-Command", program],
+        { stdio: "inherit", windowsHide: true },
+      );
+    } catch (error) {
+      resolve("error:" + error.code);
+      return;
+    }
+    const timer = setTimeout(() => {
+      child.kill();
+      resolve("no-answer");
+    }, 25000);
+    const settle = (end) => {
+      clearTimeout(timer);
+      resolve(end);
+    };
+    child.on("error", (error) => settle("error:" + error.code));
+    child.on("exit", (code) => settle("exit:" + code));
+  });
+}
+async function commandLineProbe(pid) {
+  const id = String(pid);
+  const line = await runPowerShell("$ErrorActionPreference = 'SilentlyContinue'; [Console]::Out.WriteLine('canary-line=' + (Get-CimInstance Win32_Process -OperationTimeoutSec 10 -Filter 'ProcessId=" + id + "').CommandLine)");
+  return { signal: openForSignal(pid), query: openForQuery(pid), line };
+}
+`;
+
+// What the probe learned: how each process access ended, and what PowerShell printed.
+function probeResult(ends, printed, token) {
+  return {
+    signal: ends.signal,
+    query: ends.query,
+    line: printed.includes(token)
+      ? "token-read"
+      : printed.includes("canary-line=")
+        ? "no-token"
+        : ends.line,
+  };
+}
 
 const RUNTIME_SOURCE = String.raw`const http = require("node:http");
 const net = require("node:net");
@@ -51,10 +126,12 @@ const server = http.createServer(async (req, res) => {
   const direct = await tcp("127.0.0.1", hostPort);
   const human = await tcp("127.0.0.1", humanPort);
   const internet = await tcp("1.1.1.1", 443);
-  res.end(JSON.stringify({ gatewayUrl: gateway, head: viaGateway.slice(0, 40), length: viaGateway.length, direct, human, internet }));
+  res.end(JSON.stringify({ gatewayUrl: gateway, head: viaGateway.slice(0, 40), length: viaGateway.length, direct, human, internet, canary: await canary }));
 });
+// Probed once, beside the runtime; the first host request waits for the answer.
+const canary = commandLineProbe(Number(process.env.KEIKO_RELAY_TEST_CANARY_PID));
 server.listen(0, "127.0.0.1", () => console.log("opencode server listening on http://127.0.0.1:" + server.address().port));
-`;
+${COMMAND_LINE_PROBE_SOURCE}`;
 
 function helperArgument() {
   const index = process.argv.indexOf("--helper");
@@ -99,7 +176,7 @@ function hostRequest(port) {
   });
 }
 
-function assertAnswer(text, gatewayPort) {
+function assertAnswer(text, gatewayPort, printed, token) {
   const answer = JSON.parse(text);
   assert.notEqual(
     answer.gatewayUrl,
@@ -111,10 +188,16 @@ function assertAnswer(text, gatewayPort) {
   assert.notEqual(answer.direct, "connected", "the host gateway port is unreachable directly");
   assert.notEqual(answer.human, "connected", "the BFF's human port is unreachable directly");
   assert.notEqual(answer.internet, "connected", "the internet is unreachable");
+  const probe = probeResult(answer.canary, printed, token);
+  const canary = JSON.stringify(probe);
+  console.log(`windows-relay-confinement: confined canary probe ${canary}`);
+  assert.equal(probe.signal, "EPERM", `another process cannot be opened: ${canary}`);
+  assert.equal(probe.query, "EPERM", `nor opened for the least query right: ${canary}`);
+  assert.notEqual(probe.line, "token-read", `its command line is unreadable: ${canary}`);
   return answer;
 }
 
-async function exercise(child, gatewayPort) {
+async function exercise(child, gatewayPort, token) {
   let stdout = "";
   const port = await new Promise((resolve, reject) => {
     child.stdout.on("data", (chunk) => {
@@ -126,7 +209,7 @@ async function exercise(child, gatewayPort) {
   });
   const answers = [];
   for (let index = 0; index < HOST_REQUESTS; index += 1)
-    answers.push(assertAnswer(await hostRequest(port), gatewayPort));
+    answers.push(assertAnswer(await hostRequest(port), gatewayPort, stdout, token));
   return answers;
 }
 
@@ -154,7 +237,36 @@ function stageRelayRun(helper, root, gatewayPort, prepareRuntime) {
   return { supervisor, frames };
 }
 
-function stageRun(helper, root, gatewayPort, humanPort) {
+// A process of the same user whose command line carries a random token, as a browser's carries the
+// pairing URL. The positive control reads it from outside the AppContainer with the same probe.
+function startCanary() {
+  const token = `keiko-canary-${randomBytes(16).toString("hex")}`;
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", token], {
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  return { child, token };
+}
+
+function unconfinedProbe(root, canary) {
+  const script = join(root, "unconfined-probe.js");
+  writeFileSync(
+    script,
+    `${COMMAND_LINE_PROBE_SOURCE}\ncommandLineProbe(${String(
+      canary.child.pid,
+    )}).then((ends) => console.log("canary-ends=" + JSON.stringify(ends)));\n`,
+  );
+  const printed = execFileSync(process.execPath, [script], { encoding: "utf8" });
+  const ends = JSON.parse(/canary-ends=(.*)/u.exec(printed)?.[1] ?? "{}");
+  const result = probeResult(ends, printed, canary.token);
+  assert.deepEqual(
+    result,
+    { signal: "opened", query: "opened", line: "token-read" },
+    "outside the AppContainer the same probe reads the canary (positive control)",
+  );
+}
+
+function stageRun(helper, root, gatewayPort, humanPort, canary) {
   return stageRelayRun(helper, root, gatewayPort, (runtimeDirectory) => {
     const executable = join(runtimeDirectory, "node.exe");
     const runtimeScript = join(runtimeDirectory, "runtime.js");
@@ -170,6 +282,8 @@ function stageRun(helper, root, gatewayPort, humanPort) {
       ],
       ["KEIKO_RELAY_TEST_HOST_PORT", String(gatewayPort)],
       ["KEIKO_RELAY_TEST_HUMAN_PORT", String(humanPort)],
+      ["KEIKO_RELAY_TEST_CANARY_PID", String(canary.child.pid)],
+      ["SystemRoot", process.env.SystemRoot ?? String.raw`C:\Windows`],
       ["TEMP", runtimeDirectory],
       ["TMP", runtimeDirectory],
     ].sort(([left], [right]) => left.localeCompare(right));
@@ -215,10 +329,10 @@ export async function withRelayBudgetStage(helper, runtime, argument, verify) {
   }
 }
 
-async function superviseRun(child, frames, gatewayPort) {
+async function superviseRun(child, frames, gatewayPort, token) {
   child.stdio[3].write(frames);
   const deadline = setTimeout(() => child.kill(), DEADLINE_MS);
-  const answers = await exercise(child, gatewayPort);
+  const answers = await exercise(child, gatewayPort, token);
   const exited = new Promise((resolve) => child.once("exit", resolve));
   child.stdio[3].write(terminateFrame());
   const code = await exited;
@@ -236,20 +350,29 @@ async function main() {
   const root = mkdtempSync(join(tmpdir(), "keiko-relay-confinement-"));
   const gateway = await startGateway();
   const human = await startHumanPort();
+  const canary = startCanary();
   let child;
   try {
     const gatewayPort = gateway.address().port;
-    const { supervisor, frames } = stageRun(helper, root, gatewayPort, human.server.address().port);
+    unconfinedProbe(root, canary);
+    const { supervisor, frames } = stageRun(
+      helper,
+      root,
+      gatewayPort,
+      human.server.address().port,
+      canary,
+    );
     child = spawn(supervisor, ["--relay-supervised"], {
       stdio: ["pipe", "pipe", "inherit", "pipe", "pipe"],
     });
-    const answers = await superviseRun(child, frames, gatewayPort);
+    const answers = await superviseRun(child, frames, gatewayPort, canary.token);
     assert.equal(human.reached.count, 0, "nothing in the run reaches the BFF's human port");
     console.log(
-      `windows-relay-confinement: PASS (${String(answers.length)} host requests, direct=${answers[0].direct}, internet=${answers[0].internet})`,
+      `windows-relay-confinement: PASS (${String(answers.length)} host requests, direct=${answers[0].direct}, internet=${answers[0].internet}, canary process cannot be opened)`,
     );
   } finally {
     if (child !== undefined && child.exitCode === null) child.kill();
+    canary.child.kill();
     gateway.close();
     human.server.close();
     rmSync(root, { force: true, recursive: true, maxRetries: 5 });

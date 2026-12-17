@@ -2440,6 +2440,15 @@ reports it through the public pairing-failure route: one line under the pairing 
 correlation id with the closed `reportedErrorKind`, never anything else from the request. The route
 admits at most eight reports a minute; the rest are refused with 429 and record nothing.
 
+## Browser handoff delivery
+
+`security.browser-handoff.delivery` is written by `browserHandoffUrl`, the one rule that decides what
+a browser opener receives in place of a pairing URL (ADR-0141 F3): `handoff-page` where a one-shot
+owner-only `file:` page in Keiko's state is written (macOS, Linux), `opener-stdin` where the opener
+reads the loopback URL from its standard input (Windows). It records the decision before the opener
+starts, never the URL, the page or its directory; whether the browser then opened is the outcome of
+`cli.lifecycle.browser-handoff` or of the server's Connect browser request.
+
 ## Operator capability
 
 `bff.route-authority.operator-capability` is written for each `keiko task-workspace` request the

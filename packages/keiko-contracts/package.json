@@ -1,6 +1,6 @@
 {
   "name": "@oscharko-dev/keiko-contracts",
-  "version": "1.5.16",
+  "version": "1.5.17",
   "type": "module",
   "license": "Apache-2.0",
   "description": "Internal workspace package: shared Keiko contracts. Not published independently.",
@@ -114,6 +114,10 @@
     "./runtime/bug-investigation-events": {
       "types": "./dist/bug-investigation-events.d.ts",
       "import": "./dist/bug-investigation-events.js"
+    },
+    "./runtime/answer-language": {
+      "types": "./dist/answer-language.d.ts",
+      "import": "./dist/answer-language.js"
     },
     "./runtime/citation-markers": {
       "types": "./dist/citation-markers.d.ts",

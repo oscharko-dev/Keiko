@@ -21,21 +21,26 @@ import {
 import {
   BROWSER_HANDOFF_PAGE_TTL_MS,
   BROWSER_HANDOFF_SWEEP_INTERVAL_MS,
+  browserHandoffUrl,
   startBrowserHandoffSweeper,
   sweepBrowserHandoffPages,
   writeBrowserHandoffPage as writePage,
   type BrowserHandoffPageOptions,
 } from "./browser-handoff-page.js";
 import { nullSecurityLogSink, type SecurityLogEvent } from "./log-port.js";
-import type { WindowsOwnerPrivateProtectOptions } from "./windows-owner-private.js";
 
-// Every production caller passes its security sink; Windows requires it for the DACL tool.
+// Every production caller passes its security sink. Pages exist only off Windows, so the page cases
+// name a POSIX platform and run on every host.
 function writeBrowserHandoffPage(
   directory: string,
   url: string,
   options: BrowserHandoffPageOptions = {},
 ): string {
-  return writePage(directory, url, { securityLogSink: nullSecurityLogSink(), ...options });
+  return writePage(directory, url, {
+    securityLogSink: nullSecurityLogSink(),
+    platform: "linux",
+    ...options,
+  });
 }
 
 function expirePage(path: string): void {
@@ -55,6 +60,54 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
+});
+
+describe("browserHandoffUrl", () => {
+  it("hands a Windows opener the exact loopback URL, writes nothing and records the delivery", () => {
+    const events: SecurityLogEvent[] = [];
+    expect(
+      browserHandoffUrl(directory, PAIRING_URL, {
+        platform: "win32",
+        securityLogSink: { write: (event): void => void events.push(event) },
+      }),
+    ).toBe(PAIRING_URL);
+    expect(existsSync(directory)).toBe(false);
+    expect(events).toHaveLength(1);
+    expect(
+      expectActivityLogProof(
+        "security.browser-handoff.delivery.line",
+        formatActivityLogProofLine(events[0] ?? {}),
+      ),
+    ).toMatchObject({ op: "security.browser-handoff.delivery", delivery: "opener-stdin" });
+    expect(JSON.stringify(events)).not.toContain("keiko-pairing");
+  });
+
+  it("refuses anything but a loopback HTTP URL on Windows too", () => {
+    for (const url of ["https://127.0.0.1:1983/#x", "http://example.com/#x", "file:///C:/x.html"])
+      expect(() => browserHandoffUrl(directory, url, { platform: "win32" })).toThrow(
+        "browser-handoff-url-invalid",
+      );
+  });
+
+  it.each(["darwin", "linux"] as const)(
+    "hands a %s opener a one-shot page that names no part of the pairing URL",
+    (platform) => {
+      const opened = browserHandoffUrl(directory, PAIRING_URL, {
+        platform,
+        securityLogSink: nullSecurityLogSink(),
+      });
+      expect(opened.startsWith("file://")).toBe(true);
+      expect(opened).not.toContain("keiko-pairing");
+      expect(readFileSync(fileURLToPath(opened), "utf8")).toContain(`url=${PAIRING_URL}"`);
+      const events: SecurityLogEvent[] = [];
+      browserHandoffUrl(directory, PAIRING_URL, {
+        platform,
+        securityLogSink: { write: (event): void => void events.push(event) },
+      });
+      expect(events.map((event) => event.extra?.delivery)).toEqual(["handoff-page"]);
+      expect(JSON.stringify(events)).not.toContain(root);
+    },
+  );
 });
 
 describe("browser handoff page", () => {
@@ -105,37 +158,13 @@ describe("browser handoff page", () => {
     );
   });
 
-  it("gives the directory Keiko's owner-private DACL on Windows before any page is written", () => {
-    const protect = vi.fn((path: string, _options: WindowsOwnerPrivateProtectOptions): void => {
-      expect(readdirSync(path)).toEqual([]);
-    });
-    const page = fileURLToPath(
-      writeBrowserHandoffPage(directory, PAIRING_URL, {
-        platform: "win32",
-        protectDirectory: protect,
-      }),
+  // A managed browser that refuses `file:` pages by policy could not open Keiko on Windows, where
+  // the page protected nothing (see browser-handoff-page.ts): Windows never writes one.
+  it("never writes a page on Windows", () => {
+    expect(() => writeBrowserHandoffPage(directory, PAIRING_URL, { platform: "win32" })).toThrow(
+      "browser-handoff-page-unsupported",
     );
-    const [protectedPath, protectOptions] = protect.mock.calls[0] ?? [];
-    expect(protectedPath).toBe(directory);
-    expect(protectOptions?.inheritToChildren).toBe(true);
-    expect(protectOptions?.securityLogSink).toBeDefined();
-    expect(existsSync(page)).toBe(true);
-  });
-
-  it("writes nothing when Windows cannot protect the directory", () => {
-    const protect = vi.fn(() => {
-      throw new Error("synthetic-dacl-refusal");
-    });
-    expect(() =>
-      writeBrowserHandoffPage(directory, PAIRING_URL, {
-        platform: "win32",
-        protectDirectory: protect,
-      }),
-    ).toThrow("synthetic-dacl-refusal");
-    expect(readdirSync(directory)).toEqual([]);
-    expect(() =>
-      writePage(directory, PAIRING_URL, { platform: "win32", protectDirectory: vi.fn() }),
-    ).toThrow("browser-handoff-sink-required");
+    expect(existsSync(directory)).toBe(false);
   });
 
   it.skipIf(process.platform === "win32")("refuses a handoff directory that is a link", () => {

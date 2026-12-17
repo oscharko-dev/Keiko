@@ -115,4 +115,22 @@ describe("local status read with the user's core.autocrlf=true", () => {
       clock.mockRestore();
     }
   });
+
+  // A shorter limit of its own made a slow machine answer without the line endings.
+  it("gives the line-ending query the whole deadline of the read", async () => {
+    mkdirSync(join(root, "repo"));
+    git({ PATH: process.env.PATH ?? "", HOME: root }, "init", "-q");
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    try {
+      const runner = createLocalGitProcessRunner(() => ({ PATH: process.env.PATH ?? "" }));
+      await runner(["-C", join(root, "repo"), "status", "--porcelain=v1", "-z"], {
+        cwd: root,
+        timeoutMs: 30_000,
+        maxBytes: 1024 * 1024,
+      });
+      expect(timers.mock.calls[0]?.[1]).toBe(30_000);
+    } finally {
+      timers.mockRestore();
+    }
+  });
 });

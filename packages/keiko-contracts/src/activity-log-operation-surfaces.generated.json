@@ -715,6 +715,7 @@
   "search.rerank.completed": "memory-knowledge",
   "search.symbol-line.unavailable": "memory-knowledge",
   "security.browser-handoff.cleanup-failed": "runtime-packages",
+  "security.browser-handoff.delivery": "runtime-packages",
   "security.fs.atomic-rename-failed": "runtime-packages",
   "security.fs.atomic-rename-retried": "runtime-packages",
   "security.java-parser.unavailable": "runtime-packages",

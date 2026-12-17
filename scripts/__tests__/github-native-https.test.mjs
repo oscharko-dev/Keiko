@@ -23,6 +23,8 @@ import { gitEnv } from "@oscharko-dev/keiko-git";
 import { createGitHubPushCredentialChannel } from "../../packages/keiko-server/dist/github/pushCredentialChannel.js";
 import { createGitHubNativeFetch } from "../../packages/keiko-server/dist/gitDelivery/githubNativeFetch.js";
 
+// The product's own sync budget: a runner that stalls for a moment does not end a healthy fetch.
+const SYNC_TIMEOUT_MS = 30_000;
 const TEST_CREDENTIAL = "synthetic-loopback-only";
 const AUTHORIZATION = `Basic ${Buffer.from(`x-access-token:${TEST_CREDENTIAL}`).toString("base64")}`;
 
@@ -246,7 +248,7 @@ function syncThroughConnector(
     removeScratch,
   })(["--no-pager", "-C", checkout, ...args], {
     cwd: checkout,
-    timeoutMs: 8000,
+    timeoutMs: SYNC_TIMEOUT_MS,
     maxBytes: 16_384,
   });
 }
@@ -263,11 +265,21 @@ async function nativeSync({ root, repository, destination, events, network }) {
   const expected = nativeGit(bare, "rev-parse", "refs/heads/main");
   nativeGit(bare, "update-ref", "refs/notes/synthetic", expected);
   nativeGit(bare, "tag", "follow-on-pull", expected);
+  const stopped = [];
+  const activityLog = {
+    write: (event) => {
+      if (event.op === "github.fetch.stage-failed") stopped.push(event.extra.stage);
+    },
+  };
   const sync = (args, importIsCurrent) =>
-    syncThroughConnector(root, checkout, destination, events, args, { importIsCurrent });
-  expect((await sync(["fetch", "--no-tags", "origin"], () => Promise.resolve(false))).aborted).toBe(
-    true,
-  );
+    syncThroughConnector(root, checkout, destination, events, args, {
+      importIsCurrent,
+      activityLog,
+    });
+  const refused = await sync(["fetch", "--no-tags", "origin"], () => Promise.resolve(false));
+  // The stage first: a fetch that stopped for another reason names it here.
+  expect(stopped).toEqual(["authority-changed"]);
+  expect(refused.aborted).toBe(true);
   expect(nativeGit(checkout, "rev-parse", "refs/remotes/origin/main")).toBe(before);
   const previousBytes = network.fetchBytes;
   expect((await sync(["fetch", "--no-tags", "origin"])).exitCode).toBe(0);

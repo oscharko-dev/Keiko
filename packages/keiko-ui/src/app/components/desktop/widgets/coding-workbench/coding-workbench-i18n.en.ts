@@ -1589,6 +1589,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Keiko could not start the coding run on this Windows computer because the path of Keiko's folder is too long. Move the Keiko folder to a shorter path, for example directly below your user folder, then start Keiko and the task again.",
   "codingWorkbench.event.failure.runtime-supervisor-refused":
     "Keiko could not start the coding run on this Windows computer because Windows refused the start. Start the task again. If it happens again, ask your administrator.",
+  "codingWorkbench.event.failure.runtime-path-lookup-denied":
+    "Keiko could not start the coding run on this Windows computer because Windows denied the protected coding environment a folder lookup it needs. Starting the task again will not help, and no setting in Keiko changes this yet. Create an error report below and pass it to your support, who can look up the cause on the Keiko troubleshooting page for blocked coding runs.",
   "codingWorkbench.event.failure.generic":
     "This step could not be completed. Try again. If the error recurs, create an error report below and pass it to your support.",
   "codingWorkbench.event.failure.envelope-duration-exhausted":

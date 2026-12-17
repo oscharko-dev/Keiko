@@ -118,6 +118,7 @@ import {
   type CodingRuntimeProcessSummary,
   type CodingRuntimeProcessSummaryAccumulator,
   type CodingRuntimeStartupStderr,
+  startupFailureCode,
   type WindowsStartupPaths,
   type CodingRuntimeStderrDrainer,
   type CodingRuntimeStderrSummary,
@@ -154,6 +155,8 @@ export type CodingRuntimeFailureCode =
   // #4068: the Windows runtime supervisor refused the launch and named the step (see
   // supervisorRefusal.ts); the start settles with that cause instead of the internal error.
   | SupervisorRefusalFailureCode
+  // #4774: Windows refused the confined runtime's first path lookup.
+  | "runtime-path-lookup-denied"
   | "payload-missing"
   | "platform-unsupported"
   | "protocol-schema-mismatch"
@@ -729,6 +732,7 @@ interface ActiveRuntime {
   stderrDrainer: CodingRuntimeStderrDrainer | undefined;
   startupStderr?: CodingRuntimeStartupStderr | undefined;
   startupExitObserved?: boolean;
+  startupFailureCode?: ReturnType<typeof startupFailureCode>;
   readonly outputSummary: CodingRuntimeProcessSummaryAccumulator;
   readonly errorSummary: CodingRuntimeProcessSummaryAccumulator;
   streamDrainComplete: Promise<boolean>;
@@ -2054,9 +2058,13 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
   private recordDrainedStartupExit(active: ActiveRuntime): void {
     const startup = active.startupStderr;
     active.startupStderr = undefined;
+    if (startup === undefined) return;
+    const observed = startup.finish();
+    // Kept whichever came first, the exit or the failed handshake: both end in this one drain.
+    active.startupFailureCode = startupFailureCode(observed);
     if (
-      startup === undefined ||
-      !active.startupExitObserved ||
+      // A named cause is evidence even when the failed handshake ended the start first.
+      (active.startupExitObserved !== true && active.startupFailureCode === undefined) ||
       active.tree.failureReason?.() !== undefined ||
       active.tree.resourceLimitReason?.() !== undefined
     )
@@ -2069,7 +2077,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       errorClass: "RuntimeUnexpectedExit",
       message: "runtime-start-failed",
       runtimeStartupPhase: "awaiting-sidecar-readiness",
-      ...startup.finish(),
+      ...observed,
     });
   }
 
@@ -3444,12 +3452,14 @@ function failure(code: CodingRuntimeFailureCode, retryable: boolean): FailureRes
 
 // A launch the Windows supervisor refused names the refusing step (#4068). The refusal is the cause:
 // the handshake that then failed against a runtime that never started, or the crash it was read as,
-// is its symptom. A person's own abort stays an abort.
+// is its symptom. The same holds for a path lookup Windows denied the started runtime (#4774). A
+// person's own abort stays an abort.
 function refusedLaunchFailure(active: ActiveRuntime, observed: FailureResult): FailureResult {
   if (observed.failureCode === "start-aborted") return observed;
   const refusal =
     active.tree.resourceLimitReason?.() ??
-    supervisorRefusalFailureCode(active.tree.failureReason?.());
+    supervisorRefusalFailureCode(active.tree.failureReason?.()) ??
+    active.startupFailureCode;
   return refusal === undefined ? observed : failure(refusal, false);
 }
 

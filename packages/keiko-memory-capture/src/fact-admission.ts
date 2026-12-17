@@ -56,6 +56,9 @@ export interface ProposedFact {
   readonly body: string;
   readonly evidence: string;
   readonly about: string;
+  // What is true now when the person told of something they did or reached ("I live in Hamburg" for
+  // "I moved to Hamburg"), as the model states it. Null when it named no such change (#4792).
+  readonly state?: string | null;
 }
 
 // What the person said just before this message, in their own words: the only place a pronoun in
@@ -389,6 +392,11 @@ const PAST_RE = anyWordPattern([
   String.raw`(?:i|it|this|that|there)\s+was`,
   String.raw`(?:we|they|you)\s+were`,
 ]);
+// What the person weighed or planned is no change made, even in the perfect (#4792).
+const CONSIDERED_RE = anyWordPattern([
+  String.raw`habe?\s(?:[^,;:.!?]{0,200}\s)?(?:überlegt|ueberlegt|nachgedacht|gedacht|erwogen|geplant|vorgehabt)`,
+  String.raw`(?:i|i['’]ve)\s+(?:(?:have|just|also|really)\s+){0,2}(?:considered|planned|thought)`,
+]);
 const PERFECT_AUXILIARY_RE = anyWordPattern(["habe", "hab"]);
 // "Ich habe Excel genutzt" or "verwendet" is over. A participle is lower case, so a noun ("Gerät",
 // "Gewohnheit") is none. A change made holds now: "Ich habe zu Listen gewechselt".
@@ -481,25 +489,27 @@ const ENGLISH_PRETERITE = String.raw`(?:(?:always|often|usually|mostly|once|real
   "wrote",
   "drank",
   "ate",
-  "took",
-  "made",
-  "got",
   "knew",
   "thought",
-  "found",
-  "bought",
   "spent",
   "kept",
-  "became",
   "coded",
   "managed",
   "developed",
   "led",
 ].join("|")})`;
+const ENGLISH_EVENT = "(?:became|bought|found|got|made|took)";
 const PRETERITE_RE = anyWordPattern([
   String.raw`ich\s+${GERMAN_PRETERITE}`,
   String.raw`${GERMAN_PRETERITE}\s+ich`,
   String.raw`i\s+${ENGLISH_PRETERITE}`,
+  // A repeated event is a habit: "I always took the bus".
+  String.raw`i\s+(?:always|often|usually|mostly|once)\s+${ENGLISH_EVENT}`,
+]);
+// The simple past of one completed event. Its result may hold now ("I became team lead") or not ("I
+// took a taxi"): the words alone cannot tell, so it stands only when the model says it changed (#4792).
+const EVENT_PRETERITE_RE = anyWordPattern([
+  String.raw`i\s+(?:(?:really|also|just)\s+)?${ENGLISH_EVENT}`,
 ]);
 // "Anna und ich nutzen Jira" speaks for two: the pair opens its clause, or a plural verb follows.
 // "Ich mag Tabellen und ich nutze Excel" joins two of the person's own clauses.
@@ -533,10 +543,17 @@ const ENGLISH_OTHER_PRONOUN_RE = anyWordPattern(["he", "she", "him", "her", "the
 // The claim ends where its reason, condition or time begins: in "Ich nutze Tabellen, weil sie
 // übersichtlich sind" the "sie" is the tables. "Ich mag, dass sie pünktlich ist" keeps its object.
 // Each alternative starts only at the first of a run of spaces, so a long run stays linear.
+const CONDITION_WORDS = "wenn|falls|sobald|when|if|while";
 const CLAIM_END_RES: readonly RegExp[] = [
   /(?<![\s,])[,\s]\s*(?:weil|denn|obwohl|because|although|since)(?![\p{L}\p{N}])/iu,
-  /(?<!\s),\s*(?:da|wenn|falls|sobald|as|when|if|while)(?![\p{L}\p{N}])/iu,
+  new RegExp(String.raw`(?<!\s),\s*(?:da|as|${CONDITION_WORDS})(?![\p{L}\p{N}])`, "iu"),
 ];
+// A condition right after the span, behind any mark that separates clauses: "I use Vim" in "I use Vim
+// when I am on the server".
+const CONDITION_FOLLOWS_RE = new RegExp(
+  String.raw`^\s*(?:[,;:–—-]\s*)?(?=(?:${CONDITION_WORDS})(?![\p{L}\p{N}]))`,
+  "iu",
+);
 // A reason that is someone else's wish, word or taste: "weil Anna es so will", "because they asked".
 // Each language has its own words: English "will" is the future, German "will" a wish.
 const GERMAN_REASON_RE =
@@ -1220,9 +1237,38 @@ function claimClause(evidence: string): string {
 }
 
 // "Ich nutze Excel, weil es früher besser war" is about now; only the claim's own tense counts.
-function isPast(evidence: string): boolean {
+// What is still ahead in its grammar, whatever verb it uses: "I am moving", "I will move", "Ich werde
+// ziehen".
+const AHEAD_RE = anyWordPattern([
+  String.raw`i\s+(?:will|shall)`,
+  "i['’]ll",
+  String.raw`(?:i\s+am|i['’]m)\s+(?:\p{L}+\s+){0,2}\p{L}+ing`,
+  String.raw`ich\s+(?:werde|will|möchte|moechte)`,
+  String.raw`(?:werde|will|möchte|moechte)\s+ich`,
+]);
+// A change of another part of life: "As a child I moved to Hamburg".
+const CHILDHOOD_RE = anyWordPattern([
+  String.raw`as\s+a\s+(?:child|kid|teenager)`,
+  String.raw`in\s+my\s+(?:childhood|youth)`,
+  String.raw`als\s+(?:kind|jugendliche(?:r)?)`,
+  String.raw`in\s+meiner\s+(?:kindheit|jugend)`,
+]);
+const CONDITION_RE = anyWordPattern([CONDITION_WORDS]);
+
+// Whether the words can tell of a change the person completed and that holds now: not ahead, not of
+// another part of life, under no condition. The model's typed state counts only on such words (#4792).
+function canTellCompletedChange(evidence: string): boolean {
+  return ![AHEAD_RE, CHILDHOOD_RE, CONDITION_RE].some((pattern) => pattern.test(evidence));
+}
+
+// A completed change reads like a past in both languages, so the model's typed state decides there and
+// nowhere else: a marked past ("früher", "used to"), a habit or a thought ("I lived", "I thought")
+// stays over whatever the model says (#4792).
+function isPast(evidence: string, changed: boolean): boolean {
   const claim = claimClause(evidence);
-  if (PAST_RE.test(claim) || PRETERITE_RE.test(claim)) return true;
+  if ([PAST_RE, PRETERITE_RE, CONSIDERED_RE].some((over) => over.test(claim))) return true;
+  if (changed && canTellCompletedChange(evidence)) return false;
+  if (EVENT_PRETERITE_RE.test(claim)) return true;
   return PERFECT_AUXILIARY_RE.test(claim) && hasPastParticiple(claim);
 }
 
@@ -1311,10 +1357,15 @@ function speechActDropReason(evidence: string, sentence: string): FactDropReason
   return null;
 }
 
+function isChange(fact: ProposedFact): boolean {
+  return (fact.state ?? "").trim().length > 0;
+}
+
 function contextDropReason(
   evidence: string,
   sentence: string,
   prefix: string,
+  changed: boolean,
 ): FactDropReason | null {
   const speechAct = speechActDropReason(evidence, sentence);
   if (speechAct !== null) return speechAct;
@@ -1324,7 +1375,7 @@ function contextDropReason(
   if (isHypothetical(evidence, framing)) return "hypothetical";
   if (IRONY_RE.test(sentence) || IRONIC_OPENING_RE.test(sentence)) return "ironic";
   if (UNCERTAIN_RE.test(sentence)) return "uncertain";
-  if (isPast(evidence)) return "past-statement";
+  if (isPast(evidence, changed)) return "past-statement";
   const opening = `${prefix}${openingToSubject(evidence)}`;
   const rest = sentence.slice(prefix.length);
   return isDeniedByPrefix(prefix) || isReported(opening, rest) ? "negated-context" : null;
@@ -1559,8 +1610,60 @@ function quotesMaskedIdentifier(evidence: string, text: string): boolean {
   return maskedSpans(evidence, text).some((span) => looksLikePersonalIdentifier(span));
 }
 
+// Where the model's quote stands in the person's words (#4697, #4787). Quotes are compared after NFC
+// and whitespace normalisation, so a model that writes one space where the person typed two still
+// quotes them. A model may also end its quote with a full stop where the person went on: that one
+// stop may be missing from the person's words, and nothing else may differ. The span returned is
+// always the person's own, and where it ends is still judged by admission.
+const MAX_SPAN_WORDS = 200;
+
+function hasWords(text: string): boolean {
+  return /[\p{L}\p{N}]/u.test(text);
+}
+
+function afterWhitespace(text: string, at: number): number {
+  let next = at;
+  while (next < text.length && /\s/u.test(text.charAt(next))) next += 1;
+  return next;
+}
+
+// Where the words, one after the other from this place on, end in the text.
+function endOfWords(text: string, start: number, words: readonly string[]): number | undefined {
+  let at = start;
+  for (const [index, word] of words.entries()) {
+    const next = index === 0 ? at : afterWhitespace(text, at);
+    if ((index > 0 && next === at) || !text.startsWith(word, next)) return undefined;
+    at = next + word.length;
+  }
+  return at;
+}
+
+function placeOf(text: string, quoted: string): readonly [number, number] | undefined {
+  const exact = text.indexOf(quoted);
+  if (exact !== -1) return [exact, exact + quoted.length];
+  const words = quoted.split(/\s+/u);
+  const first = words[0] ?? "";
+  if (words.length > MAX_SPAN_WORDS) return undefined;
+  for (let at = text.indexOf(first); at !== -1; at = text.indexOf(first, at + 1)) {
+    const end = endOfWords(text, at, words);
+    if (end !== undefined) return [at, end];
+  }
+  return undefined;
+}
+
+/** The person's own words a model quote stands for; a quote they did not say comes back unchanged. */
+export function originalSpan(userText: string, evidence: string): string {
+  const text = userText.normalize("NFC");
+  const quoted = evidence.normalize("NFC").trim();
+  if (!hasWords(quoted)) return evidence;
+  const place =
+    placeOf(text, quoted) ??
+    (quoted.endsWith(".") ? placeOf(text, quoted.slice(0, -1)) : undefined);
+  return place === undefined ? evidence : text.slice(...place);
+}
+
 function spanDropReason(evidence: string, text: string): FactDropReason | null {
-  if (evidence.length === 0) return "no-evidence";
+  if (!hasWords(evidence)) return "no-evidence";
   if (evidence.length > EVIDENCE_MAX_CHARS) return "evidence-too-long";
   if (!text.includes(evidence)) {
     return quotesMaskedIdentifier(evidence, text) ? "personal-identifier" : "evidence-not-verbatim";
@@ -1676,7 +1779,7 @@ export function admitProposedFact(
     return dropped("personal-identifier");
   }
   const reason =
-    contextDropReason(words, sentence, userText.slice(from, start)) ??
+    contextDropReason(words, sentence, userText.slice(from, start), isChange(fact)) ??
     surroundingDropReason(userText, span, fact.about);
   if (reason !== null) return dropped(reason);
   const claim = resolvedClaim(fact.body, words, context);
@@ -1698,18 +1801,50 @@ interface ClauseSpan {
 
 // Models often copy a clause without its first words: "decided as a team to release …" out of
 // "We decided as a team to release …". The words are the person's either way, so the span opens at
-// the start of its clause and every check reads that whole clause, never the fragment. Its end is
-// not moved: a span that stops before "nicht" stays dropped.
+// the start of its clause and every check reads that whole clause, never the fragment. Its end moves
+// only over a condition the model left out, so "I use Vim when I am on the server" is never stored
+// as "I use Vim" (#4787); a span that stops before "nicht" stays dropped.
 function clauseSpan(text: string, evidence: string): ClauseSpan | FactDropReason {
   const copied = text.indexOf(evidence);
-  const end = copied + evidence.length;
+  const copiedEnd = copied + evidence.length;
+  if (!endsAtClause(text, copiedEnd)) return "not-clause-boundary";
+  const end = endWithCondition(text, copiedEnd);
+  if (end === null) return "not-clause-boundary";
   const { from, to } = sentenceAround(text, copied, end);
-  if (!endsAtClause(text, end)) return "not-clause-boundary";
+  if (end - copied > EVIDENCE_MAX_CHARS) return "evidence-too-long";
   const opened = clauseStart(text, { copied, end, sentenceFrom: from });
   if (opened === null) return "evidence-too-long";
   // A span copied with its "dass" opens at the subject, so the lead is read with what comes before.
   const start = opened + (SUBORDINATE_OPENING_RE.exec(text.slice(opened, end))?.[0].length ?? 0);
   return { start, from, to, words: text.slice(start, end) };
+}
+
+// Where the span ends once the condition right after it is part of it: at the sentence's end. A
+// condition after which the sentence goes on ("when CI passes, and only to staging") may be limited
+// further, so the incomplete quote is declined (null). A capitalized condition on a new line opens a
+// sentence of its own.
+function endWithCondition(text: string, end: number): number | null {
+  const gap = CONDITION_FOLLOWS_RE.exec(text.slice(end))?.[0];
+  if (gap === undefined || SENTENCE_END_RE.test(text.charAt(end - 1))) return end;
+  const opens = end + gap.length;
+  if (gap.includes("\n") && /\p{Lu}/u.test(text.charAt(opens))) return end;
+  return conditionEnd(text, opens);
+}
+
+function conditionEnd(text: string, opens: number): number | null {
+  const dateDots = statedDateDots(text);
+  let at = opens;
+  while (at < text.length && !endsCondition(text, at, dateDots)) at += 1;
+  const goesOn =
+    at < text.length && text.charAt(at) !== "\n" && !endsSentenceAt(text, at, dateDots);
+  return goesOn ? null : text.slice(0, at).trimEnd().length;
+}
+
+// A mark inside a word ("e.g.", "10:30") ends nothing.
+function endsCondition(text: string, at: number, dateDots: ReadonlySet<number>): boolean {
+  if (text.charAt(at) === "\n") return true;
+  if (/[^\s.!?…]/u.test(text.charAt(at + 1))) return false;
+  return CLAUSE_SPLIT_RE.test(text.charAt(at)) || endsSentenceAt(text, at, dateDots);
 }
 
 interface CopiedSpan {

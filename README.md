@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/oscharko-dev/Keiko/dev/packages/keiko-ui/public/keiko-logo.svg" alt="Keiko logo" width="144" />
+  <img src="img/keiko-avatar.png" alt="Keiko avatar" width="200" />
 </p>
 
 <h1 align="center">Keiko</h1>
@@ -132,6 +132,17 @@ client, see the [standalone connector guide](https://github.com/oscharko-dev/Kei
 - Keiko serves loopback only: `npx keiko start` and the UI validate a loopback host value, and the server always binds `127.0.0.1`. `npx keiko start --port <n>` sets the Port to bind (default: 1983).
 
 ## What's new
+
+### What's new in 1.5.17
+
+- **Opening Keiko on managed Windows computers.** Keiko 1.5.16 could not be opened where the browser policy blocks `file://` pages. Keiko now opens in the browser without such a page.
+- **Git on a busy computer.** Pull and fetch, and reading changes, no longer stop after five seconds when the computer is slow to answer.
+- **Answers in your language.** Keiko answers in the language of your question. Before, it answered in German unless you asked for another language.
+- **Memory.** A fact is kept when the model adds a full stop to the end of the words it quotes. A changed number replaces the old one when it is written as a word, too. What you did or reached (“I just reached 132 points”, “I moved to Hamburg”) counts as the new state.
+- **Knowledge Pods.** A question that ends with a full stop finds the same documents as without it.
+- **Windows.** On computers without a system permission that the Coding runtime needs, a Coding run still cannot start. The Coding Workbench now names the cause and points to the troubleshooting page. The fix has to come from the Bun runtime that OpenCode is built on.
+- **Keiko's avatar.** It greets you on the empty workspace, where it opens a new Chat, and in a new Coding Workbench.
+- **Trust overview.** The documentation explains what Keiko sends where, what administrators can control, and how releases are supported and verified.
 
 ### What's new in 1.5.16
 
@@ -415,6 +426,7 @@ See the [release notes and changelog](https://github.com/oscharko-dev/Keiko/rele
 - [Operator runbook](https://github.com/oscharko-dev/Keiko/blob/dev/docs/ui-runbook.md) — the full operator reference
 - [Contributing](https://github.com/oscharko-dev/Keiko/blob/dev/CONTRIBUTING.md) — the quality bar and how changes land
 - [Security policy](https://github.com/oscharko-dev/Keiko/blob/dev/SECURITY.md) — reporting and boundaries
+- [Trust overview](https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/README.md) — what leaves your machine, administrator controls and release verification
 - [Report a finding](https://github.com/oscharko-dev/Keiko/blob/dev/docs/user-finding-report.md) — structured, account-free intake
 
 ## License

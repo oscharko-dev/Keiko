@@ -24,7 +24,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 105;
+export const SCHEMA_VERSION = 106;
 
 const FRESH_SESSION_REASON_SCHEMA_VERSION = 102;
 const WAKE_FENCE_REASON_SCHEMA_VERSION = 103;
@@ -1732,6 +1732,29 @@ const V97_SQL = V84_SQL.replaceAll("coding_runtime_snapshots_v84", "coding_runti
     "pause_reason, issue_purpose, verification_gap, stop_cause, verification_gap_detail, workbench_slot, workspace_id",
   )
   .replace("ON coding_runtime_snapshots((1))", "ON coding_runtime_snapshots(workbench_slot)");
+
+// V106 (#4774, Windows): admits `runtime-path-lookup-denied`. V97's rebuild again (SQLite cannot ALTER
+// a table-level CHECK), carrying the columns V98 to V104 appended; no column is added or removed.
+const WORKSPACE_ID_COLUMN =
+  "workspace_id TEXT CHECK (workspace_id IS NULL OR length(workspace_id) BETWEEN 1 AND 128),";
+const V106_SQL = V97_SQL.replaceAll("coding_runtime_snapshots_v97", "coding_runtime_snapshots_v106")
+  .replace(
+    "'native-resource-monitor-unavailable'))",
+    "'native-resource-monitor-unavailable','runtime-path-lookup-denied'))",
+  )
+  .replace(
+    WORKSPACE_ID_COLUMN,
+    `${WORKSPACE_ID_COLUMN}
+  start_selection TEXT CHECK (start_selection IS NULL OR (json_valid(start_selection) AND length(start_selection) <= 65536)),
+  allowed_mode TEXT CHECK (allowed_mode IS NULL OR allowed_mode IN ('governed-assist', 'supervised-coding', 'autonomous-delivery')),
+  admitted_identities TEXT CHECK (admitted_identities IS NULL OR (json_valid(admitted_identities) AND length(admitted_identities) <= 65536)),
+  fresh_session_reason TEXT CHECK (fresh_session_reason IS NULL OR fresh_session_reason IN ('previous-session-not-kept', 'runtime-changed', 'workspace-changed', 'previous-session-unusable', 'memory-changed', 'model-keeps-no-history', 'wake-predecessor-fenced')),
+  fresh_history_dispatched INTEGER NOT NULL DEFAULT 0 CHECK (fresh_history_dispatched = 0 OR (fresh_history_dispatched = 1 AND fresh_session_reason IS NOT NULL)),`,
+  )
+  .replaceAll(
+    "verification_gap_detail, workbench_slot, workspace_id",
+    "verification_gap_detail, workbench_slot, workspace_id, start_selection, allowed_mode, admitted_identities, fresh_session_reason, fresh_history_dispatched",
+  );
 
 // KEIKO-0573: exported so a co-located test can assert strict ascending version order across the
 // array. Not re-exported through packages/keiko-server/src/store/index.ts, so no packaged surface
@@ -3892,6 +3915,7 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   // Backfill the existing erasure flag after V101, even in databases already upgraded past it.
   { version: 105, sql: "", apply: backfillPendingMemoryLearningErasures },
+  { version: 106, sql: V106_SQL, rebuildsReferencedTable: true },
 ];
 
 function backfillCodingRunWorkspaceIds(db: DatabaseSync): void {
