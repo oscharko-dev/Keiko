@@ -5387,7 +5387,14 @@ describe("coding runtime manager", () => {
         child.notifyExit(1);
         child.stderr.end(`${tail}, realpath${suffix}\r\n`);
         child.stdout.end();
-        await expect(starting).resolves.toMatchObject({ ok: false });
+        // #4774: only a path lookup Windows denied gets a name of its own.
+        await expect(starting).resolves.toMatchObject({
+          ok: false,
+          failureCode:
+            kind === "windows-async"
+              ? "runtime-path-lookup-denied"
+              : (expect.not.stringMatching("runtime-path-lookup-denied") as string),
+        });
         await vi.waitFor(() => {
           expect(diagnostics.record).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -5417,6 +5424,42 @@ describe("coding runtime manager", () => {
       }
     },
   );
+
+  // #4774: on a real host the closed stdout can fail the handshake before the exit is known. The
+  // start then owns the teardown, and the drained cause must still name the failure.
+  it("names a denied Windows path lookup when the handshake fails before the exit is seen", async () => {
+    const fixture = createManagedFixture();
+    const child = fakeChild();
+    const manager = createTestCodingRuntimeManager({
+      processEnv: {},
+      supervisor: testAsyncSupervisor(
+        () => ({
+          ...child.handle,
+          kill: (): void => {
+            child.exit(1);
+          },
+        }),
+        () => Promise.resolve(),
+        testWindowsStartupSandbox,
+      ),
+      openCodeLifecycleAdapter: {
+        handshake: () => {
+          child.stderr.write("EPERM: operation not permitted, realpath\n");
+          return Promise.resolve({ ok: false, reason: "closed" });
+        },
+      },
+    });
+
+    await expect(
+      manager.start(
+        launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+      ),
+    ).resolves.toEqual({
+      ok: false,
+      failureCode: "runtime-path-lookup-denied",
+      retryable: false,
+    });
+  });
 
   // The Codex start folds onto the exit's teardown the same way the OpenCode one does: the attach
   // fails while the exit's own teardown is reaping the real native tree, so the start must not reap

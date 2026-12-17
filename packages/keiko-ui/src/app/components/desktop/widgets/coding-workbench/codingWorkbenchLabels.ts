@@ -546,6 +546,7 @@ const RUN_FAILURE_MESSAGES: ReadonlyMap<string, CodingWorkbenchMessageKey> = new
   ["runtime-supervisor-no-desktop", "codingWorkbench.event.failure.runtime-supervisor-no-desktop"],
   ["runtime-supervisor-image-path", "codingWorkbench.event.failure.runtime-supervisor-image-path"],
   ["runtime-supervisor-refused", "codingWorkbench.event.failure.runtime-supervisor-refused"],
+  ["runtime-path-lookup-denied", "codingWorkbench.event.failure.runtime-path-lookup-denied"],
 ]);
 
 // F9 (#3873): a run that settles `cancelled` was stopped, which is not a failure, so its terminal
@@ -1076,11 +1077,13 @@ const RETRY_REFUSED_ALERT_OF_CODE: Readonly<Record<string, StartRefusedAlert>> =
   MCP_SERVER_NAME_RESERVED: "RetryBindingChanged",
 };
 
-// The runtime supervisor's refusals and a refused intent already have a sentence of their own, keyed
+// The runtime supervisor's refusals, a denied path lookup and a refused intent already have a sentence of their own, keyed
 // by the code in lower case with dashes.
-const START_REFUSAL_EVENT_CODE = /^(INVALID_INTENT|RUNTIME_SUPERVISOR_[A-Z_]+)$/u;
+const START_REFUSAL_EVENT_CODE =
+  /^(INVALID_INTENT|RUNTIME_PATH_LOOKUP_DENIED|RUNTIME_SUPERVISOR_[A-Z_]+)$/u;
 type StartRefusalEventKey =
   | "codingWorkbench.event.failure.invalid-intent"
+  | "codingWorkbench.event.failure.runtime-path-lookup-denied"
   | `codingWorkbench.event.failure.runtime-supervisor-${
       | "grants-acl"
       | "grants-directory"

@@ -41,7 +41,8 @@ describe("CODING_WORKBENCH_RUNTIME_FAILURE_CODES", () => {
     "runtime-supervisor-no-desktop",
     "runtime-supervisor-image-path",
     "runtime-supervisor-refused",
-  ] as const)("carries the %s supervisor refusal", (failureCode) => {
+    "runtime-path-lookup-denied",
+  ] as const)("carries the %s Windows start failure", (failureCode) => {
     expect(CODING_WORKBENCH_RUNTIME_FAILURE_CODES).toContain(failureCode);
   });
 

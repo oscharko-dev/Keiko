@@ -323,6 +323,7 @@ const CODING_RUNTIME_FAILURE_CODE_FIELD = {
     "runtime-supervisor-no-desktop",
     "runtime-supervisor-image-path",
     "runtime-supervisor-refused",
+    "runtime-path-lookup-denied",
   ],
 } as const;
 

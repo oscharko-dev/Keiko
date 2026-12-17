@@ -6,6 +6,7 @@ import {
   CODING_RUNTIME_MAX_LINE_BYTES,
   createCodingRuntimeLineParser,
   createCodingRuntimeStartupStderr,
+  startupFailureCode,
   createCodingRuntimeStderrDrainer,
 } from "./codingRuntimeProcessIo.js";
 
@@ -150,6 +151,18 @@ describe("coding runtime process I/O", () => {
       });
     },
   );
+
+  it.each([
+    ["EPERM: operation not permitted, realpath", true, "runtime-path-lookup-denied"],
+    ["EACCES: permission denied, realpath", true, undefined],
+    ["EPERM: operation not permitted, open", true, undefined],
+    ["EPERM: operation not permitted, realpath", false, undefined],
+    ["something else", true, undefined],
+  ] as const)("names the start failure of %j (Windows launch: %s)", (line, windows, code) => {
+    const startup = createCodingRuntimeStartupStderr(windows ? {} : undefined);
+    startup.push(`${line}\n`);
+    expect(startupFailureCode(startup.finish())).toBe(code);
+  });
 
   it("records that Bun reported the syscall without a path", () => {
     const startup = createCodingRuntimeStartupStderr({

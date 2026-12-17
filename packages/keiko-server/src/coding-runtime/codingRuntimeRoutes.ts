@@ -168,6 +168,7 @@ const RUNTIME_REFUSAL_REASONS = [
   "runtime-supervisor-no-desktop",
   "runtime-supervisor-image-path",
   "runtime-supervisor-refused",
+  "runtime-path-lookup-denied",
   "payload-too-large",
 ] as const satisfies readonly RuntimeMutationRefusalReason[];
 

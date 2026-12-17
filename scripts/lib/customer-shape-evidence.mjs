@@ -71,6 +71,7 @@ const FAILURE_CODES = new Set([
   "runtime-supervisor-no-desktop",
   "runtime-supervisor-image-path",
   "runtime-supervisor-refused",
+  "runtime-path-lookup-denied",
   "provider-failed",
   "stream-incomplete",
   "turn-rejected",

@@ -1091,6 +1091,7 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
   `ALL APPLICATION PACKAGES` that stock Windows 11 puts on the mount manager device. Hosted Windows
   Server 2022 and 2025 images lack it, and [others report](https://github.com/microsoft/mxc/issues/1464) Windows 11 machines without it. There the lookup is
   denied on the system volume too, and OpenCode stops before readiness with `EPERM` on `realpath`.
+  Such a run settles as `runtime-path-lookup-denied`; the code names the refused lookup, not its cause.
   `scripts/restore-hosted-windows-container-access.ps1` restores that one entry on disposable hosted
   runners before each OpenCode qualification. Keiko changes no device entry on a person's machine;
   affected machines are tracked in
