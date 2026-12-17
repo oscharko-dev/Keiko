@@ -71,7 +71,13 @@ function resolveLockPath(packages, fromPath, name) {
 
 function closureRecord(path, entry) {
   if (!path.includes("node_modules/")) return { path, manifest: withoutInternalVersions(entry) };
-  return { path, version: entry.version, integrity: entry.integrity ?? null };
+  // `resolved` binds a git or tarball dependency that carries no integrity.
+  return {
+    path,
+    version: entry.version,
+    integrity: entry.integrity ?? null,
+    resolved: entry.resolved ?? null,
+  };
 }
 
 function sectionsOf(path) {

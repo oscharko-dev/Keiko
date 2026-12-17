@@ -111,6 +111,27 @@ it("fails closed when a required package of the closure does not resolve", () =>
   expect(() => closure(noProducer)).toThrow(/playwright is not in package-lock.json/u);
 });
 
+it("skips an absent optional peer but fails closed on an absent required peer", () => {
+  const withPeers = (meta) =>
+    lock({
+      "node_modules/next": {
+        ...lock().packages["node_modules/next"],
+        peerDependencies: { sass: "^1.0.0" },
+        ...(meta === undefined ? {} : { peerDependenciesMeta: meta }),
+      },
+    });
+  expect(() => closure(withPeers({ sass: { optional: true } }))).not.toThrow();
+  expect(() => closure(withPeers(undefined))).toThrow(/requires sass/u);
+});
+
+it("invalidates the proofs when a dependency without integrity moves its source", () => {
+  const git = (resolved) =>
+    lock({ "node_modules/next/node_modules/styled-jsx": { version: "5.1.0", resolved } });
+  expect(closure(git("git+https://example.test/a.git#1"))).not.toBe(
+    closure(git("git+https://example.test/a.git#2")),
+  );
+});
+
 it("binds the committed lockfile to a non-empty closure that names the producers", () => {
   const records = JSON.parse(renderClosureProjection(readFileSync("package-lock.json", "utf8")));
   const closurePaths = records.map((record) => record.path);
