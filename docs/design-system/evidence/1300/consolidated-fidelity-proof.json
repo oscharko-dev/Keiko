@@ -60,15 +60,11 @@
     },
     {
       "path": "docs/design-system/evidence/1300/source-inputs.json",
-      "sha256": "a7af5732f29dcad779051741cb4874a5f07c0f914db8cdb87c7ff1c910a8aee1"
+      "sha256": "66a2a3f0a5cbd3a63a54f00ad1d1f2cf49966cf97569f4a5b0988836954ae90a"
     },
     {
       "path": "package-lock.json",
-      "sha256": "13798cdad6f6bce2bb57bc2e5ffec79f9130d385eefbe7e2865cb84415bdb8fe"
-    },
-    {
-      "path": "package.json",
-      "sha256": "b64493642b43f59def3d4c78f401f6eff3c16124a8669e94ecc8d822ae2c978c"
+      "sha256": "f7d76248c0e7b6beffaefaf95b7d379654020b5221241738581ad7602ecfa95e"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -80,7 +76,7 @@
     },
     {
       "path": "packages/keiko-ui/package.json",
-      "sha256": "fd7b77e1a4141c0bd7dee0b34f08076d27e321eb12a3f191a6576991df63c2df"
+      "sha256": "aa5f81860fbd4076dda542050229d415cba83a532489fc43323113861b0f0e35"
     },
     {
       "path": "packages/keiko-ui/read-stylesheet.mjs",
@@ -112,7 +108,7 @@
     },
     {
       "path": "scripts/lib/design-evidence-sources.mjs",
-      "sha256": "764a3ba84c609808b628f1cd1468cd751aea926fecf418fc4dfd7e0b007db098"
+      "sha256": "50ae89e68c3c72c7ab26025279a701ac2883740bbdde20a092b8237d760ce743"
     },
     {
       "path": "scripts/lib/host-executable.mjs",

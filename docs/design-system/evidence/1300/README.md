@@ -11,18 +11,26 @@ regression tests verify their committed proofs against the declared source input
 regenerate the original producers before claiming those tests pass. Their non-zero assertions remain active;
 these fixture proofs do not replace applicable product journeys or qualify capabilities they do not exercise.
 
-One exception allows rebinding digests without a rerun. It applies when the only lines that change in the
-declared manifests (`package.json`, `package-lock.json`, `packages/keiko-ui/package.json`) are metadata that
-no stylesheet, fixture, capture or producer reads:
+Since #4809 (2026-12-17) the manifests bind the proofs through projections in
+[`scripts/lib/design-evidence-sources.mjs`](../../../../scripts/lib/design-evidence-sources.mjs) instead of
+their raw bytes:
 
-- Keiko's own release version: the `version` fields and the internal `@oscharko-dev/*` version
-  specifiers;
-- the optional coding-runtime packages: their `optionalDependencies` version specifiers and their
-  lockfile version, resolved and integrity fields.
+- the root `package.json` is no longer an input: no stylesheet, fixture, capture or producer reads its
+  scripts or metadata, and every dependency it declares reaches the proofs through the lockfile;
+- `package-lock.json` is hashed as the resolved closure of `packages/keiko-ui` (its build and test
+  toolchain included) and of the producers' own packages (`playwright`, `@playwright/test`,
+  `axe-core`, `postcss`): path, version and integrity of every package in that closure. Keiko's own
+  release version and internal `@oscharko-dev/*` specifiers are left out;
+- `packages/keiko-ui/package.json` is hashed without its `version` and internal specifiers.
 
-In that case, the proofs may rebind those manifest digests without a rerun. The dated note for the change
-says so, and states that the diff of those files was checked to contain no other line. Any other change to a
-declared input requires the rerun, including any change to a dependency the UI or a producer loads.
+A dependency bump outside the render closure, a script rename or a release version change therefore
+no longer touches the proofs. Any change inside the closure, and any change to another declared input,
+still requires the rerun. A required closure package that does not resolve fails the digest closed.
+
+The #4809 change itself rebound the committed digests without a rerun: the four proofs matched the
+previous digests of the same files on `dev` 608aa39f, no file a producer renders with changed, and only
+the digest function (`design-evidence-sources.mjs`, a declared input that computes hashes and renders
+nothing) and the input list changed.
 
 ## How to reproduce
 
