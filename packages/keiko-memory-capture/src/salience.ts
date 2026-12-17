@@ -13,12 +13,8 @@
 import { MEMORY_BODY_MAX_CHARS_DEFAULT } from "./_constants.js";
 import { buildProposal } from "./_envelopes.js";
 import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
-import {
-  admitProposedFact,
-  isMarkedAsQuoted,
-  mayResolvePreviousTurn,
-  originalSpan,
-} from "./fact-admission.js";
+import { admitProposedFact, mayResolvePreviousTurn } from "./fact-admission.js";
+import { isMarkedAsQuoted, originalSpan } from "./evidence.js";
 import {
   compareFacts,
   decideFactRelation,
@@ -32,8 +28,7 @@ import {
 import { applyPolicy, type PolicyDecision } from "./policy.js";
 import { inferScopeFromContext } from "./scope-inference.js";
 import { looksLikePersonalIdentifier } from "./secret-patterns.js";
-import { startsWithStatedPreference } from "./fact-text.js";
-import { statedDateDots, statedDateEnd } from "./stated-validity.js";
+import { startsWithStatedPreference, statedDateDots, statedDateEnd } from "./intent-explicit.js";
 import {
   DECISION_STATUSES,
   hasExactKeys,

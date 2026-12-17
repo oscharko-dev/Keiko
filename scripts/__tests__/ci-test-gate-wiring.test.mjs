@@ -757,7 +757,7 @@ describe("native host regression coverage", () => {
       "packages/keiko-server/src/knowledge-chat-turn.test.ts",
       "packages/keiko-server/src/editor/verificationRuntimeTarget.test.ts",
       "packages/keiko-memory-capture/src/salience.test.ts",
-      "packages/keiko-memory-capture/src/stated-validity.test.ts",
+      "packages/keiko-memory-capture/src/intent-explicit-stated-end.test.ts",
       "packages/keiko-git/src/git-executable.test.ts",
       "packages/keiko-sandbox/src/native-build-toolchain.test.ts",
       "scripts/__tests__/host-executable.test.mjs",

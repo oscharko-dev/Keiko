@@ -6,8 +6,8 @@ import {
   reasonNamesOtherPerson,
   type FactAdmission,
   type FactDropReason,
-  originalSpan,
 } from "./fact-admission.js";
+import { originalSpan } from "./evidence.js";
 import { isBareRuleAnnouncement } from "./fact-admission-guards.js";
 
 function admit(text: string, evidence: string, body = evidence, about = "self"): FactAdmission {

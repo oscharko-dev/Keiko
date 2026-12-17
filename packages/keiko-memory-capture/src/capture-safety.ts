@@ -2,7 +2,7 @@ import { detectPromptInjectionSignals } from "@oscharko-dev/keiko-security";
 
 import type { RejectionReason } from "./errors.js";
 import { classifyDeniedCategory } from "./classify-denied-category.js";
-import { foldWordCase } from "./fact-text.js";
+import { foldWordCase } from "./words.js";
 import { classifyEgressSensitivity } from "./egress-sensitivity.js";
 import { scanForSecrets } from "./secret-patterns.js";
 import type { CapturePolicyOptions } from "./types.js";
