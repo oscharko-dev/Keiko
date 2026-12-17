@@ -371,81 +371,93 @@ const CLAUSE_CONDITIONS: ReadonlySet<string> = new Set(
 const QUESTION_WORDS: ReadonlySet<string> = new Set(
   "what how why when where who which was wie warum wann wo wer".split(" "),
 );
-// These words have only a technical sense, so one of them proves the technical use of the name.
-const PLACE_SCOPES: ReadonlySet<string> = new Set("in on for im auf fur bei".split(" "));
-const CLAUSE_OPENERS: ReadonlySet<string> = new Set(
+const EXECUTION_COMPOUNDS = new Set(
+  tokenize("build config yaml job jobs pipeline pipelines runner runners server servers"),
+);
+// After a stated other meaning a technical word proves the name only where it is attached to it.
+const PLATFORM = "(?:github|gitlab|jenkins|docker|kubernetes|azure devops|circleci)";
+const MACHINERY = `(?:${PLATFORM}|server|runner|workflow|pipeline|repository|cluster|container|script|image|linter)s?`;
+const SOFTWARE =
+  `(?:${PLATFORM} )?(?:build|image|container|server|test|binary|binaries|artifact|deployment|commit|branch|branches|` +
+  "pull request|code|linter|job|workflow|pipeline|package|script)s?";
+const DETERMINER =
+  "(?:(?:the|our|an?|every|all|each|den|die|das|einen?|unsere?n?|der|unserem|unserer) )?";
+// "CI in GitHub Actions", "CI, which runs on Jenkins", "CI triggers builds"
+const PROOFS_AFTER: readonly RegExp[] = [
+  "(?:(?:which|that|der|die|das) (?:(?:runs?|is|lauft) )?)?" +
+    `(?:(?:fails?|failing|runs?|running|works?|slow|red|schlagt) )?(?:in|on|via|inside|auf) ${DETERMINER}${PLATFORM} ` +
+    "(?:actions |cluster |pipelines? )?(?:$|(?:is|are|was|does|for|to|and|or|at|when|if|now|again|here|und|oder|ist|nicht|fur|slow|red|green|broken|fails?|lauft|fehl) )",
+  `(?:uses?|needs?|requires?|nutzt|braucht) ${DETERMINER}${PLATFORM} `,
+  `(?:builds?|triggers?|compiles?|deploys?|tests?|runs?|starts?|executes?|lints?|baut|testet|startet) ${DETERMINER}${SOFTWARE} `,
+].map((pattern) => new RegExp(`^${pattern}`, "u"));
+// "Which server runs CI?", "How do we configure CI?"
+const PROOFS_BEFORE: readonly RegExp[] = [
+  `${MACHINERY} (?:runs?|hosts?|executes?|triggers?|starts?|lauft|startet) (?:in )?${DETERMINER}$`,
+  `(?:configure|configured|configures|konfigurieren|konfiguriert|konfiguriere) (?:wir |ich )?${DETERMINER}$`,
+].map((pattern) => new RegExp(`(?:^| )${pattern}`, "u"));
+// "Which runner does CI use?", "Warum startet CI den Build nicht?"
+const PROOFS_AROUND: readonly (readonly [RegExp, RegExp])[] = [
+  [
+    new RegExp(`(?:^| )${MACHINERY} (?:does|do|did|can|should) ${DETERMINER}$`, "u"),
+    /^(?:use|run|need|trigger|start) /u,
+  ],
+  [
+    new RegExp(`(?:^| )(?:startet|baut|testet|triggert) ${DETERMINER}$`, "u"),
+    new RegExp(`^${DETERMINER}${SOFTWARE} `, "u"),
+  ],
+];
+const RELATIVE_PRONOUNS: ReadonlySet<string> = new Set("which that der die das".split(" "));
+const MAX_ATTACHED_WORDS = 7;
+// An expansion explains an unknown quotation only if its sentence contrasts nothing.
+const CONTRAST_WORDS: ReadonlySet<string> = new Set(
   (
-    "then while because since when if but so whereas although until " +
-    "dann wahrend weil da wenn aber obwohl bis sobald"
+    "not t never no nothing nobody none neither nor unlike instead rather wrong else cannot " +
+    "other different unrelated irrelevant contrary anything ignore off " +
+    "nicht kein keine keinen keiner nichts nie niemals statt anstatt anders falsch falsche"
   ).split(" "),
 );
-const PLATFORM_WORDS = new Set(
-  tokenize(
-    "github gitlab jenkins docker kubernetes yaml linter deployment compiler endpoint schema " +
-      "runner runners configure configured configuration konfigurieren",
-  ),
+// These sentences contrast something else than the meaning.
+const HARMLESS_CONTRASTS: readonly RegExp[] = [
+  /(?:^| )(?:not|nicht) (?:only|just|nur) /gu,
+  /(?:^| )(?:never|not|t) (?:skip|disable|remove|stop|break|block|bypass|worry|forget|use|have|need|sure|know) /gu,
+  /(?:^| )(?:problem|reason|cause|issue|bottleneck|grund|ursache) (?:is|was|ist|war) (?:not|nicht) /gu,
+  /(?:^| )(?:not|never|t|nicht) (?:slow|fast|optional|skipped|schnell|red|green|stable|broken|ready|running|working|langsam|rot|stabil) /gu,
+  /(?:^| )(?:not|t) (?:mean|intended to) (?=(?:less|more|fewer|that|we|you|replace|be) )/gu,
+  /(?:^| )it is not (?:our|the) (?=that )/gu,
+  /(?:^| )(?:why|warum) (?:is|isn|does|doesn|do|did|didn) (?:t|not) /gu,
+];
+const STATED_MEANING = /^(?:is|was) (?:exactly )?what (?:we|i) (?:mean|meant) /u;
+// "not a signal but continuous integration", "cannot merge without continuous integration"
+const AFFIRMED_BEFORE =
+  /(?:^| )(?:but|sondern|without|ohne) (?:(?:about|um) )?(?:(?:an?|the|our|eine|die) )?$/u;
+// "continuous integration, not delivery"
+const AFFIRMED_AFTER =
+  /^(?:(?:is|ist) (?:meant|gemeint) )?(?:not|nicht|rather than) (?!(?:meant|gemeint|the|what|relevant) )/u;
+const DENYING_ANSWER =
+  /^(?:(?:no|nein|not) |(?:that|this|it|das) (?:is|s|ist|isn) (?:not|t|nicht) (?:what|it|the|our|meant|was|gemeint|der|die) )/u;
+const DENIED_READING =
+  /(?:^| )(?:not|t|never) (?:read|treat|take|interpret|understand|see|think of) $/u;
+const MAX_CONTRAST_WORDS = 40;
+// A tool call is a name if the command and its arguments have a verb of their own.
+const TOOL_SUBCOMMANDS: ReadonlySet<string> = new Set(
+  (
+    "build clean doc env fix fmt generate get install list mod run telemetry test tool version " +
+    "vet work"
+  ).split(" "),
 );
-// People also run an interview and do a job, so these count as one word however many there are.
-const EVERYDAY_WORDS = new Set(
-  tokenize(
-    "action actions job jobs run runs script scripts start starts startet starten test tests testet",
-  ),
+const TOOL_ARGUMENT_WORDS: ReadonlySet<string> = new Set(
+  "sync init tidy trace use off vendor verify download graph cover pprof".split(" "),
 );
-const EXECUTION_WORDS = new Set(
-  tokenize(
-    "build builds config compile compiles deploy deploys install lint merge pipeline pipelines queries " +
-      "query repository server servers trigger triggers workflow workflows bauen baut",
-  ),
+const TOOL_OUTCOMES: ReadonlySet<string> = new Set(
+  (
+    "is was must should can has fails failed crashes crashed passes passed works takes took hangs " +
+    "breaks runs prints reports shows writes rewrites returns creates starts caches updates needs " +
+    "uses requires produces removes adds opens explains installs downloads does lists formats resolves"
+  ).split(" "),
 );
-const EXECUTION_COMPOUNDS = new Set(
-  tokenize("build job jobs pipeline pipelines runner runners server servers"),
-);
-// "This is not", "isn't about", "we do not mean": the denial belongs to the meaning itself.
-// "The problem is not the continuous integration" speaks about the thing and denies no name.
-// An adverb may stand in between ("explicitly not"), but "not only" denies nothing.
-const DENIAL_ADVERB = String.raw`(?:(?!only )\p{L}+ly )`;
-const ARTICLE_BEFORE = "(?:(?:an?|the|our|eine?|die) )?";
-const DENIALS_BEFORE: readonly RegExp[] = [
-  String.raw`(?:is|was|are|s) ${DENIAL_ADVERB}?not ${DENIAL_ADVERB}?(?:an? )?$`,
-  String.raw`(?:isn|wasn|aren) t ${DENIAL_ADVERB}?(?:an? )?$`,
-  String.raw`(?:ist|war|sind) (?:nicht|keine?) (?:eine? )?$`,
-  String.raw`(?:not|t|never|longer|nicht) (?:${DENIAL_ADVERB}|(?:talk|talking|speaking|thinking|at|all) ){0,3}(?:mean|meant|about|stand for|refer to|denote) ${ARTICLE_BEFORE}$`,
-  String.raw`(?:instead of|rather than|other than|opposed to|anstatt|statt|anstelle von) ${ARTICLE_BEFORE}$`,
-  String.raw`no (?:link|relation|connection) to ${ARTICLE_BEFORE}$`,
-  String.raw`(?:meinen|meine) (?:\S+ ){0,2}nicht ${ARTICLE_BEFORE}$`,
-].map((pattern) => new RegExp(`(?:^| )${pattern}`, "u"));
-// "is explicitly not what we mean", "was never meant", "ist hier nicht gemeint", "is the wrong sense"
-const DENIALS_AFTER: readonly RegExp[] = [
-  String.raw`(?:is|was|are|isn|wasn|ist|war) (?:\S+ ){0,3}?(?:not|never|t|no|wrong|nicht|nie|falsche)`,
-  String.raw`(?:does|doesn|do|don) (?:not|t)`,
-].map(
-  (pattern) =>
-    new RegExp(
-      `^(?:\\S+ ){0,2}?${pattern} (?:\\S+ ){0,3}?` +
-        "(?:mean|meant|meaning|sense|intended|reading|interpretation|gemeint|meinen|bedeutung) ",
-      "u",
-    ),
-);
-const CONTRASTS: ReadonlySet<string> = new Set("but sondern aber".split(" "));
-const DENIAL_WORDS = 8;
-// A tool call shows in its arguments ("./...", "golang.org/x/tools@latest", "-race"), in a command
-// that is no English verb ("env", "fmt") or in what the command then does ("Go generate writes the").
-const TOOL_OUTCOMES =
-  "(?:is|was|must|should|can|has|fails?|failed|crashes|crashed|passes|passed|works|takes|took|hangs|breaks|runs)";
-const TOOL_WORD_END = String.raw`(?=[\s,!?]|\.?$|\.\s)`;
-const TOOL_ARGUMENT =
-  String.raw`(?:\p{L}[\p{L}\d-]*(?:\.[\p{L}\d-]+)+/\S+|\S+@(?:latest|v\d\S*)|` +
-  String.raw`\.{1,2}/[\p{L}\d/_-]+|[\p{L}\d/_-]+\.go)${TOOL_WORD_END}`;
-const TOOL_INVOCATIONS: readonly RegExp[] = [
-  String.raw`(?:doc|env|fmt|mod) (?!(?:it|the|them|this|that|these|those|my|your|our|an?)(?!\p{L}))\S`,
-  String.raw`(?:build|clean|fmt|generate|get|test|tool|vet|work) -\p{L}`,
-  String.raw`list -m(?!\S)`,
-  // The sentence can end at the dots of "./...".
-  String.raw`(?:build|clean|fix|fmt|generate|get|install|list|run|test|tool|vet|work) (?:-\S+ ){0,4}\S*/\.\.`,
-  String.raw`(?:build|clean|generate|get|install|list|run|test|tool|vet|work) (?:-\S+ ){0,4}${TOOL_ARGUMENT}`,
-  String.raw`(?:build|clean|fmt|generate|get|install|list|mod|run|test|tool|version|vet|work) ${TOOL_OUTCOMES}(?![^\s.,!?])`,
-  String.raw`(?:build|clean|generate|get|install|list|test|tool|version|vet|work) \p{L}+s (?:the|an?|our|its) `,
-].map((pattern) => new RegExp(String.raw`^\s+${pattern}`, "u"));
+// Only the Go tool takes "./...", a module command or a capitalized environment variable.
+const TOOL_ONLY =
+  /^\s+(?:\S+ (?:-\S+ ){0,4}\S*\/\.\.|mod (?:download|edit|graph|init|tidy|vendor|verify|why)(?!\p{L})|env (?:-\S+ ){0,2}\p{Lu}{2})/u;
 const TOOL_COMMAND =
   /^Go (?:build|clean|doc|env|fix|fmt|generate|get|install|list|mod|run|test|tool|version|vet|work)(?![\p{L}\p{N}])/u;
 const MAX_INVOCATION = 120;
@@ -775,8 +787,6 @@ interface CodingMention {
   /** Whether an interface action before the name is still open, so that the name can be its operand. */
   readonly isActionOpen: boolean;
   readonly isConditional: boolean;
-  /** Whether the clause of the name is about building, testing or running software. */
-  readonly isExecution: boolean;
   /** The first word of the clause that ends before the name. */
   readonly clauseStart: number;
   /** Whether the words before the role define the name ("means", "is short for"). */
@@ -1711,10 +1721,34 @@ function continuesNamePair({ words, index, clauseStart }: CodingMention, word: s
   return COORDINATORS.has(codingWord(words, index - 1)) && PLACE_LINKS.has(word);
 }
 
+/** "-race", "./cmd/server", "golang.org/x/tools@latest", "fmt.Println" and "GOPATH" */
+function isToolArgument(token: string): boolean {
+  // "src/app.ts" is no Go source.
+  if (/\/[^/@]*\.\p{Ll}+$/u.test(token)) return token.endsWith(".go");
+  return (
+    TOOL_ARGUMENT_WORDS.has(token) ||
+    /^(?:-\S|\p{Lu}{2}|\p{Lu}\p{Ll}+\p{Lu})|[\p{L}\d][/.@=][\p{L}\d]|^\.{1,2}\//u.test(token)
+  );
+}
+
+/** "Go env GOPATH prints …" and "Go vet reports …" state something; "Go install prettier now" asks. */
+function isToolInvocation({ sentence, end }: CodingMention): boolean {
+  const after = sentence.slice(end, end + MAX_INVOCATION);
+  const [gap, command = "", ...tokens] = after.split(/[\t\p{Zs}]+/u);
+  if (gap !== "" || !TOOL_SUBCOMMANDS.has(command)) return false;
+  if (TOOL_ONLY.test(after)) return true;
+  const start = tokens.findIndex(
+    (token, index) => !isToolArgument(token) && !(token === "all" && index > 0),
+  );
+  const word = (tokens[start] ?? "").replace(/[.,!?]+$/u, "");
+  if (TOOL_OUTCOMES.has(word)) return true;
+  // Without an argument only a German verb is clear: "Go build docs" has a plural noun.
+  return isFiniteVerb(word) && (start > 0 || (word.endsWith("t") && !word.endsWith("nt")));
+}
+
 /** Whether the sentence around the capital shows a name, where a verb could not stand. */
 function isWrittenName(mention: CodingMention): boolean {
-  const after = mention.sentence.slice(mention.end, mention.end + MAX_INVOCATION);
-  if (TOOL_INVOCATIONS.some((invocation) => invocation.test(after))) return true;
+  if (isToolInvocation(mention)) return true;
   if (isLanguageUse(mention) || hasNamePosition(mention) || isListedSubject(mention)) return true;
   const following = mention.words[mention.next];
   if (following === undefined) return mention.isQuestion && !followsSpeaker(mention);
@@ -1980,13 +2014,7 @@ function codingMention(
   quote: CodingQuotation | undefined,
   surroundings: Pick<
     CodingMention,
-    | "quotations"
-    | "isExplained"
-    | "isQuestion"
-    | "isActionOpen"
-    | "isConditional"
-    | "isExecution"
-    | "clauseStart"
+    "quotations" | "isExplained" | "isQuestion" | "isActionOpen" | "isConditional" | "clauseStart"
   >,
 ): CodingMention | undefined {
   const start = quote === undefined ? word.index : quote.start;
@@ -2085,7 +2113,7 @@ function readTopic(
   const direct = hasDirectTopicRequest(mention, cue);
   const evidence = attachedTopicEvidence(mention, direct, project, spelling);
   if (evidence === "redefined") return "redefined";
-  if (evidence === "withheld") return "none";
+  if (isWithheld(mention, evidence)) return "none";
   const described = evidence !== "absent";
   if (
     !isWrittenTopic(mention, spelling, quote) &&
@@ -2093,7 +2121,16 @@ function readTopic(
   )
     return "none";
   if (evidence === "proven" || hasEstablishedGloss(mention, spelling)) return "proven";
-  return mention.isExecution ? "executed" : "topic";
+  return isAttachedToSoftware(mention) ? "executed" : "topic";
+}
+
+/** "Do not read CI as continuous integration" */
+function isWithheld(mention: CodingMention, evidence: TopicEvidence): boolean {
+  if (evidence === "withheld") return true;
+  return (
+    codingWord(mention.words, mention.next) === "as" &&
+    DENIED_READING.test(attachedWords(mention, -1))
+  );
 }
 
 /** "When I click merge CI starts": the name has its own finite verb, so it is no operand. */
@@ -2123,50 +2160,26 @@ function isWrittenTopic(
   return CANONICAL_DEFINITIONS.has(spelling) || isCodeSpan(mention) || isWrittenName(mention);
 }
 
-/** The words of the same clause before the meaning, so that "Do not worry, …" denies nothing. */
-function clauseBefore(
-  text: string,
-  words: CodingWords,
-  spoken: readonly string[],
-  start: number,
-): string {
-  let first = start;
-  while (
-    first > 0 &&
-    start - first < DENIAL_WORDS &&
-    !/[.!?;,:\n—–]/u.test(gapBefore(text, words, first)) &&
-    !CONTRASTS.has(spoken[first - 1] ?? "")
-  )
-    first -= 1;
+function isSentenceEnd(text: string, words: CodingWords, index: number): boolean {
+  return index <= 0 || index >= words.length || /[.!?;\n]/u.test(gapBefore(text, words, index));
+}
+
+function spokenPhrase(spoken: readonly string[], start: number, end: number): string {
   return spoken
-    .slice(first, start)
+    .slice(start, end)
     .map((word) => `${word} `)
     .join("");
 }
 
-/** The statement about the meaning after it. "…, to be clear, is not" goes on after an insertion. */
-function statementAfter(
-  text: string,
-  words: CodingWords,
-  spoken: readonly string[],
-  end: number,
-): string {
-  let last = end;
-  let hasVerb = false;
-  while (last < spoken.length && last - end < DENIAL_WORDS) {
-    const gap = gapBefore(text, words, last);
-    const word = spoken[last] ?? "";
-    if (/[.!?;:\n]/u.test(gap) || (hasVerb && gap.includes(",")) || CONTRASTS.has(word)) break;
-    hasVerb ||= FINITE_AUXILIARIES.has(word);
-    last += 1;
-  }
-  return spoken
-    .slice(end, last)
-    .map((word) => `${word} `)
-    .join("");
+function isAffirmed(before: string, after: string): boolean {
+  return AFFIRMED_BEFORE.test(before) || STATED_MEANING.test(after) || AFFIRMED_AFTER.test(after);
 }
 
-/** "This is not continuous integration" denies the meaning instead of stating it. */
+/**
+ * Whether the sentence of the meaning, or the answer after it, can deny it. Any word of contrast is
+ * enough: "This is not continuous integration" and "Don't confuse it with continuous integration"
+ * explain nothing.
+ */
 function isDeniedAt(
   text: string,
   words: CodingWords,
@@ -2174,10 +2187,18 @@ function isDeniedAt(
   start: number,
   end: number,
 ): boolean {
-  const before = clauseBefore(text, words, spoken, start);
-  if (DENIALS_BEFORE.some((denial) => denial.test(before))) return true;
-  const after = statementAfter(text, words, spoken, end);
-  return DENIALS_AFTER.some((denial) => denial.test(after));
+  let first = start;
+  while (start - first < MAX_CONTRAST_WORDS && !isSentenceEnd(text, words, first)) first -= 1;
+  let last = end;
+  while (last - end < MAX_CONTRAST_WORDS && !isSentenceEnd(text, words, last)) last += 1;
+  const answer = spokenPhrase(spoken, last, last + 4);
+  if (DENYING_ANSWER.test(answer)) return true;
+  const before = spokenPhrase(spoken, first, start);
+  const after = spokenPhrase(spoken, end, last);
+  if (isAffirmed(before, after)) return false;
+  let statement = before + after;
+  for (const harmless of HARMLESS_CONTRASTS) statement = statement.replaceAll(harmless, " ");
+  return statement.split(" ").some((word) => CONTRAST_WORDS.has(word));
 }
 
 /** Where the prompt first and last spells out what each abbreviation stands for. */
@@ -2244,40 +2265,6 @@ function closesAction(sentence: string, words: CodingWords, index: number): bool
   );
 }
 
-/** "How does CI trigger builds?" is about software; "Who runs CI?" can be about an interview. */
-function describesExecution(clause: string): boolean {
-  const spoken = tokenize(clause);
-  if (hasVocabulary(PLATFORM_WORDS, spoken)) return true;
-  const everyday = hasVocabulary(EVERYDAY_WORDS, spoken) ? 1 : 0;
-  return spoken.filter((word) => EXECUTION_WORDS.has(word)).length + everyday > 1;
-}
-
-/** "…, then review the build", "… and review the build" and "… while the build is red" */
-function opensClause(sentence: string, words: CodingWords, index: number): boolean {
-  if (index === 0) return false;
-  if (/[,;:—–]/u.test(gapBefore(sentence, words, index))) return true;
-  const word = codingWord(words, index);
-  if (CLAUSE_OPENERS.has(word)) return true;
-  return COORDINATORS.has(word) && startsObject(codingWord(words, index + 2));
-}
-
-/**
- * For each word, whether its own clause is about software. "Schedule CI with our panel, then review
- * the Docker build" says nothing technical about CI. A leading scope belongs to the clause after it.
- */
-function executionByWord(sentence: string, words: CodingWords): readonly boolean[] {
-  const starts = words.flatMap((_, index) => (opensClause(sentence, words, index) ? [index] : []));
-  if (PLACE_SCOPES.has(codingWord(words, 0))) starts.shift();
-  const owned: boolean[] = [];
-  let first = 0;
-  for (const next of [...starts, words.length]) {
-    const proof = describesExecution(sentence.slice(words[first]?.index, words[next]?.index));
-    while (owned.length < next) owned.push(proof);
-    first = next;
-  }
-  return owned;
-}
-
 /** "the CI job" and "CI-Server", but not "Does CI build trust?" */
 function isExecutionCompound(sentence: string, words: CodingWords, index: number): boolean {
   return (
@@ -2285,6 +2272,36 @@ function isExecutionCompound(sentence: string, words: CodingWords, index: number
     isPhraseGap(gapBefore(sentence, words, index + 1)) &&
     !FINITE_AUXILIARIES.has(codingWord(words, index - 1)) &&
     !SUPPORT_VERBS.has(codingWord(words, index - 1))
+  );
+}
+
+/** The words on one side of the name, up to the next punctuation, each followed by a blank. */
+function attachedWords({ sentence, words, index, next }: CodingMention, step: 1 | -1): string {
+  const attached: string[] = [];
+  let at = step === 1 ? next : index - 1;
+  while (attached.length < MAX_ATTACHED_WORDS && words[at] !== undefined) {
+    const gap = gapBefore(sentence, words, step === 1 ? at : at + 1);
+    const word = codingWord(words, at);
+    const opensRelative = attached.length === 0 && step === 1 && RELATIVE_PRONOUNS.has(word);
+    if (!/^[\t\p{Zs}]+$/u.test(opensRelative ? gap.replace(",", "") : gap)) break;
+    attached.push(`${word} `);
+    at += step;
+  }
+  return (step === 1 ? attached : attached.reverse()).join("");
+}
+
+/**
+ * Whether a technical word is attached to the name. "Schedule CI with our panel and review Docker"
+ * only mentions one beside it, which proves nothing.
+ */
+function isAttachedToSoftware(mention: CodingMention): boolean {
+  if (isExecutionCompound(mention.sentence, mention.words, mention.index)) return true;
+  const before = attachedWords(mention, -1);
+  const after = attachedWords(mention, 1);
+  return (
+    PROOFS_AFTER.some((proof) => proof.test(after)) ||
+    PROOFS_BEFORE.some((proof) => proof.test(before)) ||
+    PROOFS_AROUND.some(([left, right]) => left.test(before) && right.test(after))
   );
 }
 
@@ -2338,7 +2355,6 @@ function collectSentenceTopics(
   let quoteIndex = 0;
   let quote = quotations[quoteIndex];
   const positions = wordPositions(sentence, words);
-  const execution = executionByWord(sentence, words);
   for (const [index, word] of words.entries()) {
     const [spelling] = word;
     if (!isCodingAlias(spelling)) continue;
@@ -2358,7 +2374,6 @@ function collectSentenceTopics(
       isExplained,
       isQuestion: context.isQuestion,
       isConditional: context.isConditional,
-      isExecution: execution[index] === true || isExecutionCompound(sentence, words, index),
       ...(positions[index] ?? FIRST_POSITION),
     });
     if (mention !== undefined)
