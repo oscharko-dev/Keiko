@@ -227,6 +227,28 @@ establishes:
 budget or raw-score comparison, and RRF rank contributions are otherwise unweighted. It does not mean
 every candidate within a single engine's lane is assumed equally confident.
 
+## Amendment (2026-12-17): lexical contributions weighted by question coverage
+
+Measurement on public retrieval controls (#4781, #4798, epic #4797) showed the Local Knowledge
+fusion ranking below dense search alone: a passage sharing one word of a long question, or holding
+an exact term but nothing else of the question, entered the lexical lane at full reciprocal-rank
+weight, and exact-only hits were ordered by text length.
+
+Each lexical candidate now carries its **coverage**, the share of the query's term groups it
+contains (`lexicalGroupCoverage`, measured on the same index terms the keyword index stores; a
+strict AND match covers every group by construction). The lexical lane is ordered by coverage first,
+and every lexical fusion increment is `lexicalFusionWeight(candidate) * coverage * rrf(rank)`. A
+candidate that covers nothing adds nothing and never enters fusion on its own. Exact-only hits no
+longer carry a length-derived score.
+
+This keeps the principle above: no new constant and no per-deployment weight. Dense and lexical
+lanes still fuse by rank; coverage only states how much of the question a lexical hit actually
+matched, so a weak coincidence cannot outrank a clearly better semantic hit, while a passage matching
+the whole question keeps full weight. Regression tests: `scoped-vector-search.test.ts` ("keeps a
+keyword-only passage that shares one word of a long question behind the best semantic hit", "orders
+exact-term passages by the share of the question they contain, not by their length") and the seeded
+property test `lexical-normalization.property.test.ts`.
+
 ## Related
 
 - [ADR-0034](ADR-0034-hybrid-multi-source-grounding.md): establishes the hybrid merge layer and

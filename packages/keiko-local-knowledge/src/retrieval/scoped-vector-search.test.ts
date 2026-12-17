@@ -2414,6 +2414,119 @@ describe("searchVectorsForScope — citation fields", () => {
     expect(outcome.references[0]?.citation.documentId).toBe("doc-semantic-target");
   });
 
+  // #4798: one shared word of a long question must not count like a passage that answers it.
+  it("keeps a keyword-only passage that shares one word of a long question behind the best semantic hit", async () => {
+    const { store } = getFixture();
+    const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
+    const target = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-coverage",
+      sourceId: "src-coverage",
+      documentId: "doc-semantic-target",
+      text: "semantic evidence in other words",
+      chunkingOptions: flat,
+    });
+    // Twelve passages closer to the question than the competitor keep it out of the dense lane.
+    const fillers = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-coverage",
+      sourceId: "src-coverage",
+      documentId: "doc-fillers",
+      text: "kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu kappa lambda sigma omega theta iota epsilon gamma",
+      skipCapsule: true,
+      skipSource: true,
+      unitId: "unit-fillers",
+      contentHash: "5".repeat(64),
+    });
+    const competitor = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-coverage",
+      sourceId: "src-coverage",
+      documentId: "doc-one-word",
+      text: "alpha appears here once",
+      skipCapsule: true,
+      skipSource: true,
+      unitId: "unit-one-word",
+      contentHash: "6".repeat(64),
+      chunkingOptions: flat,
+    });
+    const targetChunk = target.chunkIds[0];
+    const competitorChunk = competitor.chunkIds[0];
+    if (targetChunk === undefined || competitorChunk === undefined) {
+      throw new Error("expected seeded chunks");
+    }
+    expect(fillers.chunkIds.length).toBeGreaterThanOrEqual(12);
+    setChunkVector(store, target.capsuleId, targetChunk, vectorBlob(1, 0));
+    for (const chunk of fillers.chunkIds) {
+      setChunkVector(store, target.capsuleId, chunk, vectorBlob(0.9, Math.sqrt(1 - 0.81)));
+    }
+    setChunkVector(store, target.capsuleId, competitorChunk, vectorBlob(0, 1));
+    const adapter = scriptedAdapter({
+      responder: (request): OpenAIEmbeddingOutcome =>
+        fixedQueryVectorOutcome(request, new Float32Array(vectorBlob(1, 0).buffer)),
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: [target.capsuleId] },
+      "alpha bravo charlie delta echo foxtrot golf hotel",
+      { topK: 1 },
+    );
+
+    expect(outcome.diagnostics.strategy).toBe("broad");
+    expect(outcome.diagnostics.lexicalPartialCoverageCount).toBeGreaterThan(0);
+    expect(outcome.references[0]?.citation.documentId).toBe("doc-semantic-target");
+  });
+
+  // #4781: exact-term hits are ordered by how much of the question they cover, not by length.
+  it("orders exact-term passages by the share of the question they contain, not by their length", async () => {
+    const { store } = getFixture();
+    const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
+    const short = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-exact-order",
+      sourceId: "src-exact-order",
+      documentId: "doc-short",
+      text: "ABC-123 noted",
+      chunkingOptions: flat,
+    });
+    const long = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-exact-order",
+      sourceId: "src-exact-order",
+      documentId: "doc-long",
+      text: "ABC-123 rollout steps for the regional data centres and their owners",
+      skipCapsule: true,
+      skipSource: true,
+      unitId: "unit-long",
+      contentHash: "7".repeat(64),
+      chunkingOptions: flat,
+    });
+    const shortChunk = short.chunkIds[0];
+    const longChunk = long.chunkIds[0];
+    if (shortChunk === undefined || longChunk === undefined) {
+      throw new Error("expected seeded chunks");
+    }
+    // The short passage is marginally closer, so only the keyword side can put the long one first.
+    setChunkVector(store, short.capsuleId, shortChunk, vectorBlob(0.6, 0.8));
+    setChunkVector(store, short.capsuleId, longChunk, vectorBlob(0.59, Math.sqrt(1 - 0.59 * 0.59)));
+    const adapter = scriptedAdapter({
+      responder: (request): OpenAIEmbeddingOutcome =>
+        fixedQueryVectorOutcome(request, new Float32Array(vectorBlob(1, 0).buffer)),
+    });
+
+    // "zebra" is in neither passage, so neither is a strict keyword match.
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: [short.capsuleId] },
+      "ABC-123 rollout zebra",
+      { topK: 2 },
+    );
+
+    expect(outcome.diagnostics.strategy).toBe("exact");
+    expect(outcome.references.map((reference) => reference.citation.documentId)).toEqual([
+      "doc-long",
+      "doc-short",
+    ]);
+  });
+
   it("does not discount a strict lexical match when a different chained-question leg needed the OR fallback", async () => {
     const { store } = getFixture();
     // Leg 1 ("ADR-0036 reciprocal rank fusion") strict-AND matches this document cleanly — no

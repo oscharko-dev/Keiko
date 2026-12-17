@@ -267,6 +267,23 @@ export function lexicalQueryTermGroups(terms: readonly string[]): readonly Lexic
   return groups;
 }
 
+// The share of a query's term groups that a passage contains, in [0, 1] (#4798). A group counts
+// when any of its alternatives is one of the passage's own index terms, the same terms the
+// keyword index stores, so this measures exactly what keyword search matched. A query without
+// term groups gives 1: nothing is missing.
+export function lexicalGroupCoverage(
+  text: string,
+  groups: readonly LexicalQueryTermGroup[],
+): number {
+  if (groups.length === 0) return 1;
+  const terms = new Set(indexTermsForText(text));
+  let matched = 0;
+  for (const group of groups) {
+    if (group.terms.some((term) => terms.has(term))) matched += 1;
+  }
+  return matched / groups.length;
+}
+
 export function lexicalQueryTerms(terms: readonly string[]): readonly string[] {
   return unique(lexicalQueryTermGroups(terms).flatMap((group) => group.terms));
 }

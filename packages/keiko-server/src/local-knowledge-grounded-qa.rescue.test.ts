@@ -256,6 +256,7 @@ function activityDiagnostics(mode: ActivityDiagnostics["mode"]): ActivityDiagnos
     fusedCandidateBudget: 50,
     queryVariantCount: 1,
     lexicalOrFallbackUsed: false,
+    lexicalPartialCoverageCount: 0,
     denseIndex: "available",
     lexicalIndex: "available",
     vectorIndex: { provider: "brute-force", status: "available" },
