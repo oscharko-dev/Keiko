@@ -50,7 +50,9 @@ prints schema version, generated time, scope/status counts, redacted storage pat
 audit tail without memory body or payload content. \`reembed\` computes the embedding for each
 accepted memory that has none (bounded by --limit, default 200), so pre-existing memories become
 semantically retrievable; it is gated on an embedding model being configured (via --config /
-$KEIKO_CONFIG_FILE) and is best-effort.
+$KEIKO_CONFIG_FILE) and is best-effort. A memory the embedding egress rule keeps from the
+configured provider (an email address or a telephone number and a provider outside your network)
+is reported as withheld, not failed.
 `;
 
 const DEFAULT_REEMBED_LIMIT = 200;
@@ -313,6 +315,10 @@ interface ReembedCounts {
   // so operator reports and automation can tell a bounded partial pass apart from a
   // nearly complete corpus.
   remaining: number;
+  // Accepted memories the embedding egress rule keeps from the configured provider (an email
+  // address or a telephone number and a provider outside the tenant). They are never sent, never
+  // count as failed, never use the --limit budget and stay without an embedding by design.
+  withheld: number;
 }
 
 async function embedOne(
@@ -327,6 +333,10 @@ async function embedOne(
   // follow-up: --force must stage the new vector space and swap atomically).
   if (vault.getEmbedding(record.id) !== undefined) {
     counts.skipped += 1;
+    return;
+  }
+  if (embed.withholds?.(record.body) === true) {
+    counts.withheld += 1;
     return;
   }
   // PR-review follow-up: a thrown embed() (network error, provider auth failure, timeout)
@@ -369,7 +379,7 @@ async function backfillEmbeddings(
   // The perf concern (fully-embedded corpus paging the whole scan) is now addressed by an
   // O(1) short-circuit at the top: if the embedded set already covers every accepted
   // memoryId, no work is possible and the pass exits immediately without paging.
-  const counts: ReembedCounts = { embedded: 0, skipped: 0, failed: 0, remaining: 0 };
+  const counts: ReembedCounts = { embedded: 0, skipped: 0, failed: 0, remaining: 0, withheld: 0 };
   // PR-review follow-up (Codex threads 3771333886 + 3771469031 + 3771684315): use O(1)
   // COUNT(*) aggregates from the vault instead of materialising every accepted id or
   // every missing accepted id. Runtime and memory now stay bounded by --limit regardless
@@ -377,20 +387,40 @@ async function backfillEmbeddings(
   const acceptedCountAtStart = vault.countMemoriesByStatus("accepted");
   const totalMissingAtStart = vault.countAcceptedMemoriesMissingEmbedding();
   counts.skipped = Math.max(0, acceptedCountAtStart - totalMissingAtStart);
-  const unembeddedIds = vault.listAcceptedMemoryIdsMissingEmbedding(limit);
-  await mapWithConcurrency(unembeddedIds, 1, async (id): Promise<void> => {
-    if (counts.embedded + counts.failed >= limit) return;
-    const record = vault.getMemory(id);
-    if (record !== undefined) await embedOne(vault, embed, record, counts);
-  });
+  await embedMissingWithinLimit(vault, embed, limit, counts);
   // PR-review follow-up (Codex thread 3772192294): the `remaining` count is the number of
   // accepted memories still missing an embedding after this pass — the operator's
   // "unattempted work" signal. Deriving it as totalMissingAtStart - embedded - failed
   // overcounts when a target IS processed but neither embedded nor failed (a concurrent
   // fill increments `skipped` via embedOne, and a target deleted before getMemory is
   // silently continued). Re-query the aggregate so it always reflects real DB state.
-  counts.remaining = vault.countAcceptedMemoriesMissingEmbedding();
+  counts.remaining = Math.max(0, vault.countAcceptedMemoriesMissingEmbedding() - counts.withheld);
   return counts;
+}
+
+// The missing-embedding listing is bounded (ordered by id, so a larger window extends the same
+// prefix), and a withheld or failed record stays missing, so the listing is read again past the
+// records this pass already saw until --limit records were tried or no unseen record is left. Each
+// round sees at least one new record, so the rounds end.
+async function embedMissingWithinLimit(
+  vault: MemoryVaultStore,
+  embed: MemoryEmbedder,
+  limit: number,
+  counts: ReembedCounts,
+  seen = new Set<MemoryRecord["id"]>(),
+): Promise<void> {
+  const budget = limit - counts.embedded - counts.failed;
+  if (budget <= 0) return;
+  const window = seen.size - counts.embedded + budget;
+  const unseen = vault.listAcceptedMemoryIdsMissingEmbedding(window).filter((id) => !seen.has(id));
+  if (unseen.length === 0) return;
+  await mapWithConcurrency(unseen, 1, async (id): Promise<void> => {
+    seen.add(id);
+    if (counts.embedded + counts.failed >= limit) return;
+    const record = vault.getMemory(id);
+    if (record !== undefined) await embedOne(vault, embed, record, counts);
+  });
+  await embedMissingWithinLimit(vault, embed, limit, counts, seen);
 }
 
 function renderReembedReport(counts: ReembedCounts): string {
@@ -400,6 +430,7 @@ function renderReembedReport(counts: ReembedCounts): string {
     `  skipped:  ${String(counts.skipped)}`,
     `  failed:   ${String(counts.failed)}`,
   ];
+  if (counts.withheld > 0) rows.push(`  withheld: ${String(counts.withheld)}`);
   if (counts.remaining > 0) rows.push(`  remaining: ${String(counts.remaining)}`);
   rows.push("");
   return rows.join("\n");
@@ -443,7 +474,9 @@ async function reembed(
 
 interface StagedVector {
   readonly memoryId: MemoryRecord["id"];
-  readonly input: NonNullable<Awaited<ReturnType<MemoryEmbedder>>>;
+  // null: the egress rule withholds this memory's text, so the new vector space has no vector
+  // for it and the swap removes any vector it had.
+  readonly input: NonNullable<Awaited<ReturnType<MemoryEmbedder>>> | null;
 }
 
 // PR-review follow-up (KEIKO-0440, threads 3769276197 + 3769424330 + 3769557887 +
@@ -464,7 +497,7 @@ async function forceReembedAtomically(
   vault: MemoryVaultStore,
   embed: MemoryEmbedder,
 ): Promise<ReembedCounts> {
-  const counts: ReembedCounts = { embedded: 0, skipped: 0, failed: 0, remaining: 0 };
+  const counts: ReembedCounts = { embedded: 0, skipped: 0, failed: 0, remaining: 0, withheld: 0 };
   // PR-review follow-up (Codex thread 3769903807 + 3770792792): capture the
   // (memoryId, createdAt) snapshot FIRST, then derive embedded targets from the snapshot
   // itself. If we enumerated targets before snapshotting, a concurrent DELETE that removes
@@ -495,7 +528,7 @@ async function forceReembedAtomically(
   }
   try {
     vault.replaceAllEmbeddings(staged, snapshot, memoryVersions, acceptedIds);
-    counts.embedded = staged.length;
+    counts.embedded = staged.length - counts.withheld;
   } catch {
     // PR-review follow-up (Codex thread 3770517480): a storage failure on an empty stage
     // (SQLite refuses BEGIN IMMEDIATE, sidecar hardening throws, etc.) must not report
@@ -525,6 +558,10 @@ async function embedOneForForce(
   record: MemoryRecord,
   counts: ReembedCounts,
 ): Promise<StagedVector | null> {
+  if (embed.withholds?.(record.body) === true) {
+    counts.withheld += 1;
+    return { memoryId: record.id, input: null };
+  }
   let input;
   try {
     input = await embed(record.body);

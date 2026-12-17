@@ -32,36 +32,6 @@ export const REJECTED_MEMORY_SUPPRESSION_REASON: MemoryCaptureSuppressionReason 
 // ADR-0138 D2 fail closed to the most restrictive mode, and ADR-0146 D5 restates that for memory.
 export const DEFAULT_MEMORY_AUTONOMY_MODE: CodingWorkbenchMode = "governed-assist";
 
-const DEFAULT_MEMORY_DENIED_CATEGORY_MATCHERS: NonNullable<
-  CapturePolicyOptions["deniedCategoryMatchers"]
-> = [
-  {
-    category: "health-data",
-    matchers: [
-      /\bhealth data\b/iu,
-      /\bmedical (?:record|history)\b/iu,
-      /\bdiagnos(?:is|ed)\b/iu,
-      /\b(?:prescription|medication|blood type)\b/iu,
-      /\b(?:my|the user's) chronic condition\b/iu,
-      /\b(?:my|the user's) allerg(?:y|ies)\b/iu,
-      /\b(?:my|the user's) (?:disability|therapy|treatment)\b/iu,
-      /\b(?:gesundheitsdaten|diagnose|krankenakte)\b/iu,
-      /\bmedikament(?:e|ation)?\b/iu,
-    ],
-  },
-  {
-    category: "identifiable-third-party",
-    matchers: [
-      /\bmy (?:colleague|coworker|manager|client|customer)\b/iu,
-      /\bmy (?:partner|spouse|friend|doctor|patient)\b/iu,
-      /\bthe user's (?:colleague|coworker|manager|client|customer)\b/iu,
-      /\bthe user's (?:partner|spouse|friend|doctor|patient)\b/iu,
-      /\bmein(?:e|er|em|en)? (?:kolleg(?:e|in)|chef(?:in)?|kund(?:e|in))\b/iu,
-      /\bmein(?:e|er|em|en)? (?:partner(?:in)?|arzt|ärztin|patient(?:in)?)\b/iu,
-    ],
-  },
-];
-
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 }
@@ -89,21 +59,6 @@ export function memoryCaptureCustomerMatchers(deps: UiHandlerDeps): readonly Reg
   return matchers;
 }
 
-// Layers deployment-specific denied categories ON TOP of the built-in defaults (health-data,
-// identifiable-third-party) by category name, so a deployment that adds one custom category never
-// silently drops the built-in protections it didn't mention. A deployment entry whose category
-// name matches a default replaces that default's matchers (an intentional, explicit override);
-// any other deployment entry is additive.
-function mergedDeniedCategoryMatchers(
-  deploymentMatchers: NonNullable<CapturePolicyOptions["deniedCategoryMatchers"]>,
-): NonNullable<CapturePolicyOptions["deniedCategoryMatchers"]> {
-  const deploymentCategories = new Set(deploymentMatchers.map((entry) => entry.category));
-  const retainedDefaults = DEFAULT_MEMORY_DENIED_CATEGORY_MATCHERS.filter(
-    (entry) => !deploymentCategories.has(entry.category),
-  );
-  return [...retainedDefaults, ...deploymentMatchers];
-}
-
 export function memoryCapturePolicyForDeps(
   deps: UiHandlerDeps,
   base: CapturePolicyOptions = {},
@@ -112,20 +67,19 @@ export function memoryCapturePolicyForDeps(
     ...(base.customerIdentifierMatchers ?? []),
     ...memoryCaptureCustomerMatchers(deps),
   ];
-  const deniedCategoryMatchers =
-    base.deniedCategoryMatchers ??
-    (deps.memoryDeniedCategoryMatchers === undefined
-      ? DEFAULT_MEMORY_DENIED_CATEGORY_MATCHERS
-      : mergedDeniedCategoryMatchers(deps.memoryDeniedCategoryMatchers));
+  // Keiko ships no built-in denied categories: owner decisions 33 and 34 (#4205, 2026-12-17)
+  // removed the health and third-party phrase lists. A deployment's own configured categories
+  // still apply, because they are the operator's rule, not a language rule of Keiko's.
+  const deniedCategoryMatchers = base.deniedCategoryMatchers ?? deps.memoryDeniedCategoryMatchers;
   return {
     ...base,
-    deniedCategoryMatchers,
+    ...(deniedCategoryMatchers === undefined ? {} : { deniedCategoryMatchers }),
     ...(matchers.length === 0 ? {} : { customerIdentifierMatchers: matchers }),
   };
 }
 
 // Only a routine fact is kept. Nobody reviews a memory any more, so content classified
-// `confidential` (an email address, a phone-shaped number, a "private:" marker) is refused rather than
+// `confidential` (a checksummed identifier of the secret floor) is refused rather than
 // parked for a review that never comes, and `restricted` stays unrepresentable (ADR-0146 D2, #4206).
 export function isPersistableMemoryCandidate(
   outcome: CaptureOutcome,

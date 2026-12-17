@@ -162,7 +162,7 @@
       }
     },
     "keiko-memory-capture": {
-      "files": 21,
+      "files": 22,
       "uncoveredFiles": 0,
       "uncoveredLines": 27,
       "totalLines": 1549,
@@ -282,7 +282,7 @@
       }
     },
     "keiko-server": {
-      "files": 1320,
+      "files": 1321,
       "uncoveredFiles": 1,
       "uncoveredLines": 6338,
       "totalLines": 113259,

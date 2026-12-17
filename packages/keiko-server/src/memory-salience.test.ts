@@ -1346,7 +1346,8 @@ describe("captureSalientFromTurn", () => {
   });
 
   // #4206: nobody reviews a memory any more, so confidential content is refused and stored nowhere.
-  it("refuses confidential salience candidates and stores nothing", async () => {
+  // The secret floor refuses an identifier before it becomes a candidate (#4205 decision 34).
+  it("refuses an identifier in a salience candidate and stores nothing", async () => {
     const vault = makeVault();
     const deps = makeDeps({
       memoryVault: vault,
@@ -1355,8 +1356,8 @@ describe("captureSalientFromTurn", () => {
           JSON.stringify([
             {
               about: "self",
-              body: "My private support email is developer@example.com.",
-              evidence: "My private support email is developer@example.com.",
+              body: "My support account is DE89 3704 0044 0532 0130 00.",
+              evidence: "My support account is DE89 3704 0044 0532 0130 00.",
               type: "fact",
             },
           ]),
@@ -1365,17 +1366,17 @@ describe("captureSalientFromTurn", () => {
     const ctx = context();
     const actions = await captureSalientFromTurn(
       deps,
-      { content: "My private support email is developer@example.com.", memory: { enabled: true } },
+      { content: "My support account is DE89 3704 0044 0532 0130 00.", memory: { enabled: true } },
       ctx,
       "gpt-test",
       "ok",
     );
-    expect(actions).toEqual([{ kind: "rejected", reason: "sensitive-memory-requires-approval" }]);
+    expect(actions).toEqual([]);
     expect(readMemories(vault, ctx)).toEqual([]);
   });
 
-  it("isPersistableMemoryCandidate guard refuses confidential candidates and persists public ones", async () => {
-    // Model returns two items: one with an email address (confidential → refused, #4206) and one
+  it("refuses an identifier candidate and persists the public one beside it", async () => {
+    // Model returns two items: one with an IBAN (secret floor → refused, #4206) and one
     // plain public fact. Credential/restricted shapes are still rejected by memory-capture before
     // this persistence layer.
     const vault = makeVault();
@@ -1386,8 +1387,8 @@ describe("captureSalientFromTurn", () => {
           JSON.stringify([
             {
               about: "self",
-              body: "My contact email is private@example.com.",
-              evidence: "My contact email is private@example.com.",
+              body: "My contact account is DE89 3704 0044 0532 0130 00.",
+              evidence: "My contact account is DE89 3704 0044 0532 0130 00.",
               type: "fact",
             },
             {
@@ -1403,16 +1404,16 @@ describe("captureSalientFromTurn", () => {
     const actions = await captureSalientFromTurn(
       deps,
       {
-        content: "My contact email is private@example.com. I work in the payments domain.",
+        content:
+          "My contact account is DE89 3704 0044 0532 0130 00. I work in the payments domain.",
         memory: { enabled: true },
       },
       ctx,
       "gpt-test",
       "ok",
     );
-    expect(actions).toHaveLength(2);
-    expect(actions[0]).toEqual({ kind: "rejected", reason: "sensitive-memory-requires-approval" });
-    expect(actions[1]).toMatchObject({
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toMatchObject({
       kind: "candidate",
       body: "I work in the payments domain.",
       requiresApproval: false,
@@ -1430,8 +1431,8 @@ describe("captureSalientFromTurn", () => {
           JSON.stringify([
             {
               about: "self",
-              body: "Meine E-Mail ist paul@example.com.",
-              evidence: "Meine E-Mail ist paul@example.com.",
+              body: "Mein Konto ist DE89 3704 0044 0532 0130 00.",
+              evidence: "Mein Konto ist DE89 3704 0044 0532 0130 00.",
               type: "fact",
             },
             {
@@ -1447,16 +1448,15 @@ describe("captureSalientFromTurn", () => {
     const actions = await captureSalientFromTurn(
       deps,
       {
-        content: "Meine E-Mail ist paul@example.com. Ich bevorzuge Vitest.",
+        content: "Mein Konto ist DE89 3704 0044 0532 0130 00. Ich bevorzuge Vitest.",
         memory: { enabled: true },
       },
       ctx,
       "gpt-test",
       "ok",
     );
-    expect(actions).toHaveLength(2);
-    expect(actions[0]).toEqual({ kind: "rejected", reason: "sensitive-memory-requires-approval" });
-    expect(actions[1]).toMatchObject({
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toMatchObject({
       kind: "candidate",
       body: "Ich bevorzuge Vitest.",
       requiresApproval: false,

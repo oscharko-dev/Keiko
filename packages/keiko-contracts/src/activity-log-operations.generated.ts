@@ -25710,7 +25710,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["no-embedding-capable-model", "provider-absent"],
+        values: [
+          "no-embedding-capable-model",
+          "provider-absent",
+          "egress-refused-secret",
+          "egress-refused-outside-tenant",
+        ],
       },
       providerCount: {
         type: "integer",

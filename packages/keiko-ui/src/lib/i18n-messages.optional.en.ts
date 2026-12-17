@@ -5723,7 +5723,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.journal.why.identifier":
     "It contained a personal identifier, such as an IBAN, a phone number or a customer number.",
   "memoria.journal.why.confidential":
-    "It contained confidential details, such as an email address.",
+    "It contained a protected identifier, such as an IBAN, tax ID or telephone number.",
   "memoria.journal.why.thirdParty": "It was about another person.",
   "memoria.journal.why.protectedTopic": "It touched a protected topic, such as health.",
   "memoria.journal.why.instruction": "It tried to change how Keiko works.",

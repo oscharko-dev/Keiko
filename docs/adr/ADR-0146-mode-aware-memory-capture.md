@@ -14,6 +14,22 @@ Amended 2026-11-07 (#4206, owner decision): a routine private fact is used witho
 no longer lets the selected mode decide whether it waits for review, D3 refuses `confidential`
 content instead of parking it, and D4 and D4c follow. The selected mode still bounds standing
 maintenance (D4a).
+Amended 2026-12-17 (#4205, owner decisions 33 and 34, deletion step L1): memory keeps no content
+filter beyond the secret floor. `confidential` now means only an identifier of the secret floor
+(`looksLikeEuDePii` in `secret-patterns.ts`: a German IBAN, tax id or telephone number); the
+marker words, email addresses and other telephone shapes, the built-in health and third-party
+denied categories, the extraction prompt's list of statements to
+leave out and the cap of three candidates per message are removed (D3, D4c). A deployment's own
+configured denied categories and customer identifiers still apply. Because capture now stores an
+email address or a telephone number, the stored sensitivity label no longer keeps such text off an
+external embedding provider. One egress rule (`memory-embedding-egress.ts`) therefore runs right
+before every memory embedding request, for stored, edited and forgotten text, the CLI backfill and
+queries alike: a secret or a deployment-denied category never leaves; an email address or a
+telephone shape (`egress-sensitivity.ts`) goes only to a provider inside the tenant. The CLI
+backfill has no server composition, so it applies the built-in secret and format checks without a
+deployment's configured denied categories or customer identifiers. Text is no
+longer held back for a health or third-party keyword or a marker word, because those were word
+lists (decisions 33 and 39).
 
 ## Amends
 
@@ -122,10 +138,16 @@ identical in every mode:
 
 - **Secret-bearing candidate bodies** (`scanForSecrets`) are dropped during extraction; they never
   become a persistable candidate, in any mode, and produce zero persisted records.
-- **`confidential`-classified candidates** (`classifySensitivity`: an email address, a phone-shaped
-  number, a "private:" marker) are marked `requiresApproval`. Since 2026-11-07 (#4206) they are
-  refused with `sensitive-memory-requires-approval` instead of being parked as `proposed`, in every
-  mode: "too little rather than too much", at a deliberate cost in recall.
+- **`confidential`-classified candidates** (`classifySensitivity`: since 2026-12-17 only an
+  identifier of the secret floor, `looksLikeEuDePii`: a German IBAN, tax id or telephone number)
+  are marked `requiresApproval`. Since 2026-11-07 (#4206) they are refused with
+  `sensitive-memory-requires-approval` instead of being parked as `proposed`, in every mode. Marker
+  words ("confidential", "vertraulich"), email addresses and other telephone shapes are no content
+  filter any more (#4205 decisions 33 and 34): they were language or shape rules that refused
+  ordinary facts.
+- **Denied categories** are only those a deployment configures (`memoryDeniedCategoryMatchers`);
+  Keiko ships none. The built-in health and third-party phrase lists were removed on 2026-12-17
+  (#4205 decision 34).
 - **`restricted`-classified candidates** are rejected at persist time (`isPersistableMemoryCandidate`,
   which now keeps only routine `public` facts) in every mode; no record is written.
 
@@ -263,7 +285,10 @@ stays out of the chat even with the same status.
 ### D4c — What is learned from conversation, and when it replaces a fact
 
 The model proposes and deterministic checks decide, on the person's own words only (Issue #4212). In
-doubt Keiko learns too little rather than too much, because nobody approves what it learns.
+doubt Keiko learns too little rather than too much, because nobody approves what it learns. (Since
+2026-12-17 this rule is being retired: #4205 decision 36 supersedes "too little rather than too
+much", the deletion steps L1–L5 remove the language rules described below, and the model judges
+relevance at consolidation.)
 
 - **Form.** A learned memory is the person's own words for one fact: the admitted span, never the
   model's statement, which only shows which fact the span carries. A paraphrase loses the words a
@@ -383,8 +408,10 @@ doubt Keiko learns too little rather than too much, because nobody approves what
     item, which clause of one sentence a reason belongs to, or that the sentence also names a choice
     the model left out, passes only the ordinary admission checks; telling clauses apart would need
     a word list. The lab corpus measures this. The extraction prompt grew from about 990 to about 1735
-    characters for this classification, and to about 1931 for the subject instruction below; it
-    stays under 2000, and its effect on small models is measured in the lab.
+    characters for this classification, and to about 1931 for the subject instruction below. On
+    2026-12-17 (#4205 L1) the list of statements to leave out and the word "few" were removed, so the
+    model judges which stated facts are durable; the prompt is about 1973 characters and stays under
+    2200, and its effect is measured on the public benchmark split.
   - _The subject._ `about` names whose words the item is, not its topic: the prompt gives the
     person's own choice for a project ("I chose X for project Y") as `self` and what the person
     heard, read or saw of others as `other`. The code honours only `self` (and `team` under the team
@@ -692,9 +719,10 @@ bodies or user text.
   writer: closed outcome, reason, effective mode, surface, scope kind and source kind, never a
   body, memory id or scope identity. A turn refused before the learner's model call (a secret, a
   protected category) is no longer visible in the Journal only.
-- A calendar date is not read as a telephone number: dates are blanked before the telephone-shape
-  check, so a fact with an end date ("bis 31.12.2027") is learned rather than refused as
-  confidential.
+- A calendar date is not read as a telephone number: the sensitivity classification of capture checks
+  only the secret floor's German telephone shape, and the egress check blanks dates before its
+  telephone-shape check, so a fact with an end date ("bis 31.12.2027") is learned rather than
+  refused as confidential.
 - The Memory Journal (#2547's projection, #2548's UI, M1.2/M1.3) shows new capture decisions as
   accepted or refused. MemoriaViva displays existing proposals in its “Not used” group.
 - When a caller omits `ConversationMemoryRequestWire.mode`, the server-owned Memory deployment
@@ -705,8 +733,8 @@ bodies or user text.
 
 - Every user, including one in Ask for approval, gets routine memories written and made retrievable
   without a review step; this is the owner decision of 2026-11-07 and a real behavior change for
-  users who relied on review. Confidential content (email address, phone-shaped number, "private:"
-  marker) is refused instead of proposed, which costs some recall on purpose.
+  users who relied on review. Confidential content (since 2026-12-17 only an identifier of the
+  secret floor) is refused instead of proposed.
 - The requested mode is surface-selected, but the effective mode is still capped by the Memory
   deployment ceiling (D1), which is separate from Coding's all-mode availability and is
   `governed-assist` in a default installation. A user can therefore persist Full access while the

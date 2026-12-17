@@ -74,8 +74,8 @@ message, taken from `accepted` records with sensitivity `public`
 (`gatherKnownFacts`, `MAX_KNOWN_FACTS_SHOWN`). The learner can be a different configured model than
 the chat's.
 
-The learner returns a few facts, each with its verbatim evidence, a subject (`self` or `team`), a
-type and a relation to the facts already known (`memory-salience.ts`,
+The learner returns every durable fact the message states, with no fixed number, each with its
+verbatim evidence, a subject (`self` or `team`), a type and a relation to the facts already known (`memory-salience.ts`,
 `keiko-memory-capture/src/salience.ts`). Code then checks the person's own words:
 
 - `fact-admission.ts` admits a fact only if its evidence is verbatim, one clause, and states
@@ -88,26 +88,30 @@ type and a relation to the facts already known (`memory-salience.ts`,
   every fact in another scope (a learned `project` fact too), is fixed: a learned fact that would
   replace it is stored as a `new` fact beside it (`memory-salience.ts`, `fixed`).
 
-When in doubt, Keiko stores less.
+These admission checks are being removed step by step; the model, not a fixed rule, is to decide
+what is worth remembering.
 
 ### 4. Content gates and acceptance
 
 Refused in every mode (`memory-capture-policy.ts`, `capture-safety.ts`):
 
 - text that matches a credential pattern, or a customer identifier an operator configured;
-- text that matches the keyword lists of the denied categories health data and identifiable third
-  parties;
-- any fact with sensitivity `confidential` (`isPersistableMemoryCandidate`), which means a marker
-  word such as "vertraulich" or "private:", an email address, a phone-shaped number, a German IBAN
-  or a labelled German tax id in the sentence (`classifySensitivity`). An IBAN of another country
-  or a labelled customer number is recognised only on the learned path
-  (`looksLikePersonalIdentifier`).
+- text that matches a denied category an operator configured (`memoryDeniedCategoryMatchers`);
+  Keiko ships none since 2026-12-17 (#4205 decision 34);
+- any fact with sensitivity `confidential` (`isPersistableMemoryCandidate`), which means an
+  identifier of the secret floor in the sentence: a German IBAN, a labelled German tax id or a
+  German telephone number (`looksLikeEuDePii` in `secret-patterns.ts`, used by
+  `classifySensitivity`). An IBAN of another country or a labelled customer number is recognised
+  only on the learned path (`looksLikePersonalIdentifier`). Marker words such as "vertraulich",
+  email addresses and other telephone shapes no longer refuse a fact (#4205 decisions 33 and 34).
+  An email address or a telephone number still keeps memory text off an embedding provider
+  outside the tenant (see **Embedding** below).
 
 These gates are patterns, not an understanding of the content, and the two paths differ. The learned
 path also drops statements about other people and personal identifiers by deterministic checks
-(`fact-admission.ts`). The explicit "remember" path has only the patterns above: a statement about a
-person the keyword list does not name, a customer number that no operator configured, and a health
-statement in words the list does not hold are stored. The findings are recorded on #4206.
+(`fact-admission.ts`); the deletion steps of #4205 remove those checks too. The explicit "remember"
+path has only the patterns above: a statement about a person, a customer number that no operator
+configured and a health statement are stored.
 
 A fresh private fact that passes the content and validity checks can be accepted in every mode
 (`admitFreshMemoryCapture`). A fact in a non-private scope needs Supervised workspace or Full access.
@@ -217,7 +221,15 @@ in their original scopes until a person deletes them.
 - **Earlier values.** If the question asks about the past ("früher", "before", …), each memory
   carries up to two values it replaced, labelled `earlier value, since replaced:`.
 - **Embedding.** `memory-embedding.ts` embeds facts and queries with the configured embedding
-  provider. The query is sent only if the egress checks allow it. Otherwise recall uses words only.
+  provider. Every memory embedding, a stored fact, an edited fact, a forget statement, a CLI
+  backfill or a query, passes one egress rule right before it is sent (the CLI backfill applies the
+  built-in secret and format checks; a deployment's configured denied categories and customer
+  identifiers are server composition options it does not load)
+  (`memory-embedding-egress.ts`): a secret or a deployment-denied category never leaves; text with
+  an email address or a telephone number goes only to a provider inside the tenant (loopback, a
+  private address, a `.local` or `.internal` host); everything else goes to the configured
+  provider. A refused text is logged as `embedding.memory.unavailable` with reason
+  `egress-refused-secret` or `egress-refused-outside-tenant`; recall then uses words only for it.
 
 Placement in the prompt: the profile goes into the system message inside a fence marked
 `UNTRUSTED_PERSON_PROFILE`. The recalled memories go into the user message after the question,

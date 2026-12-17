@@ -4796,12 +4796,6 @@
       "count": 1
     },
     {
-      "path": "packages/keiko-server/src/memory-retrieval-signals.ts",
-      "owner": "normalizedEndpointHost",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-server/src/native-file-dialog/adapter.ts",
       "owner": "terminateDialogChild",
       "kind": "unregistered-catch",

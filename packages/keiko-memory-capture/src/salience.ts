@@ -66,8 +66,6 @@ import {
   type MemoryType,
 } from "@oscharko-dev/keiko-contracts/memory";
 
-// Few durable facts per message: the bar is high by owner decision.
-const MAX_CANDIDATES = 3;
 // How many known facts the model sees for one message, the ones that read most like it.
 const MAX_KNOWN_FACTS_SHOWN = 8;
 // Provenance string surfaced in the MemoriaViva detail view (decision 2). Salience reuses the
@@ -104,7 +102,7 @@ export const SALIENCE_FACT_TYPES = [
 const factTypeChoices = SALIENCE_FACT_TYPES.map((type) => JSON.stringify(type)).join("|");
 const decisionStatusChoices = DECISION_STATUSES.map((status) => JSON.stringify(status)).join("|");
 
-export const SALIENCE_SYSTEM_PROMPT = `You extract few durable facts about the person from their chat message.
+export const SALIENCE_SYSTEM_PROMPT = `You extract the durable facts about the person from their chat message.
 
 Return only JSON: {"items":[{"body":string,"evidence":string,"about":"self"|"team"|"other"|"unclear","type":${factTypeChoices},"relation":"new"|"same"|"update"|"contradiction","related":number|null,"state":string|null,"decision":null|{"status":${decisionStatusChoices},"option":string,"reason":null|{"text":string,"by":"self"|"other","mood":"stated"|"asked"|"supposed","polarity":"affirmed"|"negated"}}}]}
 
@@ -115,7 +113,7 @@ relation and related: how the fact relates to the numbered known facts, with the
 state: when the person tells what they did or reached and it still holds, what is true now, in the words of the known fact it updates ("I moved to X" gives "I live in X"), else null.
 decision: for any choice the person names (any type), else null. status "chosen" only for their own firm choice, else "negated", "retracted" (taken back or corrected), "hypothetical", "question" or "one-off". option, reason text: copied exactly, the reason from the choice's own sentence; reason null if none. by "other" for a quote or someone else's reason; mood "asked" or "supposed" unless stated; polarity "negated" if denied. Reason for a numbered known decision: relation "update" or "same", related its number, option from it.
 
-Leave out questions, requests, hypotheticals, quotes, jokes, statements about other people or other groups, anything the assistant said, secrets, and anything you are unsure of. If nothing qualifies, return {"items":[]}.`;
+If the message states no durable fact, return {"items":[]}.`;
 
 function buildLegacyUserPrompt(messages: readonly SalienceModelMessage[]): string {
   return messages
@@ -1415,7 +1413,6 @@ function collectOutcomes(
 ): readonly SalienceOutcome[] {
   const accepted: SalienceOutcome[] = [];
   for (const [index, item] of items.entries()) {
-    if (accepted.length >= MAX_CANDIDATES) break;
     const outcome = outcomeForItem(item, index, turn, accepted);
     if (outcome === null) continue;
     // The words as admission settled them, which may be wider than the model's quote.

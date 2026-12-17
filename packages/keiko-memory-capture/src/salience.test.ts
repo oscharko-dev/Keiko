@@ -115,11 +115,14 @@ async function learn(
 }
 
 describe("SALIENCE_SYSTEM_PROMPT", () => {
-  it("asks for few facts with their exact words, and stays short and model-neutral", () => {
+  it("asks for the durable facts with their exact words, and stays short and model-neutral", () => {
     expect(SALIENCE_SYSTEM_PROMPT).toContain('{"items":[');
-    expect(SALIENCE_SYSTEM_PROMPT).toContain("few durable facts");
+    expect(SALIENCE_SYSTEM_PROMPT).toContain("the durable facts");
     expect(SALIENCE_SYSTEM_PROMPT).toContain("character for character");
-    expect(SALIENCE_SYSTEM_PROMPT).toContain("anything the assistant said");
+    // Owner decision 34 (#4205): the model judges relevance; no list of kinds of statements to
+    // leave out, and no "few" that caps a turn before the model has judged it.
+    expect(SALIENCE_SYSTEM_PROMPT).not.toContain("Leave out");
+    expect(SALIENCE_SYSTEM_PROMPT).not.toContain("few durable");
     expect(SALIENCE_SYSTEM_PROMPT).not.toContain("LIBERALLY");
     // A deliberate design change (#4697, ADR-0146): the decision classification, with the model's
     // marks for whose reason it is and how it is said, grew the prompt from about 990 to 1735
@@ -847,7 +850,9 @@ describe("extractSalientMemories", () => {
     });
   });
 
-  it("keeps to few facts per turn", async () => {
+  // Owner decision 34 (#4205): a turn that states four facts keeps four; a fixed cap of three
+  // dropped the rest before any judgment.
+  it("keeps every stated fact of a turn, without a fixed cap", async () => {
     const text = "Ich nutze Vim. Ich nutze Slack. Ich nutze Jira. Ich nutze Excel.";
     const outcomes = await learn(text, [
       fact("Nutzt Vim", "Ich nutze Vim"),
@@ -855,7 +860,7 @@ describe("extractSalientMemories", () => {
       fact("Nutzt Jira", "Ich nutze Jira"),
       fact("Nutzt Excel", "Ich nutze Excel"),
     ]);
-    expect(outcomes).toHaveLength(3);
+    expect(outcomes).toHaveLength(4);
   });
 
   describe("relation to what is stored", () => {
