@@ -11,40 +11,12 @@ on:
   push:
     branches:
       - dev
-      - feat/dev
-      - feat/epic-open-code-engine-in-keiko-2473
-      - feat/keiko-editor
-      - feat/keiko-agent-native-editor-foundation-and-runtime
-      - feat/prompt-enhancer-1307
-      - feat/keiko-establish-governed-end-to-end-git-delivery
-      - feat/keiko-voice-digital-twin
-      - feat/keiko-isolated-task-workspaces
-      - feat/keiko-colleague-like-voice-dialogue-mode
-      - feat/keiko-repository-centered-desktop-workflow
-      - feat/epic-built-in-editor-2285-M11
-      - feat/epic-memoria-viva-2538
-      - epic/coding-workbench-opencode-codex
       - epic/updater-reliability
-      - feat/4491-windows-m1
       - "release/**"
   pull_request:
     branches:
       - dev
-      - feat/dev
-      - feat/epic-open-code-engine-in-keiko-2473
-      - feat/keiko-editor
-      - feat/keiko-agent-native-editor-foundation-and-runtime
-      - feat/prompt-enhancer-1307
-      - feat/keiko-establish-governed-end-to-end-git-delivery
-      - feat/keiko-voice-digital-twin
-      - feat/keiko-isolated-task-workspaces
-      - feat/keiko-colleague-like-voice-dialogue-mode
-      - feat/keiko-repository-centered-desktop-workflow
-      - feat/epic-built-in-editor-2285-M11
-      - feat/epic-memoria-viva-2538
-      - epic/coding-workbench-opencode-codex
       - epic/updater-reliability
-      - feat/4491-windows-m1
       - "release/**"
     # `ready_for_review` comes from osv-scanner.yml's pull-request lane, which this job absorbs. The
     # other three types are GitHub's default set, made explicit so the union is readable in one place.

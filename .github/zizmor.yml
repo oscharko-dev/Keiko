@@ -35,12 +35,12 @@ rules:
       # before removal: `zizmor` reports zero cache-poisoning findings for the pre-#2704 ci.yml with
       # no ignore list at all.
       # USearch runtime: coverage-packages, coverage-ui, coverage-scripts
-      - ci.yml:734
-      - ci.yml:840
-      - ci.yml:916
+      - ci.yml:678
+      - ci.yml:784
+      - ci.yml:860
       # coverage-sonar: npm download cache (the one job that saves it), Sonar Scanner CLI archive
-      - ci.yml:1072
-      - ci.yml:1252
+      - ci.yml:1016
+      - ci.yml:1196
   dangerous-triggers:
     ignore:
       # ADR-0161: the infrastructure-signature observer must see runs that have already completed, and
