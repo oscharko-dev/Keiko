@@ -139,7 +139,9 @@ before you change that area.
 - **Knowledge Pods (2026-11-04):** local storage, no sharing roadmap or placeholders; the create
   dialog asks only for a name.
 - **Memory is off until a person allows it (2026-12-17):** without a stored **Allow memory** decision
-  no surface recalls or learns; `memory-enablement.ts` decides it once (ADR-0146 D4e).
+  no surface recalls or learns; `memory-enablement.ts` decides it once (ADR-0146 D4e). Since 1.5.18
+  the interface offers no way to switch it on and shows MemoriaViva only while memory is in force
+  (`useMemoryAllowed`).
 - **Keiko answers in the language of the question (2026-12-17):** every Chat answer prompt takes
   `ANSWER_LANGUAGE_RULE` from `keiko-contracts`; the interface language decides nothing (ADR-0107 D4).
 - **Memory logic stays out of the chat path (2026-12-05):** new memory logic goes into the

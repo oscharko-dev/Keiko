@@ -879,3 +879,18 @@ against `dev` was checked: every changed line is a `version` field or an interna
 `@oscharko-dev/*` version specifier, so the version-only exception above applies. Only those three
 input digests were updated in the four proofs; everything else in them is unchanged, and no producer
 was rerun.
+
+## Release 1.5.18 dependency updates — 2026-12-17 (PR #4818)
+
+The dependency updates of 1.5.18 change packages inside the render closure, so the proofs had to be
+produced again. All four producers ran in the Linux gates container (arm64, Node 26.13.1, npm 11.20.0,
+the locked Playwright Chromium) on a clean checkout of the final release tree
+`ec1486e4d`, and
+each passed. Component and editor fidelity recorded zero gated differences over 427 and 160 probes. The
+editor captured all 14 reference pages, and the seven accessibility modes reported zero serious or
+critical violations and zero unresolved incomplete findings.
+
+The generated JSON and the 68 PNGs that differ were committed as produced. The one change of content
+that was inspected is in the 18 empty-shell captures: they show Keiko's avatar, which the empty
+workspace has carried since 1.5.17 (#4783), and record 47 fewer text characters. The other captures
+were not inspected one by one; their proofs pass.

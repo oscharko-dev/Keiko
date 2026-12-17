@@ -1068,7 +1068,7 @@ async function hashProgressiveSource(source: ProgressiveExtractionSource): Promi
   const hash = createHash("sha256");
   for (let offset = 0; offset < source.totalBytes; offset += PROGRESSIVE_HASH_CHUNK_BYTES) {
     const length = Math.min(PROGRESSIVE_HASH_CHUNK_BYTES, source.totalBytes - offset);
-    const bytes = await source.readWindow(offset, length);
+    const bytes = await source.readWindow(offset, length); // NOSONAR typescript:S9382 -- the hash consumes windows in byte order, one bounded window in memory at a time
     if (bytes.byteLength !== length) {
       throw new Error("progressive source returned a short read while hashing");
     }
@@ -1353,7 +1353,8 @@ async function runOcrForImageOnlyPdf(
       mediaType: mediaTypeFor(extensionOf(params.file.relativePath)),
       pageNumber: page.pageNumber,
     };
-    const result = (await ocrParser.parseAsync(input, options)) as InternalParserResult;
+    // Pages are recognized one at a time, which bounds OCR memory and keeps page order.
+    const result = (await ocrParser.parseAsync(input, options)) as InternalParserResult; // NOSONAR typescript:S9382
     parser = result.parser;
     diagnostics.push(...result.diagnostics);
     const text = result.normalizedText?.trim() ?? "";

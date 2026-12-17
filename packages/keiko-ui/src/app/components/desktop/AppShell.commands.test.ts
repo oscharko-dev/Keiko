@@ -14,6 +14,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { WorkspaceUndoStackApi } from "@oscharko-dev/keiko-contracts";
 import {
   buildAppShellCommands,
+  withoutMemoria,
   chatWindowIdOf,
   chromeWindowsSignatureOf,
   deepLinkToolFor,
@@ -112,7 +113,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       fakeUndoStack(),
       enTranslate,
-      true,
     );
     const newCommands = commands.filter((c) => c.id.startsWith("new-"));
     expect(newCommands.map((c) => c.id)).toEqual([
@@ -134,7 +134,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       fakeUndoStack(),
       enTranslate,
-      true,
     );
     const ids = new Set(commands.map((c) => c.id));
     expect(ids.has("tile")).toBe(true);
@@ -152,7 +151,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       fakeUndoStack(),
       enTranslate,
-      true,
     );
     expect(commands.find((c) => c.id === "undo")).toBeDefined();
     expect(commands.find((c) => c.id === "redo")).toBeDefined();
@@ -170,7 +168,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       fakeUndoStack(),
       enTranslate,
-      true,
     );
     const undo = commands.find((c) => c.id === "undo");
     expect(undo?.label).toBe(translate(DEFAULT_LOCALE, "shell.command.undo.panelOnly"));
@@ -191,7 +188,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       fakeUndoStack({ canUndo: true, undoLabel: "Toggle project panel" }),
       (key, values) => `de:${key}:${String(values?.target ?? "")}`,
-      true,
     );
 
     expect(commands.find((c) => c.id === "undo")?.label).toBe(
@@ -209,7 +205,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       fakeUndoStack({ canUndo: true, undoLabel: "Toggle project panel" }),
       enTranslate,
-      true,
     );
     const undo = commands.find((c) => c.id === "undo");
     expect(undo?.label).toBe("Undo: Toggle project panel");
@@ -224,7 +219,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       fakeUndoStack({ canRedo: true, redoLabel: "Restore quality panel" }),
       enTranslate,
-      true,
     );
     const redo = commands.find((c) => c.id === "redo");
     expect(redo?.label).toBe("Redo: Restore quality panel");
@@ -240,7 +234,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       stack,
       enTranslate,
-      true,
     );
     const undo = commands.find((c) => c.id === "undo");
     undo?.run();
@@ -257,7 +250,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       stack,
       enTranslate,
-      true,
     );
     const redo = commands.find((c) => c.id === "redo");
     redo?.run();
@@ -274,7 +266,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       fakeUndoStack(),
       enTranslate,
-      true,
     );
 
     commands.find((c) => c.id === "tile")?.run();
@@ -296,7 +287,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       toggleTheme,
       fakeUndoStack(),
       enTranslate,
-      true,
     );
 
     commands.find((c) => c.id === "theme")?.run();
@@ -313,7 +303,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       fakeUndoStack(),
       enTranslate,
-      true,
     );
 
     expect(commands.find((c) => c.id === "theme")?.icon).toBe("moon");
@@ -328,7 +317,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       fakeUndoStack(),
       enTranslate,
-      true,
     );
 
     expect(commands.find((c) => c.id === "theme")?.icon).toBe("sun");
@@ -344,7 +332,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       fakeUndoStack(),
       enTranslate,
-      true,
     );
 
     commands.find((c) => c.id === "new-chat")?.run();
@@ -363,7 +350,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       fakeUndoStack(),
       enTranslate,
-      true,
     );
     const undo = commands.find((c) => c.id === "undo");
     const redo = commands.find((c) => c.id === "redo");
@@ -381,7 +367,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       fakeUndoStack(),
       enTranslate,
-      true,
     );
     const settings = commands.find((c) => c.id === "open-settings");
     settings?.run();
@@ -399,7 +384,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       fakeUndoStack(),
       enTranslate,
-      true,
     );
     const settings = commands.find((c) => c.id === "open-editor-settings");
     settings?.run();
@@ -414,7 +398,7 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
   // with LeftRail buttons but were missing from TOOL_TYPES, making them unreachable from the
   // command palette. Pin the visible singleton tools here.
   it("offers no MemoriaViva command while memory is off", () => {
-    const ids = buildAppShellCommands(
+    const commands = buildAppShellCommands(
       fakeApi(),
       vi.fn(),
       vi.fn(),
@@ -422,8 +406,8 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       fakeUndoStack(),
       enTranslate,
-      false,
-    ).map((command) => command.id);
+    );
+    const ids = withoutMemoria(commands).map((command) => command.id);
     expect(ids).not.toContain("open-memoria");
     expect(ids).toContain("open-settings");
   });
@@ -437,7 +421,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       fakeUndoStack(),
       enTranslate,
-      true,
     );
     const ids = new Set(commands.map((c) => c.id));
     expect(ids.has("open-memoria")).toBe(true);
@@ -484,7 +467,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       fakeUndoStack(),
       enTranslate,
-      true,
     );
     expect(commands.find((c) => c.id === commandId)).toBeUndefined();
   });
@@ -498,7 +480,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       fakeUndoStack(),
       enTranslate,
-      true,
     );
     expect(commands.find((c) => c.id === "open-updates")).toBeUndefined();
     expect(commands.find((c) => c.id === "new-updates")).toBeUndefined();
@@ -513,7 +494,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       fakeUndoStack(),
       enTranslate,
-      true,
     );
     expect(commands.find((c) => c.id === "new-agents")).toBeUndefined();
   });
@@ -528,7 +508,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       vi.fn(),
       fakeUndoStack(),
       enTranslate,
-      true,
     );
     expect(commands.find((c) => c.id === "undo")?.shortcut).toBe("⌘Z");
     expect(commands.find((c) => c.id === "redo")?.shortcut).toBe("⇧⌘Z");

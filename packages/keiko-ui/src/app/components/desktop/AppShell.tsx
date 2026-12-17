@@ -1836,7 +1836,6 @@ export function buildAppShellCommands(
   toggleTheme: () => void,
   undoStack: WorkspaceUndoStackApi,
   t: I18nTranslate,
-  memoryAllowed: boolean,
 ): readonly Command[] {
   const createCommands = CARD_TYPES.map((tp): Command => ({
     id: `new-${tp}`,
@@ -1845,8 +1844,7 @@ export function buildAppShellCommands(
     icon: WIN_TYPES[tp].icon,
     run: () => openPalettePick(tp),
   }));
-  const toolTypes = memoryAllowed ? TOOL_TYPES : TOOL_TYPES.filter((tp) => tp !== "memoria");
-  const toolCommands = toolTypes.map((tp): Command => ({
+  const toolCommands = TOOL_TYPES.map((tp): Command => ({
     id: `open-${tp}`,
     label: t("command.open", { label: localizedWindowTitle(t, tp) }),
     group: t("command.group.tools"),
@@ -1867,6 +1865,11 @@ export function buildAppShellCommands(
     ...layoutAndViewCommands(api, theme, toggleTheme, t),
     ...undoRedoCommands(undoStack, t),
   ];
+}
+
+/** MemoriaViva is offered only while memory is in force: the interface never switches it on. */
+export function withoutMemoria(commands: readonly Command[]): readonly Command[] {
+  return commands.filter((command) => command.id !== "open-memoria");
 }
 
 export function openModelSettingsPanel(api: WorkspaceApi): void {
@@ -3350,11 +3353,10 @@ function AppShellInner(): ReactNode {
     };
   }, []);
 
-  const commands = useMemo(
-    () =>
-      buildAppShellCommands(ws.api, onTool, pick, theme, toggleTheme, undoStack, t, memoryAllowed),
-    [ws.api, onTool, pick, t, theme, toggleTheme, undoStack, memoryAllowed],
-  );
+  const commands = useMemo(() => {
+    const all = buildAppShellCommands(ws.api, onTool, pick, theme, toggleTheme, undoStack, t);
+    return memoryAllowed ? all : withoutMemoria(all);
+  }, [ws.api, onTool, pick, t, theme, toggleTheme, undoStack, memoryAllowed]);
   const activeEditorHost =
     active?.type === "editor" && active.id.length > 0 ? (editorHosts.get(active.id) ?? null) : null;
   const configuredModelsAvailable = session.configuredModelsAvailable ?? session.models.length > 0;

@@ -5625,7 +5625,7 @@ function useMemoryDisclosureState(
   memoryAllowed: boolean,
 ): MemoryDisclosureState {
   const t = useTranslate();
-  const [opened, setOpen] = useState(false);
+  const [opened, setOpened] = useState(false);
   // Its button is gone once memory is switched off, so the panel closes with it.
   const open = opened && memoryAllowed;
   const [actionStatus, setActionStatus] = useState("");
@@ -5637,7 +5637,7 @@ function useMemoryDisclosureState(
     disclosureButtonRef.current?.focus();
   }, []);
   const toggleDisclosure = useCallback((): void => {
-    setOpen((current) => !current);
+    setOpened((current) => !current);
   }, []);
   const { memoryCount, empty, memoryCountLabel, memoryDisclosureLabel } = memoryDisclosureCounts(
     latestMemory,

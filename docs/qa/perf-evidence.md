@@ -723,6 +723,28 @@ none tightened.
 | `sseFirstByteMs`      | 0.817                         | 1.404                     | 0.817             | 0.671        |
 | `boundedThroughputMs` | 138.4                         | 227.8                     | 138.4             | 137.4        |
 
+**Ruler recalibrated, 2026-12-17 (PR #4818).** The measurement toolchain and the lockfile moved with the
+1.5.18 dependency updates and the gate changes. The recorded environment is unchanged, so the
+shrink-only `--recalibrate` ran on the final release tree `ec1486e4d`, followed by an independent
+measurement and the freshness check. No ceiling changed.
+
+| Metric                | Previous ceiling (2026-12-12) | Fresh calibration ceiling | Committed ceiling | Measured p95 |
+| --------------------- | ----------------------------- | ------------------------- | ----------------- | ------------ |
+| `coldStartMs`         | 1744.0                        | 3435.5                    | 1744.0            | 1728.2       |
+| `readinessMs`         | 0.695                         | 0.974                     | 0.695             | 0.598        |
+| `sseFirstByteMs`      | 0.817                         | 0.842                     | 0.817             | 0.602        |
+| `boundedThroughputMs` | 138.4                         | 141.6                     | 138.4             | 127.8        |
+
+Earlier the same evening a run in the working checkout, right after `npm ci` and a build, measured
+cold start at p95 1819.7 and failed its ceiling; its documents were discarded. To tell code from host,
+the same measuring functions then ran three times each at `48603f981` and at 1.5.17 (`608aa39f1`),
+alternating, in two checkouts that Spotlight does not index. Cold start p50 was 1601, 1597 and 1601
+against 1595, 1606 and 1602, and p95 was 1674, 1675 and 1682 against 1628, 1629 and 1734. The medians
+are equal and all six runs stayed below the ceiling, so that overrun is attributed to the host. The
+committed run used the unindexed checkout. Its calibration still contains slow cold starts, which is
+why the fresh cold-start ceiling is wide; the ratchet kept the old one. The measured cold-start p95
+sits 16 ms below its ceiling, so the next recalibration should be run on a quiet host.
+
 Homebrew Git 2.56.0 precedes Apple Git on this host's default `PATH`, and the producer records the
 Git it finds first. Put `/usr/bin` ahead of `/opt/homebrew/bin` with the pinned Node, or the
 environment no longer matches the reference.

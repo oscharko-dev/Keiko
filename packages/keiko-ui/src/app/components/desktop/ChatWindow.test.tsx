@@ -3743,7 +3743,7 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
 });
 
 describe("ChatWindow memory controls", () => {
-  it("offers no MemoriaViva control while memory is off, and closes an open panel with it", async () => {
+  it("offers no MemoriaViva control or budget panel while memory is off", async () => {
     const user = userEvent.setup();
     const session = makeSession({ activeChat: makeChat(), memoryEnabled: true });
     const view = (): ReactNode => (
