@@ -737,6 +737,34 @@ describe("app-session lifecycle lines (F65)", () => {
     windows.reset();
   });
 
+  it("keeps a failing sink from escaping the pairing-denial window timer (#4801)", async () => {
+    vi.useFakeTimers();
+    try {
+      const { channel } = pairedChannel();
+      const diagnostics = { record: vi.fn() };
+      const logDeps = {
+        codingAppSessionChannel: channel,
+        activityLog: {
+          write: (): void => {
+            throw new Error("sink unavailable");
+          },
+        },
+        diagnostics,
+        codingAppSessionDenialWindows: new CodingAppSessionDenialWindows(),
+      } as unknown as UiHandlerDeps;
+      await handleCodingAppSessionPair(pairingRequest({ requestId: "forged" }), logDeps);
+      expect(() => vi.advanceTimersByTime(60_000)).not.toThrow();
+      expect(diagnostics.record).toHaveBeenCalledOnce();
+      expect(diagnostics.record.mock.calls[0]?.[0]).toMatchObject({
+        operation: "coding-app-session.pairing.denied",
+        source: "coding-app-session-routes",
+      });
+      expect(JSON.stringify(diagnostics.record.mock.calls)).not.toContain("sink unavailable");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("writes no line of its own for a denied pairing; denials stay aggregated (KEIKO-0838)", async () => {
     const { channel } = pairedChannel();
     const { deps: logDeps, events } = logged(channel);
