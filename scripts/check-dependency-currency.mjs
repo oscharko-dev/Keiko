@@ -9,8 +9,9 @@
 // exists so the #2296 closeout document cannot rot the same way: it is the executable half of that
 // document.
 //
-// Deliberately narrow, deterministic and offline. It answers exactly one question — "does the
-// committed disposition still describe what this checkout resolves?" — and never asks whether a
+// Since #4811 it covers the pinned GitHub Actions only. Deliberately narrow, deterministic and
+// offline. It answers exactly one question — "do the recorded Action pins still describe this
+// checkout's workflows?" — and never asks whether a
 // newer version exists. Registry currency is a live question with a temporally unstable answer;
 // Dependabot and the #2296 refresh own it, and a gate that reached the network would fail closed on
 // a registry hiccup instead of on a real drift.

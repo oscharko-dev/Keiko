@@ -375,9 +375,8 @@ omits a direct dependency whose only declaring manifest is the root `package.jso
 reports correctly when queried on its own. Three rows above were wrong because of it —
 `typescript-eslint` and `knip` were labelled `current` while newer releases existed, and `fallow`
 was missing from the table entirely while eleven minor releases behind. `check:dependency-currency`
-cannot catch this class either, by design: it compares the document against the lockfile and never
-contacts a registry, so it proves the record describes this checkout, never that the checkout is
-current. Cross-check individual root devDependencies before claiming a clean sweep.
+no longer compares dependency rows at all (#4811), and the blind spot above applies to the
+historical table. Cross-check individual root devDependencies before claiming a clean sweep.
 
 ### Dependabot #4067 integration in PR #4069
 
