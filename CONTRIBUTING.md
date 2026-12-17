@@ -1026,8 +1026,8 @@ approvals become stale when the reviewed changes change. These restrictions are 
 CodeRabbit reviews every pull request targeting `dev` and every subsequent push with no
 auto-pause. Its status is not required because quota can omit a current-head review. When CodeRabbit
 does emit an inline finding, GitHub's required conversation-resolution rule blocks merge until its
-conversation is resolved. Policy additionally requires the underlying defect to be repaired; the
-quota-tolerant interim topology cannot infer code repair merely from GitHub's resolved bit.
+conversation is resolved. Policy additionally requires the underlying defect to be repaired, or the finding refuted with
+evidence that CodeRabbit accepts on the current head; the quota-tolerant interim topology cannot infer code repair merely from GitHub's resolved bit.
 
 `.github/CODEOWNERS` intentionally stays a single flat `* @oscharko` rule while Keiko has one
 maintainer. Required code-owner reviews remain disabled to avoid blocking owner-authored PRs;

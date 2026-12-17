@@ -565,7 +565,8 @@ growing this always-loaded file. Reviewers use the existing
   the PR/issue (`(#1234)`).
 - **Required checks** are listed in [`CONTRIBUTING.md`](CONTRIBUTING.md), which is authoritative.
   CodeRabbit reviews every push; its status is not required, but every inline finding blocks until
-  repaired and its conversation resolved. Qodo (ADR-0167), Keiko for Quality (ADR-0176) and the
+  repaired, or refuted with evidence that CodeRabbit accepts on the current head, and its
+  conversation resolved. Qodo (ADR-0167), Keiko for Quality (ADR-0176) and the
   ADR-0169 dashboard and paced reviewer are retired; do not reintroduce them.
 - **A review finding thread is never resolved without a reply** — by any agent, human or script,
   including one that only waits for a merge. The resolution carries a **fix reference**

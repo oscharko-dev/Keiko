@@ -30,7 +30,8 @@ the wall clock.
 
 - **CodeRabbit:** conditional request-changes review on every `dev` pull request and new push; quota
   can omit a current-head review. An omitted review creates no required status, but every emitted
-  inline finding blocks until repaired and its conversation is resolved. Review-body and summary
+  inline finding blocks until it is repaired, or refuted with evidence that CodeRabbit accepts on the
+  current head, and its conversation is resolved. Review-body and summary
   output remains advisory because it has no resolvable native thread. Never use ignore,
   bulk-resolve, dismissal, or bypass controls.
 - **SonarCloud:** native gate plus issues that may sit below summary thresholds. Query the PR issue

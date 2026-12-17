@@ -62,8 +62,8 @@ paths or credentials, and Keiko never sends it anywhere. See the
   ([ADR-0046](../adr/ADR-0046-local-credential-vault.md),
   [ADR-0128](../adr/ADR-0128-atlassian-connector-authority-and-security-design.md)).
 - Memory is encrypted at rest ([ADR-0035](../adr/ADR-0035-memory-vault-encryption-at-rest.md)) and
-  off until a person allows it. The local knowledge store encrypts its source records, vectors and path labels, but
-  keeps the text of each indexed chunk in a plaintext index for keyword search
+  off until a person allows it. The local knowledge store encrypts the extracted document text, chunk texts, vectors and section path labels. A source's
+  name, description and tags stay unencrypted, and the text of each indexed chunk stays in a plaintext index for keyword search
   ([ADR-0047](../adr/ADR-0047-local-knowledge-content-encryption.md)); full-disk encryption covers
   that index.
 - The chat database is not encrypted by Keiko. Where chat content must be protected at rest, use

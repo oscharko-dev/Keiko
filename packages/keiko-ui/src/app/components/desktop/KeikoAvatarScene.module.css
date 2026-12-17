@@ -45,7 +45,10 @@
 .cmpAvatarAction {
   display: block;
   min-height: 0;
-  padding: 0;
+  /* The focus ring is drawn inside this inset: the workspace clips its overflow, so a ring outside
+     the button would be cut off when the picture fills a narrow canvas. */
+  max-width: 100%;
+  padding: var(--space-2);
   border: 0;
   border-radius: var(--radius-lg);
   background: transparent;
@@ -64,7 +67,7 @@
 
 .cmpAvatarAction:focus-visible {
   outline: var(--focus-width, 2px) solid var(--focus-ring);
-  outline-offset: var(--space-4);
+  outline-offset: calc(-1 * var(--focus-width, 2px));
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -131,7 +131,7 @@ function writeBackdropFade(backdrop: HTMLElement, scene: HTMLElement): void {
  * the scene's centre and half-size, measured against the backdrop and kept current while either
  * box changes size. Removing the scene removes the coupling, so the backdrop shows in full again.
  */
-export function useSceneBackdropFade(
+function useSceneBackdropFade(
   backdropRef: RefObject<HTMLElement | null> | undefined,
   sceneRef: RefObject<HTMLElement | null>,
 ): void {
