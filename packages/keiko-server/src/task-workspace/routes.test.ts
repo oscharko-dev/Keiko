@@ -604,6 +604,7 @@ interface LocalRouteFixture {
   readonly selectLocal: ReturnType<
     typeof vi.fn<NonNullable<WorkspaceLifecycleService["selectLocal"]>>
   >;
+  readonly prepareLocalSelection: ReturnType<typeof vi.fn<(root: string) => Promise<void>>>;
   readonly sink: ReturnType<typeof createBufferedServerLogSink>;
   readonly pointer: ReturnType<typeof buildActiveWorkspacePointerStoreOverDatabase>;
   readonly undoWindowOpen: () => boolean;
@@ -636,6 +637,9 @@ async function localRouteFixture(
   });
   const selectLocal = vi.fn(lifecycle.selectLocal);
   const getActive = vi.fn(lifecycle.getActive);
+  const prepareLocalSelection = vi.fn(
+    lifecycle.prepareLocalSelection ?? ((): Promise<void> => Promise.resolve()),
+  );
   let undoWindowOpen = false;
   // Models the orchestrator's reservation: an admitted selection counts until its release runs.
   let reserved = 0;
@@ -655,7 +659,7 @@ async function localRouteFixture(
   setServerLogger(createServerLogger({ sink, level: "debug" }));
   const selected: Partial<UiHandlerDeps> = {
     store,
-    workspaceLifecycle: { ...lifecycle, selectLocal, getActive },
+    workspaceLifecycle: { ...lifecycle, selectLocal, getActive, prepareLocalSelection },
     codingRuntimeOrchestrator: {
       workspaceSelectionRefused: hasLiveRun,
       workspaceSelectionBlock: () => {
@@ -680,6 +684,7 @@ async function localRouteFixture(
   return {
     selectLocal,
     getActive,
+    prepareLocalSelection,
     sink,
     pointer,
     admitWorkspaceSelection,
@@ -736,10 +741,35 @@ describe("POST /api/task-workspaces/active rejected target", () => {
     });
     expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
     expect(fixture.pointer.get()?.workspaceId).toBe(workspaceId);
+    // Both the first selection and the reselection waited for Git before they reserved anything.
+    expect(fixture.prepareLocalSelection.mock.calls).toEqual([[repoRoot], [repoRoot]]);
   });
 });
 
 describe("POST /api/task-workspaces/local", () => {
+  it("selects nothing and logs the refusal when Git never answers", async () => {
+    const fixture = await localRouteFixture();
+    fixture.setUndoWindowOpen(true);
+    fixture.prepareLocalSelection.mockRejectedValueOnce(
+      new TaskWorkspaceError("REPOSITORY_UNREACHABLE", "Git did not answer in time."),
+    );
+    const response = await postLocal();
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: { code: "REPOSITORY_UNREACHABLE" } });
+    expect(fixture.selectLocal).not.toHaveBeenCalled();
+    expect(fixture.admitWorkspaceSelection).not.toHaveBeenCalled();
+    expect(fixture.undoWindowOpen()).toBe(true);
+    expect(fixture.pointer.get()).toBeUndefined();
+    const failure = fixture.sink.events.find(
+      (event) => event.extra?.failureKind === "REPOSITORY_UNREACHABLE",
+    );
+    expect(failure).toMatchObject({
+      op: "task-workspace.lifecycle",
+      correlationId: "local-route-regression",
+      errorKind: "unavailable",
+    });
+  });
+
   it.each(["missing requester", "unregistered root", "invalid branch"] as const)(
     "keeps the held undo window when rejecting %s before selection admission",
     async (kind) => {
