@@ -1607,6 +1607,8 @@ describe("[functional-only] real staged OpenCode runtime", () => {
           const count = requestMessageCount(summary);
           return count === undefined ? [] : [count];
         });
+        // Without a summarized request the bound below would hold for nothing.
+        expect(messageCounts).not.toHaveLength(0);
         expect(Math.max(...messageCounts)).toBeLessThanOrEqual(profileMaxInputMessages());
         // The pinned runtime compacts before its productive request. When the compacted history
         // still exceeds the window it stops without sending it, so no overflow reaches the gateway
