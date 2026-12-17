@@ -70,6 +70,11 @@ const PACKAGE_SURFACE_CHAIN = [
   "npm run check:security-regression-matrix",
   "npm run arch:check",
   "npm run arch:check:negative",
+  // #4808: the committed performance pins block the release tarball, not pull requests.
+  "npm run check:tool-catalog-performance",
+  "npm run check:perf-evidence:editor",
+  "npm run check:perf-evidence:workspace",
+  "npm run check:perf-evidence:coding-runtime",
   "npm run check:workspace-supply-chain",
   "npm run check:package-surface",
   "npm run check:version-consistency",
