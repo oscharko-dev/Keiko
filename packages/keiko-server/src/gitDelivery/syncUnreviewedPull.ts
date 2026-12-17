@@ -19,12 +19,12 @@ import { integrateTracking, trackingRef } from "./syncIntegration.js";
 /** The branch's own upstream, as Git resolves it: what a plain `git pull` joins. */
 export const BRANCH_UPSTREAM = "@{upstream}";
 
-/** A short local read; the pull's own time bound applies to the network run alone. */
+/** A local read: it has the pull's whole time, so a stalled machine does not end a healthy pull. */
 function readOptions(options: GitProcessOptions): GitProcessOptions {
   return {
     cwd: options.cwd,
     maxBytes: 16_384,
-    timeoutMs: Math.min(options.timeoutMs, 5_000),
+    timeoutMs: options.timeoutMs,
     abortSignal: options.abortSignal,
     expectedExitCodes: [0, 1],
   };

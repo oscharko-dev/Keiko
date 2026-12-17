@@ -289,7 +289,7 @@ async function configEntries(
       cwd: options.cwd,
       expectedExitCodes: [0, 1],
       maxBytes: 65_536,
-      timeoutMs: Math.min(options.timeoutMs, 5_000),
+      timeoutMs: options.timeoutMs,
       abortSignal: options.abortSignal,
     },
   );
@@ -337,7 +337,7 @@ async function effectiveAddress(
     {
       cwd: options.cwd,
       maxBytes: 16_384,
-      timeoutMs: Math.min(options.timeoutMs, 5_000),
+      timeoutMs: options.timeoutMs,
       abortSignal: options.abortSignal,
     },
   );
@@ -379,7 +379,7 @@ export async function readPullUpstream(
     {
       cwd: options.cwd,
       maxBytes: 16_384,
-      timeoutMs: Math.min(options.timeoutMs, 5_000),
+      timeoutMs: options.timeoutMs,
       abortSignal: options.abortSignal,
     },
   );
@@ -691,7 +691,7 @@ function localReadOptions(options: GitProcessOptions): GitProcessOptions {
     cwd: options.cwd,
     expectedExitCodes: [0, 1],
     maxBytes: 16_384,
-    timeoutMs: Math.min(options.timeoutMs, 5_000),
+    timeoutMs: options.timeoutMs,
     abortSignal: options.abortSignal,
   };
 }
