@@ -184,7 +184,7 @@ describe("memories a Coding run used", () => {
   });
 
   it.each(["CI", "UI", "DB", "PR", "Go"])(
-    "recalls a project fact whose only shared term is the exact coding term %s",
+    "recalls a project fact about %s by its longer words, not by the short name alone",
     async (term) => {
       const vault = vaultWithProjectFact("/repo");
       const factId = "mem-short-term" as MemoryId;
@@ -193,13 +193,13 @@ describe("memories a Coding run used", () => {
       addProjectFact(vault, "/repo", "mem-longer-word" as MemoryId, `${term}Related uses a proxy.`);
       addProjectFact(vault, "/repo", "mem-ordinary-go" as MemoryId, "I go running every Friday.");
       const port = portFor(vault, () => true);
-      const recalled = await port.recallForRun?.({
-        runId: "run-short-term",
-        taskIntent: `Explain ${term}`,
-        scopes,
-      });
-      expect(recalled?.includedMemoryIds).toEqual([factId]);
-      expect(recalled?.text).toContain(body);
+      const ask = (taskIntent: string): ReturnType<NonNullable<typeof port.recallForRun>> =>
+        port.recallForRun?.({ runId: "run-short-term", taskIntent, scopes }) ??
+        Promise.reject(new Error("Expected a recall path."));
+      expect((await ask(`Explain ${term}`)).includedMemoryIds).toEqual([]);
+      const recalled = await ask(`Explain the ${term} infrastructure`);
+      expect(recalled.includedMemoryIds).toEqual([factId]);
+      expect(recalled.text).toContain(body);
     },
   );
 
@@ -228,14 +228,14 @@ describe("memories a Coding run used", () => {
   });
 
   it.each([
-    ["Could you explain Go, then summarize the trade-offs?", "mem-go-topic"],
-    ["Warum haben wir Go gewählt?", "mem-go-topic"],
-    ["Go is slow here.", "mem-go-topic"],
-    ["Go env GOPATH prints the workspace location.", "mem-go-topic"],
-    ["Go install golang.org/x/tools/gopls@latest is our tool setup command.", "mem-go-topic"],
-    ["Go test ./... is our verification command.", "mem-go-topic"],
-    ["CI ist kontinuierliche Integration. Was haben wir dazu entschieden?", "mem-ci-topic"],
-    ["CI is broken. What did we decide?", "mem-ci-topic"],
+    ["Could you explain Go, then summarize the trade-offs?", []],
+    ["Warum haben wir Go gewählt?", []],
+    ["Go is slow here.", []],
+    ["Go env GOPATH prints the workspace location.", []],
+    ["Go install golang.org/x/tools/gopls@latest is our tool setup command.", []],
+    ["Go test ./... is our verification command.", []],
+    ["CI ist kontinuierliche Integration. Was haben wir dazu entschieden?", []],
+    ["CI is broken. What did we decide?", []],
     ["Explain the Go board game. Check Prettier.", PROJECT_FACT_ID],
     ["Go ahead and check the Prettier formatter.", PROJECT_FACT_ID],
     ["Go check the Prettier formatter.", PROJECT_FACT_ID],
@@ -248,23 +248,20 @@ describe("memories a Coding run used", () => {
     ["Click CI and check the Prettier formatter.", PROJECT_FACT_ID],
     ["Tap the CI and check the Prettier formatter.", PROJECT_FACT_ID],
     ["Klicke auf CI. Prüfe den Prettier-Formatter.", PROJECT_FACT_ID],
-    ['Click the "CI". Explain CI.', "mem-ci-topic"],
+    ['Click the "CI". Explain CI.', []],
     ["Click Go and CI and check the Prettier formatter.", PROJECT_FACT_ID],
-    ["Click Go and explain CI.", "mem-ci-topic"],
+    ["Click Go and explain CI.", []],
     ["The CI launch button starts Prettier.", PROJECT_FACT_ID],
     ["Go compiler is a programming toolchain or approval button. Check Prettier.", PROJECT_FACT_ID],
-    ["CI stands for continuous integration.", "mem-ci-topic"],
-    ["CI stands for continuous integration and runs routine checks.", "mem-ci-topic"],
-    ['CI means "continuous integration". Check Prettier.', ["mem-ci-topic", PROJECT_FACT_ID]],
+    ["CI stands for continuous integration.", []],
+    ["CI stands for continuous integration and runs routine checks.", []],
+    ['CI means "continuous integration". Check Prettier.', PROJECT_FACT_ID],
     ["Click “Done when CI” and check the Prettier formatter.", PROJECT_FACT_ID],
     ["Click “Continue; CI” and check the Prettier formatter.", PROJECT_FACT_ID],
     ["Click “Done\nCI” and check the Prettier formatter.", PROJECT_FACT_ID],
     ["Check the Prettier formatter. Click “Done when CI.", PROJECT_FACT_ID],
-    ["Click “Done when CI”. Explain CI.", "mem-ci-topic"],
-    [
-      "Explain CI. Click Go and CI and check the Prettier formatter.",
-      ["mem-ci-topic", PROJECT_FACT_ID],
-    ],
+    ["Click “Done when CI”. Explain CI.", []],
+    ["Explain CI. Click Go and CI and check the Prettier formatter.", PROJECT_FACT_ID],
     ["Read the file at use/Go. Check Prettier.", PROJECT_FACT_ID],
     ["Go in this workspace—use Prettier to format the README.", PROJECT_FACT_ID],
     ['Die Schaltfläche heißt "CI". Prüfe den Prettier-Formatter.', PROJECT_FACT_ID],
@@ -274,14 +271,14 @@ describe("memories a Coding run used", () => {
       PROJECT_FACT_ID,
     ],
     ["Go is a board game, and this compiler visualizes matches. Check Prettier.", PROJECT_FACT_ID],
-    ["How does CI run when the button is disabled?", "mem-ci-topic"],
+    ["How does CI run when the button is disabled?", []],
     ["Go is a board game. Check the Prettier formatter.", PROJECT_FACT_ID],
     ["Explain Go as a language-independent board game. Check Prettier.", PROJECT_FACT_ID],
     ["Explain Go as a language-learning game. Check Prettier.", PROJECT_FACT_ID],
     ["Explain Go as a language learning game. Check Prettier.", PROJECT_FACT_ID],
-    ["Explain Go as a programming language.", "mem-go-topic"],
-    ["Explain Go and summarize the trade-offs.", "mem-go-topic"],
-    ["Explain the Go runtime for a toolbar extension.", "mem-go-topic"],
+    ["Explain Go as a programming language.", []],
+    ["Explain Go and summarize the trade-offs.", []],
+    ["Explain the Go runtime for a toolbar extension.", []],
     [
       'CI means "continue immediately" in these notes. Check the Prettier formatter.',
       PROJECT_FACT_ID,
@@ -290,8 +287,8 @@ describe("memories a Coding run used", () => {
     ["Our project uses Go as a language-learning game. Check Prettier.", PROJECT_FACT_ID],
     ["Erkläre, wie wir Go im Projekt nutzen als Brettspiel. Prüfe Prettier.", PROJECT_FACT_ID],
     ["Explain CI as a board game. Check Prettier.", PROJECT_FACT_ID],
-    ["Explain Go in our project as a programming language.", "mem-go-topic"],
-    ["Explain CI as infrastructure.", "mem-ci-topic"],
+    ["Explain Go in our project as a programming language.", []],
+    ["Explain CI as infrastructure.", []],
     ["Go is our runtime toggle. Check the Prettier formatter.", PROJECT_FACT_ID],
     ["Go compiler is our runtime toggle. Check the Prettier formatter.", PROJECT_FACT_ID],
     [
@@ -334,35 +331,32 @@ describe("memories a Coding run used", () => {
     ['Die Beschriftung ist "Go". Prüfe den Prettier-Formatter.', PROJECT_FACT_ID],
     ['The option ends in "Go". Check the Prettier formatter.', PROJECT_FACT_ID],
     ['Die Beschreibung endet mit "Go". Prüfe den Prettier-Formatter.', PROJECT_FACT_ID],
-    ["What is Go?", "mem-go-topic"],
-    ["Was ist Go?", "mem-go-topic"],
-    ["What do we know about Go?", "mem-go-topic"],
-    ["Was wissen wir über Go?", "mem-go-topic"],
-    ["Explain Go.", "mem-go-topic"],
-    ["Use Go.", "mem-go-topic"],
-    ["Erkläre Go.", "mem-go-topic"],
-    ["Explain `Go`.", "mem-go-topic"],
-    ["Go runtime?", "mem-go-topic"],
-    ["Go is a programming language?", "mem-go-topic"],
-    ["Go compiler for this target?", "mem-go-topic"],
-    ["Go compiler is a programming toolchain.", "mem-go-topic"],
-    ["Go compiler is a programming toolchain or the language runtime.", "mem-go-topic"],
-    ["Go compiler for this target? The launch display is a runtime toggle.", "mem-go-topic"],
-    ["Go is a programming language in our stack.", "mem-go-topic"],
-    ["Go compiler, a programming language toolchain.", "mem-go-topic"],
-    ['Use "Go" in this project.', "mem-go-topic"],
-    ['Inspect the "CI runner" in our project.', "mem-ci-topic"],
-    ["Explain how we use Go in this project.", "mem-go-topic"],
-    ["Explain how we use Go in this project and give examples.", "mem-go-topic"],
-    ["Erkläre, wie wir Go im Projekt nutzen, und nenne Beispiele.", "mem-go-topic"],
-    ["Explain CI.", "mem-ci-topic"],
+    ["What is Go?", []],
+    ["Was ist Go?", []],
+    ["What do we know about Go?", []],
+    ["Was wissen wir über Go?", []],
+    ["Explain Go.", []],
+    ["Use Go.", []],
+    ["Erkläre Go.", []],
+    ["Explain `Go`.", []],
+    ["Go runtime?", []],
+    ["Go is a programming language?", []],
+    ["Go compiler for this target?", []],
+    ["Go compiler is a programming toolchain.", []],
+    ["Go compiler is a programming toolchain or the language runtime.", []],
+    ["Go compiler for this target? The launch display is a runtime toggle.", []],
+    ["Go is a programming language in our stack.", []],
+    ["Go compiler, a programming language toolchain.", []],
+    ['Use "Go" in this project.', []],
+    ['Inspect the "CI runner" in our project.', []],
+    ["Explain how we use Go in this project.", []],
+    ["Explain how we use Go in this project and give examples.", []],
+    ["Erkläre, wie wir Go im Projekt nutzen, und nenne Beispiele.", []],
+    ["Explain CI.", []],
     ['CI means "continuous integrity" in these notes. Check Prettier.', PROJECT_FACT_ID],
     ["CI means continuous integrity in these notes. Check Prettier.", PROJECT_FACT_ID],
-    [
-      'What did we decide about continuous integration? CI means "継続的インテグレーション".',
-      "mem-ci-topic",
-    ],
-    ['CI means "intégration continue".', "mem-ci-topic"],
+    ['What did we decide about continuous integration? CI means "継続的インテグレーション".', []],
+    ['CI means "intégration continue".', []],
     ["Go check Prettier.", PROJECT_FACT_ID],
     [
       "CI means customer interview. Schedule CI with our user panel, then review the Docker build. Check Prettier.",
@@ -374,7 +368,7 @@ describe("memories a Coding run used", () => {
     ],
     [
       "CI means customer interview on the research board. How do we configure CI in GitHub Actions?",
-      "mem-ci-topic",
+      [],
     ],
     [
       "What did we decide about CI? I use CI to mean customer interview in these notes. Check Prettier.",
@@ -395,52 +389,40 @@ describe("memories a Coding run used", () => {
     ["You can Go ahead. Check Prettier.", PROJECT_FACT_ID],
     ["The CI-Button is green. Check Prettier.", PROJECT_FACT_ID],
     ["Clicking CI does nothing. Check Prettier.", PROJECT_FACT_ID],
-    ["How does CI test our login screen?", "mem-ci-topic"],
-    ["Why does CI check issue labels?", "mem-ci-topic"],
-    ["Why did we choose `CI`?", "mem-ci-topic"],
-    ["CI means customer interview here. Explain CI as infrastructure.", "mem-ci-topic"],
+    ["How does CI test our login screen?", []],
+    ["Why does CI check issue labels?", []],
+    ["Why did we choose `CI`?", []],
+    ["CI means customer interview here. Explain CI as infrastructure.", []],
     ["Now, Go check Prettier.", PROJECT_FACT_ID],
     ["Please, Go check Prettier.", PROJECT_FACT_ID],
     [
       'What did we decide about continuous integration? CI means "continuously integrating changes".',
-      "mem-ci-topic",
+      [],
     ],
-    [
-      'What did we decide about continuous integration? CI means "integrare continuă".',
-      "mem-ci-topic",
-    ],
+    ['What did we decide about continuous integration? CI means "integrare continuă".', []],
     ["Go Check Prettier.", PROJECT_FACT_ID],
     ["Go CHECK Prettier.", PROJECT_FACT_ID],
-    ["How do we use Go in game development?", "mem-go-topic"],
-    ["Go supports game development.", "mem-go-topic"],
-    ["How do we use CI for game development?", "mem-ci-topic"],
-    [
-      "What did we decide about continuous integration? CI means intégration continue.",
-      "mem-ci-topic",
-    ],
-    ['Explain "CI".', "mem-ci-topic"],
-    ["Explain how our project uses Go and CI.", ["mem-go-topic", "mem-ci-topic"]],
+    ["How do we use Go in game development?", []],
+    ["Go supports game development.", []],
+    ["How do we use CI for game development?", []],
+    ["What did we decide about continuous integration? CI means intégration continue.", []],
+    ['Explain "CI".', []],
+    ["Explain how our project uses Go and CI.", []],
     [
       'Go is our programming language. Click the "CI toggle" and check the Prettier formatter.',
-      ["mem-go-topic", PROJECT_FACT_ID],
+      PROJECT_FACT_ID,
     ],
     ["Go check the compiler for this project. Check the Prettier formatter.", PROJECT_FACT_ID],
-    [
-      "Explain how we use Go in this project. The launcher uses a circle as its emblem.",
-      "mem-go-topic",
-    ],
-    ["We use Go in this project as its main programming language.", "mem-go-topic"],
-    ["Use Go in this project — a statically typed programming language.", "mem-go-topic"],
-    ["Explain Go, a statically typed programming language.", "mem-go-topic"],
-    ["Explain Go — a statically typed programming language.", "mem-go-topic"],
-    ["Explain Go, in this project.", "mem-go-topic"],
-    ["Erkläre `Go` für dieses Vorhaben.", "mem-go-topic"],
-    [
-      "Go is a widely used statically typed programming language for backend services.",
-      "mem-go-topic",
-    ],
-    ["We use Go as the project's programming language.", "mem-go-topic"],
-  ])("requires an explicit topic for an ambiguous short term in %s", async (question, expected) => {
+    ["Explain how we use Go in this project. The launcher uses a circle as its emblem.", []],
+    ["We use Go in this project as its main programming language.", []],
+    ["Use Go in this project — a statically typed programming language.", []],
+    ["Explain Go, a statically typed programming language.", []],
+    ["Explain Go — a statically typed programming language.", []],
+    ["Explain Go, in this project.", []],
+    ["Erkläre `Go` für dieses Vorhaben.", []],
+    ["Go is a widely used statically typed programming language for backend services.", []],
+    ["We use Go as the project's programming language.", []],
+  ])("never recalls a memory by a short name alone in %s", async (question, expected) => {
     const vault = vaultWithProjectFact("/repo");
     addProjectFact(vault, "/repo", "mem-go-topic" as MemoryId, "Go uses isolated sockets.");
     addProjectFact(vault, "/repo", "mem-ci-topic" as MemoryId, "CI records every deployment.");
@@ -465,7 +447,7 @@ describe("memories a Coding run used", () => {
     expect(recalled?.includedMemoryIds).toEqual(expect.arrayContaining(ids));
   });
 
-  it("uses a decision's delivered reason to match a short coding term", async () => {
+  it("matches a question by the words of a decision's delivered reason", async () => {
     const vault = vaultWithProjectFact("/repo");
     const sample = vault.getMemory(PROJECT_FACT_ID);
     if (sample === undefined) throw new Error("Missing Memory fixture");
@@ -487,7 +469,7 @@ describe("memories a Coding run used", () => {
     const port = portFor(vault, () => true);
     const recalled = await port.recallForRun?.({
       runId: "run-decision-reason",
-      taskIntent: "Explain CI",
+      taskIntent: "Explain the CI infrastructure",
       scopes,
     });
     expect(recalled?.includedMemoryIds).toEqual([decisionId]);

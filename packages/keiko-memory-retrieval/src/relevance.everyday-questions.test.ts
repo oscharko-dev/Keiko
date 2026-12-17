@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { sharedCodingInformativeWordCountInText } from "./relevance.js";
 
-// Ordinary wordings that the topic rule must read without knowing them in advance. The owning
-// cases for each reading are in relevance.test.ts.
+// Ordinary wordings around a short name. Whatever the sentence means, the name alone is never
+// evidence for a memory.
 const FACTS = { Go: "Go uses isolated sockets.", CI: "CI records every deployment." };
 
 const NAMED = {
@@ -180,8 +180,8 @@ const OTHER_READING = {
   ],
 };
 describe.each(["Go", "CI"] as const)("everyday questions about %s", (name) => {
-  it.each(NAMED[name])("reads the topic in: %s", (question) => {
-    expect(sharedCodingInformativeWordCountInText(question, FACTS[name])).toBe(1);
+  it.each(NAMED[name])("adds no evidence with the short name in: %s", (question) => {
+    expect(sharedCodingInformativeWordCountInText(question, FACTS[name])).toBe(0);
   });
 
   it.each(OTHER_READING[name])("finds no topic in: %s", (question) => {

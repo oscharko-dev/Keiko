@@ -85,8 +85,8 @@ describe("a stated meaning", () => {
     expect(recalls(query, name)).toBe(false);
   });
 
-  it.each(define(ESTABLISHED))("keeps the name in %s", (query, name) => {
-    expect(recalls(query, name)).toBe(true);
+  it.each(define(ESTABLISHED))("counts no short name in %s", (query, name) => {
+    expect(recalls(query, name)).toBe(false);
   });
 
   it.each(
@@ -116,8 +116,8 @@ describe("a stated meaning", () => {
     ["Go is a board game here. Explain Go as a programming language.", "Go"],
     ["CI means customer interview here. Our continuous integration (CI) is slow.", "CI"],
     ["Marketing says CI means corporate identity. We mean continuous integration. Is it CI?", "CI"],
-  ] as const)("does not reach a mention with its own technical proof: %s", (query, name) => {
-    expect(recalls(query, name)).toBe(true);
+  ] as const)("counts no short name next to technical words: %s", (query, name) => {
+    expect(recalls(query, name)).toBe(false);
   });
 });
 
@@ -128,8 +128,8 @@ describe("the interface names", () => {
     ["The UI tab is slow.", "UI retains the present view."],
     ["Rename the UI label.", "UI retains the present view."],
     ["Der UI-Button ist neu.", "UI retains the present view."],
-  ])("own their interface nouns in %s", (query, fact) => {
-    expect(sharedCodingInformativeWordCountInText(query, fact)).toBe(1);
+  ])("count nothing in %s", (query, fact) => {
+    expect(sharedCodingInformativeWordCountInText(query, fact)).toBe(0);
   });
 });
 
@@ -145,11 +145,11 @@ describe("a technical use after another meaning", () => {
     "Which server runs X?",
     "How does X trigger builds?",
     "Warum startet X den Build nicht?",
-  ])("is read on its own in: %s", (question) => {
+  ])("counts no short name in: %s", (question) => {
     for (const name of NAMES) {
       const meaning = `${name} means ${OTHER_EXPANSION[name]} on the research board.`;
-      expect(recalls(`${meaning} ${question.replaceAll("X", name)}`, name)).toBe(true);
-      expect(recalls(`${question.replaceAll("X", name)} ${meaning}`, name)).toBe(true);
+      expect(recalls(`${meaning} ${question.replaceAll("X", name)}`, name)).toBe(false);
+      expect(recalls(`${question.replaceAll("X", name)} ${meaning}`, name)).toBe(false);
     }
   });
 });
@@ -184,10 +184,10 @@ describe("technical words of another clause", () => {
     "Does X build the Docker image?",
     "Which linter runs in X?",
     "Ask Anna, and check why the X pipeline fails.",
-  ])("while those of its own clause do: %s", (question) => {
+  ])("nor do those of its own clause: %s", (question) => {
     for (const name of NAMES) {
       const meaning = `${name} means ${OTHER_EXPANSION[name]}.`;
-      expect(recalls(`${meaning} ${question.replaceAll("X", name)}`, name)).toBe(true);
+      expect(recalls(`${meaning} ${question.replaceAll("X", name)}`, name)).toBe(false);
     }
   });
 });
@@ -229,7 +229,7 @@ describe("a description with the same initials", () => {
     ["DB is the default backend. What did we decide?", "DB"],
     ["Do we check code, images, or CI? What is our rule?", "CI"],
   ] as const)("defines nothing in %s", (query, name) => {
-    expect(recalls(query, name)).toBe(true);
+    expect(recalls(query, name)).toBe(false);
   });
 });
 
@@ -282,8 +282,8 @@ describe("a denied meaning explains nothing", () => {
     "Das Problem ist nicht die kontinuierliche Integration. CI bedeutet „unsere Prüfungen“.",
     'Is it red or not? Continuous integration is slow. CI means "our checks".',
     'This is not only continuous integration. CI means "our checks".',
-  ])("while an affirmed one does in %s", (query) => {
-    expect(recalls(query, "CI")).toBe(true);
+  ])("nor does an affirmed one in %s", (query) => {
+    expect(recalls(query, "CI")).toBe(false);
   });
 });
 
@@ -311,8 +311,8 @@ describe("a Go tool invocation", () => {
     "Go tool cover -html=c.out shows coverage.",
     "Go work sync updates the sums.",
     "Go install prettier@latest is our setup command.",
-  ])("names the tool in %s", (query) => {
-    expect(recalls(query, "Go")).toBe(true);
+  ])("counts no short name in %s", (query) => {
+    expect(recalls(query, "Go")).toBe(false);
   });
 
   it.each([
@@ -363,7 +363,7 @@ describe("words that do not belong to the name", () => {
       "Does X run after I press merge?",
       "How should X handle click events?",
       "How are click events handled in X?",
-      "How does X relate to the press release?",
+      "How does X relate to the press kit?",
       "I clicked rerun, but X still fails.",
       "X is no button.",
       "In X, buttons are tested how?",
@@ -378,8 +378,8 @@ describe("words that do not belong to the name", () => {
       'X is "flaky" again. Why?',
       "X is `slow` today.",
     ]),
-  )("do not withhold it: %s", (query, name) => {
-    expect(recalls(query, name)).toBe(true);
+  )("do not make it count either: %s", (query, name) => {
+    expect(recalls(query, name)).toBe(false);
   });
 });
 
@@ -427,11 +427,11 @@ describe("a marked name", () => {
       'Er sagte „Klick auf "OK"“. Läuft X noch?',
     ]),
   )("is read in %s", (query, name) => {
-    expect(recalls(query, name)).toBe(true);
+    expect(recalls(query, name)).toBe(false);
   });
 
-  it("is read for the language as well", () => {
-    expect(recalls("Why did we choose `Go`?", "Go")).toBe(true);
+  it("counts nothing for the language either", () => {
+    expect(recalls("Why did we choose `Go`?", "Go")).toBe(false);
     expect(recalls("Click `Go`.", "Go")).toBe(false);
     expect(recalls("The button says `Go`.", "Go")).toBe(false);
   });
@@ -585,8 +585,8 @@ describe("Go where a verb can stand", () => {
     "After the migration, Go code lives in services. Is that current?",
     "Our game servers and Go workers share a cache.",
     "Teach us Go.",
-  ])("has it in %s", (query) => {
-    expect(recalls(query, "Go")).toBe(true);
+  ])("counts no short name in %s", (query) => {
+    expect(recalls(query, "Go")).toBe(false);
   });
 });
 
@@ -607,8 +607,8 @@ describe("a heading with the same initials", () => {
     ["CI: cache invalidation. What did we decide?", "CI"],
     ["DB - disk backups", "DB"],
     ["QA → queue alerts", "QA"],
-  ] as const)("keeps the name in %s", (query, name) => {
-    expect(recalls(query, name)).toBe(true);
+  ] as const)("counts no short name in %s", (query, name) => {
+    expect(recalls(query, name)).toBe(false);
   });
 });
 

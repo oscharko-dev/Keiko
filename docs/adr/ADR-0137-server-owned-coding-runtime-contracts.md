@@ -3750,52 +3750,14 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   and revocation stay live checks.
 - A recall answers one question, so it takes retrieval's strict relevance floor (as Chat does): a
   pinned or corrected memory the question is not about stays out, while the start context keeps the
-  standing policy. Coding recall matches exact, case-sensitive short technical terms such as
-  `CI` and `DB` in the substantive text, including a decision's stored reason. A written name is its
-  topic, and only evidence of another reading withholds it: an interface label, a literal quotation,
-  a different meaning, or `Go` as a verb or as the game that is played. An unrecognized wording alone never loses a topic. A
-  directly addressed
-  UI operand or an attached UI name withholds that mention, including a label in a linked apposition.
-  An unrelated UI term in a later purpose phrase does not veto an attached technical topic. In an
-  interface-action segment, every other alias needs independent technical or request evidence.
-  A new line that does not follow a comma, a separate sentence, or an explicit condition bounds that context outside a quotation.
-  An unmatched opening quote withholds the short aliases it contains through the end of the text.
-  Only words that belong to the name count as evidence: the noun phrase it heads, the action it is
-  the operand of, or the words that define it. "Go is a board game" withholds it; "Go supports game
-  development", "CI checks icon sizes" and "Does CI run after I press merge?" do not. A definition is
-  read in its common wordings ("means", "here means", "is short for", "by CI we mean",
-  "customer interview (CI)"). It is another meaning when other words spell the same letters, such as
-  "customer interview" for `CI`. Established expansions are a closed list that covers the major
-  European languages; a similar spelling is not enough. A colon or a dash
-  alone defines nothing, because "CI: cache invalidation" is a heading. A wording that the list does
-  not know is only unrecognized. Unquoted it is neutral. Quoted it counts as literal text, unless the text itself
-  spells the established expansion out, or the quotation shares a word with it or is written in
-  another script. A stated other meaning holds for every mention in the text, before and after it,
-  except for a mention with its own technical proof. That is a technical description ("CI as
-  infrastructure"), the established expansion ("continuous integration (CI)"), or a technical word
-  attached to the name ("the CI job", "CI in GitHub Actions", "Which server runs CI?", "CI triggers
-  builds"). A technical word elsewhere in the sentence proves nothing, so "In our Docker setup, why
-  is CI slow?" is deliberately refused after such a statement. The statement also ends where the text corrects it ("we mean
-  continuous integration"). An expansion does not count as spelled out
-  if its sentence, or the answer after it, has a word of contrast such as "not" or "instead", apart from
-  a few forms that contrast something else ("never skip", "not only").
-  Where one form has two readings, the rule refuses the topic: "CI (cached images)" looks like
-  "CI (customer interview)", and "docker, Go and redis" after a finished statement looks like a
-  request. `Go` needs positive evidence of a name wherever a verb can stand: at
-  the start of a sentence, after "now", "please" or "you can", and after a condition, a request or a
-  finished statement. A finite verb, a list, a
-  question without a command, or a number after it is such evidence. A name in backticks is a topic.
-  A name in quotation marks is one when the sentence goes on with it, as in 'the "CI" job'; a
-  quotation that only ends a phrase is literal text.
-  A linked alternative needs its own technical proof. A separate predicate does not change the
-  preceding technical description. Technical modifiers alone do not qualify a nontechnical
-  heading or a label. A tool invocation such as
-  "Go test ./..." names the tool. Where a sentence starts, `Go` otherwise needs a direct technical description or an explicit project-use
-  phrase. The use verb can
-  immediately precede the alias or follow its project phrase. A quoted alias also needs an
-  explicit reference outside the quotation. A quoted multiword acronym phrase needs a direct
-  project-scoped request. The rule applies to the question and the stored text. Shared ordinary
-  usage verbs alone do not qualify a Coding fact.
+  standing policy. Coding recall compares the informative words of the question with the
+  substantive text, including a decision's stored reason. Shared ordinary usage verbs alone do not
+  qualify a Coding fact. A name below the three-letter bound, such as `CI`, `DB` or `Go`, is never
+  evidence on its own. Its meaning depends on the sentence around it, and no field of a record states
+  that meaning. Reading it from the wording was tried and rejected: every version delivered an
+  unrelated memory for some ordinary sentence. "Explain CI" therefore finds nothing by word overlap.
+  "Explain the CI deployment" finds the memory by its longer word, and semantic recall finds one
+  where an embedder is set up.
   Retrieval decides validity before its bounded read (one window of records valid at its clock,
   one of expired records read only to omit them), and semantic recall reads only the valid window.
   "Valid at" is one vault condition, started and not ended, so a memory that starts later or has

@@ -97,12 +97,12 @@ describe("sharedInformativeWordCount", () => {
 });
 
 describe("retrieveMemoryContext with the strict relevance floor", () => {
-  it("uses the short term only in the Coding relevance profile", () => {
+  it("never admits a memory by a short name alone, in either profile", () => {
     const records = [record("ci", "CI uses isolated workers.")];
-    expect(included(strict("Explain CI"), records)).toEqual([]);
-    expect(included(strict("Explain CI", { strictRelevanceProfile: "coding" }), records)).toEqual([
-      "ci",
-    ]);
+    for (const profile of [{}, { strictRelevanceProfile: "coding" }] as const) {
+      expect(included(strict("Explain CI", profile), records)).toEqual([]);
+      expect(included(strict("Explain the CI workers", profile), records)).toEqual(["ci"]);
+    }
   });
 
   const tables = record("tables", "Ich bevorzuge Tabellen, wenn du mir Zahlen zeigst.");

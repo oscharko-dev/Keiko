@@ -108,8 +108,8 @@ describe("the strict Coding topic floor", () => {
     "Explain CI as well as UX.",
     "We played CI tests last night.",
     "Why does CI test the toolbar extension?",
-  ])("recognizes independently stated CI in %s", (query) => {
-    expect(sharedCodingInformativeWordCountInText(query, ci)).toBe(1);
+  ])("does not count the short name in %s", (query) => {
+    expect(sharedCodingInformativeWordCountInText(query, ci)).toBe(0);
   });
 
   it.each([
@@ -187,8 +187,8 @@ describe("the strict Coding topic floor", () => {
     "Go's runtime is small.",
     "Go läuft im Backend.",
     "Go kompiliert schnell.",
-  ])("recognizes an attached technical reference to Go in %s", (query) => {
-    expect(sharedCodingInformativeWordCountInText(query, go)).toBe(1);
+  ])("does not count the short name Go in %s", (query) => {
+    expect(sharedCodingInformativeWordCountInText(query, go)).toBe(0);
   });
 
   it.each([
@@ -230,13 +230,13 @@ describe("the strict Coding topic floor", () => {
     expect(sharedCodingInformativeWordCountInText(query, go)).toBe(0);
   });
 
-  it("keeps a complete technical head in a description and a stored technical fact", () => {
+  it("does not count a short name that a technical description explains", () => {
     expect(
       sharedCodingInformativeWordCountInText(
         "Explain Go as a programming language.",
         "Go modules manage dependencies.",
       ),
-    ).toBe(1);
+    ).toBe(0);
   });
 
   it.each([
@@ -247,17 +247,17 @@ describe("the strict Coding topic floor", () => {
     ["VM means virtual machine.", "VM resources share the same root."],
     ["CD means continuous deployment.", "CD takes approved revisions only."],
     ["IO means input and output.", "IO has a bounded buffer."],
-  ])("recognizes the exact established engineering expansion %s", (query, fact) => {
-    expect(sharedCodingInformativeWordCountInText(query, fact)).toBe(1);
+  ])("does not count a short name next to its established expansion: %s", (query, fact) => {
+    expect(sharedCodingInformativeWordCountInText(query, fact)).toBe(0);
   });
 
-  it("recognizes the definition before a predicate with an unrelated long-word vocabulary", () => {
+  it("does not count a defined short name when no longer word is shared", () => {
     expect(
       sharedCodingInformativeWordCountInText(
         "CI stands for continuous integration and runs deployment checks.",
         "CI uses an isolated runner.",
       ),
-    ).toBe(1);
+    ).toBe(0);
   });
 
   it.each([
@@ -268,8 +268,8 @@ describe("the strict Coding topic floor", () => {
     ["QA steht für Qualitätssicherung.", "QA signs every release."],
     ["UI bedeutet Benutzeroberfläche.", "UI retains the current view."],
     ["VM heißt virtuelle Maschine.", "VM resources share the same root."],
-  ])("recognizes the established German expansion %s", (query, fact) => {
-    expect(sharedCodingInformativeWordCountInText(query, fact)).toBe(1);
+  ])("does not count a short name next to its German expansion: %s", (query, fact) => {
+    expect(sharedCodingInformativeWordCountInText(query, fact)).toBe(0);
   });
 
   it("counts a substantive overlap even if the request has no short technical term", () => {

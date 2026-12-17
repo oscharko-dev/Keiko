@@ -143,20 +143,14 @@ describe("MemoriaViva recall in a native Coding run", () => {
   });
 
   it.each([
-    ["Could you explain Go, then summarize the trade-offs?", "Go uses isolated sockets."],
-    ["Warum haben wir Go gewählt?", "Go uses isolated sockets."],
-    ["Go is slow here.", "Go uses isolated sockets."],
-    ["Go env GOPATH prints the workspace location.", "Go uses isolated sockets."],
-    [
-      "Go install golang.org/x/tools/gopls@latest is our tool setup command.",
-      "Go uses isolated sockets.",
-    ],
-    ["Go test ./... is our verification command.", "Go uses isolated sockets."],
-    [
-      "CI ist kontinuierliche Integration. Was haben wir dazu entschieden?",
-      "CI records every deployment.",
-    ],
-    ["CI is broken. What did we decide?", "CI records every deployment."],
+    ["Could you explain Go, then summarize the trade-offs?", []],
+    ["Warum haben wir Go gewählt?", []],
+    ["Go is slow here.", []],
+    ["Go env GOPATH prints the workspace location.", []],
+    ["Go install golang.org/x/tools/gopls@latest is our tool setup command.", []],
+    ["Go test ./... is our verification command.", []],
+    ["CI ist kontinuierliche Integration. Was haben wir dazu entschieden?", []],
+    ["CI is broken. What did we decide?", []],
     ["Explain the Go board game. Check Prettier.", PROJECT_FACT_BODY],
     ["Go ahead and check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Go check the Prettier formatter.", PROJECT_FACT_BODY],
@@ -169,32 +163,23 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ["Click CI and check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Tap the CI and check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Klicke auf CI. Prüfe den Prettier-Formatter.", PROJECT_FACT_BODY],
-    ['Click the "CI". Explain CI.', "CI records every deployment."],
+    ['Click the "CI". Explain CI.', []],
     ["Click Go and CI and check the Prettier formatter.", PROJECT_FACT_BODY],
-    ["Click Go and explain CI.", "CI records every deployment."],
+    ["Click Go and explain CI.", []],
     ["The CI launch button starts Prettier.", PROJECT_FACT_BODY],
     [
       "Go compiler is a programming toolchain or approval button. Check Prettier.",
       PROJECT_FACT_BODY,
     ],
-    ["CI stands for continuous integration.", "CI records every deployment."],
-    [
-      "CI stands for continuous integration and runs routine checks.",
-      "CI records every deployment.",
-    ],
-    [
-      'CI means "continuous integration". Check Prettier.',
-      ["CI records every deployment.", PROJECT_FACT_BODY],
-    ],
+    ["CI stands for continuous integration.", []],
+    ["CI stands for continuous integration and runs routine checks.", []],
+    ['CI means "continuous integration". Check Prettier.', PROJECT_FACT_BODY],
     ["Click “Done when CI” and check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Click “Continue; CI” and check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Click “Done\nCI” and check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Check the Prettier formatter. Click “Done when CI.", PROJECT_FACT_BODY],
-    ["Click “Done when CI”. Explain CI.", "CI records every deployment."],
-    [
-      "Explain CI. Click Go and CI and check the Prettier formatter.",
-      ["CI records every deployment.", PROJECT_FACT_BODY],
-    ],
+    ["Click “Done when CI”. Explain CI.", []],
+    ["Explain CI. Click Go and CI and check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Read the file at use/Go. Check Prettier.", PROJECT_FACT_BODY],
     ["Go in this workspace—use Prettier to format the README.", PROJECT_FACT_BODY],
     ['Die Schaltfläche heißt "CI". Prüfe den Prettier-Formatter.', PROJECT_FACT_BODY],
@@ -207,14 +192,14 @@ describe("MemoriaViva recall in a native Coding run", () => {
       "Go is a board game, and this compiler visualizes matches. Check Prettier.",
       PROJECT_FACT_BODY,
     ],
-    ["How does CI run when the button is disabled?", "CI records every deployment."],
+    ["How does CI run when the button is disabled?", []],
     ["Go is a board game. Check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Explain Go as a language-independent board game. Check Prettier.", PROJECT_FACT_BODY],
     ["Explain Go as a language-learning game. Check Prettier.", PROJECT_FACT_BODY],
     ["Explain Go as a language learning game. Check Prettier.", PROJECT_FACT_BODY],
-    ["Explain Go as a programming language.", "Go uses isolated sockets."],
-    ["Explain Go and summarize the trade-offs.", "Go uses isolated sockets."],
-    ["Explain the Go runtime for a toolbar extension.", "Go uses isolated sockets."],
+    ["Explain Go as a programming language.", []],
+    ["Explain Go and summarize the trade-offs.", []],
+    ["Explain the Go runtime for a toolbar extension.", []],
     [
       'CI means "continue immediately" in these notes. Check the Prettier formatter.',
       PROJECT_FACT_BODY,
@@ -223,8 +208,8 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ["Our project uses Go as a language-learning game. Check Prettier.", PROJECT_FACT_BODY],
     ["Erkläre, wie wir Go im Projekt nutzen als Brettspiel. Prüfe Prettier.", PROJECT_FACT_BODY],
     ["Explain CI as a board game. Check Prettier.", PROJECT_FACT_BODY],
-    ["Explain Go in our project as a programming language.", "Go uses isolated sockets."],
-    ["Explain CI as infrastructure.", "CI records every deployment."],
+    ["Explain Go in our project as a programming language.", []],
+    ["Explain CI as infrastructure.", []],
     ["Go is our runtime toggle. Check the Prettier formatter.", PROJECT_FACT_BODY],
     ["Go compiler is our runtime toggle. Check the Prettier formatter.", PROJECT_FACT_BODY],
     [
@@ -267,41 +252,32 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ['Die Beschriftung ist "Go". Prüfe den Prettier-Formatter.', PROJECT_FACT_BODY],
     ['The option ends in "Go". Check the Prettier formatter.', PROJECT_FACT_BODY],
     ['Die Beschreibung endet mit "Go". Prüfe den Prettier-Formatter.', PROJECT_FACT_BODY],
-    ["What is Go?", "Go uses isolated sockets."],
-    ["Was ist Go?", "Go uses isolated sockets."],
-    ["What do we know about Go?", "Go uses isolated sockets."],
-    ["Was wissen wir über Go?", "Go uses isolated sockets."],
-    ["Explain Go.", "Go uses isolated sockets."],
-    ["Use Go.", "Go uses isolated sockets."],
-    ["Erkläre Go.", "Go uses isolated sockets."],
-    ["Explain `Go`.", "Go uses isolated sockets."],
-    ["Go runtime?", "Go uses isolated sockets."],
-    ["Go is a programming language?", "Go uses isolated sockets."],
-    ["Go compiler for this target?", "Go uses isolated sockets."],
-    ["Go compiler is a programming toolchain.", "Go uses isolated sockets."],
-    [
-      "Go compiler is a programming toolchain or the language runtime.",
-      "Go uses isolated sockets.",
-    ],
-    [
-      "Go compiler for this target? The launch display is a runtime toggle.",
-      "Go uses isolated sockets.",
-    ],
-    ["Go is a programming language in our stack.", "Go uses isolated sockets."],
-    ["Go compiler, a programming language toolchain.", "Go uses isolated sockets."],
-    ['Use "Go" in this project.', "Go uses isolated sockets."],
-    ['Inspect the "CI runner" in our project.', "CI records every deployment."],
-    ["Explain how we use Go in this project.", "Go uses isolated sockets."],
-    ["Explain how we use Go in this project and give examples.", "Go uses isolated sockets."],
-    ["Erkläre, wie wir Go im Projekt nutzen, und nenne Beispiele.", "Go uses isolated sockets."],
-    ["Explain CI.", "CI records every deployment."],
+    ["What is Go?", []],
+    ["Was ist Go?", []],
+    ["What do we know about Go?", []],
+    ["Was wissen wir über Go?", []],
+    ["Explain Go.", []],
+    ["Use Go.", []],
+    ["Erkläre Go.", []],
+    ["Explain `Go`.", []],
+    ["Go runtime?", []],
+    ["Go is a programming language?", []],
+    ["Go compiler for this target?", []],
+    ["Go compiler is a programming toolchain.", []],
+    ["Go compiler is a programming toolchain or the language runtime.", []],
+    ["Go compiler for this target? The launch display is a runtime toggle.", []],
+    ["Go is a programming language in our stack.", []],
+    ["Go compiler, a programming language toolchain.", []],
+    ['Use "Go" in this project.', []],
+    ['Inspect the "CI runner" in our project.', []],
+    ["Explain how we use Go in this project.", []],
+    ["Explain how we use Go in this project and give examples.", []],
+    ["Erkläre, wie wir Go im Projekt nutzen, und nenne Beispiele.", []],
+    ["Explain CI.", []],
     ['CI means "continuous integrity" in these notes. Check Prettier.', PROJECT_FACT_BODY],
     ["CI means continuous integrity in these notes. Check Prettier.", PROJECT_FACT_BODY],
-    [
-      'What did we decide about continuous integration? CI means "継続的インテグレーション".',
-      "CI records every deployment.",
-    ],
-    ['CI means "intégration continue".', "CI records every deployment."],
+    ['What did we decide about continuous integration? CI means "継続的インテグレーション".', []],
+    ['CI means "intégration continue".', []],
     ["Go check Prettier.", PROJECT_FACT_BODY],
     [
       "CI means customer interview. Schedule CI with our user panel, then review the Docker build. Check Prettier.",
@@ -313,7 +289,7 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ],
     [
       "CI means customer interview on the research board. How do we configure CI in GitHub Actions?",
-      "CI records every deployment.",
+      [],
     ],
     [
       "What did we decide about CI? I use CI to mean customer interview in these notes. Check Prettier.",
@@ -334,98 +310,74 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ["You can Go ahead. Check Prettier.", PROJECT_FACT_BODY],
     ["The CI-Button is green. Check Prettier.", PROJECT_FACT_BODY],
     ["Clicking CI does nothing. Check Prettier.", PROJECT_FACT_BODY],
-    ["How does CI test our login screen?", "CI records every deployment."],
-    ["Why does CI check issue labels?", "CI records every deployment."],
-    ["Why did we choose `CI`?", "CI records every deployment."],
-    [
-      "CI means customer interview here. Explain CI as infrastructure.",
-      "CI records every deployment.",
-    ],
+    ["How does CI test our login screen?", []],
+    ["Why does CI check issue labels?", []],
+    ["Why did we choose `CI`?", []],
+    ["CI means customer interview here. Explain CI as infrastructure.", []],
     ["Now, Go check Prettier.", PROJECT_FACT_BODY],
     ["Please, Go check Prettier.", PROJECT_FACT_BODY],
     [
       'What did we decide about continuous integration? CI means "continuously integrating changes".',
-      "CI records every deployment.",
+      [],
     ],
-    [
-      'What did we decide about continuous integration? CI means "integrare continuă".',
-      "CI records every deployment.",
-    ],
+    ['What did we decide about continuous integration? CI means "integrare continuă".', []],
     ["Go Check Prettier.", PROJECT_FACT_BODY],
     ["Go CHECK Prettier.", PROJECT_FACT_BODY],
-    ["How do we use Go in game development?", "Go uses isolated sockets."],
-    ["Go supports game development.", "Go uses isolated sockets."],
-    ["How do we use CI for game development?", "CI records every deployment."],
-    [
-      "What did we decide about continuous integration? CI means intégration continue.",
-      "CI records every deployment.",
-    ],
-    ['Explain "CI".', "CI records every deployment."],
-    [
-      "Explain how our project uses Go and CI.",
-      ["Go uses isolated sockets.", "CI records every deployment."],
-    ],
+    ["How do we use Go in game development?", []],
+    ["Go supports game development.", []],
+    ["How do we use CI for game development?", []],
+    ["What did we decide about continuous integration? CI means intégration continue.", []],
+    ['Explain "CI".', []],
+    ["Explain how our project uses Go and CI.", []],
     [
       'Go is our programming language. Click the "CI toggle" and check the Prettier formatter.',
-      ["Go uses isolated sockets.", PROJECT_FACT_BODY],
+      PROJECT_FACT_BODY,
     ],
     ["Go check the compiler for this project. Check the Prettier formatter.", PROJECT_FACT_BODY],
-    [
-      "Explain how we use Go in this project. The launcher uses a circle as its emblem.",
-      "Go uses isolated sockets.",
-    ],
-    ["We use Go in this project as its main programming language.", "Go uses isolated sockets."],
-    [
-      "Use Go in this project — a statically typed programming language.",
-      "Go uses isolated sockets.",
-    ],
-    ["Explain Go, a statically typed programming language.", "Go uses isolated sockets."],
-    ["Explain Go — a statically typed programming language.", "Go uses isolated sockets."],
-    ["Explain Go, in this project.", "Go uses isolated sockets."],
-    ["Erkläre `Go` für dieses Vorhaben.", "Go uses isolated sockets."],
-    [
-      "Go is a widely used statically typed programming language for backend services.",
-      "Go uses isolated sockets.",
-    ],
-    ["We use Go as the project's programming language.", "Go uses isolated sockets."],
-  ])(
-    "delivers only the explicit topic for an ambiguous short term in %s",
-    async (question, body) => {
-      const vault = vaultWithProjectFact("/repo");
-      addProjectFact(vault, "/repo", "mem-go-topic" as MemoryId, "Go uses isolated sockets.");
-      addProjectFact(vault, "/repo", "mem-ci-topic" as MemoryId, "CI records every deployment.");
-      addProjectFact(vault, "/repo", "mem-ci-label" as MemoryId, 'This caption is "CI".');
-      addProjectFact(vault, "/repo", "mem-ci-ui-list" as MemoryId, "Press Go and CI.");
-      addProjectFact(vault, "/repo", "mem-go-verb" as MemoryId, "Go find the laundry basket.");
-      addProjectFact(vault, "/repo", "mem-go-label-en" as MemoryId, 'The caption is "Go".');
-      addProjectFact(
-        vault,
-        "/repo",
-        "mem-go-label-technical" as MemoryId,
-        "Go is a module indicator.",
-      );
-      addProjectFact(vault, "/repo", "mem-go-label-de" as MemoryId, 'Das Symbol ist "Go".');
-      const port = createCodingRuntimeProjectMemoryPort({
-        vault,
-        evidenceStore: createInMemoryEvidenceStore(),
-        redactString: (value) => value,
+    ["Explain how we use Go in this project. The launcher uses a circle as its emblem.", []],
+    ["We use Go in this project as its main programming language.", []],
+    ["Use Go in this project — a statically typed programming language.", []],
+    ["Explain Go, a statically typed programming language.", []],
+    ["Explain Go — a statically typed programming language.", []],
+    ["Explain Go, in this project.", []],
+    ["Erkläre `Go` für dieses Vorhaben.", []],
+    ["Go is a widely used statically typed programming language for backend services.", []],
+    ["We use Go as the project's programming language.", []],
+  ])("never delivers a memory by a short name alone in %s", async (question, body) => {
+    const vault = vaultWithProjectFact("/repo");
+    addProjectFact(vault, "/repo", "mem-go-topic" as MemoryId, "Go uses isolated sockets.");
+    addProjectFact(vault, "/repo", "mem-ci-topic" as MemoryId, "CI records every deployment.");
+    addProjectFact(vault, "/repo", "mem-ci-label" as MemoryId, 'This caption is "CI".');
+    addProjectFact(vault, "/repo", "mem-ci-ui-list" as MemoryId, "Press Go and CI.");
+    addProjectFact(vault, "/repo", "mem-go-verb" as MemoryId, "Go find the laundry basket.");
+    addProjectFact(vault, "/repo", "mem-go-label-en" as MemoryId, 'The caption is "Go".');
+    addProjectFact(
+      vault,
+      "/repo",
+      "mem-go-label-technical" as MemoryId,
+      "Go is a module indicator.",
+    );
+    addProjectFact(vault, "/repo", "mem-go-label-de" as MemoryId, 'Das Symbol ist "Go".');
+    const port = createCodingRuntimeProjectMemoryPort({
+      vault,
+      evidenceStore: createInMemoryEvidenceStore(),
+      redactString: (value) => value,
+    });
+    const recall = recallFor(port);
+    const binding = recall.resolve(SCOPES);
+    if (binding === undefined) throw new Error("Expected a binding.");
+    try {
+      const answer = await ask(recall.connections(undefined, binding, authority()), question);
+      const expected = typeof body === "string" ? [body] : body;
+      expect(answer.structuredContent).toMatchObject({
+        outcome: "succeeded",
+        memoryCount: expected.length,
       });
-      const recall = recallFor(port);
-      const binding = recall.resolve(SCOPES);
-      if (binding === undefined) throw new Error("Expected a binding.");
-      try {
-        const answer = await ask(recall.connections(undefined, binding, authority()), question);
-        const expected = typeof body === "string" ? [body] : body;
-        expect(answer.structuredContent).toMatchObject({
-          outcome: "succeeded",
-          memoryCount: expected.length,
-        });
-        for (const fact of expected) expect(answer.structuredContent?.text).toContain(fact);
-      } finally {
-        await recall.close();
-      }
-    },
-  );
+      for (const fact of expected) expect(answer.structuredContent?.text).toContain(fact);
+    } finally {
+      await recall.close();
+    }
+  });
 
   it("joins native recall selection and delivery by the originating run and invocation", async () => {
     const evidenceStore = createInMemoryEvidenceStore();
