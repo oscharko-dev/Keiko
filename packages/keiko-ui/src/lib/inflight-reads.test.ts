@@ -151,6 +151,36 @@ describe("coalescedFetch", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it("observes a write only when the transport has started", async () => {
+    const write = deferredResponse();
+    const fetchMock = mockFetchWith(write)
+      .mockReset()
+      .mockImplementationOnce(() => {
+        throw new TypeError("Invalid local request");
+      })
+      .mockReturnValueOnce(write.promise);
+    const onWriteDispatched = vi.fn();
+    const send = (): Promise<unknown> =>
+      bffFetchJson(
+        "/api/task-workspaces/folder",
+        { method: "POST", body: "{}" },
+        { onWriteDispatched },
+      );
+
+    await expect(send()).rejects.toThrow("Invalid local request");
+    expect(onWriteDispatched).not.toHaveBeenCalled();
+
+    const pending = send();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(onWriteDispatched).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.invocationCallOrder[1]).toBeLessThan(
+      onWriteDispatched.mock.invocationCallOrder[0] ?? 0,
+    );
+    write.respond({});
+    await pending;
+    expect(onWriteDispatched).toHaveBeenCalledOnce();
+  });
+
   it("propagates a failed read to every joiner", async () => {
     const failing = vi.fn().mockRejectedValue(new TypeError("network down"));
     vi.stubGlobal("fetch", failing);

@@ -1,5 +1,13 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { spawnSync } from "node:child_process";
+import { execFile, type ChildProcess, type ExecException } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { Worker } from "node:worker_threads";
+import {
+  activityLogOperationSchema,
+  attachActivityLogEventRegistration,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { formatActivityLogProofLine } from "../../../tests/support/activity-log-proof.js";
+import { processServerLogSink } from "./process-log-sink.js";
 import {
   assertMcpNativeStdioOwner,
   MCP_NATIVE_STDIO_OWNER_MAX_BYTES,
@@ -17,11 +25,20 @@ import { emitServerDiagnostic } from "./diagnostics-log.js";
 import {
   discardVerifiedHelperCopy,
   prepareVerifiedHelperExecutionCopy,
-  verifiedHelperExecutionCopy,
 } from "./coding-runtime/nativeRuntimeProcessBackend.js";
-import { discoverMcpNativeProcessOwner } from "./mcpNativeProcessOwner.js";
+import {
+  deferMcpNativeProcessOwner,
+  discoverMcpNativeOwnerArtifact,
+  discoverMcpNativeProcessOwner,
+  type NativeOwnerDiscoveryMessage,
+} from "./mcpNativeProcessOwner.js";
+import type { ServerDiagnosticSink } from "./diagnostics-log.js";
 
-vi.mock("node:child_process", () => ({ spawnSync: vi.fn() }));
+vi.mock("node:child_process", () => ({ execFile: vi.fn() }));
+vi.mock("node:worker_threads", async (original) => ({
+  ...(await original<typeof import("node:worker_threads")>()),
+  Worker: vi.fn(),
+}));
 vi.mock("@oscharko-dev/keiko-mcp", async (original) => ({
   ...(await original<typeof import("@oscharko-dev/keiko-mcp")>()),
   assertMcpNativeStdioOwner: vi.fn(),
@@ -30,14 +47,14 @@ vi.mock("./coding-runtime/productionPortableCodingRuntime.js", () => ({
   discoverPortableOpenCode: vi.fn(),
   portableInstallLayoutPresent: vi.fn(),
 }));
-vi.mock("./coding-runtime/devLanePortableCodingRuntime.js", () => ({
+vi.mock("./coding-runtime/devLanePortableCodingRuntime.js", async (original) => ({
+  ...(await original<typeof import("./coding-runtime/devLanePortableCodingRuntime.js")>()),
   discoverDevLaneOpenCode: vi.fn(),
   discoverNpmLaneOpenCode: vi.fn(),
 }));
 vi.mock("./coding-runtime/nativeRuntimeProcessBackend.js", () => ({
   discardVerifiedHelperCopy: vi.fn(),
   prepareVerifiedHelperExecutionCopy: vi.fn(),
-  verifiedHelperExecutionCopy: vi.fn(),
 }));
 vi.mock("./diagnostics-log.js", () => ({
   emitServerDiagnostic: vi.fn(),
@@ -68,55 +85,289 @@ function portableRuntime(
   });
 }
 
-function timedOutProbe(): ReturnType<typeof spawnSync> {
-  return {
-    pid: 123,
-    status: null,
-    signal: "SIGTERM",
-    output: [null, "", ""],
-    stdout: "",
-    stderr: "",
-    error: Object.assign(new Error("synthetic private supervisor path"), { code: "ETIMEDOUT" }),
-  };
+const OWNER_PROOF = '{"schemaVersion":1,"ownedStdio":"windows-job"}';
+
+function childProbe(
+  stdout = OWNER_PROOF,
+  error: Error | null = null,
+  beforeClose?: () => void,
+): typeof execFile {
+  return ((...args: readonly unknown[]): ChildProcess => {
+    const child = new EventEmitter();
+    const callback = args[3] as (
+      error: ExecException | null,
+      stdout: string,
+      stderr: string,
+    ) => void;
+    queueMicrotask(() => {
+      beforeClose?.();
+      callback(error === null ? null : Object.assign(error, { cmd: probeCopy.path }), stdout, "");
+      child.emit("close");
+    });
+    return child as unknown as ChildProcess;
+  }) as typeof execFile;
+}
+
+function discover(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  diagnostics?: ServerDiagnosticSink,
+): ReturnType<typeof discoverMcpNativeProcessOwner> {
+  return discoverMcpNativeProcessOwner(env, platform, diagnostics, {
+    discover: (input, _signal, sink) =>
+      Promise.resolve(discoverMcpNativeOwnerArtifact(input, sink)),
+  });
+}
+
+function recordingWorker(): {
+  readonly messages: EventEmitter;
+  readonly terminate: ReturnType<typeof vi.fn<() => Promise<number>>>;
+  readonly unref: ReturnType<typeof vi.fn>;
+} {
+  const messages = new EventEmitter();
+  const terminate = vi.fn(() => Promise.resolve(0));
+  const unref = vi.fn();
+  vi.mocked(Worker).mockImplementation(function DiscoveryWorker(): Worker {
+    return Object.assign(messages, { terminate, unref }) as unknown as Worker;
+  });
+  return { messages, terminate, unref };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(assertMcpNativeStdioOwner).mockReset();
-  vi.mocked(verifiedHelperExecutionCopy).mockReturnValue(probeCopy);
+  vi.mocked(prepareVerifiedHelperExecutionCopy).mockResolvedValue(probeCopy);
   vi.mocked(discardVerifiedHelperCopy).mockResolvedValue(undefined);
   vi.mocked(discoverPortableOpenCode).mockReturnValue(undefined);
   vi.mocked(portableInstallLayoutPresent).mockReturnValue(false);
   vi.mocked(discoverDevLaneOpenCode).mockReturnValue({ outcome: "inactive" });
   vi.mocked(discoverNpmLaneOpenCode).mockReturnValue({ outcome: "inactive" });
-  vi.mocked(spawnSync).mockReturnValue({
-    status: 0,
-    stdout: '{"schemaVersion":1,"ownedStdio":"windows-job"}',
-  } as ReturnType<typeof spawnSync>);
+  vi.mocked(execFile).mockImplementation(childProbe());
 });
 
-it("does not probe irrelevant platforms or missing native assets", () => {
-  expect(discoverMcpNativeProcessOwner({}, "darwin")).toBeUndefined();
-  expect(discoverMcpNativeProcessOwner({}, "win32")).toBeUndefined();
-  expect(spawnSync).not.toHaveBeenCalled();
+it("defers and shares one worker attestation between concurrent local attachments", async () => {
+  const { messages, terminate } = recordingWorker();
+  const entry = "C:\\Keiko\\bin\\keiko.js";
+  const source = deferMcpNativeProcessOwner(
+    {
+      KEIKO_CLI_BIN_PATH: entry,
+      KEIKO_CODING_RUNTIME_DEV_LANE: "1",
+      SYNTHETIC_SECRET: "not-for-discovery",
+    },
+    "win32",
+  );
+  if (source === undefined) throw new Error("Missing Windows owner source");
+  expect(source.unsupported()).toBe(false);
+  expect(Worker).not.toHaveBeenCalled();
+  expect(execFile).not.toHaveBeenCalled();
+  const first = source.resolve();
+  const second = source.resolve();
+  expect(second).toBe(first);
+  await Promise.resolve();
+  expect(Worker).toHaveBeenCalledTimes(1);
+  const workerOptions = vi.mocked(Worker).mock.calls[0]?.[1];
+  expect(vi.mocked(Worker).mock.calls[0]?.[0]).toBeInstanceOf(URL);
+  expect(workerOptions?.workerData).toEqual({
+    KEIKO_CLI_BIN_PATH: entry,
+    KEIKO_CODING_RUNTIME_DEV_LANE: "1",
+  });
+  expect(workerOptions?.env).toBeTypeOf("object");
+  expect(JSON.stringify(vi.mocked(Worker).mock.calls)).not.toContain("not-for-discovery");
+  expect(execFile).not.toHaveBeenCalled();
+
+  messages.emit("message", {
+    kind: "settled",
+    artifact: { executable: binding.nativeHelperPath, sha256: binding.nativeHelperSha256 },
+  } satisfies NativeOwnerDiscoveryMessage);
+  expect(await first).toHaveProperty("acquire", expect.any(Function));
+  expect(await second).toBe(await first);
+  expect(execFile).toHaveBeenCalledTimes(1);
+  expect(terminate).toHaveBeenCalledTimes(1);
+  await source.close();
+});
+
+it("preserves registered Windows attestation evidence across the worker boundary", async () => {
+  const { messages } = recordingWorker();
+  const source = deferMcpNativeProcessOwner({}, "win32");
+  if (source === undefined) throw new Error("Missing Windows owner source");
+  const registration = activityLogOperationSchema("security.windows-program.run");
+  if (registration === undefined) throw new Error("Missing Windows program operation");
+  const event = structuredClone(
+    attachActivityLogEventRegistration(
+      {
+        op: registration.op,
+        category: "diagnostic" as const,
+        level: "warn" as const,
+        errorKind: "unavailable" as const,
+        durationMs: 1,
+        extra: {
+          completeness: "complete",
+          loss: "none",
+          program: "local-volume",
+          outcome: "unavailable",
+        },
+      },
+      registration,
+    ),
+  );
+  expect(() => formatActivityLogProofLine(event)).toThrow();
+  const write = vi.spyOn(processServerLogSink(), "write").mockImplementation(() => undefined);
+  try {
+    const pending = source.resolve();
+    await Promise.resolve();
+    messages.emit("message", { kind: "activity", event } satisfies NativeOwnerDiscoveryMessage);
+    messages.emit("message", {
+      kind: "settled",
+      artifact: undefined,
+    } satisfies NativeOwnerDiscoveryMessage);
+    expect(await pending).toBeUndefined();
+    expect(source.unsupported()).toBe(true);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(formatActivityLogProofLine(write.mock.calls[0]?.[0] ?? {})).toContain(
+      '"outcome":"unavailable"',
+    );
+  } finally {
+    write.mockRestore();
+    await source.close();
+  }
+});
+
+it("retires discovery on shutdown and never probes or grants a late artifact", async () => {
+  const { messages, terminate } = recordingWorker();
+  const source = deferMcpNativeProcessOwner({}, "win32");
+  if (source === undefined) throw new Error("Missing Windows owner source");
+  const pending = source.resolve();
+  await Promise.resolve();
+  const closed = source.close();
+  messages.emit("message", {
+    kind: "settled",
+    artifact: { executable: binding.nativeHelperPath, sha256: binding.nativeHelperSha256 },
+  } satisfies NativeOwnerDiscoveryMessage);
+
+  await closed;
+  expect(await pending).toBeUndefined();
+  expect(await source.resolve()).toBeUndefined();
+  expect(execFile).not.toHaveBeenCalled();
+  expect(prepareVerifiedHelperExecutionCopy).not.toHaveBeenCalled();
+  expect(terminate).toHaveBeenCalledTimes(1);
+});
+
+it("settles a stalled discovery and does not retry or admit its late artifact", async () => {
+  vi.useFakeTimers({ toFake: ["clearTimeout", "performance", "setTimeout"] });
+  const { messages, terminate, unref } = recordingWorker();
+  terminate.mockReturnValue(new Promise(() => undefined));
+  const diagnostics = { record: vi.fn() };
+  const source = deferMcpNativeProcessOwner({}, "win32", diagnostics);
+  if (source === undefined) throw new Error("Missing Windows owner source");
+  try {
+    const result = vi.fn();
+    const pending = source.resolve().then(result);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(result).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    expect(result).toHaveBeenCalledExactlyOnceWith(undefined);
+    expect(source.unsupported()).toBe(true);
+    expect(terminate).toHaveBeenCalledTimes(1);
+    expect(unref).toHaveBeenCalledTimes(1);
+    expect(terminate).toHaveBeenCalledBefore(unref);
+    expect(emitServerDiagnostic).toHaveBeenCalledWith(
+      diagnostics,
+      expect.objectContaining({ code: "stage=mcp-native-owner:reason=admission-timeout" }),
+    );
+    messages.emit("message", {
+      kind: "settled",
+      artifact: { executable: binding.nativeHelperPath, sha256: binding.nativeHelperSha256 },
+    } satisfies NativeOwnerDiscoveryMessage);
+    await pending;
+    await source.close();
+    expect(await source.resolve()).toBeUndefined();
+    expect(Worker).toHaveBeenCalledTimes(1);
+    expect(execFile).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("closes the graph even when Windows has not finished terminating discovery", async () => {
+  vi.useFakeTimers({ toFake: ["clearTimeout", "performance", "setTimeout"] });
+  const { terminate, unref } = recordingWorker();
+  terminate.mockReturnValue(new Promise(() => undefined));
+  const source = deferMcpNativeProcessOwner({}, "win32");
+  if (source === undefined) throw new Error("Missing Windows owner source");
+  try {
+    const pending = source.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(Worker).toHaveBeenCalledTimes(1);
+    const afterClose = vi.fn();
+    const closed = source.close().then(afterClose);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(afterClose).toHaveBeenCalledTimes(1);
+    await closed;
+    expect(await pending).toBeUndefined();
+    expect(terminate).toHaveBeenCalledTimes(1);
+    expect(unref).toHaveBeenCalledTimes(1);
+    expect(emitServerDiagnostic).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("does not execute a private copy delivered after the owner admission deadline", async () => {
+  vi.useFakeTimers({ toFake: ["clearTimeout", "performance", "setTimeout"] });
+  let deliverCopy = (_copy: typeof probeCopy): void => {
+    throw new Error("Missing deferred helper copy fixture");
+  };
+  const pendingCopy = new Promise<typeof probeCopy>((resolve) => {
+    deliverCopy = resolve;
+  });
+  vi.mocked(prepareVerifiedHelperExecutionCopy).mockReturnValueOnce(pendingCopy);
+  vi.mocked(discoverNpmLaneOpenCode).mockReturnValue(npmRuntime);
+  try {
+    const result = vi.fn();
+    const pending = discover({}, "win32").then(result);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(prepareVerifiedHelperExecutionCopy).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(result).toHaveBeenCalledExactlyOnceWith(undefined);
+    expect(vi.mocked(prepareVerifiedHelperExecutionCopy).mock.calls[0]?.[2]?.signal.aborted).toBe(
+      true,
+    );
+    deliverCopy(probeCopy);
+    await pending;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(execFile).not.toHaveBeenCalled();
+    expect(discardVerifiedHelperCopy).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("does not probe irrelevant platforms or missing native assets", async () => {
+  expect(await discover({}, "darwin")).toBeUndefined();
+  expect(await discover({}, "win32")).toBeUndefined();
+  expect(execFile).not.toHaveBeenCalled();
   expect(emitServerDiagnostic).not.toHaveBeenCalled();
 });
 
 it.each([
   [{ systemroot: "D:\\Windows" }, "D:\\Windows"],
   [{ SystemRoot: "D:\\Windows", SYSTEMROOT: undefined }, ""],
-] as const)("projects only the selected Windows SystemRoot alias (#4408): %j", (env, expected) => {
-  portableRuntime();
-  expect(discoverMcpNativeProcessOwner(env, "win32")).toBeDefined();
-  expect(spawnSync).toHaveBeenCalledWith(
-    probeCopy.path,
-    ["--probe-stdio-owner"],
-    expect.objectContaining({ env: { SYSTEMROOT: expected } }),
-  );
-});
+] as const)(
+  "projects only the selected Windows SystemRoot alias (#4408): %j",
+  async (env, expected) => {
+    portableRuntime();
+    expect(await discover(env, "win32")).toBeDefined();
+    expect(execFile).toHaveBeenCalledWith(
+      probeCopy.path,
+      ["--probe-stdio-owner"],
+      expect.objectContaining({ env: { SYSTEMROOT: expected } }),
+      expect.any(Function),
+    );
+  },
+);
 it.each(["portable", "development", "npm"])(
   "admits only a verified %s owner with the current capability",
-  (lane) => {
+  async (lane) => {
     if (lane === "portable") portableRuntime();
     else if (lane === "npm") vi.mocked(discoverNpmLaneOpenCode).mockReturnValue(npmRuntime);
     else
@@ -124,7 +375,7 @@ it.each(["portable", "development", "npm"])(
         outcome: "activated",
         runtime: binding,
       } as ReturnType<typeof discoverDevLaneOpenCode>);
-    const result = discoverMcpNativeProcessOwner(
+    const result = await discover(
       { SYSTEMROOT: "C:\\Windows", SYNTHETIC_SECRET: "not-for-probe" },
       "win32",
     );
@@ -133,54 +384,69 @@ it.each(["portable", "development", "npm"])(
       executable: binding.nativeHelperPath,
       sha256: binding.nativeHelperSha256,
     });
-    const correlationId = vi.mocked(verifiedHelperExecutionCopy).mock.calls[0]?.[2]?.correlationId;
+    const correlationId = vi.mocked(prepareVerifiedHelperExecutionCopy).mock.calls[0]?.[2]
+      ?.correlationId;
     expect(correlationId).toMatch(/^[a-f0-9-]+$/u);
-    expect(verifiedHelperExecutionCopy).toHaveBeenCalledWith(
+    const copyOptions = vi.mocked(prepareVerifiedHelperExecutionCopy).mock.calls[0]?.[2];
+    expect(copyOptions?.signal).toBeInstanceOf(AbortSignal);
+    expect(prepareVerifiedHelperExecutionCopy).toHaveBeenCalledWith(
       binding.nativeHelperPath,
       binding.nativeHelperSha256,
-      { correlationId },
+      {
+        correlationId,
+        signal: copyOptions?.signal,
+        maxSourceBytes: MCP_NATIVE_STDIO_OWNER_MAX_BYTES,
+      },
     );
     expect(discardVerifiedHelperCopy).toHaveBeenCalledExactlyOnceWith(
       probeCopy,
       expect.objectContaining({ source: "mcp.native-owner", correlationId }),
     );
-    expect(spawnSync).toHaveBeenCalledWith(
+    expect(execFile).toHaveBeenCalledWith(
       probeCopy.path,
       ["--probe-stdio-owner"],
       expect.objectContaining({ env: { SYSTEMROOT: "C:\\Windows" } }),
+      expect.any(Function),
     );
   },
 );
 
-it("admits the verified private owner within the observed cold Windows probe window", () => {
+it("bounds the asynchronous capability probe by the Windows cold-start allowance", async () => {
   vi.mocked(discoverNpmLaneOpenCode).mockReturnValue(npmRuntime);
-  // The timed-out private executable probe held the Windows ARM64 guest for 8,905 ms.
-  const observedColdWindowMs = 8_905;
-  vi.mocked(spawnSync).mockImplementationOnce((_, _args, options): ReturnType<typeof spawnSync> => {
-    if ((options?.timeout ?? 0) < observedColdWindowMs) return timedOutProbe();
-    return {
-      pid: 123,
-      status: 0,
-      signal: null,
-      output: [null, '{"schemaVersion":1,"ownedStdio":"windows-job"}', ""],
-      stdout: '{"schemaVersion":1,"ownedStdio":"windows-job"}',
-      stderr: "",
-    };
-  });
-  const owner = discoverMcpNativeProcessOwner({ SYSTEMROOT: "C:\\Windows" }, "win32");
-  expect(typeof owner?.acquire).toBe("function");
-  expect(spawnSync).toHaveBeenCalledExactlyOnceWith(
-    probeCopy.path,
-    ["--probe-stdio-owner"],
-    expect.objectContaining({ timeout: 15_000, env: { SYSTEMROOT: "C:\\Windows" } }),
-  );
+  const deadline = vi.spyOn(AbortSignal, "timeout");
+  try {
+    expect(await discover({ SYSTEMROOT: "C:\\Windows" }, "win32")).toHaveProperty(
+      "acquire",
+      expect.any(Function),
+    );
+    expect(deadline).toHaveBeenCalledExactlyOnceWith(15_000);
+    expect(execFile).toHaveBeenCalledTimes(1);
+    const probe = vi.mocked(execFile).mock.calls[0];
+    expect(probe?.[0]).toBe(probeCopy.path);
+    expect(probe?.[1]).toEqual(["--probe-stdio-owner"]);
+    expect(probe?.[2]).toMatchObject({ env: { SYSTEMROOT: "C:\\Windows" } });
+    expect(probe?.[2]).toHaveProperty("signal", expect.any(AbortSignal));
+  } finally {
+    deadline.mockRestore();
+  }
 });
 
-it("refuses a timed-out owner probe with its own body-free diagnostic", () => {
+it("refuses a timed-out owner probe with its own body-free diagnostic", async () => {
   vi.mocked(discoverNpmLaneOpenCode).mockReturnValue(npmRuntime);
-  vi.mocked(spawnSync).mockReturnValueOnce(timedOutProbe());
+  const deadline = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+  const detail = "synthetic private supervisor path";
+  vi.mocked(execFile).mockImplementationOnce(
+    childProbe("", new Error(detail), () => {
+      deadline.abort();
+    }),
+  );
   const diagnostics = { record: vi.fn() };
-  expect(discoverMcpNativeProcessOwner({}, "win32", diagnostics)).toBeUndefined();
+  try {
+    expect(await discover({}, "win32", diagnostics)).toBeUndefined();
+  } finally {
+    timeout.mockRestore();
+  }
   expect(emitServerDiagnostic).toHaveBeenCalledExactlyOnceWith(
     diagnostics,
     expect.objectContaining({
@@ -189,9 +455,7 @@ it("refuses a timed-out owner probe with its own body-free diagnostic", () => {
       errorClass: "McpNativeOwnerProbeTimeout",
     }),
   );
-  expect(JSON.stringify(vi.mocked(emitServerDiagnostic).mock.calls)).not.toContain(
-    "synthetic private supervisor path",
-  );
+  expect(JSON.stringify(vi.mocked(emitServerDiagnostic).mock.calls)).not.toContain(detail);
   expect(discardVerifiedHelperCopy).toHaveBeenCalledExactlyOnceWith(
     probeCopy,
     expect.objectContaining({ source: "mcp.native-owner" }),
@@ -200,7 +464,7 @@ it("refuses a timed-out owner probe with its own body-free diagnostic", () => {
 
 it("acquires a fresh private copy for each connection and releases it only once", async () => {
   vi.mocked(discoverNpmLaneOpenCode).mockReturnValue(npmRuntime);
-  const owner = discoverMcpNativeProcessOwner({}, "win32");
+  const owner = await discover({}, "win32");
   if (owner === undefined) throw new Error("expected a verified MCP owner");
   const connectionCopy = {
     ...probeCopy,
@@ -210,8 +474,8 @@ it("acquires a fresh private copy for each connection and releases it only once"
   vi.mocked(prepareVerifiedHelperExecutionCopy).mockResolvedValueOnce(connectionCopy);
   const execution = await owner.acquire("fixture-connection", signal);
   expect(execution.path).toBe(connectionCopy.path);
-  expect(verifiedHelperExecutionCopy).toHaveBeenCalledTimes(1);
-  expect(prepareVerifiedHelperExecutionCopy).toHaveBeenCalledExactlyOnceWith(
+  expect(prepareVerifiedHelperExecutionCopy).toHaveBeenCalledTimes(2);
+  expect(prepareVerifiedHelperExecutionCopy).toHaveBeenLastCalledWith(
     binding.nativeHelperPath,
     binding.nativeHelperSha256,
     {
@@ -234,7 +498,7 @@ it("acquires a fresh private copy for each connection and releases it only once"
 
 it.each(["portable", "development"])(
   "keeps a refused %s runtime closed even with a valid npm candidate",
-  (lane) => {
+  async (lane) => {
     vi.mocked(discoverNpmLaneOpenCode).mockReturnValue(npmRuntime);
     if (lane === "portable") vi.mocked(portableInstallLayoutPresent).mockReturnValue(true);
     else
@@ -242,13 +506,13 @@ it.each(["portable", "development"])(
         outcome: "refused",
         reason: "payload-tampered",
       });
-    expect(discoverMcpNativeProcessOwner({}, "win32")).toBeUndefined();
+    expect(await discover({}, "win32")).toBeUndefined();
     expect(discoverNpmLaneOpenCode).not.toHaveBeenCalled();
-    expect(spawnSync).not.toHaveBeenCalled();
+    expect(execFile).not.toHaveBeenCalled();
   },
 );
 
-it.each(["invalid", "incompatible"])("keeps the %s npm candidate closed", (failure) => {
+it.each(["invalid", "incompatible"])("keeps the %s npm candidate closed", async (failure) => {
   if (failure === "invalid") {
     vi.mocked(discoverNpmLaneOpenCode).mockReturnValue({
       outcome: "refused",
@@ -256,15 +520,13 @@ it.each(["invalid", "incompatible"])("keeps the %s npm candidate closed", (failu
     });
   } else {
     vi.mocked(discoverNpmLaneOpenCode).mockReturnValue(npmRuntime);
-    vi.mocked(spawnSync).mockReturnValueOnce({ status: 1, stdout: "" } as ReturnType<
-      typeof spawnSync
-    >);
+    vi.mocked(execFile).mockImplementationOnce(childProbe("", new Error("probe failed")));
   }
   const diagnostics = { record: vi.fn() };
-  expect(discoverMcpNativeProcessOwner({}, "win32", diagnostics)).toBeUndefined();
+  expect(await discover({}, "win32", diagnostics)).toBeUndefined();
   if (failure === "invalid") {
     expect(assertMcpNativeStdioOwner).not.toHaveBeenCalled();
-    expect(spawnSync).not.toHaveBeenCalled();
+    expect(execFile).not.toHaveBeenCalled();
   } else {
     expect(emitServerDiagnostic).toHaveBeenCalledWith(
       diagnostics,
@@ -276,14 +538,14 @@ it.each(["invalid", "incompatible"])("keeps the %s npm candidate closed", (failu
   }
 });
 
-it("keeps an unreadable install layout from interrupting server startup", () => {
+it("keeps an unreadable install layout from interrupting server startup", async () => {
   vi.mocked(portableInstallLayoutPresent).mockImplementationOnce(() => {
     throw new Error("synthetic private manifest path");
   });
   const diagnostics = { record: vi.fn() };
-  expect(discoverMcpNativeProcessOwner({}, "win32", diagnostics)).toBeUndefined();
+  expect(await discover({}, "win32", diagnostics)).toBeUndefined();
   expect(discoverNpmLaneOpenCode).not.toHaveBeenCalled();
-  expect(spawnSync).not.toHaveBeenCalled();
+  expect(execFile).not.toHaveBeenCalled();
   expect(emitServerDiagnostic).toHaveBeenCalledWith(
     diagnostics,
     expect.objectContaining({ source: "mcp.native-owner", code: "stage=mcp-native-owner" }),
@@ -295,26 +557,23 @@ it("keeps an unreadable install layout from interrupting server startup", () => 
 
 it.each(["stale", "mismatched-output", "tampered", "missing-digest"])(
   "refuses a %s owner",
-  (failure) => {
+  async (failure) => {
     if (failure === "missing-digest")
       portableRuntime({ target: binding.target, nativeHelperPath: binding.nativeHelperPath });
     else portableRuntime();
     if (failure === "stale")
-      vi.mocked(spawnSync).mockReturnValue({ status: 1, stdout: "" } as ReturnType<
-        typeof spawnSync
-      >);
+      vi.mocked(execFile).mockImplementationOnce(childProbe("", new Error("outdated owner")));
     if (failure === "mismatched-output")
-      vi.mocked(spawnSync).mockReturnValue({
-        status: 0,
-        stdout: '{"schemaVersion":2,"ownedStdio":"windows-job"}',
-      } as ReturnType<typeof spawnSync>);
+      vi.mocked(execFile).mockImplementationOnce(
+        childProbe('{"schemaVersion":2,"ownedStdio":"windows-job"}'),
+      );
     if (failure === "tampered")
       vi.mocked(assertMcpNativeStdioOwner).mockImplementation(() => {
         throw new Error("synthetic private path");
       });
-    expect(discoverMcpNativeProcessOwner({}, "win32")).toBeUndefined();
+    expect(await discover({}, "win32")).toBeUndefined();
     if (failure === "tampered") {
-      expect(spawnSync).not.toHaveBeenCalled();
+      expect(execFile).not.toHaveBeenCalled();
       expect(JSON.stringify(vi.mocked(emitServerDiagnostic).mock.calls)).not.toContain(
         "synthetic private path",
       );
@@ -324,19 +583,21 @@ it.each(["stale", "mismatched-output", "tampered", "missing-digest"])(
 
 it.each(["failed", "mismatched", "throwing"])(
   "records a body-free %s probe refusal through the supplied diagnostic sink",
-  (failure) => {
+  async (failure) => {
     portableRuntime();
     if (failure === "throwing")
-      vi.mocked(spawnSync).mockImplementationOnce(() => {
+      vi.mocked(execFile).mockImplementationOnce(() => {
         throw new Error("synthetic private probe data");
       });
     else
-      vi.mocked(spawnSync).mockReturnValueOnce({
-        status: failure === "failed" ? null : 0,
-        stdout: "synthetic private probe data",
-      } as ReturnType<typeof spawnSync>);
+      vi.mocked(execFile).mockImplementationOnce(
+        childProbe(
+          "synthetic private probe data",
+          failure === "failed" ? new Error("synthetic private probe data") : null,
+        ),
+      );
     const diagnostics = { record: vi.fn() };
-    expect(discoverMcpNativeProcessOwner({}, "win32", diagnostics)).toBeUndefined();
+    expect(await discover({}, "win32", diagnostics)).toBeUndefined();
     expect(emitServerDiagnostic).toHaveBeenCalledWith(
       diagnostics,
       expect.objectContaining({ operation: "mcp.connection", source: "mcp.native-owner" }),

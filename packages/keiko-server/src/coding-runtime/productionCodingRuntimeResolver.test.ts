@@ -939,7 +939,7 @@ describe("production coding runtime resolver", () => {
   });
 
   describe("primary agent admission at launch (#3897)", () => {
-    function agentHost(toolProfile: OpenCodeToolProfile) {
+    function agentHost(toolProfile: OpenCodeToolProfile, configuredMcpSelection?: "unavailable") {
       const fixture = workspaceFixture();
       const confirmations = confirmationFixture();
       const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
@@ -947,7 +947,7 @@ describe("production coding runtime resolver", () => {
       );
       const host = createProductionCodingRuntimeHost(
         resolverFor(fixture, createRun, confirmations.consumer, undefined, {
-          backend: { createRun, toolProfile },
+          backend: { createRun, toolProfile, configuredMcpSelection },
         }),
       );
       if (host === undefined) throw new Error("expected qualified host");
@@ -1010,6 +1010,72 @@ describe("production coding runtime resolver", () => {
         // The corrected request does not need another one-use confirmation.
         host.launchResolver.resolve(request);
         expect(createRun).toHaveBeenCalledOnce();
+      },
+    );
+
+    it("refuses configured MCP on an unavailable runtime before consuming the confirmation", () => {
+      const { host, createRun, request } = agentHost("direct", "unavailable");
+      expect(() => host.launchResolver.resolve({ ...request, mcpServers: ["docs"] })).toThrow(
+        /^mcp-runtime-unsupported$/u,
+      );
+      expect(createRun).not.toHaveBeenCalled();
+      host.launchResolver.resolve(request);
+      expect(createRun).toHaveBeenCalledOnce();
+    });
+
+    const visibleMcpServer: McpServerDefinition = {
+      name: "docs",
+      description: undefined,
+      enabled: true,
+      transport: { kind: "remote", url: "https://docs.example.test/mcp" },
+      tools: { list: "read" },
+    };
+
+    it.each([
+      [undefined, /^mcp-runtime-unsupported$/u],
+      [
+        { mcpServers: { docs: mcpServerDefinitionSha256(visibleMcpServer) } },
+        /^mcp-runtime-unsupported$/u,
+      ],
+      [{ mcpServers: { docs: "0".repeat(64) } }, /^retry-binding-changed$/u],
+      ["unrecorded", /^retry-binding-changed$/u],
+    ] as const)(
+      "refuses an unavailable runtime even when its backend returns an enabled server (%j)",
+      (retryPredecessorIdentities, reason) => {
+        const fixture = workspaceFixture();
+        const confirmations = confirmationFixture();
+        const consume = vi.spyOn(confirmations.consumer, "consume");
+        const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+          backendRun(input.request.runId),
+        );
+        const admitMcpServers = (request: ProductionRuntimeBackendInput["request"]) => ({
+          ...request,
+          mcpServerDefinitions: [visibleMcpServer],
+        });
+        const host = createProductionCodingRuntimeHost(
+          resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+            backend: {
+              createRun,
+              toolProfile: "direct",
+              configuredMcpSelection: "unavailable",
+              admitMcpServers,
+            },
+          }),
+        );
+        if (host === undefined) throw new Error("expected qualified host");
+        const request = {
+          ...launchRequest(fixture.workspace),
+          mcpServers: [visibleMcpServer.name],
+          retryPredecessorIdentities,
+        };
+        confirmations.issue(
+          resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request, {
+            admitMcpServers,
+          }),
+        );
+        expect(() => host.launchResolver.resolve(request)).toThrow(reason);
+        expect(consume).not.toHaveBeenCalled();
+        expect(createRun).not.toHaveBeenCalled();
       },
     );
 
@@ -1407,6 +1473,7 @@ describe("production coding runtime resolver", () => {
         listCommands: member,
         admitCommand: member,
         listMentions: member,
+        listMcpServers: member,
         mcpAuthorization: {} as never,
         abortTurn: () => Promise.resolve(true),
         turnWaitExpired: () => true,
@@ -2202,7 +2269,7 @@ describe("production coding runtime resolver", () => {
     return { recall, activity, workspace, confirmations, createRun, host };
   }
 
-  it("offers MemoriaViva recall to a native run without changing its confirmation, and unbinds on stop", async ({
+  it("offers recall without treating backend construction as a relay binding", async ({
     onTestFinished,
   }) => {
     const f = memoryRecallFixture(onTestFinished, "native");
@@ -2226,10 +2293,7 @@ describe("production coding runtime resolver", () => {
     expect(f.createRun.mock.calls[0]?.[0].request.memoryRecall?.scopes).toEqual(memoryRecallScopes);
     expect(await manager.stop(request.runId)).toMatchObject({ ok: true, status: "stopped" });
     const lines = f.activity.events.filter(({ op }) => op === "coding-runtime.memory-recall");
-    expect(lines.map(({ extra }) => extra)).toMatchObject([
-      { action: "bind", outcome: "completed" },
-      { action: "unbind", outcome: "completed" },
-    ]);
+    expect(lines).toEqual([]);
   });
 
   it("leaves a run that cannot take recall with its start context, refusing nothing", ({

@@ -28,6 +28,8 @@ import {
   envValue,
   portableReleaseAuthorityFailures,
 } from "../check-release-required-workflow-names.mjs";
+import { loadPortableRuntimeApprovals } from "../portable-runtime-approvals.mjs";
+import { stageArgumentsForTarget } from "../run-portable-assets-stage.mjs";
 import { RUNTIME_ACTIVATION_RELATIVE_PATH } from "../runtime-activation-manifest.mjs";
 import {
   redactedWindowsSigningError,
@@ -63,11 +65,46 @@ function namedStep(job, name) {
   return step;
 }
 
+describe("Windows runtime helper workflow toolchain", () => {
+  it.each([
+    [
+      "windows-gateway-confinement.yml",
+      "filter-lifecycle",
+      "Exercise the installed service lifecycle",
+    ],
+    [
+      "windows-gateway-confinement.yml",
+      "relay-confinement",
+      "Build the runtime supervisor as the release does",
+    ],
+    ["windows-step-node.yml", "verify", "Build the runtime supervisor as the release does"],
+  ])("installs the pinned toolchain in %s (%s) before %s", (file, jobName, firstCompile) => {
+    const jobs = parse(readFileSync(join(".github/workflows", file), "utf8")).jobs;
+    const job = jobs[jobName];
+    const install = namedStep(job, "Install the pinned Windows runtime toolchain");
+    const compile = namedStep(job, firstCompile);
+    expect(job["runs-on"]).toBe("windows-2025");
+    expect(install.if).toBeUndefined();
+    expect(install.run).toBe(
+      "pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1",
+    );
+    expect(job.steps.indexOf(install)).toBeLessThan(job.steps.indexOf(compile));
+    if (jobName === "verify") {
+      expect(jobs.build.steps.some((step) => step.name === install.name)).toBe(false);
+    }
+    if (jobName === "relay-confinement") {
+      expect(namedStep(job, "Prove the relay plan and port-rewrite rules").run).toBe(
+        "node scripts/testing/test-windows-gateway-relay-plan.mjs",
+      );
+    }
+  });
+});
+
 describe("portable release-trust workflow", () => {
   it("builds and natively smokes all four stable targets without Apple or Microsoft signing", () => {
     const stage = workflowJob("stage");
     expect(stage.strategy.matrix.include).toEqual([
-      { platform_target: "windows-x64", runner: "windows-latest" },
+      { platform_target: "windows-x64", runner: "windows-2025" },
       { platform_target: "macos-arm64", runner: "macos-15" },
       { platform_target: "macos-x64", runner: "macos-15-intel" },
     ]);
@@ -88,6 +125,39 @@ describe("portable release-trust workflow", () => {
     expect(namedStep(linux, "Stage stable runtime for Keiko release trust").run).toContain(
       "--release",
     );
+  });
+
+  it("uses the pinned Windows toolchain before both stable and manual non-evaluation staging", () => {
+    const stage = workflowJob("stage");
+    const install = namedStep(stage, "Install the pinned Windows runtime toolchain");
+    const stable = namedStep(stage, "Stage stable unsigned runtime for Keiko release trust");
+    const manual = namedStep(stage, "Stage unsigned runtime for manual smoke");
+    expect(install.if).toBe("matrix.platform_target == 'windows-x64'");
+    expect(install.run).toBe(
+      "pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1",
+    );
+    expect(stage.steps.indexOf(install)).toBeLessThan(stage.steps.indexOf(stable));
+    expect(stage.steps.indexOf(install)).toBeLessThan(stage.steps.indexOf(manual));
+    expect(manual.if).toBe(
+      "${{ github.event_name == 'workflow_dispatch' && !inputs.evaluation_build }}",
+    );
+    expect(stable.run).toBe(manual.run + " --release");
+
+    const script = "scripts/run-portable-assets-stage.mjs";
+    expect(manual.run).toBe(`node ${script} --target \${{ matrix.platform_target }}`);
+    const args = stageArgumentsForTarget(
+      { target: "windows-x64", outDir: "staging", payloadRoot: "not-provisioned", release: false },
+      loadPortableRuntimeApprovals(process.cwd()),
+      "a".repeat(40),
+      "1.5.15",
+    );
+    expect(args.slice(0, 3)).toEqual([
+      "scripts/stage-portable-runtime.mjs",
+      "--target",
+      "windows-x64",
+    ]);
+    expect(args).not.toContain("--evaluation-build");
+    expect(args).not.toContain("--release-build");
   });
 
   // OpenCode's glob/grep tools run ripgrep (#3897). The stager refuses to build a payload without

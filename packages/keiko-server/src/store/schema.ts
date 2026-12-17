@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ServerLogSink } from "../observability/index.js";
 import { migrateJourneyOutcomeProjection } from "./journeyOutcomeMigration.js";
+import { backfillPendingMemoryLearningErasures } from "./chatMemoryLearning.js";
 import {
   GROUNDED_MEMORY_PURGE_SCHEMA_VERSION,
   PENDING_SCRUBS_TABLE_SQL,
@@ -23,7 +24,12 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 102;
+export const SCHEMA_VERSION = 105;
+
+const FRESH_SESSION_REASON_SCHEMA_VERSION = 102;
+const WAKE_FENCE_REASON_SCHEMA_VERSION = 103;
+const ADD_WAKE_FENCE_REASON_COLUMN_SQL = `ALTER TABLE coding_runtime_snapshots ADD COLUMN fresh_session_reason TEXT
+  CHECK (fresh_session_reason IS NULL OR fresh_session_reason IN ('previous-session-not-kept', 'runtime-changed', 'workspace-changed', 'previous-session-unusable', 'memory-changed', 'model-keeps-no-history', 'wake-predecessor-fenced'));`;
 
 // The schema that introduced workspace manifests; a store at or beyond it may hold the manifest
 // without roots that an upgrade from an older schema used to leave behind.
@@ -3856,19 +3862,36 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     version: 101,
     // #4698 review: a person's named Forget is kept for the learning pass whatever the memory switch
-    // said when they wrote it, so the pass can erase a pending fact it names before storing it. Rows
-    // written before keep 0; an earlier forget still reaches what is pending through its own mark.
+    // said when they wrote it, so the pass can erase a pending fact it names before storing it.
+    // Written before, the flag stays at 0 until v105 checks the pending admission marks.
     sql: `ALTER TABLE chat_messages ADD COLUMN memory_learning_erasure INTEGER NOT NULL DEFAULT 0
       CHECK (memory_learning_erasure IN (0, 1));`,
   },
   {
-    version: 102,
+    version: FRESH_SESSION_REASON_SCHEMA_VERSION,
     // #4698 review: why a run that asked to continue its task's session works in a fresh one,
     // written only once that fresh session exists, so the notice survives a restart and stays with
     // the run's own row. Rows written before stay NULL.
     sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN fresh_session_reason TEXT
       CHECK (fresh_session_reason IS NULL OR fresh_session_reason IN ('previous-session-not-kept', 'runtime-changed', 'workspace-changed', 'previous-session-unusable', 'memory-changed', 'model-keeps-no-history'));`,
   },
+  {
+    version: WAKE_FENCE_REASON_SCHEMA_VERSION,
+    // Preserve all v102 reasons and the existing run custody while admitting the Wake fence.
+    sql: `ALTER TABLE coding_runtime_snapshots RENAME COLUMN fresh_session_reason TO fresh_session_reason_v102;
+      ${ADD_WAKE_FENCE_REASON_COLUMN_SQL}
+      UPDATE coding_runtime_snapshots
+        SET fresh_session_reason = fresh_session_reason_v102
+        WHERE fresh_session_reason_v102 IS NOT NULL;
+      ALTER TABLE coding_runtime_snapshots DROP COLUMN fresh_session_reason_v102;`,
+  },
+  {
+    version: 104,
+    sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN fresh_history_dispatched INTEGER NOT NULL DEFAULT 0
+      CHECK (fresh_history_dispatched = 0 OR (fresh_history_dispatched = 1 AND fresh_session_reason IS NOT NULL));`,
+  },
+  // Backfill the existing erasure flag after V101, even in databases already upgraded past it.
+  { version: 105, sql: "", apply: backfillPendingMemoryLearningErasures },
 ];
 
 function backfillCodingRunWorkspaceIds(db: DatabaseSync): void {
@@ -3907,13 +3930,27 @@ function setUserVersion(db: DatabaseSync, v: number): void {
   db.exec(`PRAGMA user_version = ${String(v)}`);
 }
 
+function planPendingMigrations(start: number): readonly Migration[] {
+  const pending = MIGRATIONS.filter(({ version }) => version > start);
+  if (start >= FRESH_SESSION_REASON_SCHEMA_VERSION) return pending;
+  // When both steps are pending, no database has committed the old column. Add the final
+  // constraint once without a rename, row copy, or drop in the same migration transaction.
+  return pending
+    .filter(({ version }) => version !== FRESH_SESSION_REASON_SCHEMA_VERSION)
+    .map((migration) =>
+      migration.version === WAKE_FENCE_REASON_SCHEMA_VERSION
+        ? { ...migration, sql: ADD_WAKE_FENCE_REASON_COLUMN_SQL }
+        : migration,
+    );
+}
+
 // Applies pending migrations inside a single transaction. Throws (and rolls back) on any failure.
 export function runMigrations(db: DatabaseSync, activityLog?: ServerLogSink): void {
   const start = currentUserVersion(db);
   if (start > SCHEMA_VERSION) {
     throw new UiStoreSchemaVersionError(start, SCHEMA_VERSION);
   }
-  const pending = MIGRATIONS.filter((m) => m.version > start);
+  const pending = planPendingMigrations(start);
   // Wrap the caller's sink so any migration write that throws is best-effort — a failing sink
   // must not roll back a schema migration that already ran. The `store.opened` event has this
   // same "fail-closed on database, best-effort on sink" contract in `emitUiStoreOpenedEvent`;

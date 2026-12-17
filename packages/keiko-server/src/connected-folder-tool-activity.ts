@@ -41,6 +41,8 @@ export interface ConnectedFolderToolActivity {
   readonly returnedCount: number;
   readonly filesScanned?: number;
   readonly unavailableHitCount?: number;
+  /** Documents of the searched directory without usable text: scanned, encrypted, damaged, … */
+  readonly unreadableDocumentCount?: number;
   /** More exists than this result carries: another page, more matches or more lines. */
   readonly truncated: boolean;
   readonly turnCallCount: number;
@@ -85,6 +87,10 @@ const TOOL_OPERATION = defineActivityLogOperation({
         "scope-denied",
         "out-of-range",
         "not-text",
+        "no-text-layer",
+        "encrypted",
+        "damaged",
+        "too-large",
         "unreadable",
         "budget-exhausted",
         "failed",
@@ -97,6 +103,7 @@ const TOOL_OPERATION = defineActivityLogOperation({
     returnedCount: COUNT,
     filesScanned: { ...COUNT, required: false },
     unavailableHitCount: { ...COUNT, required: false },
+    unreadableDocumentCount: { ...COUNT, required: false },
     truncated: { type: "boolean", dataClass: "closed-enum", required: true },
     turnCallCount: COUNT,
     turnSearchElapsedMs: { type: "integer", dataClass: "duration", required: true },

@@ -251,31 +251,37 @@ describe("normalizeChatResponse", () => {
     expect(() => normalizeChatResponse(payload, "m", BASE_USAGE)).toThrow(MalformedToolCallError);
   });
 
-  it("raises output exhaustion, not a malformed call, for a tool call cut off by finish_reason length", () => {
-    const payload = toolCallPayload("write", '{"filePath":"a.ts","content":"const x = ');
-    const cut = chatPayload({
-      choices: [
-        {
-          message: (payload as { choices: { message: unknown }[] }).choices[0]?.message,
-          finish_reason: "length",
-        },
-      ],
-      usage: { prompt_tokens: 40, completion_tokens: 16384 },
-    });
-    let caught: unknown;
-    try {
-      normalizeChatResponse(cut, "m", BASE_USAGE);
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toBeInstanceOf(ProviderOutputExhaustedError);
-    expect(caught).not.toBeInstanceOf(MalformedToolCallError);
-    expect((caught as ProviderOutputExhaustedError).partialUsage).toEqual({
-      promptTokens: 40,
-      completionTokens: 16384,
-      streamedChars: 0,
-    });
-  });
+  it.each([
+    ["reported", 40, { promptTokens: 40 }],
+    ["unreported", undefined, { promptTokens: 0, unmeasuredTokens: "prompt" }],
+  ] as const)(
+    "retains usage on a tool call cut off by its output limit with %s prompt tokens",
+    (_status, prompt, expected) => {
+      const payload = toolCallPayload("write", '{"filePath":"a.ts","content":"const x = ');
+      const cut = chatPayload({
+        choices: [
+          {
+            message: (payload as { choices: { message: unknown }[] }).choices[0]?.message,
+            finish_reason: "length",
+          },
+        ],
+        usage: { prompt_tokens: prompt, completion_tokens: 16384 },
+      });
+      let caught: unknown;
+      try {
+        normalizeChatResponse(cut, "m", BASE_USAGE);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(ProviderOutputExhaustedError);
+      expect(caught).not.toBeInstanceOf(MalformedToolCallError);
+      expect((caught as ProviderOutputExhaustedError).partialUsage).toEqual({
+        ...expected,
+        completionTokens: 16384,
+        streamedChars: 0,
+      });
+    },
+  );
 
   it("keeps a malformed call with a non-length finish reason malformed", () => {
     expect(() =>

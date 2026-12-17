@@ -19,6 +19,7 @@ import {
   useOptionalWidgetTranslate as useTranslate,
   type OptionalWidgetTranslate as I18nTranslate,
 } from "@/lib/optional-widget-i18n";
+import type { OpenEditorFileResult } from "../../hooks/useWorkspace.types";
 import { Icons } from "../../Icons";
 import { FileIcon } from "../shared/projectTree";
 import { highlightLines, langOf, type Token } from "./shared/syntaxHighlight";
@@ -38,11 +39,12 @@ interface FilePreviewProps {
   readonly root: string;
   readonly path: string;
   readonly onClose: () => void;
+  readonly returnFocusFallback?: (() => HTMLElement | null) | undefined;
   readonly revealLineStart?: number | undefined;
   readonly revealLineEnd?: number | undefined;
   readonly revealRequestId?: string | undefined;
   readonly parentCorrelationId?: string | undefined;
-  readonly onOpenInEditor?: ((root: string, path: string) => void) | undefined;
+  readonly onOpenInEditor?: ((root: string, path: string) => OpenEditorFileResult) | undefined;
   /**
    * `panel` fills the surface it is placed in (the Editor's source preview); `viewer` opens the
    * standard centred viewer above the whole workspace (the Files window).
@@ -126,8 +128,8 @@ const MAX_HIGHLIGHT_BYTES = 200_000;
 // reachable through explicit expansion.
 const PREVIEW_LINE_BATCH = 500;
 type PreviewLine = string | readonly Token[];
-// Issue #1285 — Repository Search now extracts bounded text from small DOCX/XLSX/text-layer-PDF
-// documents that are explicitly connected to a chat. The preview pane still shows no inline preview
+// Issues #1285, #4757 — Repository Search and the folder tool extract text from DOCX/XLSX/text-layer
+// PDF documents in a folder that is connected to a chat. The preview pane still shows no inline preview
 // for these binary formats, but the copy reflects that they are searchable (within limits) rather
 // than categorically unsupported.
 const SEARCHABLE_DOCUMENT_LABELS: Readonly<Record<string, string>> = {
@@ -512,6 +514,38 @@ function PreviewSourceRow({
   );
 }
 
+function PreviewReadingRegion({
+  className,
+  label,
+  children,
+  sectionRef,
+  selectable = false,
+  style,
+}: {
+  readonly className: string;
+  readonly label: string;
+  readonly children: ReactNode;
+  readonly sectionRef?: RefObject<HTMLElement | null>;
+  readonly selectable?: boolean;
+  readonly style?: CSSProperties;
+}): ReactNode {
+  return (
+    <section
+      ref={sectionRef}
+      className={className}
+      // Issue #2710: selectable source preserves the native text copy interaction.
+      data-text-selectable={selectable ? "true" : undefined}
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- WCAG 2.1.1 focusable scroll region
+      tabIndex={0}
+      aria-label={label}
+      data-viewer-scroll=""
+      style={style}
+    >
+      {children}
+    </section>
+  );
+}
+
 function TextFilePreview(props: TextFilePreviewProps): ReactNode {
   const navigation = usePreviewLineNavigation(props);
   usePreviewSourceReveal(props, navigation.sectionRef);
@@ -520,16 +554,11 @@ function TextFilePreview(props: TextFilePreviewProps): ReactNode {
       <TextPreviewBanners {...props} />
       <PreviewRevealNotice {...props} />
       {navigation.announcement}
-      <section
-        ref={navigation.sectionRef}
+      <PreviewReadingRegion
+        sectionRef={navigation.sectionRef}
         className={`fpv-code mono ${selectableTextStyles["cmp-selectable-text"]}`}
-        // Issue #2710 — the preview text must be selectable (and its copy must
-        // stay native); data-text-selectable is the guard contract for both.
-        data-text-selectable="true"
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- WCAG 2.1.1 focusable scroll region
-        tabIndex={0}
-        aria-label={props.t("filePreview.previewRegionLabel", { name: props.preview.name })}
-        data-viewer-scroll=""
+        selectable
+        label={props.t("filePreview.previewRegionLabel", { name: props.preview.name })}
         style={
           {
             "--fpv-gutter-w": `max(44px, calc(${String(String(props.lines.length).length)}ch + 16px))`,
@@ -558,7 +587,7 @@ function TextFilePreview(props: TextFilePreviewProps): ReactNode {
             })}
           </button>
         ) : null}
-      </section>
+      </PreviewReadingRegion>
     </>
   );
 }
@@ -572,7 +601,10 @@ function ImageFilePreview({
 }): ReactNode {
   const locale = useLocale();
   return (
-    <div className="fpv-image-pane">
+    <PreviewReadingRegion
+      className="fpv-image-pane"
+      label={t("filePreview.previewRegionLabel", { name: preview.name })}
+    >
       <div className="fpv-image-card">
         {/* eslint-disable-next-line @next/next/no-img-element -- local BFF streams a size-capped image preview */}
         <img className="fpv-image" src={preview.url} alt={preview.name} />
@@ -588,7 +620,7 @@ function ImageFilePreview({
           value={formatMediumDateTime(preview.modifiedAt, locale)}
         />
       </div>
-    </div>
+    </PreviewReadingRegion>
   );
 }
 
@@ -601,7 +633,10 @@ function BinaryFilePreview({
 }): ReactNode {
   const locale = useLocale();
   return (
-    <div className="fpv-meta-pane">
+    <PreviewReadingRegion
+      className="fpv-meta-pane"
+      label={t("filePreview.previewRegionLabel", { name: preview.name })}
+    >
       <div className="fpv-meta-card">
         <FileIcon name={preview.name} />
         <h3>{preview.name}</h3>
@@ -622,7 +657,7 @@ function BinaryFilePreview({
           />
         </div>
       </div>
-    </div>
+    </PreviewReadingRegion>
   );
 }
 
@@ -773,9 +808,11 @@ function RefreshStatusOutput({ chrome }: { readonly chrome: PreviewChrome }): Re
 function ViewerPreviewFrame({
   chrome,
   children,
+  returnFocusFallback,
 }: {
   readonly chrome: PreviewChrome;
   readonly children: ReactNode;
+  readonly returnFocusFallback: FilePreviewProps["returnFocusFallback"];
 }): ReactNode {
   const { t } = chrome;
   return (
@@ -804,6 +841,7 @@ function ViewerPreviewFrame({
       }
       closeLabel={t("filePreview.closePreview")}
       onClose={chrome.onClose}
+      returnFocusFallback={returnFocusFallback}
       testId="file-preview-viewer"
     >
       {children}
@@ -927,6 +965,7 @@ export function FilePreview({
   root,
   path,
   onClose,
+  returnFocusFallback,
   onOpenInEditor,
   revealLineStart,
   revealLineEnd,
@@ -941,6 +980,7 @@ export function FilePreview({
   const [refreshKey, setRefreshKey] = useState(0);
   const [refreshStatus, setRefreshStatus] = useState<PreviewRefreshStatus>("idle");
   const [copyStatus, setCopyStatus] = useState<CopyStatusKind | null>(null);
+  const [editorOpenRefused, setEditorOpenRefused] = useState(false);
   const backRef = useRef<HTMLButtonElement | null>(null);
   const loadTargetRef = useRef<{ readonly root: string; readonly path: string } | null>(null);
 
@@ -972,6 +1012,7 @@ export function FilePreview({
     setError(null);
     setRefreshStatus(isManualRefresh ? "refreshing" : "idle");
     if (!isManualRefresh) setPreview(null);
+    if (targetChanged) setEditorOpenRefused(false);
 
     const correlationId = newClientCorrelationId();
     const settle = startFilesNavigationEvidence(
@@ -1079,6 +1120,11 @@ export function FilePreview({
         </output>
       ) : null}
       <PreviewFailure error={error} onRetry={refreshPreview} t={t} />
+      {editorOpenRefused && activePreview !== null ? (
+        <p className="fpv-state fpv-error" role="alert">
+          {t("filePreview.editorOpenRefused")}
+        </p>
+      ) : null}
 
       <PreviewKindContent
         preview={activePreview}
@@ -1112,13 +1158,23 @@ export function FilePreview({
     onRefresh: refreshPreview,
     onOpenInEditor: canOpenInEditor
       ? (): void => {
-          onOpenInEditor?.(root, path);
+          const result = onOpenInEditor?.(root, path);
+          const refused = result?.ok === false;
+          setEditorOpenRefused(refused);
+          if (refused) {
+            reportClientDiagnostic("Files preview Editor handoff refused.", {
+              correlationId: newClientCorrelationId(),
+              errorKind: "unavailable",
+            });
+          }
         }
       : undefined,
     onClose,
   };
   return variant === "viewer" ? (
-    <ViewerPreviewFrame chrome={chrome}>{body}</ViewerPreviewFrame>
+    <ViewerPreviewFrame chrome={chrome} returnFocusFallback={returnFocusFallback}>
+      {body}
+    </ViewerPreviewFrame>
   ) : (
     <PanelPreviewFrame chrome={chrome} backRef={backRef} onKeyDown={onPreviewKeyDown}>
       {body}

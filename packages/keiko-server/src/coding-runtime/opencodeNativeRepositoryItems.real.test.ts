@@ -49,7 +49,10 @@ import {
   openCodeNativeMcpAdmission,
   type OpenCodeNativeMcpAdmission,
 } from "./opencodeNativeMcp.js";
-import { createOpenCodeMcpAuthorizationRunPort } from "./opencodeNativeMcpAuthorization.js";
+import {
+  createOpenCodeMcpAuthorizationRunPort,
+  type OpenCodeMcpAuthorizationRunPort,
+} from "./opencodeNativeMcpAuthorization.js";
 import { harvestMcpCredentials, seedMcpCredentials } from "./opencodeNativeMcpCredentials.js";
 import { createMcpOAuthCredentialStore } from "../mcp/mcpOAuthCredentialStore.js";
 import {
@@ -1602,6 +1605,13 @@ interface OAuthFixtureServer {
 const OAUTH_ACCESS_TOKEN = "fixture-access-token";
 
 /** An authorization server and the MCP server it protects, on one loopback listener. */
+async function firstMcpServerStatus(
+  port: OpenCodeMcpAuthorizationRunPort,
+): Promise<string | undefined> {
+  const servers = await port.listMcpServers(RUN_ID);
+  return servers === "unavailable" ? undefined : servers?.[0]?.status;
+}
+
 async function startOAuthFixture(): Promise<OAuthFixtureServer> {
   const fixture: OAuthFixtureServer = { server: createServer(), base: "", seen: [] };
   fixture.server.on("request", (request: IncomingMessage, response: ServerResponse) => {
@@ -1767,7 +1777,7 @@ describe("pinned native OpenCode MCP OAuth", () => {
             },
           });
           await expect
-            .poll(async () => (await port.listMcpServers(RUN_ID))?.[0]?.status, {
+            .poll(() => firstMcpServerStatus(port), {
               timeout: 30_000,
             })
             .toBe("needs-authorization");
@@ -1782,7 +1792,7 @@ describe("pinned native OpenCode MCP OAuth", () => {
             })
             .toBe("complete");
           await expect
-            .poll(async () => (await port.listMcpServers(RUN_ID))?.[0]?.status, {
+            .poll(() => firstMcpServerStatus(port), {
               timeout: 20_000,
             })
             .toBe("connected");
@@ -1815,7 +1825,7 @@ describe("pinned native OpenCode MCP OAuth", () => {
             activityLog: evidence,
           });
           await expect
-            .poll(async () => (await port.listMcpServers(RUN_ID))?.[0]?.status, {
+            .poll(() => firstMcpServerStatus(port), {
               timeout: 30_000,
             })
             .toBe("connected");
@@ -1854,7 +1864,7 @@ describe("pinned native OpenCode MCP OAuth", () => {
             activityLog: evidence,
           });
           await expect
-            .poll(async () => (await port.listMcpServers(RUN_ID))?.[0]?.status, {
+            .poll(() => firstMcpServerStatus(port), {
               timeout: 30_000,
             })
             .toBe("needs-authorization");
@@ -2027,7 +2037,7 @@ describe("pinned native OpenCode MCP static credentials", () => {
             activityLog: evidence,
           });
           await expect
-            .poll(async () => (await port.listMcpServers(RUN_ID))?.[0]?.status, {
+            .poll(() => firstMcpServerStatus(port), {
               timeout: 30_000,
             })
             .toBe("connected");

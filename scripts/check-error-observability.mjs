@@ -197,6 +197,12 @@ const REVIEWED_FAILURE_PATH_EXEMPTIONS = new Map(
       "#4569: only the trusted resolver's own refused-system-root and missing-reg.exe errors become the closed unknown that portable.launch.failed records as smartAppControl; every other error propagates. The probe is a diagnostic read after a start already failed and never the owner of the refusal, which keeps its single line on the surface that uses the system root (pinned by the hostile shortcut host root test in portable.test.ts).",
     "packages/keiko-cli/src/node-support.ts:declaredNodeRange":
       "An absent, unreadable or invalid own manifest declares no Node.js range; the verdict becomes the closed unknown value that process.started records as nodeSupport. Start is never refused on it.",
+    "packages/keiko-server/src/connected-document-reader.ts:containDocument":
+      "A path that cannot be resolved or contained is refused as outside-scope before any byte is read. The owner of the request counts the refusal on its registered line: deniedCount on search.connected-context.document-details, or the closed reason scope-denied on folder.files.operation. The error class is intentionally not recorded, because every class leads to the same refusal (#4757).",
+    "packages/keiko-server/src/connected-document-reader.ts:statDocument":
+      "A document whose metadata cannot be read becomes the closed omission tool-unavailable, or budget-exhausted past the deadline. The owner of the request records it on its registered line with the request's correlation id: unavailableCount or budgetExhaustedCount on search.connected-context.document-details, or the closed reason unreadable on folder.files.operation (#4757).",
+    "packages/keiko-server/src/connected-document-reader.ts:readDocumentBytes":
+      "documentReadFailure rethrows a cancellation and turns every other read failure into the closed omission budget-exhausted, outside-scope or tool-unavailable. The owner of the request records it on search.connected-context.document-details or folder.files.operation with the request's correlation id (#4757).",
     "packages/keiko-server/src/launch-directory.ts:resolveSystemName":
       "The resolution failure becomes a closed outcome: an absent path (ENOENT/ENOTDIR) keeps its lexical spelling, which insideProgramFolder still compares, and every other failure is `failed`, which the denying checks read as cannot-be-shown-outside and refuse. Callers record that refusal on the registered body-free workspace-root denial line. The predicate only adds refusals to the read surface and grants nothing.",
     "packages/keiko-server/src/launch-directory.ts:resolveSystemNameAsync":
@@ -384,6 +390,16 @@ const REVIEWED_FAILURE_PATH_EXEMPTIONS = new Map(
     "packages/keiko-local-knowledge/src/parsers/pptx-parser.ts:asyncParse":
       "The catch returns the closed classifyOoxmlZipError parser diagnostic (cancelled, budget, inflate bound or malformed archive) as the parser result; the indexing owner records it on indexing.document.extraction-failed with its failureKind. This is the same parser boundary docx and xlsx hold in the legacy register (#4180).",
   }),
+);
+
+const EVIDENCE_MANIFEST_LOCK_OWNER = "packages/keiko-evidence/src/store.ts";
+REVIEWED_FAILURE_PATH_EXEMPTIONS.set(
+  `${EVIDENCE_MANIFEST_LOCK_OWNER}:releaseManifestLock`,
+  "A failed release returns its closed EvidenceWriteError. Local acquisition propagates it. A completed update retains its exact owner stamp for retry and emits KEIKO_EVIDENCE_LOCK_RELEASE_PENDING once if both inline attempts fail. The locking tests cover failure to read or unlink, idle exclusive retry, and another live owner.",
+);
+REVIEWED_FAILURE_PATH_EXEMPTIONS.set(
+  `${EVIDENCE_MANIFEST_LOCK_OWNER}:warnPendingManifestLockRelease`,
+  "A throwing terminal Node warning channel must preserve the already settled write or transform refusal. The exact owner stamp is already retained and queued before the warning. The locking test forces this warning failure and proves original-outcome preservation and exact recovery.",
 );
 
 function isReviewedFailurePath(path, owner) {

@@ -246,14 +246,49 @@ export function unionSections(
     .sort((a, b) => a.characterStart - b.characterStart || a.characterEnd - b.characterEnd);
 }
 
-function toDocument(store: KnowledgeStore, row: DocumentRow, text: string): ScopeDocument {
-  const { db, contentCipher } = store._internal;
+function documentIdentity(row: DocumentRow): Omit<ScopeDocument, "text" | "sections"> {
   return {
     capsuleId: row.capsule_id as KnowledgeCapsuleId,
     sourceId: row.source_id as KnowledgeSourceId,
     documentId: row.id as DocumentId,
     displayName: row.safe_display_name,
     contentHash: row.content_hash,
+  };
+}
+
+export interface ScopeDocumentText extends Omit<ScopeDocument, "sections"> {
+  readonly mediaType: string;
+  readonly extractionStatus: typeof EXTRACTED_STATUS;
+}
+
+/** Read one exact extracted document from its current resolved scope using the document key. */
+export function readScopeDocumentText(
+  store: KnowledgeStore,
+  scope: ScopeDocumentScope,
+  document: Pick<ScopeDocument, "capsuleId" | "documentId">,
+): ScopeDocumentText | undefined {
+  if (!scope.capsuleIds.includes(document.capsuleId)) return undefined;
+  const { db, contentCipher } = store._internal;
+  const row = db
+    .prepare(
+      "SELECT id, capsule_id, source_id, content_hash, safe_display_name, media_type FROM documents WHERE id = :d AND capsule_id = :c AND status = :s",
+    )
+    .get({ d: document.documentId, c: document.capsuleId, s: EXTRACTED_STATUS }) as
+    (DocumentRow & { readonly media_type: string }) | undefined;
+  if (row === undefined) return undefined;
+  const identity = documentIdentity(row);
+  if (scope.sourceFilter !== undefined && !scope.sourceFilter.includes(identity.sourceId))
+    return undefined;
+  const text = readWholeText(db, contentCipher, row, SCOPE_DOCUMENT_CHARS_MAX);
+  return text === undefined
+    ? undefined
+    : { ...identity, mediaType: row.media_type, extractionStatus: EXTRACTED_STATUS, text };
+}
+
+function toDocument(store: KnowledgeStore, row: DocumentRow, text: string): ScopeDocument {
+  const { db, contentCipher } = store._internal;
+  return {
+    ...documentIdentity(row),
     text,
     sections: readSections(db, contentCipher, row),
   };

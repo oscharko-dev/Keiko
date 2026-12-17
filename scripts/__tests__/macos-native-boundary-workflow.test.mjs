@@ -1,7 +1,10 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { selectedReportVerdict } from "../check-vitest-report-ran.mjs";
 
 // #4521: the macOS native boundary lane proves the published sandbox statements from the shell of
 // real runs. These pins keep it a lane that can fail: as the standard account, over the four suites,
@@ -13,11 +16,15 @@ const release = parse(read(".github/workflows/release.yml"));
 const account = parse(read(".github/actions/macos-standard-account/action.yml"));
 const acceptance = parse(read(".github/workflows/coding-workbench-customer-shape.yml"));
 
+const FUNCTIONAL_SUITE =
+  "packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.functional.test.ts";
+const WINDOWS_CANDIDATE =
+  "completes the exact Windows candidate turn through the shipping supervisor";
 const BOUNDARY_SUITES = [
   "packages/keiko-sandbox/src/runtime-gateway.test.ts",
   "packages/keiko-server/src/coding-runtime/opencodeNativeQualification.real.test.ts",
   "packages/keiko-server/src/coding-runtime/opencodeNativeDelivery.real.test.ts",
-  "packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.functional.test.ts",
+  FUNCTIONAL_SUITE,
 ];
 
 // The acceptance suite runs as the same account in the repository-relay job (A in the doc).
@@ -36,6 +43,20 @@ function proofStep() {
   );
   if (step === undefined) throw new Error("the boundary lane has no proof step");
   return step;
+}
+
+function proofSelection(run = proofStep().run) {
+  const pattern = /^\s*selected='([^']+)'$/mu.exec(run)?.[1];
+  if (pattern === undefined) throw new Error("the boundary lane has no selection");
+  return pattern;
+}
+
+function functionalVitest(args, env) {
+  return execFileSync(
+    process.execPath,
+    [resolve(root, "node_modules/vitest/vitest.mjs"), ...args, "--maxWorkers=4", "--no-cache"],
+    { cwd: root, env, encoding: "utf8", timeout: 45_000, maxBuffer: 1024 * 1024 },
+  );
 }
 
 describe("macOS native boundary lane (#4521)", () => {
@@ -65,9 +86,7 @@ describe("macOS native boundary lane (#4521)", () => {
     expect(run).toContain(
       'node scripts/check-vitest-report-ran.mjs "$HOME/boundary-report/boundary.json" --select "$selected"',
     );
-    const selected = /^\s*selected='([^']+)'$/mu.exec(run)?.[1];
-    expect(selected).toBeDefined();
-    const pattern = new RegExp(selected ?? "", "u");
+    const pattern = new RegExp(proofSelection(run), "u");
     expect(pattern.test("suite > drives the managed OpenCode composition end to end with x")).toBe(
       false,
     );
@@ -83,6 +102,44 @@ describe("macOS native boundary lane (#4521)", () => {
     expect(created).toBeGreaterThan(-1);
     expect(created).toBeLessThan(steps.indexOf(proofStep()));
   });
+
+  it("keeps the Windows candidate out of the selected report without its input", () => {
+    const ordinary = "leaves no available feed when backend construction fails";
+    const selected = new RegExp(
+      proofSelection() + ".*(?:" + ordinary + "|" + WINDOWS_CANDIDATE + ")$",
+      "u",
+    );
+    const env = { ...process.env };
+    delete env.KEIKO_OPENCODE_WINDOWS_QUALIFICATION_INPUT;
+    const scratch = mkdtempSync(join(tmpdir(), "keiko-mac-boundary-report-"));
+    try {
+      const report = join(scratch, "report.json");
+      functionalVitest(
+        ["run", FUNCTIONAL_SUITE, "-t", selected.source, "--reporter=json", "--outputFile", report],
+        env,
+      );
+      expect(selectedReportVerdict(JSON.parse(readFileSync(report, "utf8")), selected)).toEqual({
+        ok: true,
+        reason: "1 selected passed, none skipped",
+      });
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  }, 50_000);
+
+  it("registers exactly the named Windows candidate assertion when its runner supplies input", () => {
+    // Listing collects the real file without executing the Windows journey or reading the input.
+    const listed = functionalVitest(["list", FUNCTIONAL_SUITE, "-t", WINDOWS_CANDIDATE, "--json"], {
+      ...process.env,
+      KEIKO_OPENCODE_WINDOWS_QUALIFICATION_INPUT: "synthetic-qualification-input",
+    });
+    expect(JSON.parse(listed)).toEqual([
+      {
+        name: "production OpenCode backend functional pipeline > " + WINDOWS_CANDIDATE,
+        file: expect.stringMatching(/[/\\]productionOpenCodeBackend\.functional\.test\.ts$/u),
+      },
+    ]);
+  }, 50_000);
 
   it("names, for every published statement, a proof that exists in a suite the lanes run", () => {
     const sources = [...BOUNDARY_SUITES, ACCEPTANCE_SUITE].map((suite) => read(suite));

@@ -1696,8 +1696,9 @@ includes only fallback records that individually name that run as parent, so unr
 cannot contaminate its timeline. Direct fallback-id lookup still shows all such records.
 Before ranking process lifetimes, the expanded run timeline restores original file order across
 run and request records; otherwise a parent-first join can reverse the first-seen lifetime order.
-`chat.request.dispatch` records the
-stream usage flag and tool count before the provider call; a strict OpenAI-compatible proxy's
+`chat.request.dispatch` records the prepared body size, message count, output grant, stream usage
+flag, and tool count when the transport hands off the refreshed request. The transport's own
+failure line records connection failures before preparation. A strict OpenAI-compatible proxy's
 one-time retry without `stream_options`, and the one bounded `stream: false` retry after a second
 rejection naming that field, each record `chat.request.compatibility-retry` with the closed
 `omittedField` (`stream_options` or `stream`). These lines

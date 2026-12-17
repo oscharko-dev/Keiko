@@ -134,6 +134,7 @@ function createFixtureRun(
 }
 
 interface CheckoutFixture {
+  readonly managedRoot: string;
   readonly workspace: BoundWorkspaceView;
   readonly lifecycle: WorkspaceLifecycleService;
   readonly ledger: CodingRuntimeRunStore;
@@ -167,7 +168,7 @@ function localCheckout(
   const { selectLocal } = lifecycle;
   if (selectLocal === undefined) throw new Error("Local selection is unavailable");
   const workspace = selectLocal({ root, branch: "codex/task", requestedBy: "fixture" });
-  return { workspace, lifecycle, ledger };
+  return { managedRoot: workspaceOwners.managedRoot, workspace, lifecycle, ledger };
 }
 
 function bindRuns(
@@ -267,24 +268,23 @@ function runtimeGitOptions(
 }
 
 function fixture(): Fixture {
-  const base = realpathSync(mkdtempSync(join(tmpdir(), "keiko-head-ownership-")));
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-head-ownership-")));
   roots.push(base);
   const git = fixtureGit(base);
   const { root, remote, upstream, expected } = initializeRepositories(base, git);
   const readHead = (): string => git(root, "rev-parse", "HEAD");
   const evidenceStore = createInMemoryEvidenceStore();
   const admission = createCodingRunAdmission();
-  const managedTaskWorkspaceRoot = join(base, "managed");
-  const { workspace, lifecycle, ledger } = localCheckout(
+  const { managedRoot, workspace, lifecycle, ledger } = localCheckout(
     root,
-    managedTaskWorkspaceRoot,
+    join(base, "managed"),
     evidenceStore,
   );
   const syncHeads = createGovernedSyncHeads();
   const authority: ProductionWorkspaceAuthorityInput = {
     deploymentCeiling: "supervised-coding",
     workspaceLifecycle: lifecycle,
-    managedTaskWorkspaceRoot,
+    managedTaskWorkspaceRoot: managedRoot,
     readWorkspaceHead: readHead,
     governedSyncHead: syncHeads.latest,
   };

@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { openCodeGatewayCatalogAdvertisement } from "./__fixtures__/toolCatalog.js";
 import { OpenAiAdapter } from "./openai-adapter.js";
 import { GatewayToolCatalogError } from "./toolCatalogBridge.js";
-import { Gateway } from "./gateway.js";
+import { assumedChatCapability } from "./capabilities.js";
+import { Gateway, type GatewaySpendReservation } from "./gateway.js";
 import type { ModelGatewayLogEvent } from "./observability.js";
 import type { GatewayRequest, GatewayStreamChunk, ModelProviderConfig } from "./types.js";
 
@@ -64,6 +65,43 @@ function streamResponse(content: string): Response {
     data.map((part) => `data: ${JSON.stringify(part)}\n\n`).join("") +
       'data: {"choices":[],"usage":{"prompt_tokens":30,"completion_tokens":7}}\n\n' +
       "data: [DONE]\n\n",
+    { headers: { "content-type": "text/event-stream" } },
+  );
+}
+
+function catalogAttempt(
+  streamed: boolean,
+  usage: Readonly<Record<string, number>>,
+  maxResults: number | string,
+): Response {
+  const message = {
+    content: "",
+    tool_calls: [
+      {
+        index: 0,
+        id: "native-fixture",
+        type: "function",
+        function: {
+          name: "keiko_workspace_discover",
+          arguments: JSON.stringify({
+            mode: "keywords",
+            directory: "",
+            query: "fixture",
+            maxResults,
+          }),
+        },
+      },
+    ],
+  };
+  if (!streamed) {
+    return Response.json({ choices: [{ message, finish_reason: "tool_calls" }], usage });
+  }
+  const chunks = [
+    { choices: [{ delta: message, finish_reason: "tool_calls" }] },
+    { choices: [], usage },
+  ];
+  return new Response(
+    chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n",
     { headers: { "content-type": "text/event-stream" } },
   );
 }
@@ -186,4 +224,80 @@ describe("native tool-call transport", () => {
     expect(chunks.at(-1)).toMatchObject({ type: "done", response: { content: "corrected" } });
     expect(events.some((event) => event.op === "gateway.tool-catalog.repair")).toBe(true);
   });
+});
+
+describe.each([
+  ["buffered", false],
+  ["streamed", true],
+] as const)("discarded %s catalog repair usage", (_path, streamed) => {
+  it.each([
+    [
+      "cache-exclusive",
+      { prompt_tokens: 100, cache_read_input_tokens: 900 },
+      { promptTokens: 1_000 },
+    ],
+    [
+      "ambiguous",
+      { prompt_tokens: 200, cache_read_input_tokens: 60 },
+      { promptTokens: 0, unknownPromptCount: 1 },
+    ],
+    ["unreported", { cache_read_input_tokens: 900 }, { promptTokens: 0, unknownPromptCount: 1 }],
+  ] as const)(
+    "keeps %s provider prompt evidence on a real rejection",
+    async (_layout, reportedPrompt, expected) => {
+      const bodies: string[] = [];
+      const spendSettled = vi.fn();
+      const gateway = new Gateway(
+        {
+          providers: [PROVIDER],
+          capabilities: [{ ...assumedChatCapability(PROVIDER.modelId), streaming: streamed }],
+          circuitBreaker: { failureThreshold: 5, cooldownMs: 1_000, halfOpenProbes: 1 },
+        },
+        {
+          clock: { now: (): number => NOW, sleep: (): Promise<void> => Promise.resolve() },
+          random: (): number => 0,
+          spendBudget: { reserve: (): GatewaySpendReservation => ({ settle: spendSettled }) },
+          fetchImpl: (_url, init): Promise<Response> => {
+            if (typeof init?.body !== "string")
+              throw new TypeError("Expected a JSON request body.");
+            bodies.push(init.body);
+            const answer =
+              bodies.length === 1
+                ? catalogAttempt(
+                    streamed,
+                    {
+                      ...reportedPrompt,
+                      completion_tokens: 7,
+                    },
+                    "many",
+                  )
+                : catalogAttempt(streamed, { prompt_tokens: 160, completion_tokens: 12 }, 10);
+            return Promise.resolve(answer);
+          },
+        },
+      );
+
+      const result = streamed
+        ? (await drain(gateway.chatStream(REQUEST))).find((chunk) => chunk.type === "done")
+            ?.response
+        : await gateway.chat(REQUEST);
+
+      expect(bodies.map((body) => body.includes('"stream":true'))).toEqual([streamed, streamed]);
+      expect(bodies[1]).toContain("Retry tool call native-fixture");
+      expect(result?.toolCalls).toMatchObject([{ id: "native-fixture" }]);
+      expect(result?.usage).toMatchObject({ promptTokens: 160, completionTokens: 12 });
+      expect(spendSettled).toHaveBeenCalledTimes(2);
+      // A failed transport with partial usage retains that attempt’s spend reservation.
+      expect(spendSettled).toHaveBeenNthCalledWith(1, undefined);
+      expect(spendSettled).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ promptTokens: 160, completionTokens: 12 }),
+      );
+      expect(result?.discardedAttemptUsage).toEqual({
+        attemptCount: 1,
+        completionTokens: 7,
+        ...expected,
+      });
+    },
+  );
 });

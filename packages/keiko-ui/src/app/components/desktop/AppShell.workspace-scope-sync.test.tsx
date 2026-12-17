@@ -50,6 +50,8 @@ const mocks = vi.hoisted(() => ({
   recordReadsContextRelationship: vi.fn(),
   renderFiles: false,
   fetchFilesTree: vi.fn(),
+  activeProjectPath: "/repo",
+  refreshWorkspace: vi.fn(async () => true),
 }));
 
 // Use WindowFrame's live cfgRef and immediate pending writes. A captured cfg mock can
@@ -91,7 +93,7 @@ function useTestChatSession(): Record<string, unknown> {
   return {
     chats,
     activeChat,
-    activeProject: { name: "Search lab", path: "/repo", available: true },
+    activeProject: { name: "Search lab", path: mocks.activeProjectPath, available: true },
     models: [{ id: "example-chat-model" }],
     loading: false,
     error: undefined,
@@ -179,7 +181,7 @@ vi.mock("./hooks/useActiveWorkspaceState", () => ({
     instances: [],
     activeBinding: null,
     activeRoot: null,
-    refresh: vi.fn(),
+    refresh: mocks.refreshWorkspace,
   }),
 }));
 vi.mock("./Header", () => ({ Header: (): ReactNode => <header /> }));
@@ -342,6 +344,8 @@ beforeEach((): void => {
   window.localStorage.clear();
   mocks.workspace = undefined;
   mocks.renderFiles = false;
+  mocks.activeProjectPath = "/repo";
+  mocks.refreshWorkspace = vi.fn(async () => true);
   mocks.fetchHealth.mockResolvedValue({ status: "ok", version: "1.2.3" });
   Object.defineProperty(navigator, "webdriver", { configurable: true, value: true });
   vi.stubGlobal(
@@ -414,6 +418,19 @@ async function mountNativeFilesSession(
   render(<AppShell />);
   await screen.findByRole("treeitem", { name: /one\.ts/u });
 }
+
+it("refreshes workspaces on project changes without replaying the hook's re-pair refresh", async () => {
+  const view = render(<AppShell />);
+  await waitFor(() => expect(mocks.refreshWorkspace).toHaveBeenCalledOnce());
+
+  mocks.refreshWorkspace = vi.fn(async () => true);
+  view.rerender(<AppShell />);
+  expect(mocks.refreshWorkspace).not.toHaveBeenCalled();
+
+  mocks.activeProjectPath = "/next-project";
+  view.rerender(<AppShell />);
+  await waitFor(() => expect(mocks.refreshWorkspace).toHaveBeenCalledOnce());
+});
 
 describe("AppShell canonical workspace scope synchronization", () => {
   it.each([

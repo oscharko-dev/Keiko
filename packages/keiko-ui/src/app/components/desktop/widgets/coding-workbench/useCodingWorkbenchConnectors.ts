@@ -7,12 +7,13 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 
 import { listAtlassianConnectors } from "@/lib/atlassian-connectors-api";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import type { CodingWorkbenchMcpSelectionPolicy } from "@/lib/coding-workbench-live-state";
 
 import type { ConnectorsMenuProps } from "../../ConnectorsMenu";
 import { gitHubPodChoices, useGitHubPodsCatalog } from "../../useGitHubPodChoices";
 import { type PodChoice, usePodChoices } from "../../useJiraPodChoices";
-import { useMcpServerChoices } from "../../useMcpServerChoices";
+import { useMcpServerChoices, type McpServerChoice } from "../../useMcpServerChoices";
 import { useCodingWorkbenchKnowledgePods } from "./useCodingWorkbenchKnowledgePods";
 import { admitsNewPick } from "../../podPickAdmission";
 
@@ -100,8 +101,8 @@ function useJiraRunSelection(list: typeof listAtlassianConnectors): {
   readonly catalog: ReturnType<typeof usePodChoices>;
   readonly jiraPodId: string | undefined;
   readonly jiraAdministrationEnabled: boolean;
-  readonly setAdministrationPodId: (podId: string | undefined) => void;
-  readonly setPicked: (podId: string | undefined) => void;
+  readonly onJiraAdministrationChange: (enabled: boolean) => void;
+  readonly onPodChange: (podId: string | null) => boolean;
 } {
   const catalog = usePodChoices(list, true);
   const [jiraPodId, setPicked] = useHeldPick(catalog);
@@ -109,28 +110,30 @@ function useJiraRunSelection(list: typeof listAtlassianConnectors): {
     catalog,
     jiraPodId,
   );
-  return { catalog, jiraPodId, jiraAdministrationEnabled, setAdministrationPodId, setPicked };
-}
-
-/** Switching the grant off always goes; switching it on follows the one pick rule (#4698). */
-function administrationChange(
-  list: PodList,
-  jiraPodId: string | undefined,
-  setAdministrationPodId: (podId: string | undefined) => void,
-): (enabled: boolean) => void {
-  return (enabled) => {
-    if (!enabled || admitsNewPick(list, jiraPodId ?? null))
-      setAdministrationPodId(enabled ? jiraPodId : undefined);
+  return {
+    catalog,
+    jiraPodId,
+    jiraAdministrationEnabled,
+    onJiraAdministrationChange: (enabled): void => {
+      if (!enabled || (jiraPodId !== undefined && catalog.admitPick(jiraPodId)))
+        setAdministrationPodId(enabled ? jiraPodId : undefined);
+    },
+    onPodChange: (podId): boolean => {
+      if (!catalog.admitPick(podId)) return false;
+      setAdministrationPodId(undefined);
+      setPicked(podId ?? undefined);
+      return true;
+    },
   };
 }
 
-/** What the composer's connector menu shows and changes; the window owns the selection. */
 export type CodingWorkbenchConnectors = Pick<
   ConnectorsMenuProps,
   | "servers"
   | "selectedServers"
   | "configuredMcpSelection"
   | "serverSelectionPending"
+  | "mappedCatalogStatus"
   | "pods"
   | "boundPodId"
   | "github"
@@ -145,10 +148,11 @@ export type CodingWorkbenchConnectors = Pick<
   | "podsFailed"
   | "onRetryPods"
   | "onServersChange"
-  | "onPodChange"
   | "onOpen"
   | "podsUnsupported"
->;
+> & {
+  readonly onPodChange: (podId: string | null) => boolean;
+};
 
 interface WorkbenchConnectorSelection {
   readonly menu: CodingWorkbenchConnectors;
@@ -178,6 +182,7 @@ export function withPodTools(
       github: undefined,
       knowledge: undefined,
       jiraAdministrationEnabled: false,
+      onPodChange: () => false,
       podsUnsupported: podTools === false,
     },
     jiraPodId: undefined,
@@ -187,7 +192,10 @@ export function withPodTools(
   };
 }
 
-function useConfiguredMcpPicks(policy: CodingWorkbenchMcpSelectionPolicy): {
+function useConfiguredMcpPicks(
+  policy: CodingWorkbenchMcpSelectionPolicy,
+  admitMappedPick: ReturnType<typeof useMcpServerChoices>["admitMappedPick"],
+): {
   readonly servers: readonly string[] | undefined;
   readonly update: ConnectorsMenuProps["onServersChange"];
 } {
@@ -201,9 +209,57 @@ function useConfiguredMcpPicks(policy: CodingWorkbenchMcpSelectionPolicy): {
   return {
     servers: current ?? (policy === "implicit" ? undefined : []),
     update: (servers): void => {
-      if (policy !== "pending") setPicked({ policy, servers: servers ?? undefined });
+      if (policy === "implicit") {
+        setPicked({ policy, servers: servers ?? undefined });
+      } else if (policy === "explicit") {
+        const requested = servers ?? [];
+        // Check at the event, through the current catalog owner, before React settles this pick.
+        const admitted = new Set(requested.filter(admitMappedPick));
+        setPicked((previous) => {
+          if (previous.policy !== policy) return previous;
+          const held = new Set(previous.servers ?? []);
+          return {
+            policy,
+            servers: requested.filter((name) => held.has(name) || admitted.has(name)),
+          };
+        });
+      }
     },
   };
+}
+
+function useMappedMcpChoiceEvidence(
+  { servers, catalogStatus }: ReturnType<typeof useMcpServerChoices>,
+  policy: CodingWorkbenchMcpSelectionPolicy,
+): void {
+  useEffect(() => {
+    if (policy !== "explicit" || catalogStatus !== "confirmed") return;
+    const count = servers.filter(
+      ({ mappedEligibility }) => mappedEligibility !== "eligible",
+    ).length;
+    if (count > 0)
+      reportClientDiagnostic(
+        `[keiko] mapped MCP chooser withheld server switches: ${String(count)}`,
+      );
+  }, [catalogStatus, policy, servers]);
+}
+
+function configuredMcpChoices(
+  servers: readonly McpServerChoice[],
+  picks: readonly string[] | undefined,
+  policy: CodingWorkbenchMcpSelectionPolicy,
+): readonly McpServerChoice[] {
+  if (policy !== "explicit" || picks === undefined) return servers;
+  const listed = new Set(servers.map(({ name }) => name));
+  const held = picks.filter((name) => !listed.has(name));
+  return [
+    ...servers,
+    ...held.map((name): McpServerChoice => ({
+      name,
+      state: "attention",
+      mappedEligibility: "unavailable",
+    })),
+  ];
 }
 
 /**
@@ -219,40 +275,40 @@ export function useCodingWorkbenchConnectors(
   mcpSelectionPolicy: CodingWorkbenchMcpSelectionPolicy = "implicit",
 ): WorkbenchConnectorSelection {
   const servers = useMcpServerChoices();
-  const { catalog, jiraPodId, jiraAdministrationEnabled, setAdministrationPodId, setPicked } =
+  useMappedMcpChoiceEvidence(servers, mcpSelectionPolicy);
+  const { catalog, jiraPodId, jiraAdministrationEnabled, onJiraAdministrationChange, onPodChange } =
     useJiraRunSelection(list);
   const github = useGitHubRunSelection();
   const knowledge = useCodingWorkbenchKnowledgePods();
-  const mcp = useConfiguredMcpPicks(mcpSelectionPolicy);
+  const mcp = useConfiguredMcpPicks(mcpSelectionPolicy, servers.admitMappedPick);
+  const mappedCatalog = mcpSelectionPolicy === "explicit" ? servers.catalogStatus : undefined;
   return {
     menu: {
-      servers: servers.servers,
+      servers: configuredMcpChoices(servers.servers, mcp.servers, mcpSelectionPolicy),
       selectedServers: mcp.servers,
-      configuredMcpSelection: mcpSelectionPolicy === "explicit" ? "explicit" : undefined,
+      configuredMcpSelection: mcpSelectionPolicy === "pending" ? undefined : mcpSelectionPolicy,
       serverSelectionPending: mcpSelectionPolicy === "pending",
+      mappedCatalogStatus: mappedCatalog,
       pods: catalog.pods,
       boundPodId: jiraPodId,
       github: github.menu,
       knowledge: { ...knowledge.menu, onRetry: knowledge.reload },
       jiraAdministrationEnabled,
-      onJiraAdministrationChange: administrationChange(catalog, jiraPodId, setAdministrationPodId),
-      loading: servers.loading,
+      onJiraAdministrationChange,
+      loading: mappedCatalog === undefined ? servers.loading : mappedCatalog === "checking",
       // The selection is local to this window: nothing is saved, so no save alert; each list that
       // did not load says so in its own section (#4698 review).
       failed: false,
-      serversFailed: servers.failed,
+      serversFailed: mappedCatalog === undefined ? servers.failed : mappedCatalog === "failed",
       onRetryServers: servers.reload,
       podsLoading: catalog.loading,
       podsFailed: catalog.failed,
       onRetryPods: catalog.reload,
       onServersChange: mcp.update,
-      onPodChange: (podId): void => {
-        if (!admitsNewPick(catalog, podId)) return;
-        setAdministrationPodId(undefined);
-        setPicked(podId ?? undefined);
-      },
+      onPodChange,
       onOpen: (): void => {
-        for (const source of [servers, catalog, github, knowledge]) source.reload();
+        if (mcpSelectionPolicy !== "unavailable") servers.reload();
+        for (const source of [catalog, github, knowledge]) source.reload();
       },
     },
     jiraPodId,

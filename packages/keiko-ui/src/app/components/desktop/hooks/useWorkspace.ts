@@ -15,7 +15,7 @@ import {
 } from "react";
 import type { SnapZone } from "../windows/connectionUtils";
 import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
-import { chatWindowCloseGuard, isChatWindowCloseReady } from "../windows/chatWindowActivity";
+import { windowClosePreparation } from "../windows/chatWindowActivity";
 import type { AppWindow, Connection, ConnectingState, SnapPrev, View } from "../windows/types";
 import { createVisibilityPoller } from "@/lib/visibility-poller";
 import { clampWorkspaceWindowOrigin } from "../windowRecovery";
@@ -72,8 +72,17 @@ import {
   type ConnectArgs,
   topmostWindowOfType,
 } from "./workspaceActions";
-import { lowestFreeWorkbenchSlot, opensNewWorkbench } from "./codingWorkbenchSlots";
-import { codingWorkbenchWindowId } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
+import {
+  chatHandoffReferenceOf,
+  lowestFreeWorkbenchSlot,
+  opensNewWorkbench,
+  workbenchHandoffReference,
+  workbenchHandoffReviewKey,
+} from "./codingWorkbenchSlots";
+import {
+  codingWorkbenchHandoffReviewAllowsClose,
+  codingWorkbenchWindowId,
+} from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import type { ChatConnectedScope, ChatGitChangeScope, ChatConnectorSelection } from "@/lib/types";
 import type { WorkspaceUiSelectionState } from "@oscharko-dev/keiko-contracts";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -99,6 +108,7 @@ import { chatConnectedScopeIdentity } from "@oscharko-dev/keiko-contracts/bff-wi
 import { DEFAULT_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { connectedScopeFingerprint } from "./workspaceScopeIdentity";
 import { protectWorkspaceLayout, useWorkspaceLayoutLock } from "./useWorkspaceLayoutLock";
+import { useBeforeDraftUnload } from "./useChatDraft";
 import {
   WorkspaceStorageScopeContext,
   announceWorkspaceStorageChanged,
@@ -109,11 +119,59 @@ import {
 export type { AppWindow, View };
 export type { UseWorkspaceResult, ViewportWorld };
 
-async function prepareWindowClose(windowId: string): Promise<boolean> {
+function closePreparationFor(window: AppWindow): ReturnType<typeof windowClosePreparation> {
+  const preparation = windowClosePreparation(window.id);
+  return preparation?.acceptsConfig?.(window.cfg) === false ? undefined : preparation;
+}
+
+function isWorkspaceWindowCloseReady(window: AppWindow | undefined, prepared: AppWindow): boolean {
+  if (window?.type !== prepared.type) return false;
+  const owner = window.type === "coding" ? workbenchHandoffReference(window.cfg) : undefined;
+  if (
+    owner !== undefined &&
+    JSON.stringify(owner) !== JSON.stringify(workbenchHandoffReference(prepared.cfg))
+  )
+    return false;
+  return closePreparationFor(window)?.isReady?.() ?? owner === undefined;
+}
+
+function windowCloseReviewKey(window: AppWindow | undefined): string | undefined {
+  return window?.type === "coding" ? workbenchHandoffReviewKey(window) : undefined;
+}
+
+async function acknowledgeWorkbenchReviewClose(
+  key: string,
+  isLive: () => boolean,
+): Promise<boolean> {
+  const { readCodingWorkbenchDraft, writeCodingWorkbenchDraft } =
+    await import("@/lib/chat-draft-api");
+  if (!isLive()) return false;
+  const { text, revision } = await readCodingWorkbenchDraft(key);
+  if (!codingWorkbenchHandoffReviewAllowsClose(text) || !isLive()) return false;
+  const acknowledged = await writeCodingWorkbenchDraft(key, {
+    text: "",
+    expectedRevision: revision,
+    closeHandoff: true,
+  });
+  return acknowledged.revision === revision + 1 && acknowledged.text === text;
+}
+
+async function prepareWindowClose(window: AppWindow, isLive: () => boolean): Promise<boolean> {
   try {
-    return (await chatWindowCloseGuard(windowId)?.()) ?? true;
+    const prepare = closePreparationFor(window)?.prepare;
+    if (prepare !== undefined) {
+      if (!(await prepare())) return false;
+    } else if (window.type === "coding" && workbenchHandoffReference(window.cfg) !== undefined) {
+      return false;
+    }
+    const reviewKey = windowCloseReviewKey(window);
+    // A paired claim can commit before the slot's layout reference is acknowledged.
+    return (
+      reviewKey === undefined ||
+      (isLive() && (await acknowledgeWorkbenchReviewClose(reviewKey, isLive)))
+    );
   } catch (error) {
-    reportClientDiagnostic("Chat draft close preparation failed.", {
+    reportClientDiagnostic("Window draft close preparation failed.", {
       correlationId: correlationIdOf(error),
       errorKind: bffRequestErrorKind(error),
       errorEvidence: clientErrorEvidence(error),
@@ -2605,6 +2663,21 @@ async function unbindClosedWindowConnection(
   }
 }
 
+// A fresh claim lives in the local layout while the Workbench host and its paired draft load.
+// The committed claim or exact dismissal clears this transient reference.
+function usePendingHandoffUnloadGuard(winsRef: RefObject<AppWindow[]>): void {
+  const hasPendingHandoff = useCallback(
+    (): boolean =>
+      winsRef.current.some(
+        (win) =>
+          windowCloseReviewKey(win) !== undefined &&
+          chatHandoffReferenceOf(win.cfg["taskSeedPendingReference"]) !== undefined,
+      ),
+    [winsRef],
+  );
+  useBeforeDraftUnload(hasPendingHandoff);
+}
+
 export function useWorkspace(
   wsRef: RefObject<HTMLElement | null>,
   opts: UseWorkspaceOptions = {},
@@ -2612,6 +2685,7 @@ export function useWorkspace(
   const inheritedStorageScope = useContext(WorkspaceStorageScopeContext);
   const storageScope = opts.storageScope ?? inheritedStorageScope;
   const windowState = useWorkspaceWindowState();
+  usePendingHandoffUnloadGuard(windowState.winsRef);
   const { wins, setWins, winsReadyRef, winsRef, storedWins, setStoredWins, readStoredWins } =
     windowState;
   const [selection, setSelection] = useState<WorkspaceUiSelectionState>({
@@ -3137,6 +3211,30 @@ export function useWorkspace(
   );
   cancelConnectRef.current = connectActions.cancelConnect;
 
+  const teardownClosedConnection = useCallback(
+    (ownerId: string, conn: Connection): Promise<boolean> =>
+      teardownConnectionOnce(pendingConnectionTeardownsRef.current, conn, () => {
+        const owner = winsByIdRef.current.get(ownerId);
+        if (owner === undefined) return Promise.resolve(true);
+        return unbindClosedWindowConnection(
+          ownerId,
+          owner,
+          conn,
+          teardownIndexRef.current.winsById,
+          stableScopeUnbind,
+          stableConnectorUnbind,
+          stableGitChangeUnbind,
+        );
+      }),
+    [
+      stableConnectorUnbind,
+      stableGitChangeUnbind,
+      stableScopeUnbind,
+      teardownIndexRef,
+      winsByIdRef,
+    ],
+  );
+
   // uiux-fix F008 C120 — closing a connected window must fire the same unbind callbacks as
   // removing the edge badge (removeConn), otherwise the visible relationship disappears while
   // the chat stays server-side grounded against the folder/capsule. useConnectionPrune cannot
@@ -3151,42 +3249,35 @@ export function useWorkspace(
   // the batch half-applied, so each connection is torn down exactly once here,
   // keyed by connection id, and a refused edge blocks only the endpoints that
   // belong to it.
+  const isLiveWindowCloseReady = useCallback(
+    (target: AppWindow): boolean =>
+      isWorkspaceWindowCloseReady(
+        winsRef.current.find(({ id }) => id === target.id),
+        target,
+      ),
+    [winsRef],
+  );
   const finishWindowCloses = useCallback(
-    async (targets: readonly string[]): Promise<readonly string[]> => {
-      if (targets.length === 0) return [];
+    async (prepared: readonly AppWindow[]): Promise<readonly string[]> => {
+      const ready = prepared.filter(isLiveWindowCloseReady);
+      if (ready.length === 0) return [];
+      const targets = ready.map(({ id }) => id);
       const byConnection = batchConnectionTeardowns(
         targets,
         teardownIndexRef.current.connsByEndpoint,
       );
       // Unconnected windows keep the synchronous close they have always had.
       if (byConnection.length === 0) {
-        const ready = targets.filter(isChatWindowCloseReady);
-        for (const id of ready) mutations.close(id);
-        return ready;
+        for (const id of targets) mutations.close(id);
+        return targets;
       }
       for (const id of targets) pendingWindowClosesRef.current.add(id);
       try {
         const outcomes = await Promise.all(
-          byConnection.map(async ({ conn, ownerId }) => {
-            const accepted = await teardownConnectionOnce(
-              pendingConnectionTeardownsRef.current,
-              conn,
-              () => {
-                const owner = winsByIdRef.current.get(ownerId);
-                if (owner === undefined) return Promise.resolve(true);
-                return unbindClosedWindowConnection(
-                  ownerId,
-                  owner,
-                  conn,
-                  teardownIndexRef.current.winsById,
-                  stableScopeUnbind,
-                  stableConnectorUnbind,
-                  stableGitChangeUnbind,
-                );
-              },
-            );
-            return { conn, accepted };
-          }),
+          byConnection.map(async ({ conn, ownerId }) => ({
+            conn,
+            accepted: await teardownClosedConnection(ownerId, conn),
+          })),
         );
         const refused = refusedTeardownEndpoints(outcomes, new Set(targets));
         // Edits may arrive while unbind waits. Preserve those windows, and reflect every
@@ -3196,7 +3287,9 @@ export function useWorkspace(
         );
         setConns((current) => current.filter((conn) => !removed.has(conn.id)));
         setParked((current) => withoutParkedConnections(current, removed));
-        const closed = targets.filter((id) => !refused.has(id) && isChatWindowCloseReady(id));
+        const closed = ready
+          .filter((target) => !refused.has(target.id) && isLiveWindowCloseReady(target))
+          .map(({ id }) => id);
         for (const id of closed) mutations.close(id);
         return closed;
       } finally {
@@ -3204,33 +3297,40 @@ export function useWorkspace(
       }
     },
     [
-      winsByIdRef,
+      isLiveWindowCloseReady,
       teardownIndexRef,
+      teardownClosedConnection,
       mutations,
       setConns,
       setParked,
-      stableScopeUnbind,
-      stableConnectorUnbind,
-      stableGitChangeUnbind,
     ],
   );
 
   const closeWindowsWithTeardown = useCallback(
     async (ids: readonly string[]): Promise<readonly string[]> => {
-      const targets = ids.filter(
-        (id) => !pendingWindowClosesRef.current.has(id) && winsByIdRef.current.has(id),
-      );
-      if (!targets.some((id) => chatWindowCloseGuard(id) !== undefined))
-        return finishWindowCloses(targets);
-      for (const id of targets) pendingWindowClosesRef.current.add(id);
+      const current = new Map(winsRef.current.map((window) => [window.id, window]));
+      const targets = ids
+        .map((id) => current.get(id))
+        .filter(
+          (window): window is AppWindow =>
+            window !== undefined && !pendingWindowClosesRef.current.has(window.id),
+        );
+      const requiresPreparation = (window: AppWindow): boolean =>
+        closePreparationFor(window)?.prepare !== undefined ||
+        (window.type === "coding" && workbenchHandoffReference(window.cfg) !== undefined) ||
+        windowCloseReviewKey(window) !== undefined;
+      if (!targets.some(requiresPreparation)) return finishWindowCloses(targets);
+      for (const { id } of targets) pendingWindowClosesRef.current.add(id);
       try {
-        const accepted = await Promise.all(targets.map(prepareWindowClose));
-        return await finishWindowCloses(targets.filter((_id, index) => accepted[index]));
+        const accepted = await Promise.all(
+          targets.map((window) => prepareWindowClose(window, () => isLiveWindowCloseReady(window))),
+        );
+        return await finishWindowCloses(targets.filter((_window, index) => accepted[index]));
       } finally {
-        for (const id of targets) pendingWindowClosesRef.current.delete(id);
+        for (const { id } of targets) pendingWindowClosesRef.current.delete(id);
       }
     },
-    [finishWindowCloses, winsByIdRef],
+    [finishWindowCloses, isLiveWindowCloseReady, winsRef],
   );
 
   const closeWithTeardown = useCallback<WorkspaceApi["close"]>(
@@ -3609,8 +3709,8 @@ export function useWorkspace(
   );
 
   const api = useMemo(
-    () => protectWorkspaceLayout(rawApi, isLayoutLocked),
-    [rawApi, isLayoutLocked],
+    () => protectWorkspaceLayout({ ...rawApi, updateCfgIf: mutations.updateCfgIf }, isLayoutLocked),
+    [rawApi, isLayoutLocked, mutations.updateCfgIf],
   );
 
   return {

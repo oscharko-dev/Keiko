@@ -336,11 +336,18 @@ describe("OpenAiAdapter reasoning (#3878)", () => {
   // #3873 review: the provider answered and reported its usage, so the failure carries it as counts
   // — the gateway adds it to the call's discarded usage when it steers a repair of this answer.
   it.each([
-    ["an exhausted", "length", ProviderOutputExhaustedError],
-    ["an empty", "stop", ProviderEmptyAnswerError],
+    ["an exhausted", "length", ProviderOutputExhaustedError, 1_200, { promptTokens: 1_200 }],
+    ["an empty", "stop", ProviderEmptyAnswerError, 1_200, { promptTokens: 1_200 }],
+    [
+      "an empty answer with unreported prompt tokens",
+      "stop",
+      ProviderEmptyAnswerError,
+      undefined,
+      { promptTokens: 0, unmeasuredTokens: "prompt" },
+    ],
   ] as const)(
-    "carries the provider-reported usage of %s buffered answer on the failure",
-    async (_label, finishReason, failureClass) => {
+    "carries provider-reported usage on the buffered failure for %s turn",
+    async (_label, finishReason, failureClass, prompt, expected) => {
       const adapter = adapterAnswering(() =>
         json({
           choices: [
@@ -349,7 +356,7 @@ describe("OpenAiAdapter reasoning (#3878)", () => {
               message: { role: "assistant", content: "", reasoning_content: REASONING_TEXT },
             },
           ],
-          usage: { prompt_tokens: 1_200, completion_tokens: 8_192 },
+          usage: { prompt_tokens: prompt, completion_tokens: 8_192 },
         }),
       );
 
@@ -357,7 +364,7 @@ describe("OpenAiAdapter reasoning (#3878)", () => {
 
       expect(failure).toBeInstanceOf(failureClass);
       expect(failure).toMatchObject({
-        partialUsage: { promptTokens: 1_200, completionTokens: 8_192, streamedChars: 0 },
+        partialUsage: { ...expected, completionTokens: 8_192, streamedChars: 0 },
       });
       expect(JSON.stringify(failure)).not.toContain(REASONING_TEXT);
     },

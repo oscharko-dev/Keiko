@@ -25,6 +25,8 @@ import { Buffer } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
+  constants,
+  copyFileSync,
   createReadStream,
   existsSync,
   lstatSync,
@@ -3257,9 +3259,24 @@ async function main() {
   }
 }
 
+function stageReleaseRoot(destination) {
+  const artifact = packRoot();
+  try {
+    copyFileSync(artifact.tarballPath, destination, constants.COPYFILE_EXCL);
+  } finally {
+    artifact.cleanup();
+  }
+}
+
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    await main();
+    if (process.argv[2] === "--stage-release-root") {
+      if (process.argv.length !== 4)
+        fail("pass exactly one destination for the staged root tarball");
+      stageReleaseRoot(process.argv[3]);
+    } else {
+      await main();
+    }
   } catch (error) {
     // A gate failure raised inside the installed UI or artifact scope is reported only after that
     // scope has stopped the UI and removed its directories.

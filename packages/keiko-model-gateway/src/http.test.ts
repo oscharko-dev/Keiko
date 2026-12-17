@@ -735,6 +735,7 @@ describe("gatewayFetch", () => {
       const proxy = connectToFixture(originPort, target);
       const proxySockets = trackSockets(proxy);
       const proxyPort = await listen(proxy);
+      const onAttemptDispatch = vi.fn();
       const prepareAttemptBody = vi.fn(() => {
         if (!matchesCertificate) throw new Error("Unexpected body preparation for fixture");
         return "{}";
@@ -744,16 +745,19 @@ describe("gatewayFetch", () => {
           method: "POST",
           prepareHeaders: () => new Headers(),
           prepareAttemptBody,
+          onAttemptDispatch,
           egress: { httpsProxy: `https://localhost:${String(proxyPort)}`, caBundlePath },
         });
         if (matchesCertificate) {
           expect((await pending).status).toBe(204);
           expect(received).toHaveBeenCalledExactlyOnceWith("POST");
           expect(prepareAttemptBody).toHaveBeenCalledOnce();
+          expect(onAttemptDispatch).toHaveBeenCalledOnce();
         } else {
           await expect(pending).rejects.toMatchObject({ code: "ERR_TLS_CERT_ALTNAME_INVALID" });
           expect(received).not.toHaveBeenCalled();
           expect(prepareAttemptBody).not.toHaveBeenCalled();
+          expect(onAttemptDispatch).not.toHaveBeenCalled();
         }
       } finally {
         for (const socket of proxySockets) socket.destroy();
@@ -832,11 +836,13 @@ describe("gatewayFetch reads a per-request body for every physical request", () 
     });
     const originPort = await listen(origin);
     const prepared: string[] = [];
+    const onAttemptDispatch = vi.fn();
     try {
       await expect(
         unloggedGatewayFetch(`https://127.0.0.1:${String(originPort)}/attempt-body`, {
           method: "POST",
           useCaFallback: true,
+          onAttemptDispatch,
           timeoutMs: 1_000,
           prepareHeaders: () => new Headers({ "content-type": "application/json" }),
           prepareAttemptBody: () => {
@@ -846,6 +852,7 @@ describe("gatewayFetch reads a per-request body for every physical request", () 
         }),
       ).rejects.toMatchObject({ code: "TLS_CA_FAILURE" });
       expect(prepared).toEqual([]);
+      expect(onAttemptDispatch).not.toHaveBeenCalled();
     } finally {
       for (const socket of originSockets) socket.destroy();
       await close(origin);
@@ -864,6 +871,7 @@ describe("gatewayFetch reads a per-request body for every physical request", () 
     const received: string[] = [];
     const context = createSecureContext({ key: TEST_TLS_KEY, cert: TEST_TLS_CERT });
     let handshakes = 0;
+    const onAttemptDispatch = vi.fn();
     const origin = createHttpsServer(
       {
         key: TEST_TLS_KEY,
@@ -893,6 +901,7 @@ describe("gatewayFetch reads a per-request body for every physical request", () 
           method: "POST",
           prepareHeaders: () => new Headers({ "content-type": "application/json" }),
           prepareAttemptBody,
+          onAttemptDispatch,
           timeoutMs: 2_000,
           egress: { caBundlePath, ...(proxy ? { httpProxy: address } : {}) },
           singleAttempt: transport === "configured CA" || transport === "explicit native fetch",
@@ -901,6 +910,7 @@ describe("gatewayFetch reads a per-request body for every physical request", () 
       );
       expect(response.status).toBe(204);
       expect(prepareAttemptBody).toHaveBeenCalledOnce();
+      expect(onAttemptDispatch).toHaveBeenCalledOnce();
       expect(received.join("")).toBe(
         JSON.stringify({ handshakes: transport === "CA fallback" ? 2 : 1 }),
       );
@@ -2512,6 +2522,206 @@ describe("streamingResponseFromNode", () => {
 
     src.write("hello world"); // 11 bytes > 4
     await expect(reader.read()).rejects.toThrow(/size limit/);
+  });
+
+  it("bounds read-ahead from Node when a response consumer slows down", async () => {
+    const src = makePassThrough();
+    const pulled = vi.fn();
+    src.on("data", pulled);
+    const cancel = vi.fn(() => src.destroy());
+    const done = vi.fn();
+    const chunkBytes = src.readableHighWaterMark;
+    const response = streamingResponseFromNode(
+      src as unknown as IncomingMessage,
+      cancel,
+      4 * chunkBytes,
+      done,
+    );
+    const reader = response.body?.getReader();
+    if (reader === undefined) throw new Error("Missing test stream");
+    const first = Buffer.alloc(chunkBytes, "a");
+    const second = Buffer.alloc(chunkBytes, "b");
+    try {
+      for (const chunk of [
+        first,
+        second,
+        Buffer.alloc(chunkBytes, "c"),
+        Buffer.alloc(chunkBytes, "d"),
+      ]) {
+        src.write(chunk);
+      }
+      expect((await reader.read()).value).toEqual(new Uint8Array(first));
+      expect(pulled.mock.calls.length).toBeLessThanOrEqual(2);
+      expect((await reader.read()).value).toEqual(new Uint8Array(second));
+      expect(pulled.mock.calls.length).toBeLessThanOrEqual(3);
+    } finally {
+      await reader.cancel();
+    }
+    expect(src.destroyed).toBe(true);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(done).not.toHaveBeenCalled();
+  });
+
+  it("keeps a legacy event stream open across bounded events and heartbeat lines", async () => {
+    const src = makePassThrough(200, "OK", { "content-type": "text/event-stream; charset=utf-8" });
+    const done = vi.fn();
+    const cancel = vi.fn();
+    const response = streamingResponseFromNode(
+      src as unknown as IncomingMessage,
+      cancel,
+      { finiteBytes: 12, sseEventBytes: 12 },
+      done,
+    );
+    const chunks = [
+      "data:1\r",
+      "\ndata:2\r",
+      "\n\r",
+      "\n: heartbeat\n".repeat(4),
+      "data:3\r\rdata:4\n\n",
+    ];
+    for (const chunk of chunks) src.write(chunk);
+    src.end();
+    await expect(response.text()).resolves.toBe(chunks.join(""));
+    expect(done).toHaveBeenCalledOnce();
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it("bounds the pending event through a heartbeat and terminates an oversized event", async () => {
+    const src = makePassThrough(200, "OK", { "content-type": "text/event-stream" });
+    const cancel = vi.fn(() => src.destroy());
+    const done = vi.fn();
+    const response = streamingResponseFromNode(
+      src as unknown as IncomingMessage,
+      cancel,
+      { finiteBytes: 16, sseEventBytes: 16 },
+      done,
+    );
+    const reader = response.body?.getReader();
+    if (reader === undefined) throw new Error("Missing test stream");
+    src.write("data: one\n");
+    expect((await reader.read()).done).toBe(false);
+    src.write(": heartbeat\r\n");
+    expect((await reader.read()).done).toBe(false);
+    src.end("data: two\n\n");
+    await expect(reader.read()).rejects.toMatchObject({ validation: "size-exceeded" });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(done).not.toHaveBeenCalled();
+  });
+
+  it.each(["separated", "coalesced"] as const)(
+    "delivers complete SSE frames before the next refused frame with %s writes",
+    async (delivery) => {
+      const src = makePassThrough(200, "OK", { "content-type": "text/event-stream" });
+      const cancel = vi.fn(() => src.destroy());
+      const done = vi.fn();
+      const response = streamingResponseFromNode(
+        src as unknown as IncomingMessage,
+        cancel,
+        { finiteBytes: 16, sseEventBytes: 16 },
+        done,
+      );
+      const reader = response.body?.getReader();
+      if (reader === undefined) throw new Error("Missing test stream");
+      const admitted = ["data: one\r\n\r\n", "data: two\n\n"];
+      const refused = "data: " + "x".repeat(16) + "\n\n";
+      if (delivery === "separated") {
+        for (const frame of admitted) src.write(frame);
+        src.end(refused);
+      } else {
+        src.end(admitted.join("") + refused);
+      }
+
+      const decoder = new TextDecoder();
+      let received = "";
+      try {
+        while (received.length < admitted.join("").length) {
+          const next = await reader.read();
+          if (next.done) break;
+          received += decoder.decode(next.value, { stream: true });
+        }
+        expect(received).toBe(admitted.join(""));
+        await expect(reader.read()).rejects.toMatchObject({ validation: "size-exceeded" });
+      } finally {
+        reader.releaseLock();
+        src.destroy();
+      }
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(done).not.toHaveBeenCalled();
+    },
+  );
+
+  it("services concurrent SSE reads in order before an over-budget event", async () => {
+    const src = makePassThrough(200, "OK", { "content-type": "text/event-stream" });
+    const cancel = vi.fn(() => src.destroy());
+    const response = streamingResponseFromNode(src as unknown as IncomingMessage, cancel, {
+      finiteBytes: 16,
+      sseEventBytes: 16,
+    });
+    const reader = response.body?.getReader();
+    if (reader === undefined) throw new Error("Missing test stream");
+    const first = "data: one\n\n";
+    const second = "data: two\n\n";
+    const encoder = new TextEncoder();
+    const observed = Promise.all([
+      expect(reader.read()).resolves.toEqual({ done: false, value: encoder.encode(first) }),
+      expect(reader.read()).resolves.toEqual({ done: false, value: encoder.encode(second) }),
+      expect(reader.read()).rejects.toMatchObject({ validation: "size-exceeded" }),
+    ]);
+    try {
+      src.write(first);
+      src.end(second + "data: " + "x".repeat(16) + "\n\n");
+      await observed;
+    } finally {
+      reader.releaseLock();
+      src.destroy();
+    }
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it.each(["separated", "coalesced"] as const)(
+    "completes bare CR framing before reporting a refusal with %s writes",
+    async (delivery) => {
+      const src = makePassThrough(200, "OK", { "content-type": "text/event-stream" });
+      const cancel = vi.fn(() => src.destroy());
+      const response = streamingResponseFromNode(src as unknown as IncomingMessage, cancel, {
+        finiteBytes: 16,
+        sseEventBytes: 16,
+      });
+      const reader = response.body?.getReader();
+      if (reader === undefined) throw new Error("Missing test stream");
+      const frame = "data: one\r\r";
+      const refused = "data: " + "x".repeat(16) + "\n\n";
+      if (delivery === "separated") src.write(frame);
+      src.end(delivery === "coalesced" ? frame + refused : refused);
+
+      const decoder = new TextDecoder();
+      try {
+        const first = await reader.read();
+        const received = decoder.decode(first.value);
+        const suffix = received.endsWith("\r") ? decoder.decode((await reader.read()).value) : "";
+        expect(received + suffix).toBe(frame + "\n");
+        await expect(reader.read()).rejects.toMatchObject({ validation: "size-exceeded" });
+      } finally {
+        reader.releaseLock();
+        src.destroy();
+      }
+      expect(cancel).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([
+    [200, "application/json"],
+    [503, "text/event-stream"],
+  ] as const)("keeps the finite byte limit on HTTP %i with %s", async (status, contentType) => {
+    const src = makePassThrough(status, "", { "content-type": contentType });
+    const cancel = vi.fn(() => src.destroy());
+    const response = streamingResponseFromNode(src as unknown as IncomingMessage, cancel, {
+      finiteBytes: 8,
+      sseEventBytes: 100,
+    });
+    src.end("test content");
+    await expect(response.text()).rejects.toMatchObject({ validation: "size-exceeded" });
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
   it("propagates a stream error to the reader", async () => {

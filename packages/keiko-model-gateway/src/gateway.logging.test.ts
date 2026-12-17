@@ -7,6 +7,7 @@ import { activityLogEventRegistration } from "@oscharko-dev/keiko-contracts/runt
 import { TransportError } from "@oscharko-dev/keiko-security/errors/gateway";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { Gateway } from "./gateway.js";
+import { OpenAiAdapter } from "./openai-adapter.js";
 import type { ModelGatewayLogEvent, ModelGatewayLogSink } from "./observability.js";
 import { GATEWAY_BUFFERED_BUDGET_FLOOR_MS, providerRequestBudgetMs } from "./resilience.js";
 import type {
@@ -696,32 +697,46 @@ describe("Gateway.chatStream — activity log", () => {
     expect(streamCompleted.extra).not.toHaveProperty("firstTokenMs");
   });
 
-  it("omits promptTokens/completionTokens when the provider never supplied a usage chunk", async () => {
-    const log = recorder();
-    const zeroUsage = {
-      ...okResponse("example-chat-model"),
-      usage: {
-        requestId: "x",
+  it.each([
+    ["no usage chunk", undefined, {}],
+    ["completion only", { completion_tokens: 7 }, { completionTokens: 7 }],
+    ["prompt only", { prompt_tokens: 5 }, { promptTokens: 5 }],
+    ["explicit zero prompt", { prompt_tokens: 0 }, { promptTokens: 0 }],
+    [
+      "explicit zeros",
+      { prompt_tokens: 0, completion_tokens: 0 },
+      {
         promptTokens: 0,
         completionTokens: 0,
-        latencyMs: 1,
-        costClass: "low" as const,
       },
-    };
-    const adapter: ProviderAdapter = {
-      call: () => Promise.resolve(okResponse("example-chat-model")),
-      callStream: async function* (): AsyncGenerator<GatewayStreamChunk> {
-        yield { type: "delta", token: "a" };
-        yield { type: "done", response: await Promise.resolve(zeroUsage) };
-      },
-    };
+    ],
+  ] as const)("persists the measured token counts for %s", async (_name, usage, expected) => {
+    const log = recorder();
+    const events: unknown[] = [
+      { choices: [{ index: 0, delta: { content: "answer" }, finish_reason: null }] },
+      { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+    ];
+    if (usage !== undefined) events.push({ choices: [], usage });
+    const body = events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
+    const adapter = new OpenAiAdapter({
+      fetchImpl: (): Promise<Response> =>
+        Promise.resolve(
+          new Response(`${body}data: [DONE]\n\n`, {
+            headers: { "content-type": "text/event-stream" },
+          }),
+        ),
+      requestId: "fixed-id",
+      costClass: "low",
+    });
     await drainStream(gatewayWith(adapter, log).chatStream(REQUEST));
     const streamCompleted = eventFor(log.events, "gateway.stream.completed");
-    // A zero/zero pair is the accumulator's untouched initial value, not a provider-reported
-    // fact — printing it would claim "this call cost nothing", which nobody measured.
-    expect(streamCompleted.extra).not.toHaveProperty("promptTokens");
-    expect(streamCompleted.extra).not.toHaveProperty("completionTokens");
-    expect(typeof streamCompleted.extra?.firstTokenMs).toBe("number");
+    const persisted = expectActivityLogProof(
+      "gateway.stream.completed.emitted-line",
+      formatActivityLogProofLine(streamCompleted),
+    );
+    expect(persisted).toMatchObject(expected);
+    if (!("promptTokens" in expected)) expect(persisted).not.toHaveProperty("promptTokens");
+    if (!("completionTokens" in expected)) expect(persisted).not.toHaveProperty("completionTokens");
   });
 
   it("writes no abandoned line when the stream fails mid-flight", async () => {

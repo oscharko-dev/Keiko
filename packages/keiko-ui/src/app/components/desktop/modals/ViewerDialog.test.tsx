@@ -75,6 +75,78 @@ describe("ViewerDialog", () => {
     }
   });
 
+  it.each([
+    { viewer: "with a return fallback", withFallback: true, earlyFocus: true },
+    { viewer: "without a return fallback", withFallback: false, earlyFocus: true },
+    { viewer: "with a return fallback", withFallback: true, earlyFocus: false },
+    { viewer: "without a return fallback", withFallback: false, earlyFocus: false },
+  ])(
+    "assigns the first focus in a viewer $viewer (early action: $earlyFocus)",
+    ({ withFallback, earlyFocus }) => {
+      vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+      const view = render(
+        <>
+          <button type="button">Opener</button>
+          <ViewerDialog
+            title="guide.ts"
+            closeLabel="Close preview"
+            onClose={vi.fn()}
+            returnFocusFallback={withFallback ? (): null => null : undefined}
+          >
+            {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
+            <section aria-label="File preview: guide.ts" tabIndex={0} {...VIEWER_SCROLL_REGION}>
+              content
+            </section>
+          </ViewerDialog>
+        </>,
+      );
+      try {
+        const header = screen.getByRole("button", { name: "Close preview" });
+        const region = screen.getByRole("region", { name: "File preview: guide.ts" });
+        (earlyFocus ? header : screen.getByRole("button", { name: "Opener" })).focus();
+        vi.advanceTimersToNextFrame();
+        expect(earlyFocus ? header : region).toHaveFocus();
+      } finally {
+        view.unmount();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("preserves focus another surface received before closing a viewer without a fallback", () => {
+    function Workspace({ open }: { readonly open: boolean }): ReactNode {
+      return (
+        <>
+          <button type="button">Opener</button>
+          <button type="button">Editor</button>
+          {open ? (
+            <ViewerDialog title="guide.ts" closeLabel="Close preview" onClose={vi.fn()}>
+              content
+            </ViewerDialog>
+          ) : null}
+        </>
+      );
+    }
+
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    const view = render(<Workspace open={false} />);
+    try {
+      screen.getByRole("button", { name: "Opener" }).focus();
+      view.rerender(<Workspace open />);
+      vi.advanceTimersToNextFrame();
+      expect(screen.getByRole("dialog")).toHaveFocus();
+
+      const editor = screen.getByRole("button", { name: "Editor" });
+      editor.focus();
+      view.rerender(<Workspace open={false} />);
+      vi.advanceTimersToNextFrame();
+      expect(editor).toHaveFocus();
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it("moves the focus into a scroll region that mounts after the window opened", async () => {
     let finish: () => void = () => undefined;
     function LatePreview(): ReactNode {

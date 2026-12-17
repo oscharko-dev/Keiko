@@ -1,6 +1,10 @@
 "use client";
 
-import type { ChatDraft, ChatDraftUpdate } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type {
+  ChatDraft,
+  ChatDraftUpdate,
+  CodingWorkbenchDraftUpdate,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import { codingAppSessionPairingSettled } from "./coding-app-session-client";
 import { bffFetchJson } from "./http";
 
@@ -52,7 +56,7 @@ export function readCodingWorkbenchDraft(windowId: string): Promise<ChatDraft> {
 
 export function writeCodingWorkbenchDraft(
   windowId: string,
-  update: ChatDraftUpdate,
+  update: CodingWorkbenchDraftUpdate,
 ): Promise<ChatDraft> {
   return writePrivateDraft("coding-workbench", windowId, update);
 }

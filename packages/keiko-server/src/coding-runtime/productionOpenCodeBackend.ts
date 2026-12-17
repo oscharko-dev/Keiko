@@ -1,11 +1,14 @@
 import { codingToolCallIdFromActionId } from "./codingToolIpc.js";
-import { mcpToolAction } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
-import { isGatewayMappedMcpToolName } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
+import {
+  GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS,
+  gatewayMappedMcpServerEligibility,
+} from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import { OPENCODE_MCP_READINESS_MAX_MS } from "./opencodeNativeMcpReadiness.js";
 import type { NativeMcpMutationJournal } from "./opencodeNativeMcpMutationJournal.js";
 import { sidecarExecutedMcpServers } from "./opencodeNativeMcp.js";
 import type { ConfiguredMcpConnections } from "../mcp/mcpConfiguredConnections.js";
 import {
+  admittedRunMcpServers,
   codingRunMcpServers,
   requireRunMcpServers,
   selectedRunMcpServers,
@@ -152,6 +155,7 @@ import {
 import {
   CodingRuntimeLaunchRejectedError,
   CodingRuntimeMcpServerNameReservedError,
+  CodingRuntimeMcpServerUnavailableError,
 } from "./launchFailure.js";
 import { codingRuntimeFactDigest } from "./runtimeAuthorityService.js";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -342,26 +346,25 @@ export function createProductionOpenCodeBackend(
       : undefined;
   const safeActivityProjection = input.safeActivityProjection ?? directory?.projection;
   if (safeActivityProjection === undefined) throw new TypeError("safe-activity-projection-missing");
+  const configuredMcpSelection = configuredMcpSelectionFor(input, toolProfile);
+  const backend = { ...input, configuredMcpSelection };
   return Object.freeze({
     toolProfile,
-    ...(canServeMappedMcp(input, toolProfile)
-      ? { configuredMcpSelection: "explicit" as const }
-      : {}),
+    configuredMcpSelection,
     startupMemoryAdmission: nativeHostMemoryAdmission(input),
     safeActivityProjection,
     scopeSafeActivityProjection: directory?.forWorkbench,
     createRun: (run: ProductionRuntimeBackendInput): QualifiedProductionRuntimeRun =>
       // A run the resolver admitted carries its snapshot; any other is read once here, never again.
       createOpenCodeRun(
-        input,
-        { ...run, request: admittedOpenCodeMcpRequest(input, toolProfile, run.request) },
+        backend,
+        { ...run, request: admittedOpenCodeMcpRequest(backend, run.request) },
         safeActivityProjection,
         toolProfile,
       ),
     admitMcpServers: (
       request: ProductionRuntimeBackendInput["request"],
-    ): ProductionRuntimeBackendInput["request"] =>
-      admittedOpenCodeMcpRequest(input, toolProfile, request),
+    ): ProductionRuntimeBackendInput["request"] => admittedOpenCodeMcpRequest(backend, request),
     sweepOrphanedRunState: (isRetained: (runId: string) => boolean): void => {
       sweepOrphanedOpenCodeRunState({
         stateBaseRoot: openCodeStateBaseRoot(input.runtimeStateRoot),
@@ -477,7 +480,7 @@ function admittedRunGeometry(
 }
 
 function createOpenCodeRun(
-  input: ProductionOpenCodeBackendInput,
+  input: QualifiedMcpBackendInput,
   run: ProductionRuntimeBackendInput,
   safeActivityProjection: CodingSafeActivityProjection,
   toolProfile: OpenCodeToolProfile,
@@ -526,13 +529,20 @@ function createOpenCodeRun(
   }
 }
 
+type ConfiguredMcpSelection = NonNullable<
+  ProductionRuntimeBackendResolver["configuredMcpSelection"]
+>;
+type QualifiedMcpBackendInput = ProductionOpenCodeBackendInput & {
+  readonly configuredMcpSelection: ConfiguredMcpSelection;
+};
+
 /**
  * What one launch is built from: the backend's input with the environment the child inherits from
  * already carrying the verified ripgrep directory (when there is one), and the resolution that
  * decided it. Every later launch decision reads this one object, so the child PATH, the inherited
  * names and the kernel read allowlist cannot disagree.
  */
-type LaunchInput = ProductionOpenCodeBackendInput & {
+type LaunchInput = QualifiedMcpBackendInput & {
   readonly ripgrep: OpenCodeRipgrepResolution;
 };
 
@@ -559,7 +569,7 @@ function ripgrepLocation(portable: ResolvedPortableOpenCodeRuntime): OpenCodeRip
  * Log.
  */
 function withVerifiedRipgrep(
-  input: ProductionOpenCodeBackendInput,
+  input: QualifiedMcpBackendInput,
   run: ProductionRuntimeBackendInput,
   toolProfile: OpenCodeToolProfile,
 ): LaunchInput {
@@ -603,7 +613,7 @@ function composeOpenCodeRun(
     ripgrepVerified: input.ripgrep.outcome === "verified",
     ...(input.processEnv === undefined ? {} : { processEnv: input.processEnv }),
     ...nativeRunInputs(input, run, toolProfile, contextGeometry),
-    ...mappedMcpInputs(input, run, toolProfile),
+    ...mappedMcpInputs(input, run),
     portable: compositionPortableInput(input),
     stateBaseRoot: openCodeStateBaseRoot(input.runtimeStateRoot),
     contextGeometry,
@@ -672,6 +682,7 @@ function mcpRelayFor(
   input: LaunchInput,
   jira: BoundJira | undefined,
   pods: RunPods,
+  mapped = false,
 ): Pick<OpenCodeRuntimeCompositionInput, "mcpRelay"> {
   if (input.mcpRelay === undefined) return {};
   const withJira =
@@ -690,19 +701,21 @@ function mcpRelayFor(
           pods.knowledge.binding,
           pods.knowledge.authority,
         );
+  const { memory } = pods;
   return {
     mcpRelay: {
       relay: input.mcpRelay,
       origin: new URL(input.gatewayUrl).origin,
       secrets: input.processEnv ?? {},
+      connectMappedCatalog: mapped ? input.mcpConnections?.connect : undefined,
       managed:
-        pods.memory === undefined
+        memory === undefined
           ? withKnowledge
-          : pods.memory.recall.connections(
-              withKnowledge,
-              pods.memory.binding,
-              pods.memory.authority,
-            ),
+          : memory.recall.connections(withKnowledge, memory.binding, memory.authority),
+      onManagedBound: (serverName): void => {
+        if (serverName === CODING_MEMORY_SERVER_NAME && memory !== undefined)
+          memory.recall.recordBind(memory.authority.runId);
+      },
     },
   };
 }
@@ -819,72 +832,86 @@ interface BoundMemory {
   readonly binding: CodingMemoryRecallBinding;
 }
 
-function canServeMappedMcp(
+/** One backend decision governs the chooser, admission and the MCP relay used at launch. */
+function configuredMcpSelectionFor(
   input: ProductionOpenCodeBackendInput,
   profile: OpenCodeToolProfile,
-): boolean {
-  return (
-    profile === "direct" &&
+): ConfiguredMcpSelection {
+  if (input.mcpServers === undefined) return "unavailable";
+  if (profile === "native") return "implicit";
+  return profile === "direct" &&
     input.portable.target === "windows-x64" &&
     windowsGatewayHelperPin(input.portable) !== undefined &&
     input.gatewayReadiness.bindMappedMcpTools !== undefined &&
-    input.mcpServers !== undefined &&
     hostRunsConfiguredMcp(input)
-  );
+    ? "explicit"
+    : "unavailable";
 }
 
 function servesMappedMcp(
-  input: ProductionOpenCodeBackendInput,
-  profile: OpenCodeToolProfile,
+  input: QualifiedMcpBackendInput,
   request: ProductionRuntimeBackendInput["request"],
 ): boolean {
-  return (request.mcpServers?.length ?? 0) > 0 && canServeMappedMcp(input, profile);
+  return input.configuredMcpSelection === "explicit" && (request.mcpServers?.length ?? 0) > 0;
 }
 
 function mappedMcpInputs(
   input: LaunchInput,
   run: ProductionRuntimeBackendInput,
-  profile: OpenCodeToolProfile,
 ): Pick<
   OpenCodeRuntimeCompositionInput,
   "mappedMcp" | "mcpServers" | "mcpRelay" | "mcpMutations" | "memoryRecallRows"
 > {
-  if (!servesMappedMcp(input, profile, run.request)) return {};
+  if (!servesMappedMcp(input, run.request)) return {};
   return {
     mappedMcp: true,
     memoryRecallRows: memoryRecallRowsFor(run),
     mcpServers: selectedRunMcpServers(runMcpRegistry(run.request), run.request.mcpServers),
     mcpMutations: input.mcpMutations,
-    ...mcpRelayFor(input, undefined, {
-      github: undefined,
-      knowledge: undefined,
-      memory: undefined,
-    }),
+    ...mcpRelayFor(
+      input,
+      undefined,
+      {
+        github: undefined,
+        knowledge: undefined,
+        memory: undefined,
+      },
+      true,
+    ),
   };
 }
 
-function mappedMcpServerAdmitted(server: McpServerDefinition): boolean {
-  const tools = Object.keys(server.tools);
-  return (
-    tools.length > 0 &&
-    tools.every((tool) => isGatewayMappedMcpToolName(mcpToolAction(server.name, tool)))
-  );
+/** Settings records names and risk classes. Prepare checks the selected live catalogues' bytes. */
+function requireMappedMcpToolBudget(request: ProductionRuntimeBackendInput["request"]): void {
+  const servers = admittedRunMcpServers(request.mcpServerDefinitions ?? [], request.mcpServers);
+  let count = 0;
+  for (const server of servers) {
+    count += Object.keys(server.tools).length;
+    if (count > GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS.maxTools) {
+      throw new CodingRuntimeMcpServerUnavailableError();
+    }
+  }
 }
 
 /** Admission and standalone launch use the same frozen configured-server selection. */
 function admittedOpenCodeMcpRequest(
-  input: ProductionOpenCodeBackendInput,
-  toolProfile: OpenCodeToolProfile,
+  input: QualifiedMcpBackendInput,
   request: ProductionRuntimeBackendInput["request"],
 ): ProductionRuntimeBackendInput["request"] {
-  const mapped = servesMappedMcp(input, toolProfile, request);
-  const snapshot = withMcpServerSnapshot(input, toolProfile === "native" || mapped, request);
+  const mapped = servesMappedMcp(input, request);
+  const snapshot = withMcpServerSnapshot(
+    input,
+    input.configuredMcpSelection === "implicit" || mapped,
+    request,
+  );
   const admitted =
     mapped && snapshot.mcpServerDefinitions !== undefined
       ? {
           ...snapshot,
           mcpServerDefinitions: Object.freeze(
-            snapshot.mcpServerDefinitions.filter(mappedMcpServerAdmitted),
+            snapshot.mcpServerDefinitions.filter(
+              (server) => gatewayMappedMcpServerEligibility(server) === "eligible",
+            ),
           ),
         }
       : snapshot;
@@ -892,7 +919,9 @@ function admittedOpenCodeMcpRequest(
     admitted.mcpServerDefinitions,
     admitted.mcpServers,
     admitted.retryPredecessorIdentities,
+    input.configuredMcpSelection,
   );
+  if (mapped) requireMappedMcpToolBudget(admitted);
   if (admitted.mcpServerDefinitions !== undefined) refuseReservedPodServerNames(admitted);
   return admitted;
 }
@@ -1939,7 +1968,7 @@ function openCodeLaunchMaterial(
     shutdownTimeoutMs: 5_000,
     startTimeoutMs:
       OPEN_CODE_START_TIMEOUT_MS +
-      (servesMappedMcp(input, toolProfile, run.request) ? OPENCODE_MCP_READINESS_MAX_MS : 0),
+      (servesMappedMcp(input, run.request) ? OPENCODE_MCP_READINESS_MAX_MS : 0),
     confinement: input.portable.qualification,
   };
 }

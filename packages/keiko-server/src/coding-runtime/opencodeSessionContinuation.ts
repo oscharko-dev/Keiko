@@ -235,12 +235,13 @@ function admitSeededCopy(
   intent: ContinuityIntent,
   provenance: RetainedMemoryProvenance | undefined,
 ): boolean {
-  const memoryProvenance = continuableMemory(context, location, intent, provenance);
-  if (memoryProvenance === undefined) return false;
+  let memoryProvenance: RetainedMemoryProvenance | undefined;
   try {
+    memoryProvenance = continuableMemory(context, location, intent, provenance);
+    if (memoryProvenance === undefined) return false;
     holdRetainedSchedules(runtimeDatabasePath(location.runRoot), intent);
   } catch (error) {
-    // A copy whose schedules Keiko cannot hold could fire one at the runtime's boot: it never runs.
+    // Both Memory validation and the schedule hold must succeed before the runtime can open the copy.
     rmSync(runtimeDatabasePath(location.runRoot), { force: true });
     recordFallBack(context, location, intent, "copy-failed", error);
     return false;
@@ -301,6 +302,8 @@ function checkoutInput(
     binding: bindingOf(context, location, taskId),
     directory: location.workspaceRoot,
     destinationDatabase: runtimeDatabasePath(location.runRoot),
+    refuseMemory: (provenance) =>
+      memoryContinuationRefusal(context.service.memory(), provenance, context.memoryScopes ?? []),
     ...(purpose === undefined ? {} : { purpose }),
     ...(source === undefined ? {} : { source }),
   };

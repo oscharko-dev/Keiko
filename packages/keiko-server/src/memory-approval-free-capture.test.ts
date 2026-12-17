@@ -37,6 +37,7 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const MODES: readonly CodingWorkbenchMode[] = [
   "governed-assist",
@@ -106,7 +107,7 @@ function fixture(sentence: string, overrides: Partial<UiHandlerDeps> = {}): Fixt
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => proposing(sentence),
-    store: createInMemoryUiStore(),
+    store: withMemoryAllowed(createInMemoryUiStore()),
     memoryVault: vault,
     // An operator ceiling of Full access lets each requested mode take effect, so every mode below
     // is the mode the learner actually ran in rather than a clamp to Ask for approval.

@@ -255,7 +255,7 @@ The records are body-free: counts, statuses, hashes and closed values, never a f
 | Chat                  | Yes, when on for the chat: profile and recall as above                                                                                                                            | Yes: explicit statements at once, the rest in passes |
 | Grounded answers      | Yes: the same `buildMemoryResult`; profile and recalled memories sit after the question (`grounded-qa.ts`)                                                                        | Yes: the same capture and learning marks             |
 | Voice                 | Through the Chat pipeline on the final transcript; the realtime session receives no memory (`voice-realtime.ts`, [ADR-0154](../adr/ADR-0154-canonical-twin-voice-pipeline.md) D5) | As a typed turn                                      |
-| Coding Workbench      | Yes: `project` and `workspace` scopes of the repository root, 2,000 tokens, with a per-run switch that is on by default (`codingRuntimeProjectMemory.ts`)                         | No                                                   |
+| Coding Workbench      | Yes: `project` and `workspace` scopes of the repository root, 2,000 tokens, while **Allow memory** is on; no per-run control (`codingRuntimeProjectMemory.ts`)                    | No                                                   |
 | Editor coding context | Yes: `project` scope of the root, at most 8 entries, one source among others (`codingContextProviders.ts`)                                                                        | No                                                   |
 | Workflows             | Bug investigation reads the `project` scope of the workspace root, 2,048 tokens (`bug-investigation/memory.ts`); no other workflow reads memory                                   | No                                                   |
 
@@ -287,7 +287,10 @@ value; it is no decision to switch memory off, so learning that waits keeps wait
 is corrected, and only `off` suppresses it. What you write while the value is invalid is not
 learned. The Activity Log operation `memory.switch.operator.resolved` records the effective startup
 setting. With the variable unset or set to `on`, the person's **Allow memory** switch and the Chat's
-own setting still apply. New Chats continue to start with memory off.
+own setting still apply. **Allow memory** is off until the person switches it on, so a new or
+updated installation without a stored decision runs Chat, Coding Workbench and every other surface
+without memory (owner decision 2026-12-17). Learning that still waits when such an installation
+starts is suppressed, as after switching off. New Chats also start with memory off.
 
 The personal switch takes effect immediately and survives a restart. Disabling it stops private
 and project memory recall and learning. A person can still inspect, correct and delete stored
@@ -347,7 +350,6 @@ A malformed active retention variable disables only the retention step of the pa
 These are in the plan (epic #4205) but do not exist in the code, so do not look for them:
 
 - project memory as files in the project;
-- memory on by default;
 - a marker on every stored answer that drew on memory (the disclosure covers the latest answer);
 - export and import of memory;
 - episodes;

@@ -18,8 +18,9 @@ const MEMORIES: readonly CodingWorkbenchRunMemoryEntry[] = [
 describe("CodingWorkbenchRunMemories (MemoriaViva in the Workbench)", () => {
   it("shows nothing while the run used no memory or memory is off", () => {
     const { container } = render(<RunMemoriesView memories={[]} />);
-    expect(container).toHaveTextContent("");
-    expect(container.querySelector("details, output, p")).toBeNull();
+    expect(container.textContent).toBe("");
+    expect(container.querySelector("details, p")).toBeNull();
+    expect(screen.getByRole("status")).toHaveClass("sr-only");
   });
 
   it("lists each memory the run used and how it came, behind an accessible disclosure", async () => {
@@ -75,6 +76,24 @@ describe("the Memory disclosure while it is confirmed again", () => {
     expect(screen.getByText("Releases are cut on Fridays.")).toBeVisible();
   });
 
+  it("keeps the open, focused disclosure when pairing no longer allows a Memory read", async () => {
+    const { container, rerender } = render(<RunMemoriesView memories={MEMORIES} />);
+    const summary = screen.getByText("Memories used (2)");
+    await userEvent.click(summary);
+    const details = container.querySelector("details");
+    rerender(<RunMemoriesView memories={[]} unpaired />);
+    expect(container.querySelector("details")).toBe(details);
+    expect(details?.open).toBe(true);
+    expect(summary).toHaveFocus();
+    expect(summary).toHaveTextContent("Memories used");
+    expect(
+      screen.getByText("Memories are unavailable until this browser session is paired."),
+    ).toBeVisible();
+    expect(screen.queryByText("Checking which memories this run used…")).not.toBeInTheDocument();
+    expect(screen.queryByText("This repository formats with Prettier.")).not.toBeInTheDocument();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
   it("confirms a withdrawal with one calm notice, also once nothing is left to list", async () => {
     const { container } = render(<RunMemoriesView memories={[]} withdrawn />);
     expect(screen.getByRole("status")).toHaveTextContent(
@@ -99,7 +118,11 @@ describe("the Memory disclosure while it is confirmed again", () => {
     const summary = screen.getByText("Memories used (1)");
     summary.focus();
     const details = container.querySelector("details");
+    const notice = container.querySelector("[aria-live=polite]");
+    expect(notice).toBeEmptyDOMElement();
     rerender(<RunMemoriesView memories={[]} withdrawn />);
+    expect(container.querySelectorAll("[aria-live=polite]")).toHaveLength(1);
+    expect(screen.getByRole("status")).toBe(notice);
     expect(container.querySelector("details")).toBe(details);
     expect(document.activeElement).toBe(summary);
     expect(summary).toHaveTextContent("Memories used (0)");

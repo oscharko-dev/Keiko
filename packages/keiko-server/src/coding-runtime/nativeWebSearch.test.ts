@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { text } from "node:stream/consumers";
+
+import { describe, expect, it, vi, type Mock } from "vitest";
 
 import type { GatewayFetchOptions } from "@oscharko-dev/keiko-model-gateway/internal/http";
 
@@ -13,6 +17,7 @@ import {
   nativeWebSearchConfigFromEnv,
   parseNativeWebSearchAnswer,
   parseNativeWebSearchRequest,
+  type NativeWebSearch,
   type NativeWebSearchFetch,
 } from "./nativeWebSearch.js";
 
@@ -25,17 +30,27 @@ const TEXT = [
   "Title: Second result\nURL: https://example.test/two\nPublished: N/A\nHighlights:\nA highlight.",
 ].join("\n\n---\n\n");
 
-function answer(text: string, sse = true): string {
+function answer(text: string, sse = true, id: number | string = 1): string {
   const message = JSON.stringify({
     jsonrpc: "2.0",
-    id: 1,
+    id,
     result: { content: [{ type: "text", text }] },
   });
   return sse ? `event: message\ndata: ${message}\n\n` : message;
 }
 
+function observedRpcId(options: Pick<GatewayFetchOptions, "body">): string | number {
+  const request = JSON.parse(typeof options.body === "string" ? options.body : "{}") as {
+    readonly id?: unknown;
+  };
+  if (typeof request.id !== "string" && typeof request.id !== "number") {
+    throw new Error("Missing JSON-RPC request id");
+  }
+  return request.id;
+}
+
 function fixture(
-  body: string,
+  body: string | ((id: string | number) => string),
   status = 200,
 ): {
   readonly fetchImpl: NativeWebSearchFetch;
@@ -46,10 +61,376 @@ function fixture(
     calls,
     fetchImpl: (url, options): Promise<Response> => {
       calls.push({ url, options });
-      return Promise.resolve(new Response(body, { status }));
+      const payload = typeof body === "string" ? body : body(observedRpcId(options));
+      return Promise.resolve(new Response(payload, { status }));
     },
   };
 }
+
+function heldSearch(): {
+  readonly result: NativeWebSearch;
+  readonly events: ReturnType<typeof createBufferedServerLogSink>["events"];
+  readonly cancel: Mock<() => Promise<void>>;
+  readonly id: () => string | number;
+  readonly responseByteLimit: () => number;
+  readonly write: (chunk: string | Uint8Array) => void;
+  readonly finish: () => void;
+} {
+  const sink = createBufferedServerLogSink();
+  const encode = new TextEncoder();
+  const cancel = vi.fn((): Promise<void> => new Promise(() => undefined));
+  let requestId: string | number | undefined;
+  let responseByteLimit: number | undefined;
+  let writer: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const body = new ReadableStream<Uint8Array>({
+    start: (controller): void => {
+      writer = controller;
+    },
+    cancel,
+  });
+  const result = createNativeWebSearch({
+    config: { endpoint: new URL("https://search.example.test/mcp") },
+    activityLog: sink,
+    fetchImpl: (_url, options): Promise<Response> => {
+      requestId = observedRpcId(options);
+      responseByteLimit = options.maxResponseBytes;
+      return Promise.resolve(
+        new Response(body, {
+          headers: { "content-type": "text/event-stream; charset=utf-8" },
+        }),
+      );
+    },
+  });
+  result.grant("run-1", "query");
+  return {
+    result,
+    events: sink.events,
+    cancel,
+    id: (): string | number => {
+      if (requestId === undefined) throw new Error("Search has not sent a JSON-RPC request");
+      return requestId;
+    },
+    responseByteLimit: (): number => {
+      if (responseByteLimit === undefined) throw new Error("Missing search response byte limit");
+      return responseByteLimit;
+    },
+    write: (chunk: string | Uint8Array): void => {
+      writer?.enqueue(typeof chunk === "string" ? encode.encode(chunk) : chunk);
+    },
+    finish: (): void => {
+      if (cancel.mock.calls.length === 0) writer?.close();
+    },
+  };
+}
+
+function yieldToSearch(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+describe("bounded native JSON-RPC replies", () => {
+  describe.each(["text/event-stream", "text/plain"])("on a %s response", (contentType) => {
+    it.each([
+      {
+        name: "continues past a same-ID peer request",
+        message: { method: "ping", params: {} },
+        outcome: {
+          status: "completed",
+          results: [{ title: "Exact reply", url: "https://example.test/match" }],
+        },
+      },
+      {
+        name: "refuses a mixed peer request and result",
+        message: { method: "ping", result: { content: [] } },
+        outcome: { status: "failed", reason: "response" },
+      },
+      {
+        name: "refuses a mixed peer request and error",
+        message: { method: "ping", error: { code: -32_603, message: "synthetic failure" } },
+        outcome: { status: "failed", reason: "response" },
+      },
+      {
+        name: "preserves a matching terminal error",
+        message: { error: { code: -32_603, message: "synthetic failure" } },
+        outcome: { status: "failed", reason: "response" },
+      },
+    ])("$name before the exact reply", async ({ message, outcome }) => {
+      await using server = createServer((request, response) => {
+        void text(request)
+          .then((body) => {
+            const id = observedRpcId({ body });
+            response.setHeader("content-type", contentType);
+            response.end(
+              `data: ${JSON.stringify({ jsonrpc: "2.0", id, ...message })}\n\n` +
+                answer("Title: Exact reply\nURL: https://example.test/match", true, id),
+            );
+          })
+          .catch(() => {
+            response.destroy();
+          });
+      });
+      await once(server.listen(0, "127.0.0.1"), "listening");
+      const address = server.address();
+      if (address === null || typeof address === "string") throw new Error("Missing test port");
+      const search = createNativeWebSearch({
+        config: { endpoint: new URL(`http://127.0.0.1:${String(address.port)}/mcp`) },
+        activityLog: createBufferedServerLogSink(),
+      });
+      search.grant("run-1", "query");
+      await expect(search.search("run-1", "query", undefined)).resolves.toEqual(outcome);
+    });
+  });
+
+  it("uses a full matching SSE event and releases the persistent body without waiting for EOF", async () => {
+    const held = heldSearch();
+    const seen = vi.fn();
+    const pending = held.result.search("run-1", "query", undefined).then(seen);
+    const matching = JSON.stringify(
+      JSON.parse(
+        answer("Title: Résultat\nURL: https://example.test/match", false, held.id()),
+      ) as unknown,
+      null,
+      2,
+    );
+    const frame = new TextEncoder().encode(
+      matching
+        .split("\n")
+        .map((line) => `data: ${line}\r\n`)
+        .join(""),
+    );
+    const utf8Boundary = frame.indexOf(0xc3) + 1;
+    expect(utf8Boundary).toBeGreaterThan(0);
+    try {
+      held.write(answer("Title: Other run\nURL: https://example.test/other", true, 2));
+      held.write(frame.subarray(0, utf8Boundary));
+      held.write(frame.subarray(utf8Boundary, frame.byteLength - 1));
+      await yieldToSearch();
+      expect(seen).not.toHaveBeenCalled();
+      held.write(frame.subarray(frame.byteLength - 1));
+      held.write("\r");
+      await yieldToSearch();
+      expect(seen).toHaveBeenCalledExactlyOnceWith({
+        status: "completed",
+        results: [{ title: "Résultat", url: "https://example.test/match" }],
+      });
+      expect(held.cancel).toHaveBeenCalledOnce();
+    } finally {
+      held.finish();
+      await pending;
+    }
+  });
+
+  it("does not read malformed bytes after the matching event in the same transport chunk", async () => {
+    const held = heldSearch();
+    const seen = vi.fn();
+    const pending = held.result.search("run-1", "query", undefined).then(seen);
+    try {
+      const completed = Buffer.from(answer(TEXT, true, held.id()), "utf8");
+      held.write(Buffer.concat([completed, Buffer.from([255])]));
+      await yieldToSearch();
+      expect(seen).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ status: "completed" }),
+      );
+      expect(held.cancel).toHaveBeenCalledOnce();
+    } finally {
+      held.finish();
+      await pending;
+    }
+  });
+
+  it.each(["separate", "combined"] as const)(
+    "settles the same within-budget reply with %s trailing heartbeat bytes",
+    async (transport) => {
+      const held = heldSearch();
+      const seen = vi.fn();
+      const pending = held.result.search("run-1", "query", undefined).then(seen);
+      const completed = Buffer.from(answer(TEXT, true, held.id()), "utf8");
+      const heartbeat = Buffer.from(": heartbeat\n\n");
+      const cap = held.responseByteLimit();
+      const bytesThroughReply = cap - 1;
+      const padding = " ".repeat(bytesThroughReply - completed.length - Buffer.byteLength(":\n\n"));
+      try {
+        held.write(`:${padding}\n\n`);
+        held.write(completed.subarray(0, -1));
+        const boundary = completed.subarray(-1);
+        if (transport === "combined") {
+          held.write(Buffer.concat([boundary, heartbeat]));
+        } else {
+          held.write(boundary);
+          held.write(heartbeat);
+        }
+        await yieldToSearch();
+        expect(seen).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ status: "completed" }),
+        );
+        expect(held.cancel).toHaveBeenCalledOnce();
+        expect(held.events.at(-1)?.extra).toMatchObject({
+          responseBytes: bytesThroughReply + (transport === "combined" ? heartbeat.length : 0),
+        });
+      } finally {
+        held.finish();
+        await pending;
+      }
+    },
+  );
+
+  it("refuses a matching reply whose SSE delimiter would finish past its admitted bytes", async () => {
+    const held = heldSearch();
+    const seen = vi.fn();
+    const pending = held.result.search("run-1", "query", undefined).then(seen);
+    const completed = Buffer.from(answer(TEXT, true, held.id()), "utf8");
+    const cap = held.responseByteLimit();
+    const padding = " ".repeat(cap + 1 - completed.length - Buffer.byteLength(":\n\n"));
+    try {
+      held.write(`:${padding}\n\n`);
+      held.write(Buffer.concat([completed, Buffer.from([255, 10])]));
+      await yieldToSearch();
+      expect(seen).toHaveBeenCalledExactlyOnceWith({ status: "failed", reason: "transport" });
+      expect(held.cancel).toHaveBeenCalledOnce();
+      expect(held.events.at(-1)?.extra).toMatchObject({ responseBytes: cap + 3 });
+    } finally {
+      held.finish();
+      await pending;
+    }
+  });
+
+  it("does not accept a complete-looking JSON line missing its SSE event boundary", async () => {
+    const held = heldSearch();
+    const pending = held.result.search("run-1", "query", undefined);
+    held.write(`data: ${answer(TEXT, false, held.id())}\n`);
+    held.finish();
+    await expect(pending).resolves.toEqual({ status: "failed", reason: "response" });
+  });
+
+  it("ignores another search's valid RPC reply on a persistent connection", async () => {
+    const other = heldSearch();
+    const held = heldSearch();
+    const seen = vi.fn();
+    const otherPending = other.result.search("run-1", "query", undefined);
+    const pending = held.result.search("run-1", "query", undefined).then(seen);
+    try {
+      expect(held.id()).not.toBe(other.id());
+      held.write(answer(TEXT, true, other.id()));
+      await yieldToSearch();
+      expect(seen).not.toHaveBeenCalled();
+      held.write(answer(TEXT, true, held.id()));
+      await yieldToSearch();
+      expect(seen).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ status: "completed" }),
+      );
+    } finally {
+      other.finish();
+      held.finish();
+      await Promise.all([otherPending, pending]);
+    }
+  });
+
+  it("requires the exact numeric request id and JSON-RPC version in a finite reply", () => {
+    expect(parseNativeWebSearchAnswer(answer(TEXT, false, "1"))).toBeUndefined();
+    expect(parseNativeWebSearchAnswer(answer(TEXT, false, 2))).toBeUndefined();
+    expect(
+      parseNativeWebSearchAnswer(answer(TEXT, false).replace('"2.0"', '"1.0"')),
+    ).toBeUndefined();
+  });
+
+  it.each([
+    {
+      name: "malformed SSE data",
+      reason: "response",
+      payload: (): string => "data: {not JSON}\n\n",
+    },
+    {
+      name: "an invalid matching result",
+      reason: "response",
+      payload: (id: string | number): string =>
+        `data: ${JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text" }] } })}\n\n`,
+    },
+    {
+      name: "a matching RPC error",
+      reason: "response",
+      payload: (id: string | number): string =>
+        `data: ${JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32_000, message: "private detail" } })}\n\n`,
+    },
+    {
+      name: "an oversized body",
+      reason: "transport",
+      payload: (): Uint8Array => new Uint8Array(2 ** 20 + 1),
+    },
+  ] as const)(
+    "finishes with a closed failure after $name without further body reads",
+    async ({ reason, payload }) => {
+      const held = heldSearch();
+      const seen = vi.fn();
+      const pending = held.result.search("run-1", "query", undefined).then(seen);
+      try {
+        const chunk = payload(held.id());
+        held.write(chunk);
+        await yieldToSearch();
+        expect(seen).toHaveBeenCalledExactlyOnceWith({ status: "failed", reason });
+        expect(held.cancel).toHaveBeenCalledOnce();
+        expect(held.events.at(-1)?.extra).toMatchObject({
+          responseBytes:
+            typeof chunk === "string" ? Buffer.byteLength(chunk, "utf8") : chunk.byteLength,
+        });
+      } finally {
+        held.finish();
+        await pending;
+      }
+    },
+  );
+
+  it("records the bytes of a malformed finite reply without including its text", async () => {
+    const payload = '{"malformed": "private-response-fragment"';
+    const { fetchImpl } = fixture(payload);
+    const sink = createBufferedServerLogSink();
+    const search = createNativeWebSearch({
+      config: { endpoint: new URL("https://search.example.test/mcp") },
+      activityLog: sink,
+      fetchImpl,
+    });
+    search.grant("run-1", "query");
+    await expect(search.search("run-1", "query", undefined)).resolves.toEqual({
+      status: "failed",
+      reason: "response",
+    });
+    expect(sink.events.at(-1)?.extra).toMatchObject({
+      responseBytes: Buffer.byteLength(payload, "utf8"),
+    });
+    expect(JSON.stringify(sink.events)).not.toContain("private-response-fragment");
+  });
+
+  it("accepts a complete finite JSON reply with the sent request identity", async () => {
+    const { fetchImpl } = fixture((id) => answer(TEXT, false, id));
+    const search = createNativeWebSearch({
+      config: { endpoint: new URL("https://search.example.test/mcp") },
+      activityLog: createBufferedServerLogSink(),
+      fetchImpl,
+    });
+    search.grant("run-1", "query");
+    await expect(search.search("run-1", "query", undefined)).resolves.toMatchObject({
+      status: "completed",
+      results: [{ url: "https://example.test/one" }, { url: "https://example.test/two" }],
+    });
+  });
+
+  it("cancels a stalled SSE reader when the request aborts", async () => {
+    const held = heldSearch();
+    const abort = new AbortController();
+    const seen = vi.fn();
+    const pending = held.result.search("run-1", "query", abort.signal).then(seen);
+    try {
+      held.write(": comment\n\n");
+      await yieldToSearch();
+      expect(seen).not.toHaveBeenCalled();
+      abort.abort();
+      await yieldToSearch();
+      expect(seen).toHaveBeenCalledExactlyOnceWith({ status: "failed", reason: "timeout" });
+      expect(held.cancel).toHaveBeenCalledOnce();
+    } finally {
+      held.finish();
+      await pending;
+    }
+  });
+});
 
 describe("the admitted web search integration (#3903 AC3)", () => {
   it("admits only an https endpoint or a loopback http service, without credentials", () => {
@@ -132,7 +513,7 @@ describe("the admitted web search integration (#3903 AC3)", () => {
 
   it("searches once for the query the run's policy allowed, through the configured endpoint only", async () => {
     const sink = createBufferedServerLogSink();
-    const { fetchImpl, calls } = fixture(answer(TEXT));
+    const { fetchImpl, calls } = fixture((id) => answer(TEXT, true, id));
     const search = createNativeWebSearch({
       config: { endpoint: new URL("https://search.example.test/mcp"), apiKey: "operator-key" },
       activityLog: sink,
@@ -186,7 +567,7 @@ describe("the admitted web search integration (#3903 AC3)", () => {
 
   it("keeps a grant bound to a search the run's pause held for as long as it was held, once", async () => {
     let nowMs = 0;
-    const { fetchImpl } = fixture(answer(TEXT));
+    const { fetchImpl } = fixture((id) => answer(TEXT, true, id));
     const search = createNativeWebSearch({
       config: { endpoint: new URL("https://search.example.test/mcp"), apiKey: "operator-key" },
       activityLog: createBufferedServerLogSink(),
@@ -233,7 +614,7 @@ describe("the admitted web search integration (#3903 AC3)", () => {
     const search = createNativeWebSearch({
       config: { endpoint: new URL("https://search.example.test/mcp"), apiKey: "operator-key" },
       activityLog: sink,
-      fetchImpl: fixture(answer(echoed)).fetchImpl,
+      fetchImpl: fixture((id) => answer(echoed, true, id)).fetchImpl,
     });
     search.grant("run-1", "governed search");
     const outcome = await search.search("run-1", "governed search", undefined);
@@ -297,7 +678,7 @@ describe("the admitted web search integration (#3903 AC3)", () => {
     const search = createNativeWebSearch({
       config: { endpoint: new URL("http://127.0.0.1:9/mcp") },
       activityLog: createBufferedServerLogSink(),
-      fetchImpl: fixture(answer(TEXT)).fetchImpl,
+      fetchImpl: fixture((id) => answer(TEXT, true, id)).fetchImpl,
     });
     search.grant("run-1", "q");
     const request = { runId: "run-1", query: "q" };

@@ -7,7 +7,7 @@ import { Buffer } from "node:buffer";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { PORTABLE_TARGETS, WINDOWS_PORTABLE_SETUP_ASSET_NAME } from "../portable-runtime.mjs";
 import {
   FOLDER_RELEASE_TARGETS,
@@ -87,7 +87,7 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       ].join("\n");
 
       lastRun = runPublish({
-        npmBody: npmStub(viewBody),
+        npmBody: npmStub(viewBody, { recordPublishedArchive: true }),
         initState: { published: false },
       });
 
@@ -108,24 +108,43 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expect(distTagAdd).toBeGreaterThan(publishCall);
 
       // Publish carries the release-safety flags on the real command line.
-      const publishLine = lastRun.calls.find((l) => l.startsWith('npm ["publish"'));
-      expect(publishLine).toBe(
-        'npm ["publish",".","--access","public","--tag","latest","--registry","https://registry.npmjs.org/","--ignore-scripts"]',
-      );
+      const [, archive, ...flags] = JSON.parse(lastRun.calls[publishCall].slice("npm ".length));
+      expect(isAbsolute(archive)).toBe(true);
+      expect(basename(archive)).toBe("keiko-root.tgz");
+      expect(flags).toEqual([
+        "--access",
+        "public",
+        "--tag",
+        "latest",
+        "--registry",
+        "https://registry.npmjs.org/",
+        "--ignore-scripts",
+      ]);
+      expect(lastRun.qualifiedArchiveIntegrity).toMatch(/^sha512-[A-Za-z0-9+/]{86}==$/u);
+      expect(lastRun.state.publishedArchiveIntegrity).toBe(lastRun.qualifiedArchiveIntegrity);
+      expect(lastRun.state.publishedFromArchiveDirectory).toBe(true);
+      expect(lastRun.calls.some((line) => line.startsWith('npm ["pack"'))).toBe(false);
+      expect(lastRun.calls.some((line) => line.startsWith('npm ["run","prepack"'))).toBe(false);
       const publishCwdLine = lastRun.calls.find((line) => line.startsWith("npm-cwd "));
       expect(publishCwdLine).toBeDefined();
       const publishCwd = JSON.parse(publishCwdLine?.slice("npm-cwd ".length) ?? '""');
       expect(publishCwd).not.toBe(REPO_ROOT);
-      expect(publishCwd).toMatch(/keiko-publish-stage-[^/\\]+$/u);
       // A token publish carries no provenance attestation: npm can attest only where an OIDC
       // provider exists, and the unconditional flag killed every local operator publish (0.3.1).
 
       // The post-publish verification pass re-reads BOTH the version and the dist-tag.
       const versionEndpointReads = lastRun.calls.filter(isVersionEndpointCurl);
-      const versionViews = versionEndpointReads.length;
-      const distTagViews = lastRun.calls.filter(isDistTagView).length;
-      expect(versionViews).toBeGreaterThanOrEqual(2);
-      expect(distTagViews).toBeGreaterThanOrEqual(2);
+      const verificationCalls = lastRun.calls.slice(distTagAdd + 1);
+      const tagVerified = indexOfCall(verificationCalls, isDistTagView);
+      const versionVerified = indexOfCall(verificationCalls, isVersionEndpointCurl);
+      expect(tagVerified).toBeGreaterThanOrEqual(0);
+      expect(versionVerified).toBeGreaterThanOrEqual(0);
+      expect(
+        indexOfCall(
+          verificationCalls,
+          (line) => line.startsWith('npm ["view"') && line.includes('"dist.integrity"'),
+        ),
+      ).toBeGreaterThan(Math.max(tagVerified, versionVerified));
       expect(versionEndpointReads[0]).toContain('"--connect-timeout","5"');
       expect(versionEndpointReads[0]).toContain('"--max-time","15"');
 

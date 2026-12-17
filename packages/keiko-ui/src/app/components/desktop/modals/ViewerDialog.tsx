@@ -29,6 +29,8 @@ export interface ViewerDialogProps {
   readonly actions?: ReactNode;
   readonly closeLabel: string;
   readonly onClose: () => void;
+  /** A live return target if the element that opened this viewer disappears. */
+  readonly returnFocusFallback?: (() => HTMLElement | null) | undefined;
   readonly children: ReactNode;
   /** Optional bottom bar, for a notice or a final action such as Done. */
   readonly footer?: ReactNode;
@@ -113,7 +115,7 @@ function ViewerHeader({
   actions,
   closeLabel,
   onClose,
-}: Omit<ViewerDialogProps, "children" | "footer" | "testId"> & {
+}: Omit<ViewerDialogProps, "children" | "footer" | "testId" | "returnFocusFallback"> & {
   readonly titleId: string;
 }): ReactNode {
   return (
@@ -150,6 +152,7 @@ export function ViewerDialog({
   children,
   footer,
   testId,
+  returnFocusFallback,
   ...header
 }: ViewerDialogProps): ReactNode {
   const titleId = useId();
@@ -157,7 +160,11 @@ export function ViewerDialog({
   useCloseOnEscape(header.onClose);
   useDialogTabTrap(dialog);
   const initialFocusRef = useInitialFocus(dialog);
-  useModalInteractionLock({ initialFocusRef });
+  useModalInteractionLock({
+    initialFocusRef,
+    returnFocusFallback,
+    modalFocusScopeRef: dialog,
+  });
   useFocusLateScrollRegion(dialog);
   return createPortal(
     // A click beside the window closes it, as every other modal of the product does.

@@ -1,5 +1,6 @@
 import {
   callerAdmittedRequest,
+  observeTransportFailure,
   settleCallerAttempt,
   settleFailedCallerAttempt,
   onceCallerReservation,
@@ -29,10 +30,12 @@ import {
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import {
   ContextOverflowError,
+  completePartialStreamUsage,
   GatewayError,
   ProviderEmptyAnswerError,
   ProviderError,
   ProviderOutputExhaustedError,
+  retainDiscardedGatewayUsage,
   TransportError,
   UnknownModelError,
 } from "@oscharko-dev/keiko-security/errors/gateway";
@@ -45,7 +48,7 @@ import type {
   GatewayOutputRepairOutcome,
 } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import { GatewayPromptAdmission, ProviderPromptCounter } from "./gateway-prompt-admission.js";
-import { PromptCalibrationLedger } from "./prompt-calibration.js";
+import { knownPromptTokenCount, PromptCalibrationLedger } from "./prompt-calibration.js";
 import { findConfiguredCapability } from "./model-selection.js";
 import { carriedReasoning, SYNTHESIZED_TOOL_CALL_ID_PREFIX } from "./normalize.js";
 import { GatewayReasoningHistory } from "./reasoning-history.js";
@@ -121,8 +124,8 @@ export interface GatewaySpendBudget {
 }
 
 export interface GatewaySpendReservation {
-  /** Missing usage retains the full upper reservation, including cancellation or process loss. */
-  settle(usage: UsageMetadata | undefined): void;
+  /** Missing usage retains the upper reservation unless transport handoff never took place. */
+  settle(usage: UsageMetadata | undefined, dispatched?: false): void;
 }
 
 function completeTransportUsage(
@@ -378,10 +381,10 @@ function measuredCatalogFailureUsage(
   capability: ModelCapability,
   correlationId: string,
 ): UsageMetadata | undefined {
-  if (!(error instanceof GatewayToolCatalogError) || error.partialUsage === undefined) {
-    return undefined;
-  }
-  const { promptTokens, completionTokens } = error.partialUsage;
+  if (!(error instanceof GatewayToolCatalogError)) return undefined;
+  const usage = completePartialStreamUsage(error.partialUsage);
+  if (usage === undefined) return undefined;
+  const { promptTokens, completionTokens, totalPromptTokens, promptCacheLayoutAmbiguous } = usage;
   if (
     !Number.isSafeInteger(promptTokens) ||
     promptTokens < 0 ||
@@ -396,6 +399,8 @@ function measuredCatalogFailureUsage(
     completionTokens,
     latencyMs: 0,
     costClass: capability.costClass,
+    ...(totalPromptTokens === undefined ? {} : { totalPromptTokens }),
+    ...(promptCacheLayoutAmbiguous === undefined ? {} : { promptCacheLayoutAmbiguous }),
   };
 }
 
@@ -995,6 +1000,7 @@ interface DiscardedUsageTally {
   attemptCount: number;
   promptTokens: number;
   completionTokens: number;
+  unknownPromptCount?: number;
 }
 
 function emptyDiscardedUsage(): DiscardedUsageTally {
@@ -1005,11 +1011,15 @@ function emptyDiscardedUsage(): DiscardedUsageTally {
 // usage arrived (a refused connection, a silent attempt) adds nothing. Counts only, never content.
 function tallyDiscardedAttempt(tally: DiscardedUsageTally, failure: Error | undefined): void {
   if (!(failure instanceof GatewayError) || failure.partialUsage === undefined) return;
-  const { promptTokens, completionTokens } = failure.partialUsage;
-  if (!isTokenCount(promptTokens) || !isTokenCount(completionTokens)) return;
+  const usage = failure.partialUsage;
+  if (usage.unmeasuredTokens === "both") return;
+  const promptTokens = knownPromptTokenCount(usage);
+  const { completionTokens } = usage;
+  if (!isTokenCount(usage.promptTokens) || !isTokenCount(completionTokens)) return;
   if (promptTokens === 0 && completionTokens === 0) return;
   tally.attemptCount += 1;
-  tally.promptTokens += promptTokens;
+  if (promptTokens === undefined) tally.unknownPromptCount = (tally.unknownPromptCount ?? 0) + 1;
+  else tally.promptTokens += promptTokens;
   tally.completionTokens += completionTokens;
 }
 
@@ -1503,20 +1513,20 @@ function firstOutputOf(chunk: GatewayStreamChunk, elapsed: () => number): FirstO
 // A minimal usage projection carried on the stream-completed line — never the full UsageMetadata,
 // whose `requestId`/`latencyMs`/`costClass` are already on the envelope or on `extra` elsewhere.
 interface StreamTerminalUsage {
-  readonly promptTokens: number;
-  readonly completionTokens: number;
+  readonly promptTokens?: number;
+  readonly completionTokens?: number;
 }
 
-// Streaming usage is accumulated by the adapter from an optional provider-supplied final chunk
-// (OpenAI's `include_usage`); a provider that never sends one leaves both counts at their initial
-// zero. Zero counts are therefore not a measurement, they are the absence of one — logging them
-// would tell an operator "this call cost nothing", which is a stronger and false claim compared to
-// simply not printing a field the provider never supplied.
+// The normalized provider response carries measurement presence independently of the numeric values.
+// Omit each unmeasured field from the Activity Log and retain a reported zero.
 function streamUsageIfSupplied(usage: UsageMetadata | undefined): StreamTerminalUsage | undefined {
-  if (usage === undefined || (usage.promptTokens === 0 && usage.completionTokens === 0)) {
-    return undefined;
-  }
-  return { promptTokens: usage.promptTokens, completionTokens: usage.completionTokens };
+  if (usage === undefined || usage.unmeasuredTokens === "both") return undefined;
+  return {
+    ...(usage.unmeasuredTokens === "prompt" ? {} : { promptTokens: usage.promptTokens }),
+    ...(usage.unmeasuredTokens === "completion"
+      ? {}
+      : { completionTokens: usage.completionTokens }),
+  };
 }
 
 type StreamFinishReason = "stop" | "length" | "tool_calls" | "content_filter" | "unknown";
@@ -1600,11 +1610,13 @@ export class Gateway {
   private readonly promptCounter: ProviderPromptCounter;
   private readonly promptCalibration = new PromptCalibrationLedger();
   private readonly clock: Clock;
+  private readonly wallNow = (): number => this.clock.now();
   private readonly random: () => number;
   private readonly adapter: ProviderAdapter | undefined;
   private readonly fetchImpl: typeof fetch | undefined;
   private readonly providers: ReadonlyMap<string, ModelProviderConfig>;
   private readonly reasoningHistory: GatewayReasoningHistory;
+  private readonly offerPauses = new WeakMap<GatewaySendGate, WeakMap<object, CallPause>>();
   // Rejections a reasoning retry was granted for (#4351); read as the retried attempt prepares.
   private readonly reasoningGrants = new WeakMap<Error, ReasoningRepairKind>();
   private readonly breakers = new Map<string, CircuitBreaker>();
@@ -1619,7 +1631,7 @@ export class Gateway {
   ) {
     this.spendBudget = deps.spendBudget;
     this.clock = deps.clock ?? systemClock;
-    this.promptCounter = new ProviderPromptCounter(() => this.clock.now());
+    this.promptCounter = new ProviderPromptCounter(this.wallNow);
     this.random = deps.random ?? Math.random;
     this.adapter = deps.adapter;
     this.fetchImpl = deps.fetchImpl;
@@ -1628,7 +1640,7 @@ export class Gateway {
     );
     this.reasoningHistory =
       deps.reasoningHistorySource?.reasoningHistory ??
-      new GatewayReasoningHistory(this.log, () => this.clock.now());
+      new GatewayReasoningHistory(this.log, this.wallNow);
     this.configurationCorrelationId = deps.configurationCorrelationId;
     this.onContextWindowReported = deps.onContextWindowReported;
     this.providers = new Map(config.providers.map((p) => [p.modelId, p]));
@@ -1759,6 +1771,7 @@ export class Gateway {
       correlationId: ids.correlationId,
       log: this.log,
       now: () => callClock.now(),
+      catalogWallNow: this.wallNow,
       counter: this.promptCounter,
       calibration: this.promptCalibration,
       fetchImpl: this.fetchImpl,
@@ -1818,6 +1831,26 @@ export class Gateway {
     return { ...this.retryLabels(route, ids), announcer };
   }
 
+  // The sidecar's outer request keeps the same send gate and exact tool offer when it
+  // starts a corrective call. Neither a different gate nor a different offer inherits that hold.
+  private pauseFor(request: GatewayCallRequest): CallPause {
+    const { sendGate } = request;
+    const offer: unknown = request.toolCatalog;
+    if (sendGate === undefined || typeof offer !== "object" || offer === null)
+      return new CallPause(this.clock, sendGate);
+    let offers = this.offerPauses.get(sendGate);
+    if (offers === undefined) {
+      offers = new WeakMap<object, CallPause>();
+      this.offerPauses.set(sendGate, offers);
+    }
+    let pause = offers.get(offer);
+    if (pause === undefined) {
+      pause = new CallPause(this.clock, sendGate);
+      offers.set(offer, pause);
+    }
+    return pause;
+  }
+
   // A buffered call's attempt state, on the call's own clock (`CallPause`), which every budget and
   // tool offer of the call reads.
   private bufferedAttempt(
@@ -1826,7 +1859,7 @@ export class Gateway {
     ids: CallIds,
     requestId: string,
   ): BufferedChatAttempt {
-    const pause = new CallPause(this.clock, request.sendGate);
+    const pause = this.pauseFor(request);
     return {
       route,
       adapter: this.adapterFor(requestId, route, ids.correlationId, pause.clock),
@@ -1884,7 +1917,7 @@ export class Gateway {
   // A failed buffered call settles its evidence and returns the error the caller should see: after a
   // reasoning-restore retry, a second rejection is the ORIGINAL one (#4351).
   private settleBufferedFailure(
-    state: OutputRepairState,
+    state: BufferedChatAttempt["state"],
     ids: CallIds,
     route: RoutedCall,
     durationMs: number,
@@ -1894,6 +1927,7 @@ export class Gateway {
     this.endTurnUnless(request, route.provider);
     const surfaced = surfacedFailure(state, error);
     attachOutputRepair(surfaced, state);
+    retainDiscardedGatewayUsage(surfaced, state.discarded);
     this.settleFailedCall(ids, route, durationMs, surfaced);
     return surfaced;
   }
@@ -2058,7 +2092,7 @@ export class Gateway {
     const maxOutputTokens = request.maxOutputTokens ?? profile.reservedOutputTokens;
     const tools = createGatewayToolCatalogBridge(
       request,
-      (): number => callClock.now(),
+      { offerNow: (): number => callClock.now(), wallNow: this.wallNow },
       withCorrelationId(this.log, correlationId),
       false,
     ).tools;
@@ -2144,6 +2178,7 @@ export class Gateway {
       this.endTurnUnless(state.prepared, route.provider);
       const surfaced = surfacedFailure(state.outputRepair, error);
       attachOutputRepair(surfaced, state.outputRepair);
+      retainDiscardedGatewayUsage(surfaced, state.attempts.discarded);
       this.failStream(ids, route, chunkCount, elapsed(), surfaced);
     } finally {
       admission.settle("non-provider-fault");
@@ -2214,7 +2249,7 @@ export class Gateway {
     const prepared = this.prepareRequest(request, route.capability);
     const ids = callIds(randomUUID(), prepared);
     bindParentCorrelation(this.parentCorrelations, ids);
-    const pause = new CallPause(this.clock, prepared.sendGate);
+    const pause = this.pauseFor(prepared);
     const start = pause.clock.now();
     const elapsed = logTimer();
     const adapter = this.adapterFor(ids.requestId, route, ids.correlationId, pause.clock);
@@ -3068,7 +3103,7 @@ export class Gateway {
     correlationId: string,
     attemptState: CorrectionAdmission,
   ): ReturnType<Gateway["reserveAdapterAttempt"]> {
-    let dispatched = false;
+    let providerAttemptObserved = false;
     const redispatch: AttemptAnnouncement =
       this.outageWindowMs(request) > 0 ? "retries-failed" : undefined;
     const reserve = (
@@ -3086,7 +3121,7 @@ export class Gateway {
         capability,
         correlationId,
         (observed): void => {
-          dispatched ||= observed;
+          providerAttemptObserved ||= observed;
         },
         announced,
         input.promptTokens,
@@ -3097,10 +3132,13 @@ export class Gateway {
         ...request,
         attemptAdmission: reserve,
         [transportAttemptAdmission]: reserve,
+        [observeTransportFailure]: (): void => {
+          providerAttemptObserved = true;
+        },
       },
       callerReservation: undefined,
       reservation: undefined,
-      dispatchObserved: (): boolean => dispatched,
+      dispatchObserved: (): boolean => providerAttemptObserved,
     };
   }
 
@@ -3128,7 +3166,8 @@ export class Gateway {
       settle(usage, dispatched, outputState): void {
         observeDispatch(dispatched);
         try {
-          spend?.settle(completeTransportUsage(usage));
+          if (dispatched) spend?.settle(completeTransportUsage(usage));
+          else spend?.settle(undefined, false);
         } finally {
           settleCallerAttempt(caller, usage, dispatched, outputState);
         }
@@ -3163,9 +3202,9 @@ export class Gateway {
     };
   }
 
-  // A held caller waits at its gate before it asks the breaker, so it never occupies an admission,
-  // a half-open probe included, while it is held; the wait is out of every budget (`CallPause`).
-  private async providerAdmission(
+  // The breaker observes the caller's gate before claiming an admission and while it waits for
+  // one. Its shared cooldown stays on the provider clock, while the caller's budget can pause.
+  private providerAdmission(
     provider: ModelProviderConfig,
     request: GatewayCallRequest,
     pause: CallPause,
@@ -3173,11 +3212,11 @@ export class Gateway {
     previousError?: Error,
     announcer?: RetryAnnouncer,
   ): ReturnType<CircuitBreaker["waitForAdmission"]> {
-    await pause.released(request.cancellationSignal);
     return this.breakerFor(provider).waitForAdmission({
       remainingMs: wait.remainingMs,
       previousError,
       signal: request.cancellationSignal,
+      pause,
       correlationId: wait.correlationId,
       jitterMs: (): number => Math.max(1, Math.round(provider.retryBaseDelayMs * this.random())),
       retryPolicy: this.retryPolicy(request),
@@ -3285,7 +3324,7 @@ export class Gateway {
         costClass: route.capability.costClass,
         compatibilityMemoScope: route.compatibilityMemoScope,
         compatibilityCallScope: {},
-        now: this.clock.now,
+        now: this.wallNow,
         catalogNow: (): number => callClock.now(),
         fetchImpl: this.fetchImpl,
         log: this.log,

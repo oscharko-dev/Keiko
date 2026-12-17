@@ -5,6 +5,7 @@ import {
   mcpToolAction,
   mcpToolActions,
   isMcpToolActionName,
+  parseCodingWorkbenchRuntimeMcpChannelPayload,
   parseMcpServerRegistry,
   parseMcpSettingsUpdate,
   type McpServerDefinition,
@@ -307,6 +308,25 @@ describe("private MCP registry generation", () => {
         secrets: {},
         generation,
       }),
+    ).toBeUndefined();
+  });
+});
+
+describe("the Workbench MCP list channel", () => {
+  it("preserves an unavailable paired read and distinguishes an empty or unpaired list", () => {
+    const unavailable = { session: "active", servers: "unavailable" };
+    expect(parseCodingWorkbenchRuntimeMcpChannelPayload(unavailable)).toEqual(unavailable);
+    expect(parseCodingWorkbenchRuntimeMcpChannelPayload({ session: "active" })).toEqual({
+      session: "active",
+    });
+    expect(parseCodingWorkbenchRuntimeMcpChannelPayload({ session: "unpaired" })).toEqual({
+      session: "unpaired",
+    });
+    expect(
+      parseCodingWorkbenchRuntimeMcpChannelPayload({ session: "unpaired", servers: "unavailable" }),
+    ).toBeUndefined();
+    expect(
+      parseCodingWorkbenchRuntimeMcpChannelPayload({ session: "active", servers: "failed" }),
     ).toBeUndefined();
   });
 });

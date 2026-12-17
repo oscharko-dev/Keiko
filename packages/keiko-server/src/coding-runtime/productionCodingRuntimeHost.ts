@@ -182,8 +182,8 @@ export interface CodingRuntimeTaskDispatcher {
     | ((runId: string, correlationId?: string) => Promise<CodingRuntimeMentionables | undefined>)
     | undefined;
   /**
-   * A live native run's MCP servers and the human's OAuth authorization of one (#3903 AC3). Each
-   * call names its run; one that offers none answers `undefined` or `unavailable`. Never rejects.
+   * A live run's admitted MCP status and native OAuth authorization (#3903 AC3). Each call names
+   * its run; a run without the capability answers `undefined` or `unavailable`. Never rejects.
    */
   readonly mcpAuthorization?: OpenCodeMcpAuthorizationRunPort | undefined;
   /**

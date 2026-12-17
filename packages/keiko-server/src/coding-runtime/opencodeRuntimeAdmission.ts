@@ -85,6 +85,13 @@ const OPENCODE_RUNTIME_ADMISSION_OPERATION = defineActivityLogOperation({
     // that runs and which one each other copy carried (#4698 review).
     keyId: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
     approvalSha256: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+    target: {
+      type: "string",
+      dataClass: "safe-platform-class",
+      required: false,
+      values: ["macos-arm64", "macos-x64", "windows-x64"],
+    },
+    upstreamVersion: { type: "string", dataClass: "safe-version", required: false, maxLength: 64 },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
   },
@@ -101,6 +108,8 @@ const OPENCODE_RUNTIME_ADMISSION_OPERATION = defineActivityLogOperation({
 export interface SignedRuntimeApprovalIdentity {
   readonly keyId: string;
   readonly sha256: string;
+  readonly target: NpmLaneOpenCodeTarget;
+  readonly upstreamVersion: string;
 }
 
 function recordAdmission(
@@ -123,7 +132,12 @@ function recordAdmission(
         ...(reason === undefined ? {} : { reason }),
         ...(approval === undefined
           ? {}
-          : { keyId: approval.keyId, approvalSha256: approval.sha256 }),
+          : {
+              keyId: approval.keyId,
+              approvalSha256: approval.sha256,
+              target: approval.target,
+              upstreamVersion: approval.upstreamVersion,
+            }),
       },
     ),
   );

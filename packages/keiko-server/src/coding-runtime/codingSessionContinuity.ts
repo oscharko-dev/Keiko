@@ -17,6 +17,7 @@ import {
   createRetainedSessionStore,
   retainedSessionKey,
   type RetainedMemoryProvenance,
+  type RetainedMemoryRefusal,
   type RetainedMemoryUse,
   type RetainedSessionStore,
   type RetentionAuditCheck,
@@ -67,6 +68,7 @@ export type ContinuityReason =
   | "no-session"
   | "no-task"
   | "no-retained-state"
+  | "wake-predecessor-fenced"
   | "expired"
   | "integrity-failed"
   | "version-changed"
@@ -88,8 +90,7 @@ export type ContinuityReason =
   | "fork-boundary-unresolved"
   | "fork-failed"
   | "move-failed"
-  | "memory-withdrawn"
-  | "memory-provenance-unknown"
+  | RetainedMemoryRefusal
   /** Retention leaves the entry of a task whose scheduled wake was blocked as it was. */
   | "wake-blocked"
   /** The lease write could not prove whether the wake permitted the runtime to fire. */
@@ -155,7 +156,7 @@ export function memoryContinuationRefusal(
   memory: SessionMemoryContinuity | undefined,
   provenance: RetainedMemoryProvenance | undefined,
   scopes: readonly MemoryScope[],
-): "memory-withdrawn" | "memory-provenance-unknown" | undefined {
+): RetainedMemoryRefusal | undefined {
   if (provenance?.complete !== true) return "memory-provenance-unknown";
   if (provenance.memories.length === 0) return undefined;
   if (memory === undefined || scopes.length === 0) return "memory-withdrawn";
@@ -173,6 +174,7 @@ const FRESH_SESSION_NOTICES: Readonly<
   disabled: null,
   "not-native-profile": null,
   "no-retained-state": "previous-session-not-kept",
+  "wake-predecessor-fenced": "wake-predecessor-fenced",
   "not-succeeded": "previous-session-not-kept",
   "no-session": "previous-session-not-kept",
   "no-task": "previous-session-not-kept",
@@ -436,6 +438,7 @@ const SESSION_CONTINUITY_OPERATION = defineActivityLogOperation({
         "no-session",
         "no-task",
         "no-retained-state",
+        "wake-predecessor-fenced",
         "expired",
         "integrity-failed",
         "version-changed",

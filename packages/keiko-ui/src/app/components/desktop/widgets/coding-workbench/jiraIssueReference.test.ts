@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PodChoice } from "../../useJiraPodChoices";
-import { jiraIssueSuggestion } from "./jiraIssueReference";
+import { jiraIssueSuggestion as suggestFromCatalog } from "./jiraIssueReference";
 
 const acme: PodChoice = {
   id: "pod-acme",
@@ -21,7 +21,24 @@ const offline: PodChoice = {
   baseUrl: "https://off.test",
 };
 
+function jiraIssueSuggestion(
+  draft: string,
+  pods: Parameters<typeof suggestFromCatalog>[1]["pods"],
+  boundPodId: string | undefined,
+): ReturnType<typeof suggestFromCatalog> {
+  return suggestFromCatalog(draft, { pods, loading: false, failed: false }, boundPodId);
+}
+
 describe("jiraIssueSuggestion", () => {
+  it.each([
+    { loading: true, failed: false },
+    { loading: false, failed: true },
+  ])("offers no choice from unconfirmed Jira rows", (state) => {
+    expect(
+      suggestFromCatalog("Fix Jira APP-12", { pods: [acme], ...state }, undefined),
+    ).toBeUndefined();
+  });
+
   it("names the Pod whose site a pasted issue link belongs to", () => {
     expect(
       jiraIssueSuggestion("Fix https://ctx.test/jira/browse/PAY-42 please", [acme, ctx], undefined),
@@ -33,6 +50,33 @@ describe("jiraIssueSuggestion", () => {
         undefined,
       ),
     ).toEqual({ key: "OPS-7", pod: acme });
+  });
+
+  it.each([
+    ["Please investigate https://ctx.test/jira/browse/PAY-42.", "PAY-42", ctx],
+    ["See (https://ctx.test/jira/browse/PAY-42!), then report back.", "PAY-42", ctx],
+    ["See “https://ctx.test/jira/browse/PAY-42…” for the details.", "PAY-42", ctx],
+    ["Siehe „https://ctx.test/jira/browse/PAY-42“ für Details.", "PAY-42", ctx],
+    ["Siehe ‚https://ctx.test/jira/browse/PAY-42‘ für Details.", "PAY-42", ctx],
+    ["Siehe »https://ctx.test/jira/browse/PAY-42« für Details.", "PAY-42", ctx],
+    ["Siehe ›https://ctx.test/jira/browse/PAY-42‹ für Details.", "PAY-42", ctx],
+    [
+      "Link https://jira.acme.test/secure/RapidBoard.jspa?selectedIssue=OPS-7, please.",
+      "OPS-7",
+      acme,
+    ],
+  ])("recognizes the issue link in %s", (draft, key, pod) => {
+    expect(jiraIssueSuggestion(draft, [acme, ctx], undefined)).toEqual({ key, pod });
+  });
+
+  it.each([
+    "https://jira.acme.test/browse/APP-12.more.",
+    "https://jira.acme.test/browse/APP-12%2E.",
+    "https://jira.acme.test/secure/RapidBoard.jspa?selectedIssue=APP-12%2E.",
+    "https://jira.acme.test/browse/APP-0.",
+    "https://jira.acme.test.other.test/browse/APP-12.",
+  ])("keeps the exact issue key and site checks for %s", (draft) => {
+    expect(jiraIssueSuggestion(draft, [acme], undefined)).toBeUndefined();
   });
 
   it("names the most specific site whatever the catalog order, and leaves a tie to the person", () => {
@@ -150,5 +194,25 @@ describe("jiraIssueSuggestion", () => {
       "PAY-42",
     );
     expect(jiraIssueSuggestion(`${filler}Implement ${link}`, [acme], undefined)).toBeUndefined();
+  });
+
+  it("uses the original token boundary for a URL ending at the scan limit", () => {
+    const link = "https://ctx.test/jira/browse/PAY-42.";
+    const text = " ".repeat(4096 - link.length) + link;
+    expect(jiraIssueSuggestion(text + "more.", [ctx], undefined)).toBeUndefined();
+    expect(jiraIssueSuggestion(text + " for details.", [ctx], undefined)).toEqual({
+      key: "PAY-42",
+      pod: ctx,
+    });
+  });
+
+  it("requires the whole key when an explicit Jira phrase reaches the scan limit", () => {
+    const issue = "Jira APP-12";
+    const text = " ".repeat(4096 - issue.length) + issue;
+    expect(jiraIssueSuggestion(text + "more.", [acme], undefined)).toBeUndefined();
+    expect(jiraIssueSuggestion(text + " for details.", [acme], undefined)).toEqual({
+      key: "APP-12",
+      pod: acme,
+    });
   });
 });

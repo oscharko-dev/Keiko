@@ -15,6 +15,7 @@ import type { MemoryRetrievalRequest } from "@oscharko-dev/keiko-memory-retrieva
 
 import type { UiHandlerDeps } from "./index.js";
 import type { RouteContext } from "./routes.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const { requests, signalsMock } = vi.hoisted(() => ({
   requests: [] as unknown[],
@@ -77,7 +78,7 @@ function setup(): { readonly deps: UiHandlerDeps; readonly body: unknown } {
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => undefined,
-    store: createInMemoryUiStore(),
+    store: withMemoryAllowed(createInMemoryUiStore()),
     memoryVault: vault,
   } as UiHandlerDeps;
   const projectPath = mkdtempSync(join(realpathSync(tmpdir()), "keiko-conv-floor-chat-"));

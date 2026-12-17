@@ -72,7 +72,11 @@ export function holdWorkbenchCheckout(repositoryRoot: string): (() => void) | un
  */
 export function runUsesWorkspace(block: WorkspaceSelectionBlock | undefined): boolean {
   if (block === undefined) return false;
-  return block.cause !== "runtime-slot-held" || block.undoWindowOpen === true;
+  return (
+    block.cause !== "runtime-slot-held" ||
+    block.undoWindowOpen === true ||
+    block.undoWindowClosing === true
+  );
 }
 
 /** Whether the production run registry owns this physical checkout. */

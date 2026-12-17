@@ -6,13 +6,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   importGraphReachesDist,
   providesBuiltPackages,
-  repositoryScriptsIn,
   rootPackageScripts,
+  unbuiltPackageConsumersIn,
   workflowJobs,
 } from "./workflow-script-graph.mjs";
 
 // Every job installs with `npm ci --ignore-scripts`, which builds nothing, so a step that loads
-// packages/*/dist needs an earlier step of its own job that builds it. The previous walker followed
+// packages/*/dist needs an earlier build of its own job, either in another step or an ordered
+// npm script chain. The previous walker followed
 // relative imports only and guarded two Linux jobs. On the v1.0.0 release, 2026-09-14, `assemble`
 // died with ERR_MODULE_NOT_FOUND on @oscharko-dev/keiko-contracts, which it reaches through the
 // qualification producers. Walking workspace package specifiers as well showed that release.yml's
@@ -28,11 +29,9 @@ describe("built workspace packages in every workflow job", () => {
       const steps = job.steps ?? [];
       const providerAt = steps.findIndex((step) => providesBuiltPackages(step.run, scripts));
       steps.forEach((step, index) => {
-        for (const script of repositoryScriptsIn(step.run ?? "", scripts)) {
-          if (!importGraphReachesDist(script)) continue;
-          if (providerAt < 0 || providerAt >= index) {
-            missing.push(`${file} ${name}: "${String(step.name)}" runs ${script}`);
-          }
+        if (providerAt >= 0 && providerAt < index) return;
+        for (const script of unbuiltPackageConsumersIn(step.run, scripts)) {
+          missing.push(`${file} ${name}: "${String(step.name)}" runs ${script}`);
         }
       });
     }
@@ -189,5 +188,34 @@ describe("the import walk and build detection the pin relies on", () => {
     expect(providesBuiltPackages("npm run lint", scripts)).toBe(false);
     expect(providesBuiltPackages('npm run release:publish -- --tag "$TAG"', scripts)).toBe(false);
     expect(providesBuiltPackages(undefined, scripts)).toBe(false);
+  });
+
+  it.each([
+    ["builds before invoking a nested consumer", "npm run build && npm run gate", []],
+    [
+      "refuses a nested consumer before the build",
+      "npm run gate && npm run build",
+      ["scripts/build-ui.mjs"],
+    ],
+    [
+      "refuses a quoted build",
+      'echo "npm run build && npm run build" && npm run gate',
+      ["scripts/build-ui.mjs"],
+    ],
+    [
+      "refuses a consumer after cleaning",
+      "npm run build && npm run clean && npm run gate",
+      ["scripts/build-ui.mjs"],
+    ],
+  ])("%s in a single npm step", (_name, prepack, missing) => {
+    const scripts = {
+      prepack,
+      build: "npm run build:packages",
+      "build:packages": "node scripts/build-packages.mjs",
+      clean: "node scripts/clean.mjs",
+      gate: "npm run build:ui",
+      "build:ui": "node scripts/build-ui.mjs",
+    };
+    expect(unbuiltPackageConsumersIn("npm run prepack", scripts)).toEqual(missing);
   });
 });

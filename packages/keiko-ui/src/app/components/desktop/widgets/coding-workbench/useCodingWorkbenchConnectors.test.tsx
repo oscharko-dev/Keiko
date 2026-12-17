@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { AtlassianConnectorMetadata } from "@/lib/atlassian-connectors-api";
 
-import type { McpServerChoice } from "../../useMcpServerChoices";
+import type { McpServerCatalogStatus, McpServerChoice } from "../../useMcpServerChoices";
 import { offeredCodingWorkbenchPodTools } from "@/lib/coding-workbench-live-state";
 import { useCodingWorkbenchConnectors, withPodTools } from "./useCodingWorkbenchConnectors";
 
@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
     servers: [] as readonly McpServerChoice[],
     loading: false,
     failed: false,
+    catalogStatus: "confirmed" as McpServerCatalogStatus,
+    admitMappedPick: vi.fn<(name: string) => boolean>(),
     reload: vi.fn(),
   },
 }));
@@ -62,12 +64,20 @@ beforeEach(() => {
   github.list.mockResolvedValue([]);
   mocks.servers = {
     servers: [
-      { name: "wiki", state: "connected" },
-      { name: "build", state: "idle" },
-      { name: "alpha", state: "idle" },
+      { name: "wiki", state: "connected", mappedEligibility: "eligible" },
+      { name: "build", state: "idle", mappedEligibility: "eligible" },
+      { name: "alpha", state: "idle", mappedEligibility: "eligible" },
     ],
     loading: false,
     failed: false,
+    catalogStatus: "confirmed",
+    admitMappedPick: vi.fn(
+      (name: string): boolean =>
+        mocks.servers.catalogStatus === "confirmed" &&
+        mocks.servers.servers.some(
+          (server) => server.name === name && server.mappedEligibility === "eligible",
+        ),
+    ),
     reload: vi.fn(),
   };
 });
@@ -245,10 +255,41 @@ describe("the Jira Pod the person picks for the next run", () => {
     act(() => result.current.menu.onJiraAdministrationChange?.(true));
     expect(result.current.connectorScopes).toBeUndefined();
     act(() => result.current.menu.onOpen?.());
-    await waitFor(() => expect(result.current.menu.failed).toBe(false));
+    await waitFor(() => expect(result.current.menu.podsLoading).toBe(false));
     act(() => result.current.menu.onJiraAdministrationChange?.(true));
     expect(result.current.jiraPodId).toBe(READY_POD);
     expect(result.current.connectorScopes).toEqual(["issue-tracker.admin"]);
+  });
+
+  it("admits neither stale picks nor stale grants after Retry begins, and still allows clearing", async () => {
+    const choices = [pod(READY_POD, "Acme Jira"), pod(OTHER_POD, "Other Jira")];
+    const list = vi.fn(() => Promise.resolve(choices));
+    const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
+    await waitFor(() => expect(result.current.menu.pods).toHaveLength(2));
+    act(() => result.current.menu.onPodChange(READY_POD));
+    const previous = result.current.menu;
+    let confirm!: (pods: AtlassianConnectorMetadata[]) => void;
+    list.mockReturnValueOnce(
+      new Promise((resolve) => {
+        confirm = resolve;
+      }),
+    );
+    act(() => {
+      previous.onRetryPods?.();
+      previous.onPodChange(OTHER_POD);
+      previous.onJiraAdministrationChange?.(true);
+    });
+
+    expect(result.current.menu.podsLoading).toBe(true);
+    expect(result.current.jiraPodId).toBe(READY_POD);
+    expect(result.current.connectorScopes).toBeUndefined();
+    act(() => result.current.menu.onPodChange(null));
+    expect(result.current.jiraPodId).toBeUndefined();
+
+    await act(async () => confirm(choices));
+    expect(result.current.menu.podsLoading).toBe(false);
+    act(() => result.current.menu.onPodChange(OTHER_POD));
+    expect(result.current.jiraPodId).toBe(OTHER_POD);
   });
 
   it("drops a pick that a list read without failure no longer names", async () => {
@@ -317,6 +358,47 @@ describe("the MCP servers the person picks for the next run", () => {
 
     act(() => result.current.menu.onServersChange([]));
 
+    expect(result.current.mcpServers).toEqual([]);
+  });
+
+  it("clears configured picks on an unavailable runtime while keeping the other connector rows", async () => {
+    type Policy = NonNullable<Parameters<typeof useCodingWorkbenchConnectors>[1]>;
+    const pods = (): Promise<AtlassianConnectorMetadata[]> =>
+      Promise.resolve([pod(READY_POD, "Acme Jira")]);
+    const { result, rerender } = renderHook(
+      (policy: Policy) => useCodingWorkbenchConnectors(pods, policy),
+      { initialProps: "explicit" as Policy },
+    );
+    await waitFor(() => expect(result.current.menu.pods).toHaveLength(1));
+    act(() => result.current.menu.onServersChange(["wiki"]));
+    expect(result.current.mcpServers).toEqual(["wiki"]);
+
+    rerender("unavailable");
+    expect(result.current.menu.configuredMcpSelection).toBe("unavailable");
+    expect(result.current.mcpServers).toEqual([]);
+    expect(result.current.menu.pods[0]?.id).toBe(READY_POD);
+    act(() => result.current.menu.onServersChange(["build"]));
+    expect(result.current.mcpServers).toEqual([]);
+    act(() => result.current.menu.onOpen?.());
+    expect(mocks.servers.reload).not.toHaveBeenCalled();
+
+    rerender("explicit");
+    expect(result.current.mcpServers).toEqual([]);
+    expect(result.current.menu.configuredMcpSelection).toBe("explicit");
+  });
+
+  it("uses the current mapped catalog for additions through a saved chooser callback", async () => {
+    const { result } = renderHook(() => useCodingWorkbenchConnectors(list, "explicit"));
+    await waitFor(() => expect(result.current.menu.loading).toBe(false));
+    const update = result.current.menu.onServersChange;
+    act(() => update(["wiki"]));
+    expect(result.current.mcpServers).toEqual(["wiki"]);
+
+    mocks.servers.catalogStatus = "checking";
+    act(() => update(["wiki", "build"]));
+    expect(result.current.mcpServers).toEqual(["wiki"]);
+
+    act(() => update(["build"]));
     expect(result.current.mcpServers).toEqual([]);
   });
 

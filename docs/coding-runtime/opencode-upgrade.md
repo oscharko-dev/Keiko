@@ -84,32 +84,48 @@ The owner's steps:
    report must show an unchanged protocol surface digest; a changed one needs a regular upgrade.
    Then build the runtime packages with `node scripts/build-coding-runtime-npm-package.mjs`. This
    checkout now carries the new pin, so it cannot sign: its build refuses the release it just staged.
-3. Qualify the release against the unchanged shipping build, never against the scratch build. In a
-   second, separate, unmodified checkout of the Keiko version that installations run (its release
-   tag), built with `npm ci && npm run build:packages`, qualify each runtime package the scratch
-   checkout built:
-   `node scripts/opencode-runtime-approval.mjs qualify /absolute/path/to/scratch/<package-dir> --upstream-version <v> --commit <sha> --raw-schema-sha256 <hex> --protocol-surface-sha256 <hex> --receipt <receipt-file>`.
-   It runs every `opencode*.real.test.ts` suite of this build on the OpenCode inside that package
-   (`KEIKO_OPENCODE_REAL_BINARY` and `KEIKO_OPENCODE_REAL_RESOURCE_ROOT` set to its payload), with
-   the candidate's identity (`KEIKO_OPENCODE_REAL_CANDIDATE_VERSION`, `_COMMIT`,
-   `_RAW_SCHEMA_SHA256`) and every write flag cleared. The suites refuse a partial identity or a
-   version that is not newer than the pin, and before any check they prove that the binary
-   reports exactly that version and serves the pin's protocol surface
-   (`src/test-support/opencode-real-binary-identity.ts`). The candidate is then mapped onto the
-   pin's contracts as a signed approval maps it, so the shipping build's own fixtures, launch
-   profile, hooks, tool semantics, persistence guard and retention contract judge the new binary. An unchanged HTTP
-   digest does not prove any of those; a new SQLite table, for example, keeps the digest and is
-   still refused by the shipping retention guard. Every suite must pass unchanged. Only then does
-   `qualify` write the body-free receipt: the package and target, the candidate, the payload
-   digests the suites ran on (read again after they finished), the pin and protocol surface it was
-   qualified against, this checkout's commit and the test counts. A release that
-   needs a Keiko adapter, fixture or persistence change is not a signed update: it takes the
-   regular release path of section 2.
-4. Sign, verify and pack in that same shipping checkout, built as above. Its pin is the one the approval is
-   qualified against. For each package, pass the absolute path of the package staged in the scratch
-   checkout and its qualification receipt; `sign` refuses a receipt that names another package,
-   candidate, pin or checkout commit, or payload digests the package no longer has, so bytes
-   rebuilt after qualification are never signed as the qualified ones:
+3. Start the `Qualify a signed OpenCode update` workflow on the shipping Keiko release tag.
+   Select the native target and provide the staging run ID, the artifact ID containing its one npm
+   tarball and the reviewed tarball SHA-256. Also provide the upstream version, commit, raw OpenAPI
+   SHA-256 and protocol surface SHA-256. The workflow qualifies the candidate from that artifact
+   with the unmodified shipping checkout and hands the exact receipt to its separate attestation job.
+   Download `qualification.json` from the successful run and retain its original bytes.
+   The Windows receipt binds both the candidate executable tree and the compiled supervisor's image.
+
+   | Verified host                      | Required coverage                                                                                                                                                                                                                                                                                       |
+   | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | Apple silicon macOS, ARM64 Node.js | Real service inventory and retained sessions, both cross-root and resumed. Native child lifecycle, delivery, filesystem, formatting, media input, project boundary, prompt inputs, qualification, repository items, revert and pinned ripgrep, plus the composed runtime suite.                         |
+   | Intel macOS, x64 Node.js           | The same real-binary and Seatbelt coverage, using the Intel target's ripgrep.                                                                                                                                                                                                                           |
+   | Windows x64, x64 Node.js           | Real service inventory and retained sessions, both cross-root and resumed. The exact candidate must reach readiness and complete a synthetic model turn through the shipping Workbench BFF, supervisor, and AppContainer pipe relay. A separate confinement probe exercises the same pinned supervisor. |
+
+   On the Windows runner, the workflow first restores the mount manager entry that stock Windows 11
+   gives application containers and GitHub's server images lack (ADR-0043, "Mount manager access").
+   The receipt therefore covers hosts with that entry; the others are tracked in
+   [#4774](https://github.com/oscharko-dev/Keiko/issues/4774).
+
+   The tool verifies the processor and Node.js architecture. Each required Vitest file must
+   report passing assertions. The previous binary and opt-in credential canaries can be skipped.
+   The real-binary suites receive the package's executable and candidate identity with fixture
+   write flags cleared. They prove the exact candidate version and the pin's protocol surface
+   using `src/test-support/opencode-real-binary-identity.ts`. Retention, launch or tool contract
+   changes can still cause the suites to fail after the protocol check passes. A candidate that
+   needs a Keiko adapter, fixture or persistence change takes the regular release path in section 2.
+
+   The body-free receipt records the verified host target, exact suite names and results, candidate
+   and payload digests, shipping pin and checkout commit. The Windows receipt also binds its
+   confinement result to the verified supervisor digest. A legacy aggregate receipt needs a new
+   qualification run.
+
+4. Sign and verify on the Mac that holds the owner key. Use a built, unmodified checkout of the
+   same shipping commit as the qualification host. Install GitHub CLI 2.102.0 or later so the
+   verification enforces the exact signer workflow and source ref.
+   [GitHub CLI signer-workflow advisory](https://github.com/cli/cli/security/advisories/GHSA-wjmr-j3rp-mh2g)
+   [GitHub CLI source-ref advisory](https://github.com/cli/cli/security/advisories/GHSA-4mq3-hpgx-9cx8)
+   For each package, pass its absolute path and
+   the receipt from its native run. Signing verifies the host target, required suite evidence,
+   candidate, pin, commit and current payload digests. It uses authenticated `gh` to verify the
+   exact receipt against the approved GitHub-hosted workflow at that shipping tag and commit before
+   accessing the owner key:
    `node scripts/opencode-runtime-approval.mjs sign /absolute/path/to/scratch/<package-dir> --upstream-version <v> --commit <sha> --raw-schema-sha256 <hex> --protocol-surface-sha256 <hex> --qualification <receipt-file>`.
    Then run the publication check `verify /absolute/path/to/scratch/<package-dir>`. `verify` runs
    the shipping build's own package admission (`judgeNpmLaneRuntimePackage`, the one discovery

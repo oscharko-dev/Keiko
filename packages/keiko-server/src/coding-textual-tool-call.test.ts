@@ -70,6 +70,11 @@ describe("detectTextualToolCall", () => {
       "json-call",
     ],
     [
+      "a tool label followed by fence metadata",
+      '```XML filename=example.xml\n{"name":"read","arguments":{"path":"a.ts"}}\n```',
+      "json-call",
+    ],
+    [
       "a bare OpenAI-shaped JSON call",
       `{"type":"function","function":{"name":"shell","arguments":{}}}`,
       "json-call",
@@ -98,6 +103,14 @@ describe("detectTextualToolCall", () => {
     [
       "a json-labelled fence showing a call, even as the whole answer",
       '```json\n{"name":"shell","arguments":{"command":"ls"}}\n```',
+    ],
+    [
+      "a hyphenated XML example label",
+      '```xml-demo\n{"name":"read","arguments":{"path":"a.ts"}}\n```',
+    ],
+    [
+      "a punctuated XML example label",
+      '```{.xml}\n{"name":"read","arguments":{"path":"a.ts"}}\n```',
     ],
     [
       "a one-line json fence showing a call",
@@ -305,9 +318,19 @@ describe("a discarded response that already carries discarded attempts", () => {
     const tally = { attemptCount: 0, promptTokens: 0, completionTokens: 0 };
     foldDiscardedAttempt(tally, {
       usage,
-      discardedAttemptUsage: { attemptCount: 2, promptTokens: 7, completionTokens: 3 },
+      discardedAttemptUsage: {
+        attemptCount: 2,
+        promptTokens: 7,
+        completionTokens: 3,
+        unknownPromptCount: 1,
+      },
     });
-    expect(tally).toEqual({ attemptCount: 3, promptTokens: 17, completionTokens: 5 });
+    expect(tally).toEqual({
+      attemptCount: 3,
+      promptTokens: 17,
+      completionTokens: 5,
+      unknownPromptCount: 1,
+    });
   });
 });
 
@@ -554,7 +577,7 @@ describe("LiveTextHold", () => {
 
   it("holds a preface followed by a fence or an object, and waits for a tag name to finish", () => {
     const fence = new LiveTextHold(true, TOOLS);
-    expect(fence.push('Sure:\n```json\n{"name":"shell"}\n```')).toBe("");
+    expect(fence.push('Sure:\n```tool\n{"name":"shell"}\n```')).toBe("");
     expect(fence.isHolding).toBe(true);
     const split = new LiveTextHold(true, TOOLS);
     expect(split.push("Ok.\n<s")).toBe("");
@@ -593,17 +616,30 @@ describe("LiveTextHold", () => {
     expect(later.push("then <div>")).toBe("Ok.\n   \n\nthen <div>");
   });
 
-  it("streams an ordinary code block once its first content line is visible", () => {
+  it("streams a prefaced ordinary code block once its opening line is complete", () => {
     const hold = new LiveTextHold(true, TOOLS);
-    expect(hold.push("Here is the code:\n```js\n")).toBe("");
-    expect(hold.push("const x = 1;")).toBe("Here is the code:\n```js\nconst x = 1;");
+    const opening = "Here is the code:\n```js\n";
+    expect(hold.push(opening)).toBe(opening);
+    expect(hold.push("const x = 1;")).toBe("const x = 1;");
     expect(hold.isHolding).toBe(false);
     expect(hold.push("\n```")).toBe("\n```");
   });
 
+  it.each(["```typescript", "```xml-demo", "```{.xml}", "```json", "~~~xml"])(
+    "streams a code-first %s fence before its body arrives",
+    (opening) => {
+      const hold = new LiveTextHold(true, TOOLS);
+      expect(hold.push(opening.slice(0, 2))).toBe("");
+      expect(hold.push(opening.slice(2))).toBe("");
+      expect(hold.push("\n")).toBe(`${opening}\n`);
+      expect(hold.push('<read path="example.txt"/>')).toBe('<read path="example.txt"/>');
+      expect(hold.isHolding).toBe(false);
+    },
+  );
+
   it("keeps holding a preface followed by a fenced or bare tool-call object", () => {
     const fenced = new LiveTextHold(true, TOOLS);
-    expect(fenced.push('Ok.\n```json\n{"name":"shell",')).toBe("");
+    expect(fenced.push('Ok.\n```tool\n{"name":"shell",')).toBe("");
     expect(fenced.isHolding).toBe(true);
     const bare = new LiveTextHold(true, TOOLS);
     expect(bare.push('Ok.\n{\n  "tool": "shell"')).toBe("");
@@ -615,9 +651,9 @@ describe("LiveTextHold", () => {
 
   it("releases a fenced JSON block without a tool-call key once the lookahead is spent", () => {
     const hold = new LiveTextHold(true, TOOLS);
-    expect(hold.push("Data:\n```json\n{")).toBe("");
+    expect(hold.push("Data:\n```tool\n{")).toBe("");
     const rows = '"a":1,'.repeat(40);
-    expect(hold.push(rows)).toBe(`Data:\n\`\`\`json\n{${rows}`);
+    expect(hold.push(rows)).toBe(`Data:\n\`\`\`tool\n{${rows}`);
     expect(hold.isHolding).toBe(false);
   });
 
@@ -650,7 +686,7 @@ describe("LiveTextHold", () => {
     expect(html.push("tyle>\nok")).toBe("<style>\nok");
     const fence = new LiveTextHold(true, TOOLS);
     expect(fence.push("``")).toBe("");
-    expect(fence.push("`json")).toBe("");
+    expect(fence.push("`xml\n")).toBe("");
     expect(fence.isHolding).toBe(true);
     const code = new LiveTextHold(true, TOOLS);
     expect(code.push("`")).toBe("");
@@ -667,7 +703,7 @@ describe("LiveTextHold", () => {
     const array = new LiveTextHold(true, TOOLS);
     expect(array.push("[")).toBe("");
     const fence = new LiveTextHold(true, TOOLS);
-    expect(fence.push("```json")).toBe("");
+    expect(fence.push("```tool\n")).toBe("");
     expect(fence.isHolding).toBe(true);
   });
 

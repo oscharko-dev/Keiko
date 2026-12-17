@@ -641,6 +641,18 @@ Every directory response retains its canonical identity and latest per-path read
 child-discovered replacements and unmounted windows cannot publish older roots or listings.
 Root normalization/replacement and superseded child reads use the existing Files scope-decision
 Activity Log under their directory-read correlation, without paths or contents.
+The BFF ties the Git diff reader to HTTP request cancellation. Disconnecting ends the repository
+probe or any running staged and worktree readers. Their existing `git.process.failed` events
+record `failureKind: git-cancelled` at info level with the request correlation. The route settles
+as a 499 cancellation.
+
+A Files Git diff read uses the same correlation for its BFF request and any
+`request-superseded` scope decision. Closing the viewer, changing its folder, opening another
+file or diff, or unmounting revokes the read's ownership and aborts its request. Its settlement
+then records the supersession without paths, diff contents, or error text.
+When the workspace refuses a Files preview's Editor handoff, the preview stays open and reports
+an unavailable client diagnostic under its own correlation. The event carries the digest of
+`Files preview Editor handoff refused.` without a root, a path, or the workspace's refusal text.
 Explicitly forgetting a failed Files edge releases only its own failed admission hold;
 pending work and independent source holds remain protected.
 An unchanged privacy-elided Files edge may restore its local representation from the same
@@ -1110,6 +1122,12 @@ reaches the log. The Workbench row carries the same counts as an "output shorten
 own governed tools bound their results themselves and state `truncated: false`, so they never write
 this line.
 
+`coding-runtime.history` records `event=fresh-history-presented` after the native adapter
+acknowledges a prompt containing an excerpt of the earlier task conversation and the exact fresh
+run's receipt is stored. The line carries the run identifier and no conversation content. An
+unavailable receipt write records the body-free persistence failure. The Workbench then keeps
+its Coding History wording until the run has a confirmed receipt.
+
 `coding-runtime.history` also records a refused history request as `event=refused` under the
 request's correlation id, with the closed `errorKind` `unavailable` (404), `conflict` (409) or
 `invalid-request` (400). A status or title update checks that the task exists without reading its
@@ -1329,8 +1347,11 @@ When a wake stops before handoff or a zero-row write confirms Keiko still holds 
 retention line records `skipped` with `wake-blocked` and keeps the original entry. If the lease
 write cannot confirm Keiko's hold or a release, it records `refused` with
 `wake-handoff-uncertain`. The predecessor's marker was synced before releasing the lease and
-keeps it ineligible after an interruption. After a confirmed release or an unconfirmed handoff,
-the fenced copy stays through settlement and successor publication. The store removes it once a
+keeps it ineligible after an interruption. Checkout records `wake-predecessor-fenced` for the
+task's marked canonical entry or separate fenced copy. A scheduled checkout stays `blocked` and
+does not retry the handoff. An explicit continuation refuses the earlier session and can start
+fresh from Coding History with the corresponding Workbench notice. After a confirmed release or
+an unconfirmed handoff, the fenced copy stays through settlement and successor publication. The store removes it once a
 durably published successor verifies and identifies that exact fence through its confirmed handoff,
 or the usual retention rules remove it. If successor retention fails, its existing closed refusal
 or failure outcome describes that attempt. A failed durability check counts the pending deletion as
@@ -1400,6 +1421,19 @@ its step on the `coding-runtime.exit` diagnostic, for example `supervisor-no-des
 an SSH or service session); the refusal words are one per supervisor error code and
 `nativeRuntimeProcessTree.refusal-codes.test.ts` fails when a code lacks its own.
 
+An unexpected OpenCode exit while awaiting sidecar readiness also records the closed
+`runtimeStartupPhase` and `runtimeStartupFailure` on `coding-runtime.exit` after the verified reap
+and stream drain. Its classifier inspects at most 16 KiB of startup stderr and 2 KiB per line. A
+recognized filesystem startup error may carry a closed `runtimeStartupErrno` of `EACCES`, `EPERM`,
+or `ENOENT`. When the captured errors disagree on the errno, the diagnostic omits it. Supervisor
+and resource refusals keep their own diagnostics.
+A Windows AppContainer filesystem denial may also identify a fixed file operation and one
+path role from the admitted launch. A validated extended DOS path is compared in its ordinary
+drive form. When no role is confirmed, the diagnostic may record that the path was omitted,
+unsupported, outside known roots, or conflicting. The failed npm admission receipt and the
+compiled and signed supervisor qualification output retain these closed fields for their matching
+run.
+
 A runtime Git `status` reads the repository once: its facts and its answer come from the same raw
 scan. `git.raw-status.conversion-settled` (and `.conversion-failed`) additionally carry `listingMs`,
 `scanMs`, `settleMs` and `gitSpawnCount`: where the scan's time went and how many Git processes the
@@ -1452,9 +1486,15 @@ run ledger.
 in the runtime package was `admitted` or `refused`, with one closed `reason` for a refusal
 (`unreadable`, `document-malformed`, `key-untrusted`, `signature-invalid`, `approval-malformed`,
 `target-mismatch`, `qualification-mismatch`, `not-newer`, `package-unverified`,
-`package-superseded`). A settled verdict for an approval whose signature held also carries `keyId`
-(the signing key's id) and `approvalSha256` (the approval document's digest), so the log names the
-approval behind the runtime that runs and the one each other installed copy carried.
+`package-superseded`). A package verdict for an eligible signed approval also carries `keyId`
+(the signing key's id), `approvalSha256` (the approval document's digest), `target`, and
+`upstreamVersion`. For Workbench activation, the discovery correlation ID joins the signed verdicts
+to its `coding-runtime.dev-lane.activated` or `coding-runtime.dev-lane.refused` event. The admitted
+verdict identifies the selected approval and each other verdict identifies its own candidate.
+`coding-runtime.dev-lane.activated` records lane selection. For a selected runtime,
+`coding-runtime.workbench-activation` records the process-wide Workbench verdict as `activated` or
+`refused` under the same discovery correlation ID. A refusal names the failed prerequisite
+as `loopback-unavailable`, `secure-read-unavailable`, or `gateway-service-unqualified`.
 `package-superseded` is a copy ranked below the one that runs, never read; `package-unverified` was
 read and failed. A refused approval always falls back to the compiled pin. Approvals carry no
 expiry; withdrawing one means removing its key in a Keiko release.
@@ -1494,9 +1534,17 @@ Stop preempted is excluded. Readiness, status and snapshot reads have a 10 s cli
 Stop has 15 s and the remaining bounded controls have 60 s. Start and recovery Retry use the
 server's readiness and launch deadlines. When the caller cancels an admission before its run exists,
 the server records `coding-runtime.operation.refused` with the route reason `start-abandoned`.
+Pause and Resume check the paired session after every bounded request-body outcome and again at
+serialized control admission. Lost admission returns a concealed refusal and records
+`coding-runtime.operation.refused` with `authority-resolution-failed` and no run ID. If the client
+disconnects after acquiring an admission lease, `coding-app-session.operation.state` records an
+`aborted` release.
 The browser reconciles a timed-out transport against the server's run state. Stop cancels the
 client wait of the mutation in flight, drops queued mutations, and stays enabled
 while another mutation is pending. Closed values and one duration only.
+
+`client.stage.settled` records direct focus on the diff viewport at info on the routine budget. Its
+closed stage is `diff-viewport-focus`. The event carries no path, line number or diff content.
 
 `client.editor.line-ending.adopted` records, at info and on the routine budget, that the Editor's
 Monaco model adopted the line ending of text Keiko wrote into it (#4123): `lineEnding` (`lf`,
@@ -1763,12 +1811,19 @@ records once per turn whether the tool turn ran (`tool-turn`) or the single retr
 (`one-shot-model-not-tool-ready`, `one-shot-scope-unavailable`, `one-shot-catalog-unavailable`).
 `folder.files.operation` records each call under the request correlation: the `view`, `outcome`
 (`cancelled` or `timed-out` for a call the turn's stop or deadline ended, which returns nothing),
-the closed `reason` of a refusal, returned count, result and payload bytes, scanned files,
-unavailable hits, whether more exists, and the turn's cumulative calls, search time and result
+the closed `reason` of a refusal (`no-text-layer`, `encrypted`, `damaged` and `too-large` name why a
+document could not be read), returned count, result and payload bytes, scanned files,
+`unreadableDocumentCount`, unavailable hits, whether more exists, and the turn's cumulative calls, search time and result
 bytes. Never a path, a query or file text. Lines the tool returned are merged into the sent pack and
 may be cited; any other line stays an unsupported citation. The tool runs on the search scope of
 the request's own retrieval, under the `connected-folder` authority subject with `folder.read`
 only. Never give it a regular-expression mode, a write, or a scope the retrieval does not have.
+
+The automatic retrieval records the documents of the connected scope once per request on
+`search.connected-context.document-details` (#4757): the `basis` of the selection (`selected-files`,
+`no-documents`, `large-text-folder`, `documents-lead`, `documents-join`), how many documents were
+found, searched, selected and used, whether the search ended early, and one count per reason a
+document was not used. Never a file name or document text.
 
 Chat context selection emits `chat.context.selected` before the provider call for buffered,
 streaming and regenerated turns. Its request correlation joins the compacted/retained history
@@ -1790,6 +1845,11 @@ when present, `reportedPromptTokens` plus schema-adjusted `providerPromptTokens`
 parts take the same per-part media reserve as images. A positive reported count
 replaces the image reserve even when the local text/tool/schema floor determines the final total;
 a zero count retains the reserve. The recorded candidates make those decisions distinguishable.
+
+`http.gateway.fetch.started` precedes connection work, including proxy and TLS setup.
+`chat.request.dispatch` records the size and fitted controls of the serialized request after the
+transport is ready and the caller grants the send. A refused late grant records a correlated HTTP
+attempt and failure. Only an admitted send records the Chat dispatch before its transport outcome.
 
 Circuit admission that cannot fit a caller's remaining budget emits `gateway.circuit.wait` with
 `budget-refused`, `remainingMs` and `delayMs`; it does not fabricate a provider attempt or retry.
@@ -1917,8 +1977,10 @@ An unavailable status read carries `frames` and `causeChain`.
 The native profile accepts the first turn at once and defers the prompt without holding the
 request. The prompt goes on after `timed-out` or `unavailable`, and a server still starting can
 join a later prompt. Stop ends the wait without posting the prompt, so the next turn waits again.
-A missing, disabled or unsupported named server refuses Start with `mcp-server-unavailable`
-during admission. The Windows mapped profile admits configured servers only from an explicit
+A runtime without a configured MCP surface refuses a named server selection with
+`mcp-runtime-unsupported` during admission. A missing, disabled or unsupported server on a
+runtime with that surface refuses Start with `mcp-server-unavailable`. The Windows mapped profile
+admits configured servers only from an explicit
 selection. Start requires every selected server to connect and the authenticated gateway readiness
 request to offer at least one declared tool per server. A timed-out or unavailable wait or a
 missing tool offer refuses Start with `mcp-server-unavailable` before the task prompt is posted.
@@ -1994,13 +2056,21 @@ naming how the repaired attempt ended) — a line written before the gateway cal
 a cancellation) omits both, because it cannot know; a repaired turn that failed the same way again
 is final for the coding runtime (`runtimeRetry=refused`). The provider usage of the attempts a call
 discarded (a repair's first answer, a rejected tool call) remains in the run's cumulative usage
-roll-up without a prompt-token allowance, and `coding-sidecar.gateway.usage-settled` names it (`discardedAttemptCount`,
-`discardedPromptTokens`, `discardedCompletionTokens`). A turn whose model wrote its tool call as text
+roll-up without a prompt-token allowance, and `coding-sidecar.gateway.usage-settled` names it
+(`discardedAttemptCount`, `discardedPromptTokens`, `discardedCompletionTokens`). Discarded attempts
+use the normalized cache-inclusive total where available. Ambiguous or omitted prompt counts
+contribute to `discardedUnknownPromptCount`, alongside measured completion counts. Measured
+discarded usage settles even when the corrective request fails. `promptSource` describes how the
+final attempt was counted. A turn whose model wrote its tool call as text
 (finish `stop`, no native call, markup naming an advertised tool) is re-requested by the gateway at
-most twice with one fixed hint (ADR-0137, live defect M-1); when both retries still write text, or a
-live turn's prose already reached the runtime so a retry would duplicate it, the call fails as
-`invalid-tool-call` (`coding-sidecar.gateway.turn-failed`, outcome `failed`) and markup still held is
-never forwarded. `coding-sidecar.gateway.outcome` then
+most twice with one fixed hint (ADR-0137, live defect M-1). A live correction can preserve an
+already-sent leading code sample when the textual call remains held after its closing line. The
+correction delivers only the continuation when it repeats the exact sample. A correction whose
+provider output or combined delivered answer would exceed its byte limit records
+`coding-sidecar.gateway.outcome` with `outcome=output-limit` and `limit=answer`. The admitted prefix
+stays visible, while the correction's continuation and native tool payload stay withheld.
+Exhausted retries or other text already sent yield `invalid-tool-call` (`coding-sidecar.gateway.turn-failed`, outcome
+`failed`) and discard the held markup. `coding-sidecar.gateway.outcome` then
 carries `textualToolCallRecovery` (`retried-native`, `retry-exhausted`, `retry-skipped`, `retry-interrupted`) and `textualToolCallRetries`,
 never the markup. The correction the model receives is one fixed
 sentence, and the failed answer's reasoning is never recorded. For default and shared-history profiles, runtime reasoning fields are
@@ -2063,10 +2133,14 @@ the removed separators (`segmentSeparatorsRemoved`); any other line break is the
 and stays. Browser clips are normalized in memory to mono PCM16 WAV;
 normalization failures use the existing body-free client diagnostic sink (ADR-0100 D8).
 
-Chat draft persistence uses `chat.draft.operation` for read/save lifecycle and status only; the
-Coding Workbench composer reuses that store per Workbench window (`surface: "coding-workbench"`).
-Draft text belongs to the authenticated, chat-bound private UiStore and never enters logs or
-browser persistence; stale revisions fail closed (ADR-0114 D1).
+Chat draft persistence uses `chat.draft.operation` for the read/save lifecycle and HTTP status.
+The Coding Workbench composer reuses that store per Workbench window (`surface: "coding-workbench"`).
+Once a paired request is recognized as a Workbench Close, its terminal save line also carries
+`saveOperation: "close"` and the closed `closeDecision`. The transaction distinguishes
+`acknowledged`, `stale-revision`, and `pending-review`. Other recognized Close refusals or errors
+are `rejected` or `failed`. The request-start line uses the shared save lifecycle and correlation.
+Draft text stays in the authenticated private UiStore and never enters browser persistence. The
+Activity Log carries no draft text, source, binding, identifiers, or revisions (ADR-0114 D1).
 
 ## BFF route authority
 

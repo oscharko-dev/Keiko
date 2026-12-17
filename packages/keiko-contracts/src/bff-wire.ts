@@ -1,3 +1,4 @@
+import { hasControlCharacter, isLocalAbsolutePath } from "./text-safety.js";
 import type { GitHubReviewPublicationChoice } from "./github-connectors.js";
 import type { JiraHumanInputView } from "./jira-human-input.js";
 import type { ModelCapability, NormalizedToolCall } from "./gateway.js";
@@ -48,7 +49,6 @@ import type {
 import type { HtmlManualSourceKind } from "./html-manual-source.js";
 import type { KnowledgePodRetrievalActivity } from "./local-knowledge-retrieval-activity.js";
 import type { MemorySensitivity, MemorySourceKind, MemoryStatus } from "./memory-contracts.js";
-import type { MemoryRenderedVersion } from "./memory-workflow-port.js";
 import type {
   MemoryForget,
   MemoryProposal,
@@ -1145,6 +1145,7 @@ export interface PurgeChatRequest {
 
 export interface MessagesResponse {
   readonly messages: readonly ChatMessage[];
+  readonly handoffTurn?: Pick<ChatToolTranscript, "claimNotice" | "turnEnd">;
 }
 
 export interface MessageResponse {
@@ -1342,19 +1343,12 @@ export interface ConversationMemoryContextEntryWire {
    * under the memory for a question about what held before. The answer marker shows `bodyExcerpt`.
    */
   readonly earlierValues?: readonly string[] | undefined;
-  /**
-   * The version the entry was rendered from (#4698 review): every send boundary of the answer
-   * admits the memory only while the record and each rendered earlier value still read as it.
-   */
-  readonly version?: MemoryRenderedVersion | undefined;
 }
 
 /** One fact of the standing profile (#4228): supplied with every answer, not marked per answer. */
 export interface ConversationStandingProfileEntryWire {
   readonly memoryId: string;
   readonly text: string;
-  /** The version the line was rendered from (#4698 review), as for a recalled entry. */
-  readonly version?: MemoryRenderedVersion | undefined;
 }
 
 /** An entry as shown by the personal memory window before question-specific recall. */
@@ -1801,14 +1795,130 @@ export function classifyAttachmentMime(mimeType: string): "image" | "document" |
 export const MAX_DESKTOP_CHAT_INPUT_BYTES = 256_000;
 // Keep the independent code-unit and UTF-8 byte ceilings explicit: callers must enforce both.
 export const MAX_DESKTOP_CHAT_INPUT_CHARS = 256_000;
-/** Private, chat-bound composer text; never part of chat listings or model context. */
+/** Scope and response revision for one private Chat handoff, without the response body. */
+export interface CodingWorkbenchHandoffSource {
+  readonly id: string;
+  readonly chatId: string;
+  readonly messageId: string;
+  readonly projectPath: string;
+  readonly version: number;
+  readonly turnUserMessageId?: string;
+}
+
+const WORKBENCH_HANDOFF_TOKEN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/u;
+const MAX_HANDOFF_REFERENCE_JSON_CHARS = 4_096;
+const MAX_HANDOFF_PROJECT_PATH_CHARS = 1_024;
+
+function handoffToken(value: unknown): value is string {
+  return typeof value === "string" && WORKBENCH_HANDOFF_TOKEN.test(value);
+}
+
+function handoffProjectPath(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= MAX_HANDOFF_PROJECT_PATH_CHARS &&
+    isLocalAbsolutePath(value) &&
+    !hasControlCharacter(value)
+  );
+}
+
+function handoffVersion(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+
+function handoffScope(
+  projectPath: unknown,
+  version: unknown,
+): Pick<CodingWorkbenchHandoffSource, "projectPath" | "version"> | undefined {
+  return handoffProjectPath(projectPath) && handoffVersion(version)
+    ? { projectPath, version }
+    : undefined;
+}
+
+function asHandoffCoordinates(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/** Canonical coordinates, in the order used to derive the pending review's owner binding. */
+export function parseCodingWorkbenchHandoffSource(
+  value: unknown,
+): CodingWorkbenchHandoffSource | undefined {
+  const coordinates = asHandoffCoordinates(value);
+  if (coordinates === undefined) return undefined;
+  const { id, chatId, messageId, projectPath, version, turnUserMessageId } = coordinates;
+  if (!handoffToken(id) || !handoffToken(chatId) || !handoffToken(messageId)) return undefined;
+  if (turnUserMessageId !== undefined && !handoffToken(turnUserMessageId)) return undefined;
+  const scope = handoffScope(projectPath, version);
+  if (scope === undefined) return undefined;
+  const source = {
+    id,
+    chatId,
+    messageId,
+    ...scope,
+    ...(turnUserMessageId === undefined ? {} : { turnUserMessageId }),
+  };
+  return JSON.stringify(source).length <= MAX_HANDOFF_REFERENCE_JSON_CHARS ? source : undefined;
+}
+
+/** The layout and private store accept only bounded JSON containing the closed coordinates. */
+export function decodeCodingWorkbenchHandoffSource(
+  value: unknown,
+): CodingWorkbenchHandoffSource | undefined {
+  if (typeof value !== "string" || value.length > MAX_HANDOFF_REFERENCE_JSON_CHARS)
+    return undefined;
+  try {
+    return parseCodingWorkbenchHandoffSource(JSON.parse(value) as unknown);
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+}
+
+/** Private composer/review text; never part of chat listings or model context. */
 export interface ChatDraft {
   readonly text: string;
   readonly revision: number;
+  /** Present only for a claimed Coding Workbench handoff review. */
+  readonly handoffSource?: CodingWorkbenchHandoffSource;
 }
 export interface ChatDraftUpdate {
   readonly text: string;
   readonly expectedRevision: number;
+}
+
+export interface CodingWorkbenchHandoffResolution {
+  readonly binding: string;
+  readonly expectedReviewRevision: number;
+  readonly action: "add" | "dismiss";
+}
+
+export interface CodingWorkbenchDraftUpdate extends ChatDraftUpdate {
+  readonly handoff?: CodingWorkbenchHandoffResolution;
+  readonly handoffClaim?: CodingWorkbenchHandoffSource;
+  readonly closeHandoff?: true;
+}
+
+/** A private per-slot review holds its owner marker and, when edited, the owner's excerpt. */
+export function codingWorkbenchHandoffReviewBinding(review: string): string | undefined {
+  const match = /^([0-9a-f]{64})(?:\n|$)/u.exec(review);
+  return match?.[1];
+}
+
+export function codingWorkbenchHandoffReceipt(binding: string): string {
+  return `handoff-settled:${binding}`;
+}
+
+/** An empty review or canonical settlement marker can advance through the private Close CAS. */
+export function codingWorkbenchHandoffReviewAllowsClose(text: string): boolean {
+  if (text === "") return true;
+  const binding = text.split(":", 2)[1];
+  return (
+    binding !== undefined &&
+    codingWorkbenchHandoffReviewBinding(binding) === binding &&
+    text === codingWorkbenchHandoffReceipt(binding)
+  );
 }
 
 /**
@@ -1827,6 +1937,26 @@ const FURTHER_WORKBENCH_WINDOW_ID = /^coding-slot-(?:[1-9]|1[0-5])$/u;
 
 export function isCodingWorkbenchDraftWindowId(value: string): boolean {
   return value === CODING_WORKBENCH_DRAFT_WINDOW_ID || FURTHER_WORKBENCH_WINDOW_ID.test(value);
+}
+
+const WORKBENCH_HANDOFF_DRAFT_SLOT = /^coding-handoff-slot-(?:\d|1[0-5])$/u;
+
+export function isCodingWorkbenchHandoffDraftId(value: string): boolean {
+  return WORKBENCH_HANDOFF_DRAFT_SLOT.test(value);
+}
+
+/** A separate private draft for the pending Chat excerpt in one existing Workbench slot. */
+export function codingWorkbenchHandoffDraftId(slot: number): string {
+  return `coding-handoff-slot-${String(slot)}`;
+}
+
+export function codingWorkbenchHandoffDraftIdForWindow(windowId: string): string | undefined {
+  if (!isCodingWorkbenchDraftWindowId(windowId)) return undefined;
+  const slot =
+    windowId === CODING_WORKBENCH_DRAFT_WINDOW_ID
+      ? 0
+      : Number(windowId.slice("coding-slot-".length));
+  return codingWorkbenchHandoffDraftId(slot);
 }
 export const MAX_DESKTOP_CHAT_CLIENT_TURN_ID_CHARS = 256;
 export const GROUNDING_SCOPE_IDENTITY_PATTERN = /^gsi-v1:[0-9a-f]{64}$/u;

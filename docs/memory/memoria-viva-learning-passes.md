@@ -73,10 +73,11 @@ A forget that names a fact ("Vergiss, dass …") is noted for the pass whatever 
 the person wrote it: an invalid `KEIKO_MEMORY` value, memory off or a Chat that opted out only keep
 it out of learning (#4698). While it waits, a fact learned from the same Chat's earlier pending
 messages that the forget names is never stored, so it is never shown on its way to being erased.
-A forget noted before #4698 carries no such note: the pass reaches it in Chat order and applies it
-again to the facts it has just learned from the same Chat's earlier messages. A forget that refers
-to the previous message ("Vergiss das") leaves its tombstone at message time, which keeps that
-message from being learned.
+The database upgrade recovers the erasure flag for still-pending Forget messages admitted before
+v101. The same erasure pass can then apply them while ordinary learning is parked. The upgrade
+preserves the ordinary cursor and whether learning was allowed for each message. A forget that
+refers to the previous message ("Vergiss das") leaves its tombstone at message time, which keeps
+that message from being learned.
 
 An edited message is a new turn: Chat messages are not edited in place, so the edit is learned as
 the person's later words and the ordinary supersession rules (ADR-0146 D4c) decide whether it

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
+import { createInMemoryEvidenceStore, type EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import type {
   MemoryAuditEvent,
@@ -10,6 +10,7 @@ import type {
   MemoryRecord,
   MemoryUserId,
 } from "@oscharko-dev/keiko-contracts";
+import type { MemoryDiagnostics } from "@oscharko-dev/keiko-server";
 import { runMemoryCli } from "./memory.js";
 import type { CliIo } from "./runner.js";
 
@@ -66,6 +67,7 @@ function insert(
     type?: MemoryRecord["type"];
     status?: MemoryRecord["status"];
     confidence?: number;
+    body?: string;
     createdAt?: number;
     validUntil?: number;
   },
@@ -76,7 +78,7 @@ function insert(
     schemaVersion: "1",
     scope: { kind: "user", userId: "u-1" as unknown as MemoryUserId },
     type: options.type ?? "preference",
-    body: "prefers dark mode",
+    body: options.body ?? "prefers dark mode",
     provenance: {
       sourceKind: "explicit-user-instruction",
       capturedAt: createdAt,
@@ -172,6 +174,16 @@ describe("runMemoryCli diagnostics", () => {
   }, 90_000);
 });
 
+async function recentAuditEvents(
+  vault: MemoryVaultStore,
+  evidenceStore: EvidenceStore,
+): Promise<readonly MemoryAuditEvent[]> {
+  const cap = capture();
+  expect(await runMemoryCli(["diagnostics"], cap.io, {}, { vault, evidenceStore })).toBe(0);
+  const diagnostics = JSON.parse(cap.out()) as MemoryDiagnostics;
+  return diagnostics.recentAuditEvents;
+}
+
 describe("runMemoryCli maintain", () => {
   it("runs the in-process pass and prints the applied counts", async () => {
     const vault = makeVault();
@@ -199,17 +211,16 @@ describe("runMemoryCli maintain", () => {
       createdAt: Date.now() - 864e5,
       validUntil: Date.now() - 1,
     });
+    // Diagnostics exposes events for scopes that still have a visible memory.
+    const sibling = insert(vault, { id: "kept", body: "prefers metric units" });
     const cap = capture();
     expect(await runMemoryCli(["maintain"], cap.io, {}, { vault, evidenceStore })).toBe(0);
-    const runIds = evidenceStore.list();
-    expect(runIds).toHaveLength(1);
-    const runId = runIds[0];
-    expect(runId).toBeDefined();
-    if (runId === undefined) {
-      throw new Error("expected a memory audit evidence manifest");
-    }
-    const events = JSON.parse(evidenceStore.get(runId) ?? "[]") as MemoryAuditEvent[];
-    expect(events.map((event) => event.kind)).toContain("memory:forgotten");
+    expect(cap.out()).toContain("forgotten:         1");
+    expect(vault.getMemory(mid("m"))).toBeUndefined();
+    expect(vault.getMemory(sibling.id)?.status).toBe("accepted");
+    expect(await recentAuditEvents(vault, evidenceStore)).toMatchObject([
+      { kind: "memory:forgotten", memoryId: "m", tombstoned: true },
+    ]);
   });
 
   it("honours KEIKO_MEMORY_SEMANTICIZATION so the CLI pass does not drift from the server", async () => {
@@ -239,6 +250,7 @@ describe("runMemoryCli maintain", () => {
     const vault = makeVault();
     const evidenceStore = createInMemoryEvidenceStore();
     insert(vault, { id: "retention-old", createdAt: Date.now() - 2 * 864e5 });
+    const sibling = insert(vault, { id: "kept", body: "prefers metric units" });
 
     expect(
       await runMemoryCli(
@@ -249,17 +261,15 @@ describe("runMemoryCli maintain", () => {
       ),
     ).toBe(0);
     expect(vault.getMemory(mid("retention-old"))).toBeUndefined();
-    const events = evidenceStore
-      .list()
-      .flatMap((runId) => JSON.parse(evidenceStore.get(runId) ?? "[]") as MemoryAuditEvent[]);
-    expect(events).toContainEqual(
-      expect.objectContaining({
+    expect(vault.getMemory(sibling.id)?.status).toBe("accepted");
+    expect(await recentAuditEvents(vault, evidenceStore)).toMatchObject([
+      {
         kind: "memory:forgotten",
         initiatorSurface: "retention",
         memoryId: "retention-old",
         tombstoned: true,
-      }),
-    );
+      },
+    ]);
   });
 
   it("reports destructive tombstone purges and their retention breakdown", async () => {

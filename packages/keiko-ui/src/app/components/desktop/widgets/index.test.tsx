@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import type { Chat } from "@/lib/types";
 import type { WindowRenderContext } from "../windows/WindowsRegistry";
 import type { AppWindow } from "../windows/types";
+import { makeMutations } from "../hooks/workspaceActions";
 type UpdateCfg = (patch: AppWindow["cfg"]) => void;
 
 const boundRootModuleLoaded = vi.hoisted(() => vi.fn());
@@ -1009,10 +1010,10 @@ describe("workspace widget renderer registry", () => {
     });
     expect(screen.queryByRole("button", { name: "Change root" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open file" }));
-    expect(ctx.openWindow).toHaveBeenCalledWith("editor", {
+    expect(ctx.openEditorFile).toHaveBeenCalledWith({
       root: "/repo",
-      file: "src/app.ts",
-      openFiles: ["src/app.ts"],
+      path: "src/app.ts",
+      rootBinding: null,
     });
     fireEvent.click(screen.getByRole("button", { name: "Open Git" }));
     // #4103 F2: the Files hand-off is explicit, so the Git window connects a never-connected folder.
@@ -1678,6 +1679,60 @@ describe("active workspace binding override (Issue #446)", () => {
     };
     expect(host.key).toBeNull();
   });
+
+  it.each(["task-following", "repository-bound"] as const)(
+    "preserves a %s Editor binding when Files opens a file before switching tasks",
+    async (binding) => {
+      const expectedRoot = binding === "task-following" ? "/wt/next-task" : "/repo";
+      const rootCfg = {
+        root: "/repo",
+        ...(binding === "repository-bound" ? { rootBinding: "coding-repository" } : {}),
+      };
+      const editor: AppWindow = {
+        id: "editor-existing",
+        type: "editor",
+        w: 600,
+        h: 400,
+        x: 0,
+        y: 0,
+        z: 1,
+        max: false,
+        cfg: { ...rootCfg, file: "src/old.ts" },
+      };
+      const windows = { current: [editor] };
+      const { openEditorFile } = makeMutations({
+        setWins: (next) => {
+          windows.current = (typeof next === "function" ? next(windows.current) : next) ?? [];
+        },
+        windowCapacity: () => 10,
+        worldVP: () => ({ x: 0, y: 0, w: 1000, h: 800 }),
+        winsRef: windows,
+        zc: { current: 1 },
+      });
+      const ctx = { ...boundCtx(null), openEditorFile };
+      const view = render(<>{WIN_TYPES.files.render(rootCfg, ctx)}</>);
+      fireEvent.click(await screen.findByRole("button", { name: "Open file" }));
+
+      expect(windows.current).toHaveLength(1);
+      const accepted = windows.current[0];
+      if (accepted === undefined) throw new TypeError("Files accepted no Editor window");
+      expect(accepted).toMatchObject({ id: "editor-existing", cfg: { file: "src/app.ts" } });
+      expect(reportClientDiagnostic).toHaveBeenCalledWith(
+        "Workspace navigation settled",
+        expect.objectContaining({
+          correlationId: expect.any(String),
+          stageReport: expect.objectContaining({
+            stage: "editor project selection",
+            phase: "settled",
+            navigationOutcome: "applied",
+          }),
+        }),
+      );
+      view.rerender(<>{WIN_TYPES.editor.render(accepted.cfg, boundCtx("/wt/next-task"))}</>);
+
+      expect(await screen.findByTestId("editor-widget")).toHaveTextContent(`${expectedRoot}:`);
+    },
+  );
 
   it("keeps repository-bound editor windows on the repository during an active run", async () => {
     editorWidgetMounts.length = 0;

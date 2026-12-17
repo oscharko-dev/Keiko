@@ -391,6 +391,8 @@ const TASK_WORKSPACE_ERROR_KINDS = {
   EXISTING_UNMANAGED_PATH: "target-exists",
   LOCK_CONTENTION: "conflict",
   RUN_ACTIVE: "conflict",
+  FOLDER_SELECTION_ATTEMPT_UNAVAILABLE: "authority-denied",
+  BROWSER_SESSION_REQUIRED: "authority-denied",
   POINTER_DRIFT: "target-mutated",
   PROVISIONING_FAILED: "write-failed",
   WORKSPACE_NOT_FOUND: "unavailable",

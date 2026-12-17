@@ -3,6 +3,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
+import { folderSelectionViewFixture } from "../test-utils/workspace-api-fixture";
 import { WORKBENCH_SLOT_HEADER } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import {
   clearActiveTaskWorkspace,
@@ -15,9 +16,9 @@ import {
   reconcileTaskWorkspaces,
   repairTaskWorkspace,
   resumeTaskWorkspace,
-  selectFolderWorkspace,
   setActiveTaskWorkspace,
 } from "./task-workspace-api";
+import { selectFolderWorkspace } from "./verified-task-workspace-binding";
 
 const gitStatusMock = vi.hoisted(() => vi.fn());
 
@@ -308,22 +309,165 @@ describe("provisionTaskWorkspace — error envelopes", () => {
 });
 
 describe("selectFolderWorkspace", () => {
-  it("posts the root and requester to the folder route and returns the active view", async () => {
-    const fetchMock = vi.fn(() => Promise.resolve(jsonOk({ active: { instance: { x: 1 } } })));
+  const intent = { root: "/plain", requestedBy: "u", workbenchSlot: 2 };
+  const lease = { attemptToken: "test-folder-attempt" };
+  const active = folderSelectionViewFixture(intent.root, "folder-one", intent.requestedBy);
+
+  it("uses an issued attempt for the exact folder and slot, then returns the active view", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonOk(lease))
+      .mockResolvedValueOnce(jsonOk({ active }));
     vi.stubGlobal("fetch", fetchMock);
+    const onUnsettled = vi.fn();
     await expect(
-      selectFolderWorkspace({
-        root: "/plain",
-        requestedBy: "u",
-        correlationId: "folder-corr-0001",
-      }),
-    ).resolves.toEqual({ instance: { x: 1 } });
-    expect(lastUrl(fetchMock)).toBe("/api/task-workspaces/folder");
-    expect(lastInit(fetchMock).method).toBe("POST");
-    expect(JSON.parse(String(lastInit(fetchMock).body))).toEqual({
-      root: "/plain",
-      requestedBy: "u",
+      selectFolderWorkspace(intent, { isCurrent: () => true, onUnsettled }),
+    ).resolves.toEqual(active);
+
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual([
+      "/api/task-workspaces/folder/attempt",
+      "/api/task-workspaces/folder",
+    ]);
+    const requestBodies = fetchMock.mock.calls.map(([, init]) => {
+      expect(new Headers(init?.headers).get(WORKBENCH_SLOT_HEADER)).toBe("2");
+      expect(init?.method).toBe("POST");
+      return JSON.parse(String(init?.body)) as unknown;
     });
+    expect(requestBodies).toEqual([
+      { root: "/plain", requestedBy: "u" },
+      { root: "/plain", requestedBy: "u", ...lease },
+    ]);
+    expect(onUnsettled).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {},
+    { active: null },
+    {
+      active: { ...active, pointer: { ...active.pointer, workspaceId: "different-folder" } },
+    },
+  ])("retains the attempt when the successful response cannot confirm it", async (response) => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonOk(lease))
+      .mockResolvedValueOnce(jsonOk(response))
+      .mockResolvedValueOnce(jsonOk({ settled: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const onUnsettled = vi.fn<(settle: () => Promise<void>) => void>();
+    await expect(
+      selectFolderWorkspace(intent, { isCurrent: () => true, onUnsettled }),
+    ).resolves.toBeNull();
+    expect(onUnsettled).toHaveBeenCalledOnce();
+    await onUnsettled.mock.calls[0]?.[0]();
+    expect(lastUrl(fetchMock)).toBe("/api/task-workspaces/folder/reconcile");
+    expect(JSON.parse(String(lastInit(fetchMock).body))).toEqual(lease);
+  });
+
+  it("does not dispatch a selection once its owner retires during issuance", async () => {
+    let current = true;
+    const fetchMock = vi.fn<typeof fetch>(() => {
+      current = false;
+      return Promise.resolve(jsonOk(lease));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onUnsettled = vi.fn();
+    await expect(
+      selectFolderWorkspace(intent, { isCurrent: () => current, onUnsettled }),
+    ).resolves.toBeNull();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(lastUrl(fetchMock)).toBe("/api/task-workspaces/folder/attempt");
+    expect(onUnsettled).not.toHaveBeenCalled();
+  });
+
+  it.each(["pending replies", "a hanging request"])(
+    "yields at a client check deadline with %s and retries only the same attempt",
+    async (transport) => {
+      vi.useFakeTimers();
+      try {
+        let serverSettled = false;
+        let finishLateReply!: (response: Response) => void;
+        const lateReply = new Promise<Response>((resolve) => {
+          finishLateReply = resolve;
+        });
+        const fetchMock = vi.fn<typeof fetch>((path) => {
+          if (path === "/api/task-workspaces/folder/attempt") return Promise.resolve(jsonOk(lease));
+          if (path === "/api/task-workspaces/folder")
+            return Promise.reject(new TypeError("Connection lost"));
+          if (!serverSettled && transport === "a hanging request") return lateReply;
+          return Promise.resolve(jsonOk({ settled: serverSettled }, serverSettled ? 200 : 202));
+        });
+        vi.stubGlobal("fetch", fetchMock);
+        const onUnsettled = vi.fn<(settle: () => Promise<void>) => void>();
+        await selectFolderWorkspace(intent, { isCurrent: () => true, onUnsettled });
+        const settle = onUnsettled.mock.calls[0]?.[0];
+        expect(settle).toBeDefined();
+        const resolved = vi.fn();
+        const failed = vi.fn();
+        void settle?.().then(resolved, failed);
+
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(resolved).not.toHaveBeenCalled();
+        expect(failed).toHaveBeenCalledOnce();
+        expect(lastInit(fetchMock).signal?.aborted).toBe(true);
+        const previousCalls = fetchMock.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(fetchMock).toHaveBeenCalledTimes(previousCalls);
+
+        serverSettled = true;
+        await expect(settle?.()).resolves.toBeUndefined();
+        expect(
+          fetchMock.mock.calls.filter(([path]) => path === "/api/task-workspaces/folder"),
+        ).toHaveLength(1);
+        expect(lastUrl(fetchMock)).toBe("/api/task-workspaces/folder/reconcile");
+        expect(JSON.parse(String(lastInit(fetchMock).body))).toEqual(lease);
+        finishLateReply(jsonOk({ settled: true }));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(resolved).not.toHaveBeenCalled();
+        expect(failed).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("keeps checking a claimed attempt and accepts only its exact closure", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(jsonOk(lease))
+        .mockRejectedValueOnce(new TypeError("Connection lost"))
+        .mockResolvedValueOnce(Response.json({ settled: false }, { status: 202 }))
+        .mockResolvedValueOnce(
+          Response.json(
+            {
+              error: {
+                code: "FOLDER_SELECTION_ATTEMPT_UNAVAILABLE",
+                message: "This folder selection is no longer available.",
+              },
+            },
+            { status: 404 },
+          ),
+        );
+      vi.stubGlobal("fetch", fetchMock);
+      const onUnsettled = vi.fn<(settle: () => Promise<void>) => void>();
+      await expect(
+        selectFolderWorkspace(intent, { isCurrent: () => true, onUnsettled }),
+      ).resolves.toBeNull();
+      const settle = onUnsettled.mock.calls[0]?.[0];
+      expect(settle).toBeDefined();
+      const completed = settle?.();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(500);
+      await expect(completed).resolves.toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(lastUrl(fetchMock)).toBe("/api/task-workspaces/folder/reconcile");
+      expect(JSON.parse(String(lastInit(fetchMock).body))).toEqual(lease);
+      expect(new Headers(lastInit(fetchMock).headers).get(WORKBENCH_SLOT_HEADER)).toBe("2");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

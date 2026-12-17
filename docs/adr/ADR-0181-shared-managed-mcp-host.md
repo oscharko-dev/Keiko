@@ -166,9 +166,12 @@ result. Both use the existing invocation records, budgets, settlement and Activi
 Provider declarations carry canonical descriptors and descriptive read/write hints. A
 read can still require a durable server invocation key; idempotency accounting is not
 a substitute for risk or authority. Write hints require server-key accounting. Neither
-MCP annotations nor provider prose grant permission. Admitted declarations are captured;
-subsequent declarations and actual uncached SDK listings must match. Drift fails closed
-before a handler call. The model receives only compiled catalog projections through the
+MCP annotations nor provider prose grant permission. Admitted declarations are captured and
+verified against an uncached SDK listing. Hosts with live catalogs repeat that SDK check before
+invocation. A Keiko-owned per-run Knowledge or Memory host keeps its verified listing for the
+lifetime of its fixed catalog. All hosts continue checking declarations and handler identity
+before dispatch and around the effect guard. Drift fails closed. The model receives only
+compiled catalog projections through the
 existing gateway bridge. Server composition must dispatch binder → MCP → domain handler;
 MCP does not authorize an invocation or replace the binder's result-envelope validation.
 
@@ -407,10 +410,14 @@ lifetime owner: ordinary POSIX descendants share an owned process group; Windows
 digest-admitted native supervisor with a non-breakaway, kill-on-close Job Object before launching
 the Node owner. Interpreter and loader variables are encoded for the provider, so they cannot
 execute inside the lifetime owner. The native owner is an MCP host-process lifetime scope, not a
-Coding sandbox or a grant of Coding authority. Windows installations without an admitted owner
-report local MCP as unsupported and continue to support remote transports. Daemonized provider
-services should use remote MCP; the POSIX process group is not a sandbox against deliberately
-escaping operator-trusted code.
+Coding sandbox or a grant of Coding authority. BFF startup, connection inspection and remote
+transports leave this owner unprobed. The first admitted local attach waits for a shared Windows
+artifact and capability check outside the BFF event loop. Cold admission has a five-minute
+bound. The helper capability probe requests process cancellation after 15 seconds. A refusal or
+timeout leaves local MCP unsupported for that service lifetime. A canceled or late check cannot
+admit an owner. Each local launch still verifies and executes a fresh private copy of the admitted
+owner. Daemonized provider services should use remote MCP. The POSIX process group is not a
+sandbox against deliberately escaping operator-trusted code.
 
 Legacy resource URLs containing access_token are normalized by Settings into the existing
 encrypted Authorization-header custody before they can be returned or persisted. Startup applies
@@ -420,7 +427,11 @@ refuses any remaining bearer query URL before network dispatch.
 
 The configured connection owner shares one client per current server definition. Registry
 commits synchronously abort the old generation when its server changes, is disabled or is
-removed; calls recheck the durable registry before dispatch and before releasing results.
+removed; calls recheck the durable registry before dispatch and before releasing results. The connection owner resolves
+the server and its generation from one fresh verified registry read. It resolves all credential
+references for a transport decision from another fresh read. Only an uninterrupted decision
+shares that proof. A canceled relay caller leaves the shared connection attempt available to
+other callers.
 Application shutdown closes these clients. The Settings connection check performs discovery
 only, persists a validated tool map with revision comparison and treats unknown tool risk as
 write; descriptive remote annotations do not confer authority. Consumers still require their
@@ -533,8 +544,14 @@ usage, never a path, query or text).
 The searches of one turn share a turn-scoped view of the workspace index: loads are answered from
 memory and every save is held until the turn ends, then written once per key after the answer has
 been returned. The index is an acceleration layer, so a lost flush costs time, never a wrong result;
-a rejected write is reported as a diagnostic. Office documents inside a connected folder are still
-skipped as binary by search and read; extracting them for the tool is a separate decision.
+a rejected write is reported as a diagnostic.
+
+Search and read also cover the PDF, Word and Excel files of the folder (#4757). The server injects its
+one document reader into the tool, the same reader the automatic retrieval uses; it keeps the path,
+deny-list and redaction rules of every other read and never persists the extracted text. A document
+that cannot be read returns the closed reason `no-text-layer`, `encrypted`, `damaged` or `too-large`,
+and a search reports how many documents it could not search
+([document extraction](../connected-context-document-extraction.md)).
 
 Before synthesis, a turn with selected Knowledge Pods obtains one bounded metadata inventory page
 through the existing catalog offer, binder and dispatch path. It consumes the same authority and
@@ -681,6 +698,14 @@ at the transport boundary. Native OpenCode reaches these connections through its
 run-bound MCP relay; its configuration contains a revocable relay capability, never provider
 credentials. Disabling or changing a server invalidates that generation and its relay capabilities.
 
+For the legacy transport, the successful event-stream GET is bounded by each event. The governed
+HTTP reader limits UTF-8 bytes within an event and within each heartbeat comment line. Completed
+events release their byte budget for later calls on the same connection. When a later event exceeds
+its budget, the reader delivers completed events before reporting the size refusal, regardless of
+how the network grouped the bytes. The SDK connection owns cancellation and handles a stream
+failure through its existing connection lifecycle. POST, DELETE, other responses, and Streamable HTTP
+keep the finite response limit.
+
 Central Settings accepts a bounded JSON or JSONC document for one or more external servers.
 The authenticated preview returns server names and transport kinds at the current registry revision.
 Confirmation revalidates the document and revision and commits the complete batch through the
@@ -693,10 +718,20 @@ the private writer's exact serialization and the registry reader's bound before 
 The Windows mapped Coding profile admits configured MCP servers only when the person explicitly
 selects them for the run and the approved Windows gateway helper can serve their managed relay.
 A Settings connection must first save tool names and their risk classifications. The run freezes
-those definitions and starts only after every selected connection initialized and the authenticated
-readiness request offered a declared tool from every selected server. Unselected servers contribute
-no tools. A missing or failed selection refuses Start. Tools and writes use the existing managed
-relay, run-scoped permission policy and mutation journal.
+those definitions and checks their combined declared tool count before confirming Start or Retry.
+It starts only after every selected connection initialized and the authenticated readiness request
+offered a declared tool from every selected server. The observed mapped descriptors must meet the
+gateway's count, shape and byte limits. An oversized readiness offer settles startup as MCP
+unavailable. Unselected servers contribute no tools. A missing or failed selection refuses Start.
+Tools and writes use the existing managed relay, run-scoped permission policy and mutation journal.
+The Workbench reads live status for that run's admitted servers through the same status projection as
+a native run. Native runs retain exclusive access to starting, polling, or cancelling an OAuth flow.
+
+The qualified backend reports its configured MCP selection policy in Workbench readiness. A native
+runtime with a configured registry starts with its enabled servers. A qualified Windows mapped
+runtime starts with no picks and admits only the named selections. The Workbench shows no
+configured MCP switches for a runtime that cannot serve them. A named selection on that runtime
+is refused as `mcp-runtime-unsupported` before consuming the start confirmation.
 
 A native managed MCP write requires the owning run's recovery callback before dispatch. A lost,
 malformed or error result after invoking the write, including observed cancellation, synchronously

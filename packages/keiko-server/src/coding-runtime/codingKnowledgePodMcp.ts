@@ -179,7 +179,7 @@ class CodingKnowledgePodService implements CodingKnowledgePods {
       },
       tools: TOOLS,
       createTools: (deps): readonly ManagedMcpTool<KnowledgeContext>[] => [
-        createKnowledgeDocumentsTool<KnowledgeContext>(deps),
+        createKnowledgeDocumentsTool<KnowledgeContext>(deps, "coding-run"),
       ],
       invocation: (binding, authority, context): KnowledgeContext => ({
         ...context,

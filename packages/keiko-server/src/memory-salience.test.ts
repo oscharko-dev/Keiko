@@ -35,6 +35,7 @@ import {
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const ATLAS_FACTS = JSON.stringify([
   {
@@ -118,7 +119,7 @@ function makeDeps(overrides: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => fakeModel(ATLAS_FACTS),
-    store: createInMemoryUiStore(),
+    store: withMemoryAllowed(createInMemoryUiStore()),
     ...overrides,
   };
 }

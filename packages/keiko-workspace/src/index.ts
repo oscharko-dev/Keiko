@@ -130,6 +130,16 @@ export type {
 } from "./repoSearch.js";
 export { DEFAULT_SEARCH_LIMITS, searchText, findFiles, readExcerpt } from "./repoSearch.js";
 export type {
+  ConnectedDocumentRead,
+  ConnectedFolderDocuments,
+  ScopeDocumentSearch,
+} from "./connectedFolderDocuments.js";
+export {
+  connectedDocumentLines,
+  rankConnectedDocumentLines,
+  searchScopeDocuments,
+} from "./connectedFolderDocuments.js";
+export type {
   ConnectedFolderToolBudget,
   ConnectedFolderToolBudgetLimits,
   ConnectedFolderToolOptions,

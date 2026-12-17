@@ -60,6 +60,7 @@ import {
   createServerLogger,
   setServerLogger,
 } from "./observability/index.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const POST_JSON_HEADERS = { "Content-Type": "application/json", "X-Keiko-CSRF": "1" } as const;
 const CHAT_MODEL = "example-chat-model";
@@ -395,7 +396,7 @@ beforeEach(async () => {
   tmp = mkdtempSync(join(realpathSync(tmpdir()), "keiko-sem-"));
   projectDir = join(tmp, "repo");
   mkdirSync(projectDir);
-  store = createInMemoryUiStore();
+  store = withMemoryAllowed(createInMemoryUiStore());
   store.createProject(projectDir, "repo");
   const started = await startUiTestServer({
     staticRoot,

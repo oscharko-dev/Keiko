@@ -23,7 +23,8 @@ existsSyncMock.mockImplementation((path) => realFs.existsSync(path));
 
 const { buildWindowsGenerationLauncher, resolveWindowsMsvcEnv } =
   await import("../stage-portable-runtime.mjs");
-const { windowsToolFromPath } = await import("../lib/windows-msvc.mjs");
+const { resolveWindowsRuntimeMsvcEnv, windowsToolFromPath } =
+  await import("../lib/windows-msvc.mjs");
 
 const VSWHERE_SUFFIX = ["Microsoft Visual Studio", "Installer", "vswhere.exe"].join(
   process.platform === "win32" ? "\\" : "/",
@@ -162,6 +163,129 @@ describe("resolveWindowsMsvcEnv", () => {
       .mockReturnValueOnce(vcvarsDump(["Path=C:\\VS\\bin"]));
     expect(() => resolveWindowsMsvcEnv({})).toThrow("process.exit(1)");
     expect(String(errorSpy.mock.calls.at(-1)?.[0])).toContain("did not define INCLUDE and LIB");
+  });
+});
+
+describe("resolveWindowsRuntimeMsvcEnv", () => {
+  const pinned = String.raw`C:\VS\BuildTools`;
+  const tools = `${pinned}\\VC\\Tools\\MSVC\\14.52.37025`;
+  const bin = `${tools}\\bin\\Hostx64\\x64`;
+  const sdkRoot = String.raw`C:\Windows Kits\10`;
+  const sdkInclude = ["um", "shared", "ucrt"]
+    .map((kind) => `${sdkRoot}\\Include\\10.0.26100.0\\${kind}`)
+    .join(";");
+  const sdkLib = ["um", "ucrt"]
+    .map((kind) => `${sdkRoot}\\Lib\\10.0.26100.0\\${kind}\\x64`)
+    .join(";");
+  const ambient = { INCLUDE: "wrong include", LIB: "wrong lib", VSCMD_VER: "18.13", _CL_: "/DOLD" };
+
+  function mockCandidate(
+    installation,
+    {
+      compiler = "19.52.37029.0",
+      sdk = "10.0.26100.0",
+      include = sdkInclude,
+      probeLinker = true,
+    } = {},
+  ) {
+    const root = `${installation}\\VC\\Tools\\MSVC\\14.52.37025`;
+    spawnSyncMock
+      .mockReturnValueOnce(
+        vcvarsDump([
+          `Path=${root}\\bin\\Hostx64\\x64`,
+          `VCToolsInstallDir=${root}\\`,
+          "VCToolsVersion=14.52.37025",
+          `WindowsSdkDir=${sdkRoot}\\`,
+          `WindowsSDKVersion=${sdk}\\`,
+          `UniversalCRTSdkDir=${sdkRoot}\\`,
+          `UCRTVersion=${sdk}`,
+          `INCLUDE=${include}`,
+          `LIB=${sdkLib}`,
+        ]),
+      )
+      .mockReturnValueOnce({ status: 2, stdout: `Compiler Version ${compiler} for x64\n` });
+    if (probeLinker) {
+      spawnSyncMock.mockReturnValueOnce({
+        status: 0,
+        stdout: "Incremental Linker Version 14.52.37029.0\n",
+      });
+    }
+  }
+
+  function mockInstallation(options) {
+    existsSyncMock.mockImplementation((path) => /(?:vswhere|cl|link)\.exe$/u.test(String(path)));
+    spawnSyncMock.mockReturnValueOnce({
+      status: 0,
+      stdout: JSON.stringify([
+        { installationPath: String.raw`C:\VS\Enterprise`, installationVersion: "18.13.12503.80" },
+        { installationPath: pinned, installationVersion: "18.12.12412.261" },
+      ]),
+    });
+    mockCandidate(pinned, options);
+  }
+
+  afterEach(() => {
+    spawnSyncMock.mockReset();
+    existsSyncMock.mockImplementation((path) => realFs.existsSync(path));
+  });
+
+  it("isolates the pinned tool and SDK from an ambient developer prompt", () => {
+    mockInstallation();
+    const resolved = resolveWindowsRuntimeMsvcEnv(ambient);
+    expect(resolved).toMatchObject({
+      PATH: bin,
+      INCLUDE: sdkInclude,
+      VCToolsVersion: "14.52.37025",
+      WindowsSDKVersion: "10.0.26100.0",
+    });
+    const [, args, options] = spawnSyncMock.mock.calls[1];
+    expect(args.at(-1)).toContain("vcvarsall.bat");
+    expect(args.at(-1)).toContain("x64 10.0.26100.0 -vcvars_ver=14.52.37025");
+    expect(options.env).not.toHaveProperty("VSCMD_VER");
+    expect(options.env).not.toHaveProperty("INCLUDE");
+    expect(options.env).not.toHaveProperty("_CL_");
+  });
+
+  it("refuses a newer default installation when the pinned one is absent", () => {
+    existsSyncMock.mockImplementation((path) => String(path).endsWith("vswhere.exe"));
+    spawnSyncMock.mockReturnValueOnce({
+      status: 0,
+      stdout: JSON.stringify([{ installationVersion: "18.13.12503.80" }]),
+    });
+    expect(() => resolveWindowsRuntimeMsvcEnv(ambient)).toThrow("18.12.12412.261");
+    expect(spawnSyncMock).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a wrong SDK even inside the pinned Visual Studio installation", () => {
+    mockInstallation({ sdk: "10.0.26200.0" });
+    expect(() => resolveWindowsRuntimeMsvcEnv(ambient)).toThrow("SDK 10.0.26100.0");
+    expect(spawnSyncMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses include directories outside the selected SDK even when its version is correct", () => {
+    mockInstallation({ include: String.raw`C:\unapproved\include` });
+    expect(() => resolveWindowsRuntimeMsvcEnv(ambient)).toThrow("SDK 10.0.26100.0");
+    expect(spawnSyncMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses changed compiler bytes identified as another build of the same toolset", () => {
+    mockInstallation({ compiler: "19.52.37030.1" });
+    expect(() => resolveWindowsRuntimeMsvcEnv(ambient)).toThrow("19.52.37029");
+  });
+
+  it("chooses a matching compiler when a same-version IDE has another servicing build", () => {
+    const stale = String.raw`C:\VS\Enterprise`;
+    existsSyncMock.mockImplementation((path) => /(?:vswhere|cl|link)\.exe$/u.test(String(path)));
+    spawnSyncMock.mockReturnValueOnce({
+      status: 0,
+      stdout: JSON.stringify([
+        { installationPath: stale, installationVersion: "18.12.12412.261" },
+        { installationPath: pinned, installationVersion: "18.12.12412.261" },
+      ]),
+    });
+    mockCandidate(stale, { compiler: "19.52.37032.0", probeLinker: false });
+    mockCandidate(pinned);
+    expect(resolveWindowsRuntimeMsvcEnv(ambient).PATH).toBe(bin);
   });
 });
 

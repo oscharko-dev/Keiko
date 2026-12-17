@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 import {
   explicitPrivateWorkspaceExclusions,
   internalDependencyEntries,
+  missingPlatformRuntimePackageNames,
   platformRuntimeDependencyEntries,
-  requiredPlatformRuntimePackageNames,
   scope,
 } from "./release-workspace-policy.mjs";
 
@@ -170,16 +170,15 @@ export function platformRuntimeDependencyFailures(rootManifest, workspaceNames) 
     Array.isArray(rootManifest.bundleDependencies) ? rootManifest.bundleDependencies : [],
   );
   const failures = [];
-  const declared = new Set(platformRuntimeDependencyEntries(rootManifest).map(({ name }) => name));
-  for (const name of requiredPlatformRuntimePackageNames) {
-    if (!declared.has(name)) {
-      failures.push(
-        `package.json: platform runtime ${name} is not declared; an npm installation on that ` +
-          "platform would lose its coding runtime.",
-      );
-    }
+  const runtimeDependencies = platformRuntimeDependencyEntries(rootManifest);
+  const declared = new Set(runtimeDependencies.map(({ name }) => name));
+  for (const name of missingPlatformRuntimePackageNames(declared)) {
+    failures.push(
+      `package.json: platform runtime ${name} is not declared; an npm installation on that ` +
+        "platform would lose its coding runtime.",
+    );
   }
-  for (const { field, name, specifier } of platformRuntimeDependencyEntries(rootManifest)) {
+  for (const { field, name, specifier } of runtimeDependencies) {
     if (field !== "optionalDependencies") {
       failures.push(`package.json: platform runtime ${name} must be an optionalDependency.`);
     }

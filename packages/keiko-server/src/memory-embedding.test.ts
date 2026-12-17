@@ -54,6 +54,7 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const EMBEDDING_MODEL = "text-embedding-3-large";
 const CHAT_MODEL = "gpt-4o-mini";
@@ -106,7 +107,7 @@ function makeDeps(options: DepsOptions = {}): UiHandlerDeps {
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => undefined,
-    store: createInMemoryUiStore(),
+    store: withMemoryAllowed(createInMemoryUiStore()),
     ...(options.embeddingRequest !== undefined
       ? { localKnowledgeEmbeddingRequest: options.embeddingRequest }
       : { localKnowledgeEmbeddingRequest: okAdapter() }),

@@ -4,6 +4,7 @@
 // independently of retrieval's newest-500 window. The metadata is filtered and ordered before
 // the bounded body reads. The pure selectStandingProfile still checks each record it receives.
 
+import { bindChatMemoryRenderedVersion } from "./memory-admission.js";
 import type { MemoryId, MemoryRecord, UserId } from "@oscharko-dev/keiko-contracts/memory";
 import type { ConversationStandingProfileWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
@@ -78,13 +79,13 @@ export function readStandingProfileForUser(
 
 export function standingProfileWire(profile: StandingProfile): ConversationStandingProfileWire {
   return {
-    entries: profile.entries.map((entry) => ({
-      memoryId: String(entry.id),
-      text: entry.text,
-      // The line shows the body only, but carries the memory's one version: a decision whose reason
-      // changed leaves the profile too, so no send boundary needs a second digest rule.
-      version: { bodySha256: entry.sourceSha256, earlier: [] },
-    })),
+    entries: profile.entries.map((entry) =>
+      bindChatMemoryRenderedVersion(
+        { memoryId: String(entry.id), text: entry.text },
+        // A changed decision reason invalidates a profile line, even when it shows only the body.
+        { bodySha256: entry.sourceSha256, earlier: [] },
+      ),
+    ),
     tokens: profile.tokens,
     droppedCount: (profile.dropped["entry-cap"] ?? 0) + (profile.dropped["token-cap"] ?? 0),
   };

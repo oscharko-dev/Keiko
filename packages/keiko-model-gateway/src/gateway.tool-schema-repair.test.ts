@@ -61,15 +61,21 @@ it("keeps repaired catalog diagnostics correlated without unwired projection los
   for (const event of projected) expect(event.correlationId).toBe("correlation-1");
 });
 
+class FixtureClock implements Clock {
+  #current = NOW;
+
+  now(): number {
+    return this.#current;
+  }
+
+  sleep(ms: number): Promise<void> {
+    this.#current += ms;
+    return Promise.resolve();
+  }
+}
+
 function clock(): Clock {
-  let current = NOW;
-  return {
-    now: (): number => current,
-    sleep: (ms): Promise<void> => {
-      current += ms;
-      return Promise.resolve();
-    },
-  };
+  return new FixtureClock();
 }
 
 function provider(overrides: Partial<ModelProviderConfig> = {}): ModelProviderConfig {

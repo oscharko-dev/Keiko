@@ -38,6 +38,7 @@ import {
 import {
   presentCodingRuntimeInitialContext,
   resolveCodingRuntimeInitialContext,
+  uncertainCodingRuntimeInitialContext,
   type CodingRuntimeInitialContext,
   type CodingRuntimeTaskDispatcher,
   type CodingRuntimeTaskOutcome,
@@ -520,13 +521,26 @@ function fixtureLaunchResolver(prepareLaunch: CodingRuntimeLaunchResolver["prepa
 function freshReasonStore(
   rows: ReadonlyMap<string, CodingRuntimeSnapshot>,
   reasons = new Map<string, CodingWorkbenchFreshSessionReason>(),
-): Pick<CodingRuntimeSnapshotStore, "recordFreshSessionReason" | "freshSessionReason"> {
+): Pick<
+  CodingRuntimeSnapshotStore,
+  | "recordFreshSessionReason"
+  | "freshSessionReason"
+  | "recordFreshSessionHistory"
+  | "freshSessionHistoryDispatched"
+> {
+  const dispatched = new Set<string>();
   return {
     recordFreshSessionReason: (runId, reason) => {
       if (!rows.has(runId)) throw new Error("runtime snapshot was not found");
       reasons.set(runId, reason);
     },
     freshSessionReason: (runId) => reasons.get(runId),
+    recordFreshSessionHistory: (runId) => {
+      if (!reasons.has(runId) || dispatched.has(runId)) return false;
+      dispatched.add(runId);
+      return true;
+    },
+    freshSessionHistoryDispatched: (runId) => dispatched.has(runId),
   };
 }
 
@@ -7871,6 +7885,62 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
     },
   );
 
+  it.each(["pause", "resume"] as const)(
+    "checks the paired proof for %s inside the actor's serial admission",
+    async (operation) => {
+      const f = await runningFixture();
+      const body = { requestId: "run-1" };
+      if (operation === "resume") await f.orchestrator.pause("run-1", body);
+      f.manager[operation].mockClear();
+      f.eventHub.publish.mockClear();
+      const before = f.orchestrator.status();
+      const expires = new AbortController();
+      const proof = { signal: expires.signal, isCurrent: () => !expires.signal.aborted };
+
+      const pending = f.orchestrator[operation]("run-1", body, proof);
+      expires.abort();
+      expect(await pending).toEqual({
+        ok: false,
+        failureCode: "authority-resolution-failed",
+        controlAdmissionLost: true,
+      });
+      expect(f.orchestrator.status()).toEqual(before);
+      expect(f.manager[operation]).not.toHaveBeenCalled();
+      expect(f.eventHub.publish).not.toHaveBeenCalled();
+
+      const current = new AbortController();
+      const admitted = await f.orchestrator[operation]("run-1", body, {
+        signal: current.signal,
+        isCurrent: () => !current.signal.aborted,
+      });
+      expect(successfulSnapshot(admitted).state).toBe(operation === "pause" ? "paused" : "running");
+      expect(f.manager[operation]).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(["pause", "resume"] as const)(
+    "drops a queued %s after its client disconnects with the paired proof still current",
+    async (operation) => {
+      const f = await runningFixture();
+      const body = { requestId: "run-1" };
+      if (operation === "resume") await f.orchestrator.pause("run-1", body);
+      f.manager[operation].mockClear();
+      const before = f.orchestrator.status();
+      const request = new AbortController();
+      const session = new AbortController();
+      const proof = { signal: session.signal, isCurrent: () => true };
+
+      const pending = f.orchestrator[operation]("run-1", body, proof, request.signal);
+      request.abort();
+      expect(await pending).toMatchObject({
+        ok: false,
+        failureCode: "authority-resolution-failed",
+      });
+      expect(f.orchestrator.status()).toEqual(before);
+      expect(f.manager[operation]).not.toHaveBeenCalled();
+    },
+  );
+
   it("settles a turn that completes while the run is paused as succeeded, not recovery-required", async () => {
     const f = fixture();
     let finish: ((outcome: "succeeded") => void) | undefined;
@@ -13326,7 +13396,7 @@ describe("native session continuity requested by a start", () => {
       readonly admitsForkSource: ReturnType<typeof vi.spyOn>;
       readonly begin: ReturnType<typeof vi.spyOn>;
       readonly beginFork: ReturnType<typeof vi.spyOn>;
-      readonly initialContext: ReturnType<typeof vi.spyOn>;
+      readonly initialContext: MockInstance<CodingRuntimeHistory["initialContext"]>;
     };
     readonly continuity: ReturnType<typeof createCodingSessionContinuity>;
     readonly f: ReturnType<typeof fixture>;
@@ -13340,6 +13410,7 @@ describe("native session continuity requested by a start", () => {
       snapshotStore?: CodingRuntimeSnapshotStore;
       withoutSelection?: boolean;
       claimContinuingTask?: CodingRunAdmission["claim"];
+      activityLog?: ServerLogSink | undefined;
     } = {},
   ): World {
     const store = createInMemoryUiStore();
@@ -13367,6 +13438,7 @@ describe("native session continuity requested by a start", () => {
     const workspace = fixtureActiveWorkspace(undefined, "/workspace");
     if (workspace === undefined) throw new Error("expected a workspace fixture");
     const f = fixtureFrom({
+      activityLog: options.activityLog,
       freshSessionReasons,
       seededRows: [
         {
@@ -14089,9 +14161,10 @@ describe("native session continuity requested by a start", () => {
     await w.f.orchestrator.start({ ...start, conversationId: "task-prior" });
 
     expect(w.spies.initialContext).toHaveBeenCalledOnce();
-    expect(
-      firstTaskDispatchRequest(w.f.taskDispatcher.dispatch.mock.calls).initialContext,
-    ).toContain("HISTORY-CONTEXT");
+    const dispatched = firstTaskDispatchRequest(w.f.taskDispatcher.dispatch.mock.calls);
+    expect(resolveCodingRuntimeInitialContext(dispatched.initialContext)).toContain(
+      "HISTORY-CONTEXT",
+    );
   });
 
   // Lab 2026-12-14: a follow-up whose previous session was not kept started fresh without a word.
@@ -14157,7 +14230,8 @@ describe("native session continuity requested by a start", () => {
 
   // #4698 review: the notice is the run's own fact, not an entry of a bounded in-memory table.
   it("keeps the notice with the run after the continuity service forgot it, as after a restart", async () => {
-    const w = world();
+    const log = captureActivityLog();
+    const w = world({ activityLog: log.activityLog });
     runtimeSettles(w, { kind: "fresh", reason: "version-changed" });
     const started = await w.f.orchestrator.start({ ...start, conversationId: "task-prior" });
     const runId = started.ok ? started.snapshot.runId : undefined;
@@ -14166,8 +14240,52 @@ describe("native session continuity requested by a start", () => {
     w.continuity.forget(runId);
 
     expect(w.continuity.outcome(runId)).toBeUndefined();
-    expect(w.f.orchestrator.snapshot()).toMatchObject({ freshSessionReason: "runtime-changed" });
+    expect(w.f.orchestrator.snapshot()).toMatchObject({
+      freshSessionReason: "runtime-changed",
+      freshSessionHistoryDispatched: true,
+    });
+    const presented = log.records.filter(
+      (event) =>
+        event.op === "coding-runtime.history" && event.extra?.event === "fresh-history-presented",
+    );
+    expect(presented).toHaveLength(1);
+    const [receipt] = presented;
+    if (receipt === undefined) throw new Error("expected the native history presentation receipt");
+    const line = formatActivityLogProofLine(receipt);
+    expect(expectActivityLogProof("coding-runtime.history.emitted-line", line)).toMatchObject({
+      runId,
+      event: "fresh-history-presented",
+    });
+    expect(line).not.toContain("HISTORY-CONTEXT");
   });
+
+  it.each(["not acknowledged", "no history", "slash command"] as const)(
+    "reports the reason without claiming history when the first turn has %s",
+    async (path) => {
+      const w = world();
+      runtimeSettles(w, { kind: "fresh", reason: "version-changed" });
+      if (path === "no history") w.spies.initialContext.mockReturnValue(undefined);
+      const resume = { ...start, conversationId: "task-prior" };
+      if (path === "not acknowledged") {
+        w.f.taskDispatcher.dispatch.mockImplementationOnce((request) => {
+          expect(resolveCodingRuntimeInitialContext(request.initialContext)).toContain(
+            "HISTORY-CONTEXT",
+          );
+          uncertainCodingRuntimeInitialContext(request.initialContext);
+          return Promise.resolve({ ok: false });
+        });
+      }
+      await w.f.orchestrator.start(
+        path === "slash command" ? { ...resume, command: { name: "check" } } : resume,
+      );
+
+      const status = w.f.orchestrator.snapshot();
+      expect(status.freshSessionReason).toBe("runtime-changed");
+      expect(status).not.toHaveProperty("freshSessionHistoryDispatched");
+      expect(w.f.taskDispatcher.dispatch.mock.results[0]?.type).toBe("return");
+      if (path === "slash command") expect(w.spies.initialContext).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     ["a resumed session", { kind: "resumed" }],
@@ -14188,9 +14306,10 @@ describe("native session continuity requested by a start", () => {
 
     await w.f.orchestrator.start({ ...start, ...fork });
 
-    expect(
-      firstTaskDispatchRequest(w.f.taskDispatcher.dispatch.mock.calls).initialContext,
-    ).toContain("HISTORY-CONTEXT");
+    const dispatched = firstTaskDispatchRequest(w.f.taskDispatcher.dispatch.mock.calls);
+    expect(resolveCodingRuntimeInitialContext(dispatched.initialContext)).toContain(
+      "HISTORY-CONTEXT",
+    );
   });
 
   it.each([
@@ -14245,7 +14364,7 @@ describe("post-completion undo window", () => {
     readonly log: ReturnType<typeof captureActivityLog>;
     readonly hold: ReturnType<typeof vi.fn>;
     readonly revert: ReturnType<typeof vi.fn>;
-    readonly commitRevert: ReturnType<typeof vi.fn>;
+    readonly commitRevert: ReturnType<typeof vi.fn<() => Promise<"committed">>>;
     readonly finish: (outcome: "succeeded" | "failed") => void;
   }
 
@@ -14379,6 +14498,19 @@ describe("post-completion undo window", () => {
       cause: "runtime-slot-held",
       runId: "run-1",
     });
+
+    const retired = new Error("The queued folder selection retired.");
+    const readmit = (): void => {
+      throw retired;
+    };
+    await expect(run.f.orchestrator.admitWorkspaceSelection(undefined, readmit)).rejects.toBe(
+      retired,
+    );
+    await expect(run.f.orchestrator.prepareWorkspaceSelection(undefined, readmit)).rejects.toBe(
+      retired,
+    );
+    expect(run.commitRevert).not.toHaveBeenCalled();
+    expect(run.f.manager.stop).not.toHaveBeenCalled();
 
     const release = await run.f.orchestrator.admitWorkspaceSelection();
     expect(release).toBeTypeOf("function");
@@ -14658,6 +14790,34 @@ describe("post-completion undo window", () => {
       stopped: true,
     });
     await expect(run.f.orchestrator.revertState("run-1")).resolves.toBeUndefined();
+  });
+
+  it("holds the workspace until the Undo owner finishes the staged write", async () => {
+    const run = heldRun();
+    run.f.manager.health.mockReturnValue({ status: "stopped" });
+    await run.f.orchestrator.start(start);
+    run.finish("succeeded");
+    await settled(run, "succeeded");
+    const entered = deferred<undefined>();
+    const committed = deferred<"committed">();
+    run.commitRevert.mockImplementation(() => {
+      entered.resolve(undefined);
+      return committed.promise;
+    });
+    const selection = run.f.orchestrator.prepareWorkspaceSelection();
+    try {
+      await entered.promise;
+      expect(run.f.orchestrator.workspaceSelectionBlock()).toMatchObject({
+        cause: "runtime-slot-held",
+        runId: "run-1",
+        undoWindowClosing: true,
+      });
+    } finally {
+      committed.resolve("committed");
+      await selection;
+    }
+    expect(await selection).toBe(true);
+    expect(run.f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
   });
 
   it("stops the runtime as before when the settled turn changed nothing", async () => {

@@ -14,6 +14,22 @@ import {
   memorySourceSha256,
 } from "@oscharko-dev/keiko-memory-retrieval";
 
+// A Chat result can be serialized directly. Keep each version with its exact rendered occurrence
+// in the server, including when a turn copies or filters the array holding those entries.
+const chatRenderedVersions = new WeakMap<object, MemoryRenderedVersion>();
+
+export function bindChatMemoryRenderedVersion<T extends object>(
+  entry: T,
+  version: MemoryRenderedVersion | undefined,
+): T {
+  if (version !== undefined) chatRenderedVersions.set(entry, version);
+  return entry;
+}
+
+export function chatMemoryRenderedVersion(entry: object): MemoryRenderedVersion | undefined {
+  return chatRenderedVersions.get(entry);
+}
+
 /** A further condition the read record must meet where it is placed (a standing-profile line). */
 export type MemoryPlacementRule = (record: MemoryRecord, nowMs: number) => boolean;
 

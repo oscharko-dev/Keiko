@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { formatActivityLogProofLine } from "../../../../tests/support/activity-log-proof.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import type { MemoryScope } from "@oscharko-dev/keiko-contracts";
 
@@ -223,6 +224,7 @@ describe("seeding a run's database from a task's retained entry", () => {
         },
         directory: WORKSPACE,
         destinationDatabase: join("/run/root", "state", "opencode.db"),
+        refuseMemory: expect.any(Function) as () => unknown,
       },
     ]);
     // Settled later, once the session is bound inside the started runtime.
@@ -502,8 +504,115 @@ function memoryResume(
   return { h, runRoot, result };
 }
 
+function retainRealMemoryDatabase(
+  provenance: RetainedMemoryProvenance,
+  protectPrivatePath?: (path: string) => void,
+): {
+  readonly store: RetainedSessionStore;
+  readonly storeRoot: string;
+  readonly destination: string;
+} {
+  const root = tempRoot();
+  const storeRoot = join(root, "retained");
+  const store = createRetainedSessionStore({ root: storeRoot, protectPrivatePath });
+  const retaining = harness({ store });
+  retaining.service.useMemory(memoryFake(true, provenance).memory);
+  const settled = join(root, "settled");
+  const destination = join(root, "continuing");
+  mkdirSync(join(settled, "state"), { recursive: true });
+  mkdirSync(join(destination, "state"), { recursive: true });
+  realisticDatabase(runtimeDatabasePath(settled));
+  retainSettledRun(retaining.context, { ...location(settled), sessionId: SESSION }, "succeeded");
+  expect(store.listTaskIds()).toEqual([TASK]);
+  return { store, storeRoot, destination };
+}
+
 describe("continuing a retained session only while its memory text still holds", () => {
   const holding = { memories: [USED], complete: true };
+
+  it.each([
+    ["resume", RESUME],
+    ["fork", { kind: "fork", sourceTaskId: TASK, boundary: { kind: "end" } }],
+    ["scheduled wake", { kind: "resume", taskId: TASK, scheduled: true }],
+  ] as const)(
+    "refuses withdrawn Memory before copying a real retained database for %s",
+    (_kind, intent) => {
+      const protectPrivatePath = vi.fn<(path: string) => void>();
+      const { store, destination } = retainRealMemoryDatabase(holding, protectPrivatePath);
+      protectPrivatePath.mockClear();
+
+      const continuing = harness({ store });
+      const memory = memoryFake(false);
+      continuing.service.useMemory(memory.memory);
+      continuing.service.declare(RUN, intent);
+      const seed = (): RunContinuation | undefined =>
+        seedContinuation(
+          { ...continuing.context, memoryScopes: [WORKSPACE_SCOPE] },
+          location(destination),
+        );
+      if (intent.kind === "resume" && "scheduled" in intent) {
+        expect(seed).toThrow(ScheduledWakeBlockedError);
+      } else {
+        expect(seed()).toBeUndefined();
+      }
+
+      expect(memory.asked).toEqual([{ memories: [USED], scopes: [WORKSPACE_SCOPE] }]);
+      expect(protectPrivatePath).not.toHaveBeenCalledWith(runtimeDatabasePath(destination));
+      expect(existsSync(runtimeDatabasePath(destination))).toBe(false);
+      expect(store.listTaskIds()).toEqual([TASK]);
+      expect(continuing.outcomes).toEqual([
+        {
+          kind: intent.kind === "resume" && "scheduled" in intent ? "blocked" : "fresh",
+          reason: "memory-withdrawn",
+        },
+      ]);
+    },
+  );
+
+  it("reports a missing retained database before checking Memory eligibility", () => {
+    const { store, storeRoot, destination } = retainRealMemoryDatabase(holding);
+    rmSync(join(storeRoot, retainedSessionKey(TASK), "opencode.db"));
+    const continuing = harness({ store });
+    const memory = memoryFake(false);
+    continuing.service.useMemory(memory.memory);
+    continuing.service.declare(RUN, RESUME);
+
+    expect(
+      seedContinuation(
+        { ...continuing.context, memoryScopes: [WORKSPACE_SCOPE] },
+        location(destination),
+      ),
+    ).toBeUndefined();
+    expect(memory.asked).toEqual([]);
+    expect(continuing.outcomes).toEqual([{ kind: "fresh", reason: "integrity-failed" }]);
+    expect(store.listTaskIds()).toEqual([]);
+  });
+
+  it("removes the verified copy if Memory eligibility changes during checkout", () => {
+    const protectPrivatePath = vi.fn<(path: string) => void>();
+    const { store, destination } = retainRealMemoryDatabase(holding, protectPrivatePath);
+    const memory = memoryFake(true);
+    const holds = vi
+      .fn<SessionMemoryContinuity["holds"]>()
+      .mockReturnValueOnce(true)
+      .mockReturnValue(false);
+    const continuing = harness({ store });
+    continuing.service.useMemory({ ...memory.memory, holds });
+    continuing.service.declare(RUN, RESUME);
+
+    expect(
+      seedContinuation(
+        { ...continuing.context, memoryScopes: [WORKSPACE_SCOPE] },
+        location(destination),
+      ),
+    ).toBeUndefined();
+    expect(holds).toHaveBeenCalledTimes(2);
+    expect(protectPrivatePath).toHaveBeenCalledWith(runtimeDatabasePath(destination));
+    expect(existsSync(runtimeDatabasePath(destination))).toBe(false);
+    expect(memory.inherited).toEqual([]);
+    expect(continuing.outcomes).toEqual([{ kind: "fresh", reason: "memory-withdrawn" }]);
+    expect(store.listTaskIds()).toEqual([TASK]);
+  });
 
   it.each([
     ["resume", RESUME, "certain"],
@@ -1368,6 +1477,91 @@ function prepareReleasedWake(): ReleasedWakeFixture {
   };
 }
 
+describe.each(["aside", "canonical", "aside-with-invalid-canonical"] as const)(
+  "checkout with a %s Wake fence",
+  (layout) => {
+    function reopenFence(): {
+      readonly fixture: ReleasedWakeFixture;
+      readonly store: RetainedSessionStore;
+      readonly destination: string;
+      readonly database: string;
+    } {
+      const fixture = prepareReleasedWake();
+      const canonical = join(fixture.storeRoot, retainedSessionKey(TASK));
+      if (layout === "canonical") renameSync(dirname(fixture.fencedDatabase), canonical);
+      if (layout === "aside-with-invalid-canonical") mkdirSync(canonical);
+      const destination = join(fixture.root, "next-run");
+      mkdirSync(join(destination, "state"), { recursive: true });
+      const database = join(
+        layout === "canonical" ? canonical : dirname(fixture.fencedDatabase),
+        "opencode.db",
+      );
+      return {
+        fixture,
+        store: createRetainedSessionStore({ root: fixture.storeRoot }),
+        destination,
+        database,
+      };
+    }
+
+    it.each([
+      { kind: "resume", taskId: TASK },
+      { kind: "fork", sourceTaskId: TASK, boundary: { kind: "end" } },
+    ] as const satisfies readonly ContinuityIntent[])(
+      "reports a dedicated fresh-session notice for an explicit $kind",
+      (intent) => {
+        const { fixture, store, destination, database } = reopenFence();
+        const h = harness({ store });
+        h.service.declare(RUN, intent);
+
+        expect(seedContinuation(h.context, location(destination))).toBeUndefined();
+        expect(freshSessionNotice(h.service.outcome(RUN))).toBe("wake-predecessor-fenced");
+        expect(lines(h)).toMatchObject([
+          { action: intent.kind, outcome: "refused", reason: "wake-predecessor-fenced" },
+        ]);
+        expect(existsSync(runtimeDatabasePath(destination))).toBe(false);
+        expect(readFileSync(database)).toEqual(fixture.previousDatabase);
+      },
+    );
+
+    it("blocks an automatic Wake without replaying or exposing the fenced schedules", () => {
+      const { fixture, store, destination, database } = reopenFence();
+      const h = harness({ store });
+      h.service.declare(RUN, { kind: "resume", taskId: TASK, scheduled: true });
+
+      expect(() => seedContinuation(h.context, location(destination))).toThrow(
+        ScheduledWakeBlockedError,
+      );
+      const outcome = h.service.outcome(RUN);
+      expect(outcome).toEqual({ kind: "blocked", reason: "wake-predecessor-fenced" });
+      if (outcome?.kind !== "blocked") throw new Error("Expected blocked Wake outcome");
+      expect(blockedWakeMayRetry(outcome.reason)).toBe(false);
+      expect(lines(h)).toMatchObject([
+        { action: "resume", outcome: "blocked", reason: "wake-predecessor-fenced" },
+      ]);
+      const [event] = h.log.events;
+      if (event === undefined) throw new Error("Missing Wake evidence");
+      const persisted = formatActivityLogProofLine(event);
+      expect(persisted).toContain('"reason":"wake-predecessor-fenced"');
+      expect(persisted).not.toContain(fixture.root);
+      expect(persisted).not.toContain("Check task");
+      expect(store.listTaskIds()).toEqual([]);
+      expect(store.readEntry(TASK, () => SESSION)).toBeUndefined();
+      expect(existsSync(runtimeDatabasePath(destination))).toBe(false);
+      expect(readFileSync(database)).toEqual(fixture.previousDatabase);
+    });
+
+    it("keeps the ordinary missing-state outcome for another task", () => {
+      const { store, destination } = reopenFence();
+      const h = harness({ store });
+      h.service.declare(RUN, { kind: "resume", taskId: "another-task" });
+
+      expect(seedContinuation(h.context, location(destination))).toBeUndefined();
+      expect(freshSessionNotice(h.service.outcome(RUN))).toBe("previous-session-not-kept");
+    });
+  },
+);
+
 describe("retaining a settled run", () => {
   const run = {
     runId: RUN,
@@ -1600,6 +1794,42 @@ describe("retaining a settled run", () => {
       reason: "schema-unknown",
       auditCheck: "workspace-rows",
     });
+  });
+
+  it("logs the retention refusal for an undeclared MCP cache lookalike without its key or value", () => {
+    const root = tempRoot();
+    const runRoot = join(root, "run");
+    const store = createRetainedSessionStore({ root: join(root, "retained") });
+    const h = harness({ store });
+    const key = "mcp/tools/future-cache-format";
+    const value = "retention-fixture-value";
+    mkdirSync(join(runRoot, "state"), { recursive: true });
+    const path = runtimeDatabasePath(runRoot);
+    realisticDatabase(path);
+    const database = new DatabaseSync(path);
+    try {
+      database.prepare("INSERT INTO kv VALUES (?, ?, 1, 1)").run(key, value);
+    } finally {
+      database.close();
+    }
+
+    retainSettledRun(h.context, { ...location(runRoot), sessionId: SESSION }, "succeeded");
+
+    expect(store.listTaskIds()).toEqual([]);
+    expect(lines(h)).toMatchObject([
+      {
+        op: "coding-runtime.session-continuity",
+        correlationId: RUN,
+        errorKind: "validation-failed",
+        action: "retain",
+        outcome: "refused",
+        reason: "schema-unknown",
+        auditCheck: "kv-rows",
+      },
+    ]);
+    const log = JSON.stringify(h.log.events);
+    expect(log).not.toContain(key);
+    expect(log).not.toContain(value);
   });
 
   it("records a store that throws as one failed line and never throws itself", () => {

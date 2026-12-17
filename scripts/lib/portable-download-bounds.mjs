@@ -39,7 +39,13 @@ export function portableDownloadTimeoutMs(maxTimeSeconds) {
 }
 
 /** curl arguments for one asset: HTTPS only, also through every redirect, bounded in time and size. */
-export function portableDownloadCurlArgs({ expectedSize, destination, url, maxTimeSeconds }) {
+export function portableDownloadCurlArgs({
+  expectedSize,
+  destination,
+  url,
+  maxTimeSeconds,
+  followRedirects = true,
+}) {
   // -q first: no .curlrc applies.
   return [
     "-q",
@@ -50,7 +56,7 @@ export function portableDownloadCurlArgs({ expectedSize, destination, url, maxTi
     "--fail",
     "--silent",
     "--show-error",
-    "--location",
+    ...(followRedirects ? ["--location"] : []),
     "--max-time",
     String(maxTimeSeconds),
     "--speed-limit",
@@ -61,7 +67,7 @@ export function portableDownloadCurlArgs({ expectedSize, destination, url, maxTi
     String(expectedSize),
     "--output",
     destination,
-    url,
+    ...(url === undefined ? [] : [url]),
   ];
 }
 
