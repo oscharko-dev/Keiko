@@ -1897,7 +1897,7 @@ describe("local-knowledge reranker diagnostics", () => {
         providers: [testProvider("chat-model"), testProvider(embeddingModelId)],
         circuitBreaker: { failureThreshold: 5, cooldownMs: 30_000, halfOpenProbes: 2 },
         capabilities: [chatCapability("chat-model"), embeddingCapability(embeddingModelId)],
-        grounding: { maxPromptReferences: 2 },
+        grounding: { maxPromptReferences: 2, maxRerankCandidates: 3 },
         reranker: {
           modelId: "qwen3-reranker",
           baseUrl: "https://reranker.example/v1",
@@ -1920,14 +1920,16 @@ describe("local-knowledge reranker diagnostics", () => {
       uiDbPath: join(rescueTmp, "keiko-ui.db"),
       localKnowledgeEmbeddingRequest: adapter.request,
       rerankRequest: (request) => {
+        // The reranker judges the configured pool (3), wider than the answer keeps (2) (#4821).
         expect(request.topN).toBe(2);
-        expect(request.documents).toHaveLength(2);
+        expect(request.documents).toHaveLength(3);
         return Promise.resolve({
           ok: true,
           value: {
             modelId: "qwen3-reranker",
+            // The third passage, outside the two the answer keeps by fused order, ranks first.
             results: [
-              { index: 1, relevanceScore: 42 },
+              { index: 2, relevanceScore: 42 },
               { index: 0, relevanceScore: 41 },
             ],
           },
@@ -1948,6 +1950,10 @@ describe("local-knowledge reranker diagnostics", () => {
       { readonly groundingKind: "local-knowledge" }
     >;
     expect(answer.citations.map((citation) => citation.marker)).toEqual(["[1]", "[2]"]);
+    // The reranker's first pick (the third fused passage, judged only because the pool is wider
+    // than the answer) leads although its fused score is lower.
+    const [first, second] = answer.citations.map((citation) => citation.score);
+    expect(first).toBeLessThan(second ?? 0);
     expect(answer.citations.map((citation) => citation.score)).not.toContain(42);
     expect(answer.citations.map((citation) => citation.score)).not.toContain(41);
     expect(answer.citations.every((citation) => citation.score >= 0 && citation.score <= 1)).toBe(
@@ -1958,8 +1964,8 @@ describe("local-knowledge reranker diagnostics", () => {
       referencesUsed: 2,
       reranker: {
         status: "applied",
-        candidateCount: 2,
-        documentCount: 2,
+        candidateCount: 3,
+        documentCount: 3,
         keptCount: 2,
       },
     });
@@ -2352,7 +2358,7 @@ describe("local-knowledge reranker diagnostics", () => {
           providers: [testProvider("chat-model"), testProvider(embeddingModelId)],
           circuitBreaker: { failureThreshold: 5, cooldownMs: 30_000, halfOpenProbes: 2 },
           capabilities: [chatCapability("chat-model"), embeddingCapability(embeddingModelId)],
-          grounding: { maxPromptReferences: 2 },
+          grounding: { maxPromptReferences: 2, maxRerankCandidates: 2 },
           reranker: {
             modelId: "qwen3-reranker",
             baseUrl: "https://reranker.example/v1",
@@ -2445,7 +2451,7 @@ describe("local-knowledge reranker diagnostics", () => {
         providers: [testProvider("chat-model"), testProvider(embeddingModelId)],
         circuitBreaker: { failureThreshold: 5, cooldownMs: 30_000, halfOpenProbes: 2 },
         capabilities: [chatCapability("chat-model"), embeddingCapability(embeddingModelId)],
-        grounding: { maxPromptReferences: 2 },
+        grounding: { maxPromptReferences: 2, maxRerankCandidates: 2 },
         reranker: {
           modelId: "qwen3-reranker",
           baseUrl: "https://reranker.example/v1",

@@ -1859,7 +1859,12 @@ function createReferenceReranker(
 ): ReferenceReranker {
   return {
     rerank: async (input): Promise<ReferenceRerankerResult> => {
-      const providerCandidates = input.references.slice(0, limits.maxPromptReferences);
+      // The reranker judges a wider pool than the answer keeps, so it can lift a passage fusion
+      // ranked lower (#4821); it never judges fewer than the answer keeps.
+      const providerCandidates = input.references.slice(
+        0,
+        Math.max(limits.maxPromptReferences, limits.maxRerankCandidates),
+      );
       const result = await rerankSelection({
         deps,
         query: input.query.text,

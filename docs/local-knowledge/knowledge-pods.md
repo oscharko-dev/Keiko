@@ -398,10 +398,12 @@ Three clarifications on the current behavior:
   `status: "disabled"` with failure kind `not-configured` and is treated as an ordinary searched
   pod, not a degraded one, on both the single-scope and hybrid grounding paths. Only genuine
   failures (unavailable, timeout, transport, invalid-response) degrade the pod activity row.
-- Reranker input is bounded by the existing grounding budgets. The Knowledge Pod path caps
-  candidate count and excerpt length with `maxPromptReferences` and `maxExcerptChars` (its
-  input is already rank-capped upstream, so it needs no separate pre-fusion pool budget),
-  while the connector+folder hybrid path additionally applies `hybridMaxCandidates` and
+- Reranker input is bounded by the grounding budgets. On the Knowledge Pod path a configured
+  reranker judges up to `maxRerankCandidates` fused passages (default 64, ceiling 100, never
+  fewer than `maxPromptReferences`), each cut to `maxExcerptChars`, and the answer keeps the
+  reranker's best `maxPromptReferences`. The pool is wider than the answer so the reranker can
+  bring a passage that fusion ranked lower into the answer (#4821). Without a reranker the answer
+  keeps the first `maxPromptReferences` passages in fused order. The connector+folder hybrid path additionally applies `hybridMaxCandidates` and
   `hybridMaxExcerptBytes` to bound its pre-fusion RRF candidate pool.
 
 ## Retrieval activity projection
