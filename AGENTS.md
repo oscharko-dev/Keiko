@@ -555,9 +555,10 @@ growing this always-loaded file. Reviewers use the existing
   any difference; coverage and the full SonarCloud analysis always run on `dev`
   ([ADR-0178](docs/adr/ADR-0178-reuse-proven-tree-evidence-on-integration-runs.md)). Never treat a
   fast `dev` run as permission to leave a pull request unmeasured.
-- **Agent reaction SLO.** Push one repair within 10 minutes of a review finding on the current head,
-  harvesting every already-published finding into that head; do not wait for CI to turn green or for
-  a reviewer that has not yet spoken
+- **Agent reaction SLO.** Within 10 minutes of a review finding on the current head, push one repair
+  that harvests every already-published real finding, and answer each false one with an evidenced
+  refutation in its thread (no push when all are false); do not wait for CI to turn green or for a
+  reviewer that has not yet spoken
   ([`docs/qa/review-settlement.md`](docs/qa/review-settlement.md)).
 - **Branch naming** `type/short-slug` (`feat/…`, `fix/…`, `issue/<n>-…`, `codex/…`, `claude/…`,
   `release/…`). Never work directly on `dev`.
