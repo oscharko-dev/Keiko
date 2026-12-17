@@ -29,6 +29,7 @@ import type { MemoryId, MemoryRecord, MemoryUserId } from "@oscharko-dev/keiko-c
 import {
   bindMemoryQueryEmbedding,
   cosineSimilarity,
+  createMemoryEmbedder,
   embedAndStoreMemory,
   embedMemoryText,
   findRelatedNeighbors,
@@ -63,12 +64,15 @@ function fakeVector(length: number, seed = 1): Float32Array {
   return Float32Array.from({ length }, (_, i) => ((i + seed) % 7) / 7);
 }
 
-function gatewayConfig(modelId: string): GatewayConfig {
+function gatewayConfig(
+  modelId: string,
+  baseUrl = "https://gateway.example.test/v1",
+): GatewayConfig {
   return {
     providers: [
       {
         modelId,
-        baseUrl: "https://gateway.example.test/v1",
+        baseUrl,
         apiKey: "redacted",
         timeoutMs: 30_000,
         maxRetries: 1,
@@ -1464,5 +1468,126 @@ describe("memory embedding activity log", () => {
       formatActivityLogProofLine(failure ?? {}),
     );
     expect(persisted).toMatchObject({ failureKind: "EBUSY" });
+  });
+});
+
+// Capture keeps an email address or a telephone number public since #4205 L1, so the stored
+// sensitivity label no longer keeps such a body off an external embedding provider. The one egress
+// rule in requestMemoryEmbedding does, on every path that embeds memory text.
+describe("memory embedding egress", () => {
+  const IN_TENANT = "http://127.0.0.1:4000/v1";
+  const EMAIL_BODY = "The user can be reached at alice@example.com";
+  const PHONE_BODY = "The user's desk phone is +49 30 1234 5678";
+  const SECRET_BODY = `The user's key is ${["sk-", "abcdefghijklmnopqrstuvwxyz12345"].join("")}`;
+
+  afterEach(() => {
+    resetServerLogger();
+  });
+
+  function depsAt(baseUrl: string, request = okAdapter(8)): UiHandlerDeps {
+    return makeDeps({ config: gatewayConfig(EMBEDDING_MODEL, baseUrl), embeddingRequest: request });
+  }
+
+  it.each([
+    ["an email address", EMAIL_BODY],
+    ["a telephone number", PHONE_BODY],
+  ])("keeps a document with %s off an external provider", async (_, body) => {
+    const request = okAdapter(8);
+    expect(
+      await embedMemoryText(depsAt("https://gateway.example.test/v1", request), body),
+    ).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("sends the same document to a provider inside the tenant", async () => {
+    const request = okAdapter(8);
+    expect(await embedMemoryText(depsAt(IN_TENANT, request), EMAIL_BODY)).not.toBeNull();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends an ordinary document to an external provider", async () => {
+    const request = okAdapter(8);
+    const deps = depsAt("https://gateway.example.test/v1", request);
+    expect(await embedMemoryText(deps, "The user prefers tables")).not.toBeNull();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a secret off every provider, inside the tenant too", async () => {
+    const request = okAdapter(8);
+    expect(await embedMemoryText(depsAt(IN_TENANT, request), SECRET_BODY)).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("stores no embedding for a captured body with an email address", async () => {
+    const request = okAdapter(8);
+    const vault = makeVault();
+    const record = insertAccepted(vault, EMAIL_BODY);
+    await embedAndStoreMemory(
+      depsAt("https://gateway.example.test/v1", request),
+      vault,
+      record.id,
+      record.body,
+    );
+    expect(request).not.toHaveBeenCalled();
+    expect(vault.getEmbedding(record.id)).toBeUndefined();
+  });
+
+  it("keeps an edited body with an email address off an external provider", async () => {
+    const request = okAdapter(8);
+    const vault = makeVault();
+    const record = insertAccepted(vault, EMAIL_BODY);
+    const deps = depsAt("https://gateway.example.test/v1", request);
+    await refreshMemoryEmbeddingAfterBodyEdit(deps, vault, record.id, record.body);
+    expect(request).not.toHaveBeenCalled();
+    expect(vault.getEmbedding(record.id)).toBeUndefined();
+  });
+
+  it("keeps a learned body with an email address off an external provider", async () => {
+    const request = okAdapter(8);
+    const vault = makeVault();
+    const deps = depsAt("https://gateway.example.test/v1", request);
+    await insertSalienceMemoryWithNoveltyGate(deps, vault, makeRecord(EMAIL_BODY, "id-email"));
+    expect(request).not.toHaveBeenCalled();
+    expect(vault.getEmbedding(memoryId("id-email"))).toBeUndefined();
+  });
+
+  it("holds the rule for an embedder composed without server deps, as the CLI backfill does", async () => {
+    const request = okAdapter(8);
+    const embed = createMemoryEmbedder(
+      gatewayConfig(EMBEDDING_MODEL),
+      request,
+      createBufferedServerLogSink(),
+    );
+    expect(embed).not.toBeNull();
+    expect(await embed?.(EMAIL_BODY, "document")).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("holds the rule for a bound query embedding too", async () => {
+    const request = okAdapter(8);
+    const deps = depsAt("https://gateway.example.test/v1", request);
+    const provider = gatewayConfig(EMBEDDING_MODEL).providers[0];
+    if (provider === undefined) throw new Error("fixture has a provider");
+    expect(await bindMemoryQueryEmbedding(deps, provider, EMAIL_BODY)()).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("records the refusal body-free at info", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+
+    await embedMemoryText(depsAt("https://gateway.example.test/v1"), EMAIL_BODY);
+    await embedMemoryText(depsAt(IN_TENANT), SECRET_BODY);
+
+    expect(sink.events.map((event) => event.extra?.reason)).toEqual([
+      "egress-refused-outside-tenant",
+      "egress-refused-secret",
+    ]);
+    expect(sink.lines().join("\n")).not.toContain("alice@example.com");
+    const persisted = expectActivityLogProof(
+      "embedding.memory.unavailable.line",
+      formatActivityLogProofLine(sink.events[0] ?? {}),
+    );
+    expect(persisted).toMatchObject({ reason: "egress-refused-outside-tenant", providerCount: 1 });
   });
 });

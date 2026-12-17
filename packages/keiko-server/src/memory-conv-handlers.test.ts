@@ -791,7 +791,7 @@ describe("handleMemoryCaptureFromConversation", () => {
     const chat = registerChat(deps, "capture-confidential");
     const result = await handleMemoryCaptureFromConversation(
       makeCtx({
-        text: "remember that my private support email is developer@example.com",
+        text: "remember that my support account is DE89 3704 0044 0532 0130 00",
         context: { projectPath: chat.projectPath, chatId: chat.chatId },
       }),
       deps,

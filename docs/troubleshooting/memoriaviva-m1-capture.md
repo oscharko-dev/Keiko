@@ -31,12 +31,12 @@ Capture is gated by several independent, fail-closed conditions evaluated in a f
 candidate ever reaches the mode-aware decision: the caller's Authority Envelope must be valid and
 unexpired, memory must be enabled for the request (`memory-salience.ts`'s
 `captureSalientFromTurn`), the turn's salience extraction must yield at least one candidate fact,
-the candidate must clear the secret scanner (`scanForSecrets`), and it must clear the category
-denylist (default categories: health data, identifiable-third-party statements) before the mode
+the candidate must clear the secret scanner (`scanForSecrets`), and it must clear any category
+denylist an operator configured (Keiko ships no default category since #4205 decision 34) before the mode
 decision ever runs. A candidate refused by a secret, category, or authority hard denial is
 **never** captured or proposed, in any mode — this is by design, not a bug. Content classified
-confidential (an email address, a phone-shaped number) and personal identifiers (an IBAN, a customer
-number) are refused as well. A routine fact needs no approval in any mode (#4206): it is in use as
+confidential (an identifier of the secret floor: a German IBAN, tax id or telephone number) and
+personal identifiers on the learned path (an IBAN, a customer number) are refused as well. A routine fact needs no approval in any mode (#4206): it is in use as
 soon as the learning pass has run. Only an operator who configured the deployment ceiling to
 `governed-assist` keeps routine facts for review.
 

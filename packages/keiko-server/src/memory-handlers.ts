@@ -83,8 +83,6 @@ import {
   refreshMemoryEmbeddingAfterBodyEdit,
 } from "./memory-embedding.js";
 import { supersedeMemoryFact } from "./memory-learned-facts.js";
-import { memoryCapturePolicyForDeps } from "./memory-capture-policy.js";
-import { memoryTextSecretEgressRejectionReason } from "@oscharko-dev/keiko-memory-capture";
 import { readJsonRequestBodyOutcome, type JsonRequestBodyOutcome } from "./bounded-request-body.js";
 import { processServerLogSink, processServerLogSinkFor } from "./process-log-sink.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
@@ -2219,9 +2217,9 @@ export async function forgetStatementNotLearned(
       logExplicitMemoryForget("refused", correlationId, { ...line, ...NOTHING_FORGOTTEN });
       return "refused";
     }
-    const carriesSecret =
-      memoryTextSecretEgressRejectionReason(body, memoryCapturePolicyForDeps(deps)) !== null;
-    const embedding = carriesSecret ? null : await embedMemoryText(deps, body, "document");
+    // The embedding egress rule inside embedMemoryText keeps a secret, and text the provider may
+    // not receive, from the provider; the statement is then kept without a vector.
+    const embedding = await embedMemoryText(deps, body, "document");
     const nowMs = Date.now();
     const written = vault.recordForgottenStatements(
       allowed.map((scope) => ({

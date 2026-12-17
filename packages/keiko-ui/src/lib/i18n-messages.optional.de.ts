@@ -6016,7 +6016,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.journal.why.credential": "Es sah nach einem Passwort, Schlüssel oder Zugangsdaten aus.",
   "memoria.journal.why.identifier":
     "Es enthielt eine persönliche Kennung, etwa eine IBAN, eine Telefonnummer oder eine Kundennummer.",
-  "memoria.journal.why.confidential": "Es enthielt vertrauliche Angaben, etwa eine E-Mail-Adresse.",
+  "memoria.journal.why.confidential":
+    "Es enthielt eine geschützte Kennung, etwa eine IBAN, Steuer-ID oder Telefonnummer.",
   "memoria.journal.why.thirdParty": "Es ging um eine andere Person.",
   "memoria.journal.why.protectedTopic": "Es betraf ein geschütztes Thema, etwa Gesundheit.",
   "memoria.journal.why.instruction": "Es wollte ändern, wie Keiko arbeitet.",

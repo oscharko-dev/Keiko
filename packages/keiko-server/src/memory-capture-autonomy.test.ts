@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import type { CodingWorkbenchMode, NormalizedResponse } from "@oscharko-dev/keiko-contracts";
+import type { ConversationMemoryActionWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import type {
   ConversationId,
@@ -83,8 +84,8 @@ const TEAM_FACT = JSON.stringify({
 const CONFIDENTIAL_FACT = JSON.stringify([
   {
     about: "self",
-    body: "My escalation contact address is oncall@example.com.",
-    evidence: "My escalation contact address is oncall@example.com.",
+    body: "My escalation account is DE89 3704 0044 0532 0130 00.",
+    evidence: "My escalation account is DE89 3704 0044 0532 0130 00.",
     type: "fact",
   },
 ]);
@@ -108,7 +109,7 @@ const SECRET_ONLY = JSON.stringify([
 // this user turn, preserving the user-provenance boundary in the real salience extractor.
 const USER_TEXT = [
   "I ship releases on a fortnightly cadence.",
-  "My escalation contact address is oncall@example.com.",
+  "My escalation account is DE89 3704 0044 0532 0130 00.",
 ].join("\n");
 
 const ALL_MODES: readonly CodingWorkbenchMode[] = [
@@ -238,7 +239,7 @@ async function runTurn(
   deps: UiHandlerDeps,
   ctx: ConversationMemoryRuntimeContext,
   content: string,
-): Promise<readonly unknown[]> {
+): Promise<readonly ConversationMemoryActionWire[]> {
   const request = turnRequest(content);
   const deterministic = await collectMemoryActions(deps, request, ctx);
   // Canonical chat now starts fallible model-assisted salience only after the Assistant commit.
@@ -564,16 +565,14 @@ describe("mode-aware memory capture journey", () => {
     expect(record?.status).toBe("accepted");
   });
 
-  // #4206: nobody reviews a memory any more, so a confidential fact is refused in every mode.
-  it.each(ALL_MODES)("refuses a confidential fact and stores nothing under %s", async (mode) => {
+  // #4206: nobody reviews a memory any more; the secret floor refuses an identifier in every mode
+  // before it becomes a candidate (#4205 decision 34).
+  it.each(ALL_MODES)("refuses an identifier fact and stores nothing under %s", async (mode) => {
     const vault = makeVault();
     const deps = makeDeps({ vault, model: CONFIDENTIAL_FACT, mode });
     const ctx = context();
     const actions = await runTurn(deps, ctx, USER_TEXT);
-    expect(actions).toContainEqual({
-      kind: "rejected",
-      reason: "sensitive-memory-requires-approval",
-    });
+    expect(actions.filter((action) => action.kind === "candidate")).toHaveLength(0);
     expect(readMemories(vault, ctx)).toHaveLength(0);
     expect(proposedProjection(deps).total).toBe(0);
   });
