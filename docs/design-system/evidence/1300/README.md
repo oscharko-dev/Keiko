@@ -671,6 +671,16 @@ the Linux gates container (Node 26.13.1) on a copy that carries the real commit,
 equivalence harness, browser capture, editor capture and the accessibility proof (0 serious or
 critical violations).
 
+## Release 1.5.16 input metadata — 2026-12-17
+
+The release changes the version fields of `package.json`, `package-lock.json` and
+`packages/keiko-ui/package.json`. No stylesheet or capture reads them. The diff of the three files
+against `dev` was checked: every changed line is a `version` field or an internal
+`@oscharko-dev/*` version specifier, so the version-only exception above applies. Only those three
+input digests were updated in the four proofs; the other digests, captures, the rendered CSS digest,
+the measurements, the tolerances and the accessibility records are unchanged, and no producer was
+rerun.
+
 ## Release 1.5.15 input metadata — 2026-12-04
 
 The release changes the version fields of `package.json`, `package-lock.json` and
@@ -844,6 +854,14 @@ left rail: New chat and Coding Workbench sit together in a framed group, and an 
 count. The chat and quality captures record 20 more text characters, that count and its label "1 of 5
 chats open". The editor reference pages moved by a few pixels of line height; their sources are
 unchanged.
+
+## Coding runtime pin 1.1.11 — 2026-12-16 (#4707)
+
+The diff from `0707a6079` changes only the three optional coding-runtime version specifiers in
+`package.json` and the corresponding specifiers, versions, resolved URLs and integrity hashes in
+`package-lock.json`. The other 29 declared inputs match the recorded proofs. Under the documented
+metadata-only exception, the two manifest digests were rebound in all four existing proof records.
+The captures and results retain their original provenance.
 
 ## Help screenshot commands — 2026-12-12 (#4652)
 

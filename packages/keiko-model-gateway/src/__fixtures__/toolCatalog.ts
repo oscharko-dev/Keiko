@@ -13,7 +13,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { GatewayToolCatalogAdvertisement } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 
-function boundAdvertisement(
+export function boundAdvertisement(
   catalog: ToolCatalog,
   projection: CompiledToolProjection,
   now: number,

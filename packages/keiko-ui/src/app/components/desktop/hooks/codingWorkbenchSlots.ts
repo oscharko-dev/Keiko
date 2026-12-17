@@ -2,7 +2,12 @@
 // Coding Workbench windows are open at once, each bound to its own server slot. The first one is
 // slot 0 with the window id "coding" it always had; every further one takes the lowest free slot.
 import { MAX_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
-import { codingWorkbenchWindowId } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
+import {
+  codingWorkbenchHandoffDraftIdForWindow,
+  codingWorkbenchWindowId,
+  decodeCodingWorkbenchHandoffSource,
+  type CodingWorkbenchHandoffSource,
+} from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import type { WindowType } from "../windows/WindowsRegistry";
 import type { AppWindow } from "../windows/types";
 
@@ -25,6 +30,16 @@ export function isCodingWorkbenchSlot(value: unknown): value is number {
 export function codingWindowSlot(win: Pick<AppWindow, "cfg">): number {
   const slot = win.cfg["workbenchSlot"];
   return isCodingWorkbenchSlot(slot) ? slot : 0;
+}
+
+/** The private review must name the same slot as this canonical window. */
+export function workbenchHandoffReviewKey({
+  id,
+  cfg,
+}: Pick<AppWindow, "id" | "cfg">): string | undefined {
+  return id === codingWorkbenchWindowId(codingWindowSlot({ cfg }))
+    ? codingWorkbenchHandoffDraftIdForWindow(id)
+    : undefined;
 }
 
 /** True when this `add` asks for a further Coding Workbench rather than the open one. */
@@ -60,6 +75,28 @@ export function allocatedCodingWindow(
  * send the seed into that run under that run's repository and authority. At the parallel-session
  * limit the add is refused and the limit notice names the open Workbenches to close.
  */
-export function codingTaskHandoffCfg(text: string, seedId: string): AppWindow["cfg"] {
-  return { [NEW_WORKBENCH_CFG_KEY]: true, taskSeed: text, taskSeedId: seedId };
+export function codingTaskHandoffCfg(
+  text: string,
+  seedId: string,
+  source?: ChatHandoffMessageSource,
+): AppWindow["cfg"] {
+  return {
+    [NEW_WORKBENCH_CFG_KEY]: true,
+    taskSeed: text,
+    taskSeedId: seedId,
+    ...(source === undefined
+      ? {}
+      : { taskSeedPendingReference: JSON.stringify({ id: seedId, ...source }) }),
+  };
+}
+
+export type ChatHandoffMessageSource = Omit<CodingWorkbenchHandoffSource, "id">;
+export type ChatHandoffReference = CodingWorkbenchHandoffSource;
+export { decodeCodingWorkbenchHandoffSource as chatHandoffReferenceOf };
+
+export function workbenchHandoffReference(cfg: AppWindow["cfg"]): ChatHandoffReference | undefined {
+  return (
+    decodeCodingWorkbenchHandoffSource(cfg["taskSeedPendingReference"]) ??
+    decodeCodingWorkbenchHandoffSource(cfg["taskSeedReference"])
+  );
 }

@@ -504,7 +504,16 @@
             there. One component serves every such view: <span class="cls">ViewerDialog</span> in
             <span class="cls">components/desktop/modals/</span>. Its content keeps the reading scale
             of the window that opened it: a person who enlarged that window's text reads the file or
-            diff at the same size, in a viewer that stays fitted to the screen.
+            diff at the same size, in a viewer that stays fitted to the screen. Text, images and
+            file metadata each sit in a named reading region that can receive Tab focus and scroll
+            from the keyboard.
+          </p>
+          <p>
+            A multi-file diff has a file list beside the changes. When the reading area narrows,
+            including at higher zoom, a labelled file selector and Go to file button sit above the
+            changes. Both jump to the file and move focus to its section. A checkmark identifies the
+            selected diff layout. Where a line can be referenced in a message, the full line-number
+            cell is the target and the row gives it the height of a small control.
           </p>
         </div>
         <div class="card" style="padding: 24px">
@@ -589,7 +598,9 @@
               <td>Dismissal</td>
               <td>
                 Close button, <span class="cls">Esc</span> and a click on the backdrop all close it.
-                The focus then returns to what opened it.
+                Focus returns to the original control. If a Files refresh removes it, focus returns
+                to the current file row or the Files tree. If the root changes, focus returns to the
+                Files tree. Focus already moved to another control stays there.
               </td>
             </tr>
             <tr>

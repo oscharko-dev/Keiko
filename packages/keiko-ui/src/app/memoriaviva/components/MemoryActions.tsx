@@ -39,6 +39,7 @@ interface MemoryActionsProps {
   /** The view's invalidation count; a write hands back the count it started under (#4698 review). */
   readonly viewEpoch?: () => number;
   readonly viewOrigin?: symbol | undefined;
+  readonly confirmedDraftRead?: number | undefined;
   readonly onRetryDraftRead?: (() => void) | undefined;
   readonly pinImpl?: typeof pinMemory;
   readonly unpinImpl?: typeof unpinMemory;
@@ -137,6 +138,7 @@ export function MemoryActions({
   onRecordChange,
   viewEpoch,
   viewOrigin,
+  confirmedDraftRead,
   onRetryDraftRead,
   pinImpl = pinMemory,
   unpinImpl = unpinMemory,
@@ -230,6 +232,7 @@ export function MemoryActions({
           textReading={contentPending}
           viewEpoch={viewEpoch}
           viewOrigin={viewOrigin}
+          confirmedDraftRead={confirmedDraftRead}
           onRetryDraftRead={onRetryDraftRead}
           onSave={(updated, startedEpoch) => {
             setShowCorrect(false);

@@ -145,6 +145,8 @@ export interface CodingRunPausePass {
    * every hold adds to `heldMs` and holds no place at the gate, since the call is already in flight.
    */
   readonly waitSend: (signal: AbortSignal) => Promise<CodingRunPauseOutcome>;
+  /** Wakes a provider admission when a send is held, without taking a pause place. */
+  readonly subscribeSendHold?: ((wake: () => void) => () => void) | undefined;
   /** How long the call was held, its wait for a place and every send hold included. */
   readonly heldMs: () => number;
   /** Whether the run is paused now, so `wait` would hold the call. */
@@ -211,6 +213,7 @@ const CODING_RUNTIME_PAUSE_HOLD_OPERATION = defineActivityLogOperation({
  */
 export class CodingRunPauseGate {
   readonly #waiters = new Set<() => void>();
+  readonly #sendHoldListeners = new Set<() => void>();
   readonly #main = new PausePlacePool(CODING_RUN_PAUSE_GATE_MAX_CALLS);
   readonly #lifecycle = new PausePlacePool(CODING_RUN_PAUSE_LIFECYCLE_MAX_CALLS);
   readonly #readWait = new PausePlacePool(CODING_RUN_PAUSE_READ_WAIT_MAX_CALLS);
@@ -285,6 +288,11 @@ export class CodingRunPauseGate {
       this.#lifecycle.release(lane);
       this.#readWait.release(read);
     };
+    const holdsNow = (): boolean => {
+      const holds = state.holds();
+      if (holds) held.observed = true;
+      return holds || superseded();
+    };
     return {
       generation,
       release,
@@ -300,20 +308,12 @@ export class CodingRunPauseGate {
         this.record(runId, call, "queued", held.queuedMs);
         return placed;
       },
-      holdsNow: (): boolean => {
-        const holds = state.holds();
-        if (holds) held.observed = true;
-        return holds || superseded();
-      },
+      holdsNow,
       heldMs: () => held.ms + held.queuedMs,
       waitSend: (signal) => this.sendHold(runId, state, signal, call, held),
-      wait: async (signal): Promise<CodingRunPauseOutcome> => {
-        try {
-          return await this.waitFor(runId, state, signal, call, held, superseded);
-        } finally {
-          release();
-        }
-      },
+      subscribeSendHold: (wake) => this.subscribeSendHold(holdsNow, wake),
+      wait: (signal): Promise<CodingRunPauseOutcome> =>
+        this.waitFor(runId, state, signal, call, held, superseded).finally(release),
     };
   }
 
@@ -401,7 +401,19 @@ export class CodingRunPauseGate {
   /** Wakes every held call so each re-checks its run; a waiting call whose run no longer holds goes on. */
   public wake(): void {
     this.#main.wakeUnbounded();
+    for (const listener of this.#sendHoldListeners) listener();
     for (const wake of this.#waiters) wake();
+  }
+
+  private subscribeSendHold(held: () => boolean, wake: () => void): () => void {
+    const listener = (): void => {
+      if (held()) wake();
+    };
+    this.#sendHoldListeners.add(listener);
+    listener();
+    return (): void => {
+      this.#sendHoldListeners.delete(listener);
+    };
   }
 
   /** How many calls stand at the gate now, read or held; for tests. */

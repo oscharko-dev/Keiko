@@ -7,6 +7,7 @@ import {
   MalformedToolCallError,
   ModelRefusalError,
   ProviderOutputExhaustedError,
+  type PartialStreamUsage,
 } from "@oscharko-dev/keiko-security/errors/gateway";
 import type {
   CostClass,
@@ -74,8 +75,7 @@ interface PromptLayout {
   readonly ambiguous?: true;
 }
 
-function reportedPromptLayout(usage: Record<string, unknown>): PromptLayout {
-  const promptTokens = asCount(usage.prompt_tokens);
+function reportedPromptLayout(usage: Record<string, unknown>, promptTokens: number): PromptLayout {
   const details = isRecord(usage.prompt_tokens_details) ? usage.prompt_tokens_details : {};
   const openAiCached = asCount(details.cached_tokens);
   const anthropicCached =
@@ -85,18 +85,70 @@ function reportedPromptLayout(usage: Record<string, unknown>): PromptLayout {
   return openAiCached === 0 && anthropicCached > 0 ? { ambiguous: true } : {};
 }
 
-function buildUsage(payload: Record<string, unknown>, seed: UsageSeed): UsageMetadata {
-  const usage = isRecord(payload.usage) ? payload.usage : {};
-  const reasoningTokens = reportedReasoningTokens(usage);
-  const layout = reportedPromptLayout(usage);
+type TokenUsage = Omit<PartialStreamUsage, "streamedChars">;
+
+function missingTokenMeasurement(
+  promptTokens: number | undefined,
+  completionTokens: number | undefined,
+): UsageMetadata["unmeasuredTokens"] {
+  if (promptTokens === undefined) return completionTokens === undefined ? "both" : "prompt";
+  return completionTokens === undefined ? "completion" : undefined;
+}
+
+export function normalizedTokenUsage(usage: Record<string, unknown> = {}): TokenUsage {
+  const promptTokens = reportedCount(usage.prompt_tokens);
+  const completionTokens = reportedCount(usage.completion_tokens);
+  const unmeasuredTokens = missingTokenMeasurement(promptTokens, completionTokens);
+  const layout = promptTokens === undefined ? {} : reportedPromptLayout(usage, promptTokens);
   return {
-    requestId: seed.requestId,
-    promptTokens: asCount(usage.prompt_tokens),
+    promptTokens: promptTokens ?? 0,
+    completionTokens: completionTokens ?? 0,
+    ...(unmeasuredTokens === undefined ? {} : { unmeasuredTokens }),
     ...(layout.totalPromptTokens === undefined
       ? {}
       : { totalPromptTokens: layout.totalPromptTokens }),
-    ...(layout.ambiguous === true ? { promptCacheLayoutAmbiguous: true as const } : {}),
-    completionTokens: asCount(usage.completion_tokens),
+    ...(layout.ambiguous === true ? { promptCacheLayoutAmbiguous: true } : {}),
+  };
+}
+
+export function partialUsageFromAnswer(usage: UsageMetadata): PartialStreamUsage {
+  const {
+    promptTokens,
+    completionTokens,
+    totalPromptTokens,
+    promptCacheLayoutAmbiguous,
+    unmeasuredTokens,
+  } = usage;
+  return {
+    promptTokens,
+    completionTokens,
+    streamedChars: 0,
+    ...(totalPromptTokens === undefined ? {} : { totalPromptTokens }),
+    ...(promptCacheLayoutAmbiguous === undefined ? {} : { promptCacheLayoutAmbiguous }),
+    ...(unmeasuredTokens === undefined ? {} : { unmeasuredTokens }),
+  };
+}
+
+/** A partial transport report carries the same measurement presence as a successful answer. */
+export function reportedPartialTokenUsage(
+  usage: unknown,
+  streamedChars: number,
+): PartialStreamUsage | undefined {
+  if (!isRecord(usage)) return undefined;
+  const normalized = normalizedTokenUsage(usage);
+  return normalized.unmeasuredTokens === "both" ? undefined : { ...normalized, streamedChars };
+}
+
+export function reportedCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function buildUsage(payload: Record<string, unknown>, seed: UsageSeed): UsageMetadata {
+  const usage = isRecord(payload.usage) ? payload.usage : {};
+  const reasoningTokens = reportedReasoningTokens(usage);
+  return {
+    requestId: seed.requestId,
+    ...normalizedTokenUsage(usage),
     latencyMs: seed.latencyMs,
     costClass: seed.costClass,
     ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
@@ -197,18 +249,14 @@ function parseToolCallsOrExhaustion(
   finishReason: FinishReason,
   modelId: string,
   secrets: readonly string[],
-  usage: UsageMetadata,
+  partialUsage: () => PartialStreamUsage,
 ): readonly NormalizedToolCall[] {
   try {
     return parseToolCalls(message);
   } catch (error) {
     if (finishReason !== "length" || !(error instanceof MalformedToolCallError)) throw error;
     const exhausted = new ProviderOutputExhaustedError(modelId, secrets);
-    exhausted.partialUsage = {
-      promptTokens: usage.promptTokens,
-      completionTokens: usage.completionTokens,
-      streamedChars: 0,
-    };
+    exhausted.partialUsage = partialUsage();
     throw exhausted;
   }
 }
@@ -310,7 +358,13 @@ export function normalizeChatResponse(
   const unreported =
     reportedFinish === undefined ? ({ finishReasonUnreported: true } as const) : {};
   assertNotRefusal(message, finishReason);
-  const toolCalls = parseToolCallsOrExhaustion(message, finishReason, modelId, secrets, usage);
+  const toolCalls = parseToolCallsOrExhaustion(
+    message,
+    finishReason,
+    modelId,
+    secrets,
+    () => reportedPartialTokenUsage(payload.usage, 0) ?? partialUsageFromAnswer(usage),
+  );
   const content = textFromContent(message.content);
   const structuredOutput =
     expectStructured && content.length > 0 ? parseStructuredOutput(content) : null;

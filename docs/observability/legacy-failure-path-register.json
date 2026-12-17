@@ -963,31 +963,13 @@
     },
     {
       "path": "packages/keiko-evidence/src/store.ts",
-      "owner": "acquireManifestLock",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-evidence/src/store.ts",
       "owner": "isManifestName",
       "kind": "unregistered-catch",
       "count": 1
     },
     {
       "path": "packages/keiko-evidence/src/store.ts",
-      "owner": "lockIsStale",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-evidence/src/store.ts",
       "owner": "lockOwnerIsDead",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-evidence/src/store.ts",
-      "owner": "readLockOwnerPid",
       "kind": "unregistered-catch",
       "count": 1
     },
@@ -6767,7 +6749,7 @@
       "path": "packages/keiko-ui/src/app/components/desktop/hooks/useActiveWorkspaceState.ts",
       "owner": "useActiveWorkspaceState",
       "kind": "unregistered-catch",
-      "count": 2
+      "count": 1
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/hooks/useAssistantSpeech.ts",

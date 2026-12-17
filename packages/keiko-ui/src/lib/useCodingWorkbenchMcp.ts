@@ -113,7 +113,7 @@ function startMcpRead(runId: string, publish: (state: ListState) => void): () =>
       const payload = await fetchCodingWorkbenchRuntimeMcp(runId, { signal: controller.signal });
       if (controller.signal.aborted) return;
       publish(
-        payload.session === "unpaired"
+        payload.session === "unpaired" || payload.servers === "unavailable"
           ? { runId, status: "unavailable", servers: [] }
           : { runId, status: "ready", servers: payload.servers ?? [] },
       );

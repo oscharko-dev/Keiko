@@ -995,6 +995,132 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
     }
   });
 
+  it.each([
+    { end: "stop", cleanup: "close" },
+    { end: "stop", cleanup: "stalled" },
+    { end: "timeout", cleanup: "close" },
+    { end: "timeout", cleanup: "stalled" },
+  ] as const)(
+    "waits for $cleanup supervisor cleanup after an empty-job proof and keeps the original $end",
+    async ({ end, cleanup }) => {
+      vi.useFakeTimers();
+      const h = harness();
+      const abort = new AbortController();
+      const onTerminated = vi.fn();
+      const result = runCommand(
+        { ...input(abort.signal), timeoutMs: 40, onTerminated },
+        {
+          ...h.deps,
+          policy: { ...h.deps.policy, terminationGraceMs: 100 },
+          windowsStepSupervisor: preparedSupervisor(h),
+        },
+      ).catch((error: unknown) => error);
+      try {
+        await vi.advanceTimersByTimeAsync(0);
+        authorizeFixtureStep(h);
+        answers(h.child).write(LAUNCHED);
+        const written = h.written().length;
+        if (end === "stop") abort.abort();
+        else await vi.advanceTimersByTimeAsync(40);
+        expect(h.written().subarray(written)).toEqual(TERMINATE_FRAME);
+        expect(onTerminated).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ reason: end === "stop" ? "abort" : "timeout" }),
+        );
+
+        answers(h.child).write(reaped(0));
+        await vi.advanceTimersByTimeAsync(29_999);
+        expect(h.treeKills()).toBe(0);
+        expect(h.released()).toBe(0);
+        if (cleanup === "stalled") await vi.advanceTimersByTimeAsync(2);
+        const signal = cleanup === "stalled" ? "SIGKILL" : null;
+        h.child.emit("close", null, signal);
+        await vi.advanceTimersByTimeAsync(2);
+        expect(h.treeKills()).toBe(cleanup === "stalled" ? 1 : 0);
+        expect(await result).toBeInstanceOf(
+          end === "stop" ? CommandCancelledError : CommandTimeoutError,
+        );
+        expect(h.released()).toBe(1);
+      } finally {
+        abort.abort();
+        h.child.emit("close", 0, null);
+        await result;
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each([
+    { name: "active processes", answer: reaped(0, 1) },
+    { name: "trailing bytes", answer: Buffer.concat([reaped(0), Buffer.alloc(1)]) },
+  ])("keeps the short Stop escalation when a terminal proof reports $name", async ({ answer }) => {
+    vi.useFakeTimers();
+    const h = harness();
+    const abort = new AbortController();
+    const result = runCommand(input(abort.signal), {
+      ...h.deps,
+      policy: { ...h.deps.policy, terminationGraceMs: 100 },
+    }).catch((error: unknown) => error);
+    try {
+      authorizeFixtureStep(h);
+      answers(h.child).write(LAUNCHED);
+      abort.abort();
+      answers(h.child).write(answer);
+      await vi.advanceTimersByTimeAsync(99);
+      expect(h.treeKills()).toBe(0);
+      await vi.advanceTimersByTimeAsync(2);
+      expect(h.treeKills()).toBe(1);
+      h.child.emit("close", null, "SIGKILL");
+      expect(await result).toBeInstanceOf(CommandCancelledError);
+    } finally {
+      abort.abort();
+      h.child.emit("close", 0, null);
+      await result;
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { end: "stop", invalidatedAt: 25, beforeEscalation: 74 },
+    { end: "timeout", invalidatedAt: 200, beforeEscalation: 0 },
+  ] as const)(
+    "restores the original $end escalation when later bytes invalidate the empty-job proof",
+    async ({ end, invalidatedAt, beforeEscalation }) => {
+      vi.useFakeTimers();
+      const h = harness();
+      const abort = new AbortController();
+      const result = runCommand(
+        { ...input(abort.signal), timeoutMs: 40 },
+        {
+          ...h.deps,
+          policy: { ...h.deps.policy, terminationGraceMs: 100 },
+        },
+      ).catch((error: unknown) => error);
+      try {
+        authorizeFixtureStep(h);
+        answers(h.child).write(LAUNCHED);
+        if (end === "stop") abort.abort();
+        else await vi.advanceTimersByTimeAsync(40);
+        answers(h.child).write(reaped(0));
+        await vi.advanceTimersByTimeAsync(invalidatedAt);
+        expect(h.treeKills()).toBe(0);
+        answers(h.child).write(Buffer.alloc(1));
+        await vi.advanceTimersByTimeAsync(beforeEscalation);
+        expect(h.treeKills()).toBe(0);
+        await vi.advanceTimersByTimeAsync(3);
+        expect(h.treeKills()).toBe(1);
+        h.child.emit("close", null, "SIGKILL");
+        expect(await result).toBeInstanceOf(
+          end === "stop" ? CommandCancelledError : CommandTimeoutError,
+        );
+      } finally {
+        abort.abort();
+        h.child.emit("close", 0, null);
+        await result;
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("does not promote a proof received after the Windows step's deadline", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let now = 0;
@@ -1205,7 +1331,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
   });
 
   it.each(["stop", "wall-time"] as const)(
-    "releases a queued slot and both Windows copies when %s interrupts fresh custody",
+    "prepares one Windows copy after receiving the slot, then releases it when %s interrupts custody",
     async (end) => {
       vi.useFakeTimers();
       const h = harness();
@@ -1214,6 +1340,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
       let prepareCount = 0;
       let discardCount = 0;
       let releaseCount = 0;
+      let slotGranted = false;
       let freshSignal: AbortSignal | undefined;
       let finish!: () => void;
       const preparing = new Promise<void>((resolve) => {
@@ -1230,6 +1357,7 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
             acquire: () =>
               new Promise((resolve) => {
                 setTimeout(() => {
+                  slotGranted = true;
                   resolve({
                     kill: () => "succeeded",
                     release: (): void => {
@@ -1243,10 +1371,8 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
             ...supervisor,
             prepare: async (signal) => {
               prepareCount++;
-              if (prepareCount === 2) {
-                freshSignal = signal;
-                await preparing;
-              }
+              freshSignal = signal;
+              if (slotGranted) await preparing;
               return {
                 acquire: supervisor.acquire,
                 discard: (): Promise<void> => {
@@ -1260,9 +1386,11 @@ describe("runCommand on the windows-appcontainer backend (#4496)", () => {
       );
       const refusal = run.catch((error: unknown) => error);
       try {
-        await vi.advanceTimersByTimeAsync(25);
-        expect(prepareCount).toBe(2);
-        expect(h.released()).toBe(1);
+        await vi.advanceTimersByTimeAsync(24);
+        expect(prepareCount).toBe(0);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(prepareCount).toBe(1);
+        expect(h.released()).toBe(0);
         if (end === "stop") abort.abort();
         else {
           await vi.advanceTimersByTimeAsync(14);

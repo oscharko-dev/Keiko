@@ -409,8 +409,8 @@ export interface WorkspaceReconciliationService {
   // the triggering HTTP request's own id (see WorkspaceProvisionRequest.correlationId), or a fresh
   // background-operation id at startup. `parentCorrelationId` joins that startup operation back to
   // the bootstrap that spawned it; request-driven calls omit it.
-  // `admit` is the server's write guard: a row it refuses (a Workbench's run uses that workspace)
-  // is carried forward unchanged and reported unverified for this pass.
+  // `admit` is the server's write guard: a Coding hold keeps the durable row unchanged. The live
+  // report includes the hold and any observed binding damage.
   readonly reconcile: (
     repositoryRoot?: string,
     correlationId?: string,

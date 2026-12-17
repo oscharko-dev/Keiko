@@ -6,7 +6,13 @@
  * each aborted a documented operator publish).
  */
 
+import { Buffer } from "node:buffer";
+import { createPublicKey, verify } from "node:crypto";
+import { URL } from "node:url";
 import { resolveReleaseOwnerAllowlist } from "./release-owner-allowlist.mjs";
+
+const GITHUB_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
+export const GITHUB_OIDC_JWKS = `${GITHUB_OIDC_ISSUER}/.well-known/jwks`;
 
 /**
  * npm can attest provenance only where an OIDC provider exists — GitHub Actions announces its
@@ -20,6 +26,112 @@ export function oidcTrustedPublishingAvailable(env) {
   const url = env.ACTIONS_ID_TOKEN_REQUEST_URL;
   const token = env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
   return typeof url === "string" && url.length > 0 && typeof token === "string" && token.length > 0;
+}
+
+/** Request the job proof only from a GitHub Actions HTTPS endpoint and never follow a redirect. */
+export function npmPublishOidcRequest(env, audience) {
+  if (!oidcTrustedPublishingAvailable(env) || !URL.canParse(env.ACTIONS_ID_TOKEN_REQUEST_URL))
+    return undefined;
+  const url = new URL(env.ACTIONS_ID_TOKEN_REQUEST_URL);
+  const token = env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  if (
+    url.protocol !== "https:" ||
+    !url.hostname.endsWith(".actions.githubusercontent.com") ||
+    url.port !== "" ||
+    url.username !== "" ||
+    url.password !== "" ||
+    url.hash !== "" ||
+    !/^[A-Za-z0-9._~+/=-]+$/u.test(token)
+  )
+    return undefined;
+  url.searchParams.set("audience", audience);
+  return { url: url.href, token };
+}
+
+function decodeJwtJson(value) {
+  return JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
+}
+
+function githubOidcSigningKey(header, jwks) {
+  if (header?.alg !== "RS256" || typeof header.kid !== "string" || header.crit !== undefined)
+    return undefined;
+  const keys = jwks?.keys;
+  if (!Array.isArray(keys)) return undefined;
+  const matches = keys.filter((key) => key?.kid === header.kid);
+  const [key] = matches;
+  const required = { kty: "RSA", alg: "RS256", use: "sig" };
+  if (
+    matches.length !== 1 ||
+    !Object.entries(required).every(([field, value]) => key[field] === value)
+  ) {
+    return undefined;
+  }
+  return createPublicKey({ format: "jwk", key });
+}
+
+function signedGithubClaims(token, jwks) {
+  if (typeof token !== "string" || token.length > 16_384) return undefined;
+  if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u.test(token)) return undefined;
+  const [encodedHeader, encodedClaims, signature] = token.split(".");
+  const key = githubOidcSigningKey(decodeJwtJson(encodedHeader), jwks);
+  if (key === undefined) return undefined;
+  const authentic = verify(
+    "RSA-SHA256",
+    Buffer.from(`${encodedHeader}.${encodedClaims}`),
+    key,
+    Buffer.from(signature, "base64url"),
+  );
+  return authentic ? decodeJwtJson(encodedClaims) : undefined;
+}
+
+function matchesNpmPublisher(claims, expected) {
+  const ref = `refs/tags/${expected.tag}`;
+  const required = {
+    iss: GITHUB_OIDC_ISSUER,
+    aud: expected.audience,
+    repository: expected.repository,
+    repository_id: String(expected.repositoryId),
+    ref,
+    ref_type: "tag",
+    sha: expected.commit,
+    workflow_ref: `${expected.repository}/.github/workflows/release.yml@${ref}`,
+    workflow_sha: expected.commit,
+    event_name: "workflow_dispatch",
+    run_id: String(expected.runId),
+    run_attempt: String(expected.runAttempt),
+    environment: "npm-publish",
+    runner_environment: "github-hosted",
+  };
+  const checkRunId = String(claims.check_run_id);
+  return (
+    /^[1-9]\d*$/u.test(checkRunId) &&
+    expected.checkRunUrl ===
+      `https://api.github.com/repos/${expected.repository}/check-runs/${checkRunId}` &&
+    Object.entries(required).every(([claim, value]) => claims[claim] === value)
+  );
+}
+
+/** A valid GitHub JWT must prove the live protected publish job for this exact release attempt. */
+export function verifiesNpmPublisherOidc(
+  token,
+  jwks,
+  expected,
+  now = Math.floor(Date.now() / 1000),
+) {
+  try {
+    const claims = signedGithubClaims(token, jwks);
+    return (
+      claims !== undefined &&
+      Number.isSafeInteger(claims.nbf) &&
+      claims.nbf <= now &&
+      Number.isSafeInteger(claims.exp) &&
+      claims.exp > now &&
+      matchesNpmPublisher(claims, expected)
+    );
+  } catch {
+    // JWT decoding and key import can throw for invalid data. No claim may authorize on failure.
+    return false;
+  }
 }
 
 export function provenancePublishArgs(env) {

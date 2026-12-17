@@ -272,6 +272,37 @@ describe("production coding runtime turn ports", () => {
       ).toBeUndefined();
     });
 
+    it("routes live MCP status without offering OAuth operations to a mapped run", async () => {
+      const submitTask = vi.fn<OpenCodeRunPort["submitTask"]>(() => Promise.resolve(true));
+      const servers = [{ name: "docs", status: "connected", authorization: "none" }] as const;
+      const listMcpServers = vi.fn(() => Promise.resolve(servers));
+      const turnPort = createOpenCodeRuntimeTurnPort({
+        ...openCodeRunPort(submitTask),
+        listMcpServers,
+      });
+      const dispatcher = createProductionRuntimeTaskDispatcher(
+        new Map([["run-mapped", record("run-mapped", turnPort)]]),
+      );
+
+      expect(await dispatcher.mcpAuthorization?.listMcpServers("run-mapped", "status")).toEqual(
+        servers,
+      );
+      expect(await dispatcher.mcpAuthorization?.listMcpServers("another-run")).toBeUndefined();
+      expect(listMcpServers).toHaveBeenCalledExactlyOnceWith("run-mapped", "status");
+      expect(
+        await dispatcher.mcpAuthorization?.startMcpAuthorization("run-mapped", "docs"),
+      ).toEqual({
+        outcome: "refused",
+        reason: "unavailable",
+      });
+      expect(
+        await dispatcher.mcpAuthorization?.mcpAuthorizationStatus("run-mapped", "docs", "attempt"),
+      ).toBe("unavailable");
+      expect(
+        await dispatcher.mcpAuthorization?.cancelMcpAuthorization("run-mapped", "docs", "attempt"),
+      ).toBe("unavailable");
+    });
+
     it("hands a replacement's agent to the turn once the predecessor settled", async () => {
       const submitTurn = vi.fn<ProductionRuntimeRunRecord["turnPort"]["submitTurn"]>(() =>
         Promise.resolve(true),

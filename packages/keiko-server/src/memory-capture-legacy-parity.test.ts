@@ -26,6 +26,7 @@ import {
 } from "./memory-conversation-context.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import { createInMemoryUiStore } from "./store/index.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 // Two durable public facts in a deterministic order: one project-scoped, one user-scoped.
 const TWO_PUBLIC_FACTS = JSON.stringify([
@@ -114,7 +115,7 @@ function legacyDeps(
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => fakeModel(TWO_PUBLIC_FACTS),
-    store: createInMemoryUiStore(),
+    store: withMemoryAllowed(createInMemoryUiStore()),
     memoryVault: vault,
     ...restriction,
   };

@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import {
   copyFileSync,
   chmodSync,
@@ -37,7 +38,11 @@ import {
   WINDOWS_PORTABLE_SETUP_ASSET_NAME,
 } from "./portable-runtime.mjs";
 import { internalDependencyEntries, scope } from "./release-workspace-policy.mjs";
-import { readZipArchiveUncompressedSize } from "./lib/zip-archive.mjs";
+import {
+  extractZipArchiveEntries,
+  readZipArchiveEntryNames,
+  readZipArchiveUncompressedSize,
+} from "./lib/zip-archive.mjs";
 import { renderReleaseImpactNotes } from "./release-impact-notes.mjs";
 import { parseDotEnvTokenLine } from "./dotenv-token.mjs";
 import {
@@ -46,7 +51,14 @@ import {
 } from "./lib/portable-setup-companion.mjs";
 import { PORTABLE_EVALUATION_MANIFEST_ASSET_NAME } from "./lib/portable-evaluation-manifest.mjs";
 import { FIRST_CLASS_ARCHIVE_NAME, folderPackageUploads } from "./lib/folder-package-release.mjs";
-import { provenancePublishArgs, releaseImpactChildEnv } from "./lib/npm-publish-preflight.mjs";
+import {
+  GITHUB_OIDC_JWKS,
+  npmPublishOidcRequest,
+  provenancePublishArgs,
+  releaseImpactChildEnv,
+  verifiesNpmPublisherOidc,
+} from "./lib/npm-publish-preflight.mjs";
+import { readReleaseDispatchRuns, reserveStableNpmPublication } from "./lib/release-candidate.mjs";
 import {
   jsonFromCommand,
   portableAssetInputFailure,
@@ -54,6 +66,14 @@ import {
   uploadedDownloadSetFailure,
 } from "./lib/portable-release-verification.mjs";
 import { sha256, sha256FileChunked } from "./lib/digest.mjs";
+import {
+  activeNpmPublishJob,
+  assertNpmQualificationRun,
+  assertNpmReleaseReceipts,
+  assertNpmReleaseTarball,
+  qualifiedNpmArtifactSet,
+} from "./lib/customer-shape-evidence.mjs";
+import { readFound } from "./lib/github-api.mjs";
 import { HOST_COMMAND_MAX_BUFFER_BYTES } from "./lib/host-command.mjs";
 import { readJsonFile } from "./lib/json.mjs";
 import { resolveGithubRepository } from "./lib/github-repository.mjs";
@@ -99,6 +119,7 @@ import {
   selectedCodingRuntimeFailures,
 } from "./lib/coding-runtime-releases.mjs";
 import { currentCompiledPinIdentities } from "./lib/coding-runtime-compiled-pins.mjs";
+import { compareStableVersions, parseStableVersion } from "./lib/stable-version.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const packageRegistryScope = scope.slice(0, -1);
@@ -1785,10 +1806,17 @@ function npmViewVersionResult(pkg, registry) {
   return observation;
 }
 
-function npmViewDistTagResult(pkg, npmEnv, registry, tag) {
+function npmViewDistTagResult(pkg, npmEnv, registry, tag, preferOnline = false) {
   const result = commandResult(
     "npm",
-    ["view", pkg.name, `dist-tags.${tag}`, "--registry", registry],
+    [
+      "view",
+      pkg.name,
+      `dist-tags.${tag}`,
+      "--registry",
+      registry,
+      ...(preferOnline ? ["--prefer-online"] : []),
+    ],
     {
       env: npmEnv,
       killSignal: "SIGKILL",
@@ -1796,6 +1824,33 @@ function npmViewDistTagResult(pkg, npmEnv, registry, tag) {
     },
   );
   return classifyDistTagResult(result);
+}
+
+function stableRegistryVersion(value) {
+  const parsed = parseStableVersion(value);
+  return parsed?.every(Number.isSafeInteger) && parsed.join(".") === value ? parsed : undefined;
+}
+
+/** A verified older tagged source cannot replace the shared stable channel. */
+function assertLatestCanAdvance(pkg, npmEnv, registry) {
+  const { observation } = resolveVersionExistence({
+    attempts: prePublishProbeAttempts,
+    read: () => npmViewDistTagResult(pkg, npmEnv, registry, "latest", true),
+    onPending: (state, attempt) =>
+      console.log(
+        `release-publish: PREPUBLISH npm latest pending (attempt ${String(attempt)}: ${state.reason}).`,
+      ),
+    wait: waitForRegistryPropagation,
+  });
+  if (observation.kind === "missing") return;
+  const candidate = stableRegistryVersion(pkg.version);
+  const latest =
+    observation.kind === "available" ? stableRegistryVersion(observation.version) : undefined;
+  if (candidate === undefined || latest === undefined)
+    fail("npm latest could not be ordered against the stable release version.");
+  if (compareStableVersions(latest, candidate) > 0) {
+    fail(`npm latest already points to a newer stable release (${observation.version}).`);
+  }
 }
 
 function versionExistsBeforePublish(pkg, registry) {
@@ -1827,13 +1882,399 @@ function packageRecord(manifest, packageDir) {
   };
 }
 
-function publishPackage(pkg, npmEnv, options, hasToken) {
+function releaseReservationGithub(
+  args,
+  { input, timeout = REGISTRY_OBSERVATION_TIMEOUT_MS, killSignal = "SIGKILL" } = {},
+) {
+  return commandResult("gh", args, {
+    env: githubEnvironment(),
+    input,
+    killSignal,
+    timeout,
+  });
+}
+
+function npmQualificationGithub(args) {
+  return releaseReservationGithub([...args, "--hostname", "github.com"]);
+}
+
+function readNpmQualificationList(path, field, label) {
+  const entries = [];
+  for (let page = 1; page <= 20; page += 1) {
+    const response = readFound(
+      npmQualificationGithub,
+      `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${String(page)}`,
+      label,
+    );
+    const batch = response?.[field];
+    if (!Array.isArray(batch) || !batch.every(isRecord)) fail(`${label} is malformed.`);
+    entries.push(...batch);
+    if (batch.length < 100) return entries;
+  }
+  return fail(`${label} exceeds the listing bound.`);
+}
+
+function npmQualificationCoordinates(manifest) {
+  const runId = Number(process.env.KEIKO_NPM_RELEASE_RUN_ID);
+  const artifactId = Number(process.env.KEIKO_NPM_PRODUCT_ARTIFACT_ID);
+  if (
+    !Number.isSafeInteger(runId) ||
+    runId <= 0 ||
+    !Number.isSafeInteger(artifactId) ||
+    artifactId <= 0
+  ) {
+    fail(
+      "stable latest requires an authorized tagged npm qualification run and its staged artifact id.",
+    );
+  }
+  const repository = githubRepository();
+  const canonical = new URL(manifest.repository.url);
+  if (canonical.origin !== "https://github.com" || canonical.pathname !== `/${repository}`) {
+    fail("the npm qualification run must belong to the product repository.");
+  }
+  const commit = run("git", ["rev-parse", "HEAD"]).stdout.trim();
+  const tag = releaseTag(manifest.version);
+  return { repository, runId, artifactId, commit, tag };
+}
+
+const LOCAL_STABLE_RECOVERY_REQUIRES_COMPLETED_RUN =
+  "local stable npm recovery requires a completed tagged release run. The active run can publish only from its verified npm-publish job.";
+
+function readPublisherOidcJson(url, bearer) {
+  const maxBytes = 64 * 1024;
+  let config = `url = ${JSON.stringify(url)}\n`;
+  if (bearer !== undefined) {
+    const authorization = `Authorization: Bearer ${bearer}`;
+    config += `header = ${JSON.stringify(authorization)}\n`;
+  }
+  const env = networkEnvironment();
+  Reflect.deleteProperty(env, "ACTIONS_ID_TOKEN_REQUEST_TOKEN");
+  const result = commandResult(
+    "curl",
+    [
+      "-q",
+      "--silent",
+      "--show-error",
+      "--fail",
+      "--proto",
+      "=https",
+      "--max-time",
+      "15",
+      "--max-filesize",
+      String(maxBytes),
+      "--config",
+      "-",
+    ],
+    { input: config, env, killSignal: "SIGKILL", timeout: REGISTRY_OBSERVATION_TIMEOUT_MS },
+  );
+  if ((result.stdout?.length ?? 0) > maxBytes) return undefined;
+  return jsonFromCommand(result);
+}
+
+function authorizeActiveNpmPublisher(run, jobs, coordinates) {
+  if (run.status === "completed") return undefined;
+  const job = activeNpmPublishJob(jobs, run);
+  if (run.status !== "in_progress" || job === undefined)
+    fail(LOCAL_STABLE_RECOVERY_REQUIRES_COMPLETED_RUN);
+  const audience = `https://github.com/${coordinates.repository}/npm-publish-admission/${randomUUID()}`;
+  const request = npmPublishOidcRequest(process.env, audience);
+  const minted =
+    request === undefined ? undefined : readPublisherOidcJson(request.url, request.token);
+  if (typeof minted?.value !== "string") fail(LOCAL_STABLE_RECOVERY_REQUIRES_COMPLETED_RUN);
+  const jwks = readPublisherOidcJson(GITHUB_OIDC_JWKS);
+  if (
+    !verifiesNpmPublisherOidc(minted.value, jwks, {
+      ...coordinates,
+      audience,
+      repositoryId: run.repository.id,
+      runAttempt: run.run_attempt,
+      checkRunUrl: job.check_run_url,
+    })
+  )
+    fail(LOCAL_STABLE_RECOVERY_REQUIRES_COMPLETED_RUN);
+  return job;
+}
+
+function assertQualifiedNpmTagAtHead({ commit, repository, tag }) {
+  const tagFailure = releaseTagAtHeadFailure({
+    head: commit,
+    repository,
+    runGh: npmQualificationGithub,
+    tag,
+  });
+  if (tagFailure !== undefined) fail(tagFailure);
+}
+
+function readQualifiedNpmArtifactSet(manifest) {
+  const coordinates = npmQualificationCoordinates(manifest);
+  const { repository, runId, artifactId } = coordinates;
+  const base = `repos/${repository}/actions`;
+  const runPath = `${base}/runs/${String(runId)}`;
+  const workflowRun = readFound(npmQualificationGithub, runPath, "the npm qualification run");
+  assertNpmQualificationRun(workflowRun, coordinates);
+  assertQualifiedNpmTagAtHead(coordinates);
+  const stage = readFound(
+    npmQualificationGithub,
+    `${base}/artifacts/${String(artifactId)}`,
+    "the staged npm root artifact",
+  );
+  const artifacts = readNpmQualificationList(
+    `${runPath}/artifacts`,
+    "artifacts",
+    "the tagged run artifacts",
+  );
+  const jobs = readNpmQualificationList(
+    `${runPath}/jobs?filter=all`,
+    "jobs",
+    "the tagged run jobs",
+  );
+  const qualified = qualifiedNpmArtifactSet({
+    run: workflowRun,
+    stage,
+    artifacts,
+    jobs,
+    artifactId,
+    archiveLimit: maxPortableArchiveBytes,
+    receiptLimit: maxPortableEvidenceBytes,
+  });
+  return {
+    ...coordinates,
+    runPath,
+    runAttempt: workflowRun.run_attempt,
+    ...qualified,
+    publisherJob: authorizeActiveNpmPublisher(workflowRun, jobs, coordinates),
+  };
+}
+
+function npmQualificationToken() {
+  const result = npmQualificationGithub(["auth", "token"]);
+  const token = result.stdout?.trim();
+  if (result.status !== 0 || !/^[A-Za-z0-9._~+/=-]+$/u.test(token ?? "")) {
+    fail("authenticated GitHub access is required to download npm qualification artifacts.");
+  }
+  return token;
+}
+
+function npmArtifactDownloadLocation(repository, artifact, token, directory) {
+  // Ask GitHub for its short-lived storage URL without sending the token to that host.
+  const apiUrl = `https://api.github.com/repos/${repository}/actions/artifacts/${String(artifact.id)}/zip`;
+  const result = commandResult(
+    "curl",
+    [
+      "-q",
+      "--silent",
+      "--show-error",
+      "--proto",
+      "=https",
+      "--max-time",
+      "15",
+      "--max-filesize",
+      String(maxPortableEvidenceBytes),
+      "--header",
+      "@-",
+      "--output",
+      join(directory, "redirect-body"),
+      "--write-out",
+      "%{http_code}\n%{redirect_url}",
+      apiUrl,
+    ],
+    {
+      input: `Authorization: Bearer ${token}\n`,
+      env: networkEnvironment(),
+      killSignal: "SIGKILL",
+      timeout: REGISTRY_OBSERVATION_TIMEOUT_MS,
+    },
+  );
+  const [status, location] = result.stdout?.split("\n") ?? [];
+  if (result.status !== 0 || status !== "302" || !URL.canParse(location)) {
+    fail("GitHub did not provide an npm qualification artifact download.");
+  }
+  const url = new URL(location);
+  if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.hash !== "") {
+    fail("GitHub provided an invalid npm qualification artifact download.");
+  }
+  return url.href;
+}
+
+function downloadNpmQualificationZip(repository, artifact, token, directory) {
+  const archivePath = join(directory, "qualified.zip");
+  const location = npmArtifactDownloadLocation(repository, artifact, token, directory);
+  const maxTimeSeconds = portableDownloadMaxTimeSeconds();
+  const args = portableDownloadCurlArgs({
+    expectedSize: artifact.size_in_bytes,
+    destination: archivePath,
+    maxTimeSeconds,
+    followRedirects: false,
+  });
+  const command = boundedCurlCommand([...args, "--config", "-"], artifact.size_in_bytes);
+  const result = commandResult(command.cmd, command.args, {
+    // The signed URL is a download credential in its own right. Keep it out of argv and logs.
+    input: `url = ${JSON.stringify(location)}\n`,
+    env: networkEnvironment(),
+    killSignal: "SIGKILL",
+    timeout: portableDownloadTimeoutMs(maxTimeSeconds),
+  });
+  if (
+    result.status !== 0 ||
+    !existsSync(archivePath) ||
+    statSync(archivePath).size !== artifact.size_in_bytes ||
+    `sha256:${sha256FileChunked(archivePath, artifact.size_in_bytes)}` !== artifact.digest
+  ) {
+    fail("the downloaded npm qualification archive does not match GitHub's artifact identity.");
+  }
+  return archivePath;
+}
+
+function extractNpmQualificationFile({
+  repository,
+  artifact,
+  token,
+  directory,
+  file,
+  maximumBytes,
+}) {
+  mkdirSync(directory);
+  const archivePath = downloadNpmQualificationZip(repository, artifact, token, directory);
+  const names = readZipArchiveEntryNames(archivePath, { requireRegularEntries: true });
+  if (
+    names.length !== 1 ||
+    names[0] !== file ||
+    readZipArchiveUncompressedSize(archivePath) > maximumBytes
+  ) {
+    fail("the npm qualification artifact does not contain its one expected bounded file.");
+  }
+  extractZipArchiveEntries(archivePath, directory, { requireRegularEntries: true });
+  rmSync(archivePath);
+  return join(directory, file);
+}
+
+function readQualifiedNpmRoot(
+  manifest,
+  { repository, commit, stage, receipts: receiptArtifacts },
+  root,
+) {
+  const token = npmQualificationToken();
+  const tarballPath = extractNpmQualificationFile({
+    repository,
+    artifact: stage,
+    token,
+    directory: join(root, "product"),
+    file: "keiko-root.tgz",
+    maximumBytes: maxPortableArchiveBytes,
+  });
+  const productSha256 = sha256FileChunked(tarballPath);
+  assertNpmReleaseTarball(tarballPath, process.env.KEIKO_NPM_PRODUCT_SHA256 ?? productSha256);
+  const receipts = receiptArtifacts.map(({ target, artifact }) => {
+    const path = extractNpmQualificationFile({
+      repository,
+      artifact,
+      token,
+      directory: join(root, target),
+      file: "npm-runtime-receipt.json",
+      maximumBytes: maxPortableEvidenceBytes,
+    });
+    const receipt = readJsonFile(path);
+    if (receipt?.target !== target)
+      fail(`the verified npm runtime receipt does not name ${target}.`);
+    return receipt;
+  });
+  assertNpmReleaseReceipts({
+    manifest,
+    lockfile: readJson("package-lock.json"),
+    register: readCodingRuntimeReleases(),
+    commit,
+    manifestSha256: sha256FileChunked(join(repoRoot, "package.json")),
+    lockfileSha256: sha256FileChunked(join(repoRoot, "package-lock.json")),
+    productSha256,
+    receipts,
+  });
+  const sha512 = createHash("sha512").update(readFileSync(tarballPath)).digest("base64");
+  return { tarballPath, sha256: productSha256, integrity: `sha512-${sha512}` };
+}
+
+function verifyNpmPublisherBeforeMutation(artifacts) {
+  assertQualifiedNpmTagAtHead(artifacts);
+  const verifiedRun = readFound(
+    npmQualificationGithub,
+    artifacts.runPath,
+    "the current npm qualification run",
+  );
+  assertNpmQualificationRun(verifiedRun, artifacts);
+  if (verifiedRun.run_attempt !== artifacts.runAttempt) {
+    fail("the npm qualification run changed attempt during artifact verification.");
+  }
+  const { repository, tag, publisherJob } = artifacts;
+  if (publisherJob === undefined) {
+    if (verifiedRun.status !== "completed") fail(LOCAL_STABLE_RECOVERY_REQUIRES_COMPLETED_RUN);
+    const runs = readReleaseDispatchRuns(npmQualificationGithub, repository);
+    if (runs.some((run) => run?.head_branch === tag && run.status !== "completed")) {
+      fail("local stable npm recovery is blocked by an active tagged release publisher.");
+    }
+    return;
+  }
+  const job = readFound(
+    npmQualificationGithub,
+    `repos/${repository}/actions/jobs/${String(publisherJob.id)}`,
+    "the in-run npm publisher",
+  );
+  const current = activeNpmPublishJob([job], verifiedRun);
+  if (
+    verifiedRun.status !== "in_progress" ||
+    current?.id !== publisherJob.id ||
+    current.check_run_url !== publisherJob.check_run_url
+  ) {
+    fail("the verified npm-publish job is no longer active.");
+  }
+}
+
+function loadQualifiedNpmRoot(manifest, options) {
+  if (!stableLatestRelease(manifest, options) || options.dryRun) return undefined;
+  const artifacts = readQualifiedNpmArtifactSet(manifest);
+  const root = mkdtempSync(join(tmpdir(), "keiko-qualified-npm-"));
+  const cleanup = () => rmSync(root, { force: true, recursive: true });
+  try {
+    const product = readQualifiedNpmRoot(manifest, artifacts, root);
+    return { ...product, artifacts, cleanup };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+}
+
+function reserveVerifiedNpmPublication(qualifiedRoot) {
+  const { artifacts } = qualifiedRoot;
+  try {
+    return reserveStableNpmPublication({
+      runGh: releaseReservationGithub,
+      repository: artifacts.repository,
+      tag: artifacts.tag,
+      commit: artifacts.commit,
+      updatesLatest: true,
+    });
+  } catch (error) {
+    fail(error instanceof Error ? error.message : "the npm publication could not be reserved.");
+  }
+}
+
+function assertPublishedNpmRootIntegrity(pkg, npmEnv, registry) {
+  if (pkg.qualifiedRoot === undefined) return;
+  const result = commandResult(
+    "npm",
+    ["view", pkg.spec, "dist.integrity", "--json", "--registry", registry],
+    { env: npmEnv, killSignal: "SIGKILL", timeout: REGISTRY_OBSERVATION_TIMEOUT_MS },
+  );
+  if (jsonFromCommand(result) !== pkg.qualifiedRoot.integrity) {
+    fail(`${pkg.spec} registry integrity does not match the qualified root tarball.`);
+  }
+}
+
+function publishPackage(pkg, npmEnv, options, hasToken, versionExists) {
   if (options.dryRun) {
     publishPackageDryRun(pkg, npmEnv, options);
     return;
   }
 
-  if (versionExistsBeforePublish(pkg, options.registry)) {
+  if (versionExists ?? versionExistsBeforePublish(pkg, options.registry)) {
     console.log(`release-publish: SKIP ${pkg.spec} already exists.`);
   } else {
     publishPackageToRegistry(pkg, npmEnv, options);
@@ -1861,13 +2302,24 @@ function publishPackageDryRun(pkg, npmEnv, options) {
   );
 }
 
+/** Retain the shared reservation until the registry positively proves the requested state. */
+function runRegistryMutation(pkg, args, options) {
+  if (pkg.qualifiedRoot !== undefined) pkg.qualifiedRoot.registryWritePending = true;
+  run("npm", args, options);
+}
+
 function publishPackageToRegistry(pkg, npmEnv, options) {
-  console.log(`release-publish: PUBLISH ${pkg.spec} from ${pkg.packageDir}.`);
-  run(
-    "npm",
+  const { qualifiedRoot } = pkg;
+  if (qualifiedRoot !== undefined)
+    assertNpmReleaseTarball(qualifiedRoot.tarballPath, qualifiedRoot.sha256);
+  console.log(
+    `release-publish: PUBLISH ${pkg.spec} from ${qualifiedRoot === undefined ? pkg.packageDir : "the qualified root tarball"}.`,
+  );
+  runRegistryMutation(
+    pkg,
     [
       "publish",
-      ".",
+      qualifiedRoot?.tarballPath ?? ".",
       "--access",
       "public",
       "--tag",
@@ -1877,7 +2329,11 @@ function publishPackageToRegistry(pkg, npmEnv, options) {
       ...provenancePublishArgs(process.env),
       "--ignore-scripts",
     ],
-    { cwd: pkg.packageDir, env: npmEnv, stdio: "inherit" },
+    {
+      cwd: qualifiedRoot === undefined ? pkg.packageDir : dirname(qualifiedRoot.tarballPath),
+      env: npmEnv,
+      stdio: "inherit",
+    },
   );
 }
 
@@ -1900,10 +2356,14 @@ function ensurePackageDistTag(pkg, npmEnv, options, hasToken) {
   // same total read budget verifyPackage() uses is exhausted do we treat it as actionable.
   if (action.kind === "failed") failVerification(pkg, action.state, options.registry, options.tag);
   console.log(`release-publish: DIST-TAG ${pkg.name}@${options.tag} -> ${pkg.version}.`);
-  run("npm", ["dist-tag", "add", pkg.spec, options.tag, "--registry", options.registry], {
-    env: npmEnv,
-    stdio: "inherit",
-  });
+  runRegistryMutation(
+    pkg,
+    ["dist-tag", "add", pkg.spec, options.tag, "--registry", options.registry],
+    {
+      env: npmEnv,
+      stdio: "inherit",
+    },
+  );
 }
 
 function readVerificationState(pkg, npmEnv, registry, tag) {
@@ -1939,8 +2399,9 @@ function waitForVerifiedPackageState(pkg, npmEnv, registry, tag, label) {
 
 function verifyPackage(pkg, npmEnv, registry, tag) {
   const state = waitForVerifiedPackageState(pkg, npmEnv, registry, tag, "VERIFY");
-  if (verificationSucceeded(pkg, state)) return;
-  failVerification(pkg, state, registry, tag);
+  if (!verificationSucceeded(pkg, state)) failVerification(pkg, state, registry, tag);
+  assertPublishedNpmRootIntegrity(pkg, npmEnv, registry);
+  if (pkg.qualifiedRoot !== undefined) pkg.qualifiedRoot.registryWritePending = false;
 }
 
 function waitForRegistryPropagation() {
@@ -2074,18 +2535,32 @@ ensureTrackedTreeIsClean();
 
 const { cleanup, env: npmEnv, hasToken } = createNpmEnvironment(options.registry);
 let stagedPackage;
+let reservation;
 try {
-  runReleaseGates();
-  stagedPackage = createStagedPublishPackage();
-  // The staged tarball carries the vendored workspaces and nothing else: third-party runtime
-  // dependencies are declared, never embedded (#3565). 1.1.2 embedded the external closure to
-  // repair `npm install -g`, which doubled the tarball and embedded 20 third-party packages; a
-  // customer's repository firewall refused to evaluate that artefact, and the release could not
-  // be installed at all. The installable-package smoke stages the same way.
-  rootPackage.packageDir = stagedPackage.packageDir;
+  rootPackage.qualifiedRoot = loadQualifiedNpmRoot(rootManifest, options);
+  if (rootPackage.qualifiedRoot !== undefined) {
+    reservation = reserveVerifiedNpmPublication(rootPackage.qualifiedRoot);
+    console.log(`release-publish: holding npm publication reservation ${reservation.holder}.`);
+    verifyNpmPublisherBeforeMutation(rootPackage.qualifiedRoot.artifacts);
+    assertLatestCanAdvance(rootPackage, npmEnv, options.registry);
+  }
+  // Stable latest already passed prepack in the credential-free stage and is published as the
+  // exact tarball the native consumers installed. Local previews and prereleases use the same
+  // staging producer to make their own package.
+  if (rootPackage.qualifiedRoot === undefined) {
+    runReleaseGates();
+    stagedPackage = createStagedPublishPackage();
+    rootPackage.packageDir = stagedPackage.packageDir;
+  }
   // Stable publication is one transaction: this run uploads, API-binds and signs the exact
   // three-target bundle before npm learns the latest dist-tag. A prepublished unsigned evaluation
   // surface cannot satisfy the release-trust contract.
+  const qualifiedVersionExists =
+    rootPackage.qualifiedRoot === undefined
+      ? undefined
+      : versionExistsBeforePublish(rootPackage, options.registry);
+  if (qualifiedVersionExists === true)
+    assertPublishedNpmRootIntegrity(rootPackage, npmEnv, options.registry);
   const uploadsAssets = portableAssets.length > 0;
   if (stableLatestRelease(rootManifest, options) && !uploadsAssets) {
     fail(
@@ -2103,7 +2578,7 @@ try {
   for (const pkg of workspacePackages) {
     publishPackage(pkg, npmEnv, options, hasToken);
   }
-  publishPackage(rootPackage, npmEnv, options, hasToken);
+  publishPackage(rootPackage, npmEnv, options, hasToken, qualifiedVersionExists);
 
   if (!options.dryRun) {
     for (const pkg of publishPlan) {
@@ -2118,8 +2593,19 @@ try {
   if (options.tag === "latest" && !options.dryRun) {
     recordAndVerifyReleaseAlignment(rootPackage, options, npmEnv);
   }
-  console.log(`release-publish: PASS - ${rootPackage.spec} published as ${options.tag}.`);
 } finally {
-  stagedPackage?.cleanup();
-  cleanup();
+  try {
+    stagedPackage?.cleanup();
+    rootPackage.qualifiedRoot?.cleanup();
+    cleanup();
+  } finally {
+    if (reservation !== undefined && rootPackage.qualifiedRoot?.registryWritePending === true) {
+      console.error(
+        `release-publish: retaining npm publication reservation ${reservation.holder} until the registry write is reconciled.`,
+      );
+    } else {
+      reservation?.release();
+    }
+  }
 }
+console.log(`release-publish: PASS - ${rootPackage.spec} published as ${options.tag}.`);

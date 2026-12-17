@@ -45,6 +45,10 @@ import {
   approvedOpenCodeVersion,
   codingRuntimeReleasesForPublishTest,
 } from "./coding-runtime-releases-fixture.mjs";
+import { npmRuntimeCandidateIdentity } from "../../lib/customer-shape-evidence.mjs";
+import { sha256 } from "../../lib/digest.mjs";
+import { platformRuntimePackages } from "../../release-workspace-policy.mjs";
+import { EXPECTED_NODE_BASELINE } from "../../check-runtime-toolchain.mjs";
 import { expect } from "vitest";
 
 const APPROVED_SIDECAR = JSON.parse(readFileSync("portable-runtime-approvals.json", "utf8"))
@@ -535,9 +539,9 @@ const ZIP_ARCHIVE_LIB_URL = pathToFileURL(
 function stubPrologue(logFile, stateFile) {
   return [
     'import { Buffer } from "node:buffer";',
-    'import { createHash } from "node:crypto";',
-    'import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";',
-    'import { join } from "node:path";',
+    'import { createHash, sign } from "node:crypto";',
+    'import { appendFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";',
+    'import { dirname, join } from "node:path";',
     `import { writeZipArchiveEntries } from ${JSON.stringify(ZIP_ARCHIVE_LIB_URL)};`,
     `const LOG = ${JSON.stringify(logFile)};`,
     `const STATE = ${JSON.stringify(stateFile)};`,
@@ -568,11 +572,72 @@ function ghStubBody() {
   ].join("\n");
 }
 
+function ghNpmPublicationReservationStubLines() {
+  return [
+    'const publicationRefPrefix = "refs/heads/keiko-release/npm-publication/";',
+    'const absentRef = "0".repeat(40);',
+    `const publicationCommit = ${JSON.stringify(HEAD_SHA)};`,
+    'const publicationRepository = "repos/oscharko-dev/Keiko";',
+    'const publicationRepoNodeId = "R_synthetic_publication_repository";',
+    "const publicationRefs = state().npmPublicationRefs ?? {};",
+    'if (state().npmPublicationReserved) publicationRefs[publicationRefPrefix + "latest"] = publicationCommit;',
+    'if (sub === "api" && argv[1] === publicationRepository) {',
+    '  process.stdout.write(JSON.stringify({ node_id: publicationRepoNodeId, full_name: "oscharko-dev/Keiko" }));',
+    "  process.exit(0);",
+    "}",
+    'if (sub === "api" && argv[1] === "graphql") {',
+    '  const { query, variables } = JSON.parse(readFileSync(0, "utf8"));',
+    "  const { repositoryId, clientMutationId, refUpdates } = variables.input;",
+    '  if (!argv.includes("--hostname") || !argv.includes("github.com") || !query.includes("updateRefs(input: $input)") || repositoryId !== publicationRepoNodeId) process.exit(2);',
+    "  if (refUpdates.length !== 3 || new Set(refUpdates.map(({ name }) => name)).size !== 3) process.exit(2);",
+    '  if (!refUpdates.some(({ name }) => name === publicationRefPrefix + "latest") || !refUpdates.some(({ name }) => name === publicationRefPrefix + "tags/v" + VERSION) || !refUpdates.some(({ name }) => name.startsWith(publicationRefPrefix + "owners/"))) process.exit(2);',
+    "  if (refUpdates.some(({ name, beforeOid, force }) => force !== false || (publicationRefs[name] ?? absentRef) !== beforeOid)) {",
+    '    process.stdout.write(JSON.stringify({ errors: [{ type: "STALE_DATA" }] }));',
+    "    process.exit(1);",
+    "  }",
+    "  const acquire = refUpdates[0].beforeOid === absentRef;",
+    "  for (const { name, beforeOid, afterOid } of refUpdates) {",
+    "    if (acquire ? beforeOid !== absentRef || afterOid !== publicationCommit : beforeOid !== publicationCommit || afterOid !== absentRef) process.exit(2);",
+    "    if (acquire) publicationRefs[name] = afterOid; else delete publicationRefs[name];",
+    "  }",
+    '  const label = acquire ? "acquired" : "released";',
+    "  setState({ npmPublicationRefs: publicationRefs, npmPublicationEvents: [...(state().npmPublicationEvents ?? []), label] });",
+    "  if (state().npmPublicationLostAck === label) process.exit(1);",
+    "  process.stdout.write(JSON.stringify({ data: { updateRefs: { clientMutationId } } }));",
+    "  process.exit(0);",
+    "}",
+    'if (sub === "api" && argv[1]?.startsWith(publicationRepository + "/git/ref/heads/keiko-release/npm-publication/")) {',
+    '  const ref = "refs/" + argv[1].slice((publicationRepository + "/git/ref/").length);',
+    '  if (publicationRefs[ref] === undefined) { process.stderr.write("gh: Not Found (HTTP 404)"); process.exit(1); }',
+    '  process.stdout.write(JSON.stringify({ ref, object: { sha: publicationRefs[ref], type: "commit" } }));',
+    "  process.exit(0);",
+    "}",
+  ];
+}
+
+function ghNpmQualificationStubLines() {
+  return [
+    'if (sub === "auth" && argv[1] === "token") { process.stdout.write("synthetic-actions-read-token\\n"); process.exit(0); }',
+    'if (sub === "api" && process.env.KEIKO_TEST_NPM_QUALIFICATION_FIXTURE) {',
+    '    const qualification = JSON.parse(readFileSync(process.env.KEIKO_TEST_NPM_QUALIFICATION_FIXTURE, "utf8"));',
+    '    let answer = qualification.api[String(argv[1]).split("?")[0]];',
+    '    if (answer?.path === ".github/workflows/release.yml" && qualification.afterRunAttempt !== undefined) {',
+    "      const reads = state().npmRunReads ?? 0;",
+    "      if (reads > 0) answer = { ...answer, run_attempt: qualification.afterRunAttempt };",
+    "      setState({ npmRunReads: reads + 1 });",
+    "    }",
+    "    if (answer !== undefined) { process.stdout.write(JSON.stringify(answer)); process.exit(0); }",
+    "}",
+  ];
+}
+
 // `gh` stub, in run order: the provenance verifier and the workflow-run artifact reads.
 function ghAttestationAndArtifactStubLines() {
   return [
     'log("gh");',
     "const sub = argv[0];",
+    ...ghNpmPublicationReservationStubLines(),
+    ...ghNpmQualificationStubLines(),
     'if (sub === "attestation" && argv[1] === "verify") {',
     "  if (state().failSetupAttestation) { process.stderr.write('setup provenance verification failed\\n'); process.exit(46); }",
     "  if (state().failFolderAttestation && String(argv[2]).endsWith('.standalone.zip')) { process.stderr.write('folder package provenance verification failed\\n'); process.exit(46); }",
@@ -856,7 +921,29 @@ function makeShStub(binDir, logFile) {
 
 function makeStub(binDir, name, body, logFile, stateFile) {
   const path = join(binDir, name);
-  writeFileSync(path, `#!/usr/bin/env node\n${stubPrologue(logFile, stateFile)}${body}\n`, "utf8");
+  const registryFacts =
+    name === "npm"
+      ? [
+          'if (argv[0] === "view" && argv[2] === "dist-tags.latest" && argv.includes("--prefer-online")) {',
+          '  log("npm");',
+          "  const facts = state();",
+          '  if (facts.publicationObservedLatest === null) { process.stderr.write("registry HTTP 503"); process.exit(1); }',
+          '  process.stdout.write(facts.publicationObservedLatest ?? (facts.tagged ? VERSION : ""));',
+          "  process.exit(0);",
+          "}",
+          'if (argv[0] === "view" && argv[2] === "dist.integrity") {',
+          '  log("npm");',
+          "  process.stdout.write(JSON.stringify(state().publishedIntegrity ?? process.env.KEIKO_TEST_NPM_PRODUCT_INTEGRITY));",
+          "  process.exit(0);",
+          "}",
+          "",
+        ].join("\n")
+      : "";
+  writeFileSync(
+    path,
+    `#!/usr/bin/env node\n${stubPrologue(logFile, stateFile)}${registryFacts}${body}\n`,
+    "utf8",
+  );
   chmodSync(path, 0o755);
 }
 
@@ -962,10 +1049,59 @@ export function prepublishedEvaluationState() {
   };
 }
 
+function curlNpmQualificationStubLines() {
+  return [
+    "if (/^https:\\/\\/api\\.github\\.com\\/repos\\/[^/]+\\/[^/]+\\/actions\\/artifacts\\/\\d+\\/zip$/.test(url)) {",
+    '  const qualification = JSON.parse(readFileSync(process.env.KEIKO_TEST_NPM_QUALIFICATION_FIXTURE, "utf8"));',
+    '  const artifactId = url.split("/").at(-2);',
+    '  if (qualification.downloads[artifactId] === undefined || argv.includes("--location")) process.exit(2);',
+    '  if (readFileSync(0, "utf8") !== "Authorization: Bearer synthetic-actions-read-token\\n") process.exit(2);',
+    "  process.stdout.write(`302\\nhttps://actions-store.example.invalid/${artifactId}?signed=synthetic`);",
+    "  process.exit(0);",
+    "}",
+    'if (argv.includes("--config")) {',
+    '  if (argv.includes("--location") || argv.includes("--header") || process.env.GH_TOKEN || process.env.GITHUB_TOKEN) process.exit(2);',
+    '  const qualification = JSON.parse(readFileSync(process.env.KEIKO_TEST_NPM_QUALIFICATION_FIXTURE, "utf8"));',
+    "  const location = new URL(url);",
+    "  const download = qualification.downloads[location.pathname.slice(1)];",
+    '  if (location.origin !== "https://actions-store.example.invalid" || !download) process.exit(2);',
+    "  const bytes = readFileSync(download.archivePath);",
+    "  if (download.tamper) bytes[0] ^= 0xff;",
+    '  writeFileSync(argv[argv.indexOf("--output") + 1], bytes);',
+    "  process.exit(0);",
+    "}",
+  ];
+}
+
+function curlPublisherOidcStubLines() {
+  return [
+    'if (url === "https://token.actions.githubusercontent.com/.well-known/jwks") {',
+    '  const { oidc } = JSON.parse(readFileSync(process.env.KEIKO_TEST_NPM_QUALIFICATION_FIXTURE, "utf8"));',
+    '  if (!oidc || config.includes("header =") || argv.includes("--location") || process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN) process.exit(2);',
+    "  process.stdout.write(JSON.stringify({ keys: [oidc.jwk] }));",
+    "  process.exit(0);",
+    "}",
+    'if (url.startsWith("https://pipelines.actions.githubusercontent.com/idtoken?")) {',
+    '  const { oidc } = JSON.parse(readFileSync(process.env.KEIKO_TEST_NPM_QUALIFICATION_FIXTURE, "utf8"));',
+    '  if (!oidc || !config.includes("Authorization: Bearer synthetic-publisher-request") || argv.includes("--location") || process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN) process.exit(2);',
+    "  const now = Math.floor(Date.now() / 1000);",
+    '  const claim = { ...oidc.claim, aud: new URL(url).searchParams.get("audience"), nbf: now - 1, exp: now + 60 };',
+    '  const encoded = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");',
+    '  const data = `${encoded({ alg: "RS256", kid: oidc.jwk.kid })}.${encoded(claim)}`;',
+    '  const signature = sign("RSA-SHA256", Buffer.from(data), oidc.privateKey).toString("base64url");',
+    "  process.stdout.write(JSON.stringify({ value: `${data}.${signature}` }));",
+    "  process.exit(0);",
+    "}",
+  ];
+}
+
 function curlStubBody() {
   return [
-    "const url = argv.at(-1);",
+    'const config = argv.includes("--config") ? readFileSync(0, "utf8") : "";',
+    'const url = config === "" ? argv.at(-1) : JSON.parse(config.split("\\n")[0].slice("url = ".length));',
     'log("curl");',
+    ...curlPublisherOidcStubLines(),
+    ...curlNpmQualificationStubLines(),
     `const versionEndpointSuffix = "/" + VERSION;`,
     "if (url.endsWith(versionEndpointSuffix)) {",
     "  const s = state();",
@@ -1348,6 +1484,292 @@ function runOrchestrator(env, extraArgs, logFile, stateFile) {
     stderr: result.stderr,
     calls,
     state: finalState,
+    qualifiedArchiveIntegrity: env.KEIKO_TEST_NPM_PRODUCT_INTEGRITY,
+  };
+}
+
+const npmQualificationRunId = 59170004561;
+const npmRootArtifactId = 39810002379;
+const npmQualificationRepositoryId = 1040361698;
+const npmQualificationApi = "repos/oscharko-dev/Keiko/actions";
+const npmFixturePublishJobId = 68380496512;
+const npmFixturePublishCheckId = 76830572455;
+
+function writeNpmQualificationZip(directory, artifact, file, bytes, config, downloads) {
+  const archivePath = join(directory, `${String(artifact.id)}.zip`);
+  writeZipArchiveEntries(archivePath, [{ name: file, data: bytes }]);
+  const zip = readFileSync(archivePath);
+  downloads[artifact.id] = { archivePath, tamper: config.tamper === true };
+  return {
+    ...artifact,
+    expired: false,
+    size_in_bytes: zip.length,
+    digest: `sha256:${sha256(zip)}`,
+    workflow_run: {
+      id: npmQualificationRunId,
+      repository_id: npmQualificationRepositoryId,
+      head_repository_id: npmQualificationRepositoryId,
+      head_branch: `v${RELEASE_VERSION}`,
+      head_sha: HEAD_SHA,
+    },
+    ...config.metadata,
+  };
+}
+
+function npmQualificationJob(name, attempt, overrides) {
+  return {
+    name,
+    run_id: npmQualificationRunId,
+    run_attempt: attempt,
+    head_sha: HEAD_SHA,
+    status: "completed",
+    conclusion: "success",
+    ...overrides,
+  };
+}
+
+function npmQualificationNativeJobName(target) {
+  return `Qualify the selected npm runtimes on their native targets / Qualify fresh npm runtime admission on ${target}`;
+}
+
+function fixtureNpmNativeQualification(directory, receipts, options, downloads) {
+  const jobs = [];
+  const artifacts = [];
+  for (const [index, [target, bytes]] of Object.entries(receipts).entries()) {
+    const attempt = options.receiptAttempts?.[target] ?? 1;
+    jobs.push(
+      npmQualificationJob(npmQualificationNativeJobName(target), attempt, options.jobs?.[target]),
+    );
+    artifacts.push(
+      writeNpmQualificationZip(
+        directory,
+        {
+          id: npmRootArtifactId + index + 1,
+          name: `npm-runtime-release-${String(npmRootArtifactId)}-${String(attempt)}-${target}`,
+        },
+        "npm-runtime-receipt.json",
+        bytes,
+        options.receipts?.[target] ?? {},
+        downloads,
+      ),
+    );
+  }
+  if (options.laterFailedTarget !== undefined) {
+    jobs.push(
+      npmQualificationJob(npmQualificationNativeJobName(options.laterFailedTarget), 2, {
+        conclusion: "failure",
+      }),
+    );
+  }
+  return { jobs, artifacts };
+}
+
+function fixtureNpmQualificationRun(attempt, overrides) {
+  const repository = { id: npmQualificationRepositoryId, full_name: "oscharko-dev/Keiko" };
+  return {
+    id: npmQualificationRunId,
+    run_attempt: attempt,
+    path: ".github/workflows/release.yml",
+    event: "workflow_dispatch",
+    status: "completed",
+    conclusion: "failure",
+    head_branch: `v${RELEASE_VERSION}`,
+    head_sha: HEAD_SHA,
+    repository,
+    head_repository: repository,
+    ...overrides,
+  };
+}
+
+function fixtureReleaseQualificationJobs(options) {
+  const jobs = [
+    npmQualificationJob("Authorize the publish of this tag", 1, options.jobs?.authorization),
+    npmQualificationJob("Stage the single root npm tarball", 1, options.jobs?.stage),
+    npmQualificationJob(
+      "Qualify staged Coding Workbench on customer shape",
+      1,
+      options.jobs?.customerShape,
+    ),
+    npmQualificationJob(
+      "Prove the macOS native boundary / macOS native boundary from the model's shell",
+      1,
+      options.jobs?.nativeBoundary,
+    ),
+  ];
+  if (options.laterFailedAuthorization === true) {
+    jobs.push(
+      npmQualificationJob("Authorize the publish of this tag", 2, { conclusion: "failure" }),
+    );
+  }
+  return jobs;
+}
+
+function npmPublisherOidcFixture(run, options) {
+  if (options === undefined) return undefined;
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const signingKey =
+    options.wrongKey === true
+      ? generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey
+      : privateKey;
+  const ref = `refs/tags/${run.head_branch}`;
+  return {
+    privateKey: signingKey.export({ format: "pem", type: "pkcs8" }),
+    jwk: {
+      ...publicKey.export({ format: "jwk" }),
+      alg: "RS256",
+      use: "sig",
+      kid: "fixture-signing-key",
+    },
+    claim: {
+      iss: "https://token.actions.githubusercontent.com",
+      repository: "oscharko-dev/Keiko",
+      repository_id: String(npmQualificationRepositoryId),
+      ref,
+      ref_type: "tag",
+      sha: HEAD_SHA,
+      workflow_ref: `oscharko-dev/Keiko/.github/workflows/release.yml@${ref}`,
+      workflow_sha: HEAD_SHA,
+      event_name: "workflow_dispatch",
+      run_id: String(run.id),
+      run_attempt: String(run.run_attempt),
+      environment: "npm-publish",
+      runner_environment: "github-hosted",
+      check_run_id: String(npmFixturePublishCheckId),
+      ...options.claim,
+    },
+  };
+}
+
+function writeNpmQualificationState(directory, { downloads, stage, receipts, jobs, run, options }) {
+  const runPath = `${npmQualificationApi}/runs/${String(npmQualificationRunId)}`;
+  const dispatchPath = `${npmQualificationApi}/workflows/release.yml/runs`;
+  const job =
+    run.status === "in_progress"
+      ? npmQualificationJob("Publish to npm", run.run_attempt, {
+          id: npmFixturePublishJobId,
+          status: "in_progress",
+          conclusion: null,
+          check_run_url: `https://api.github.com/repos/oscharko-dev/Keiko/check-runs/${String(npmFixturePublishCheckId)}`,
+        })
+      : undefined;
+  const path = join(directory, "npm-qualification.json");
+  writeFileSync(
+    path,
+    JSON.stringify({
+      downloads,
+      oidc: npmPublisherOidcFixture(run, options.oidc),
+      afterRunAttempt: options.afterRunAttempt,
+      api: {
+        [runPath]: run,
+        [dispatchPath]: { workflow_runs: [run, ...(options.otherRuns ?? [])] },
+        [`${runPath}/artifacts`]: { artifacts: [stage, ...receipts] },
+        [`${runPath}/jobs`]: { jobs: job === undefined ? jobs : [...jobs, job] },
+        [`${npmQualificationApi}/jobs/${String(npmFixturePublishJobId)}`]: job,
+        [`${npmQualificationApi}/artifacts/${String(npmRootArtifactId)}`]: stage,
+      },
+    }),
+  );
+  return path;
+}
+
+function writeNpmQualificationFixture(directory, archive, receipts, options) {
+  const downloads = {};
+  const stage = writeNpmQualificationZip(
+    directory,
+    {
+      id: npmRootArtifactId,
+      name: "npm-root-release-1",
+    },
+    "keiko-root.tgz",
+    archive,
+    options.archive ?? {},
+    downloads,
+  );
+  const native = fixtureNpmNativeQualification(directory, receipts, options, downloads);
+  const jobs = [...fixtureReleaseQualificationJobs(options), ...native.jobs];
+  const attempt = Math.max(
+    1,
+    ...Object.values(options.receiptAttempts ?? {}),
+    ...jobs.map((job) => job.run_attempt),
+  );
+  return writeNpmQualificationState(directory, {
+    downloads,
+    stage,
+    receipts: native.artifacts,
+    jobs,
+    run: fixtureNpmQualificationRun(attempt, options.run),
+    options,
+  });
+}
+
+function qualifiedNpmReceiptBytes(
+  target,
+  platform,
+  { manifestSha256, lockfileSha256, productSha256, lockfile, register },
+  overrides,
+) {
+  return Buffer.from(
+    JSON.stringify({
+      schemaVersion: 1,
+      kind: "keiko-npm-runtime-qualification",
+      productOrigin: "staged-release",
+      commit: HEAD_SHA,
+      target,
+      platform: platform.os,
+      architecture: platform.cpu,
+      nodeVersion: EXPECTED_NODE_BASELINE,
+      manifestSha256,
+      lockfileSha256,
+      productSha256,
+      runtime: npmRuntimeCandidateIdentity({ target, manifest: ROOT_MANIFEST, lockfile, register }),
+      admission: "succeeded",
+      ...overrides,
+    }),
+  );
+}
+
+function qualifiedNpmRootFixture(directory, receiptOverrides, qualificationOptions) {
+  const tarballPath = join(directory, "keiko-root.tgz");
+  const artifactBytes = Buffer.from("synthetic staged npm root bytes");
+  writeFileSync(tarballPath, artifactBytes);
+  const receiptsPath = join(directory, "npm-runtime-receipts");
+  mkdirSync(receiptsPath);
+  const manifestBytes = readFileSync(join(REPO_ROOT, "package.json"));
+  const lockfileBytes = readFileSync(join(REPO_ROOT, "package-lock.json"));
+  const productSha256 = sha256(artifactBytes);
+  const packageFacts = {
+    manifestSha256: sha256(manifestBytes),
+    lockfileSha256: sha256(lockfileBytes),
+    productSha256,
+    lockfile: JSON.parse(lockfileBytes.toString("utf8")),
+    register: codingRuntimeReleasesForPublishTest(),
+  };
+  const receipts = {};
+  for (const [target, platform] of Object.entries(platformRuntimePackages)) {
+    const targetDirectory = join(receiptsPath, target);
+    mkdirSync(targetDirectory);
+    const receipt = qualifiedNpmReceiptBytes(
+      target,
+      platform,
+      packageFacts,
+      receiptOverrides[target],
+    );
+    receipts[target] = receipt;
+    writeFileSync(join(targetDirectory, "npm-runtime-receipt.json"), receipt);
+  }
+  return {
+    KEIKO_NPM_RELEASE_RUN_ID: String(npmQualificationRunId),
+    KEIKO_NPM_PRODUCT_ARTIFACT_ID: String(npmRootArtifactId),
+    KEIKO_TEST_NPM_QUALIFICATION_FIXTURE: writeNpmQualificationFixture(
+      directory,
+      artifactBytes,
+      receipts,
+      qualificationOptions,
+    ),
+    KEIKO_NPM_PRODUCT_TARBALL: tarballPath,
+    KEIKO_NPM_PRODUCT_SHA256: productSha256,
+    KEIKO_NPM_RUNTIME_RECEIPT_DIR: receiptsPath,
+    KEIKO_TEST_NPM_PRODUCT_INTEGRITY: `sha512-${createHash("sha512").update(artifactBytes).digest("base64")}`,
   };
 }
 
@@ -1360,6 +1782,8 @@ export function runPublish({
   portableAssets = true,
   portableFixtureOptions = {},
   qualificationEnv = {},
+  npmReceiptOverrides = {},
+  npmQualificationOptions = {},
   extraArgs = [],
   codingRuntimeReleases = codingRuntimeReleasesForPublishTest(),
   signingKeyPair = generateKeyPairSync("ed25519"),
@@ -1375,7 +1799,10 @@ export function runPublish({
     catalogFile,
     runtimeReleasesFile,
     signingKeyPair,
-    qualificationEnv,
+    qualificationEnv: {
+      ...qualifiedNpmRootFixture(binDir, npmReceiptOverrides, npmQualificationOptions),
+      ...qualificationEnv,
+    },
   });
   if (portableAssets) {
     env.KEIKO_PORTABLE_ASSETS_MANIFEST = writePortableAssetsFixture(
@@ -1407,7 +1834,13 @@ export function npmPackStubLines() {
   ];
 }
 
-export function npmStub(viewBody, { failOnPublish = false } = {}) {
+export const ACTIVE_NPM_PUBLISHER_OIDC_ENV = {
+  ACTIONS_ID_TOKEN_REQUEST_URL:
+    "https://pipelines.actions.githubusercontent.com/idtoken?api-version=2.0",
+  ACTIONS_ID_TOKEN_REQUEST_TOKEN: "synthetic-publisher-request",
+};
+
+export function npmStub(viewBody, { failOnPublish = false, recordPublishedArchive = false } = {}) {
   return [
     'log("npm");',
     "const sub = argv[0];",
@@ -1422,6 +1855,9 @@ export function npmStub(viewBody, { failOnPublish = false } = {}) {
     "}",
     'if (sub === "publish") {',
     '  logCwd("npm");',
+    recordPublishedArchive
+      ? '  setState({ publishedArchiveIntegrity: "sha512-" + createHash("sha512").update(readFileSync(argv[1])).digest("base64"), publishedFromArchiveDirectory: process.cwd() === realpathSync(dirname(argv[1])) });'
+      : "",
     failOnPublish
       ? '  process.stderr.write("stub npm: publish must not run when the version already exists\\n"); process.exit(97);'
       : "  setState({ published: true }); process.exit(0);",

@@ -1,5 +1,8 @@
-import { readFileSync, readdirSync } from "node:fs";
-import { basename, join } from "node:path";
+import { lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { EXPECTED_EXACT_TOOLCHAINS } from "../check-runtime-toolchain.mjs";
+import { sha256FileChunked } from "./digest.mjs";
 import {
   ACTIVITY_LOG_DIRECTORY_NAME,
   orderActivityLogFileNames,
@@ -8,9 +11,22 @@ import {
 import {
   ACTIVITY_LOG_ERROR_KINDS,
   ACTIVITY_LOG_OPERATION_REGISTRY,
+  ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
   DIAGNOSTIC_SUFFICIENCY_REASONS,
   diagnosticSufficiencyStatus,
+  isActivityLogCorrelationId,
 } from "../../packages/keiko-contracts/dist/observability.js";
+import {
+  CODING_WORKBENCH_RUNTIME_FAILURE_CODES,
+  CODING_WORKBENCH_RUNTIME_STATE_NAMES,
+} from "../../packages/keiko-contracts/dist/coding-workbench-runtime-constants.js";
+import { validateCodingWorkbenchRuntimeSnapshot } from "../../packages/keiko-contracts/dist/coding-workbench-runtime-api.js";
+import { reviewedRelease } from "./coding-runtime-releases.mjs";
+import {
+  platformRuntimePackageName,
+  platformRuntimePackages,
+  requiredPlatformRuntimePackageNames,
+} from "../release-workspace-policy.mjs";
 
 // The release failure report is printed to public CI logs. Only reviewed closed values may cross
 // that boundary; a future producer that changes its vocabulary is redacted until reviewed here.
@@ -60,7 +76,9 @@ const FAILURE_CODES = new Set([
   "turn-rejected",
 ]);
 const ERROR_KINDS = new Set(ACTIVITY_LOG_ERROR_KINDS);
-const REGISTERED_OPERATIONS = new Set(ACTIVITY_LOG_OPERATION_REGISTRY.map(({ op }) => op));
+const REGISTERED_OPERATIONS = new Map(
+  ACTIVITY_LOG_OPERATION_REGISTRY.map((operation) => [operation.op, operation]),
+);
 const SUFFICIENCY_REASONS = new Set(DIAGNOSTIC_SUFFICIENCY_REASONS);
 const OUTCOMES = new Set(["accepted", "cancelled", "failed", "output-limit"]);
 const PUBLICATION_REASONS = new Set([
@@ -566,4 +584,734 @@ export function activityLogLines(
       const segment = readListedSegment(logs, file, readText);
       return segment === undefined ? [] : parseSegmentLines(segment);
     });
+}
+
+const NPM_FAILURE_TARGETS = new Set(Object.keys(platformRuntimePackages));
+const NPM_CLEANUP_STAGES = new Set([
+  "server-stop",
+  "twin-close",
+  "artifact-cleanup",
+  "scratch-cleanup",
+]);
+const NPM_FAILURE_STAGES = new Set([
+  ...NPM_CLEANUP_STAGES,
+  "package-install",
+  "server-start",
+  "app-session",
+  "runtime-readiness",
+  "model-activation",
+  "workspace-selection",
+  "run-start",
+  "run-observation",
+  "admission-evidence",
+]);
+const NPM_FAILURE_WORKER_OUTCOMES = new Set(["worker-failed", "worker-deadline", "journey-failed"]);
+const NPM_FAILURE_RUN_STATES = new Set(CODING_WORKBENCH_RUNTIME_STATE_NAMES);
+const NPM_FAILURE_CODES = new Set(CODING_WORKBENCH_RUNTIME_FAILURE_CODES);
+const NPM_RUN_START_ERROR_CODES = new Set([
+  // The runtime start route maps these same closed refusal reasons to its API error codes,
+  // including start-only reasons that never appear on a run snapshot.
+  ...(
+    REGISTERED_OPERATIONS.get("coding-runtime.operation.refused")?.fields.reason?.values ?? []
+  ).map((failure) => "CODING_RUNTIME_" + failure.replaceAll("-", "_").toUpperCase()),
+  "CODING_RUNTIME_UNAVAILABLE",
+  // The BFF can refuse session and slot authority before reaching the runtime start route.
+  "BROWSER_SESSION_REQUIRED",
+  "WORKBENCH_SLOT_UNAVAILABLE",
+  "FORBIDDEN_CSRF",
+  "FORBIDDEN_HOST",
+  "PAYLOAD_TOO_LARGE",
+]);
+/** The closed refusal codes of the task-workspace routes and of the authority checks before them. */
+export const NPM_WORKSPACE_SELECTION_ERROR_CODES = new Set([
+  "INVALID_REQUEST",
+  "MISSING_REPOSITORY",
+  "INVALID_BASE_BRANCH",
+  "UNSAFE_PATH",
+  "BRANCH_CONFLICT",
+  "EXISTING_UNMANAGED_PATH",
+  "LOCK_CONTENTION",
+  "RUN_ACTIVE",
+  "FOLDER_SELECTION_ATTEMPT_UNAVAILABLE",
+  "BROWSER_SESSION_REQUIRED",
+  "POINTER_DRIFT",
+  "PROVISIONING_FAILED",
+  "WORKSPACE_NOT_FOUND",
+  "ILLEGAL_TRANSITION",
+  "OPERATOR_APPROVAL_REQUIRED",
+  "REPAIR_NOT_APPLICABLE",
+  "REPAIR_FAILED",
+  "CLEANUP_NOT_ELIGIBLE",
+  "CLEANUP_FAILED",
+  "IDENTITY_PROOF_FAILED",
+  "REPOSITORY_UNREACHABLE",
+  "WORKSPACE_PROVISIONING_UNAVAILABLE",
+  "FORBIDDEN_CSRF",
+  "FORBIDDEN_HOST",
+  "PAYLOAD_TOO_LARGE",
+]);
+const NPM_WORKSPACE_SELECTION_OPERATIONS = new Map([
+  ["/api/projects", "project-registration"],
+  ["/api/task-workspaces/folder/attempt", "folder-reservation"],
+  ["/api/task-workspaces/folder", "folder-selection"],
+  ["/api/task-workspaces/local", "local-selection"],
+]);
+const WORKSPACE_LIFECYCLE_OPERATION = "task-workspace.lifecycle";
+const WINDOWS_TREE_REAPED_OPERATION = "runtime.confinement.tree-reaped";
+const MAX_WINDOWS_EXIT_CODE = 2 ** 32 - 1;
+const NPM_FAILURE_OPERATIONS = new Set([
+  ...DIAGNOSTIC_OPERATIONS,
+  "cli.gateway-service.failed",
+  "coding-runtime.dev-lane.refused",
+  "coding-runtime.host-memory-admission",
+  "coding-runtime.signed-runtime-admission",
+  "coding-runtime.workbench-activation",
+  "coding-runtime.workbench-checkout.refused",
+  "coding-runtime.workbench-slot.refused",
+  WORKSPACE_LIFECYCLE_OPERATION,
+  WINDOWS_TREE_REAPED_OPERATION,
+  "security.windows-local-volume.refused",
+  "security.windows-owner-private.refused",
+]);
+const NPM_DIAGNOSTIC_FIELDS = [
+  "state",
+  "stage",
+  "phase",
+  "launchPhase",
+  "reason",
+  "failureCode",
+  "outcome",
+  "errorClass",
+  "errorKind",
+  "diagnosticKind",
+  "diagnosticOperation",
+  "transportCode",
+  "code",
+];
+const NPM_DIAGNOSTIC_FALLBACKS = {
+  errorClass: ERROR_KINDS,
+  errorKind: ERROR_KINDS,
+  diagnosticOperation: DIAGNOSTIC_SOURCES,
+  code: DIAGNOSTIC_CODES,
+};
+
+function npmDiagnosticField(line, schema, name) {
+  const value = line[name];
+  if (typeof value !== "string") return [];
+  const definition = schema?.fields[name];
+  const known =
+    definition?.dataClass === "closed-enum" && Array.isArray(definition.values)
+      ? definition.values.includes(value)
+      : NPM_DIAGNOSTIC_FALLBACKS[name]?.has(value);
+  return [[name, known ? value : "[redacted]"]];
+}
+
+function isWindowsExitCode(value) {
+  return Number.isInteger(value) && value >= 0 && value <= MAX_WINDOWS_EXIT_CODE;
+}
+
+// The Windows supervisor emits this unsigned DWORD in its typed reap proof. Free-form diagnostic
+// codes and process output use the existing redaction.
+function npmRuntimeReapFields(line, schema) {
+  const definition = schema?.fields.rootExitCode;
+  const backends = schema?.fields.backend?.values;
+  const { rootExitCode } = line;
+  return definition?.type === "integer" &&
+    definition.dataClass === "count" &&
+    Array.isArray(backends) &&
+    backends.includes(line.backend) &&
+    isWindowsExitCode(rootExitCode)
+    ? { rootExitCode }
+    : {};
+}
+
+function npmRuntimeStartupFields(line, schema, runRelated) {
+  if (
+    runRelated !== true ||
+    line.op !== "server.diagnostic.failure" ||
+    line.diagnosticOperation !== "coding-runtime.exit" ||
+    line.source !== "coding-runtime-manager.exit"
+  )
+    return {};
+  const failure = npmDiagnosticField(line, schema, "runtimeStartupFailure");
+  const reportedFailure = failure[0]?.[1];
+  if (reportedFailure === undefined || reportedFailure === "[redacted]") {
+    return Object.fromEntries(failure);
+  }
+  const startup = [...failure, ...npmDiagnosticField(line, schema, "runtimeStartupPhase")];
+  if (["filesystem-access-denied", "filesystem-path-missing"].includes(reportedFailure))
+    startup.push(...npmDiagnosticField(line, schema, "runtimeStartupErrno"));
+  if (reportedFailure === "filesystem-access-denied")
+    startup.push(...npmStartupFilesystemFields(line, schema));
+  return Object.fromEntries(startup);
+}
+
+function npmStartupFilesystemFields(line, schema) {
+  const operation = npmDiagnosticField(line, schema, "runtimeStartupFsOperation");
+  const reportedOperation = operation[0]?.[1];
+  if (reportedOperation === undefined || reportedOperation === "[redacted]") return operation;
+  const role = npmDiagnosticField(line, schema, "runtimeStartupPathRole");
+  if (role.length !== 0) return [...operation, ...role];
+  const disposition = npmDiagnosticField(line, schema, "runtimeStartupPathDisposition");
+  return disposition[0]?.[1] === "[redacted]" ? operation : [...operation, ...disposition];
+}
+
+function npmWorkspaceLifecycleFields(line, schema) {
+  if (line.op !== WORKSPACE_LIFECYCLE_OPERATION) return {};
+  return {
+    ...Object.fromEntries(npmDiagnosticField(line, schema, "operation")),
+    ...closedField(line, "failureKind", NPM_WORKSPACE_SELECTION_ERROR_CODES),
+  };
+}
+
+function npmRuntimeFailureTimeline(lines, runId) {
+  return lines
+    .filter((line) => NPM_FAILURE_OPERATIONS.has(line?.op))
+    .slice(-24)
+    .map((line) => {
+      const schema = REGISTERED_OPERATIONS.get(line.op);
+      const runRelated = runId === undefined ? undefined : line.correlationId === runId;
+      return {
+        op: line.op,
+        ...(runRelated === undefined ? {} : { runRelated }),
+        ...Object.fromEntries(
+          NPM_DIAGNOSTIC_FIELDS.flatMap((name) => npmDiagnosticField(line, schema, name)),
+        ),
+        ...npmWorkspaceLifecycleFields(line, schema),
+        ...npmRuntimeStartupFields(line, schema, runRelated),
+        ...(runRelated === true && line.op === WINDOWS_TREE_REAPED_OPERATION
+          ? npmRuntimeReapFields(line, schema)
+          : {}),
+      };
+    });
+}
+
+function readNpmRuntimeFailureActivity(stateDir, runId, request) {
+  try {
+    const lines = activityLogLines(stateDir);
+    const related =
+      request === undefined
+        ? lines
+        : lines.filter(
+            (line) => request.requestId !== undefined && line?.correlationId === request.requestId,
+          );
+    return {
+      activityLog: "read",
+      timeline: npmRuntimeFailureTimeline(related, runId),
+    };
+  } catch {
+    return { activityLog: "unavailable", timeline: [] };
+  }
+}
+
+function isHttpStatus(status) {
+  return Number.isInteger(status) && status >= 100 && status <= 599;
+}
+
+function npmRunStartFailure(value) {
+  const { kind, status } = value ?? {};
+  if (kind === "no-response") return { kind };
+  if (kind === "invalid-snapshot" && status === 200) return { kind, status };
+  if (kind !== "http-rejection" || !isHttpStatus(status) || status === 200) return undefined;
+  return { kind, status, ...closedField(value, "code", NPM_RUN_START_ERROR_CODES) };
+}
+
+function observedRequestId(value) {
+  return isActivityLogCorrelationId(value) && value !== ACTIVITY_LOG_UNKNOWN_CORRELATION_ID
+    ? value
+    : undefined;
+}
+
+async function readQualificationJson(readBody) {
+  try {
+    return await readBody();
+  } catch {
+    // A JSON reader may include a body fragment in its exception.
+    return undefined;
+  }
+}
+
+/** A successful HTTP exchange may still report that the selected model could not chat. */
+export async function assertCustomerShapeModelActivation(status, modelId, readBody) {
+  if (status !== 200) throw new Error("the synthetic model did not activate");
+  const report = await readQualificationJson(readBody);
+  const { modelId: reportedModel, overallStatus, probes } = report ?? {};
+  const chat = Array.isArray(probes) ? probes.filter((probe) => probe?.name === "chat") : [];
+  if (
+    reportedModel !== modelId ||
+    (overallStatus !== "ready" && overallStatus !== "partial") ||
+    chat.length !== 1 ||
+    chat[0].status !== "passed"
+  ) {
+    throw new Error("the synthetic model did not activate");
+  }
+}
+
+/** Admit an actual run snapshot and capture closed evidence for any failure before it. */
+export async function assertNpmRuntimeRunStart(dispatch, recordFailure) {
+  let response;
+  try {
+    response = await dispatch();
+  } catch {
+    recordFailure({ kind: "no-response" }, undefined);
+    throw new Error("the installed runtime start returned no response");
+  }
+  const { status, readBody, requestId } = response;
+  const body = await readQualificationJson(readBody);
+  if (status !== 200) {
+    const refusal = npmRunStartFailure({ kind: "http-rejection", status, code: body?.error?.code });
+    if (refusal !== undefined) recordFailure(refusal, observedRequestId(requestId));
+    throw new Error("the installed runtime start was refused");
+  }
+  const snapshot = validateCodingWorkbenchRuntimeSnapshot(body);
+  if (!snapshot.ok || snapshot.value.runId === undefined) {
+    recordFailure({ kind: "invalid-snapshot", status: 200 }, observedRequestId(requestId));
+    throw new Error("the installed runtime start returned no valid run snapshot");
+  }
+  return snapshot.value;
+}
+
+/**
+ * Sends the requests of the workspace selection and keeps the closed outcome of the last one. The
+ * selection stops at the first refusal, so in a failed selection this is the request that failed.
+ */
+export function npmWorkspaceSelectionPost(progress, dispatch) {
+  return async (path, body) => {
+    const operation = NPM_WORKSPACE_SELECTION_OPERATIONS.get(path) ?? "[redacted]";
+    progress.workspaceSelection = { operation };
+    const { status, readBody, requestId } = await dispatch(path, body);
+    const json = await readQualificationJson(readBody);
+    progress.workspaceSelection = { operation, status, code: json?.error?.code, requestId };
+    return { status, json };
+  };
+}
+
+function npmWorkspaceSelectionEvidence({ stage, workspaceSelection }) {
+  if (stage !== "workspace-selection" || workspaceSelection === undefined) return undefined;
+  const { operation, status, requestId } = workspaceSelection;
+  const failure = isHttpStatus(status)
+    ? {
+        operation,
+        kind: status < 300 ? "unexpected-answer" : "http-rejection",
+        status,
+        ...closedField(workspaceSelection, "code", NPM_WORKSPACE_SELECTION_ERROR_CODES),
+      }
+    : { operation, kind: "no-response" };
+  return { failure, requestId: observedRequestId(requestId) };
+}
+
+/** The request a failed stage stopped at, with the closed receipt field that describes it. */
+function npmFailedRequest(progress) {
+  const start = npmRunStartEvidence(progress);
+  if (start !== undefined) {
+    const { failure, requestId } = start;
+    return { fields: failure === undefined ? {} : { runStartFailure: failure }, requestId };
+  }
+  const selection = npmWorkspaceSelectionEvidence(progress);
+  if (selection === undefined) return undefined;
+  return {
+    fields: { workspaceSelectionFailure: selection.failure },
+    requestId: selection.requestId,
+  };
+}
+
+function npmRunStartEvidence(progress) {
+  if (progress.stage !== "run-start" || progress.runId !== undefined) return undefined;
+  const failure = npmRunStartFailure(progress.runStartFailure);
+  const requestId =
+    failure === undefined || failure.kind === "no-response"
+      ? undefined
+      : observedRequestId(progress.startRequestId);
+  return { failure, requestId };
+}
+
+function reportNpmRuntimeFailure({ stateDir, target, receiptPath, report }, progress) {
+  const { stage, runId, snapshot } = progress;
+  const request = npmFailedRequest(progress);
+  const evidence = {
+    schemaVersion: 1,
+    kind: "keiko-npm-runtime-failure",
+    target: NPM_FAILURE_TARGETS.has(target) ? target : "[redacted]",
+    status: "failed",
+    stage: NPM_FAILURE_STAGES.has(stage) ? stage : "[redacted]",
+    ...closedField(progress, "workerOutcome", NPM_FAILURE_WORKER_OUTCOMES),
+    ...request?.fields,
+    runState: NPM_FAILURE_RUN_STATES.has(snapshot?.state) ? snapshot.state : "unobserved",
+    ...closedField(snapshot ?? {}, "failureCode", NPM_FAILURE_CODES),
+    ...readNpmRuntimeFailureActivity(stateDir, runId, request),
+  };
+  report(`npm runtime qualification failure: ${JSON.stringify(evidence)}`);
+  try {
+    writeFileSync(
+      join(dirname(receiptPath), "npm-runtime-failure.json"),
+      `${JSON.stringify(evidence, null, 2)}\n`,
+      {
+        flag: "wx",
+      },
+    );
+  } catch {
+    report("npm runtime qualification failure artifact unavailable");
+  }
+}
+
+async function finishNpmRuntimeQualification(context, progress, cleanups, failure) {
+  // Later cleanups may remove the state needed by an earlier teardown or its diagnostic.
+  const primary = await cleanups.reduce(async (previous, { stage, cleanup }) => {
+    const priorFailure = await previous;
+    try {
+      await cleanup();
+      return priorFailure;
+    } catch {
+      const closedStage = NPM_CLEANUP_STAGES.has(stage) ? stage : "[redacted]";
+      if (priorFailure === undefined) {
+        reportNpmRuntimeFailure(context, { ...progress, stage: closedStage });
+        return new Error("the installed npm runtime cleanup failed");
+      }
+      context.report(`npm runtime qualification cleanup failed: ${closedStage}`);
+      return priorFailure;
+    }
+  }, Promise.resolve(failure));
+  if (primary !== undefined) throw primary;
+}
+
+/** Preserves the first closed failure and cleans up in reverse acquisition order. */
+export async function withNpmRuntimeFailureEvidence(
+  { report = (line) => process.stderr.write(`${line}\n`), ...context },
+  operation,
+) {
+  const progress = { stage: "server-start" };
+  const cleanups = [];
+  const deferCleanup = (stage, cleanup) => {
+    cleanups.unshift({ stage, cleanup });
+  };
+  const evidenceContext = { ...context, report };
+  let failure;
+  let result;
+  try {
+    result = await operation(progress, deferCleanup);
+  } catch {
+    // The failed transport or bundled CLI may include a body in its exception.
+    failure = new Error("the installed npm runtime did not qualify");
+    reportNpmRuntimeFailure(evidenceContext, progress);
+  } finally {
+    await finishNpmRuntimeQualification(evidenceContext, progress, cleanups, failure);
+  }
+  return result;
+}
+
+const NPM_REGISTRY = "https://registry.npmjs.org";
+
+function assertRuntimeLockEntry(record, runtime) {
+  const filename = `${runtime.name.split("/").at(-1)}-${runtime.version}.tgz`;
+  if (
+    record?.version !== runtime.version ||
+    record?.integrity !== runtime.integrity ||
+    record?.resolved !== `${NPM_REGISTRY}/${runtime.name}/-/${filename}`
+  ) {
+    throw new Error("npm runtime lock entry does not match the reviewed registry artifact");
+  }
+}
+
+/** Match the candidate's declared and locked runtime to the exact reviewed registry artifact. */
+export function npmRuntimeCandidateIdentity({ target, manifest, lockfile, register }) {
+  const name = platformRuntimePackageName(target);
+  const version = manifest.optionalDependencies?.[name];
+  if (
+    typeof version !== "string" ||
+    lockfile.packages?.[""]?.optionalDependencies?.[name] !== version
+  ) {
+    throw new Error("the candidate manifest and lockfile do not select the same npm runtime");
+  }
+  const approved = reviewedRelease(register, version).find((entry) => entry.target === target);
+  if (approved?.name !== name || approved.provenance !== "compiled") {
+    throw new Error("the candidate does not select a reviewed compiled npm target");
+  }
+  const runtime = {
+    name,
+    version,
+    integrity: approved.integrity,
+    opencodeVersion: approved.opencodeVersion,
+  };
+  assertRuntimeLockEntry(lockfile.packages[`node_modules/${name}`], runtime);
+  return runtime;
+}
+
+/** Bind a regular tarball's content to the digest from the credential-free stage. */
+export function assertNpmReleaseTarball(tarballPath, expectedSha256) {
+  if (
+    typeof expectedSha256 !== "string" ||
+    !/^[a-f0-9]{64}$/u.test(expectedSha256) ||
+    !lstatSync(tarballPath).isFile() ||
+    sha256FileChunked(tarballPath) !== expectedSha256
+  ) {
+    throw new Error("the root npm tarball does not match the staged release digest");
+  }
+}
+
+function receiptRuntimeMatches(receipt, expected, target, platform) {
+  return (
+    receipt?.target === target &&
+    receipt.platform === platform.os &&
+    receipt.architecture === platform.cpu &&
+    EXPECTED_EXACT_TOOLCHAINS.some(({ node }) => node === receipt.nodeVersion) &&
+    receipt.admission === "succeeded" &&
+    isDeepStrictEqual(receipt.runtime, expected)
+  );
+}
+
+function assertReleaseReceiptBinding(receipt, release) {
+  if (
+    receipt?.schemaVersion !== 1 ||
+    receipt.kind !== "keiko-npm-runtime-qualification" ||
+    receipt.productOrigin !== "staged-release" ||
+    receipt.commit !== release.commit ||
+    receipt.productSha256 !== release.productSha256 ||
+    receipt.manifestSha256 !== release.manifestSha256 ||
+    receipt.lockfileSha256 !== release.lockfileSha256
+  ) {
+    throw new Error("an npm runtime receipt does not match the exact staged release");
+  }
+}
+
+const shippingRuntimePackages = new Set(requiredPlatformRuntimePackageNames);
+const NPM_RELEASE_RUNTIME_TARGETS = Object.freeze(
+  Object.keys(platformRuntimePackages).filter((target) =>
+    shippingRuntimePackages.has(platformRuntimePackageName(target)),
+  ),
+);
+
+/** Every shipping target must attest the same release bytes and its exact locked npm runtime. */
+export function assertNpmReleaseReceipts(release) {
+  const targets = new Set(NPM_RELEASE_RUNTIME_TARGETS);
+  const qualified = new Set();
+  for (const receipt of release.receipts) {
+    assertReleaseReceiptBinding(receipt, release);
+    const target = receipt.target;
+    if (!targets.has(target)) throw new Error("an npm runtime receipt names an unqualified target");
+    const runtime = npmRuntimeCandidateIdentity({ ...release, target });
+    if (!receiptRuntimeMatches(receipt, runtime, target, platformRuntimePackages[target])) {
+      throw new Error(`the npm runtime receipt does not attest the reviewed ${target} runtime`);
+    }
+    qualified.add(target);
+  }
+  if (qualified.size !== targets.size) {
+    throw new Error("the staged release does not have admission receipts for every npm target");
+  }
+}
+
+const RELEASE_WORKFLOW_PATH = ".github/workflows/release.yml";
+const TAG_AUTHORIZATION_JOB = "Authorize the publish of this tag";
+const ROOT_STAGING_JOB = "Stage the single root npm tarball";
+const NATIVE_ADMISSION_JOB = "Qualify the selected npm runtimes on their native targets";
+const OTHER_PRODUCT_QUALIFICATION_JOBS = [
+  "Qualify staged Coding Workbench on customer shape",
+  "Prove the macOS native boundary / macOS native boundary from the model's shell",
+];
+
+function positiveReleaseId(id) {
+  return Number.isSafeInteger(id) && id > 0;
+}
+
+/** Authenticate the workflow dispatch independently of artifact metadata and local environment. */
+export function assertNpmQualificationRun(run, expected) {
+  const record = run ?? {};
+  const checks = [
+    [record.id, expected.runId],
+    [String(record.path ?? "").split("@")[0], RELEASE_WORKFLOW_PATH],
+    [record.event, "workflow_dispatch"],
+    [record.head_branch, expected.tag],
+    [record.head_sha, expected.commit],
+    [record.repository?.full_name, expected.repository],
+    [record.head_repository?.full_name, expected.repository],
+    [positiveReleaseId(record.repository?.id), true],
+    [positiveReleaseId(record.run_attempt), true],
+  ];
+  if (checks.some(([actual, expectedValue]) => actual !== expectedValue)) {
+    throw new Error(
+      "the npm qualification run does not match the authorized release workflow, tag, or commit",
+    );
+  }
+}
+
+function npmArtifactBelongsToRun(artifact, run) {
+  return (
+    artifact.workflow_run?.id === run.id &&
+    artifact.workflow_run.head_sha === run.head_sha &&
+    artifact.workflow_run.head_branch === run.head_branch &&
+    artifact.workflow_run.repository_id === run.repository.id &&
+    artifact.workflow_run.head_repository_id === run.repository.id
+  );
+}
+
+function assertNpmQualificationArtifact(artifact, run, maximumSize) {
+  if (
+    !positiveReleaseId(artifact?.id) ||
+    !positiveReleaseId(artifact.size_in_bytes) ||
+    artifact.size_in_bytes > maximumSize ||
+    artifact.expired !== false ||
+    !/^sha256:[a-f0-9]{64}$/u.test(artifact.digest ?? "") ||
+    !npmArtifactBelongsToRun(artifact, run)
+  ) {
+    throw new Error("an npm qualification artifact has no verified identity in the tagged run");
+  }
+}
+
+function latestQualificationJob(jobs, run, name, maximumAttempt = run.run_attempt) {
+  const matching = jobs.filter(
+    (job) =>
+      job.name === name &&
+      job.run_id === run.id &&
+      job.head_sha === run.head_sha &&
+      positiveReleaseId(job.run_attempt) &&
+      job.run_attempt <= maximumAttempt,
+  );
+  const latest = Math.max(...matching.map((job) => job.run_attempt));
+  const effective = matching.filter((job) => job.run_attempt === latest);
+  return effective.length === 1 ? effective[0] : undefined;
+}
+
+/** The only job allowed to act before the tagged workflow completes. */
+export function activeNpmPublishJob(jobs, run) {
+  const job = latestQualificationJob(jobs, run, "Publish to npm");
+  return job?.status === "in_progress" &&
+    job.run_attempt === run.run_attempt &&
+    positiveReleaseId(job.id)
+    ? job
+    : undefined;
+}
+
+function successfulQualificationJob(job) {
+  return job?.status === "completed" && job.conclusion === "success";
+}
+
+function assertNpmStageAuthorization({ stage, artifactId, run, jobs, archiveLimit }) {
+  assertNpmQualificationArtifact(stage, run, archiveLimit);
+  const stageAttempt = Number(/^npm-root-release-([1-9]\d*)$/u.exec(stage.name)?.[1]);
+  if (
+    stage.id !== artifactId ||
+    !positiveReleaseId(stageAttempt) ||
+    stageAttempt > run.run_attempt
+  ) {
+    throw new Error("the staged npm root artifact does not name this release attempt");
+  }
+  const stageAuthorization = latestQualificationJob(jobs, run, TAG_AUTHORIZATION_JOB, stageAttempt);
+  const currentAuthorization = latestQualificationJob(jobs, run, TAG_AUTHORIZATION_JOB);
+  const stageJob = latestQualificationJob(jobs, run, ROOT_STAGING_JOB);
+  if (
+    !successfulQualificationJob(stageAuthorization) ||
+    !successfulQualificationJob(currentAuthorization) ||
+    !successfulQualificationJob(stageJob) ||
+    stageJob.run_attempt !== stageAttempt
+  ) {
+    throw new Error("the tagged release attempt did not authorize and stage its npm root");
+  }
+  return stageAttempt;
+}
+
+function qualifyingNpmReceiptArtifact({
+  artifacts,
+  jobs,
+  run,
+  stage,
+  stageAttempt,
+  target,
+  receiptLimit,
+}) {
+  const jobName = `${NATIVE_ADMISSION_JOB} / Qualify fresh npm runtime admission on ${target}`;
+  const job = latestQualificationJob(jobs, run, jobName);
+  if (!successfulQualificationJob(job) || job.run_attempt < stageAttempt) {
+    throw new Error(`the tagged release has no unique successful native receipt for ${target}`);
+  }
+  const artifactName = `npm-runtime-release-${String(stage.id)}-${String(job.run_attempt)}-${target}`;
+  const matches = artifacts.filter(
+    (artifact) => artifact.name === artifactName && artifact.expired === false,
+  );
+  if (matches.length !== 1)
+    throw new Error(`the tagged release has no unique successful native receipt for ${target}`);
+  const [artifact] = matches;
+  assertNpmQualificationArtifact(artifact, run, receiptLimit);
+  return { target, artifact };
+}
+
+/** Match each immutable artifact to the successful job in the attempt that produced it. */
+export function qualifiedNpmArtifactSet(input) {
+  if (
+    input.jobs.some((job) => job.run_id === input.run.id && job.run_attempt > input.run.run_attempt)
+  ) {
+    throw new Error("the npm qualification run changed attempt while resolving its jobs");
+  }
+  const stageAttempt = assertNpmStageAuthorization(input);
+  for (const name of OTHER_PRODUCT_QUALIFICATION_JOBS) {
+    if (!successfulQualificationJob(latestQualificationJob(input.jobs, input.run, name))) {
+      throw new Error(`the tagged release qualification did not succeed for ${name}`);
+    }
+  }
+  const receipts = NPM_RELEASE_RUNTIME_TARGETS.map((target) =>
+    qualifyingNpmReceiptArtifact({
+      ...input,
+      stageAttempt,
+      target,
+    }),
+  );
+  return { stage: input.stage, receipts };
+}
+
+/** Find the one npm-resolved runtime in the fresh consumer of the exact staged root tarball. */
+export function npmRuntimeInstalledPath({ lockfile, product, productIntegrity, runtime }) {
+  const productPath = `node_modules/${product.name}`;
+  const installedProduct = lockfile.packages?.[productPath];
+  if (
+    installedProduct?.version !== product.version ||
+    installedProduct?.integrity !== productIntegrity ||
+    installedProduct?.optionalDependencies?.[runtime.name] !== runtime.version
+  ) {
+    throw new Error("npm did not install the staged Keiko tarball with its runtime selection");
+  }
+  const runtimePath = `node_modules/${runtime.name}`;
+  const candidates = [runtimePath, `${productPath}/${runtimePath}`].filter(
+    (path) => lockfile.packages[path] !== undefined,
+  );
+  if (candidates.length !== 1) throw new Error("expected exactly one installed npm runtime");
+  const [path] = candidates;
+  assertRuntimeLockEntry(lockfile.packages[path], runtime);
+  return path;
+}
+
+/** Prove installed-lane activation and settlement from the same server's persisted log. */
+export function assertNpmRuntimeAdmission(lines, target, runId) {
+  const activated = lines.find(
+    (line) =>
+      line.op === "coding-runtime.dev-lane.activated" &&
+      line.lane === "npm-runtime-package" &&
+      line.target === target &&
+      line.evidenceClass === "functional-not-platform-qualified",
+  );
+  const settled = lines.some(
+    (line) =>
+      line.op === "coding-runtime.run.settled" &&
+      line.instanceId === activated?.instanceId &&
+      line.correlationId === runId &&
+      line.runtimeSource === "keiko-sidecar" &&
+      line.modelSource === "keiko-model-gateway" &&
+      line.state === "succeeded" &&
+      line.terminal === true,
+  );
+  if (activated === undefined || typeof activated.instanceId !== "string" || !settled) {
+    throw new Error("the installed npm runtime did not produce native activation and run evidence");
+  }
+}
+
+/** The installed server must name the verified runtime and its pinned OpenCode version. */
+export function assertNpmRuntimeReadiness(response, opencodeVersion) {
+  const { runtimeVersion, runtimeAvailable, runtimeEvidenceClass } = response.json;
+  if (
+    response.status !== 200 ||
+    runtimeAvailable !== true ||
+    runtimeEvidenceClass !== "functional-not-platform-qualified" ||
+    runtimeVersion?.origin !== "npm-runtime-package" ||
+    runtimeVersion?.opencode !== opencodeVersion ||
+    runtimeVersion?.pinned !== opencodeVersion
+  ) {
+    throw new Error("the installed runtime was not ready under the reviewed OpenCode version");
+  }
 }

@@ -334,6 +334,7 @@ export class CodingRunToolRelay<
     const tools = this.#options.createTools(deps);
     const host = createManagedMcpHost<Context>({
       providers: [Object.freeze({ id: this.#options.serverName, tools: () => tools })],
+      catalogMode: "fixed",
       log: this.#options.log ?? deps.activityLog ?? { write: (): void => undefined },
     });
     const endpoint = createMcpRelayEndpoint(

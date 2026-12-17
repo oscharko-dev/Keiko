@@ -25,6 +25,7 @@ import { startingProjects } from "../../windows/startingProjectRoot";
 
 import { WorkspaceTrustBadge } from "../../workspace-trust/WorkspaceTrustSurfaces";
 import { useWorkspaceTrust } from "../../workspace-trust/useWorkspaceTrust";
+import type { OpenEditorFileResult } from "../../hooks/useWorkspace.types";
 import { FilesWidget } from "./FilesWidget";
 import styles from "./MultiRootFilesWidget.module.css";
 
@@ -40,7 +41,7 @@ interface MultiRootFilesWidgetProps {
     root: string | null,
     activeDirectoryPath?: string | null,
   ) => void;
-  readonly onOpenFile: (root: string, path: string) => void;
+  readonly onOpenFile: (root: string, path: string) => OpenEditorFileResult;
   readonly onOpenGitDelivery: (root: string) => void;
 }
 
@@ -231,8 +232,9 @@ function RootGroup({
             watchActive={focused}
             onActiveFileChange={reportActiveFile}
             onOpenFile={(fileRoot, path) => {
-              void workspace.focusRoot(root.rootRef);
-              onOpenFile(fileRoot, path);
+              const result = onOpenFile(fileRoot, path);
+              if (result.ok) void workspace.focusRoot(root.rootRef);
+              return result;
             }}
             onOpenGitDelivery={onOpenGitDelivery}
           />

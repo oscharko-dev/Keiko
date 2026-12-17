@@ -27,7 +27,7 @@ function server(name: string, enabled = true): McpServerDefinition {
     description: undefined,
     enabled,
     transport: { kind: "remote", url: "https://mcp.example.invalid/" },
-    tools: {},
+    tools: { list: "read" },
   };
 }
 function connection(
@@ -88,12 +88,12 @@ describe("useMcpServerChoices", () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.failed).toBe(false);
     expect(result.current.servers).toEqual([
-      { name: "wiki", state: "connected" },
-      { name: "auth", state: "attention" },
-      { name: "broken", state: "attention" },
-      { name: "quiet", state: "idle" },
-      { name: "starting", state: "idle" },
-      { name: "unreported", state: "idle" },
+      { name: "wiki", state: "connected", mappedEligibility: "eligible" },
+      { name: "auth", state: "attention", mappedEligibility: "eligible" },
+      { name: "broken", state: "attention", mappedEligibility: "eligible" },
+      { name: "quiet", state: "idle", mappedEligibility: "eligible" },
+      { name: "starting", state: "idle", mappedEligibility: "eligible" },
+      { name: "unreported", state: "idle", mappedEligibility: "eligible" },
     ]);
     expect(fetchSnapshot).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal));
   });
@@ -102,7 +102,9 @@ describe("useMcpServerChoices", () => {
     const fetchSnapshot = vi.fn().mockResolvedValue(snapshot([server("wiki")]));
     const { result } = renderHook(() => useMcpServerChoices(fetchSnapshot));
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.servers).toEqual([{ name: "wiki", state: "idle" }]);
+    expect(result.current.servers).toEqual([
+      { name: "wiki", state: "idle", mappedEligibility: "eligible" },
+    ]);
   });
 
   it("waits for the app-session pairing before the first read", async () => {
@@ -153,6 +155,43 @@ describe("useMcpServerChoices", () => {
     expect(result.current.failed).toBe(false);
   });
 
+  it.each(["reload", "re-pair"] as const)(
+    "revokes admission through a saved callback on mapped catalog %s",
+    async (trigger) => {
+      let finish!: (value: McpSettingsSnapshot) => void;
+      const pending = new Promise<McpSettingsSnapshot>((resolve) => {
+        finish = resolve;
+      });
+      const fetchSnapshot = vi
+        .fn()
+        .mockResolvedValueOnce(snapshot([server("wiki")]))
+        .mockReturnValueOnce(pending);
+      const { result } = renderHook(() => useMcpServerChoices(fetchSnapshot));
+      await waitFor(() => expect(result.current.catalogStatus).toBe("confirmed"));
+      const admit = result.current.admitMappedPick;
+      expect(admit("wiki")).toBe(true);
+      act(() => {
+        if (trigger === "reload") {
+          result.current.reload();
+          expect(admit("wiki")).toBe(false);
+        } else {
+          notifyCodingAppSessionChanged();
+        }
+      });
+      expect(admit("wiki")).toBe(false);
+      expect(result.current.catalogStatus).toBe("checking");
+      expect(result.current.servers[0]?.name).toBe("wiki");
+
+      await act(async () => {
+        finish(snapshot([server("build")]));
+        await pending;
+      });
+      expect(result.current.catalogStatus).toBe("confirmed");
+      expect(admit("wiki")).toBe(false);
+      expect(admit("build")).toBe(true);
+    },
+  );
+
   it("keeps the last servers when a reload fails and then recovers on the next reload", async () => {
     const fetchSnapshot = vi
       .fn()
@@ -163,10 +202,16 @@ describe("useMcpServerChoices", () => {
     await waitFor(() => expect(result.current.servers).toHaveLength(1));
     act(() => result.current.reload());
     await waitFor(() => expect(result.current.failed).toBe(true));
-    expect(result.current.servers).toEqual([{ name: "wiki", state: "idle" }]);
+    expect(result.current.servers).toEqual([
+      { name: "wiki", state: "idle", mappedEligibility: "eligible" },
+    ]);
     expect(result.current.loading).toBe(false);
     act(() => result.current.reload());
-    await waitFor(() => expect(result.current.servers).toEqual([{ name: "build", state: "idle" }]));
+    await waitFor(() =>
+      expect(result.current.servers).toEqual([
+        { name: "build", state: "idle", mappedEligibility: "eligible" },
+      ]),
+    );
     expect(result.current.failed).toBe(false);
   });
 

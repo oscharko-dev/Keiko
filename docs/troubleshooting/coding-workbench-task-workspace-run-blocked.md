@@ -465,6 +465,39 @@ is handed back to that inherited DACL, so it stays private and the tree's grant 
 
 ---
 
+## Every run on one Windows machine fails `runtime-failed` before it is ready, with `EPERM` on `realpath`
+
+**Symptom**
+
+Runs are accepted and then end within seconds, before any model request. Every repository and every
+model is affected, on this machine only.
+
+**Root Cause**
+
+`EPERM` on `realpath` is a symptom: Windows refused a path lookup inside the run's AppContainer. One
+known cause is a missing mount manager permission. OpenCode resolves its temporary directory at
+startup, Windows answers that lookup through the mount manager, and stock Windows 11 lets
+application containers query it. Some machines lack that permission (ADR-0043, "Mount manager
+access"). Other missing file system permissions give the same three fields.
+
+**Diagnostic Steps**
+
+1. Read the run's timeline with `keiko support analyze`. Its `coding-runtime.exit` line carries
+   `runtimeStartupFailure: filesystem-access-denied`, `runtimeStartupErrno: EPERM` and
+   `runtimeStartupFsOperation: realpath`.
+2. A different operation or errno is a different problem.
+3. Compare repositories. A failure in only one repository points to that folder's permissions, not to
+   the mount manager.
+4. If every repository fails, the signature is consistent with the mount manager cause but does not
+   prove it. The Activity Log records neither the path nor the device's permission, so only a check
+   of that device's access entries on the machine confirms it.
+
+**Resolution**
+
+For the mount manager cause there is no setting in Keiko that repairs it yet. The fix and a product
+diagnostic that names the cause are tracked in
+[#4774](https://github.com/oscharko-dev/Keiko/issues/4774). Do not turn off Keiko's confinement.
+
 ## A run fails `runtime-failed` right after a long model turn, with `GATEWAY_MALFORMED_TOOL_CALL`
 
 | Field             | Value                                                                                                          |

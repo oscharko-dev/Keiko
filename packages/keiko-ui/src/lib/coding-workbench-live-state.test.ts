@@ -13,6 +13,7 @@ import {
   createInitialCodingWorkbenchRuntimeState,
   NO_CODING_WORKBENCH_PROMPT_INPUTS,
   offeredCodingWorkbenchAgents,
+  offeredCodingWorkbenchMcpSelection,
   offeredCodingWorkbenchPromptInputs,
   type CodingWorkbenchPairingState,
   type CodingWorkbenchRuntimeState,
@@ -123,6 +124,21 @@ function readyState(
   if (pairing === null) return state;
   return codingWorkbenchRuntimeReducer(state, { kind: "pairing-set", pairing });
 }
+
+describe("configured MCP readiness", () => {
+  it.each(["implicit", "explicit", "unavailable"] as const)(
+    "offers the qualified backend's %s configured MCP selection",
+    (configuredMcpSelection) => {
+      const initial = createInitialCodingWorkbenchRuntimeState();
+      expect(offeredCodingWorkbenchMcpSelection(initial)).toBe("pending");
+      const state = codingWorkbenchRuntimeReducer(initial, {
+        kind: "runtime-set",
+        readiness: { ...readiness(), configuredMcpSelection },
+      });
+      expect(offeredCodingWorkbenchMcpSelection(state)).toBe(configuredMcpSelection);
+    },
+  );
+});
 
 function managedProfile(
   verification: GatewayVerificationState,

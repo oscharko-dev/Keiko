@@ -16,11 +16,8 @@ import {
   type ActiveWorkspaceApi,
 } from "../../context/ActiveWorkspaceContext";
 import type { WindowCfgRecord, WindowRenderContext } from "../../windows/WindowsRegistry";
-import {
-  CodingWorkbenchWindow,
-  type CodingWorkbenchGitTarget,
-  type CodingWorkbenchTaskSeed,
-} from "./CodingWorkbenchWindow";
+import { CodingWorkbenchWindow, type CodingWorkbenchGitTarget } from "./CodingWorkbenchWindow";
+import { useWindowTaskSeed } from "./codingWorkbenchTaskSeed";
 import { CodingWorkbenchSlotScope } from "./CodingWorkbenchSlotScope";
 import { codingWindowSlot, NEW_WORKBENCH_CFG_KEY } from "../../hooks/codingWorkbenchSlots";
 import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
@@ -28,14 +25,6 @@ import {
   ConnectorWindowsProvider,
   useWorkspaceConnectorWindows,
 } from "../../connector-windows-context";
-
-/** A draft another window handed over (Chat), consumed once and never persisted. */
-function taskSeedOf(cfg: WindowCfgRecord): CodingWorkbenchTaskSeed | undefined {
-  const { taskSeed, taskSeedId } = cfg;
-  return typeof taskSeed === "string" && taskSeed.trim() !== "" && typeof taskSeedId === "string"
-    ? { id: taskSeedId, text: taskSeed }
-    : undefined;
-}
 
 /** A new repository choice resets everything chosen for the previous one. */
 function repositorySelectionPatch(repositoryPath: string): WindowCfgRecord {
@@ -294,10 +283,12 @@ function CodingWorkbenchSlotWindow({
   const targetBranch = restoringHistory ? undefined : resolvedTargetBranch(cfg, root);
   const selectedLocation = selectedLocationOf(cfg, restoringHistory);
   const connectorWindows = useWorkspaceConnectorWindows(context.openWindow);
+  const taskSeed = useWindowTaskSeed(cfg, context);
   return (
     <ConnectorWindowsProvider value={connectorWindows}>
       <CodingWorkbenchWindow
         draftKey={context.windowId}
+        windowFrontmost={context.windowFrontmost}
         historySelection={historySelection}
         onHistorySelectionHandled={() => context.updateCfg(handledHistoryPatch(restoringHistory))}
         {...windowNavigation(context)}
@@ -324,8 +315,8 @@ function CodingWorkbenchSlotWindow({
         onSelectLocation={(executionLocation) => context.updateCfg({ executionLocation })}
         onOpenGit={(target) => openGit(context, target)}
         onOpenEditorFile={context.openEditorFile}
-        taskSeed={taskSeedOf(cfg)}
-        onTaskSeedHandled={() => context.updateCfg({ taskSeed: undefined, taskSeedId: undefined })}
+        taskSeed={taskSeed.seed}
+        onTaskSeedHandled={taskSeed.handled}
       />
     </ConnectorWindowsProvider>
   );

@@ -908,6 +908,8 @@ export interface UsageMetadata {
   readonly requestId: string;
   readonly promptTokens: number;
   readonly completionTokens: number;
+  /** Missing or invalid provider measurements keep zero placeholders for numeric consumers. */
+  readonly unmeasuredTokens?: "prompt" | "completion" | "both" | undefined;
   readonly latencyMs: number;
   readonly costClass: CostClass;
   /**
@@ -1011,6 +1013,8 @@ export interface NormalizedResponse {
         readonly attemptCount: number;
         readonly promptTokens: number;
         readonly completionTokens: number;
+        /** Discarded prompts whose usage could not establish the full cache-inclusive size. */
+        readonly unknownPromptCount?: number;
       }
     | undefined;
 }

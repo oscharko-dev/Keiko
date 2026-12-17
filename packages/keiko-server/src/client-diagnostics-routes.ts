@@ -668,6 +668,7 @@ const CLIENT_STAGE_ACTIVITY_LOG_IDS = [
   "files-source-preview",
   "files-source-reveal",
   "files-directory-navigation",
+  "diff-viewport-focus",
   "files-project-selection",
   "editor-project-selection",
   "editor-watch-recovery",

@@ -16,7 +16,7 @@ import {
 } from "./mcp/mcpChatCatalogRuntime.js";
 import { createMcpSettingsStore, type McpSettingsStore } from "./mcp/mcpSettingsStore.js";
 import { createMcpAuthorization, type McpAuthorization } from "./mcp/mcpAuthorization.js";
-import { discoverMcpNativeProcessOwner } from "./mcpNativeProcessOwner.js";
+import { deferMcpNativeProcessOwner } from "./mcpNativeProcessOwner.js";
 import {
   createConfiguredMcpConnections,
   type ConfiguredMcpConnections,
@@ -1519,6 +1519,9 @@ export interface UiHandlerDeps
   readonly workbenchWorkspaceInUse?:
     ((holds: (instance: WorkspaceInstance) => boolean) => boolean) | undefined;
   readonly workbenchCheckoutInUse?: WorkbenchCheckoutUse | undefined;
+  readonly workbenchWorkspaceHold?:
+    | ((workspaceId: string, managedWorktreePath?: string) => WorkspaceSelectionBlock | undefined)
+    | undefined;
   /** Repository guards can also identify a restored run through Coding History. */
   readonly codingRepositoryInUse?:
     ((owns: (projectPath: string) => boolean, correlationId?: string) => boolean) | undefined;
@@ -5059,38 +5062,31 @@ function composeUiPersistence(
 // services) spread onto the handler deps only when they were composed (production) — absent ones leave
 // the corresponding routes to degrade to 503, exactly as before.
 function optionalPersistenceServices(bundle: PersistenceBundle): Partial<UiHandlerDeps> {
+  const available = {
+    relationship: bundle.relationship,
+    workspaceProvisioning: bundle.workspaceProvisioning,
+    managedTaskWorkspaceRoot: bundle.managedTaskWorkspaceRoot,
+    workspaceLifecycle: bundle.workspaceLifecycle,
+    workspaceReconciliation: bundle.workspaceReconciliation,
+    workspaceRepair: bundle.workspaceRepair,
+    workspaceHealth: bundle.workspaceHealth,
+    workspaceCleanup: bundle.workspaceCleanup,
+    codingRuntimeSnapshotStore: bundle.codingRuntimeSnapshotStore,
+  } satisfies { readonly [Key in keyof UiHandlerDeps]?: UiHandlerDeps[Key] | undefined };
   return {
     workspaceRootAccessResolver: createWorkspaceRootAccessResolver(bundle),
-    ...(bundle.relationship === undefined ? {} : { relationship: bundle.relationship }),
-    ...(bundle.workspaceProvisioning === undefined
-      ? {}
-      : { workspaceProvisioning: bundle.workspaceProvisioning }),
-    ...(bundle.managedTaskWorkspaceRoot === undefined
-      ? {}
-      : { managedTaskWorkspaceRoot: bundle.managedTaskWorkspaceRoot }),
-    ...(bundle.workspaceLifecycle === undefined
-      ? {}
-      : { workspaceLifecycle: bundle.workspaceLifecycle }),
-    ...(bundle.workspaceReconciliation === undefined
-      ? {}
-      : { workspaceReconciliation: bundle.workspaceReconciliation }),
-    ...(bundle.workspaceRepair === undefined ? {} : { workspaceRepair: bundle.workspaceRepair }),
-    ...(bundle.workspaceHealth === undefined ? {} : { workspaceHealth: bundle.workspaceHealth }),
-    ...(bundle.workspaceCleanup === undefined ? {} : { workspaceCleanup: bundle.workspaceCleanup }),
-    ...(bundle.codingRuntimeSnapshotStore === undefined
-      ? {}
-      : { codingRuntimeSnapshotStore: bundle.codingRuntimeSnapshotStore }),
+    ...Object.fromEntries(Object.entries(available).filter(([, service]) => service !== undefined)),
   };
 }
 
 function reconcileNodeStoreAtStartup(
   options: BuildHandlerDepsOptions,
-  bundle: PersistenceBundle,
+  deps: Pick<UiHandlerDeps, "workspaceReconciliation">,
   bootstrapCorrelationId: string,
 ): void {
   if (options.store !== undefined) return;
   reconcileTaskWorkspacesAtStartup(
-    bundle.workspaceReconciliation,
+    deps.workspaceReconciliation,
     options.diagnostics,
     bootstrapCorrelationId,
   );
@@ -5561,7 +5557,7 @@ function buildMcpServices(args: UiHandlerDepsAssemblyArgs): {
   });
   const mcpConnections = createConfiguredMcpConnections({
     authorization: mcpAuthorization,
-    nativeOwner: discoverMcpNativeProcessOwner(
+    nativeOwner: deferMcpNativeProcessOwner(
       args.options.env,
       process.platform,
       args.options.diagnostics,
@@ -5691,11 +5687,14 @@ function finishAssembledUiHandlerDeps(
   installCodingPodService(deps, runtimeArgs.codingKnowledgePods);
   installCodingPodService(deps, runtimeArgs.codingMemoryRecall);
   installLauncherBrowserClose(deps);
-  return installWorkbenchSelections(
+  const guarded = installWorkbenchSelections(
     runtimeArgs.bundle.codingRuntimeRunStore ?? runtimeArgs.bundle.codingRuntimeSnapshotStore,
     services,
     installConversationReadinessInitialization(installChatToolCatalogs(deps, runtimeArgs.options)),
   );
+  // Runtime recovery and the shared write guard must be installed before the startup pass.
+  reconcileNodeStoreAtStartup(runtimeArgs.options, guarded, runtimeArgs.bootstrapCorrelationId);
+  return guarded;
 }
 
 type WorkbenchUiFields = CodingRuntimeControlPlaneDeps &
@@ -5747,6 +5746,7 @@ function codingRuntimeRunGuards(
   | "codingHistoryCompletionBlocked"
   | "workbenchWorkspaceInUse"
   | "workbenchCheckoutInUse"
+  | "workbenchWorkspaceHold"
   | "codingRepositoryInUse"
 > {
   const history = services.codingRuntimeControlPlane?.orchestrator.getHistory();
@@ -5757,15 +5757,15 @@ function codingRuntimeRunGuards(
     );
   const boundInstance = ({ workspaceId }: CodingRuntimeSnapshot): WorkspaceInstance | undefined =>
     workspaceId === undefined ? undefined : deps.workspaceProvisioning?.getInstance(workspaceId);
-  const holdingCheckout = (): readonly CodingRuntimeSnapshot[] =>
-    checkoutRunRecords(holdingRuns(), services);
+  const input: WorkspaceRunHolds = {
+    admission: services.admission,
+    checkoutHolds: () => checkoutRunHolds(holdingRuns(), services),
+    boundInstance,
+    getInstance: deps.workspaceProvisioning?.getInstance,
+  };
   const matchesCheckout: WorkbenchCheckoutUse = (root, exceptRunId, branch) =>
-    guardedCheckoutInUse(root, exceptRunId, branch, {
-      admission: services.admission,
-      holdingCheckout,
-      boundInstance,
-      getInstance: deps.workspaceProvisioning?.getInstance,
-    });
+    matchingWorkspaceHold(input, { ...checkoutHoldTarget(root, branch, input), exceptRunId }) !==
+    undefined;
   return {
     codingHistoryCompletionBlocked: (taskId): boolean => {
       if (services.admission.owner(taskId) !== undefined) return true;
@@ -5774,11 +5774,8 @@ function codingRuntimeRunGuards(
       return run !== undefined && run.terminalAt === undefined && run.state !== "recovery-required";
     },
     workbenchWorkspaceInUse: (holds): boolean =>
-      services.admission.startingWorkspaceOwner(holds) !== undefined ||
-      holdingCheckout().some((run) => {
-        const instance = boundInstance(run);
-        return instance !== undefined && holds(instance);
-      }),
+      matchingWorkspaceHold(input, { matchesInstance: holds }) !== undefined,
+    workbenchWorkspaceHold: (workspaceId, path) => managedWorkspaceHold(input, workspaceId, path),
     workbenchCheckoutInUse: matchesCheckout,
     codingRepositoryInUse: repositoryRunGuard(holdingRuns, services, deps),
   };
@@ -5807,51 +5804,144 @@ function repositoryRunGuard(
   };
 }
 
-function checkoutRunRecords(
-  durable: readonly CodingRuntimeSnapshot[],
-  services: UiHandlerRuntimeServices,
-): readonly CodingRuntimeSnapshot[] {
-  const records = new Map(durable.map((run) => [run.runId, run]));
-  for (const [runId, controller] of services.runControls.entries()) {
-    const block = controller.workspaceSelectionBlock();
-    if (block?.runId !== runId || !runUsesWorkspace(block) || records.has(runId)) continue;
-    const record = services.resolveCodingRun?.(runId)?.record;
-    if (record !== undefined) records.set(runId, record);
-  }
-  return [...records.values()];
+interface WorkspaceRunHold {
+  readonly record: CodingRuntimeSnapshot;
+  readonly block: WorkspaceSelectionBlock;
 }
 
-function guardedCheckoutInUse(
+function durableWorkspaceBlock(record: CodingRuntimeSnapshot): WorkspaceSelectionBlock {
+  if (record.state === "recovery-required") {
+    return { runId: record.runId, cause: "recovery-unacknowledged" };
+  }
+  return {
+    runId: record.runId,
+    cause: record.state === "starting" ? "run-starting" : "runtime-slot-held",
+  };
+}
+
+function checkoutRunHolds(
+  durable: readonly CodingRuntimeSnapshot[],
+  services: UiHandlerRuntimeServices,
+): readonly WorkspaceRunHold[] {
+  const holds = new Map(
+    durable.map((record) => [record.runId, { record, block: durableWorkspaceBlock(record) }]),
+  );
+  for (const [runId, controller] of services.runControls.entries()) {
+    const block = controller.workspaceSelectionBlock();
+    if (block?.runId !== runId || !runUsesWorkspace(block)) continue;
+    const hold = actorWorkspaceHold(block, holds.get(runId), services.resolveCodingRun);
+    if (hold !== undefined) holds.set(runId, hold);
+  }
+  return [...holds.values()];
+}
+
+function actorWorkspaceHold(
+  block: WorkspaceSelectionBlock,
+  durableHold: WorkspaceRunHold | undefined,
+  resolveRun: RunResolver | undefined,
+): WorkspaceRunHold | undefined {
+  if (durableHold?.block.cause === "recovery-unacknowledged") return durableHold;
+  const record = durableHold?.record ?? resolveRun?.(block.runId)?.record;
+  if (record === undefined) return undefined;
+  return {
+    record,
+    block: record.state === "starting" ? durableWorkspaceBlock(record) : block,
+  };
+}
+
+interface WorkspaceRunHolds {
+  readonly admission: CodingRunAdmission;
+  readonly checkoutHolds: () => readonly WorkspaceRunHold[];
+  readonly boundInstance: (run: CodingRuntimeSnapshot) => WorkspaceInstance | undefined;
+  readonly getInstance: WorkspaceProvisioningService["getInstance"] | undefined;
+}
+
+interface WorkspaceHoldTarget {
+  readonly matchesInstance: (instance: WorkspaceInstance) => boolean;
+  readonly matchesUnbound?: ((run: CodingRuntimeSnapshot) => boolean) | undefined;
+  readonly exceptRunId?: string | undefined;
+  readonly liveWorkspaceId?: string | undefined;
+}
+
+const WORKSPACE_HOLD_PRIORITY = {
+  "run-executing": 0,
+  "runtime-slot-held": 1,
+  "run-starting": 2,
+  "recovery-unacknowledged": 3,
+} as const satisfies Record<WorkspaceSelectionBlock["cause"], number>;
+
+function exactWorkspaceBlock(
+  block: WorkspaceSelectionBlock,
+  record: CodingRuntimeSnapshot,
+  workspaceId: string | undefined,
+): WorkspaceSelectionBlock {
+  // Physical checkout ownership still denies the write. It proves readiness only for the run's ID.
+  return workspaceId !== undefined &&
+    record.workspaceId !== workspaceId &&
+    block.cause === "run-executing"
+    ? { runId: record.runId, cause: "runtime-slot-held" }
+    : block;
+}
+
+function matchingWorkspaceHold(
+  input: WorkspaceRunHolds,
+  { matchesInstance, matchesUnbound, exceptRunId, liveWorkspaceId }: WorkspaceHoldTarget,
+): WorkspaceSelectionBlock | undefined {
+  const reserved = input.admission.startingWorkspaceOwner(matchesInstance, exceptRunId);
+  let hold: WorkspaceSelectionBlock | undefined =
+    reserved === undefined ? undefined : { runId: reserved, cause: "run-starting" };
+  for (const { record, block } of input.checkoutHolds()) {
+    if (record.runId === exceptRunId) continue;
+    const instance = input.boundInstance(record);
+    const matches = instance === undefined ? matchesUnbound?.(record) : matchesInstance(instance);
+    if (matches !== true) continue;
+    const proved = exactWorkspaceBlock(block, record, liveWorkspaceId);
+    if (
+      hold === undefined ||
+      WORKSPACE_HOLD_PRIORITY[proved.cause] > WORKSPACE_HOLD_PRIORITY[hold.cause]
+    )
+      hold = proved;
+  }
+  return hold;
+}
+
+function managedWorkspaceHold(
+  input: WorkspaceRunHolds,
+  workspaceId: string,
+  root: string | undefined,
+): WorkspaceSelectionBlock | undefined {
+  const checkout = root === undefined ? undefined : checkoutHoldTarget(root, undefined, input);
+  return matchingWorkspaceHold(input, {
+    matchesInstance: (instance) =>
+      instance.workspaceId === workspaceId || checkout?.matchesInstance(instance) === true,
+    matchesUnbound: checkout?.matchesUnbound,
+    liveWorkspaceId: workspaceId,
+  });
+}
+
+function checkoutHoldTarget(
   root: string,
-  exceptRunId: string | undefined,
   branch: string | undefined,
-  input: {
-    readonly admission: CodingRunAdmission;
-    readonly holdingCheckout: () => readonly CodingRuntimeSnapshot[];
-    readonly boundInstance: (run: CodingRuntimeSnapshot) => WorkspaceInstance | undefined;
-    readonly getInstance: WorkspaceProvisioningService["getInstance"] | undefined;
-  },
-): boolean {
+  input: Pick<WorkspaceRunHolds, "getInstance">,
+): WorkspaceHoldTarget {
   const canonical = canonicalWorkspaceDirectory(root) ?? resolve(root);
   const digest = createHash("sha256").update(canonical, "utf8").digest("hex");
-  const matches = (instance: WorkspaceInstance): boolean =>
-    (branch === undefined || instance.taskBranch !== branch) &&
-    sameCheckout(instance.managedWorktreePath, canonical);
-  if (input.admission.startingWorkspaceOwner(matches, exceptRunId) !== undefined) return true;
-  return input.holdingCheckout().some((run) => {
-    if (run.runId === exceptRunId) return false;
-    const instance = input.boundInstance(run);
-    if (instance !== undefined) return matches(instance);
-    if (run.workspaceDigest !== digest) return false;
-    if (branch === undefined) return true;
-    const binding = readLocalCheckoutBinding(canonical);
-    if (binding?.branch !== branch) return true;
-    const workspaceIdDigest = createHash("sha256").update(binding.workspaceId).digest("hex");
-    return (
-      run.bindingDigest !== workspaceIdDigest ||
-      input.getInstance?.(binding.workspaceId)?.taskBranch !== branch
-    );
-  });
+  return {
+    matchesInstance: (instance) =>
+      (branch === undefined || instance.taskBranch !== branch) &&
+      sameCheckout(instance.managedWorktreePath, canonical),
+    matchesUnbound: (run): boolean => {
+      if (run.workspaceDigest !== digest) return false;
+      if (branch === undefined) return true;
+      const binding = readLocalCheckoutBinding(canonical);
+      if (binding?.branch !== branch) return true;
+      const workspaceIdDigest = createHash("sha256").update(binding.workspaceId).digest("hex");
+      return (
+        run.bindingDigest !== workspaceIdDigest ||
+        input.getInstance?.(binding.workspaceId)?.taskBranch !== branch
+      );
+    },
+  };
 }
 
 function blockingRepositoryRun(
@@ -8562,18 +8652,6 @@ function buildInitialGatewayState(
   };
 }
 
-/** Everything a start restores from the state directory before the handlers are assembled. */
-function restoreAtStartup(
-  options: BuildHandlerDepsOptions,
-  bundle: PersistenceBundle,
-  runtimeConfig: RuntimeGatewayConfig,
-  resolvedUiDbPath: string,
-  correlationId: string,
-): void {
-  reconcileNodeStoreAtStartup(options, bundle, correlationId);
-  restoreRememberedActivations(options, runtimeConfig, bundle, resolvedUiDbPath, correlationId);
-}
-
 /**
  * Gives back the model activations of an earlier start whose binding still holds (owner decision
  * 2026-11-28), with no request to any model. Without an installation identity nothing is
@@ -8657,8 +8735,7 @@ interface RedactionProjections {
 // content one that people and models read under the deployment policy.
 function buildRedactionProjections(
   env: EnvSource,
-  runtimeConfig: RuntimeGatewayConfig,
-  egress: GatewayConfig["egress"],
+  { runtimeConfig, egress }: Pick<InitialGatewayState, "runtimeConfig" | "egress">,
   correlationId: string,
 ): RedactionProjections {
   // Redaction parses Java in a bounded worker; its starts and retirements reach this log.
@@ -8708,19 +8785,15 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
   const bootstrapCorrelationId = newCorrelationId();
   const { resolvedUiDbPath, runtimeConfigPath } = runtimePathFields(options);
   const resolvedEvidenceDir = resolveEvidenceDirAndEnforceRetention(options);
-  const { config, configPresent, runtimeConfig, egress } = buildInitialGatewayState(
+  const gateway = buildInitialGatewayState(
     options,
     runtimeConfigPath,
     resolvedEvidenceDir,
     bootstrapCorrelationId,
   );
+  const { runtimeConfig } = gateway;
   const evidenceStore = createNodeEvidenceStore(resolvedEvidenceDir);
-  const projections = buildRedactionProjections(
-    options.env,
-    runtimeConfig,
-    egress,
-    bootstrapCorrelationId,
-  );
+  const projections = buildRedactionProjections(options.env, gateway, bootstrapCorrelationId);
   const bundle = buildPersistenceBundle(
     options,
     resolvedUiDbPath,
@@ -8729,15 +8802,18 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
     bootstrapCorrelationId,
     projections.contentRedactString,
   );
-  restoreAtStartup(options, bundle, runtimeConfig, resolvedUiDbPath, bootstrapCorrelationId);
+  restoreRememberedActivations(
+    options,
+    runtimeConfig,
+    bundle,
+    resolvedUiDbPath,
+    bootstrapCorrelationId,
+  );
   return assembleUiHandlerDeps({
     options,
     resolvedUiDbPath,
     resolvedEvidenceDir,
-    config,
-    configPresent,
-    runtimeConfig,
-    egress,
+    ...gateway,
     evidenceStore,
     codingWorkbenchEvidenceStore: codingWorkbenchEvidenceStoreOf(options, resolvedEvidenceDir),
     redactString: projections.redactString,

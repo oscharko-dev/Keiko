@@ -9,6 +9,7 @@ import type { ClientBindingReferenceShape } from "@oscharko-dev/keiko-contracts/
 import { updateChat } from "@/lib/api";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { newClientCorrelationId } from "@/lib/http";
+import { startFilesNavigationEvidence } from "@/lib/files-navigation-evidence";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 
 import { CodingTaskHandoffProvider, type StartCodingTask } from "../codingTaskHandoff";
@@ -1663,8 +1664,8 @@ export function ChatWindowSessionHost({
 function useStartCodingTask(ctx: WindowRenderContext): StartCodingTask {
   const { openWindow } = ctx;
   return useCallback(
-    (text: string): void => {
-      openWindow("coding", codingTaskHandoffCfg(text, `seed:${String(Date.now())}`));
+    (text, source): void => {
+      openWindow("coding", codingTaskHandoffCfg(text, newClientCorrelationId(), source));
     },
     [openWindow],
   );
@@ -2126,17 +2127,30 @@ export function FilesWindowSessionHost({
         : { activeDirectoryPath: activeDirectoryPath ?? undefined }),
     });
   };
-  const onOpenFile = (fileRoot: string, path: string): void => {
-    ctx.openEditorFile({ root: fileRoot, path });
+  const manifest = workspace.manifest;
+  const hasMultipleRoots = manifest !== null && manifest.roots.length > 1;
+  const pinsRepository = hasMultipleRoots || str(cfg, "rootBinding") === "coding-repository";
+  const onOpenFile = (
+    fileRoot: string,
+    path: string,
+  ): ReturnType<WindowRenderContext["openEditorFile"]> => {
+    const settle = startFilesNavigationEvidence("editor project selection");
+    const result = ctx.openEditorFile({
+      root: fileRoot,
+      path,
+      rootBinding: pinsRepository ? "coding-repository" : null,
+    });
+    settle(undefined, result.ok ? "applied" : "unavailable");
+    return result;
   };
   const onOpenGitDelivery = (projectRoot: string): void => {
     // An explicit hand-off: the Git window connects this folder if it was never connected (#4103).
     ctx.openWindow("governedGit", { projectPath: projectRoot, connectRepository: true });
   };
-  if (workspace.manifest !== null && workspace.manifest.roots.length > 1) {
+  if (hasMultipleRoots) {
     return (
       <MultiRootFilesWidget
-        manifest={workspace.manifest}
+        manifest={manifest}
         workspace={workspace}
         onActiveFileChange={onActiveFileChange}
         onOpenFile={onOpenFile}
@@ -2173,16 +2187,7 @@ export function FilesWindowSessionHost({
         {...(root === undefined || str(cfg, "rootBinding") === "coding-repository"
           ? { onRootChange }
           : {})}
-        onOpenFile={(fileRoot: string, path: string) =>
-          ctx.openWindow("editor", {
-            root: fileRoot,
-            file: path,
-            openFiles: [path],
-            ...(str(cfg, "rootBinding") === "coding-repository"
-              ? { rootBinding: "coding-repository" }
-              : {}),
-          })
-        }
+        onOpenFile={onOpenFile}
         onOpenGitDelivery={onOpenGitDelivery}
       />
     </>

@@ -18,6 +18,7 @@ import {
   correctMemory,
   deleteMemory,
   editMemory,
+  type fetchMemory,
   type MemoryDetailResponse,
 } from "@/lib/memory-api";
 import { notifyMemoryVaultViewChange } from "@/lib/memory-vault-view-changes";
@@ -57,6 +58,7 @@ vi.mock("next/link", () => ({
 // ---------------------------------------------------------------------------
 
 const memoryActions = vi.hoisted(() => ({
+  useActual: false,
   onRecordChange: undefined as
     | ((
         updated: MemoryRecord | null,
@@ -68,26 +70,18 @@ const memoryActions = vi.hoisted(() => ({
   viewEpoch: undefined as (() => number) | undefined,
 }));
 
-vi.mock("./MemoryActions", () => ({
-  MemoryActions: ({
-    onRecordChange,
-    textHidden,
-    viewEpoch,
-  }: {
-    textHidden?: boolean;
-    viewEpoch?: () => number;
-    onRecordChange: (
-      updated: MemoryRecord | null,
-      liveCodingSessionKeeps?: "certain" | "possible",
-      startedEpoch?: number,
-    ) => void;
-  }) => {
-    memoryActions.onRecordChange = onRecordChange;
-    memoryActions.textHidden = textHidden;
-    memoryActions.viewEpoch = viewEpoch;
-    return <div data-testid="memory-actions" />;
-  },
-}));
+vi.mock("./MemoryActions", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./MemoryActions")>();
+  return {
+    MemoryActions: (props: Parameters<typeof actual.MemoryActions>[0]) => {
+      if (memoryActions.useActual) return <actual.MemoryActions {...props} />;
+      memoryActions.onRecordChange = props.onRecordChange;
+      memoryActions.textHidden = props.textHidden;
+      memoryActions.viewEpoch = props.viewEpoch;
+      return <div data-testid="memory-actions" />;
+    },
+  };
+});
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -152,6 +146,7 @@ function rejectsWith(message: string) {
 // ---------------------------------------------------------------------------
 
 afterEach(() => {
+  memoryActions.useActual = false;
   window.localStorage.removeItem(I18N_STORAGE_KEY);
 });
 
@@ -499,6 +494,45 @@ describe("MemoryDetail — live vault state", () => {
     expect(screen.getByText("Memory removed")).toBeInTheDocument();
     expect(screen.queryByText(original.body)).not.toBeInTheDocument();
     expect(screen.queryByTestId("memory-actions")).not.toBeInTheDocument();
+  });
+
+  it("keeps keyboard focus on the same Back control while the record is hidden and reread", async () => {
+    const record = makeRecord({ pinned: true });
+    const pending = deferred<MemoryDetailResponse>();
+    const load = vi
+      .fn<typeof fetchMemory>()
+      .mockResolvedValueOnce({ memory: record })
+      .mockReturnValueOnce(pending.promise);
+    render(<MemoryDetail id={record.id} fetchMemoryImpl={load} onBack={vi.fn()} />);
+    expect(await screen.findByText(record.body)).toBeInTheDocument();
+    const back = screen.getByRole("button", { name: /back/i });
+    back.focus();
+
+    act(() => notifyMemoryVaultViewChange({ kind: "invalidated", ids: [] }));
+    expect(screen.queryByText(record.body)).not.toBeInTheDocument();
+    expect(screen.queryByText("Pinned")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /back/i })).toBe(back);
+    expect(back).toHaveFocus();
+
+    await act(async () => pending.resolve({ memory: record }));
+    expect(await screen.findByText(record.body)).toBeInTheDocument();
+    expect(back).toHaveFocus();
+  });
+
+  it("returns focus from the portaled editor to Back when the edited record is removed", async () => {
+    memoryActions.useActual = true;
+    const record = makeRecord();
+    const user = userEvent.setup();
+    render(<MemoryDetail id={record.id} fetchMemoryImpl={resolvesWith(record)} onBack={vi.fn()} />);
+    await user.click(await screen.findByRole("button", { name: /correct this memory/i }));
+    const dialog = screen.getByRole("dialog");
+    expect(screen.getByRole("article")).not.toContainElement(dialog);
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+
+    act(() => notifyMemoryVaultViewChange({ kind: "removed", ids: [record.id] }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText("Memory removed")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /back/i })).toHaveFocus();
   });
 
   it.each([true, false])(

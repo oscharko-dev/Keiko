@@ -13,3 +13,12 @@ export function admitsNewPick(list: PickableList, podId: string | null): boolean
   if (podId === null) return true;
   return !list.failed && list.pods.some((pod) => pod.id === podId && pod.ready);
 }
+
+export interface JiraPodSnapshot extends PickableList {
+  readonly loading: boolean;
+}
+
+/** Rows retained during a Jira refresh cannot authorize a new pick or grant. */
+export function admitsJiraPick(list: JiraPodSnapshot, podId: string | null): boolean {
+  return podId === null || (!list.loading && admitsNewPick(list, podId));
+}

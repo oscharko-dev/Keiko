@@ -1006,6 +1006,7 @@ describe("visibleAlert for a Retry refused for its run's Pods or servers", () =>
   const NEW_TASK_ONLY = [
     "RETRY_BINDING_CHANGED",
     "POD_RUNTIME_UNSUPPORTED",
+    "MCP_RUNTIME_UNSUPPORTED",
     "MCP_SERVER_NAME_RESERVED",
   ];
 
@@ -1026,6 +1027,16 @@ describe("visibleAlert for a Retry refused for its run's Pods or servers", () =>
     const german = visibleAlert(refused("retry", code), de, false) ?? "";
     expect(german).toContain("Starte eine neue Aufgabe, um neu zu wählen.");
     expect(german).not.toMatch(/Stelle ihn wieder her|Pods-Menü/u);
+  });
+
+  it("explains the runtime capability refusal to Start in both languages", () => {
+    const state = refused("start", "MCP_RUNTIME_UNSUPPORTED");
+    expect(visibleAlert(state, en, false)).toContain(
+      "This coding runtime cannot use configured MCP servers. Start again without an MCP server selection.",
+    );
+    expect(visibleAlert(state, de, false)).toContain(
+      "Diese Coding-Laufzeit kann keine konfigurierten MCP-Server verwenden. Starte erneut ohne ausgewählte MCP-Server.",
+    );
   });
 
   it.each(RESTORABLE)("keeps the Pods menu sentence for a Start refused as %s", (code) => {
@@ -1232,6 +1243,7 @@ describe("visibleAlert mutation failures (F-09a)", () => {
       "codingWorkbench.alert.startRefusedKnowledgePodUnavailable",
     ],
     ["CODING_RUNTIME_POD_RUNTIME_UNSUPPORTED", "codingWorkbench.alert.startRefusedPodRuntime"],
+    ["CODING_RUNTIME_MCP_RUNTIME_UNSUPPORTED", "codingWorkbench.alert.startRefusedMcpRuntime"],
     ["CODING_RUNTIME_JIRA_POD_UNAVAILABLE", "codingWorkbench.alert.startRefusedJiraPodUnavailable"],
     [
       "CODING_RUNTIME_GITHUB_POD_UNAVAILABLE",

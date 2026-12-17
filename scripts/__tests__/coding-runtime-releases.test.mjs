@@ -18,7 +18,8 @@ const X64 = "@oscharko-dev/keiko-coding-runtime-darwin-x64";
 const WIN = "@oscharko-dev/keiko-coding-runtime-win32-x64";
 const COMPILED_PINS = "c".repeat(64);
 // The compiled pins the releasing build would carry, by package name.
-const CURRENT = new Map([ARM, X64, WIN].map((name) => [name, COMPILED_PINS]));
+const CURRENT = new Map([ARM, X64].map((name) => [name, COMPILED_PINS]));
+const CURRENT_WITH_WINDOWS = new Map([...CURRENT, [WIN, COMPILED_PINS]]);
 
 function gate(root, reviewed, openCodeVersion, current = CURRENT) {
   return selectedCodingRuntimeFailures(root, reviewed, openCodeVersion, current);
@@ -147,8 +148,25 @@ describe("selected coding-runtime release gate", () => {
     }
   });
 
-  // #4679: the OpenCode 2.5.1 pin lands before runtime 1.1.10 is published and selected, so a
-  // product release from that tree must stop until the manifest and lockfile select 1.1.10.
+  it.each([ARM, X64, WIN])("refuses omission of the supported package %s", (missing) => {
+    const version = "1.1.5";
+    const openCode = "2.2.5";
+    const reviewed = document(version, openCode);
+    reviewed.releases[version]["windows-x64"] = entry(WIN, version, openCode);
+    const root = manifest(version);
+    root.optionalDependencies[WIN] = version;
+
+    expect(gate(root, reviewed, openCode, CURRENT_WITH_WINDOWS)).toEqual([]);
+    const optionalDependencies = Object.fromEntries(
+      Object.entries(root.optionalDependencies).filter(([name]) => name !== missing),
+    );
+    expect(
+      gate({ ...root, optionalDependencies }, reviewed, openCode, CURRENT_WITH_WINDOWS),
+    ).toEqual([`${missing} is required by this build but missing from optionalDependencies`]);
+  });
+
+  // #4679: a product release must stop until the manifest and lockfile select the runtime packages
+  // that carry the newly approved OpenCode and companions.
   it("refuses a release that still selects the reviewed 1.1.9 runtimes after the 2.5.1 pin", () => {
     const reviewed = JSON.parse(
       readFileSync(join(REPO_ROOT, CODING_RUNTIME_RELEASES_FILE), "utf8"),
@@ -158,7 +176,7 @@ describe("selected coding-runtime release gate", () => {
         reviewedRelease(reviewed, "1.1.9").map((runtime) => [runtime.name, "1.1.9"]),
       ),
     };
-    const failures = gate(selection, reviewed, "2.5.1");
+    const failures = gate(selection, reviewed, "2.5.1", CURRENT_WITH_WINDOWS);
     expect(failures).toHaveLength(3);
     for (const failure of failures) expect(failure).toContain("@1.1.9 carries OpenCode 2.4.2");
   });
@@ -201,12 +219,12 @@ describe("selected coding-runtime release gate", () => {
 
     it("passes when darwin pins 1.1.5 and win32 pins 1.1.6", () => {
       const root = { optionalDependencies: { [ARM]: "1.1.5", [X64]: "1.1.5", [WIN]: "1.1.6" } };
-      expect(gate(root, mixed, "2.2.5")).toEqual([]);
+      expect(gate(root, mixed, "2.2.5", CURRENT_WITH_WINDOWS)).toEqual([]);
     });
 
     it("refuses win32 at 1.1.5 and darwin at 1.1.6", () => {
       const root = { optionalDependencies: { [ARM]: "1.1.6", [X64]: "1.1.5", [WIN]: "1.1.5" } };
-      expect(gate(root, mixed, "2.2.5")).toEqual([
+      expect(gate(root, mixed, "2.2.5", CURRENT_WITH_WINDOWS)).toEqual([
         `${ARM}@1.1.6 is not a reviewed runtime package`,
         `${WIN}@1.1.5 is not a reviewed runtime package`,
       ]);

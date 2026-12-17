@@ -1,6 +1,7 @@
 import {
   ContextOverflowError,
   CallerAttemptAdmissionError,
+  completePartialStreamUsage,
   GatewayError,
   ProviderError,
 } from "@oscharko-dev/keiko-security/errors/gateway";
@@ -14,8 +15,11 @@ export type AttemptAdmissionInput = Parameters<AttemptAdmission>[0];
 
 /** Internal gateway-to-adapter handoff; callers' attempt admission still receives counts only. */
 export const transportAttemptAdmission = Symbol("transportAttemptAdmission");
+/** Provider health can observe a failed connection without treating it as dispatched spend. */
+export const observeTransportFailure = Symbol("observeTransportFailure");
 
 export interface TransportAttemptRequest extends GatewayCallRequest {
+  readonly [observeTransportFailure]?: () => void;
   readonly [transportAttemptAdmission]?: (
     input: AttemptAdmissionInput,
     messages: GatewayCallRequest["messages"],
@@ -75,7 +79,9 @@ function failedCallerOutputState(failure: unknown): "observed" | "none" | "unkno
 function failedCallerAttemptUsage(
   failure: unknown,
 ): Pick<UsageMetadata, "promptTokens" | "completionTokens"> | undefined {
-  return failure instanceof GatewayError ? failure.partialUsage : undefined;
+  return failure instanceof GatewayError
+    ? completePartialStreamUsage(failure.partialUsage)
+    : undefined;
 }
 
 export function onceCallerReservation(

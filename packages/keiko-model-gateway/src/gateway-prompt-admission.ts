@@ -191,6 +191,7 @@ interface AdmissionOptions {
   readonly log: ModelGatewayLogSink;
   readonly correlationId: string;
   readonly now: () => number;
+  readonly catalogWallNow?: (() => number) | undefined;
   readonly counter: ProviderPromptCounter;
   /** Provider-reported usage of earlier prompts of this gateway; absent keeps the local estimate. */
   readonly calibration?: PromptCalibrationLedger | undefined;
@@ -208,7 +209,12 @@ export class GatewayPromptAdmission {
 
   async admit(request: GatewayCallRequest, budgetMs: number): Promise<number> {
     const start = this.options.now();
-    const tools = createGatewayToolCatalogBridge(request, this.options.now, this.log, false).tools;
+    const tools = createGatewayToolCatalogBridge(
+      request,
+      { offerNow: this.options.now, wallNow: this.options.catalogWallNow },
+      this.log,
+      false,
+    ).tools;
     const projected = {
       ...request,
       tools,

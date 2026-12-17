@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -15,25 +15,24 @@ import {
   resolveTrustedVerifierToolchain,
   selectReviewedVerifierToolchain,
 } from "../check-windows-portable-authenticode-verifier.mjs";
+import { WINDOWS_RUNTIME_TOOLCHAIN } from "../lib/windows-msvc.mjs";
 
 const roots = [];
+const pinnedVersion = WINDOWS_RUNTIME_TOOLCHAIN.visualStudio.installationVersion;
+const compilerSuffix = join("MSBuild", "Current", "Bin", "Roslyn", "csc.exe");
+
+function compilerFixture(installationPath) {
+  const compilerPath = join(installationPath, compilerSuffix);
+  mkdirSync(join(compilerPath, ".."), { recursive: true });
+  writeFileSync(compilerPath, "reviewed compiler");
+  return compilerPath;
+}
 
 function trustedToolchainFixture() {
   const root = mkdtempSync(join(tmpdir(), "keiko-verifier-cli-test-"));
   roots.push(root);
   const programFiles = join(root, "Program Files");
   const programFilesX86 = join(root, "Program Files (x86)");
-  const compilerPath = join(
-    programFiles,
-    "Microsoft Visual Studio",
-    "2022",
-    "Enterprise",
-    "MSBuild",
-    "Current",
-    "Bin",
-    "Roslyn",
-    "csc.exe",
-  );
   const referenceDirectory = join(
     programFilesX86,
     "Reference Assemblies",
@@ -43,11 +42,10 @@ function trustedToolchainFixture() {
     "v4.8.1",
   );
   const installationPath = join(programFiles, "Microsoft Visual Studio", "2022", "Enterprise");
+  const compilerPath = compilerFixture(installationPath);
   const vswherePath = join(programFilesX86, "Microsoft Visual Studio", "Installer", "vswhere.exe");
-  mkdirSync(join(compilerPath, ".."), { recursive: true });
   mkdirSync(referenceDirectory, { recursive: true });
   mkdirSync(join(vswherePath, ".."), { recursive: true });
-  writeFileSync(compilerPath, "reviewed compiler");
   writeFileSync(vswherePath, "reviewed locator");
   return {
     compilerPath,
@@ -56,6 +54,15 @@ function trustedToolchainFixture() {
     referenceDirectory,
     vswherePath,
   };
+}
+
+function dedicatedInstallation(fixture) {
+  return join(
+    fixture.environment["ProgramFiles(x86)"],
+    "Microsoft Visual Studio",
+    "Keiko",
+    pinnedVersion,
+  );
 }
 
 afterEach(() => {
@@ -132,12 +139,12 @@ describe("committed Windows portable Authenticode verifier asset", () => {
   });
 
   it("reports a verified success", () => {
+    const toolchain = { compilerPath: "/trusted/csc", referenceDirectory: "/trusted/refs" };
     const output = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
     try {
-      executeCheckCli({
-        discover: () => ({ compilerPath: "/trusted/csc", referenceDirectory: "/trusted/refs" }),
-        check: () => undefined,
-      });
+      expect(executeCheckCli({ discover: () => toolchain, check: () => undefined })).toBe(
+        toolchain,
+      );
       expect(output).toHaveBeenCalledWith("windows-portable-authenticode-verifier: PASS\n");
     } finally {
       output.mockRestore();
@@ -260,13 +267,19 @@ describe("committed Windows portable Authenticode verifier asset", () => {
     ).toThrow(/approved .NET Framework 4.8.1 path/u);
   });
 
-  it("discovers the pinned toolchain without accepting command-line paths", () => {
+  it("selects the exact reviewed hosted installation with a newer host present", () => {
     const fixture = trustedToolchainFixture();
-    const run = vi.fn().mockReturnValue({
+    const newerInstallation = join(fixture.installationPath, "..", "Newer");
+    compilerFixture(newerInstallation);
+    const run = vi.fn((_executable, args) => ({
       status: 0,
-      stderr: "",
-      stdout: `${fixture.installationPath}\r\n`,
-    });
+      stdout: args.includes("-latest")
+        ? `${newerInstallation}\r\n`
+        : JSON.stringify([
+            { installationPath: newerInstallation, installationVersion: "18.13.12503.80" },
+            { installationPath: fixture.installationPath, installationVersion: pinnedVersion },
+          ]),
+    }));
 
     expect(discoverTrustedVerifierToolchain(fixture.environment, run)).toEqual({
       compilerPath: realpathSync(fixture.compilerPath),
@@ -274,9 +287,59 @@ describe("committed Windows portable Authenticode verifier asset", () => {
     });
     expect(run).toHaveBeenCalledWith(
       realpathSync(fixture.vswherePath),
-      expect.arrayContaining(["-latest", "-requires", "Microsoft.Component.MSBuild"]),
+      expect.arrayContaining([
+        "-requires",
+        "Microsoft.Component.MSBuild",
+        "-format",
+        "json",
+        "-utf8",
+      ]),
       expect.objectContaining({ shell: false }),
     );
+  });
+
+  it("accepts the exact dedicated BuildTools installation from the same resolver", () => {
+    const fixture = trustedToolchainFixture();
+    const installationPath = dedicatedInstallation(fixture);
+    const compilerPath = compilerFixture(installationPath);
+    const run = vi.fn().mockReturnValue({
+      status: 0,
+      stdout: JSON.stringify([{ installationPath, installationVersion: pinnedVersion }]),
+    });
+    expect(discoverTrustedVerifierToolchain(fixture.environment, run)).toEqual({
+      compilerPath: realpathSync(compilerPath),
+      referenceDirectory: realpathSync(fixture.referenceDirectory),
+    });
+  });
+
+  it("refuses an unreviewed host when the exact installation is missing", () => {
+    const fixture = trustedToolchainFixture();
+    const run = vi.fn().mockReturnValue({
+      status: 0,
+      stdout: JSON.stringify([
+        { installationPath: fixture.installationPath, installationVersion: "18.13.12503.80" },
+      ]),
+    });
+    expect(() => discoverTrustedVerifierToolchain(fixture.environment, run)).toThrow(pinnedVersion);
+  });
+
+  it("refuses a different x86 installation even when its loader has the expected suffix", () => {
+    const fixture = trustedToolchainFixture();
+    const compilerPath = compilerFixture(join(dedicatedInstallation(fixture), "..", "nearby"));
+    expect(() =>
+      resolveTrustedVerifierToolchain({ ...fixture, compilerPath }, fixture.environment),
+    ).toThrow(/approved system root/u);
+  });
+
+  it("refuses a dedicated installation whose path resolves through a reparse point", () => {
+    const fixture = trustedToolchainFixture();
+    const installationPath = dedicatedInstallation(fixture);
+    mkdirSync(join(installationPath, ".."), { recursive: true });
+    symlinkSync(fixture.installationPath, installationPath, "junction");
+    const compilerPath = join(installationPath, compilerSuffix);
+    expect(() =>
+      resolveTrustedVerifierToolchain({ ...fixture, compilerPath }, fixture.environment),
+    ).toThrow(/dedicated Visual Studio toolchain path/u);
   });
 
   it.each([

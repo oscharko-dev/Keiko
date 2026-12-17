@@ -9,6 +9,7 @@ import { formatBytes } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import {
   DiffFileSection,
+  DiffLineKeyboardScope,
   type DiffLineComment,
   type DiffOpenFile,
   type DiffViewLabels,
@@ -74,31 +75,30 @@ export function CodingWorkbenchDiffFiles({
 }): ReactNode {
   const windowed = useMemo(() => isWindowedDiff(files), [files]);
   const targets = useDiffTargets(surface);
-  if (windowed) {
-    return (
-      <WindowedDiff
-        surface={surface}
-        files={files}
-        idPrefix={idPrefix}
-        labels={labels}
-        unnamed={unnamed}
-      />
-    );
-  }
   return (
-    <>
-      {files.map((file, index) => (
-        <DiffFileSection
-          key={`${file.path}:${String(index)}`}
-          file={file}
-          index={index}
+    <DiffLineKeyboardScope>
+      {windowed ? (
+        <WindowedDiff
+          surface={surface}
+          files={files}
           idPrefix={idPrefix}
-          sectionRef={ignoreSectionRef}
           labels={labels}
-          {...targetsFor(file, targets, unnamed)}
+          unnamed={unnamed}
         />
-      ))}
-    </>
+      ) : (
+        files.map((file, index) => (
+          <DiffFileSection
+            key={`${file.path}:${String(index)}`}
+            file={file}
+            index={index}
+            idPrefix={idPrefix}
+            sectionRef={ignoreSectionRef}
+            labels={labels}
+            {...targetsFor(file, targets, unnamed)}
+          />
+        ))
+      )}
+    </DiffLineKeyboardScope>
   );
 }
 

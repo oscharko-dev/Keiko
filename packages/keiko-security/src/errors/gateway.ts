@@ -5,6 +5,8 @@
 import type {
   GatewayEmptyAnswerEvidence,
   GatewayOutputRepairOutcome,
+  NormalizedResponse,
+  UsageMetadata,
 } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import { RedactingError } from "./base.js";
 
@@ -42,13 +44,40 @@ export type GatewayEgressErrorCode =
   | typeof ERROR_CODES.PROXY_BLOCKED_BY_POLICY
   | typeof ERROR_CODES.TLS_CA_FAILURE;
 
-// Token usage a streaming call had already accumulated when it failed mid-stream.
-// Counts only — never content — so it can ride on redacted operator diagnostics
-// and keep cost accounting from silently losing the interrupted turn.
-export interface PartialStreamUsage {
-  readonly promptTokens: number;
-  readonly completionTokens: number;
+// Token usage observed before a provider attempt failed or its answer was rejected.
+// Numeric counts and the closed cache-layout marker keep partial usage body-free.
+export interface PartialStreamUsage extends Pick<
+  UsageMetadata,
+  | "promptTokens"
+  | "completionTokens"
+  | "totalPromptTokens"
+  | "promptCacheLayoutAmbiguous"
+  | "unmeasuredTokens"
+> {
   readonly streamedChars: number;
+}
+
+/** Spend settlement needs a complete report from the individual provider attempt. */
+export function completePartialStreamUsage(
+  usage: PartialStreamUsage | undefined,
+): PartialStreamUsage | undefined {
+  return usage?.unmeasuredTokens === undefined ? usage : undefined;
+}
+
+type DiscardedAttemptUsage = NonNullable<NormalizedResponse["discardedAttemptUsage"]>;
+const discardedUsageByError = new WeakMap<Error, DiscardedAttemptUsage>();
+
+/** Failure evidence travels with the original error without adding fields to diagnostics. */
+export function retainDiscardedGatewayUsage(error: unknown, usage: DiscardedAttemptUsage): void {
+  if (error instanceof Error && usage.attemptCount > 0)
+    discardedUsageByError.set(error, { ...usage });
+}
+
+export function takeDiscardedGatewayUsage(error: unknown): DiscardedAttemptUsage | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const usage = discardedUsageByError.get(error);
+  discardedUsageByError.delete(error);
+  return usage;
 }
 
 // The counts the PROVIDER's own usage record reported for the call that failed (O-11): present only
@@ -67,9 +96,7 @@ export abstract class GatewayError extends RedactingError {
   // gateway's record and to the server/UI correlation id. Optional so no constructor changes and no
   // existing GatewayError construction/test is affected.
   requestId?: string;
-  // Usage accumulated before a MID-STREAM failure (same attach-at-throw-site pattern
-  // as requestId above): optional so no constructor changes and no existing
-  // GatewayError construction/test is affected. Counts only, never content.
+  // Observed usage for a failed or rejected provider attempt, attached at the throw site.
   partialUsage?: PartialStreamUsage;
   // O-11: the usage record the provider itself sent for the failed call, when it sent one (the final
   // `include_usage` chunk of a stream). Same attach-at-throw-site pattern as partialUsage, but absent

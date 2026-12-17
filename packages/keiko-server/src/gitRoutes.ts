@@ -42,6 +42,7 @@ import {
 } from "@oscharko-dev/keiko-git";
 import { gitOperationInProgressKind } from "@oscharko-dev/keiko-workspace/internal/git-index";
 import { errorBody } from "./route-error.js";
+import { createRequestCancellation } from "./request-cancellation.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
@@ -1598,7 +1599,32 @@ function diffViewLog(
   return { sink, correlationId: ctx.correlationId };
 }
 
-export const handleGitDiff = gitHttpReadHandler(readGitDiff);
+export async function handleGitDiff(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  options: GitRouteOptions | undefined = deps.gitRouteOptions,
+): Promise<RouteResult> {
+  const request = createRequestCancellation(ctx, "Git diff client disconnected");
+  const upstream = options?.abortSignal;
+  const abortSignal =
+    upstream === undefined ? request.signal : AbortSignal.any([request.signal, upstream]);
+  try {
+    return await readGitDiff(gitHttpReadRequest(ctx, deps), deps, { ...options, abortSignal });
+  } finally {
+    request.dispose();
+  }
+}
+
+function gitDiffCancellation(
+  signal: AbortSignal | undefined,
+  correlationId: string | undefined,
+): RouteResult | undefined {
+  if (signal?.aborted !== true) return undefined;
+  return {
+    status: 499,
+    body: errorBody("GIT_DIFF_CANCELLED", "The Git diff read was cancelled.", correlationId),
+  };
+}
 
 // eslint-disable-next-line max-lines-per-function
 export async function readGitDiff(
@@ -1618,6 +1644,8 @@ export async function readGitDiff(
         parseScope,
       );
       const repo = await repository;
+      const cancelledBeforeRead = gitDiffCancellation(options.abortSignal, ctx.correlationId);
+      if (cancelledBeforeRead !== undefined) return cancelledBeforeRead;
       if ("available" in repo) {
         const body: GitRepositoryDiffResponse = {
           schemaVersion: GIT_REPOSITORY_SCHEMA_VERSION,
@@ -1643,6 +1671,8 @@ export async function readGitDiff(
               runDiff(repo, options, false, path, bounds),
             ])
           : [await runDiff(repo, options, scope === "staged", path, bounds)];
+      const cancelledAfterRead = gitDiffCancellation(options.abortSignal, ctx.correlationId);
+      if (cancelledAfterRead !== undefined) return cancelledAfterRead;
       const failed = runs.find((result) => result.exitCode !== 0);
       if (failed !== undefined) {
         const reason = classifyFailure(failed);
@@ -1675,15 +1705,6 @@ export async function readGitDiff(
           ),
         };
       }
-      const rawDiff = runs
-        .map((result) => result.stdout)
-        .filter((entry) => entry.length > 0)
-        .join("\n");
-      const rawDiffBytes = Buffer.byteLength(rawDiff, "utf8");
-      const diff =
-        rawDiffBytes > options.maxDiffBytes
-          ? Buffer.from(rawDiff, "utf8").subarray(0, options.maxDiffBytes).toString("utf8")
-          : rawDiff;
       const body: GitRepositoryDiffResponse = {
         schemaVersion: GIT_REPOSITORY_SCHEMA_VERSION,
         root: repo.root,
@@ -1692,8 +1713,7 @@ export async function readGitDiff(
         available: true,
         path,
         scope,
-        diff,
-        truncated: runs.some((result) => result.truncated) || rawDiffBytes > options.maxDiffBytes,
+        ...boundedMergedGitDiff(runs, options.maxDiffBytes),
         maxBytes: options.maxDiffBytes,
       };
       return {
@@ -1703,6 +1723,23 @@ export async function readGitDiff(
     },
     GIT_DIFF_ROUTE_TEMPLATE,
   );
+}
+
+function boundedMergedGitDiff(
+  runs: readonly GitProcessResult[],
+  maxBytes: number,
+): Pick<GitRepositoryDiffResponse, "diff" | "truncated"> {
+  const rawDiff = runs
+    .map((result) => result.stdout)
+    .filter((entry) => entry.length > 0)
+    .join("\n");
+  const exceedsLimit = Buffer.byteLength(rawDiff, "utf8") > maxBytes;
+  return {
+    diff: exceedsLimit
+      ? Buffer.from(rawDiff, "utf8").subarray(0, maxBytes).toString("utf8")
+      : rawDiff,
+    truncated: exceedsLimit || runs.some((result) => result.truncated),
+  };
 }
 
 function boundedProcessOutput(

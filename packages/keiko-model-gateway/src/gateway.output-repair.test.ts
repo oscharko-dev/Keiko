@@ -1,3 +1,4 @@
+import { normalizedTokenUsage } from "./normalize.js";
 // #3873 (F17): a reasoning model that spends its whole output budget without a tool call or a
 // final answer (Gemma 4 31B behind LiteLLM, run 324076066246415201273338647160811469441) used to
 // surface at once, and the coding runtime retried the identical turn, which ran away identically.
@@ -1214,6 +1215,20 @@ describe("Gateway discarded attempt usage (#3873 review)", () => {
       promptTokens: 900,
       completionTokens: 4_000,
     });
+  });
+
+  it("adds no measured tally for an unreported transport retry", async () => {
+    const failure = new TransportError("stream closed before usage");
+    failure.partialUsage = { ...normalizedTokenUsage(), streamedChars: 0 };
+    const scripted = streamingAdapter([failure, toolCallAnswer()]);
+
+    const chunks = await drain(
+      gatewayFor(scripted, [], config(provider(), true)).chatStream(REQUEST),
+    );
+
+    const done = chunks.at(-1);
+    expect(done?.type).toBe("done");
+    expect(done?.type === "done" ? done.response.discardedAttemptUsage : undefined).toBeUndefined();
   });
 
   it("adds nothing for an attempt that failed before the provider reported usage", async () => {

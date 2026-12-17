@@ -11,6 +11,7 @@ import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
+import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { validateActivityLogOperationRecord } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type {
   CodingWorkbenchMode,
@@ -38,8 +39,9 @@ import { maybeRunChatAutoMaintenance } from "./chat-handlers.js";
 import { createInMemoryUiStore, type UiStore } from "./store/index.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
-import type { MemoryAuditSink } from "./memory-audit-handler.js";
+import { auditRunIdFor, readVerifiedMemoryAuditDay } from "./memory-audit-ledger.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const DAY = 864e5;
 const RETENTION_NOW = Date.parse("2026-08-02T08:00:00.000Z");
@@ -64,7 +66,7 @@ function makeDeps(overrides: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => undefined,
-    store: createInMemoryUiStore(),
+    store: withMemoryAllowed(createInMemoryUiStore()),
     ...overrides,
   };
 }
@@ -76,7 +78,7 @@ function makeUnattendedDeps(
   vault: MemoryVaultStore,
   mode: CodingWorkbenchMode = "autonomous-delivery",
 ): UiHandlerDeps {
-  const store: UiStore = createInMemoryUiStore();
+  const store: UiStore = withMemoryAllowed(createInMemoryUiStore());
   store.updateMemoryAutonomyPolicy(mode, 0);
   return makeDeps({ memoryVault: vault, store, codingRuntimeDeploymentCeiling: mode });
 }
@@ -533,7 +535,7 @@ describe("handleRunMaintenance", () => {
     // other diagnostics.
     const diagnostics: ServerDiagnosticRecord[] = [];
     const vault = makeVault();
-    const store = createInMemoryUiStore();
+    const store = withMemoryAllowed(createInMemoryUiStore());
     const faultyStore: UiStore = {
       ...store,
       readMemoryAutonomyPolicy: (): never => {
@@ -710,7 +712,7 @@ describe("handleRunMaintenance — autonomy-mode gate on promotion (ADR-0146 D2)
   it("does NOT promote when the ceiling is wide but the operator's persisted posture is governed-assist", () => {
     const vault = makeVault();
     seedStrongPublicProposal(vault);
-    const store: UiStore = createInMemoryUiStore();
+    const store: UiStore = withMemoryAllowed(createInMemoryUiStore());
     store.updateMemoryAutonomyPolicy("governed-assist", 0);
     const result = handleRunMaintenance(
       makeCtx(),
@@ -727,7 +729,7 @@ describe("handleRunMaintenance — autonomy-mode gate on promotion (ADR-0146 D2)
   it("does NOT promote when the operator requested a wide posture the deployment ceiling denies", () => {
     const vault = makeVault();
     seedStrongPublicProposal(vault);
-    const store: UiStore = createInMemoryUiStore();
+    const store: UiStore = withMemoryAllowed(createInMemoryUiStore());
     store.updateMemoryAutonomyPolicy("autonomous-delivery", 0);
     const result = handleRunMaintenance(
       makeCtx(),
@@ -740,7 +742,7 @@ describe("handleRunMaintenance — autonomy-mode gate on promotion (ADR-0146 D2)
   it("fails closed to no promotion when the deployment ceiling is malformed", () => {
     const vault = makeVault();
     seedStrongPublicProposal(vault);
-    const store: UiStore = createInMemoryUiStore();
+    const store: UiStore = withMemoryAllowed(createInMemoryUiStore());
     store.updateMemoryAutonomyPolicy("autonomous-delivery", 0);
     const result = handleRunMaintenance(
       makeCtx(),
@@ -757,7 +759,7 @@ describe("handleRunMaintenance — autonomy-mode gate on promotion (ADR-0146 D2)
   it("fails closed to no promotion when the persisted posture cannot be read", () => {
     const vault = makeVault();
     seedStrongPublicProposal(vault);
-    const store = createInMemoryUiStore();
+    const store = withMemoryAllowed(createInMemoryUiStore());
     const faultyStore: UiStore = {
       ...store,
       readMemoryAutonomyPolicy: () => {
@@ -837,25 +839,14 @@ describe("applyForgets refuses to delete history even from a plan that names it 
     const history = insert(vault, { id: "history", status: "superseded" });
     const accepted = insert(vault, { id: "accepted", status: "accepted" });
     const rejected = insert(vault, { id: "rejected", status: "rejected" });
-    const puts: unknown[] = [];
-    const sink: MemoryAuditSink = {
-      evidenceStore: {
-        put: (...args: unknown[]): string => {
-          puts.push(args);
-          return "";
-        },
-        list: () => [],
-        get: () => undefined,
-        delete: () => undefined,
-      },
-      redactString: (value) => value,
-    };
+    const evidenceStore = createInMemoryEvidenceStore();
+    const now = Date.now();
     const counts = zeroCounts();
 
     applyForgets(
       vault,
-      sink,
-      Date.now(),
+      { evidenceStore, redactString: (value) => value },
+      now,
       [history, accepted, rejected].map((record) => ({ id: record.id, reason: "planned" })),
       new Map([history, accepted, rejected].map((record) => [record.id, record])),
       counts,
@@ -869,7 +860,9 @@ describe("applyForgets refuses to delete history even from a plan that names it 
       rejected.id,
     ]);
     // One audit event, for the one record that was forgotten; the skips record nothing.
-    expect(puts).toHaveLength(1);
+    expect(readVerifiedMemoryAuditDay(evidenceStore, auditRunIdFor(now))).toMatchObject([
+      { kind: "memory:forgotten", memoryId: rejected.id, tombstoned: true },
+    ]);
   });
 });
 

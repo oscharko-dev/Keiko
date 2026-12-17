@@ -528,7 +528,7 @@ function requiredPropertyFailures(properties) {
     "sonar.plsql.file.suffixes=-",
     "sonar.test.inclusions=",
     "sonar.test.exclusions=native/portable-launcher/**,scripts/native-quality/**,packages/keiko-quality-intelligence/src/export/__tests__/textSafety.test.ts",
-    "sonar.cpd.exclusions=packages/keiko-ui/src/lib/i18n-messages.*.ts,packages/keiko-ui/src/**/*-i18n.ts,packages/keiko-ui/src/**/*-i18n.de.ts,packages/keiko-ui/src/**/*-i18n.en.ts,scripts/__tests__/windows-rfc3161-fixtures.ps1,scripts/testing/test-windows-gateway-scm.ps1,scripts/testing/windows-gateway-firewall.ps1,scripts/__tests__/windows-native-policy-fixtures.ps1",
+    "sonar.cpd.exclusions=packages/keiko-ui/src/lib/i18n-messages.*.ts,packages/keiko-ui/src/**/*-i18n.ts,packages/keiko-ui/src/**/*-i18n.de.ts,packages/keiko-ui/src/**/*-i18n.en.ts",
     "native/portable-launcher/**",
     "scripts/windows-portable-rfc3161.cs",
   ];
@@ -579,6 +579,15 @@ function testInclusionContractFailures(properties) {
   ];
 }
 
+// Duplication is measured in product files only. The scanner warns when an analyzer submits a test
+// file all the same, and the log check rejects every scanner warning.
+function testDuplicationFailures(properties) {
+  const excluded = new Set(propertyPatterns(properties, "sonar.cpd.exclusions"));
+  return SONAR_TEST_INCLUSION_PATTERNS.filter((pattern) => !excluded.has(pattern)).map(
+    (pattern) => `sonar.cpd.exclusions is missing test pattern ${pattern}`,
+  );
+}
+
 export function analysisScopeFailures({ files, nativeEntries, properties }) {
   const nativeSources = new Set(nativeEntries.map(nativeEntryPath));
   const tracked = new Set(files.map(normalizePath));
@@ -593,6 +602,7 @@ export function analysisScopeFailures({ files, nativeEntries, properties }) {
     ...sourceTestDisjointnessFailures(properties),
     ...nativeEntries.flatMap(nativeEntryFailures),
     ...nativeExclusionFailures(nativeEntries, properties),
+    ...testDuplicationFailures(properties),
   );
   for (const path of nativeSources) {
     if (!tracked.has(path)) failures.push(`native quality source is not tracked: ${path}`);

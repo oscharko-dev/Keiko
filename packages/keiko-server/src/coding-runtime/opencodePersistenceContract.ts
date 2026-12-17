@@ -375,13 +375,13 @@ const OPENCODE_2_5_1_TABLE_CLASSES: OpenCodePersistenceTableClasses = Object.fre
  * follow-up. Per pinned version, beside that version's schema:
  * - `automation:leader`: the scheduler lease, Keiko's own hold (`opencodeScheduleLease.ts`) or a
  *   lease left by an ended process; every checkout writes Keiko's hold afresh;
- * - `mcp/tools/<digest>` (2.5.1): the cached tool list of an MCP server, listed again when the
- *   runtime next connects to it;
+ * - `mcp/tools/<sha256>` (2.5.1): a lower-case hexadecimal digest names an MCP server's cached tool
+ *   list, which the runtime lists again at its next connection;
  * - space `""`, key `epoch` (2.5.1): the database's sync identity, created again at start.
  */
 export interface OpenCodeProcessLifetimeRows {
   readonly kvKeys: readonly string[];
-  readonly kvKeyPrefixes: readonly string[];
+  readonly kvSha256KeyPrefixes: readonly string[];
   readonly spaceKeys: readonly { readonly space: string; readonly key: string }[];
 }
 
@@ -389,7 +389,7 @@ export const OPENCODE_PROCESS_LIFETIME_ROWS: Readonly<Record<string, OpenCodePro
   Object.freeze({
     "2.5.1": Object.freeze({
       kvKeys: Object.freeze([SCHEDULER_LEASE_KEY]),
-      kvKeyPrefixes: Object.freeze(["mcp/tools/"]),
+      kvSha256KeyPrefixes: Object.freeze(["mcp/tools/"]),
       spaceKeys: Object.freeze([Object.freeze({ space: "", key: "epoch" })]),
     }),
   });

@@ -98,6 +98,8 @@ export interface BffFetchOptions<T> {
    * — e.g. task-workspace-api copies `error.failureClass` off the envelope onto the ApiError.
    */
   readonly enrichError?: (error: ApiError, envelope: BffErrorEnvelope | undefined) => void;
+  /** Called after a mutation starts in the transport, before its outcome is known. */
+  readonly onWriteDispatched?: (() => void) | undefined;
   /**
    * `false` for the app-session requests themselves (pair, local session): their denial is final,
    * and a repair started from inside the repair would join its own attempt and never settle.
@@ -189,6 +191,7 @@ function sendBffRequest<T>(
         correlationId: opts?.correlationId,
         signal: init?.signal,
       }),
+      onWriteDispatched: isReplayableRead(init) ? undefined : opts?.onWriteDispatched,
     },
   );
 }

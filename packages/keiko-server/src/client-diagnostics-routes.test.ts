@@ -3786,33 +3786,39 @@ describe("POST /api/diagnostics/client", () => {
       expect(clientDiagnosticEvents(sink)).toEqual([]);
     });
 
-    it("logs a settled stage report as client.stage.settled, at info, carrying durationMs", async () => {
-      const sink = captureServerLog();
-      const body = JSON.stringify({
-        kind: "stage",
-        stage: "window chunk",
-        phase: "settled",
-        ordinal: 7,
-        durationMs: 42,
-      });
+    it.each([
+      { stage: "window chunk", persisted: "window-chunk", durationMs: 42 },
+      { stage: "diff viewport focus", persisted: "diff-viewport-focus", durationMs: 0 },
+    ])(
+      "logs settled $stage at info with its exact duration",
+      async ({ stage, persisted, durationMs }) => {
+        const sink = captureServerLog();
+        const body = JSON.stringify({
+          kind: "stage",
+          stage,
+          phase: "settled",
+          ordinal: 7,
+          durationMs,
+        });
 
-      const result = await handleClientDiagnosticIngest(context(body));
+        const result = await handleClientDiagnosticIngest(context(body));
 
-      expect(result).toEqual({ status: 204, body: null });
-      const events = clientStageEvents(sink, "client.stage.settled");
-      expect(events).toHaveLength(1);
-      const [event] = events;
-      expect(event?.level).toBe("info");
-      expect(event?.errorKind).toBeUndefined();
-      expect(event?.durationMs).toBe(42);
-      expect(event?.correlationId).toBe(CORRELATION_ID);
-      expect(event?.extra).toMatchObject({
-        stage: "window-chunk",
-        ordinal: 7,
-        completeness: "complete",
-        loss: "none",
-      });
-    });
+        expect(result).toEqual({ status: 204, body: null });
+        const events = clientStageEvents(sink, "client.stage.settled");
+        expect(events).toHaveLength(1);
+        const [event] = events;
+        expect(event?.level).toBe("info");
+        expect(event?.errorKind).toBeUndefined();
+        expect(event?.durationMs).toBe(durationMs);
+        expect(event?.correlationId).toBe(CORRELATION_ID);
+        expect(event?.extra).toMatchObject({
+          stage: persisted,
+          ordinal: 7,
+          completeness: "complete",
+          loss: "none",
+        });
+      },
+    );
 
     it.each([
       ["an unknown stage", { kind: "stage", stage: "bogus", phase: "started", ordinal: 1 }],

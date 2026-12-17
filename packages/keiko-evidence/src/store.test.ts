@@ -87,6 +87,33 @@ describe("createNodeEvidenceStore", () => {
     }
   });
 
+  it("validates the entire scope before creating a child directory", () => {
+    const dir = freshDir();
+    const store = createNodeEvidenceStore(dir);
+    expect(() => store.scope(["safe", "../outside"], true)).toThrow(InvalidRunIdError);
+    expect(existsSync(join(dir, "safe"))).toBe(false);
+  });
+
+  it("refuses a previously opened scope after an ancestor is redirected", (ctx) => {
+    if (process.platform === "win32") ctx.skip();
+    const dir = freshDir();
+    const outside = freshDir();
+    const store = createNodeEvidenceStore(dir);
+    const opened = store.scope(["namespace", "day"], true);
+    expect(opened).toBeDefined();
+    opened?.put("run-1", '{"original":true}');
+
+    const decoy = createNodeEvidenceStore(join(outside, "day"));
+    decoy.put("run-1", '{"outside":true}');
+    rmSync(join(dir, "namespace"), { recursive: true, force: true });
+    symlinkSync(outside, join(dir, "namespace"), "dir");
+
+    expect(() => store.scope(["namespace", "day"])).toThrow(/symlink/u);
+    expect(() => opened?.get("run-1")).toThrow(/redirected/u);
+    expect(() => opened?.put("run-1", "{}")).toThrow(/redirected/u);
+    expect(decoy.get("run-1")).toBe('{"outside":true}');
+  });
+
   it("writes atomically and reads back the exact bytes", () => {
     const store = createNodeEvidenceStore(freshDir());
     const path = store.put("run-1", '{"hello":"world"}');

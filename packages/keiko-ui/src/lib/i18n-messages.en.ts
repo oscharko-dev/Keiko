@@ -163,6 +163,8 @@ export const EN_MESSAGES = {
   "workspace.selection.none": "No workspace windows selected",
   "workspace.binding.restoreVerificationFailed":
     "The active task workspace failed re-verification. Re-bind it before starting a coding run.",
+  "workspace.binding.folderSettlementFailed":
+    "Keiko could not check the folder selection. Try checking the workspace again.",
   "workspace.binding.provisionFailed":
     "The task workspace could not be verified and activated. Review the repository and try again.",
   "workspace.binding.moduleLoadFailed":

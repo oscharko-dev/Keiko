@@ -228,12 +228,13 @@ describe("Gateway replay integration (ADR-0173 §7.3)", () => {
     const transportEvents = log.events.filter(
       (event) => event.op === "chat.request.dispatch" || event.op.startsWith("http.gateway.fetch."),
     );
+    // The fetch entry records preparation before the physical dispatch callback at the send.
     expect(transportEvents.map((event) => event.op)).toEqual([
-      "chat.request.dispatch",
       "http.gateway.fetch.started",
+      "chat.request.dispatch",
       "http.gateway.fetch.completed",
-      "chat.request.dispatch",
       "http.gateway.fetch.started",
+      "chat.request.dispatch",
       "http.gateway.fetch.completed",
     ]);
     expect(transportEvents.map((event) => event.correlationId)).toEqual(

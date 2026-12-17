@@ -1,7 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 // GEN-SYNTH-COVERAGE-003 / GEN-TEST-E2E-001 / GEN-TEST-RELEASE-GATE-*: the audit's core meta-finding
 // is "the CI/release gate estate is green but load-bearing in the wrong places" — required proof
@@ -15,7 +16,7 @@ const repoRoot = resolve(here, "..", "..");
 
 const ci = readFileSync(resolve(repoRoot, ".github/workflows/ci.yml"), "utf8");
 const windowsNativeQuality = readFileSync(
-  resolve(repoRoot, "scripts/check-windows-native-quality.ps1"),
+  resolve(repoRoot, "scripts/native-quality/windows-native-quality.ps1"),
   "utf8",
 );
 const linuxPortableLauncher = readFileSync(
@@ -118,6 +119,58 @@ const retrievalFixtures = readFileSync(
   resolve(repoRoot, "packages/keiko-evaluations/src/local-knowledge/fixtures.ts"),
   "utf8",
 );
+
+it("runs the selected Windows OpenCode proof without release authority", () => {
+  const job = parse(ci).jobs["cross-platform-smoke"];
+  const proof = job.steps.find(
+    (step) => step.name === "Qualify the selected Windows OpenCode through the shipping supervisor",
+  );
+  expect(proof).toMatchObject({
+    if: "runner.os == 'Windows'",
+    shell: "pwsh",
+    run: 'node scripts/testing/qualify-opencode-windows-candidate.mjs --compiled-package "$($PWD.Path)/node_modules/@oscharko-dev/keiko-coding-runtime-win32-x64"',
+  });
+  expect(job.permissions).toEqual({ contents: "read" });
+});
+
+// Each hosted entry that starts OpenCode inside the Windows AppContainer needs the stock client
+// entry on the mount manager, which GitHub's server images lack. A new entry must restore it too.
+it("restores the stock container access before every hosted Windows OpenCode qualification", () => {
+  const entries =
+    /qualify-opencode-windows-candidate|--npm-runtime-(?:release|target)|opencode-runtime-approval\.mjs qualify/u;
+  const qualified = [];
+  const workflows = resolve(repoRoot, ".github/workflows");
+  for (const file of readdirSync(workflows).filter((name) => /\.ya?ml$/u.test(name))) {
+    const { jobs } = parse(readFileSync(resolve(workflows, file), "utf8"));
+    for (const [name, { steps = [] }] of Object.entries(jobs)) {
+      const proof = steps.findIndex((step) => entries.test(step.run ?? ""));
+      if (proof === -1) continue;
+      qualified.push(`${file}:${name}`);
+      expect(steps[proof - 1], `${file}:${name}`).toEqual({
+        name: "Restore the stock container access of the hosted Windows image",
+        if: "runner.os == 'Windows'",
+        shell: "pwsh",
+        "timeout-minutes": 5,
+        run: "./scripts/restore-hosted-windows-container-access.ps1",
+      });
+    }
+  }
+  expect(qualified.toSorted()).toEqual([
+    "ci.yml:cross-platform-smoke",
+    "coding-workbench-customer-shape.yml:qualify-npm-runtime",
+    "opencode-runtime-qualification.yml:qualify",
+  ]);
+});
+
+it("never changes device access outside a disposable hosted runner", () => {
+  const script = readFileSync(
+    resolve(repoRoot, "scripts/restore-hosted-windows-container-access.ps1"),
+    "utf8",
+  );
+  const guard = script.indexOf('$env:RUNNER_ENVIRONMENT -cne "github-hosted"');
+  expect(guard).toBeGreaterThan(-1);
+  expect(guard).toBeLessThan(script.indexOf("Add-Type"));
+});
 
 // GEN-TEST-E2E-005: the editor/git/LK browser suites were wired into no workflow and could silently
 // rot. e2e-extended.yml runs them on a schedule; pin that they stay wired.
@@ -508,7 +561,8 @@ describe("CI test/gate wiring guard", () => {
     // The Node 26-only baseline retires the duplicate compatibility matrix.
     // `sonar-rules-engine` (#4667) adds one lane for the whole-tree SonarJS check after a rule
     // engine change, with the same pinned setup and verification.
-    expect(nodeSetupCount).toBe(35);
+    // The tagged release stages its one npm root tarball on a separate Ubuntu job.
+    expect(nodeSetupCount).toBe(36);
     expect(verificationCount).toBe(nodeSetupCount);
     expect(runtimeWorkflows).not.toMatch(/node-version: "(?:22|24)\./u);
     expect(ci).not.toContain("RUNTIME_QUALIFICATION_RESULT");
@@ -547,6 +601,63 @@ describe("CI test/gate wiring guard", () => {
       expect(ci.includes(command), `\`${command}\` is not run by any ci.yml job`).toBe(true);
     });
   }
+
+  it("publishes the canonical Editor bundle inventory after the required freshness step fails", () => {
+    const job = parse(ci).jobs["build-scan-sbom-smoke"];
+    const gate = job.steps.find((step) => step.id === "editor-release-evidence");
+    const report = job.steps.find((step) => step.id === "editor-release-evidence-artifact");
+    const upload = job.steps.find((step) => step.with?.name?.startsWith("editor-bundle-evidence-"));
+
+    expect(gate).toMatchObject({ run: "npm run check:editor-release-evidence" });
+    expect(gate).not.toHaveProperty("if");
+    expect(gate).not.toHaveProperty("continue-on-error");
+    expect(job).not.toHaveProperty("continue-on-error");
+    expect(report?.if).toBe(
+      "${{ failure() && steps.editor-release-evidence.outcome == 'failure' }}",
+    );
+    expect(report?.run).toContain("measureReleaseEvidence(process.cwd())");
+    expect(upload).toMatchObject({
+      if: "${{ failure() && steps.editor-release-evidence-artifact.outcome == 'success' }}",
+      with: { path: "${{ runner.temp }}/1209-bundle-evidence.json" },
+    });
+  });
+
+  it("retains updater UI evidence after the packaged checks and keeps freshness required", () => {
+    const { jobs } = parse(ci);
+    const steps = jobs["build-scan-sbom-smoke"].steps;
+    const packaged = steps.findIndex((step) => step.with?.name === "workspace-sboms-cyclonedx");
+    const verification = steps.findIndex((step) => step.id === "updater-ui-evidence-drift");
+    const capture = steps.findIndex((step) => step.id === "updater-ui-evidence-capture");
+    const upload = steps.findIndex((step) => step.with?.name?.startsWith("updater-ui-evidence-"));
+
+    expect(packaged).toBeGreaterThan(-1);
+    expect(verification).toBeGreaterThan(packaged);
+    expect(capture).toBeGreaterThan(verification);
+    expect(upload).toBeGreaterThan(capture);
+    expect(steps[verification].if).toContain("steps.packaged-assets.outcome == 'success'");
+    expect(steps[verification].if).toContain("github.event_name == 'pull_request'");
+    expect(steps[capture].if).toContain(
+      "steps.updater-ui-evidence-drift.outputs.capture == 'true'",
+    );
+    expect(steps[capture].run).toMatch(/^npm run test:e2e:update-ui-1696$/mu);
+    expect(steps[upload]).toMatchObject({
+      if: "${{ !cancelled() && steps.updater-ui-evidence-capture.outcome == 'success' }}",
+      with: {
+        path: "test-results/e2e-evidence/design-system/evidence/3405",
+        "if-no-files-found": "error",
+      },
+    });
+    const coreGate = jobs["core-quality"].steps.find((step) =>
+      step.run?.includes("npm run check:update-ui-evidence"),
+    );
+    const uiGate = jobs.ui.steps.find((step) =>
+      step.run?.includes("npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage"),
+    );
+    for (const gate of [coreGate, uiGate]) {
+      expect(gate?.run).toMatch(/^npm run check:update-ui-evidence$/mu);
+      expect(gate).not.toHaveProperty("continue-on-error");
+    }
+  });
 
   it("keeps the replacement quality gates in required ci", () => {
     const aggregate = ci.slice(ci.indexOf("  ci:"), ci.indexOf("\n  build-scan-sbom-smoke:"));

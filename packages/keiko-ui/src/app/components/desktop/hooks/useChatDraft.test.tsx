@@ -418,6 +418,26 @@ describe("private chat drafts", () => {
 });
 
 describe("private Coding Workbench drafts", () => {
+  it("preserves unsaved composer words when an earlier handoff receipt acknowledges a retry", async () => {
+    vi.useFakeTimers();
+    const key = "coding-slot-1";
+    const remote = { text: "Previously added excerpt", revision: 3 };
+    vi.mocked(readCodingWorkbenchDraft).mockReset().mockResolvedValue(remote);
+    vi.mocked(writeCodingWorkbenchDraft).mockReset().mockResolvedValue(remote);
+    const draft = new ChatDraftController(vi.fn(), undefined, "coding-workbench");
+    await draft.refresh(key);
+    const local = "My newer unsaved text";
+    draft.setText(key, local);
+    await expect(
+      draft.commitHandoff(key, local, `${local}\n\nEarlier excerpt`, {
+        binding: "a".repeat(64),
+        expectedReviewRevision: 1,
+        action: "add",
+      }),
+    ).resolves.toBe(true);
+    expect(draft.entry(key)).toMatchObject({ text: local, phase: "conflict", base: remote });
+  });
+
   it("restores the window's unsent text after a reload and saves edits to that window", async () => {
     vi.mocked(readCodingWorkbenchDraft)
       .mockReset()

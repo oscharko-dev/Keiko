@@ -137,6 +137,12 @@ describe("classifyLaunchRejection", () => {
     const gone = new CodingRuntimeMcpServerUnavailableError();
     expect(refusedLaunch(gone)).toEqual({ ok: false, failureCode: "mcp-server-unavailable" });
     expect(launchRejectionDiagnosticReason(gone)).toBe("mcp-server-unavailable");
+    const unsupported = new CodingRuntimeMcpServerUnavailableError("mcp-runtime-unsupported");
+    expect(refusedLaunch(unsupported)).toEqual({
+      ok: false,
+      failureCode: "mcp-runtime-unsupported",
+    });
+    expect(launchRejectionDiagnosticReason(unsupported)).toBe("mcp-runtime-unsupported");
     const changed = new CodingRuntimeRetryBindingChangedError();
     expect(refusedLaunch(changed)).toEqual({ ok: false, failureCode: "retry-binding-changed" });
     expect(launchRejectionDiagnosticReason(changed)).toBe("retry-binding-changed");

@@ -1979,12 +1979,30 @@ describe("files API helpers", () => {
           remotes: [],
           truncated: false,
         }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          schemaVersion: "1",
+          root: "/repo",
+          repositoryRoot: "/repo",
+          state: "available",
+          available: true,
+          path: "src/app.ts",
+          scope: "all",
+          diff: "",
+          truncated: false,
+          maxBytes: 131072,
+        }),
       );
     vi.stubGlobal("fetch", fetchMock);
 
     await fetchGitStatus("/repo", { correlationId: "ui_retry-status-0001" });
     await fetchGitBranches("/repo", { correlationId: "ui_retry-branches-0001" });
     await fetchGitSummary("/repo", { correlationId: "ui_retry-summary-0001" });
+    await fetchGitDiff(
+      { root: "/repo", path: "src/app.ts" },
+      { correlationId: "ui_files-diff-0001" },
+    );
 
     const sent = fetchMock.mock.calls.map(
       (call) =>
@@ -1994,6 +2012,7 @@ describe("files API helpers", () => {
       "ui_retry-status-0001",
       "ui_retry-branches-0001",
       "ui_retry-summary-0001",
+      "ui_files-diff-0001",
     ]);
   });
 

@@ -1,5 +1,8 @@
 import { IncomingMessage, ServerResponse } from "node:http";
+import { createHash } from "node:crypto";
 import { Socket } from "node:net";
+import { DatabaseSync } from "node:sqlite";
+import type { CodingWorkbenchHandoffSource } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   handleReadChatDraft,
@@ -7,8 +10,8 @@ import {
   handleSaveChatDraft,
   handleSaveCodingWorkbenchDraft,
 } from "./chat-draft-routes.js";
-import { API_ROUTES, type RouteContext } from "./routes.js";
-import { createInMemoryUiStore } from "./store/index.js";
+import { API_ROUTES, type RouteContext, type RouteResult } from "./routes.js";
+import { buildUiStoreOverDatabase, runMigrations } from "./store/index.js";
 import type { UiStore } from "./store/types.js";
 import { createCodingAppSessionChannel } from "./coding-app-session/sessionChannel.js";
 import { createSessionRegistry } from "./coding-app-session/sessionRegistry.js";
@@ -31,6 +34,7 @@ function fixture(): {
   deps: Parameters<typeof handleReadChatDraft>[1];
   cookie: string;
   chatId: string;
+  db: DatabaseSync;
 } {
   const channel = createCodingAppSessionChannel({
     registry: createSessionRegistry(),
@@ -38,13 +42,16 @@ function fixture(): {
   });
   const paired = channel.pair(fakePairingRequestBody());
   if (!paired.paired) throw new Error("Pairing fixture failed");
-  const store = createInMemoryUiStore();
+  const db = new DatabaseSync(":memory:");
+  runMigrations(db);
+  const store = buildUiStoreOverDatabase(db);
   stores.push(store);
   const project = store.createProject(process.cwd());
   return {
     deps: { store, codingAppSessionChannel: channel },
     cookie: `${APP_SESSION_COOKIE_NAME}=${paired.cookieToken}`,
     chatId: store.createChat(project.path, "Draft", "model").id,
+    db,
   };
 }
 function context(cookie: string, id: string, body: unknown = {}): RouteContext {
@@ -172,8 +179,497 @@ describe("private chat draft routes", () => {
   });
 });
 
+function handoffClaimFixture(
+  chatId: string,
+  id: string,
+  expectedRevision: number,
+): {
+  readonly text: string;
+  readonly expectedRevision: number;
+  readonly handoffClaim: CodingWorkbenchHandoffSource;
+} {
+  const handoffClaim = {
+    id,
+    chatId,
+    messageId: "source-1",
+    projectPath: process.cwd(),
+    version: 1,
+  };
+  return {
+    text: createHash("sha256").update(JSON.stringify(handoffClaim)).digest("hex"),
+    expectedRevision,
+    handoffClaim,
+  };
+}
+
 describe("private Coding Workbench draft routes", () => {
   const WINDOW_ID = "coding";
+
+  it("commits the composer and retires a handoff together, even after an acknowledgement is lost", async () => {
+    const { deps, cookie, chatId } = fixture();
+    const composer = "coding-slot-1";
+    const review = "coding-handoff-slot-1";
+    const claim = handoffClaimFixture(chatId, "first", 0);
+    const binding = claim.text;
+    const receipt = `handoff-settled:${binding}`;
+    const reviewText = `${binding}\nMy edited excerpt`;
+    const baseline = { text: "My draft", expectedRevision: 0 };
+    await handleSaveCodingWorkbenchDraft(context(cookie, composer, baseline), deps);
+    await handleSaveCodingWorkbenchDraft(context(cookie, review, claim), deps);
+    await handleSaveCodingWorkbenchDraft(
+      context(cookie, review, { text: reviewText, expectedRevision: 1 }),
+      deps,
+    );
+    const attempted = {
+      text: "My draft\n\nMy edited excerpt",
+      expectedRevision: 0,
+      handoff: { binding, expectedReviewRevision: 2, action: "add" },
+    };
+    expect(
+      (await handleSaveCodingWorkbenchDraft(context(cookie, composer, attempted), deps)).status,
+    ).toBe(409);
+    expect((await handleReadCodingWorkbenchDraft(context(cookie, review), deps)).body).toEqual({
+      text: reviewText,
+      revision: 2,
+      handoffSource: claim.handoffClaim,
+    });
+    const admitted = { ...attempted, expectedRevision: 1 };
+    const saved = await handleSaveCodingWorkbenchDraft(context(cookie, composer, admitted), deps);
+    expect(saved).toMatchObject({ status: 200, body: { text: admitted.text, revision: 2 } });
+    expect((await handleReadCodingWorkbenchDraft(context(cookie, review), deps)).body).toEqual({
+      text: receipt,
+      revision: 3,
+    });
+    expect(
+      (await handleSaveCodingWorkbenchDraft(context(cookie, composer, admitted), deps)).body,
+    ).toEqual(saved.body);
+  });
+
+  it.each(["pending excerpt", "settled receipt"] as const)(
+    "refuses stale Add even after the caller reads a newer handoff's %s",
+    async (reviewState) => {
+      const { deps, cookie, chatId } = fixture();
+      const composer = "coding-slot-1";
+      const review = "coding-handoff-slot-1";
+      const claim = handoffClaimFixture(chatId, "newer", 0);
+      const newer = claim.text;
+      const reviewText =
+        reviewState === "pending excerpt" ? `${newer}\nNew excerpt` : `handoff-settled:${newer}`;
+      await handleSaveCodingWorkbenchDraft(
+        context(cookie, composer, {
+          text: "The old excerpt was already added",
+          expectedRevision: 0,
+        }),
+        deps,
+      );
+      await handleSaveCodingWorkbenchDraft(context(cookie, review, claim), deps);
+      const latestReview =
+        reviewState === "pending excerpt"
+          ? await handleSaveCodingWorkbenchDraft(
+              context(cookie, review, { text: reviewText, expectedRevision: 1 }),
+              deps,
+            )
+          : await handleSaveCodingWorkbenchDraft(
+              context(cookie, composer, {
+                text: "",
+                expectedRevision: 0,
+                handoff: { binding: newer, expectedReviewRevision: 1, action: "dismiss" },
+              }),
+              deps,
+            );
+      expect(latestReview.status).toBe(200);
+      const savedReview = await handleReadCodingWorkbenchDraft(context(cookie, review), deps);
+      expect(savedReview.body).toEqual({
+        text: reviewText,
+        revision: 2,
+        ...(reviewState === "pending excerpt" ? { handoffSource: claim.handoffClaim } : {}),
+      });
+      const request = {
+        text: "The old excerpt was already added\n\nOld excerpt again",
+        expectedRevision: 1,
+        handoff: { binding: "a".repeat(64), expectedReviewRevision: 2, action: "add" },
+      };
+      expect(
+        (await handleSaveCodingWorkbenchDraft(context(cookie, composer, request), deps)).status,
+      ).toBe(409);
+      if (reviewState === "pending excerpt") {
+        const staleClaim = { text: request.handoff.binding, expectedRevision: 2 };
+        expect(
+          (await handleSaveCodingWorkbenchDraft(context(cookie, review, staleClaim), deps)).status,
+        ).toBe(409);
+      }
+      const staleEdit = {
+        text: `${request.handoff.binding}\nReplayed excerpt`,
+        expectedRevision: 2,
+      };
+      expect(
+        (await handleSaveCodingWorkbenchDraft(context(cookie, review, staleEdit), deps)).status,
+      ).toBe(409);
+      const dismissal = { ...request, handoff: { ...request.handoff, action: "dismiss" } };
+      expect(
+        (await handleSaveCodingWorkbenchDraft(context(cookie, composer, dismissal), deps)).status,
+      ).toBe(200);
+      expect((await handleReadCodingWorkbenchDraft(context(cookie, review), deps)).body).toEqual(
+        savedReview.body,
+      );
+      expect((await handleReadCodingWorkbenchDraft(context(cookie, composer), deps)).body).toEqual({
+        text: "The old excerpt was already added",
+        revision: 1,
+      });
+    },
+  );
+
+  it("refuses a stale Close after a claim commits before its layout acknowledgement", async () => {
+    const { deps, cookie, chatId } = fixture();
+    const review = "coding-handoff-slot-1";
+    const read = (): Promise<RouteResult> =>
+      handleReadCodingWorkbenchDraft(context(cookie, review), deps);
+    const save = (update: unknown): Promise<RouteResult> =>
+      handleSaveCodingWorkbenchDraft(context(cookie, review, update), deps);
+    expect((await read()).body).toEqual({ text: "", revision: 0 });
+    const winning = handoffClaimFixture(chatId, "winning-claim", 0);
+    expect((await save(winning)).status).toBe(200);
+    expect((await save({ text: "", expectedRevision: 0, closeHandoff: true })).status).toBe(409);
+    expect((await save({ text: "", expectedRevision: 1, closeHandoff: true })).status).toBe(409);
+    expect((await read()).body).toEqual({
+      text: winning.text,
+      revision: 1,
+      handoffSource: winning.handoffClaim,
+    });
+  });
+
+  it("advances an empty review on Close and refuses a claim sampled before it", async () => {
+    const { deps, cookie, chatId } = fixture();
+    const review = "coding-handoff-slot-1";
+    const save = (update: unknown): Promise<RouteResult> =>
+      handleSaveCodingWorkbenchDraft(context(cookie, review, update), deps);
+    const earlier = handoffClaimFixture(chatId, "before-close", 0);
+    const closing = { text: "", expectedRevision: 0, closeHandoff: true };
+    expect(await save(closing)).toMatchObject({
+      status: 200,
+      body: { text: "", revision: 1 },
+    });
+    expect((await save(earlier)).status).toBe(409);
+    expect((await handleReadCodingWorkbenchDraft(context(cookie, review), deps)).body).toEqual({
+      text: "",
+      revision: 1,
+    });
+    const later = handoffClaimFixture(chatId, "after-close", 1);
+    expect(await save(later)).toMatchObject({
+      status: 200,
+      body: { text: later.text, revision: 2, handoffSource: later.handoffClaim },
+    });
+  });
+
+  it("records the exact paired Close decision apart from an ordinary composer save", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    const { deps, cookie, chatId } = fixture();
+    const composer = "coding-slot-1";
+    const review = "coding-handoff-slot-1";
+    const save = (key: string, value: unknown, correlationId: string): Promise<RouteResult> =>
+      handleSaveCodingWorkbenchDraft({ ...context(cookie, key, value), correlationId }, deps);
+    const close = { text: "", expectedRevision: 0, closeHandoff: true };
+    const claim = handoffClaimFixture(chatId, "private-competing-source", 1);
+
+    expect(
+      (await save(composer, { text: TEXT, expectedRevision: 0 }, "composer-save")).status,
+    ).toBe(200);
+    expect((await save(review, close, "close-acknowledged")).status).toBe(200);
+    expect((await save(review, claim, "claim-save")).status).toBe(200);
+    expect((await save(review, close, "close-stale")).status).toBe(409);
+    expect((await save(review, { ...close, expectedRevision: 2 }, "close-pending")).status).toBe(
+      409,
+    );
+    expect((await handleSaveCodingWorkbenchDraft(context("", review, close), deps)).status).toBe(
+      404,
+    );
+
+    const events = sink.events.filter((entry) => entry.op === "chat.draft.operation");
+    expect(
+      events
+        .filter((event) => event.extra?.phase !== "started")
+        .map((event) => [
+          event.correlationId,
+          event.extra?.action,
+          event.extra?.surface,
+          event.extra?.httpStatus,
+          event.extra?.saveOperation,
+          event.extra?.closeDecision,
+        ]),
+    ).toEqual([
+      ["composer-save", "save", "coding-workbench", 200, undefined, undefined],
+      ["close-acknowledged", "save", "coding-workbench", 200, "close", "acknowledged"],
+      ["claim-save", "save", "coding-workbench", 200, undefined, undefined],
+      ["close-stale", "save", "coding-workbench", 409, "close", "stale-revision"],
+      ["close-pending", "save", "coding-workbench", 409, "close", "pending-review"],
+      ["draft-test", "save", "coding-workbench", 404, undefined, undefined],
+    ]);
+    for (const event of events)
+      expectActivityLogProof("chat.draft.operation.lifecycle", formatActivityLogProofLine(event));
+    const serialized = JSON.stringify(events);
+    for (const privateValue of [
+      TEXT,
+      chatId,
+      composer,
+      review,
+      claim.text,
+      "private-competing-source",
+      cookie,
+    ])
+      expect(serialized).not.toContain(privateValue);
+  });
+
+  it("keeps the settled receipt and composer when the paired review acknowledges Close", async () => {
+    const { deps, cookie, chatId } = fixture();
+    const composer = "coding-slot-1";
+    const review = "coding-handoff-slot-1";
+    const save = (key: string, value: unknown): Promise<RouteResult> =>
+      handleSaveCodingWorkbenchDraft(context(cookie, key, value), deps);
+    const claim = handoffClaimFixture(chatId, "dismissed-before-close", 0);
+    const marker = `handoff-settled:${claim.text}`;
+    expect((await save(composer, { text: TEXT, expectedRevision: 0 })).status).toBe(200);
+    expect((await save(review, claim)).status).toBe(200);
+    const dismiss = {
+      text: "",
+      expectedRevision: 0,
+      handoff: { binding: claim.text, expectedReviewRevision: 1, action: "dismiss" },
+    };
+    expect((await save(composer, dismiss)).status).toBe(200);
+    const closing = { text: "", expectedRevision: 2, closeHandoff: true };
+    expect((await save(composer, closing)).status).toBe(400);
+    expect((await save(review, { ...closing, handoff: dismiss.handoff })).status).toBe(400);
+    expect((await handleSaveCodingWorkbenchDraft(context("", review, closing), deps)).status).toBe(
+      404,
+    );
+    expect(await save(review, closing)).toMatchObject({
+      status: 200,
+      body: { text: marker, revision: 3 },
+    });
+    expect((await save(review, { ...claim, expectedRevision: 3 })).status).toBe(409);
+    expect((await handleReadCodingWorkbenchDraft(context(cookie, review), deps)).body).toEqual({
+      text: marker,
+      revision: 3,
+    });
+    expect((await handleReadCodingWorkbenchDraft(context(cookie, composer), deps)).body).toEqual({
+      text: TEXT,
+      revision: 1,
+    });
+  });
+
+  it("requires bound source coordinates before claiming a previously empty slot", async () => {
+    const { deps, cookie } = fixture();
+    const review = "coding-handoff-slot-1";
+    const claim = { text: "b".repeat(64), expectedRevision: 0 };
+    expect(
+      (await handleSaveCodingWorkbenchDraft(context(cookie, review, claim), deps)).status,
+    ).toBe(409);
+    expect((await handleReadCodingWorkbenchDraft(context(cookie, review), deps)).body).toEqual({
+      text: "",
+      revision: 0,
+    });
+  });
+
+  it("retains edits on an already-owned review from before source coordinates were stored", async () => {
+    const { deps, cookie, db } = fixture();
+    const review = "coding-handoff-slot-1";
+    const binding = "a".repeat(64);
+    db.prepare(
+      `INSERT INTO coding_workbench_drafts (window_id, text, revision) VALUES (?, ?, ?)`,
+    ).run(review, binding, 3);
+    const edited = `${binding}\nAn edited legacy handoff`;
+    const saved = await handleSaveCodingWorkbenchDraft(
+      context(cookie, review, { text: edited, expectedRevision: 3 }),
+      deps,
+    );
+    expect(saved).toMatchObject({ status: 200, body: { text: edited, revision: 4 } });
+    expect((await handleReadCodingWorkbenchDraft(context(cookie, review), deps)).body).toEqual({
+      text: edited,
+      revision: 4,
+    });
+  });
+
+  it("commits the reused slot's claim and immutable source together through the paired route", async () => {
+    const { deps, cookie, chatId } = fixture();
+    const original = handoffClaimFixture(chatId, "older-handoff", 0);
+    const old = original.text;
+    const composer = "coding-slot-1";
+    const review = "coding-handoff-slot-1";
+    const claim = handoffClaimFixture(chatId, "new-handoff", 2);
+    const { handoffClaim: source, text: binding } = claim;
+    const put = (id: string, update: unknown): Promise<RouteResult> =>
+      handleSaveCodingWorkbenchDraft(context(cookie, id, update), deps);
+    const read = (id: string): Promise<RouteResult> =>
+      handleReadCodingWorkbenchDraft(context(cookie, id), deps);
+    expect((await put(review, original)).status).toBe(200);
+    expect(
+      (
+        await put(composer, {
+          text: "",
+          expectedRevision: 0,
+          handoff: {
+            action: "dismiss",
+            binding: old,
+            expectedReviewRevision: 1,
+          },
+        })
+      ).status,
+    ).toBe(200);
+    expect((await put(composer, claim)).status).toBe(400);
+    expect((await put(review, { ...claim, text: old })).status).toBe(400);
+    expect((await put(review, claim)).status).toBe(200);
+    expect((await read(review)).body).toEqual({
+      text: binding,
+      revision: 3,
+      handoffSource: source,
+    });
+    expect((await read("coding-handoff-slot-2")).body).toEqual({ text: "", revision: 0 });
+    expect((await read(`coding-handoff-source-${review}`)).status).toBe(404);
+
+    const other = handoffClaimFixture(chatId, "another-handoff", 3);
+    const { handoffClaim: otherSource, text: otherBinding } = other;
+    expect((await put(review, other)).status).toBe(409);
+    expect((await put(review, { text: old, expectedRevision: 2 })).status).toBe(409);
+    const edited = `${binding}\nA private edited excerpt`;
+    expect((await put(review, { text: edited, expectedRevision: 3 })).status).toBe(200);
+    expect((await read(review)).body).toEqual({ text: edited, revision: 4, handoffSource: source });
+    expect(
+      (
+        await put(composer, {
+          text: "",
+          expectedRevision: 0,
+          handoff: {
+            action: "dismiss",
+            binding,
+            expectedReviewRevision: 4,
+          },
+        })
+      ).status,
+    ).toBe(200);
+    expect((await read(review)).body).toEqual({ text: `handoff-settled:${binding}`, revision: 5 });
+    expect((await put(review, { ...claim, expectedRevision: 5 })).status).toBe(409);
+    expect((await put(review, { ...other, expectedRevision: 5 })).status).toBe(200);
+    expect((await put(review, { ...claim, expectedRevision: 5 })).status).toBe(409);
+    expect((await read(review)).body).toEqual({
+      text: otherBinding,
+      revision: 6,
+      handoffSource: otherSource,
+    });
+  });
+
+  it("retains a settled handoff receipt after the slot accepts another handoff", async () => {
+    const { deps, cookie, chatId } = fixture();
+    const composer = "coding-slot-1";
+    const review = "coding-handoff-slot-1";
+    const firstClaim = handoffClaimFixture(chatId, "first", 0);
+    const secondClaim = handoffClaimFixture(chatId, "second", 2);
+    const first = firstClaim.text;
+    const second = secondClaim.text;
+    const save = (key: string, value: unknown): ReturnType<typeof handleSaveCodingWorkbenchDraft> =>
+      handleSaveCodingWorkbenchDraft(context(cookie, key, value), deps);
+    const admitted = {
+      text: "First excerpt",
+      expectedRevision: 0,
+      handoff: { binding: first, expectedReviewRevision: 1, action: "add" },
+    };
+    expect((await save(review, firstClaim)).status).toBe(200);
+    expect((await save(composer, admitted)).status).toBe(200);
+    expect((await save(review, secondClaim)).status).toBe(200);
+
+    expect(await save(composer, admitted)).toMatchObject({
+      status: 200,
+      body: { text: admitted.text, revision: 1 },
+    });
+    expect((await handleReadCodingWorkbenchDraft(context(cookie, review), deps)).body).toEqual({
+      text: second,
+      revision: 3,
+      handoffSource: secondClaim.handoffClaim,
+    });
+    const dismissed = {
+      text: "",
+      expectedRevision: 1,
+      handoff: { binding: second, expectedReviewRevision: 3, action: "dismiss" },
+    };
+    expect((await save(composer, dismissed)).status).toBe(200);
+    expect((await save(review, { ...firstClaim, expectedRevision: 4 })).status).toBe(409);
+    expect((await handleReadCodingWorkbenchDraft(context(cookie, review), deps)).body).toEqual({
+      text: `handoff-settled:${second}`,
+      revision: 4,
+    });
+  });
+
+  it("records an unclaimed Dismiss before a delayed claim can write the same handoff", async () => {
+    const { deps, cookie, chatId } = fixture();
+    const composer = "coding-slot-1";
+    const review = "coding-handoff-slot-1";
+    const issued = handoffClaimFixture(chatId, "delayed", 0);
+    const binding = issued.text;
+    const dismissal = {
+      text: "",
+      expectedRevision: 0,
+      handoff: { binding, expectedReviewRevision: 0, action: "dismiss" },
+    };
+    expect(
+      (await handleSaveCodingWorkbenchDraft(context(cookie, composer, dismissal), deps)).status,
+    ).toBe(200);
+    expect(
+      (await handleSaveCodingWorkbenchDraft(context(cookie, review, issued), deps)).status,
+    ).toBe(409);
+    expect((await handleReadCodingWorkbenchDraft(context(cookie, review), deps)).body).toEqual({
+      text: "",
+      revision: 0,
+    });
+  });
+
+  it("does not acknowledge Add after the exact handoff was dismissed", async () => {
+    const { deps, cookie, chatId } = fixture();
+    const composer = "coding-slot-1";
+    const review = "coding-handoff-slot-1";
+    const issued = handoffClaimFixture(chatId, "dismissed", 0);
+    const binding = issued.text;
+    const save = (key: string, value: unknown): ReturnType<typeof handleSaveCodingWorkbenchDraft> =>
+      handleSaveCodingWorkbenchDraft(context(cookie, key, value), deps);
+    const base = { expectedRevision: 0, handoff: { binding, expectedReviewRevision: 1 } };
+    expect((await save(review, issued)).status).toBe(200);
+    const dismissed = { ...base, text: "", handoff: { ...base.handoff, action: "dismiss" } };
+    expect((await save(composer, dismissed)).status).toBe(200);
+    const add = { ...base, text: "Stale addition", handoff: { ...base.handoff, action: "add" } };
+    expect((await save(composer, add)).status).toBe(409);
+    expect((await save(composer, dismissed)).status).toBe(200);
+    expect((await handleReadCodingWorkbenchDraft(context(cookie, composer), deps)).body).toEqual({
+      text: "",
+      revision: 0,
+    });
+  });
+
+  it("keeps handoff edits separate from the composer and other slots", async () => {
+    const { deps, cookie, chatId } = fixture();
+    const reviewKey = "coding-handoff-slot-1";
+    const issued = handoffClaimFixture(chatId, "edited", 0);
+    const binding = issued.text;
+    const excerpt = `${binding}\n${TEXT}`;
+    const claim = await handleSaveCodingWorkbenchDraft(context(cookie, reviewKey, issued), deps);
+    expect(claim).toMatchObject({ status: 200, body: { text: binding, revision: 1 } });
+    const edit = await handleSaveCodingWorkbenchDraft(
+      context(cookie, reviewKey, { text: excerpt, expectedRevision: 1 }),
+      deps,
+    );
+    expect(edit.status).toBe(200);
+    expect(
+      (await handleReadCodingWorkbenchDraft(context(cookie, reviewKey), deps)).body,
+    ).toMatchObject({ text: excerpt, revision: 2 });
+    for (const otherKey of ["coding-slot-1", "coding-handoff-slot-2"]) {
+      expect((await handleReadCodingWorkbenchDraft(context(cookie, otherKey), deps)).body).toEqual({
+        text: "",
+        revision: 0,
+      });
+    }
+    expect(
+      (await handleReadCodingWorkbenchDraft(context(cookie, "coding-handoff-slot-16"), deps))
+        .status,
+    ).toBe(404);
+    expect((await handleReadCodingWorkbenchDraft(context("", reviewKey), deps)).status).toBe(404);
+  });
 
   it("mounts authenticated reads and writes and restores the composer text after a reload", async () => {
     const { deps, cookie } = fixture();

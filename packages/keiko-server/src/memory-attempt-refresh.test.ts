@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
   ConversationMemoryContextEntryWire,
   ConversationMemoryResultWire,
+  ConversationStandingProfileEntryWire,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
   MemoryEdgeId,
@@ -17,7 +18,12 @@ import type {
 import { UNCONFIRMED_MEMORY_UPDATE_REASON } from "@oscharko-dev/keiko-contracts/memory";
 import type { GatewayCallRequest } from "@oscharko-dev/keiko-model-gateway";
 import type { MemoryRenderedVersion } from "@oscharko-dev/keiko-contracts/memory-workflow-port";
-import { memorySourceSha256, renderMemoryContextEntry } from "@oscharko-dev/keiko-memory-retrieval";
+import { DEFAULT_CONTEXT_PROFILE } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
+import {
+  estimateTokens,
+  memorySourceSha256,
+  renderMemoryContextEntry,
+} from "@oscharko-dev/keiko-memory-retrieval";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import {
@@ -32,6 +38,8 @@ import {
   CONVERSATION_USER_BLOCK_HEADER,
   renderStandingProfileBlock,
 } from "./conversation-prompt.js";
+import { selectGatewayPromptAssembly, type GatewayPromptAssembly } from "./chat-prompt-budget.js";
+import { bindChatMemoryRenderedVersion } from "./memory-admission.js";
 import {
   memoryAsAssembled,
   memoryResultStillHeld,
@@ -110,26 +118,24 @@ function entry(
   const earlierValues = earlierIds?.map(
     (earlierId) => vault.getMemory(earlierId as MemoryId)?.body ?? "",
   );
-  return {
-    memoryId,
-    bodyExcerpt,
-    inclusionReason: "relevant",
-    sourceKind: "explicit-user-instruction",
-    sensitivity: "public",
-    confidence: 1,
-    status: "accepted",
-    capturedAt: 1,
-    ...(earlierValues === undefined ? {} : { earlierValues }),
-    ...(version === undefined ? {} : { version }),
-  };
+  return bindChatMemoryRenderedVersion(
+    {
+      memoryId,
+      bodyExcerpt,
+      inclusionReason: "relevant",
+      sourceKind: "explicit-user-instruction",
+      sensitivity: "public",
+      confidence: 1,
+      status: "accepted",
+      capturedAt: 1,
+      ...(earlierValues === undefined ? {} : { earlierValues }),
+    },
+    version,
+  );
 }
 
-function profileLine(
-  memoryId: string,
-  text: string,
-): { readonly memoryId: string; readonly text: string; readonly version?: MemoryRenderedVersion } {
-  const version = versionOf(memoryId);
-  return { memoryId, text, ...(version === undefined ? {} : { version }) };
+function profileLine(memoryId: string, text: string): ConversationStandingProfileEntryWire {
+  return bindChatMemoryRenderedVersion({ memoryId, text }, versionOf(memoryId));
 }
 
 function superseded(id: string, body: string, successor: string): void {
@@ -192,6 +198,24 @@ function forget(id: string): void {
   vault.updateMemory(id as MemoryId, { status: "forgotten" }, Date.now());
 }
 
+function assembleRankedMemories(memory: ConversationMemoryResultWire): GatewayPromptAssembly {
+  const profile = renderStandingProfileBlock(
+    memory.context.profile?.entries.map((item) => item.text) ?? [],
+  );
+  const assembly = selectGatewayPromptAssembly({
+    continuityContextText: profile,
+    historyPrefix: [],
+    historyTurnCount: 0,
+    request: { content: DRAFT, discussionMode: undefined },
+    profile: DEFAULT_CONTEXT_PROFILE,
+    memoryEntries: memory.context.memories,
+    documentContext: [],
+    redactionSecrets: [],
+  });
+  if (assembly === undefined) throw new Error("Expected the ranked prompt to fit.");
+  return assembly;
+}
+
 describe("refreshing a Chat turn's memory at each provider attempt", () => {
   it("leaves the request alone when it carries no memory or Keiko has no vault", () => {
     const empty = turnRequest(memoryResult([]));
@@ -223,6 +247,80 @@ describe("refreshing a Chat turn's memory at each provider attempt", () => {
     expect(user).toBe(
       composeConversationPrompt(DRAFT, [], memoryResult([entry("mem-b", SECOND)]).context.text),
     );
+  });
+
+  it.each([false, true])(
+    "keeps the surviving copies of equivalent recall and profile entries (multipart: %s)",
+    (multipart) => {
+      accepted("mem-recall-gone", FIRST);
+      accepted("mem-recall-kept", FIRST);
+      accepted("mem-recall-also-kept", FIRST);
+      accepted("mem-profile-gone", PROFILE);
+      accepted("mem-profile-kept", PROFILE);
+      const recallKept = [entry("mem-recall-kept", FIRST), entry("mem-recall-also-kept", FIRST)];
+      const profileKept = profileLine("mem-profile-kept", PROFILE);
+      const memory = memoryResult(
+        [entry("mem-recall-gone", FIRST), ...recallKept],
+        [profileLine("mem-profile-gone", PROFILE), profileKept],
+      );
+      const retained = memoryResult(recallKept, [profileKept]);
+      const original = turnRequest(memory);
+      const image = {
+        type: "image_url",
+        image_url: { url: "data:image/png;base64,AA==" },
+      } as const;
+      const withParts = ({ messages, ...request }: GatewayCallRequest): GatewayCallRequest => ({
+        ...request,
+        messages: messages.map((message) =>
+          multipart && message.role === "user"
+            ? { ...message, contentParts: [{ type: "text", text: message.content }, image] }
+            : message,
+        ),
+      });
+      const request = withMemoryAttemptRefresh(vault, memory, withParts(original));
+      expect(attempt(request)).toBe(request.messages);
+
+      forget("mem-recall-gone");
+      forget("mem-profile-gone");
+      expect(attempt(request)).toEqual(withParts(turnRequest(retained)).messages);
+      const delivered = memoryResultStillHeld(vault, memory);
+      expect(delivered.context.text).toBe(retained.context.text);
+      expect(delivered.context.memories).toEqual(recallKept);
+      expect(delivered.context.profile?.entries).toEqual([profileKept]);
+    },
+  );
+
+  it("keeps the surviving order of separated equivalent provider and disclosure excerpts", () => {
+    accepted("mem-a", FIRST);
+    accepted("mem-b", SECOND);
+    accepted("mem-c", FIRST);
+    accepted("profile-a", PROFILE);
+    accepted("profile-b", SECOND);
+    accepted("profile-c", PROFILE);
+    const recalled = [entry("mem-a", FIRST), entry("mem-b", SECOND), entry("mem-c", FIRST)];
+    const profile = [
+      profileLine("profile-a", PROFILE),
+      profileLine("profile-b", SECOND),
+      profileLine("profile-c", PROFILE),
+    ];
+    const memory = memoryResult(recalled, profile);
+    const retained = memoryResult(recalled.slice(1), profile.slice(1));
+    const assembled = assembleRankedMemories(memory);
+    expect(assembled.memoryEntries).toEqual(recalled);
+    const carried = memoryAsAssembled(memory, assembled);
+    const request = withMemoryAttemptRefresh(vault, carried, {
+      modelId: "chat-model",
+      messages: assembled.messages,
+    });
+    expect(attempt(request)).toBe(request.messages);
+
+    forget("mem-a");
+    forget("profile-a");
+    expect.soft(attempt(request)).toEqual(assembleRankedMemories(retained).messages);
+    const delivered = memoryResultStillHeld(vault, carried);
+    expect(delivered.context.memories).toEqual(retained.context.memories);
+    expect(delivered.context.profile?.entries).toEqual(retained.context.profile?.entries);
+    expect(delivered.context.text).toBe(retained.context.text);
   });
 
   it.each([
@@ -531,7 +629,10 @@ describe("refreshing a Chat turn's memory at each provider attempt", () => {
       Date.now(),
     );
     expect(attempt(request)[0]?.content).not.toContain(PROFILE);
-    expect(memoryResultStillHeld(vault, memory).context.profile?.entries).toEqual([]);
+    expect(memoryResultStillHeld(vault, memory).context.profile).toMatchObject({
+      entries: [],
+      tokens: 0,
+    });
   });
 
   it("tells the turn's own fence from an opening quoted in the person's message", () => {
@@ -596,7 +697,7 @@ describe("refreshing a Chat turn's memory at each provider attempt", () => {
   it("never sends a memory the turn received without a rendered version", () => {
     accepted("mem-a", FIRST);
     accepted("mem-b", SECOND);
-    const { version: _dropped, ...unversioned } = entry("mem-a", FIRST);
+    const unversioned = { ...entry("mem-a", FIRST) };
     const memory = memoryResult([unversioned, entry("mem-b", SECOND)]);
     const request = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
     expect(attempt(request)[1]?.content).not.toContain(FIRST);
@@ -665,14 +766,61 @@ describe("the turn's memory result as its answer shows it", () => {
     forget("mem-p");
     const shown = memoryResultStillHeld(vault, memory);
     expect(shown.context.memories.map(({ memoryId }) => memoryId)).toEqual(["mem-b"]);
-    expect(shown.context.text).toBe(memoryResult([entry("mem-b", SECOND)]).context.text);
-    expect(shown.context.profile?.entries).toEqual([]);
+    const keptText = memoryResult([entry("mem-b", SECOND)]).context.text;
+    expect(shown.context.text).toBe(keptText);
+    expect(shown.context.budget).toEqual({ tokens: 400, used: estimateTokens(keptText) });
+    expect(shown.context.profile).toMatchObject({ entries: [], tokens: 0 });
     forget("mem-b");
-    expect(memoryResultStillHeld(vault, memory).context.text).toBe("");
+    const empty = memoryResultStillHeld(vault, memory).context;
+    expect(empty.text).toBe("");
+    expect(empty.budget).toEqual({ tokens: 400, used: 0 });
+  });
+
+  it("counts only the standing profile lines the provider attempt retained", () => {
+    accepted("mem-p", PROFILE);
+    accepted("mem-q", SECOND);
+    const kept = profileLine("mem-q", SECOND);
+    const memory = memoryResult([], [profileLine("mem-p", PROFILE), kept]);
+    const protectedRequest = withMemoryAttemptRefresh(vault, memory, turnRequest(memory));
+    forget("mem-p");
+
+    expect(attempt(protectedRequest)[0]?.content).not.toContain(PROFILE);
+    expect(memoryResultStillHeld(vault, memory).context.profile).toMatchObject({
+      entries: [kept],
+      tokens: estimateTokens(SECOND),
+    });
   });
 });
 
 describe("the memory result an assembled prompt carries", () => {
+  it("keeps the surviving order of separated equivalent excerpts in assembled context", () => {
+    accepted("mem-a", FIRST);
+    accepted("mem-b", SECOND);
+    accepted("mem-c", FIRST);
+    const ranking = [entry("mem-a", FIRST), entry("mem-b", SECOND), entry("mem-c", FIRST)];
+    const memory = memoryResult(ranking);
+    const retained = memoryResult(ranking.slice(1));
+    const assembled = assembleRankedMemories(retained);
+    const result = memoryAsAssembled(memory, assembled);
+    expect(result.context.memories).toEqual(retained.context.memories);
+    expect(result.context.text).toBe(retained.context.text);
+    expect(result.context.budget).toEqual({
+      tokens: 400,
+      used: estimateTokens(retained.context.text),
+    });
+  });
+
+  it("only keeps one of two equivalent multi-line excerpts when the prompt kept one entry", () => {
+    const body = "Deploy steps:\n- build\n- run the smoke suite";
+    accepted("mem-a", body);
+    accepted("mem-b", body);
+    const kept = entry("mem-b", body);
+    const memory = memoryResult([entry("mem-a", body), kept]);
+    const narrowed = memoryAsAssembled(memory, { memoryEntries: [kept], continuityIncluded: true });
+    expect(narrowed.context.memories).toEqual([kept]);
+    expect(narrowed.context.text).toBe(memoryResult([kept]).context.text);
+  });
+
   it("keeps a kept multi-line entry whole when the prompt drops another one (#4698)", () => {
     const body = "Deploy steps:\n- build\n- run the smoke suite";
     accepted("mem-a", FIRST);
@@ -696,7 +844,10 @@ describe("the memory result an assembled prompt carries", () => {
     expect(narrowed.context.memories).toEqual([kept]);
     expect(narrowed.context.text).toContain(FIRST);
     expect(narrowed.context.text).not.toContain(SECOND);
-    expect(narrowed.context.profile?.entries).toEqual([]);
+    expect(narrowed.context.profile).toMatchObject({ entries: [], tokens: 0 });
+    const trimmed = memoryAsAssembled(memory, { memoryEntries: [], continuityIncluded: true });
+    expect(trimmed.context.budget).toEqual({ tokens: 400, used: 0 });
+    expect(trimmed.context.profile).toBe(memory.context.profile);
     const whole = memoryAsAssembled(memory, {
       memoryEntries: memory.context.memories,
       continuityIncluded: true,

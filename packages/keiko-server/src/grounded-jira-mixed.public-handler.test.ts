@@ -76,6 +76,7 @@ import * as groundedOrchestrator from "./grounded-orchestrator.js";
 import * as groundedSynthesis from "./grounded-answer.js";
 import * as gatewayWindow from "./gateway-context-window.js";
 import { conversationModelNotReadyResult } from "./conversation-readiness-admission.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const MODEL = "mixed-chat-proof";
 // The current complete tool prompt exceeds the 8192 fixture's input capacity after adoption.
@@ -419,6 +420,7 @@ function runtime(
     rmSync(root, { recursive: true, force: true });
     rmSync(state, { recursive: true, force: true });
   });
+  withMemoryAllowed(deps.store);
   configure(deps);
   fixtureDeps = deps;
   if (!demandDiscovery) preselectKnownFixtureTools(deps.jiraChatCatalog, selectedTool);

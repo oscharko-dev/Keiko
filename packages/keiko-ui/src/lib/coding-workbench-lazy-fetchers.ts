@@ -34,7 +34,6 @@ import {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
   GitHistoryResponse,
-  GitDiffScope,
   GitRepositoryDiffResponse,
   GitRepositoryStatusResponse,
   GitRepositorySummary,
@@ -851,11 +850,8 @@ export async function fetchGitRemotes(
 
 export async function fetchGitDiff(
   fetchJson: ApiFetchJson,
-  input: {
-    readonly root: string;
-    readonly path?: string;
-    readonly scope?: GitDiffScope;
-  },
+  input: Parameters<typeof import("./api").fetchGitDiff>[0],
+  options?: Parameters<typeof import("./api").fetchGitDiff>[1],
 ): Promise<GitRepositoryDiffResponse> {
   const params = new URLSearchParams();
   params.set("root", input.root);
@@ -863,8 +859,9 @@ export async function fetchGitDiff(
   if (input.scope !== undefined) params.set("scope", input.scope);
   return fetchJson(
     `/api/git/diff?${params.toString()}`,
-    undefined,
+    options?.signal === undefined ? undefined : { signal: options.signal },
     validateGitRepositoryDiffResponse,
+    options?.correlationId,
   );
 }
 

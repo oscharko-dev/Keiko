@@ -1,18 +1,24 @@
+import { Buffer } from "node:buffer";
 import { createHash, generateKeyPairSync } from "node:crypto";
+import { once } from "node:events";
 import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath, URL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 import * as admission from "../../packages/keiko-server/dist/coding-runtime/opencodeRuntimeAdmission.js";
 import * as runtime from "../../packages/keiko-server/dist/coding-runtime/devLanePortableCodingRuntime.js";
@@ -26,10 +32,16 @@ import {
   keygen,
   main,
   QUALIFICATION_KIND,
+  qualificationProvenanceArguments,
   qualify,
   sign,
   verify,
+  verifyQualificationProvenance,
 } from "../opencode-runtime-approval.mjs";
+import {
+  probeCandidate,
+  readWindowsCandidateSource,
+} from "../testing/qualify-opencode-windows-candidate.mjs";
 
 const roots = [];
 const [MAJOR, MINOR, PATCH] = OPENCODE_PINNED_VERSION.split(".").map(Number);
@@ -40,6 +52,16 @@ const HELPER = "helper-binary";
 const LICENSE = "MIT\n";
 const SBOM = "{}\n";
 const PACKAGE_NAME = "@oscharko-dev/keiko-coding-runtime-darwin-arm64";
+const WINDOWS_PACKAGE = "@oscharko-dev/keiko-coding-runtime-win32-x64";
+const WINDOWS_SUPERVISOR = "reviewed-supervisor";
+const WINDOWS_SUITES = [
+  "opencodeNativeSessionCrossRoot.real.test.ts",
+  "opencodeNativeSessionResume.real.test.ts",
+  "opencodeServiceInventory.real.test.ts",
+];
+const REAL_SUITE_ROOT = fileURLToPath(
+  new URL("../../packages/keiko-server/src/coding-runtime/", import.meta.url),
+);
 
 function sha256(value) {
   return createHash("sha256").update(value, "utf8").digest("hex");
@@ -79,7 +101,10 @@ function runtimePackage(name = PACKAGE_NAME) {
   roots.push(root);
   write(join(root, "package.json"), JSON.stringify({ name }));
   const payload = join(root, "runtime", "opencode-compatible", "payload");
-  write(join(payload, "bin", "opencode"), EXECUTABLE, 0o755);
+  const binary = name === WINDOWS_PACKAGE ? "opencode.exe" : "opencode";
+  write(join(payload, "bin", binary), EXECUTABLE, 0o755);
+  if (name === WINDOWS_PACKAGE)
+    write(join(root, "runtime", "native", "keiko-runtime-supervisor.exe"), WINDOWS_SUPERVISOR);
   write(join(payload, "evidence", "LICENSE"), LICENSE);
   write(join(payload, "evidence", "sbom.cdx.json"), SBOM);
   write(join(root, "runtime", "native", "keiko-secure-workspace-read"), HELPER, 0o755);
@@ -102,7 +127,9 @@ function deps(overrides = {}) {
     treeDigest: computePortableSidecarPayloadTreeDigest,
     platform: "darwin",
     shippingCheckout: () => CHECKOUT,
-    runRealSuites: () => PASSED,
+    readNativeHost: () => MAC_HOST,
+    runRealSuites: ({ suites }) => suiteReport(suites),
+    verifyQualificationProvenance: () => true,
     now: () => new Date("2026-12-12T06:00:00.000Z"),
     readKey: () => (stored === undefined ? { kind: "absent" } : { kind: "found", secret: stored }),
     // Like the keychain's create-only add: an existing item is left alone.
@@ -116,11 +143,61 @@ function deps(overrides = {}) {
 }
 
 const CHECKOUT = { commit: "f".repeat(40), clean: true };
-const PASSED = { exitCode: 0, suites: 15, passed: 120, failed: 0, skipped: 2 };
+const MAC_HOST = { platform: "darwin", arch: "arm64", machine: "arm64", hardware: "Apple M4" };
+const INTEL_HOST = {
+  platform: "darwin",
+  arch: "x64",
+  machine: "x86_64",
+  hardware: "Intel processor",
+};
+const MAC_SUITES = readdirSync(REAL_SUITE_ROOT)
+  .filter((name) => /^opencode.*\.real\.test\.ts$/u.test(name))
+  .toSorted();
+const WINDOWS_HOST = { platform: "win32", arch: "x64", hardware: "9" };
+const WINDOWS_PIN = {
+  sha256: sha256(WINDOWS_SUPERVISOR),
+  sizeBytes: WINDOWS_SUPERVISOR.length,
+};
+
+function suiteReport(suites, skippedFile) {
+  return {
+    exitCode: 0,
+    report: {
+      success: true,
+      testResults: suites.map((name) => {
+        const status = name === skippedFile ? "skipped" : "passed";
+        const title = "candidate proof";
+        return {
+          name: join(REAL_SUITE_ROOT, name),
+          status: "passed",
+          assertionResults: [{ status, title, fullName: title }],
+        };
+      }),
+    },
+  };
+}
+
+function windowsOwner(overrides = {}) {
+  return deps({
+    compiledApprovals: { "windows-x64": { runtimeSupervisor: WINDOWS_PIN } },
+    readNativeHost: () => WINDOWS_HOST,
+    runRealSuites: ({ suites }) => suiteReport(suites),
+    runWindowsConfinement: () => true,
+    runWindowsCandidate: ({ body, supervisorSha256 }) => ({
+      candidateExecutableTreeSha256: body.payload.executableTreeSha256,
+      supervisorSha256,
+      readiness: "ready",
+      turn: "succeeded",
+    }),
+    ...overrides,
+  });
+}
+
+const receiptBytes = (receipt) => Buffer.from(`${JSON.stringify(receipt, null, 2)}\n`, "utf8");
 
 /** The sign options with a receipt of the package as it is now, qualified in the shipping build. */
 function qualified(packageDir, owner, options = OPTIONS) {
-  return { ...options, qualification: qualify(packageDir, options, owner) };
+  return { ...options, qualification: receiptBytes(qualify(packageDir, options, owner)) };
 }
 
 const OPTIONS = {
@@ -403,7 +480,7 @@ describe("opencode-runtime-approval", () => {
     const owner = deps({
       runRealSuites: (input) => {
         runs.push(input);
-        return PASSED;
+        return suiteReport(input.suites);
       },
     });
     keygen(owner);
@@ -412,6 +489,8 @@ describe("opencode-runtime-approval", () => {
     const receipt = qualify(packageDir, OPTIONS, owner);
     expect(runs).toEqual([
       {
+        target: "macos-arm64",
+        suites: MAC_SUITES,
         binary: join(compatible, "payload", "bin", "opencode"),
         resourceRoot: compatible,
         candidate: {
@@ -426,7 +505,9 @@ describe("opencode-runtime-approval", () => {
       target: "macos-arm64",
       packageName: PACKAGE_NAME,
       shippingCommit: CHECKOUT.commit,
-      suites: { files: 15, passed: 120, skipped: 2 },
+      schemaVersion: 3,
+      hostTarget: "macos-arm64",
+      suites: MAC_SUITES.map((name) => ({ name, passed: 1, skipped: [] })),
       qualifiedAgainst: {
         version: OPENCODE_PINNED_VERSION,
         protocolSurfaceSha256: OPENCODE_PINNED_PROTOCOL_SURFACE_SHA256,
@@ -436,10 +517,14 @@ describe("opencode-runtime-approval", () => {
     // Body-free: no path of the operator's machine.
     expect(JSON.stringify(receipt)).not.toContain(packageDir);
     const approval = join(packageDir, "runtime", "opencode-runtime-approval.json");
-    const withReceipt = { ...OPTIONS, qualification: receipt };
+    const withReceipt = { ...OPTIONS, qualification: receiptBytes(receipt) };
     expect(() => sign(packageDir, OPTIONS, owner)).toThrow(/not a qualification receipt/u);
     expect(() =>
-      sign(packageDir, { ...withReceipt, qualification: { ...receipt, kind: "other" } }, owner),
+      sign(
+        packageDir,
+        { ...withReceipt, qualification: receiptBytes({ ...receipt, kind: "other" }) },
+        owner,
+      ),
     ).toThrow(/not a qualification receipt/u);
     expect(() => sign(packageDir, { ...withReceipt, commit: "9".repeat(40) }, owner)).toThrow(
       /not the one that was qualified/u,
@@ -460,13 +545,19 @@ describe("opencode-runtime-approval", () => {
   it("qualifies nothing unless every suite ran green on unchanged bytes in a clean checkout", () => {
     const packageDir = runtimePackage();
     const refused = (overrides) => () => qualify(packageDir, OPTIONS, deps(overrides));
-    expect(refused({ runRealSuites: () => ({ ...PASSED, failed: 1 }) })).toThrow(
-      /did not qualify/u,
-    );
-    expect(refused({ runRealSuites: () => ({ ...PASSED, exitCode: 1 }) })).toThrow(
-      /did not qualify/u,
-    );
-    expect(refused({ runRealSuites: () => ({ ...PASSED, passed: 0 }) })).toThrow(
+    expect(
+      refused({
+        runRealSuites: ({ suites }) => {
+          const result = suiteReport(suites);
+          result.report.testResults[0].assertionResults[0].status = "failed";
+          return result;
+        },
+      }),
+    ).toThrow(/did not qualify/u);
+    expect(
+      refused({ runRealSuites: ({ suites }) => ({ ...suiteReport(suites), exitCode: 1 }) }),
+    ).toThrow(/did not qualify/u);
+    expect(refused({ runRealSuites: ({ suites }) => suiteReport(suites.slice(1)) })).toThrow(
       /did not qualify/u,
     );
     expect(refused({ shippingCheckout: () => ({ ...CHECKOUT, clean: false }) })).toThrow(
@@ -484,12 +575,399 @@ describe("opencode-runtime-approval", () => {
       "opencode",
     );
     const swapped = {
-      runRealSuites: () => {
+      runRealSuites: ({ suites }) => {
         write(executable, "#!/bin/sh\necho swapped\n", 0o755);
-        return PASSED;
+        return suiteReport(suites);
       },
     };
     expect(refused(swapped)).toThrow(/changed while it was qualified/u);
+  });
+
+  it("refuses a Windows x64 process on ARM hardware before launching qualification", () => {
+    const owner = windowsOwner({
+      readNativeHost: () => ({ ...WINDOWS_HOST, hardware: "12" }),
+      runRealSuites: () => {
+        throw new Error("the selected suites must not launch");
+      },
+    });
+    expect(() => qualify(runtimePackage(WINDOWS_PACKAGE), OPTIONS, owner)).toThrow(
+      /native Windows x64/u,
+    );
+  });
+
+  it("rejects a fully skipped required suite even when tests pass in other files", () => {
+    const owner = windowsOwner({
+      runRealSuites: ({ suites }) => suiteReport(suites, WINDOWS_SUITES[1]),
+    });
+    expect(() => qualify(runtimePackage(WINDOWS_PACKAGE), OPTIONS, owner)).toThrow(
+      /did not qualify/u,
+    );
+  });
+
+  it("recognizes the previous-binary control when the Vitest reporter marks it skipped", () => {
+    const optional =
+      "starts under the current profile, answers info and exits cleanly on stdin EOF";
+    const file = join(REAL_SUITE_ROOT, "opencodeRuntime.real.test.ts");
+    const run = (status) =>
+      deps({
+        runRealSuites: ({ suites }) => {
+          const result = suiteReport(suites);
+          result.report.testResults
+            .find(({ name }) => name === file)
+            .assertionResults.push({
+              title: optional,
+              status,
+            });
+          return result;
+        },
+      });
+    const packageDir = runtimePackage();
+    const receipt = qualify(packageDir, OPTIONS, run("skipped"));
+    expect(receipt.suites).toContainEqual({
+      name: "opencodeRuntime.real.test.ts",
+      passed: 1,
+      skipped: [optional],
+    });
+    expect(() => qualify(packageDir, OPTIONS, run("pending"))).toThrow(/did not qualify/u);
+  });
+
+  it("requires the shipped Windows supervisor's native boundary proof", () => {
+    const owner = windowsOwner({ runWindowsConfinement: () => false });
+    expect(() => qualify(runtimePackage(WINDOWS_PACKAGE), OPTIONS, owner)).toThrow(
+      /did not pass Windows confinement/u,
+    );
+  });
+
+  it("qualifies Intel macOS with the same boundary suites as Apple silicon", () => {
+    const packageDir = runtimePackage("@oscharko-dev/keiko-coding-runtime-darwin-x64");
+    const runs = [];
+    const owner = deps({
+      readNativeHost: () => INTEL_HOST,
+      runRealSuites: (input) => {
+        runs.push(input);
+        return suiteReport(input.suites);
+      },
+    });
+    const translated = {
+      ...owner,
+      readNativeHost: () => ({ ...INTEL_HOST, hardware: "Apple M4" }),
+    };
+    expect(() => qualify(packageDir, OPTIONS, translated)).toThrow(/on native macos-x64/u);
+    expect(runs).toEqual([]);
+
+    const receipt = qualify(packageDir, OPTIONS, owner);
+    expect(receipt.hostTarget).toBe("macos-x64");
+    expect(runs[0].suites).toEqual(MAC_SUITES);
+    expect(receipt.suites.map(({ name }) => name)).toEqual(MAC_SUITES);
+    expect(receipt.windowsConfinement).toBeUndefined();
+  });
+
+  it("refuses Windows qualification when the exact candidate never reaches readiness through the shipping supervisor", () => {
+    const owner = windowsOwner({
+      runWindowsCandidate: () => undefined,
+    });
+    expect(() => qualify(runtimePackage(WINDOWS_PACKAGE), OPTIONS, owner)).toThrow(
+      /candidate did not complete the supervised Windows turn/u,
+    );
+  });
+
+  it("binds the Windows suite set and shipped relay proof when signing on macOS", () => {
+    const packageDir = runtimePackage(WINDOWS_PACKAGE);
+    const runs = [];
+    const probes = [];
+    const owner = windowsOwner({
+      runRealSuites: (input) => {
+        runs.push(input);
+        return suiteReport(input.suites);
+      },
+      runWindowsConfinement: (snapshot) => {
+        probes.push(snapshot);
+        expect(readFileSync(snapshot, "utf8")).toBe(WINDOWS_SUPERVISOR);
+        expect(snapshot.startsWith(packageDir)).toBe(false);
+        return true;
+      },
+    });
+    const receipt = qualify(packageDir, OPTIONS, owner);
+    expect(runs).toEqual([
+      expect.objectContaining({
+        target: "windows-x64",
+        binary: join(
+          packageDir,
+          "runtime",
+          "opencode-compatible",
+          "payload",
+          "bin",
+          "opencode.exe",
+        ),
+        suites: WINDOWS_SUITES,
+      }),
+    ]);
+    expect(probes).toHaveLength(1);
+    expect(() => readFileSync(probes[0])).toThrow();
+    expect(receipt).toMatchObject({
+      schemaVersion: 3,
+      hostTarget: "windows-x64",
+      target: "windows-x64",
+      suites: WINDOWS_SUITES.map((name) => ({ name, passed: 1, skipped: [] })),
+      windowsConfinement: {
+        probe: "windows-relay-confinement",
+        supervisorSha256: WINDOWS_PIN.sha256,
+      },
+      windowsCandidateExecution: {
+        candidateExecutableTreeSha256: receipt.payload.executableTreeSha256,
+        supervisorSha256: WINDOWS_PIN.sha256,
+        readiness: "ready",
+        turn: "succeeded",
+      },
+    });
+    expect(JSON.stringify(receipt)).not.toContain(packageDir);
+
+    const signer = { ...owner, readNativeHost: () => MAC_HOST };
+    keygen(signer);
+    for (const patch of [
+      { hostTarget: "macos-arm64" },
+      { suites: receipt.suites.slice(1) },
+      { suites: [receipt.suites[0], receipt.suites[0], receipt.suites[2]] },
+      {
+        suites: [
+          { ...receipt.suites[0], skipped: ["required child boundary"] },
+          ...receipt.suites.slice(1),
+        ],
+      },
+      { windowsConfinement: { ...receipt.windowsConfinement, supervisorSha256: "f".repeat(64) } },
+      { windowsConfinement: undefined },
+      { windowsCandidateExecution: undefined },
+      {
+        windowsCandidateExecution: {
+          ...receipt.windowsCandidateExecution,
+          candidateExecutableTreeSha256: "f".repeat(64),
+        },
+      },
+      {
+        windowsCandidateExecution: {
+          ...receipt.windowsCandidateExecution,
+          supervisorSha256: "f".repeat(64),
+        },
+      },
+    ]) {
+      expect(() =>
+        sign(
+          packageDir,
+          { ...OPTIONS, qualification: receiptBytes({ ...receipt, ...patch }) },
+          signer,
+        ),
+      ).toThrow(/missing required native target or suite evidence/u);
+    }
+    const legacy = { ...receipt, schemaVersion: 1 };
+    expect(() =>
+      sign(packageDir, { ...OPTIONS, qualification: receiptBytes(legacy) }, signer),
+    ).toThrow(/not a qualification receipt/u);
+    const supervisor = join(packageDir, "runtime", "native", "keiko-runtime-supervisor.exe");
+    write(supervisor, "x".repeat(WINDOWS_SUPERVISOR.length));
+    expect(() =>
+      sign(packageDir, { ...OPTIONS, qualification: receiptBytes(receipt) }, signer),
+    ).toThrow(/shipping Windows runtime supervisor/u);
+    write(supervisor, WINDOWS_SUPERVISOR);
+    expect(
+      sign(packageDir, { ...OPTIONS, qualification: receiptBytes(receipt) }, signer).version,
+    ).toBe(NEWER);
+    expect(probes).toHaveLength(1);
+  });
+
+  it("refuses a locally declared receipt before opening the owner key", () => {
+    const owner = deps();
+    keygen(owner);
+    const packageDir = runtimePackage();
+    const options = qualified(packageDir, owner);
+    let read = false;
+    const signer = {
+      ...owner,
+      verifyQualificationProvenance: () => false,
+      readKey: () => {
+        read = true;
+        return owner.readKey();
+      },
+    };
+    expect(() => sign(packageDir, options, signer)).toThrow(/trusted qualification provenance/u);
+    expect(read).toBe(false);
+  });
+
+  it("checks attestation of the exact transferred bytes before reading the owner key", () => {
+    const owner = deps();
+    keygen(owner);
+    const packageDir = runtimePackage();
+    const attested = qualified(packageDir, owner);
+    const otherCandidate = qualified(packageDir, owner, { ...OPTIONS, commit: "a".repeat(40) });
+    const differentlyEncoded = {
+      ...attested,
+      qualification: Buffer.from(
+        JSON.stringify(JSON.parse(attested.qualification.toString("utf8"))),
+      ),
+    };
+    const seen = [];
+    let opened = 0;
+    const signer = {
+      ...owner,
+      verifyQualificationProvenance: (snapshot, shippingCommit) => {
+        const bytes = readFileSync(snapshot);
+        seen.push({ path: snapshot, bytes, shippingCommit });
+        return bytes.equals(attested.qualification);
+      },
+      readKey: () => {
+        opened += 1;
+        return owner.readKey();
+      },
+    };
+    expect(() => sign(packageDir, otherCandidate, signer)).toThrow(
+      /trusted qualification provenance/u,
+    );
+    expect(() => sign(packageDir, differentlyEncoded, signer)).toThrow(
+      /trusted qualification provenance/u,
+    );
+    expect(opened).toBe(0);
+    expect(sign(packageDir, attested, signer).version).toBe(NEWER);
+    expect(opened).toBe(1);
+    expect(seen).toHaveLength(3);
+    for (const proof of seen) {
+      expect(proof.shippingCommit).toBe(CHECKOUT.commit);
+      expect(() => readFileSync(proof.path)).toThrow();
+    }
+    expect(seen[2].bytes).toEqual(attested.qualification);
+  });
+
+  it.each([
+    { label: "the last unpatched release", version: "2.101.0", status: 0, supported: false },
+    { label: "the patched minimum", version: "2.102.0", status: 0, supported: true },
+    { label: "a later stable release", version: "2.103.1", status: 0, supported: true },
+    { label: "a prerelease banner", version: "2.102.0-rc.1", status: 0, supported: false },
+    { label: "an unknown version banner", version: "unknown", status: 0, supported: false },
+    { label: "a failed version probe", version: "2.102.0", status: 1, supported: false },
+  ])("checks $label before trusting the verifier or opening the owner key", async (fixture) => {
+    const owner = deps();
+    keygen(owner);
+    const packageDir = runtimePackage();
+    const receipt = join(packageDir, "qualification.json");
+    write(receipt, qualified(packageDir, owner).qualification);
+    const executable = "/trusted/tools/gh";
+    const events = [];
+    const signer = {
+      ...owner,
+      verifyQualificationProvenance: (snapshot, shippingCommit) =>
+        verifyQualificationProvenance(snapshot, shippingCommit, {
+          resolveExecutable: (name) => {
+            expect(name).toBe("gh");
+            return executable;
+          },
+          run: (path, args) => {
+            expect(path).toBe(executable);
+            if (args[0] === "--version") {
+              events.push("version");
+              return {
+                status: fixture.status,
+                stdout: "gh version " + fixture.version + " (2026-09-30)\n",
+              };
+            }
+            events.push("attestation");
+            expect(args).toContain(
+              "oscharko-dev/Keiko/.github/workflows/opencode-runtime-qualification.yml",
+            );
+            return { status: 0 };
+          },
+        }),
+      readKey: () => {
+        events.push("owner key");
+        return owner.readKey();
+      },
+    };
+    const argv = [
+      "sign",
+      packageDir,
+      "--upstream-version",
+      OPTIONS.upstreamVersion,
+      "--commit",
+      OPTIONS.commit,
+      "--raw-schema-sha256",
+      OPTIONS.rawSchemaSha256,
+      "--protocol-surface-sha256",
+      OPTIONS.protocolSurfaceSha256,
+      "--qualification",
+      receipt,
+    ];
+    const signPackage = () => main(argv, signer, () => undefined);
+    if (fixture.supported) {
+      await expect(signPackage()).resolves.toBe(0);
+      expect(events).toEqual(["version", "attestation", "owner key"]);
+    } else {
+      await expect(signPackage()).rejects.toThrow(/GitHub CLI 2\.102\.0/u);
+      expect(events).toEqual(["version"]);
+    }
+  });
+
+  it("trusts only the hosted qualification workflow at the exact shipping revision", () => {
+    const path = "/private/qualification.json";
+    const sourceRef = "refs/tags/v1.5.15";
+    expect(qualificationProvenanceArguments(path, CHECKOUT.commit, sourceRef)).toEqual([
+      "attestation",
+      "verify",
+      path,
+      "--hostname",
+      "github.com",
+      "--repo",
+      "oscharko-dev/Keiko",
+      "--signer-workflow",
+      "oscharko-dev/Keiko/.github/workflows/opencode-runtime-qualification.yml",
+      "--signer-digest",
+      CHECKOUT.commit,
+      "--source-digest",
+      CHECKOUT.commit,
+      "--source-ref",
+      sourceRef,
+      "--deny-self-hosted-runners",
+      "--predicate-type",
+      "https://slsa.dev/provenance/v1",
+    ]);
+  });
+
+  it("issues provenance only from the isolated job gated on the native receipt artifact", () => {
+    const path = new URL(
+      "../../.github/workflows/opencode-runtime-qualification.yml",
+      import.meta.url,
+    );
+    const workflow = parse(readFileSync(path, "utf8"));
+    const { qualify, attest } = workflow.jobs;
+    expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
+    expect(workflow.permissions).toEqual({});
+    expect(qualify.if).toContain("github.ref_type == 'tag'");
+    expect(qualify.permissions).toEqual({ contents: "read", actions: "read" });
+    expect(qualify["continue-on-error"]).toBeUndefined();
+    const [download, run, upload] = [
+      qualify.steps.findIndex(({ uses }) => uses?.startsWith("actions/download-artifact@")),
+      qualify.steps.findIndex(
+        ({ name }) => name === "Qualify the exact candidate on the native host",
+      ),
+      qualify.steps.findIndex(({ id }) => id === "receipt"),
+    ];
+    expect(download).toBeGreaterThan(0);
+    expect(run).toBeGreaterThan(download);
+    expect(upload).toBeGreaterThan(run);
+    expect(qualify.steps[run].run).toContain("Get-FileHash -LiteralPath $candidateTarball");
+    expect(qualify.steps[run].run).toContain("opencode-runtime-approval.mjs qualify");
+    expect(qualify.steps[upload].with.path).toBe("${{ runner.temp }}/qualification.json");
+    expect(qualify.outputs["receipt-artifact-id"]).toBe("${{ steps.receipt.outputs.artifact-id }}");
+    expect(qualify.steps.some(({ uses }) => uses?.startsWith("actions/attest@"))).toBe(false);
+
+    expect(attest.needs).toBe("qualify");
+    expect(attest.if).toBeUndefined();
+    expect(attest.permissions["id-token"]).toBe("write");
+    expect(attest.permissions.attestations).toBe("write");
+    expect(attest.steps).toHaveLength(2);
+    expect(attest.steps[0].with["artifact-ids"]).toBe(
+      "${{ needs.qualify.outputs.receipt-artifact-id }}",
+    );
+    expect(attest.steps[1].uses).toMatch(/^actions\/attest@[a-f0-9]{40}$/u);
+    expect(attest.steps[1].with["subject-path"]).toBe(
+      "${{ runner.temp }}/attested-opencode-qualification/qualification.json",
+    );
   });
 
   it("writes the receipt from the command line and requires it to sign", async () => {
@@ -522,12 +1000,483 @@ describe("opencode-runtime-approval", () => {
     expect(
       await main(["sign", packageDir, ...candidate, "--qualification", receiptFile], owner, print),
     ).toBe(0);
-    expect(printed.join("\n")).toMatch(/Qualified OpenCode .* 120 tests passed/u);
+    expect(printed.join("\n")).toContain(
+      `Qualified OpenCode ${NEWER} for macos-arm64: ${String(MAC_SUITES.length)} tests passed`,
+    );
   });
 
   it("prints usage for an unknown command", async () => {
     const printed = [];
     expect(await main(["publish"], deps(), (line) => printed.push(line))).toBe(2);
     expect(printed[0]).toMatch(/^usage:/u);
+  });
+});
+
+function compiledPackageFixture(installedName = WINDOWS_PACKAGE, installedVersion = "1.1.11") {
+  const packageDir = runtimePackage(installedName);
+  const checkout = join(packageDir, "shipping");
+  write(
+    join(checkout, "package.json"),
+    JSON.stringify({ optionalDependencies: { [WINDOWS_PACKAGE]: "1.1.11" } }),
+  );
+  write(
+    join(packageDir, "package.json"),
+    JSON.stringify({
+      name: installedName,
+      version: installedVersion,
+    }),
+  );
+  return { checkout, packageDir };
+}
+
+const PRIVATE_OUTPUT = "Private candidate path, body, or stderr";
+const QUALIFICATION_RUN_ID = "c50acb51-b041-4764-8375-5f684bf80bc7";
+const UNRELATED_RUN_ID = "30d302cd-3b84-4d15-be37-23ca81ee93d8";
+
+function windowsJourneyFixture(scratch, kind, outcome, progress) {
+  const logger = new URL("../../packages/keiko-activity-log/dist/index.js", import.meta.url).href;
+  const sandbox = new URL(
+    "../../packages/keiko-server/dist/coding-runtime/runtimeGatewayProcessSandbox.js",
+    import.meta.url,
+  ).href;
+  const diagnostics = new URL(
+    "../../packages/keiko-server/dist/diagnostics-log.js",
+    import.meta.url,
+  ).href;
+  const entry = join(scratch, "fixture-journey.mjs");
+  write(
+    entry,
+    `import { readFileSync, writeFileSync } from "node:fs";
+import { createActivityLogSink } from ${JSON.stringify(logger)};
+import { recordWindowsTreeReaped } from ${JSON.stringify(sandbox)};
+import { emitServerDiagnostic } from ${JSON.stringify(diagnostics)};
+const input=JSON.parse(readFileSync(process.env.KEIKO_OPENCODE_WINDOWS_QUALIFICATION_INPUT, "utf8"));
+if (input.kind !== ${JSON.stringify(kind)} || input.stateDir !== process.env.KEIKO_STATE_DIR) process.exit(2);
+const outcome = ${JSON.stringify(outcome)};
+if (outcome === "worker-deadline") {
+  setInterval(() => {}, 1_000);
+} else {
+  console.log(${JSON.stringify(PRIVATE_OUTPUT)});
+  console.error(${JSON.stringify(PRIVATE_OUTPUT)});
+  if (outcome === "journey-failed") {
+    const sink = createActivityLogSink(input.stateDir);
+    recordWindowsTreeReaped(sink, ${JSON.stringify(QUALIFICATION_RUN_ID)}, 1);
+    recordWindowsTreeReaped(sink, ${JSON.stringify(UNRELATED_RUN_ID)}, 13);
+    sink.close?.();
+    const startupExit = {
+      timestamp: new Date().toISOString(),
+      source: "coding-runtime-manager.exit",
+      operation: "coding-runtime.exit",
+      errorClass: "RuntimeUnexpectedExit",
+      message: "runtime-start-failed",
+      runtimeStartupFailure: "filesystem-access-denied",
+      runtimeStartupPhase: "awaiting-sidecar-readiness",
+      runtimeStartupErrno: "EPERM",
+      runtimeStartupFsOperation: "realpath",
+      runtimeStartupPathDisposition: "omitted",
+      path: ${JSON.stringify(PRIVATE_OUTPUT)},
+    };
+    emitServerDiagnostic(undefined, { ...startupExit, correlationId: ${JSON.stringify(QUALIFICATION_RUN_ID)} });
+    emitServerDiagnostic(undefined, {
+      ...startupExit, correlationId: ${JSON.stringify(UNRELATED_RUN_ID)}, runtimeStartupErrno: "EACCES",
+    });
+    writeFileSync(input.progressPath, ${JSON.stringify(progress)});
+  }
+  if (outcome === "journey-failed" || outcome === "stream-missing") {
+    const status = outcome === "journey-failed" ? "failed" : "passed";
+    const reportPath = process.argv.find((argument) => argument.startsWith("--outputFile.json="))
+      .slice("--outputFile.json=".length);
+    const title = process.argv[process.argv.indexOf("--testNamePattern") + 1];
+    writeFileSync(reportPath, JSON.stringify({
+      success: status === "passed",
+      testResults: [{
+        name: process.argv[3], status,
+        assertionResults: [{ title, status, failureMessages: [${JSON.stringify(PRIVATE_OUTPUT)}] }],
+      }],
+    }));
+  }
+  if (outcome === "assertion-missing" || outcome === "stream-missing") {
+    writeFileSync(input.evidencePath, JSON.stringify({ readiness: "ready", turn: "succeeded" }));
+  } else process.exitCode = 1;
+}`,
+  );
+  return entry;
+}
+
+function windowsWorkerJourneyFixture(scratch, expires) {
+  const vitestCli = new URL("../../node_modules/vitest/vitest.mjs", import.meta.url).href;
+  const vitest = new URL("../../node_modules/vitest/dist/index.js", import.meta.url).href;
+  const suite = join(scratch, "fixture.test.mjs");
+  const entry = join(scratch, "fixture-vitest.mjs");
+  const readyPath = join(scratch, "fixture-listener.json");
+  const runnerPath = join(scratch, "fixture-runner.json");
+  write(
+    suite,
+    `import { createServer } from "node:net";
+import { once } from "node:events";
+import { renameSync, writeFileSync } from "node:fs";
+import { isMainThread } from "node:worker_threads";
+import { it } from ${JSON.stringify(vitest)};
+it(JSON.parse(process.env.KEIKO_FIXTURE_TITLE), async () => {
+  const server = createServer((socket) => socket.end());
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const ready = ${JSON.stringify(readyPath)};
+  writeFileSync(ready + ".next", JSON.stringify({ port: server.address().port, pid: process.pid, isMainThread }));
+  renameSync(ready + ".next", ready);
+  await once(server, "close");
+});
+`,
+  );
+  write(
+    entry,
+    `import { existsSync, writeFileSync } from "node:fs";
+const title = process.argv[process.argv.indexOf("--testNamePattern") + 1];
+process.env.KEIKO_FIXTURE_TITLE = JSON.stringify(title);
+process.argv[3] = ${JSON.stringify(suite)};
+process.argv.push("--root", ${JSON.stringify(scratch)});
+writeFileSync(${JSON.stringify(runnerPath)}, JSON.stringify(process.pid));
+if (!${expires}) {
+  setInterval(() => {
+    if (existsSync(${JSON.stringify(readyPath)})) process.exit(1);
+  }, 20);
+}
+await import(${JSON.stringify(vitestCli)});
+`,
+  );
+  return { entry, readyPath, runnerPath };
+}
+
+// A real Vitest worker whose journey records through the production writer and then fails.
+function windowsLoggedJourneyFixture(scratch) {
+  const url = (path) => JSON.stringify(new URL("../../" + path, import.meta.url).href);
+  const suite = join(scratch, "fixture-logged.test.mjs");
+  const entry = join(scratch, "fixture-logged-vitest.mjs");
+  write(
+    suite,
+    `import { readFileSync, writeFileSync } from "node:fs";
+import { createActivityLogSink } from ${url("packages/keiko-activity-log/dist/index.js")};
+import { recordWindowsTreeReaped } from ${url("packages/keiko-server/dist/coding-runtime/runtimeGatewayProcessSandbox.js")};
+import { it } from ${url("node_modules/vitest/dist/index.js")};
+it(JSON.parse(process.env.KEIKO_FIXTURE_TITLE), () => {
+  const input = JSON.parse(readFileSync(process.env.KEIKO_OPENCODE_WINDOWS_QUALIFICATION_INPUT, "utf8"));
+  const runId = ${JSON.stringify(QUALIFICATION_RUN_ID)};
+  writeFileSync(input.progressPath, JSON.stringify({ stage: "run-observation", runId, state: "failed" }));
+  const sink = createActivityLogSink(process.env.KEIKO_STATE_DIR);
+  recordWindowsTreeReaped(sink, runId, 1);
+  sink.close?.();
+  throw new Error(${JSON.stringify(PRIVATE_OUTPUT)});
+});
+`,
+  );
+  // The report names the fixture file; the runner accepts only the suite it asked for.
+  write(
+    entry,
+    `import { readFileSync, writeFileSync } from "node:fs";
+const title = process.argv[process.argv.indexOf("--testNamePattern") + 1];
+const reportPath = process.argv.find((argument) => argument.startsWith("--outputFile.json="))
+  .slice("--outputFile.json=".length);
+const requested = process.argv[3];
+process.env.KEIKO_FIXTURE_TITLE = JSON.stringify(title);
+process.argv[3] = ${JSON.stringify(suite)};
+process.argv.push("--root", ${JSON.stringify(scratch)});
+process.once("exit", () => {
+  const report = JSON.parse(readFileSync(reportPath, "utf8"));
+  report.testResults[0].name = requested;
+  writeFileSync(reportPath, JSON.stringify(report));
+});
+await import(${url("node_modules/vitest/vitest.mjs")});
+`,
+  );
+  return entry;
+}
+
+async function workerStillListens(port) {
+  const connection = createConnection({ port, host: "127.0.0.1" });
+  try {
+    await once(connection, "connect");
+    return true;
+  } catch (error) {
+    if (error?.code !== "ECONNREFUSED") throw error;
+    return false;
+  } finally {
+    connection.destroy();
+  }
+}
+
+function sourceForFailedWindowsProof(kind) {
+  const { checkout, packageDir } = compiledPackageFixture();
+  return kind === "compiled-pin"
+    ? readWindowsCandidateSource(["--compiled-package", packageDir], { checkout })
+    : readWindowsCandidateSource([], {
+        readStdin: () =>
+          JSON.stringify({
+            packageDir,
+            body: { target: "windows-x64" },
+            supervisorSha256: sha256(WINDOWS_SUPERVISOR),
+          }),
+      });
+}
+
+describe("Windows candidate journey failure evidence", () => {
+  async function failingProbe(kind, outcome, progress) {
+    const scratch = runtimePackage(WINDOWS_PACKAGE);
+    const reports = [];
+    const twin = { baseUrl: "http://127.0.0.1:1983", requests: [] };
+    await expect(
+      probeCandidate(scratch, twin, sourceForFailedWindowsProof(kind), {
+        vitestEntry: windowsJourneyFixture(scratch, kind, outcome, progress),
+        deadlineMs: outcome === "worker-deadline" ? 350 : undefined,
+        report: (line) => reports.push(line),
+      }),
+    ).rejects.toThrow("Windows candidate journey failed");
+    expect(reports.join("\n")).not.toContain(PRIVATE_OUTPUT);
+    expect(reports.join("\n")).not.toContain(QUALIFICATION_RUN_ID);
+    expect(reports.join("\n")).not.toContain(UNRELATED_RUN_ID);
+    expect(reports.join("\n")).not.toContain(scratch);
+    const evidence = JSON.parse(readFileSync(join(scratch, "npm-runtime-failure.json"), "utf8"));
+    expect(reports).toEqual([`npm runtime qualification failure: ${JSON.stringify(evidence)}`]);
+    return evidence;
+  }
+
+  describe.each(["compiled-pin", "signed-candidate"])("%s Start failure evidence", (kind) => {
+    it.each([
+      { kind: "http-rejection", status: 409, code: "CODING_RUNTIME_WORKSPACE_SELECTION_MISMATCH" },
+      { kind: "invalid-snapshot", status: 200 },
+      { kind: "no-response" },
+    ])(
+      "passes only closed $kind evidence from the worker into the failure receipt",
+      async (failure) => {
+        const hasResponse = failure.kind !== "no-response";
+        const evidence = await failingProbe(
+          kind,
+          "journey-failed",
+          JSON.stringify({
+            stage: "run-start",
+            ...(hasResponse ? { startRequestId: QUALIFICATION_RUN_ID } : {}),
+            runStartFailure: { ...failure, private: PRIVATE_OUTPUT },
+          }),
+        );
+        expect(evidence).toMatchObject({
+          stage: "run-start",
+          workerOutcome: "journey-failed",
+          runState: "unobserved",
+          runStartFailure: failure,
+        });
+        expect(evidence.runStartFailure).not.toHaveProperty("private");
+        expect(evidence.timeline.map(({ op }) => op)).toEqual(
+          hasResponse ? ["runtime.confinement.tree-reaped", "server.diagnostic.failure"] : [],
+        );
+        if (hasResponse) expect(evidence.timeline[0]).not.toHaveProperty("rootExitCode");
+      },
+    );
+  });
+
+  it.each(["compiled-pin", "signed-candidate"])(
+    "reports closed evidence for the exact failed %s journey while withholding raw child output",
+    async (kind) => {
+      const evidence = await failingProbe(
+        kind,
+        "journey-failed",
+        JSON.stringify({
+          stage: "run-observation",
+          runId: QUALIFICATION_RUN_ID,
+          state: "failed",
+          failureCode: "runtime-failed",
+          path: PRIVATE_OUTPUT,
+        }),
+      );
+      expect(evidence).toMatchObject({
+        target: "windows-x64",
+        status: "failed",
+        stage: "run-observation",
+        workerOutcome: "journey-failed",
+        runState: "failed",
+        failureCode: "runtime-failed",
+        activityLog: "read",
+      });
+      const reaps = evidence.timeline.filter(({ op }) => op === "runtime.confinement.tree-reaped");
+      expect(reaps).toEqual([
+        { op: "runtime.confinement.tree-reaped", runRelated: true, rootExitCode: 1 },
+        { op: "runtime.confinement.tree-reaped", runRelated: false },
+      ]);
+      const selectedExit = {
+        op: "server.diagnostic.failure",
+        diagnosticOperation: "coding-runtime.exit",
+        errorKind: "internal",
+      };
+      expect(evidence.timeline.filter(({ op }) => op === selectedExit.op)).toEqual([
+        {
+          ...selectedExit,
+          runRelated: true,
+          runtimeStartupFailure: "filesystem-access-denied",
+          runtimeStartupPhase: "awaiting-sidecar-readiness",
+          runtimeStartupErrno: "EPERM",
+          runtimeStartupFsOperation: "realpath",
+          runtimeStartupPathDisposition: "omitted",
+        },
+        { ...selectedExit, runRelated: false },
+      ]);
+    },
+  );
+
+  it.each(["compiled-pin", "signed-candidate"])(
+    "reports a worker failure before the %s journey",
+    async (kind) => {
+      const evidence = await failingProbe(kind, "worker-failed");
+      expect(evidence).toMatchObject({
+        stage: "server-start",
+        workerOutcome: "worker-failed",
+        runState: "unobserved",
+        activityLog: "unavailable",
+      });
+    },
+  );
+
+  it.each([
+    ["compiled-pin", "worker-deadline"],
+    ["compiled-pin", "worker-failed"],
+    ["signed-candidate", "worker-deadline"],
+    ["signed-candidate", "worker-failed"],
+  ])(
+    "closes the live %s Vitest worker and listener before reporting %s",
+    async (kind, outcome) => {
+      const scratch = runtimePackage(WINDOWS_PACKAGE);
+      const expires = outcome === "worker-deadline";
+      const { entry, readyPath, runnerPath } = windowsWorkerJourneyFixture(scratch, expires);
+      const reports = [];
+      const twin = { baseUrl: "http://127.0.0.1:1983", requests: [] };
+      await expect(
+        probeCandidate(scratch, twin, sourceForFailedWindowsProof(kind), {
+          vitestEntry: entry,
+          deadlineMs: 5_000,
+          report: (line) => reports.push(line),
+        }),
+      ).rejects.toThrow("Windows candidate journey failed");
+      const { port, pid, isMainThread } = JSON.parse(readFileSync(readyPath, "utf8"));
+      const listening = await workerStillListens(port);
+      if (listening) process.kill(pid, "SIGKILL");
+      expect(pid).not.toBe(JSON.parse(readFileSync(runnerPath, "utf8")));
+      expect(isMainThread).toBe(true);
+      expect(listening).toBe(false);
+      const evidence = JSON.parse(readFileSync(join(scratch, "npm-runtime-failure.json"), "utf8"));
+      expect(evidence.workerOutcome).toBe(outcome);
+      expect(reports).toEqual([`npm runtime qualification failure: ${JSON.stringify(evidence)}`]);
+    },
+    15_000,
+  );
+
+  it.each(["compiled-pin", "signed-candidate"])(
+    "reports a %s worker that connects and never registers within its bound",
+    async (kind) => {
+      const scratch = runtimePackage(WINDOWS_PACKAGE);
+      const twin = { baseUrl: "http://127.0.0.1:1983", requests: [] };
+      await expect(
+        probeCandidate(scratch, twin, sourceForFailedWindowsProof(kind), {
+          vitestEntry: fileURLToPath(import.meta.resolve("./fixtures/silent-journey-worker.mjs")),
+          report: () => undefined,
+        }),
+      ).rejects.toThrow("Windows candidate journey failed");
+      const evidence = JSON.parse(readFileSync(join(scratch, "npm-runtime-failure.json"), "utf8"));
+      expect(evidence).toMatchObject({
+        stage: "server-start",
+        workerOutcome: "worker-failed",
+        runState: "unobserved",
+      });
+    },
+    15_000,
+  );
+
+  it.each(["compiled-pin", "signed-candidate"])(
+    "reads the events the production writer recorded inside the real %s Vitest worker",
+    async (kind) => {
+      const scratch = runtimePackage(WINDOWS_PACKAGE);
+      const twin = { baseUrl: "http://127.0.0.1:1983", requests: [] };
+      await expect(
+        probeCandidate(scratch, twin, sourceForFailedWindowsProof(kind), {
+          vitestEntry: windowsLoggedJourneyFixture(scratch),
+          report: () => undefined,
+        }),
+      ).rejects.toThrow("Windows candidate journey failed");
+      const evidence = JSON.parse(readFileSync(join(scratch, "npm-runtime-failure.json"), "utf8"));
+      expect(evidence).toMatchObject({
+        stage: "run-observation",
+        workerOutcome: "journey-failed",
+        activityLog: "read",
+        timeline: [{ op: "runtime.confinement.tree-reaped", runRelated: true, rootExitCode: 1 }],
+      });
+    },
+    30_000,
+  );
+
+  it("terminates a deadline-expired worker before reading its evidence", async () => {
+    const evidence = await failingProbe("signed-candidate", "worker-deadline");
+    expect(evidence).toMatchObject({
+      stage: "server-start",
+      workerOutcome: "worker-deadline",
+      runState: "unobserved",
+    });
+  });
+
+  it("leaves a run unobserved when the child progress exceeds its private bound", async () => {
+    const evidence = await failingProbe(
+      "compiled-pin",
+      "journey-failed",
+      JSON.stringify({
+        stage: "run-observation",
+        runId: QUALIFICATION_RUN_ID,
+        unrelatedText: PRIVATE_OUTPUT.repeat(100),
+      }),
+    );
+    expect(evidence).toMatchObject({
+      stage: "server-start",
+      workerOutcome: "journey-failed",
+      runState: "unobserved",
+    });
+    expect(evidence.timeline.every((line) => line.runRelated === undefined)).toBe(true);
+    expect(evidence.timeline.every((line) => line.rootExitCode === undefined)).toBe(true);
+  });
+
+  it.each(["assertion-missing", "stream-missing"])(
+    "does not accept a zero-exit worker with %s",
+    async (outcome) => {
+      const evidence = await failingProbe("compiled-pin", outcome);
+      expect(evidence).toMatchObject({ stage: "admission-evidence", runState: "unobserved" });
+      expect(evidence.workerOutcome).toBeUndefined();
+    },
+  );
+});
+
+describe("Windows candidate journey inputs", () => {
+  it("uses only the runtime selected by the checkout for the compiled-pin proof", () => {
+    const { checkout, packageDir } = compiledPackageFixture();
+    const readStdin = () => {
+      throw new Error("compiled pin mode must not consume stdin");
+    };
+    expect(
+      readWindowsCandidateSource(["--compiled-package", packageDir], { checkout, readStdin }),
+    ).toEqual({ kind: "compiled-pin", packageDir });
+  });
+
+  it.each([
+    [WINDOWS_PACKAGE, "1.1.10"],
+    [PACKAGE_NAME, "1.1.11"],
+  ])("refuses a different selected runtime identity", (name, version) => {
+    const { checkout, packageDir } = compiledPackageFixture(name, version);
+    expect(() =>
+      readWindowsCandidateSource(["--compiled-package", packageDir], { checkout }),
+    ).toThrow("Windows candidate journey requires the Windows runtime selected by this checkout");
+  });
+
+  it("keeps stdin input in the official signed-candidate proof path", () => {
+    const candidate = {
+      packageDir: runtimePackage(),
+      body: { target: "windows-x64" },
+      supervisorSha256: sha256(WINDOWS_SUPERVISOR),
+    };
+    const source = readWindowsCandidateSource([], {
+      readStdin: () => JSON.stringify({ ...candidate, kind: "compiled-pin" }),
+    });
+    expect(source).toEqual({ ...candidate, kind: "signed-candidate" });
   });
 });

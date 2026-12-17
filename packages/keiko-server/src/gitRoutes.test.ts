@@ -28,7 +28,7 @@ import { matchRoute, type RouteContext } from "./routes.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import type { ServerLogSink } from "./observability/index.js";
 import type { UiStore } from "./store/index.js";
-import { mockRequest, mockResponse } from "./_support.js";
+import { deferred, mockRequest, mockResponse } from "./_support.js";
 import {
   GIT_DIFF_ROUTE_TEMPLATE,
   GIT_STRUCTURED_DIFF_ROUTE_TEMPLATE,
@@ -1132,6 +1132,70 @@ describe("GET /api/git/diff", () => {
     expect(result.body).toMatchObject({ error: { code: "BAD_PATH" } });
     expect(runner).not.toHaveBeenCalled();
   });
+
+  it.each(["response close", "request abort", "parent abort"] as const)(
+    "cancels both running diff reads on %s",
+    async (source): Promise<void> => {
+      const bothStarted = deferred<undefined>();
+      const release = deferred<undefined>();
+      const signals: (AbortSignal | undefined)[] = [];
+      const upstream = new AbortController();
+      const runner = vi
+        .fn<GitProcessRunner>()
+        .mockResolvedValueOnce(ok(root + "\n"))
+        .mockImplementation((_args, { abortSignal }) => {
+          const stopped = deferred<Awaited<ReturnType<GitProcessRunner>>>();
+          abortSignal?.addEventListener(
+            "abort",
+            () => {
+              stopped.resolve({ ...fail(""), aborted: true, truncated: true });
+            },
+            { once: true },
+          );
+          signals.push(abortSignal);
+          if (signals.length === 2) bothStarted.resolve(undefined);
+          return Promise.race([stopped.promise, release.promise.then(() => ok(""))]);
+        });
+      const correlationId = "corr-diff-disconnect-01";
+      const request = ctx(
+        "/api/git/diff?root=" + encodeURIComponent(root) + "&path=src%2Fapp.ts",
+        correlationId,
+      );
+      const activity = captureActivityLog();
+      const pending = handleGitDiff(request, deps(runner), {
+        runner,
+        abortSignal: upstream.signal,
+        activityLog: activity.sink,
+      });
+      try {
+        await bothStarted.promise;
+        expect(runner.mock.calls.slice(1).map(([args]) => args.includes("--cached"))).toEqual([
+          true,
+          false,
+        ]);
+
+        if (source === "response close") request.res.emit("close");
+        else if (source === "request abort") request.req.emit("aborted");
+        else upstream.abort();
+
+        expect(signals.map((signal) => signal?.aborted)).toEqual([true, true]);
+        expect(runner.mock.calls[0]?.[1].abortSignal).toBe(signals[0]);
+        await expect(pending).resolves.toMatchObject({
+          status: 499,
+          body: { error: { code: "GIT_DIFF_CANCELLED", correlationId } },
+        });
+        expect(activity.withOp("git.process.failed")).toMatchObject([
+          { correlationId, level: "info", extra: { aborted: true, failureKind: "git-cancelled" } },
+          { correlationId, level: "info", extra: { aborted: true, failureKind: "git-cancelled" } },
+        ]);
+        expect(request.req.listenerCount("aborted")).toBe(0);
+        expect(request.res.listenerCount("close")).toBe(0);
+      } finally {
+        release.resolve(undefined);
+        await pending;
+      }
+    },
+  );
 
   it("uses fixed no-external-diff Git args and returns bounded diff text", async () => {
     const runner = vi

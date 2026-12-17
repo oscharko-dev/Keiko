@@ -49,6 +49,7 @@ import {
 } from "../../../tests/support/buffered-server-log.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import type { ServerDiagnosticRecord, ServerDiagnosticSink } from "./diagnostics-log.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 // A single durable public fact. Body carries no regex-capture trigger (no remember/forget/update/
 // correction/identity phrasing) so the deterministic regex path stays empty and the salience path
@@ -211,7 +212,7 @@ function makeDeps(options: DepsOptions): UiHandlerDeps {
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => fakeModel(options.model),
-    store: createInMemoryUiStore(),
+    store: withMemoryAllowed(createInMemoryUiStore()),
     memoryVault: options.vault,
     ...(options.mode !== undefined ? { codingRuntimeDeploymentCeiling: options.mode } : {}),
     ...(options.diagnostics !== undefined ? { diagnostics: options.diagnostics } : {}),

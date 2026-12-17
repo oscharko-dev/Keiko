@@ -479,6 +479,7 @@ class CodingMemoryRecallService implements CodingMemoryRecall {
     try {
       const retrieved = await port.recallForRun({
         runId: context.runId,
+        invocationId: context.invocationId,
         taskIntent: question,
         scopes: context.memoryScopes,
       });

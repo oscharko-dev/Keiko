@@ -2265,6 +2265,34 @@ describe("makeMutations.openEditorFile", () => {
     expect(typeof editors[0]?.cfg["revealRequestId"]).toBe("string");
   });
 
+  it.each([null, "coding-repository"] as const)(
+    "opens an Editor with the requested Files binding (%s) when the same root has a different binding",
+    (rootBinding): void => {
+      const existingBinding = rootBinding === null ? "coding-repository" : undefined;
+      const h = harness([
+        win(
+          "editor",
+          { root: "/repo", rootBinding: existingBinding, file: "src/old.ts" },
+          "editor-existing",
+        ),
+      ]);
+
+      const opened = h.openEditorFile({ root: "/repo", path: "src/new.ts", rootBinding });
+
+      expect(opened.ok).toBe(true);
+      if (!opened.ok) throw new TypeError("Files accepted no Editor window");
+      expect(opened.windowId).not.toBe("editor-existing");
+      expect(h.wins()).toHaveLength(2);
+      const editor = h.wins().find((window) => window.id === opened.windowId);
+      expect(editor?.cfg).toMatchObject({ root: "/repo", file: "src/new.ts" });
+      expect(editor?.cfg["rootBinding"]).toBe(rootBinding ?? undefined);
+      expect(h.wins().find((window) => window.id === "editor-existing")?.cfg).toMatchObject({
+        rootBinding: existingBinding,
+        file: "src/old.ts",
+      });
+    },
+  );
+
   it("clears a previous citation jump on an ordinary file open", () => {
     const h = harness([
       win(

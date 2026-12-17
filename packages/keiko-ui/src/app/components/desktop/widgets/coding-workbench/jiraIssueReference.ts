@@ -1,3 +1,4 @@
+import { admitsJiraPick, type JiraPodSnapshot } from "../../podPickAdmission";
 import type { PodChoice } from "../../useJiraPodChoices";
 
 /** A Jira issue the task names, and the ready Jira Pod that can read it. */
@@ -10,6 +11,7 @@ export interface JiraIssueSuggestion {
 // found by a single linear scan and read by the URL parser, so no pattern can backtrack.
 const ISSUE_SCAN_MAX_CHARS = 4096;
 const LINK_CANDIDATE = /\bhttps?:\/\/[^\s<>"')\]]+/gu;
+const LINK_END_PUNCTUATION = new Set(".,;:!?}…‘’“”«»‹›");
 const EXACT_ISSUE_KEY = /^[A-Z][A-Z0-9_]{1,19}-[1-9]\d{0,8}$/u;
 const BROWSE_PREFIX = "/browse/";
 // A bare key counts only where the draft itself says it is a Jira issue: "Jira APP-12" or
@@ -18,7 +20,7 @@ const EXPLICIT_JIRA_KEY =
   /\b[Jj][Ii][Rr][Aa][ \t]+(?:[Ii]ssue[ \t]+)?([A-Z][A-Z0-9_]{1,19}-[1-9]\d{0,8})\b/u;
 
 interface IssueLink {
-  readonly url: string;
+  readonly url: URL;
   readonly key: string;
 }
 
@@ -38,11 +40,23 @@ function parsedUrl(text: string): URL | undefined {
   return URL.canParse(text) ? new URL(text) : undefined;
 }
 
+function withoutTrailingPunctuation(candidate: string): string {
+  let end = candidate.length;
+  while (end > 0 && LINK_END_PUNCTUATION.has(candidate.charAt(end - 1))) end -= 1;
+  return candidate.slice(0, end);
+}
+
+function withinIssueScan(match: RegExpExecArray): boolean {
+  return match.index + match[0].length <= ISSUE_SCAN_MAX_CHARS;
+}
+
 function firstIssueLink(text: string): IssueLink | undefined {
   for (const match of text.matchAll(LINK_CANDIDATE)) {
-    const parsed = parsedUrl(match[0]);
-    const key = parsed === undefined ? undefined : issueKeyOf(parsed);
-    if (key !== undefined) return { url: match[0], key };
+    if (!withinIssueScan(match)) break;
+    const url = parsedUrl(withoutTrailingPunctuation(match[0]));
+    if (url === undefined) continue;
+    const key = issueKeyOf(url);
+    if (key !== undefined) return { url, key };
   }
   return undefined;
 }
@@ -77,10 +91,8 @@ function siteContains(site: Site, link: Site): boolean {
  * wins over one at the root of the same host whatever the catalog order. Two Pods on the same
  * site are ambiguous, and the choice stays with the person.
  */
-function podForLink(link: string, pods: readonly PodChoice[]): PodChoice | undefined {
-  const parsedLink = parsedUrl(link);
-  if (parsedLink === undefined) return undefined;
-  const target = siteOf(parsedLink);
+function podForLink(link: URL, pods: readonly PodChoice[]): PodChoice | undefined {
+  const target = siteOf(link);
   let best: PodChoice | undefined;
   let bestDepth = -1;
   let ambiguous = false;
@@ -111,7 +123,8 @@ function linkSuggestion(
  * exactly one Jira Pod. With several sites the key names none of them, and the person chooses.
  */
 function soleSiteKey(text: string, pods: readonly PodChoice[]): JiraIssueSuggestion | undefined {
-  const key = EXPLICIT_JIRA_KEY.exec(text)?.[1];
+  const match = EXPLICIT_JIRA_KEY.exec(text);
+  const key = match !== null && withinIssueScan(match) ? match[1] : undefined;
   const [only, ...others] = pods;
   return key === undefined || only === undefined || others.length > 0
     ? undefined
@@ -127,15 +140,17 @@ function soleSiteKey(text: string, pods: readonly PodChoice[]): JiraIssueSuggest
  */
 export function jiraIssueSuggestion(
   draft: string,
-  pods: readonly PodChoice[],
+  catalog: JiraPodSnapshot & { readonly pods: readonly PodChoice[] },
   boundPodId: string | undefined,
 ): JiraIssueSuggestion | undefined {
   if (boundPodId !== undefined) return undefined;
-  // Only the start of a long draft is scanned: an issue a task names comes early, and the scan
-  // stays linear for any paste.
-  const text = draft.slice(0, ISSUE_SCAN_MAX_CHARS);
+  // Read one character past the scan limit so a cut URL or key cannot masquerade as a whole token.
+  const text = draft.slice(0, ISSUE_SCAN_MAX_CHARS + 1);
   const link = firstIssueLink(text);
   // A link names its site; one on a site no Pod reads names none, and no bare key overrides it.
+  const { pods } = catalog;
   const identified = link === undefined ? soleSiteKey(text, pods) : linkSuggestion(link, pods);
-  return identified?.pod.ready === true ? identified : undefined;
+  return identified !== undefined && admitsJiraPick(catalog, identified.pod.id)
+    ? identified
+    : undefined;
 }

@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -13,6 +14,7 @@ import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbench
 import { getCodingAppSessionToolDetail } from "@/lib/coding-app-session-channel-api";
 import { Timeline } from "./CodingWorkbenchTimeline";
 import { toolGroupSummary } from "./CodingWorkbenchToolDetail";
+import { TOOL_DETAIL_READ_CONCURRENCY } from "@/lib/codingWorkbenchToolDetailReader";
 
 vi.mock("@/lib/coding-app-session-channel-api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/coding-app-session-channel-api")>();
@@ -59,8 +61,8 @@ function feedOf(tools: readonly CodingSafeActivityTool[]): AvailableCodingSafeAc
   };
 }
 
-function renderTools(tools: readonly CodingSafeActivityTool[]): HTMLElement {
-  return render(
+function timelineWithTools(tools: readonly CodingSafeActivityTool[]): ReactElement {
+  return (
     <I18nProvider>
       <Timeline
         active={false}
@@ -68,8 +70,12 @@ function renderTools(tools: readonly CodingSafeActivityTool[]): HTMLElement {
         activity={{ status: "live", feed: feedOf(tools), errorCode: null, retry: vi.fn() }}
         questions={IDLE_QUESTIONS}
       />
-    </I18nProvider>,
-  ).container;
+    </I18nProvider>
+  );
+}
+
+function renderTools(tools: readonly CodingSafeActivityTool[]): HTMLElement {
+  return render(timelineWithTools(tools)).container;
 }
 
 function row(container: HTMLElement, callIndex: number): HTMLDetailsElement {
@@ -79,6 +85,11 @@ function row(container: HTMLElement, callIndex: number): HTMLDetailsElement {
   const found = rows[callIndex];
   if (found === undefined) throw new TypeError(`missing tool row ${String(callIndex)}`);
   return found;
+}
+
+function toggleToolRow(details: HTMLDetailsElement, open: boolean): void {
+  details.open = open;
+  fireEvent(details, new Event("toggle"));
 }
 
 const FAILED_TEST_RUN = shell("call-test", "failed", {
@@ -494,11 +505,13 @@ describe("a step's row", () => {
 
   it("opens to the arguments it was sent and the diff it made", () => {
     const found = row(renderTools([EDIT]), 0);
+    expect(found.open).toBe(false);
+    toggleToolRow(found, true);
     expect(within(found).getByRole("figure", { name: "Input" })).toHaveTextContent(
       '"filePath": "src/ledger.js"',
     );
     expect(within(found).getByRole("figure", { name: "Output" })).toHaveTextContent("+let i = 0");
-    expect(found.open).toBe(false);
+    expect(found.open).toBe(true);
   });
 
   it("opens a failed step by itself to its arguments, the error and its result", () => {
@@ -677,11 +690,33 @@ describe("tool rows name what they worked on", () => {
     const summary = within(edit.querySelector("summary") ?? edit);
     expect(summary.getByText("src/a.ts")).toHaveAttribute("title", "src/a.ts");
     expect(summary.getByText("Lines added: 2, removed: 1")).toHaveClass("sr-only");
+    expect(edit.querySelector('[aria-label="Diff of this file change"]')).toBeNull();
     // Opened, the result is the Changes panel's diff view, not a plain text dump.
-    edit.open = true;
+    toggleToolRow(edit, true);
     const region = within(edit).getByRole("region", { name: "Diff of this file change" });
     expect(within(region).getByText("added")).toBeInTheDocument();
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("keeps the complete projected subject available on a focusable row", () => {
+    const relative = "src/server/features/memory/assistant/prompt/long-workspace-relative.ts";
+    const brief = "Review the complete governed test report and count affected source files";
+    const container = renderTools([
+      native("governed-path", "edit", { relativePath: relative }),
+      native("governed-brief", "subagent", {
+        agentName: { text: "explore", truncated: false },
+        taskDescription: { text: brief, truncated: false },
+      }),
+      native("argument-path", "edit", { input: args({ filePath: relative }) }),
+    ]);
+    const names = [relative, `explore — ${brief}`, relative];
+    for (const [index, name] of names.entries()) {
+      const summary = row(container, index).querySelector("summary");
+      if (summary === null) throw new Error("Missing tool summary");
+      summary.focus();
+      expect(summary).toHaveFocus();
+      expect.soft(within(summary).getByText(name)).toHaveAttribute("title", name);
+    }
   });
 
   it("names the subject of folded rows too, and nothing for an unknown tool", () => {
@@ -713,10 +748,142 @@ describe("tool rows name what they worked on", () => {
     ]);
     const edit = row(container, 0);
     expect(edit.querySelector("summary")).toHaveTextContent("Lines added: 30, removed: 4");
-    edit.open = true;
+    toggleToolRow(edit, true);
     expect(within(edit).queryByRole("region", { name: "Diff of this file change" })).toBeNull();
     expect(within(edit).getByText("29 lines hidden")).toBeInTheDocument();
   });
+
+  it("reads a shed file change only after its disclosure opens", async () => {
+    detailRequest.mockResolvedValue({
+      schemaVersion: "1",
+      detail: { schemaVersion: "1", runId: "run-1", callId: "retained-edit", output: whole(diff) },
+    });
+    const container = renderTools([
+      native("retained-edit", "edit", {
+        relativePath: "src/a.ts",
+        addedLineCount: 2,
+        removedLineCount: 1,
+        detailOmitted: true,
+      }),
+    ]);
+    const edit = row(container, 0);
+    expect(edit.querySelector("summary")).toHaveTextContent("src/a.ts");
+    expect(edit.open).toBe(false);
+    expect(detailRequest).not.toHaveBeenCalled();
+    toggleToolRow(edit, true);
+    const region = await within(edit).findByRole("region", { name: "Diff of this file change" });
+    expect(within(region).getByText("added")).toBeInTheDocument();
+    expect(detailRequest).toHaveBeenCalledExactlyOnceWith(
+      { runId: "run-1", callId: "retained-edit" },
+      expect.anything(),
+    );
+
+    toggleToolRow(edit, false);
+    expect(edit.querySelector('[aria-label="Diff of this file change"]')).toBeNull();
+    toggleToolRow(edit, true);
+    expect(
+      within(edit).getByRole("region", { name: "Diff of this file change" }),
+    ).toBeInTheDocument();
+    expect(detailRequest).toHaveBeenCalledOnce();
+  });
+
+  it("does not refresh an in-flight older preview after the file row closes", async () => {
+    let finishOldRead: (() => void) | undefined;
+    detailRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishOldRead = (): void =>
+            resolve({
+              schemaVersion: "1",
+              detail: {
+                schemaVersion: "1",
+                runId: "run-1",
+                callId: "changed-edit",
+                output: whole("Old preview"),
+              },
+            });
+        }),
+    );
+    detailRequest.mockResolvedValue({
+      schemaVersion: "1",
+      detail: { schemaVersion: "1", runId: "run-1", callId: "changed-edit", output: whole(diff) },
+    });
+    const edit = native("changed-edit", "edit", { relativePath: "src/a.ts", detailOmitted: true });
+    const { container, rerender } = render(timelineWithTools([{ ...edit, state: "running" }]));
+    toggleToolRow(row(container, 0), true);
+    expect(detailRequest).toHaveBeenCalledOnce();
+    rerender(timelineWithTools([edit]));
+    toggleToolRow(row(container, 0), false);
+    await act(async () => finishOldRead?.());
+    expect(detailRequest).toHaveBeenCalledOnce();
+    toggleToolRow(row(container, 0), true);
+    expect(within(row(container, 0)).queryByText("Old preview")).toBeNull();
+    expect(await screen.findByText("added")).toBeInTheDocument();
+    expect(detailRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("automatically reads the withheld details of a failed file change", async () => {
+    detailRequest.mockResolvedValue({
+      schemaVersion: "1",
+      detail: {
+        schemaVersion: "1",
+        runId: "run-1",
+        callId: "failed-edit",
+        errorText: { text: "Cannot apply this patch", truncated: false },
+      },
+    });
+    const container = renderTools([
+      {
+        ...native("failed-edit", "edit", {
+          relativePath: "src/a.ts",
+          failureOrigin: "tool-error",
+          detailOmitted: true,
+        }),
+        state: "failed",
+      },
+    ]);
+    expect(row(container, 0).open).toBe(true);
+    expect(await screen.findByText("Cannot apply this patch")).toBeInTheDocument();
+    expect(detailRequest).toHaveBeenCalledOnce();
+  });
+
+  it.each(["closes", "leaves the list"] as const)(
+    "retires queued file-change detail when the row %s",
+    async (action) => {
+      const complete: Array<() => void> = [];
+      detailRequest.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            complete.push(() => resolve({ schemaVersion: "1", detail: null }));
+          }),
+      );
+      const callIds = Array.from(
+        { length: TOOL_DETAIL_READ_CONCURRENCY + 1 },
+        (_, idx) => `edit-${String(idx)}`,
+      );
+      const tools = callIds.map((id) =>
+        native(id, "edit", { relativePath: `src/${id}.ts`, detailOmitted: true }),
+      );
+      const { container, rerender } = render(timelineWithTools(tools));
+      try {
+        expect(detailRequest).not.toHaveBeenCalled();
+        for (const [index] of callIds.entries()) toggleToolRow(row(container, index), true);
+        expect(detailRequest).toHaveBeenCalledTimes(TOOL_DETAIL_READ_CONCURRENCY);
+        if (action === "closes") toggleToolRow(row(container, TOOL_DETAIL_READ_CONCURRENCY), false);
+        else rerender(timelineWithTools(tools.slice(0, -1)));
+        await act(async () => complete[0]?.());
+        expect(detailRequest).toHaveBeenCalledTimes(TOOL_DETAIL_READ_CONCURRENCY);
+        expect(detailRequest).not.toHaveBeenCalledWith(
+          { runId: "run-1", callId: callIds.at(-1) },
+          expect.anything(),
+        );
+      } finally {
+        await act(async () => {
+          for (const done of complete) done();
+        });
+      }
+    },
+  );
 
   it("keeps every native file change out of the group, and a failed one shows no counts", () => {
     const container = renderTools([

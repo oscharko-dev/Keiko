@@ -37,6 +37,7 @@ export interface UseCodingWorkbenchRuntimeInput {
     ActiveWorkspaceApi,
     | "activeBinding"
     | "activeInstance"
+    | "runHold"
     | "loading"
     | "switching"
     | "error"
@@ -72,7 +73,6 @@ function useModelIntent(): RefObject<CodingWorkbenchModelIntent> {
 export function useCodingWorkbenchRuntime(
   input: UseCodingWorkbenchRuntimeInput,
 ): UseCodingWorkbenchRuntimeResult {
-  const { activeBinding, activeInstance, error, readFailed, loading, switching } = input.workspace;
   const [state, dispatch] = useReducer(codingWorkbenchRuntimeReducer, undefined, () =>
     createInitialCodingWorkbenchRuntimeState(
       input.initialRequestedMode,
@@ -94,11 +94,8 @@ export function useCodingWorkbenchRuntime(
   useCodingWorkbenchRuntimeRefreshEffects({ state, ...resources, intent });
   // Only an unreadable binding fails the workspace resource; a refused mutation left it standing.
   useCodingWorkbenchWorkspaceEffect({
-    activeBinding,
-    activeInstance,
-    error: readFailed ? error : null,
-    loading,
-    switching,
+    ...input.workspace,
+    error: input.workspace.readFailed ? input.workspace.error : null,
     dispatch,
   });
   const streamRunId = codingWorkbenchStreamRunId(state, STREAMABLE_RUNTIME_STATES);
