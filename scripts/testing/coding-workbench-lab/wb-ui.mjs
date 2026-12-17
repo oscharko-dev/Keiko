@@ -9,6 +9,7 @@
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { URL } from "node:url";
 import { chromium } from "@playwright/test";
 import { isMainModule } from "../../lib/is-main-module.mjs";
 import { workspaceStorageArgs } from "../../lib/workspace-storage-fixture.mjs";
@@ -515,9 +516,16 @@ async function driveRun(browser, options) {
   const context = await browser.newContext({ viewport: VIEWPORT, baseURL: options.base });
   const page = await context.newPage();
   page.on("pageerror", (error) => log("pageerror", errorMessage(error).slice(0, 200)));
-  await seedWorkbenchWindow(page, options.repo);
+  // Keiko names its data store only to a paired browser (#4673), so pairing comes before the window.
   const { fragment } = await mintPairing();
+  const paired = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/coding-workbench/app-session/pair",
+    { timeout: UI_TIMEOUT_MS },
+  );
   await page.goto(`/${fragment}`);
+  if (!(await paired).ok()) throw new Error("the lab browser was not paired");
+  await seedWorkbenchWindow(page, options.repo);
+  await page.goto("/");
   await waitForWorkbench(page);
   return operateRun(page, options);
 }
