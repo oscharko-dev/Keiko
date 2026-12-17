@@ -159,6 +159,7 @@ body:
         - [ ] Every review finding on the implementation pull requests was fixed or dispositioned with evidence before merge, and board fields were kept current at each handoff.
         - [ ] Every required GitHub check is green on the current head of every implementation pull request ([CONTRIBUTING.md › Pull requests](https://github.com/oscharko-dev/Keiko/blob/dev/CONTRIBUTING.md#pull-requests)).
         - [ ] Security review took place where trust boundaries, model access, execution, patch application, generated artifacts or validation guardrails changed.
+        - [ ] Final regression evidence is captured in the final child issue.
         - [ ] Final closure evidence, known limitations and follow-ups are recorded here or in the final child issue. Follow-ups are sub-issues in the right order or moved to another epic with a reason.
 
   - type: textarea

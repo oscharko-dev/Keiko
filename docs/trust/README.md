@@ -70,9 +70,14 @@ paths or credentials, and Keiko never sends it anywhere. See the
   full-disk encryption ([local runtime state](../local-runtime-state-contract.md)).
 - The activity log holds no content and no personal data, and its size is bounded
   ([ADR-0173](../adr/ADR-0173-server-activity-log-v2-machine-reconstruction-contract.md)).
-- `keiko uninstall --state` removes Keiko's stored data. Deleting files does not guarantee secure
-  erasure on SSDs; full-disk encryption covers that
+- `keiko uninstall --state` removes the files on Keiko's allowlist of its own state. It keeps the
+  state directory when that directory still holds a file or link Keiko does not recognize, and it
+  records the operation in a log outside the removed directory
   ([local runtime state](../local-runtime-state-contract.md#confidentiality-enforcement-keiko-repair--keiko-uninstall)).
+  It is not a secure deletion: removing files does not sanitize the storage medium. Full-disk
+  encryption protects the data at rest while the volume is locked or the computer is off;
+  sanitizing the medium is a separate procedure of the host
+  ([NIST SP 800-88](https://csrc.nist.gov/pubs/sp/800/88/r2/final)).
 
 ## Scope
 

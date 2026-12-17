@@ -15,15 +15,19 @@ Do not include API keys, customer data, private screenshots, internal model endp
 
 ## Installation
 
-<!-- npm package, portable archive (.zip), Windows setup (.exe), standalone folder package, npm folder package, built from source, or not sure. -->
+<!-- One of: npm package (npm install -g @oscharko-dev/keiko); Portable archive (.zip); Windows setup (.exe); Standalone folder package; npm folder package; Built from source; Not sure. -->
 
-## Operating system and version
+## Operating system
 
-<!-- macOS (Apple silicon or Intel), Windows, or Linux (community tier), with the version. -->
+<!-- One of: macOS (Apple silicon); macOS (Intel); Windows; Linux (community tier). -->
+
+## Operating system version
+
+<!-- e.g. macOS 26.1, Windows 11 24H2 -->
 
 ## Area
 
-<!-- Chat, Coding Workbench, Files and Editor, Knowledge Pods, Jira/Confluence/GitHub Pods, Memory, Voice, Settings/models/MCP servers, Installation/start/update, or other. -->
+<!-- One of: Chat; Coding Workbench; Files and Editor; Knowledge Pods; Jira, Confluence or GitHub Pods; Memory; Voice; Settings, models or MCP servers; Installation, start or update; Other. -->
 
 ## Model and gateway type
 
@@ -31,7 +35,7 @@ Do not include API keys, customer data, private screenshots, internal model endp
 
 ## Coding mode
 
-<!-- Only for a coding run: Ask for approval, Supervised workspace, or Full access. -->
+<!-- Only for problems in a coding run. One of: Ask for approval; Supervised workspace; Full access. -->
 
 ## What happened
 
@@ -49,15 +53,19 @@ Do not include API keys, customer data, private screenshots, internal model endp
 
 ## How often does it happen?
 
-<!-- Every time, sometimes, or once so far. -->
+<!-- One of: Every time; Sometimes; Once so far. -->
 
-## Screenshots or diagnostic report
+## Screenshots or recordings
 
-<!-- Attach redacted screenshots. For a diagnostic report: Choose **Create error report** on a visible error message, then **Download report**. For a problem without an error message, run `keiko support export`, which records the problem and writes its report ([support guide](observability/support-workspace.md)). Keiko never sends a report anywhere by itself. By design the report holds no prompts, chat or file contents, paths, endpoints, credentials or personal data. It does hold technical metadata: versions, platform, process and correlation identifiers, timings, error classes, Keiko stack frames and fingerprints (hashes). That metadata can still reveal details about your setup. Issues are public: attach a report to an issue only if you may publish it, and otherwise send it through your Keiko support or pilot contact. -->
+<!-- Attach the files. Crop or blur anything confidential first. -->
+
+## Diagnostic report (optional)
+
+<!-- Helps us rebuild the problem without access to your computer. Choose **Create error report** on a visible error message, then **Download report**. Without such a message, list the problems Keiko already recorded with `keiko support incident list` and export one with `keiko support export --incident <incident-id>`. For a problem Keiko did not record, run `keiko support export` without a selector: it records the problem as a new incident and writes its report ([support guide](observability/support-workspace.md)). Keiko never sends a report anywhere by itself. By design the report holds no prompts, chat or file contents, paths, endpoints, credentials or personal data. It does hold technical metadata: versions, platform, process and correlation identifiers, timings, error classes, Keiko stack frames and fingerprints (hashes). That metadata can still reveal details about your setup. Issues are public: attach a report to an issue only if you may publish it, and otherwise send it through your Keiko support or pilot contact. -->
 
 ## Impact
 
-<!-- Blocks installation or startup, blocks a core workflow, degrades a core workflow, degrades a secondary workflow, or cosmetic or minor. -->
+<!-- One of: Blocks installation or startup; Blocks a core workflow; Degrades a core workflow; Degrades a secondary workflow; Cosmetic or minor. -->
 
 ## Before you submit
 
@@ -66,4 +74,4 @@ Do not include API keys, customer data, private screenshots, internal model endp
 
 ## Maintainer Handoff
 
-Maintainers copy the completed report into the tracked [GitHub User-Finding issue form](https://github.com/oscharko-dev/Keiko/issues/new?template=user_finding.yml), keep the public issue redacted, and keep a diagnostic report private unless the reporter agreed to publish it. Both forms use the same fields and impact values, so no mapping is needed. A suspected vulnerability or data-loss issue goes to [private vulnerability reporting](https://github.com/oscharko-dev/Keiko/security/advisories/new) instead.
+Maintainers copy the completed report into the tracked [GitHub User-Finding issue form](https://github.com/oscharko-dev/Keiko/issues/new?template=user_finding.yml), keep the public issue redacted, and keep a diagnostic report private unless the reporter agreed to publish it. Both forms use the same fields, in the same order, with the same labels and values, so each section maps to the form field of the same name. The screenshots and recordings go into their own field; the diagnostic report follows its own publication rule above. A suspected vulnerability or data-loss issue goes to [private vulnerability reporting](https://github.com/oscharko-dev/Keiko/security/advisories/new) instead.

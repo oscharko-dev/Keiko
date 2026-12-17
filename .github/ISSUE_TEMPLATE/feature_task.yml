@@ -144,7 +144,7 @@ body:
       value: |
         - [ ] Actionable review findings are fixed or dispositioned with evidence before merge ([review settlement](https://github.com/oscharko-dev/Keiko/blob/dev/docs/qa/review-settlement.md)).
         - [ ] Acceptance Criteria and Expected Verification are ticked only when evidence exists.
-        - [ ] Documentation, migration notes, screenshots or follow-up issues this issue asks for are completed.
+        - [ ] Documentation, PR evidence, issue comments, migration notes, screenshots, logs or follow-up issues this issue asks for are completed.
         - [ ] Board fields follow [CONTRIBUTING.md › Delivery board](https://github.com/oscharko-dev/Keiko/blob/dev/CONTRIBUTING.md#delivery-board); the issue stays open until merge, settled findings and recorded closure evidence.
 
   - type: textarea
