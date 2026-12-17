@@ -11,14 +11,11 @@ import { Toggle } from "../../components/desktop/widgets/shared/Toggle";
 import { explainMemoryFailure } from "./memory-failure";
 import styles from "./MemoryEnablementControl.module.css";
 
-function enablementMessage(
-  state: MemoryEnablementWire,
-  t: OptionalWidgetTranslate,
-): string | undefined {
+function enablementMessage(state: MemoryEnablementWire, t: OptionalWidgetTranslate): string {
   if (state.operator === "off") return t("memoria.enablement.operatorOff");
   if (state.operator === "invalid") return t("memoria.enablement.operatorInvalid");
   if (state.personUnreadable === true) return t("memoria.enablement.personUnreadable");
-  return undefined;
+  return state.person ? t("memoria.enablement.runningTasks") : t("memoria.enablement.off");
 }
 
 function useMemoryEnablement(t: OptionalWidgetTranslate): {
@@ -81,29 +78,24 @@ export function MemoryEnablementControl(): ReactNode {
       </div>
     );
   }
-  // Only a person who can switch memory reads what switching does; an operator note stands alone.
-  const note =
-    error ??
-    enablementMessage(state, t) ??
-    (state.person ? t("memoria.enablement.runningTasks") : undefined);
+  const note = error ?? enablementMessage(state, t);
   return (
     <div className={styles.cmpSetting}>
       <div className="auto-text">
         <span id={labelId} className="auto-name">
           {t("memoria.enablement.label")}
         </span>
-        {note === undefined ? null : (
-          <span id={noteId} className={`auto-when ${styles.cmpNote}`} aria-live="polite">
-            {note}
-          </span>
-        )}
+        <span id={noteId} className={`auto-when ${styles.cmpNote}`} aria-live="polite">
+          {note}
+        </span>
       </div>
+      {/* A person can switch memory off, never on (owner decision, 2026-12-17). */}
       <Toggle
         on={state.person}
         onChange={save}
-        disabled={busy}
+        disabled={busy || !state.person}
         aria-labelledby={labelId}
-        {...(note === undefined ? {} : { "aria-describedby": noteId })}
+        aria-describedby={noteId}
       />
     </div>
   );

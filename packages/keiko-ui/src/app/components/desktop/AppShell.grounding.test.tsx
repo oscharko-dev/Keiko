@@ -184,6 +184,7 @@ function restoreDialogMethod(
   Object.defineProperty(HTMLDialogElement.prototype, name, descriptor);
 }
 
+vi.mock("./hooks/useMemoryAllowed", () => ({ useMemoryAllowed: (): boolean => false }));
 vi.mock("./hooks/useBackendHealth", () => ({
   useBackendHealth: (): { state: "loading" } => ({ state: "loading" }),
 }));

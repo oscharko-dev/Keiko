@@ -42,7 +42,9 @@ soon as the learning pass has run. Only an operator who configured the deploymen
 
 **Diagnostic Steps**
 
-1. Memory is off by default and is switched per chat. The labels on this page are quoted from the
+1. Since 1.5.18 the interface shows the memory controls only while memory is already allowed. If the
+   chat has no MemoriaViva button, memory is off and nothing is captured. Where memory is allowed, it
+   is switched per chat and off in a new chat. The labels on this page are quoted from the
    English interface; the German one is named beside them where it differs. In the chat, confirm
    the button reads **Disable MemoriaViva for this chat** (German: **MemoriaViva für diesen Chat
    deaktivieren**); memory is then on. If it reads **Enable MemoriaViva for this chat** (German:

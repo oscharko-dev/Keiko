@@ -299,14 +299,17 @@ value; it is no decision to switch memory off, so learning that waits keeps wait
 is corrected, and only `off` suppresses it. What you write while the value is invalid is not
 learned. The Activity Log operation `memory.switch.operator.resolved` records the effective startup
 setting. With the variable unset or set to `on`, the person's **Allow memory** switch and the Chat's
-own setting still apply. **Allow memory** is off until the person switches it on, so a new or
+own setting still apply. **Allow memory** is off until it is switched on, and since 1.5.18 the
+interface offers no way to switch it on: while memory is off, the rail button, the Chat controls and
+the MemoriaViva command are not shown. Someone whose memory is on keeps them and can switch it off.
+`PUT /api/memory/enablement` with an authorized app session still sets either state. So a new or
 updated installation without a stored decision runs Chat, Coding Workbench and every other surface
 without memory (owner decision 2026-12-17). Learning that still waits when such an installation
 starts is suppressed, as after switching off. New Chats also start with memory off.
 
 The personal switch takes effect immediately and survives a restart. Disabling it stops private
-and project memory recall and learning. A person can still inspect, correct and delete stored
-memory or ask Keiko to forget a fact in Chat. Queued learning is suppressed when switching off and
+and project memory recall and learning. Stored memory is kept, but the interface no longer leads to
+it while memory is off. Queued learning is suppressed when switching off and
 the system can still replay a pending forget. Turning memory off keeps existing vault records and
 tombstones. The operator can inspect the resolved state and its deciding switch through
 `GET /api/memory/enablement` using an authorized app session.

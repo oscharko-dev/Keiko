@@ -79,7 +79,7 @@ function checkKey(name, rest, body) {
 }
 
 /** Expands one shell line into every check it executes, following package scripts. */
-export function checksOfLine(line, scripts, depth = 0) {
+function checksOfLine(line, scripts, depth = 0) {
   const npm = npmRun(line);
   if (npm !== null) {
     const { name, rest } = npm;

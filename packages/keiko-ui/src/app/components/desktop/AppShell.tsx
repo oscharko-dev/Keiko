@@ -54,6 +54,7 @@ import {
 import { type Cfg } from "./modals/PermControl";
 import { useChatSession } from "./hooks/useChatSession";
 import { useTheme } from "./hooks/useTheme";
+import { useMemoryAllowed } from "./hooks/useMemoryAllowed";
 import { useWorkspace } from "./hooks/useWorkspace";
 import { NEW_WORKBENCH_CFG_KEY } from "./hooks/codingWorkbenchSlots";
 import type { RailOpenCount } from "./LeftRail";
@@ -1835,6 +1836,7 @@ export function buildAppShellCommands(
   toggleTheme: () => void,
   undoStack: WorkspaceUndoStackApi,
   t: I18nTranslate,
+  memoryAllowed: boolean,
 ): readonly Command[] {
   const createCommands = CARD_TYPES.map((tp): Command => ({
     id: `new-${tp}`,
@@ -1843,7 +1845,8 @@ export function buildAppShellCommands(
     icon: WIN_TYPES[tp].icon,
     run: () => openPalettePick(tp),
   }));
-  const toolCommands = TOOL_TYPES.map((tp): Command => ({
+  const toolTypes = memoryAllowed ? TOOL_TYPES : TOOL_TYPES.filter((tp) => tp !== "memoria");
+  const toolCommands = toolTypes.map((tp): Command => ({
     id: `open-${tp}`,
     label: t("command.open", { label: localizedWindowTitle(t, tp) }),
     group: t("command.group.tools"),
@@ -1897,6 +1900,7 @@ export function focusedModalOpener(): HTMLElement | null {
 function AppShellInner(): ReactNode {
   const t = useTranslate();
   const { theme, toggle: toggleTheme } = useTheme();
+  const memoryAllowed = useMemoryAllowed();
   const session = useChatSession({ autoCreate: false });
   const currentChatSessionRef = useRef(session);
   currentChatSessionRef.current = session;
@@ -3347,8 +3351,9 @@ function AppShellInner(): ReactNode {
   }, []);
 
   const commands = useMemo(
-    () => buildAppShellCommands(ws.api, onTool, pick, theme, toggleTheme, undoStack, t),
-    [ws.api, onTool, pick, t, theme, toggleTheme, undoStack],
+    () =>
+      buildAppShellCommands(ws.api, onTool, pick, theme, toggleTheme, undoStack, t, memoryAllowed),
+    [ws.api, onTool, pick, t, theme, toggleTheme, undoStack, memoryAllowed],
   );
   const activeEditorHost =
     active?.type === "editor" && active.id.length > 0 ? (editorHosts.get(active.id) ?? null) : null;
@@ -3410,6 +3415,7 @@ function AppShellInner(): ReactNode {
                       <div className="mid">
                         {needsGatewaySetup ? null : (
                           <LeftRail
+                            memoryAllowed={memoryAllowed}
                             openTools={openTools}
                             onTool={onTool}
                             onNewChat={onNewChat}

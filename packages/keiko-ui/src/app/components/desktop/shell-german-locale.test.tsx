@@ -77,6 +77,7 @@ describe("left rail launch buttons under the German locale", () => {
     await loadLocaleMessages("de");
     germanShell(
       <LeftRail
+        memoryAllowed
         openTools={new Set<string>()}
         onTool={vi.fn()}
         onNewChat={vi.fn()}
@@ -157,6 +158,7 @@ describe("Workspace command palette under the German locale", () => {
       vi.fn(),
       undoStack(),
       deTranslate,
+      true,
     );
     const paletteCommands = buildPaletteCommands(commands, null, deTranslate);
     const byId = new Map(paletteCommands.map((command) => [command.id, command]));

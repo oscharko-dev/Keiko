@@ -623,6 +623,8 @@ recall and learning in private and project scopes (#4214). The operator resolves
 absent value permits the person's choice, while an invalid value fails closed. An unreadable
 personal setting fails closed. A person who never decided counts as off on every surface, so Coding
 Workbench starts without memory until **Allow memory** is switched on (owner decision, 2026-12-17).
+Since 1.5.18 the interface can switch memory off but not on, and shows its MemoriaViva entry points
+only while memory is in force.
 Chat still requires its own opt-in and remains off by default.
 Coding Workbench has no per-run Memory control in its window: the global Memory switch is the one
 control a person uses (owner decision, 2026-12-14). The server keeps the per-run `projectMemory`

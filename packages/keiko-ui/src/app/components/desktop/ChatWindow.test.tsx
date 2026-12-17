@@ -7,7 +7,13 @@ import {
   connectedInspectionAnswer,
   connectedInspectionManifest,
 } from "./connectedEvidenceInspection.test-fixtures";
-import { useState, type ComponentProps, type Dispatch, type SetStateAction } from "react";
+import {
+  useState,
+  type ComponentProps,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -100,6 +106,12 @@ import {
   GATEWAY_MODEL_CATALOG_REFRESH_REQUESTED_EVENT,
   gatewayModelCatalogCheckRequested,
 } from "./widgets/shared/gatewaySetupBus";
+
+// The controls below exist only while memory is in force; useMemoryAllowed has its own suite.
+const memoryAllowed = vi.hoisted(() => ({ value: true }));
+vi.mock("./hooks/useMemoryAllowed", () => ({
+  useMemoryAllowed: (): boolean => memoryAllowed.value,
+}));
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -338,6 +350,7 @@ const updateChatMock = vi.mocked(updateChat);
 beforeEach(() => {
   clearKnowledgeCatalogCacheForTests();
   clearPdfCitationPreviewStatusCacheForTests();
+  memoryAllowed.value = true;
   vi.mocked(fetchPdfCitationPreviewStatus).mockReset().mockResolvedValue({ citations: [] });
   vi.mocked(openKnowledgeCitationEditorTarget).mockReset();
   fetchCapsulesMock.mockReset();
@@ -3730,105 +3743,25 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
 });
 
 describe("ChatWindow memory controls", () => {
-  it("says that memory is switched off until the person allows it", async () => {
-    let allowed = false;
-    const enablement = vi
-      .spyOn(memoryApi, "fetchMemoryEnablement")
-      .mockImplementation(async () => ({
-        operator: "on",
-        person: allowed,
-        effective: allowed,
-        decidedBy: allowed ? "none" : "person",
-      }));
-    try {
-      renderWindow(makeSession({ activeChat: makeChat(), memoryEnabled: true }));
-      const toggle = screen.getByRole("button", { name: "Disable MemoriaViva for this chat" });
-      await waitFor(() => expect(toggle).toHaveAttribute("data-enabled", "false"));
-      expect(toggle).toHaveAttribute("aria-pressed", "true");
-      expect(toggle).toHaveAccessibleDescription(/Allow memory/u);
-      expect(toggle).toHaveAttribute("data-tip", expect.stringContaining("Allow memory"));
+  it("offers no MemoriaViva control while memory is off, and closes an open panel with it", async () => {
+    const user = userEvent.setup();
+    const session = makeSession({ activeChat: makeChat(), memoryEnabled: true });
+    const view = (): ReactNode => (
+      <ChatSessionProvider value={session}>
+        <ChatWindow />
+      </ChatSessionProvider>
+    );
+    const { container, rerender } = render(view());
+    await user.click(screen.getByRole("button", { name: /no memories included/i }));
+    expect(screen.getByLabelText("Memory context budget")).toBeInTheDocument();
 
-      allowed = true;
-      act(() => notifyMemoryVaultViewChange({ kind: "invalidated", ids: [] }));
-      await waitFor(() => expect(toggle).toHaveAttribute("data-enabled", "true"));
-      expect(toggle).not.toHaveAccessibleDescription();
-    } finally {
-      enablement.mockRestore();
-    }
-  });
-
-  it("names the operator instead of a switch the person cannot use", async () => {
-    const enablement = vi.spyOn(memoryApi, "fetchMemoryEnablement").mockResolvedValue({
-      operator: "off",
-      person: true,
-      effective: false,
-      decidedBy: "operator",
-    });
-    try {
-      renderWindow(makeSession({ activeChat: makeChat(), memoryEnabled: true }));
-      const toggle = screen.getByRole("button", { name: "Disable MemoriaViva for this chat" });
-      await waitFor(() => expect(toggle).toHaveAccessibleDescription(/operator setting/u));
-      expect(toggle).not.toHaveAccessibleDescription(/Allow memory/u);
-    } finally {
-      enablement.mockRestore();
-    }
-  });
-
-  it("keeps a known refusal when a later read of the memory switch fails", async () => {
-    const enablement = vi
-      .spyOn(memoryApi, "fetchMemoryEnablement")
-      .mockResolvedValueOnce({
-        operator: "on",
-        person: false,
-        effective: false,
-        decidedBy: "person",
-      })
-      .mockRejectedValue(new Error("offline"));
-    const report = vi.spyOn(clientDiagnostics, "reportClientDiagnostic");
-    try {
-      renderWindow(makeSession({ activeChat: makeChat(), memoryEnabled: true }));
-      const toggle = screen.getByRole("button", { name: "Disable MemoriaViva for this chat" });
-      await waitFor(() => expect(toggle).toHaveAttribute("data-enabled", "false"));
-      act(() => notifyMemoryVaultViewChange({ kind: "invalidated", ids: [] }));
-      await waitFor(() => expect(report).toHaveBeenCalled());
-      expect(toggle).toHaveAttribute("data-enabled", "false");
-      expect(toggle).toHaveAccessibleDescription(/Allow memory/u);
-    } finally {
-      enablement.mockRestore();
-      report.mockRestore();
-    }
-  });
-
-  it("claims nothing about the memory switch it could not read and records the failure", async () => {
-    const enablement = vi
-      .spyOn(memoryApi, "fetchMemoryEnablement")
-      .mockRejectedValue(new Error("offline"));
-    const report = vi.spyOn(clientDiagnostics, "reportClientDiagnostic");
-    try {
-      renderWindow(makeSession({ activeChat: makeChat(), memoryEnabled: true }));
-      await waitFor(() =>
-        expect(report).toHaveBeenCalledWith(
-          "Keiko chat could not read the memory switch.",
-          expect.objectContaining({ errorKind: "unavailable" }),
-        ),
-      );
-      const toggle = screen.getByRole("button", { name: "Disable MemoriaViva for this chat" });
-      expect(toggle).toHaveAttribute("data-enabled", "true");
-      expect(toggle).not.toHaveAccessibleDescription();
-    } finally {
-      enablement.mockRestore();
-      report.mockRestore();
-    }
-  });
-
-  it("reads no memory switch for a chat that does not ask for memory", () => {
-    const enablement = vi.spyOn(memoryApi, "fetchMemoryEnablement");
-    try {
-      renderWindow(makeSession({ activeChat: makeChat(), memoryEnabled: false }));
-      expect(enablement).not.toHaveBeenCalled();
-    } finally {
-      enablement.mockRestore();
-    }
+    memoryAllowed.value = false;
+    // A new element: the memoized window renders again with the changed hook result.
+    rerender(<div>{view()}</div>);
+    expect(container.querySelector(".chat-scope-header")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: /MemoriaViva|memories included/i })).toBeNull();
+    expect(screen.queryByLabelText("Memory context budget")).toBeNull();
+    expect(container.querySelector(".chat-scope-header-actions")).toBeNull();
   });
 
   it("uses the branded brain icon as the per-conversation MemoriaViva control", async () => {

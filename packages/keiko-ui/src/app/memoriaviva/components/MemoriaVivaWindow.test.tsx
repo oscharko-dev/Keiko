@@ -86,7 +86,13 @@ describe("MemoriaVivaWindow", () => {
       await user.keyboard(" ");
       await waitFor(() => expect(toggle).not.toBeChecked());
       expect(toggle).toHaveFocus();
-      expect(toggle).not.toHaveAccessibleDescription();
+      // Off is final in this version: the switch says so and a second press sends nothing.
+      expect(toggle).toHaveAttribute("aria-disabled", "true");
+      expect(toggle).toHaveAccessibleDescription(
+        "Memory is off and cannot be switched on in this version.",
+      );
+      await user.keyboard(" ");
+      expect(request.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(1);
       expect(request).toHaveBeenCalledWith(
         "/api/memory/enablement",
         expect.objectContaining({ method: "PUT", body: JSON.stringify({ enabled: false }) }),

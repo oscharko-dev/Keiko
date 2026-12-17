@@ -36,7 +36,7 @@
 - **Chat with your own models.** Connect the model provider or local model server your organization already uses. Keiko ships no model and runs no service of its own that sees your work.
 - **Answers from your knowledge.** Knowledge Pods bring local documents, Jira, Confluence, GitHub and HTML manuals into a conversation.
 - **A Coding Workbench.** An agent plans and changes code in a repository, runs the project's own checks and can deliver a pull request. Every command and tool call is shown with what went in and what came out.
-- **Memory, only when allowed.** Keiko neither recalls nor learns until a person switches on **Allow memory**. Everything it keeps can be seen, corrected and deleted.
+- **Memory, only when allowed.** Memory is off by default, and while it is off Keiko neither recalls nor learns. In this version it cannot be switched on in the interface. Where it was already on, everything Keiko keeps can be seen, corrected and deleted, and memory can be switched off.
 
 ## Who stays in control
 

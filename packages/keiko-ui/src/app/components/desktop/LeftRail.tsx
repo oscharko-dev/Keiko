@@ -186,7 +186,33 @@ function RailLaunchers({
   );
 }
 
+// Shown only while memory is in force: nothing in the interface switches it on (useMemoryAllowed).
+function MemoriaRailButton({
+  active,
+  onTool,
+}: {
+  readonly active: boolean;
+  readonly onTool: (id: string) => void;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <button
+      type="button"
+      className="rail-btn"
+      data-active={active ? "true" : "false"}
+      data-side="left"
+      aria-label={t("rail.memoria")}
+      aria-pressed={active}
+      data-tip={t("rail.memoria")}
+      onClick={() => onTool("memoria")}
+    >
+      <BrainIcon size={19} />
+    </button>
+  );
+}
+
 function LeftRailImpl({
+  memoryAllowed,
   openTools,
   onTool,
   onNewChat,
@@ -197,6 +223,7 @@ function LeftRailImpl({
   theme,
   onToggleTheme,
 }: {
+  readonly memoryAllowed: boolean;
   readonly openTools: ReadonlySet<string>;
   readonly onTool: (id: string) => void;
   readonly onNewChat: () => void;
@@ -233,18 +260,9 @@ function LeftRailImpl({
       </div>
       <span className="spacer" />
       <div className="rail-group">
-        <button
-          type="button"
-          className="rail-btn"
-          data-active={openTools.has("memoria") ? "true" : "false"}
-          data-side="left"
-          aria-label={t("rail.memoria")}
-          aria-pressed={openTools.has("memoria")}
-          data-tip={t("rail.memoria")}
-          onClick={() => onTool("memoria")}
-        >
-          <BrainIcon size={19} />
-        </button>
+        {memoryAllowed ? (
+          <MemoriaRailButton active={openTools.has("memoria")} onTool={onTool} />
+        ) : null}
         {/* Epic #270 — Quality Intelligence opens as a singleton Workspace window (not a page route). */}
         <button
           type="button"
