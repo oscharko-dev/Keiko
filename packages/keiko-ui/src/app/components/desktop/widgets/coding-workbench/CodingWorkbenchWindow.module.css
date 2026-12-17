@@ -482,14 +482,8 @@
   justify-self: center;
   place-items: center;
   padding: var(--space-5);
-  /* The welcome graphic stays in its row when readiness needs the available height. */
+  /* The avatar scene shrinks to the row it gets when readiness needs the available height. */
   overflow: clip;
-}
-
-.welcomeBubble {
-  width: min(11rem, 100%);
-  pointer-events: none;
-  cursor: default;
 }
 
 .card {

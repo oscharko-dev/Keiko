@@ -70,7 +70,7 @@ import {
 import KeikoSelect from "../../KeikoSelect";
 import { VoiceDictationButton, VoiceDictationComposerStatus } from "../../VoiceDictation";
 import { VoiceDictationWaveform } from "../../VoiceDictationWaveform";
-import { OrganicWorkspaceBubble } from "../../EmptyWorkspaceBlob";
+import { KeikoAvatarScene } from "../../KeikoAvatarScene";
 // KeikoSelect serves the composer controls; repository and branch selection live directly above
 // the composer in the Coding Workbench window.
 import {
@@ -110,11 +110,7 @@ function StopIcon({ size }: { readonly size: number }): ReactNode {
 export function WorkbenchWelcome(): ReactNode {
   return (
     <div className={styles.welcome}>
-      <OrganicWorkspaceBubble
-        accessibleDescription="Keiko"
-        centeredLogo
-        className={styles.welcomeBubble}
-      />
+      <KeikoAvatarScene scene="workbench" />
     </div>
   );
 }

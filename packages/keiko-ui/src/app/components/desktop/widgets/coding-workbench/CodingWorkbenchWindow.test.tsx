@@ -1404,7 +1404,9 @@ describe("CodingWorkbenchWindow", () => {
     const liveActions = renderWorkbench();
 
     expect(screen.getByRole("heading", { name: "Coding Workbench" })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Keiko" })).toBeInTheDocument();
+    const welcome = document.querySelector("[data-avatar-scene='workbench']");
+    expect(welcome).not.toBeNull();
+    expect(welcome?.querySelector("img")?.getAttribute("alt")).toBe("");
     expect(screen.queryByText("task-1")).not.toBeInTheDocument();
     openWorkbenchInformation();
     expect(screen.getByText("task-1 · issue/2257 · healthy")).toBeInTheDocument();

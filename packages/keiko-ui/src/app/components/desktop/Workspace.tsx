@@ -69,6 +69,7 @@ import { syncDeferredPdfPreviewWorkspace } from "./widgets/cards/pdf-citation-pr
 import selectionStyles from "./WorkspaceSelection.module.css";
 import controlStyles from "./WorkspaceControls.module.css";
 import clipboardStatusStyles from "./WorkspaceClipboardStatus.module.css";
+import { SCENE_BACKDROP_CLASS, WorkspaceEmptyScene } from "./KeikoAvatarScene";
 
 const WORKSPACE_DRAG_TYPES: ReadonlySet<string> = new Set([
   LOCAL_KNOWLEDGE_CONNECTOR_DRAG_TYPE,
@@ -95,14 +96,6 @@ const WorkspaceShader = dynamic(
     ssr: false,
     loading: () => null,
   },
-);
-
-// The animated empty-state illustration is only needed while the workspace has no windows. Keep
-// its large SVG path and animation code out of the initial desktop bundle; the stable `.ws-empty`
-// container remains mounted while this non-critical decoration loads.
-const EmptyWorkspaceBlob = dynamic(
-  () => import("./EmptyWorkspaceBlob").then((mod) => mod.EmptyWorkspaceBlob),
-  { ssr: false, loading: () => null },
 );
 
 interface WorkspaceProps {
@@ -829,13 +822,14 @@ function WorkspaceConnectHint({ connecting, t }: WorkspaceConnectHintProps): Rea
 interface WorkspaceEmptyStateProps {
   readonly empty: boolean;
   readonly onNewChat: () => void;
+  readonly gridRef: RefObject<HTMLDivElement | null>;
 }
 
-function WorkspaceEmptyState({ empty, onNewChat }: WorkspaceEmptyStateProps): ReactNode {
+function WorkspaceEmptyState({ empty, onNewChat, gridRef }: WorkspaceEmptyStateProps): ReactNode {
   if (!empty) return null;
   return (
     <div className="ws-empty">
-      <EmptyWorkspaceBlob onNewChat={onNewChat} />
+      <WorkspaceEmptyScene onNewChat={onNewChat} backdropRef={gridRef} />
     </div>
   );
 }
@@ -1470,6 +1464,7 @@ export function Workspace({ ws, wsRef, onNewChat, children }: WorkspaceProps): R
   };
 
   const empty = isWorkspaceEmpty(wins);
+  const gridRef = useRef<HTMLDivElement>(null);
   const hasMaximizedWindow = hasAnyMaximizedWindow(wins);
   const selectedWindowCount = selection.selectedWindowIds.length;
   const selectionStatusText = describeSelectionStatus(t, selectedWindowCount);
@@ -1485,7 +1480,12 @@ export function Workspace({ ws, wsRef, onNewChat, children }: WorkspaceProps): R
   return (
     <div className={controlStyles.cmpWorkspaceLayout}>
       <WorkspaceShader viewportRef={wsRef} />
-      <div className="ws-grid" style={bgStyle} aria-hidden="true" />
+      <div
+        ref={gridRef}
+        className={empty ? `ws-grid ${SCENE_BACKDROP_CLASS}` : "ws-grid"}
+        style={bgStyle}
+        aria-hidden="true"
+      />
       <main
         className={`workspace ${selectionStyles.cmpWorkspaceSurface} ${controlStyles.cmpWorkspaceViewport}`}
         data-layout-locked={layoutLocked ? "true" : undefined}
@@ -1521,7 +1521,7 @@ export function Workspace({ ws, wsRef, onNewChat, children }: WorkspaceProps): R
         </p>
         <WorkspaceClipboardStatusView status={clipboardStatus} />
         <WorkspaceConnectHint connecting={connecting} t={t} />
-        <WorkspaceEmptyState empty={empty} onNewChat={onNewChat} />
+        <WorkspaceEmptyState empty={empty} onNewChat={onNewChat} gridRef={gridRef} />
 
         <WorkspaceScene
           layoutLocked={layoutLocked}

@@ -1,0 +1,102 @@
+/* Keiko's avatar on an empty surface (design-system/patterns.html#empty). The picture keeps its
+   aspect ratio and never grows past its 1x size, and it shrinks with the surface's height as well
+   as its width, so a short window shows the whole scene instead of clipping it. */
+.cmpAvatarScene {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 100%;
+  text-align: center;
+}
+
+.cmpAvatarImage {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  min-height: 0;
+  object-fit: contain;
+  user-select: none;
+}
+
+/* 320 x 240 at 1x: the scene keeps that 4:3 box and shrinks with the window's width and height. */
+.cmpAvatarScene[data-avatar-scene="workspace"] .cmpAvatarImage {
+  width: min(20rem, calc(100vw - 64px), calc(42vh * 4 / 3));
+}
+
+/* The desk runs out of the picture at its left and bottom edges; a short fade lets it settle into
+   the surface instead of ending on a straight cut. */
+.cmpAvatarScene[data-avatar-scene="workbench"] {
+  pointer-events: none;
+}
+
+.cmpAvatarScene[data-avatar-scene="workbench"] .cmpAvatarImage {
+  max-width: min(13rem, 100%);
+  max-height: 100%;
+  mask-image:
+    linear-gradient(to top, transparent 0%, black 18%),
+    linear-gradient(to right, transparent 0%, black 6%);
+  mask-composite: intersect;
+}
+
+.cmpAvatarAction {
+  display: block;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 0.2s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+.cmpAvatarAction:hover {
+  transform: translateY(-2px);
+}
+
+.cmpAvatarAction:active {
+  transform: translateY(0);
+}
+
+.cmpAvatarAction:focus-visible {
+  outline: var(--focus-width, 2px) solid var(--focus-ring);
+  outline-offset: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmpAvatarAction {
+    transition: none;
+  }
+
+  .cmpAvatarAction:hover {
+    transform: none;
+  }
+}
+
+/* The layer behind the workspace scene (the dot grid) fades out where the scene stands: clear
+   behind the picture, then rising close to its edge along a short, eased (smoothstep) curve to
+   full strength, which it keeps everywhere the scene is not. useSceneBackdropFade() writes the scene's measured centre
+   and half-size, so the fade follows the scene at every window size. Without those values the
+   ellipse has no size and the layer shows in full. Static: nothing here moves. */
+.cmpSceneBackdrop {
+  --scene-fade-reach: 1.7;
+  mask-image: radial-gradient(
+    ellipse calc(var(--scene-fade-rx, 0px) * var(--scene-fade-reach))
+      calc(var(--scene-fade-ry, 0px) * var(--scene-fade-reach)) at var(--scene-fade-x, 50%)
+      var(--scene-fade-y, 50%),
+    rgb(0 0 0 / 0%) 0%,
+    rgb(0 0 0 / 0%) 70%,
+    rgb(0 0 0 / 7%) 75%,
+    rgb(0 0 0 / 26%) 80%,
+    rgb(0 0 0 / 50%) 85%,
+    rgb(0 0 0 / 74%) 90%,
+    rgb(0 0 0 / 93%) 95%,
+    rgb(0 0 0 / 100%) 100%
+  );
+  mask-repeat: no-repeat;
+  mask-size: 100% 100%;
+}
