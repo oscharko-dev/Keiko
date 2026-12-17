@@ -93,7 +93,7 @@ import {
   insertDocumentTextRow,
   insertPageRow,
   insertParsedUnitRow,
-  insertSectionRow,
+  insertSectionRows,
   readExistingDocumentRow,
 } from "./persist.js";
 import { decodeUtf8 } from "../parsers/_internal.js";
@@ -356,9 +356,7 @@ function persistDependentRows(
     );
   }
   for (const page of parserResult.pages) insertPageRow(db, capsuleId, page);
-  for (const section of parserResult.sections) {
-    insertSectionRow(db, deps.store._internal.contentCipher, capsuleId, section);
-  }
+  insertSectionRows(db, deps.store._internal.contentCipher, capsuleId, parserResult.sections);
   parserResult.units.forEach((unit, index) => {
     insertParsedUnitRow(
       db,
