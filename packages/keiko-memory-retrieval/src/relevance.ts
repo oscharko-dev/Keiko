@@ -120,8 +120,7 @@ function countSharedTopicWords(
  *
  * A name below three characters ("CI", "Go") is never evidence. Its meaning depends on the
  * sentence around it, no field of a record states that meaning, and a reading guessed from the
- * wording can hand an unrelated memory to the model. Such a memory is found by its longer words or
- * by semantic recall.
+ * wording can hand an unrelated memory to the model. Such a memory is found by its longer words.
  */
 export function sharedCodingInformativeWordCountInText(
   queryText: string | undefined,

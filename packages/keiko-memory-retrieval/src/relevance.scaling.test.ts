@@ -7,18 +7,9 @@ import {
 } from "../../../tests/support/property-testing.js";
 import { sharedCodingInformativeWordCountInText } from "./relevance.js";
 
-describe("the Coding topic rule on long texts", () => {
-  it.each([
-    "CI is red ",
-    "CI as Go ",
-    "CI on x Go ",
-    "CI is “x” ",
-    "Go for the x ",
-    "Go, the x ",
-    "Explain Go in our project as ",
-    ",\n",
-  ])(
-    "reads a repeated %j in linear time",
+describe("the Coding word comparison on long texts", () => {
+  it.each(["CI is red ", "isolated sockets ", "Tabelle Tabellen ", "a, ", ",\n"])(
+    "compares a repeated %j in linear time",
     (unit) => {
       const scaling = measureScaling({
         build: (size) => unit.repeat(Math.ceil(size / unit.length)),

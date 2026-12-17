@@ -3754,10 +3754,11 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   substantive text, including a decision's stored reason. Shared ordinary usage verbs alone do not
   qualify a Coding fact. A name below three characters, such as `CI`, `DB` or `Go`, is never
   evidence on its own. Its meaning depends on the sentence around it, and no field of a record states
-  that meaning. Reading it from the wording was tried and rejected: each reviewed
-  version delivered an unrelated memory or lost the right one for some ordinary sentence. "Explain CI" therefore finds nothing by word overlap.
-  "Explain the CI deployment" finds the memory by its longer word, and semantic recall finds one
-  where an embedder is set up.
+  that meaning. Reading it from the wording was tried and rejected: each reviewed version delivered
+  an unrelated memory or lost the right one for some ordinary sentence. "Explain CI" therefore finds
+  nothing by word overlap.
+  "Explain the CI deployment" finds the memory by its longer word. Coding recall passes no
+  semantic scores to retrieval, so an embedder configured elsewhere does not change this.
   Retrieval decides validity before its bounded read (one window of records valid at its clock,
   one of expired records read only to omit them), and semantic recall reads only the valid window.
   "Valid at" is one vault condition, started and not ended, so a memory that starts later or has
