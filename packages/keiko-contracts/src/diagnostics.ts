@@ -48,7 +48,7 @@ import {
   type SupportReportAvailabilityReason,
 } from "./support-report-policy.js";
 import { MAX_SUPPORT_REPORT_BYTES } from "./support-report.js";
-import { isInPlaceWorkspaceId } from "./task-workspace.js";
+import { isInPlaceWorkspaceId } from "./task-workspace-primitives.js";
 import { isGitWireUnavailableReason, type GitWireUnavailableReason } from "./git-repository.js";
 import { SELECTED_SCOPE_KINDS } from "./connected-context.js";
 import type { ChatConnectedScope } from "./bff-wire.js";

@@ -865,6 +865,7 @@
     "keiko-contracts/support-report-policy",
     "keiko-contracts/support-report-producer",
     "keiko-contracts/task-workspace",
+    "keiko-contracts/task-workspace-primitives",
     "keiko-contracts/text-safety",
     "keiko-contracts/tools",
     "keiko-contracts/ui-launch",
