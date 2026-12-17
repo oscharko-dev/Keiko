@@ -21,7 +21,7 @@ export const REUSABLE_COVERAGE_ARTIFACTS = Object.freeze([
   "coverage-report-ui",
 ]);
 
-const RUN_ID = /^[1-9][0-9]{0,19}$/u;
+const RUN_ID = /^[1-9]\d{0,19}$/u;
 
 /**
  * Decide from the run's artifact list whether every expected artifact can still be downloaded.
