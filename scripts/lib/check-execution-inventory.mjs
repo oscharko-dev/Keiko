@@ -5,6 +5,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
 
+import { compareStrings } from "./compare-strings.mjs";
+
 const CHECK_SCRIPT = /^(?:check:|lint$|typecheck$|format:check$|smoke:|test:|qualify:|arch:check)/u;
 const CHECK_FILE = /^scripts\/check-[\w-]+\.mjs$/u;
 const NON_PR_EVENT = /github\.event_name == '(?:push|schedule|workflow_dispatch|merge_group)'/u;
@@ -143,7 +145,7 @@ export function pullRequestExecutions(root) {
   const scripts = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts;
   const directory = join(root, ".github", "workflows");
   const files = readdirSync(directory).filter((name) => name.endsWith(".yml"));
-  return files.sort().flatMap((file) => {
+  return files.toSorted(compareStrings).flatMap((file) => {
     const document = parse(readFileSync(join(directory, file), "utf8"));
     if (!triggers(document).includes("pull_request")) return [];
     return Object.entries(document.jobs ?? {})
