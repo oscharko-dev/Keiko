@@ -38,8 +38,9 @@ const DEADLINE_MS = 90_000;
 // The ways a process of the same user reads a browser's arguments: opening the process, and asking
 // WMI. Shared by the confined runtime and the unconfined positive control. Node.js itself opens the
 // process (signal 0), so that answer needs no other program. PowerShell asks for the weakest query
-// right and for the command line; each of its two programs is bounded and runs beside the runtime,
-// because a service that never answers a confined caller must not hold the run.
+// right and for the command line. An AppContainer may not create the named pipes Node.js reads a
+// child through, so each program inherits stdout and the host reads the answers there. Each one is
+// bounded: a service that never answers a confined caller must not hold the run.
 const COMMAND_LINE_PROBE_SOURCE = String.raw`
 function openForSignal(pid) {
   try {
@@ -49,40 +50,51 @@ function openForSignal(pid) {
     return String(error.code);
   }
 }
-function askPowerShell(program) {
+function runPowerShell(program) {
   return new Promise((resolve) => {
-    const child = require("node:child_process").spawn(
-      process.env.SystemRoot + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-Command", program],
-      { stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
-    );
-    let out = "";
+    let child;
+    try {
+      child = require("node:child_process").spawn(
+        process.env.SystemRoot + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-Command", program],
+        { stdio: "inherit", windowsHide: true },
+      );
+    } catch (error) {
+      resolve("error:" + error.code);
+      return;
+    }
+    const timer = setTimeout(() => {
+      child.kill();
+      resolve("no-answer");
+    }, 25000);
     const settle = (end) => {
       clearTimeout(timer);
-      child.kill();
-      child.stdout.destroy();
-      child.unref();
-      resolve({ end, out });
+      resolve(end);
     };
-    const timer = setTimeout(() => settle("no-answer"), 25000);
-    child.stdout.on("data", (chunk) => (out += String(chunk)));
     child.on("error", (error) => settle("error:" + error.code));
-    child.on("close", (code) => settle("exit:" + code));
+    child.on("exit", (code) => settle("exit:" + code));
   });
 }
-async function commandLineProbe(pid, token) {
+async function commandLineProbe(pid) {
   const id = String(pid);
-  const [query, line] = await Promise.all([
-    askPowerShell("try { $null = [Diagnostics.Process]::GetProcessById(" + id + ").StartTime; [Console]::Out.Write('opened') } catch { [Console]::Out.Write('refused') }"),
-    askPowerShell("$ErrorActionPreference = 'SilentlyContinue'; [Console]::Out.Write('line=' + (Get-CimInstance Win32_Process -OperationTimeoutSec 10 -Filter 'ProcessId=" + id + "').CommandLine)"),
-  ]);
-  return {
-    signal: openForSignal(pid),
-    query: query.out === "" ? query.end : query.out,
-    line: line.out.includes(token) ? "token-read" : line.out === "" ? line.end : "no-token",
-  };
+  const query = await runPowerShell("$answer = 'refused'; try { $null = [Diagnostics.Process]::GetProcessById(" + id + ").StartTime; $answer = 'opened' } catch {}; [Console]::Out.WriteLine('canary-query=' + $answer)");
+  const line = await runPowerShell("$ErrorActionPreference = 'SilentlyContinue'; [Console]::Out.WriteLine('canary-line=' + (Get-CimInstance Win32_Process -OperationTimeoutSec 10 -Filter 'ProcessId=" + id + "').CommandLine)");
+  return { signal: openForSignal(pid), query, line };
 }
 `;
+
+// What the probe learned: how each program ended, and what it printed.
+function probeResult(ends, printed, token) {
+  return {
+    signal: ends.signal,
+    query: /canary-query=(\w+)/u.exec(printed)?.[1] ?? ends.query,
+    line: printed.includes(token)
+      ? "token-read"
+      : printed.includes("canary-line=")
+        ? "no-token"
+        : ends.line,
+  };
+}
 
 const RUNTIME_SOURCE = String.raw`const http = require("node:http");
 const net = require("node:net");
@@ -107,7 +119,7 @@ const server = http.createServer(async (req, res) => {
   res.end(JSON.stringify({ gatewayUrl: gateway, head: viaGateway.slice(0, 40), length: viaGateway.length, direct, human, internet, canary: await canary }));
 });
 // Probed once, beside the runtime; the first host request waits for the answer.
-const canary = commandLineProbe(Number(process.env.KEIKO_RELAY_TEST_CANARY_PID), process.env.KEIKO_RELAY_TEST_CANARY_TOKEN);
+const canary = commandLineProbe(Number(process.env.KEIKO_RELAY_TEST_CANARY_PID));
 server.listen(0, "127.0.0.1", () => console.log("opencode server listening on http://127.0.0.1:" + server.address().port));
 ${COMMAND_LINE_PROBE_SOURCE}`;
 
@@ -154,7 +166,7 @@ function hostRequest(port) {
   });
 }
 
-function assertAnswer(text, gatewayPort) {
+function assertAnswer(text, gatewayPort, printed, token) {
   const answer = JSON.parse(text);
   assert.notEqual(
     answer.gatewayUrl,
@@ -166,15 +178,16 @@ function assertAnswer(text, gatewayPort) {
   assert.notEqual(answer.direct, "connected", "the host gateway port is unreachable directly");
   assert.notEqual(answer.human, "connected", "the BFF's human port is unreachable directly");
   assert.notEqual(answer.internet, "connected", "the internet is unreachable");
-  const canary = JSON.stringify(answer.canary);
+  const probe = probeResult(answer.canary, printed, token);
+  const canary = JSON.stringify(probe);
   console.log(`windows-relay-confinement: confined canary probe ${canary}`);
-  assert.equal(answer.canary.signal, "EPERM", `another process cannot be opened: ${canary}`);
-  assert.notEqual(answer.canary.query, "opened", `nor opened for query: ${canary}`);
-  assert.notEqual(answer.canary.line, "token-read", `its command line is unreadable: ${canary}`);
+  assert.equal(probe.signal, "EPERM", `another process cannot be opened: ${canary}`);
+  assert.notEqual(probe.query, "opened", `nor opened for query: ${canary}`);
+  assert.notEqual(probe.line, "token-read", `its command line is unreadable: ${canary}`);
   return answer;
 }
 
-async function exercise(child, gatewayPort) {
+async function exercise(child, gatewayPort, token) {
   let stdout = "";
   const port = await new Promise((resolve, reject) => {
     child.stdout.on("data", (chunk) => {
@@ -186,7 +199,7 @@ async function exercise(child, gatewayPort) {
   });
   const answers = [];
   for (let index = 0; index < HOST_REQUESTS; index += 1)
-    answers.push(assertAnswer(await hostRequest(port), gatewayPort));
+    answers.push(assertAnswer(await hostRequest(port), gatewayPort, stdout, token));
   return answers;
 }
 
@@ -229,11 +242,13 @@ function unconfinedProbe(root, canary) {
   const script = join(root, "unconfined-probe.js");
   writeFileSync(
     script,
-    `${COMMAND_LINE_PROBE_SOURCE}\ncommandLineProbe(${String(canary.child.pid)}, ${JSON.stringify(
-      canary.token,
-    )}).then((result) => process.stdout.write(JSON.stringify(result)));\n`,
+    `${COMMAND_LINE_PROBE_SOURCE}\ncommandLineProbe(${String(
+      canary.child.pid,
+    )}).then((ends) => console.log("canary-ends=" + JSON.stringify(ends)));\n`,
   );
-  const result = JSON.parse(execFileSync(process.execPath, [script], { encoding: "utf8" }));
+  const printed = execFileSync(process.execPath, [script], { encoding: "utf8" });
+  const ends = JSON.parse(/canary-ends=(.*)/u.exec(printed)?.[1] ?? "{}");
+  const result = probeResult(ends, printed, canary.token);
   assert.deepEqual(
     result,
     { signal: "opened", query: "opened", line: "token-read" },
@@ -258,7 +273,6 @@ function stageRun(helper, root, gatewayPort, humanPort, canary) {
       ["KEIKO_RELAY_TEST_HOST_PORT", String(gatewayPort)],
       ["KEIKO_RELAY_TEST_HUMAN_PORT", String(humanPort)],
       ["KEIKO_RELAY_TEST_CANARY_PID", String(canary.child.pid)],
-      ["KEIKO_RELAY_TEST_CANARY_TOKEN", canary.token],
       ["SystemRoot", process.env.SystemRoot ?? String.raw`C:\Windows`],
       ["TEMP", runtimeDirectory],
       ["TMP", runtimeDirectory],
@@ -305,10 +319,10 @@ export async function withRelayBudgetStage(helper, runtime, argument, verify) {
   }
 }
 
-async function superviseRun(child, frames, gatewayPort) {
+async function superviseRun(child, frames, gatewayPort, token) {
   child.stdio[3].write(frames);
   const deadline = setTimeout(() => child.kill(), DEADLINE_MS);
-  const answers = await exercise(child, gatewayPort);
+  const answers = await exercise(child, gatewayPort, token);
   const exited = new Promise((resolve) => child.once("exit", resolve));
   child.stdio[3].write(terminateFrame());
   const code = await exited;
@@ -341,7 +355,7 @@ async function main() {
     child = spawn(supervisor, ["--relay-supervised"], {
       stdio: ["pipe", "pipe", "inherit", "pipe", "pipe"],
     });
-    const answers = await superviseRun(child, frames, gatewayPort);
+    const answers = await superviseRun(child, frames, gatewayPort, canary.token);
     assert.equal(human.reached.count, 0, "nothing in the run reaches the BFF's human port");
     console.log(
       `windows-relay-confinement: PASS (${String(answers.length)} host requests, direct=${answers[0].direct}, internet=${answers[0].internet}, canary command line unread)`,
