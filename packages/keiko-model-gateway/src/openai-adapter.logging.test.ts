@@ -7,7 +7,7 @@
 //
 // Hermetic: `fetchImpl` is injected on every request, so no socket is opened and no DNS resolved.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { gatewayCatalogAdvertisement } from "./__fixtures__/toolCatalog.js";
 import { OpenAiAdapter } from "./openai-adapter.js";
 import {
@@ -80,10 +80,9 @@ function successBody(): unknown {
 
 describe("OpenAiAdapter.call — activity log", () => {
   // FAILS BEFORE / PASSES AFTER: before this change `AdapterDeps` had no `log` field, so this
-  // case would not even compile. After the fix, a real (fetch-mocked) chat call emits exactly one
-  // `chat.request.dispatch` line, before the transport is entered, naming the endpoint, model,
-  // message count, body size and deadline — never the prompt content.
-  it("writes chat.request.dispatch with the expected fields before the transport is entered", async () => {
+  // case would not even compile. The connected transport emits one dispatch line for the prepared
+  // request, including the endpoint digest, model, message count, body size and deadline.
+  it("writes the prepared dispatch fields before handing the body to the provider", async () => {
     const log = recorder();
     let opsAtDispatch: readonly string[] = ["<transport never entered>"];
     const fetchImpl: typeof fetch = () => {
@@ -98,11 +97,7 @@ describe("OpenAiAdapter.call — activity log", () => {
     });
     const result = await adapter.call(REQUEST, CONFIG);
     expect(result.content).toBe("pong");
-    // The attempt line is already written by the time the socket work starts — the whole point of
-    // an attempt line is that it does not wait for the call to return. `http.ts`'s own pre-flight
-    // lines (planning, started) may already have joined it by the time `fetchImpl` itself runs;
-    // what matters is that the chat-layer line leads them, not that it is alone.
-    expect(opsAtDispatch[0]).toBe("chat.request.dispatch");
+    expect(opsAtDispatch.filter((op) => op === "chat.request.dispatch")).toHaveLength(1);
     const dispatch = eventFor(log.events, "chat.request.dispatch");
     expect(dispatch.level).toBe("info");
     expect(dispatch.category).toBe("gateway");
@@ -130,6 +125,55 @@ describe("OpenAiAdapter.call — activity log", () => {
       timeoutMs: 12_000,
       stream: false,
     });
+  });
+
+  it("serializes the final refreshed body once and reports its output grant", async () => {
+    const log = recorder();
+    let sentBody: string | undefined;
+    const fetchImpl: typeof fetch = (_url, init): Promise<Response> => {
+      if (typeof init?.body !== "string") throw new TypeError("Expected the serialized body");
+      sentBody = init.body;
+      return Promise.resolve(jsonResponse(successBody()));
+    };
+    const adapter = new OpenAiAdapter({
+      fetchImpl,
+      requestId: "refreshed-request",
+      costClass: "low",
+      log: log.sink,
+    });
+    const serialize = vi.spyOn(JSON, "stringify");
+    try {
+      await adapter.call(
+        {
+          ...REQUEST,
+          maxOutputTokens: 512,
+          refreshAttemptMessages: (messages) => messages.slice(-1),
+          attemptAdmission: () => ({ maxOutputTokens: 32, settle: vi.fn() }),
+        },
+        CONFIG,
+      );
+      const requestBodies = serialize.mock.calls.filter(([input]) => {
+        const value: unknown = input;
+        return (
+          typeof value === "object" &&
+          value !== null &&
+          "model" in value &&
+          value.model === CONFIG.modelId &&
+          "messages" in value
+        );
+      });
+      expect(requestBodies).toHaveLength(1);
+    } finally {
+      serialize.mockRestore();
+    }
+    if (sentBody === undefined) throw new TypeError("Provider did not receive a body");
+    expect(eventFor(log.events, "chat.request.dispatch").extra).toMatchObject({
+      bodyBytes: Buffer.byteLength(sentBody, "utf8"),
+      messageCount: 1,
+      maxOutputTokens: 32,
+    });
+    expect(JSON.parse(sentBody)).toMatchObject({ messages: [REQUEST.messages[1]], max_tokens: 32 });
+    expect(sentBody).not.toContain("be terse");
   });
 
   it("records only a digest of the dispatch endpoint", async () => {

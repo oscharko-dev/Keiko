@@ -60,7 +60,9 @@ import {
   isVersionEndpointCurl,
   RELEASE_VERSION_IS_PRERELEASE,
   NO_REGISTRY_TOKEN_ENV,
+  ACTIVE_NPM_PUBLISHER_OIDC_ENV,
   assertReleaseBuildPresent,
+  expectNoPublicationSideEffect,
 } from "./support/release-publish-pipeline-harness.mjs";
 
 beforeAll(assertReleaseBuildPresent);
@@ -73,6 +75,284 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
 
     afterEach(() => {
       lastRun = undefined;
+    });
+
+    it("refuses a staged root digest that disagrees with the verified artifact", () => {
+      lastRun = runPublish({
+        npmBody: npmStub("", { failOnPublish: true }),
+        initState: { published: false },
+        qualificationEnv: { KEIKO_NPM_PRODUCT_SHA256: "f".repeat(64) },
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain("does not match the staged release digest");
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    it("refuses local root bytes and matching receipts without a verified tagged workflow run", () => {
+      lastRun = runPublish({
+        npmBody: npmStub("", { failOnPublish: true }),
+        initState: { published: false },
+        qualificationEnv: { KEIKO_NPM_RELEASE_RUN_ID: undefined },
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain(
+        "stable latest requires an authorized tagged npm qualification run",
+      );
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    it.each([
+      [
+        "foreign commit",
+        { run: { head_sha: "f".repeat(40) } },
+        "does not match the authorized release workflow",
+      ],
+      [
+        "unauthorized run",
+        { jobs: { authorization: { conclusion: "skipped" } } },
+        "did not authorize and stage its npm root",
+      ],
+      [
+        "failed latest authorization",
+        { laterFailedAuthorization: true },
+        "did not authorize and stage its npm root",
+      ],
+      [
+        "a job newer than the run snapshot",
+        { laterFailedAuthorization: true, run: { run_attempt: 1 } },
+        "qualification run changed attempt",
+      ],
+      [
+        "a new attempt during artifact verification",
+        { afterRunAttempt: 2 },
+        "qualification run changed attempt",
+      ],
+      [
+        "foreign artifact",
+        { archive: { metadata: { workflow_run: { id: 1 } } } },
+        "has no verified identity in the tagged run",
+      ],
+      [
+        "wrong native attempt",
+        { receiptAttempts: { "windows-x64": 2 }, jobs: { "windows-x64": { run_attempt: 1 } } },
+        "no unique successful native receipt for windows-x64",
+      ],
+      [
+        "failed latest native attempt",
+        { laterFailedTarget: "windows-x64" },
+        "no unique successful native receipt for windows-x64",
+      ],
+      [
+        "failed customer-shape job",
+        { jobs: { customerShape: { conclusion: "failure" } } },
+        "qualification did not succeed for Qualify staged Coding Workbench on customer shape",
+      ],
+      [
+        "failed macOS native boundary",
+        { jobs: { nativeBoundary: { conclusion: "failure" } } },
+        "qualification did not succeed for Prove the macOS native boundary",
+      ],
+      [
+        "tampered archive",
+        { archive: { tamper: true } },
+        "does not match GitHub's artifact identity",
+      ],
+    ])(
+      "refuses npm qualification with %s before any publication",
+      (_case, npmQualificationOptions, message) => {
+        lastRun = runPublish({
+          npmBody: npmStub("", { failOnPublish: true }),
+          initState: { published: false },
+          npmQualificationOptions,
+        });
+        expect(lastRun.status).toBe(1);
+        expect(lastRun.stderr).toContain(message);
+        expectNoPublicationSideEffect(lastRun.calls);
+      },
+    );
+
+    it.each(["local", "hosted"])(
+      "refuses the %s publisher when another transaction owns the shared npm publication",
+      (mode) => {
+        const hosted = mode === "hosted";
+        lastRun = runPublish({
+          npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+          initState: { published: false, npmPublicationReserved: true },
+          npmQualificationOptions: hosted
+            ? { run: { status: "in_progress", conclusion: null }, oidc: {} }
+            : {},
+          qualificationEnv: hosted ? ACTIVE_NPM_PUBLISHER_OIDC_ENV : {},
+        });
+        expect(lastRun.status).toBe(1);
+        expect(lastRun.stderr).toContain("npm publication is already reserved");
+        expectNoPublicationSideEffect(lastRun.calls);
+      },
+    );
+
+    it("refuses a local invocation while its qualified tagged publisher is active", () => {
+      lastRun = runPublish({
+        npmBody: npmStub("", { failOnPublish: true }),
+        initState: { published: false },
+        npmQualificationOptions: { run: { status: "in_progress", conclusion: null } },
+        qualificationEnv: { GITHUB_ACTIONS: "true", GITHUB_RUN_ID: "59170004561" },
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain(
+        "local stable npm recovery requires a completed tagged release run",
+      );
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    it.each([
+      ["wrong job", { claim: { check_run_id: "123" } }],
+      ["wrong attempt", { claim: { run_attempt: "3" } }],
+      ["wrong signing key", { wrongKey: true }],
+    ])("refuses an active publisher proof with the %s before any publication", (_case, oidc) => {
+      lastRun = runPublish({
+        npmBody: npmStub("", { failOnPublish: true }),
+        initState: { published: false },
+        npmQualificationOptions: { run: { status: "in_progress", conclusion: null }, oidc },
+        qualificationEnv: ACTIVE_NPM_PUBLISHER_OIDC_ENV,
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain(
+        "local stable npm recovery requires a completed tagged release run",
+      );
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    it("refuses local recovery from a completed run while another publisher on the tag is active", () => {
+      lastRun = runPublish({
+        npmBody: npmStub("", { failOnPublish: true }),
+        initState: { published: false },
+        npmQualificationOptions: {
+          otherRuns: [{ id: 4943, head_branch: `v${RELEASE_VERSION}`, status: "in_progress" }],
+        },
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain("blocked by an active tagged release publisher");
+      expectNoPublicationSideEffect(lastRun.calls);
+      expect(lastRun.state.npmPublicationEvents).toEqual(["acquired", "released"]);
+      expect(lastRun.state.npmPublicationRefs).toEqual({});
+    });
+
+    it.each(["acquired", "released"])(
+      "recovers when the reservation was %s but GitHub lost the acknowledgement",
+      (operation) => {
+        lastRun = runPublish({
+          npmBody: npmStub(passthroughViewBody()),
+          initState: { published: false, npmPublicationLostAck: operation },
+        });
+        expect(lastRun.status, lastRun.stderr).toBe(0);
+        expect(lastRun.state.npmPublicationEvents).toEqual(["acquired", "released"]);
+        expect(lastRun.state.npmPublicationRefs).toEqual({});
+        expect(lastRun.calls.some((line) => line.startsWith('npm ["publish"'))).toBe(true);
+      },
+    );
+
+    it("retains the reservation after an accepted npm publish remains unresolved and refuses a later publisher", () => {
+      lastRun = runPublish({
+        npmBody: npmStub('if (argv.includes("dist-tags.latest")) process.exit(0);'),
+        initState: { published: false, versionVisibleAfterAttempts: 100 },
+        npmQualificationOptions: { run: { status: "in_progress", conclusion: null }, oidc: {} },
+        qualificationEnv: { ...NO_REGISTRY_TOKEN_ENV, ...ACTIVE_NPM_PUBLISHER_OIDC_ENV },
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.state.published).toBe(true);
+      expect(lastRun.stderr).toContain("retaining npm publication reservation");
+      expect(lastRun.state.npmPublicationEvents).toEqual(["acquired"]);
+      expect(Object.keys(lastRun.state.npmPublicationRefs)).toHaveLength(3);
+
+      const laterRun = runPublish({
+        npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+        initState: lastRun.state,
+      });
+      expect(laterRun.status).toBe(1);
+      expect(laterRun.stderr).toContain("npm publication is already reserved");
+      expectNoPublicationSideEffect(laterRun.calls);
+      expect(laterRun.state.npmPublicationRefs).toEqual(lastRun.state.npmPublicationRefs);
+    });
+
+    it("retains the reservation after a dist-tag write cannot be verified", () => {
+      lastRun = runPublish({
+        npmBody: npmStub('if (argv.includes("dist-tags.latest")) process.exit(0);', {
+          failOnPublish: true,
+        }),
+        initState: { published: true, tagged: false },
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.state.tagged).toBe(true);
+      expect(lastRun.stderr).toContain("retaining npm publication reservation");
+      expect(lastRun.state.npmPublicationEvents).toEqual(["acquired"]);
+      expect(Object.keys(lastRun.state.npmPublicationRefs)).toHaveLength(3);
+    });
+
+    it("releases a verified idempotent recovery at the existing latest version", () => {
+      lastRun = runPublish({
+        npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+        initState: { published: true, tagged: true },
+      });
+      expect(lastRun.status, lastRun.stderr).toBe(0);
+      expect(lastRun.state.npmPublicationEvents).toEqual(["acquired", "released"]);
+      expect(lastRun.state.npmPublicationRefs).toEqual({});
+      expect(lastRun.calls.some((line) => line.startsWith('npm ["publish"'))).toBe(false);
+      expect(lastRun.calls.some((line) => line.startsWith('npm ["dist-tag","add"'))).toBe(false);
+    });
+
+    it("refuses a completed older recovery before moving latest backwards", () => {
+      const newer = `${Number(RELEASE_VERSION.split(".")[0]) + 1}.0.0`;
+      lastRun = runPublish({
+        npmBody: npmStub(
+          `if (argv.includes("dist-tags.latest")) { process.stdout.write(${JSON.stringify(newer)}); process.exit(0); }`,
+          { failOnPublish: true },
+        ),
+        initState: { published: true, tagged: true, publicationObservedLatest: newer },
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain("npm latest already points to a newer stable release");
+      expect(lastRun.state.npmPublicationEvents).toEqual(["acquired", "released"]);
+      expect(lastRun.state.npmPublicationRefs).toEqual({});
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    it.each([null, "2.0.0-beta.1"])(
+      "refuses an indeterminate latest order (%s) before any publication",
+      (publicationObservedLatest) => {
+        lastRun = runPublish({
+          npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+          initState: { published: true, tagged: true, publicationObservedLatest },
+        });
+        expect(lastRun.status).toBe(1);
+        expect(lastRun.stderr).toContain("npm latest could not be ordered");
+        expect(lastRun.state.npmPublicationEvents).toEqual(["acquired", "released"]);
+        expect(lastRun.state.npmPublicationRefs).toEqual({});
+        expectNoPublicationSideEffect(lastRun.calls);
+      },
+    );
+
+    it("refuses a native receipt for different root bytes before any publication", () => {
+      lastRun = runPublish({
+        npmBody: npmStub("", { failOnPublish: true }),
+        initState: { published: false },
+        npmReceiptOverrides: { "macos-arm64": { productSha256: "f".repeat(64) } },
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain(
+        "an npm runtime receipt does not match the exact staged release",
+      );
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    it("refuses a registry version with different bytes before any publication", () => {
+      lastRun = runPublish({
+        npmBody: npmStub("", { failOnPublish: true }),
+        initState: { published: true, tagged: true, publishedIntegrity: "sha512-other" },
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain(
+        "registry integrity does not match the qualified root tarball",
+      );
+      expectNoPublicationSideEffect(lastRun.calls);
     });
 
     it("refuses a stable latest publish whose GitHub release carries no downloads", () => {
@@ -952,16 +1232,39 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       lastRun = runPublish({
         npmBody,
         initState: { published: false },
-        qualificationEnv: NO_REGISTRY_TOKEN_ENV,
+        qualificationEnv: {
+          ...NO_REGISTRY_TOKEN_ENV,
+          ...ACTIVE_NPM_PUBLISHER_OIDC_ENV,
+          KEIKO_NPM_PRODUCT_SHA256: undefined,
+        },
+        npmQualificationOptions: {
+          run: { status: "in_progress", conclusion: null },
+          oidc: {},
+          receiptAttempts: { "macos-x64": 2, "windows-x64": 2 },
+        },
       });
 
       expect(lastRun.status).toBe(0);
       expect(lastRun.stdout).toContain(`PUBLISH ${RELEASE_SPEC}`);
       expect(lastRun.stdout).toContain(`PASS - ${RELEASE_SPEC} published as latest`);
       const publishLine = lastRun.calls.find((l) => l.startsWith('npm ["publish"'));
-      expect(publishLine).toBeDefined();
+      expect(publishLine).toMatch(/npm \["publish","[^"]*keiko-root\.tgz",/u);
+      expect(lastRun.calls.some((line) => line.startsWith('npm ["run","prepack"'))).toBe(false);
+      expect(lastRun.calls.some((line) => line.startsWith('npm ["pack"'))).toBe(false);
+      expect(lastRun.calls.filter((line) => line.includes('"--config","-"'))).toHaveLength(6);
+      expect(lastRun.calls.join("\n")).not.toContain("actions-store.example.invalid");
+      expect(lastRun.calls.join("\n")).not.toContain("synthetic-publisher-request");
       // Where the OIDC endpoint exists, the publish attests provenance — and only there.
       expect(publishLine).toContain('"--provenance"');
+      expect(lastRun.state.npmPublicationEvents).toEqual(["acquired", "released"]);
+      expect(lastRun.state.npmPublicationRefs).toEqual({});
+      const reservationCalls = lastRun.calls.filter((line) =>
+        line.startsWith('gh ["api","graphql"'),
+      );
+      expect(reservationCalls).toHaveLength(2);
+      const publishIndex = lastRun.calls.indexOf(publishLine);
+      expect(lastRun.calls.indexOf(reservationCalls[0])).toBeLessThan(publishIndex);
+      expect(lastRun.calls.lastIndexOf(reservationCalls[1])).toBeGreaterThan(publishIndex);
       // The whole point of this scenario: no dist-tag WRITE was needed or attempted.
       expect(lastRun.calls.some((l) => l.startsWith('npm ["dist-tag","add"'))).toBe(false);
     });

@@ -254,11 +254,13 @@ describe("production OpenCode activation", () => {
     );
 
     expect(result.unavailableReason).toBe("payload-missing");
+    const correlationId = activity[0]?.correlationId;
+    expect(correlationId).toMatch(/^[a-f0-9-]{36}$/u);
     expect(activity).toEqual([
       {
         category: "process",
         op: "coding-runtime.dev-lane.refused",
-        correlationId: UNKNOWN_CORRELATION_ID,
+        correlationId,
         level: "warn",
         errorKind: "unavailable",
         extra: {
@@ -274,7 +276,7 @@ describe("production OpenCode activation", () => {
       formatActivityLogProofLine(activity[0] ?? {}),
     );
     expect(refusedProof).toMatchObject({
-      correlationId: UNKNOWN_CORRELATION_ID,
+      correlationId,
       lane: "dev-checkout",
       reason: "payload-missing",
     });
@@ -572,15 +574,15 @@ describe("production OpenCode activation", () => {
     expect(result.unavailableReason).toBeUndefined();
     expect(result.ports?.backend).toBeDefined();
     expect(result.ports?.secureWorkspaceTextRead).toBeDefined();
-    expect(activity).toHaveLength(1);
-    const [event] = activity;
+    expect(activity).toHaveLength(2);
+    const [event, verdict] = activity;
     if (event === undefined) throw new Error("dev-lane-activation-log-missing");
     expect(event).toMatchObject({
       category: "process",
       op: "coding-runtime.dev-lane.activated",
-      correlationId: UNKNOWN_CORRELATION_ID,
       extra: { lane: "dev-checkout", target: "windows-x64" },
     });
+    expect(event.correlationId).toMatch(/^[a-f0-9-]{36}$/u);
     expect(event.extra?.runtimeSupervisorSha256).toMatch(/^[a-f0-9]{64}$/u);
     expect(event.extra?.secureReadByteCap).toBe(1_048_576);
     expect(event.extra?.secureReadHelperSha256).toMatch(/^[a-f0-9]{64}$/u);
@@ -589,11 +591,17 @@ describe("production OpenCode activation", () => {
       formatActivityLogProofLine(event),
     );
     expect(activatedProof).toMatchObject({
-      correlationId: UNKNOWN_CORRELATION_ID,
+      correlationId: event.correlationId,
       lane: "dev-checkout",
       target: "windows-x64",
       evidenceClass: "functional-not-platform-qualified",
     });
+    expect(
+      expectActivityLogProof(
+        "coding-runtime.workbench-activation.emitted-line",
+        formatActivityLogProofLine(verdict ?? {}),
+      ),
+    ).toMatchObject({ correlationId: event.correlationId, outcome: "activated" });
   });
 
   // #4068 (ADR-0043 D21): the verified supervisor confines a Windows run itself, as the signed-in

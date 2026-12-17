@@ -978,6 +978,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "filePreview.refreshStatus.reloaded": "Neu geladen",
   "filePreview.refreshStatus.failed": "Aktualisierung fehlgeschlagen",
   "filePreview.openInEditor": "Im Editor öffnen",
+  "filePreview.editorOpenRefused": "Der Editor konnte diese Datei nicht öffnen.",
   "filePreview.closePreview": "Vorschau schließen",
   "filePreview.loadingState": "Vorschau wird geladen…",
   "filePreview.retry": "Erneut versuchen",
@@ -3397,6 +3398,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.diffLayoutUnified": "Untereinander",
   "githubResults.diffLayoutSplit": "Nebeneinander",
   "githubResults.diffFiles": "Dateien in diesem Diff",
+  "githubResults.diffJumpToFile": "Zur Datei",
   "githubResults.diffChanges": "Änderungen",
   "githubResults.diffRawText": "Diff-Text",
   "githubResults.diffFileMode": "Der Dateimodus von {path} wurde von {from} auf {to} geändert.",
@@ -3457,6 +3459,17 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.connectors.jiraAdministrationHelp":
     "Änderungen an gemeinsamer Jira-Konfiguration, etwa Masken und Monitoring, für diesen ausgewählten Pod gesondert erlauben. Gewöhnliche Jira-Schreibaktionen folgen weiterhin dem gewählten Modus. Vollzugriff aktiviert die Instanzverwaltung nicht; Jiras eigene Berechtigungen gelten weiterhin.",
   "chat.connectors.manage": "Verwalten",
+  "chat.connectors.mcpUnavailable":
+    "Diese Laufzeit kann keine eingerichteten MCP-Server verwenden.",
+  "chat.connectors.mcpMappedChecking":
+    "Keiko prüft, welche MCP-Server diese Laufzeit verwenden kann…",
+  "chat.connectors.mcpMappedNamedTools": "Füge in den MCP-Einstellungen benannte Tools hinzu.",
+  "chat.connectors.mcpMappedNameTooLong":
+    "Wähle in den MCP-Einstellungen kürzere Tool-Namen oder benenne den Server um.",
+  "chat.connectors.mcpMappedNameUnsupported":
+    "Benenne den Server in den MCP-Einstellungen um, damit sein Name nicht mit keiko_ beginnt.",
+  "chat.connectors.mcpMappedServerMissing":
+    "Prüfe in den MCP-Einstellungen, ob der Server aktiviert ist.",
   "chat.connectors.noServers": "Keine MCP-Server eingerichtet",
   "chat.connectors.mcpLoadFailed": "MCP-Server konnten nicht geladen werden.",
   "chat.connectors.jiraAdministrationWaiting":
@@ -5929,13 +5942,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.removedBody":
     "Die Erinnerung ist gelöscht. Kein neuer Chat und keine neue Aufgabe nutzt sie.",
   "memory.liveCodingSessionKeeps":
-    "Eine laufende Coding-Aufgabe hat diese Erinnerung schon erhalten. Bis ihr Lauf endet, kann sie den Text in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
+    "Eine laufende Coding-Aufgabe hat diese Erinnerung schon erhalten. Sie kann den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench stoppen.",
   "memory.liveCodingSessionKeepsMany":
-    "Eine laufende Coding-Aufgabe hat einige dieser Erinnerungen schon erhalten. Bis ihr Lauf endet, kann sie den Text in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
+    "Eine laufende Coding-Aufgabe hat einige dieser Erinnerungen schon erhalten. Sie kann den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench stoppen.",
   "memory.liveCodingSessionMayKeep":
-    "Eine laufende Coding-Aufgabe hat diese Erinnerung möglicherweise schon erhalten. Bis ihr Lauf endet, kann sie den Text dann in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
+    "Falls eine laufende Coding-Aufgabe diese Erinnerung schon erhalten hat, kann sie den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench stoppen.",
   "memory.liveCodingSessionMayKeepMany":
-    "Eine laufende Coding-Aufgabe hat einige dieser Erinnerungen möglicherweise schon erhalten. Bis ihr Lauf endet, kann sie den Text dann in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
+    "Falls eine laufende Coding-Aufgabe einige dieser Erinnerungen schon erhalten hat, kann sie den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench stoppen.",
   "memoria.notFoundTitle": "Erinnerung nicht gefunden",
   "memoria.notFoundBody":
     "Diese Erinnerung wurde möglicherweise gelöscht. Öffne stattdessen eine Erinnerung aus der Liste.",
@@ -6039,6 +6052,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.dialog.editConflict":
     "Diese Erinnerung wurde während der Bearbeitung geändert. Dein Entwurf ist noch da. Kopiere ihn, bevor du die aktuelle Erinnerung erneut öffnest.",
   "memoria.dialog.saving": "Speichere…",
+  "memoria.dialog.confirmedCorrectionRefused":
+    "Keiko konnte diese Korrektur für die bestätigte Erinnerung nicht speichern.",
+  "memoria.dialog.returnToMemory": "Zurück zur Erinnerung",
   "memoria.dialog.bodyRequired": "Text darf nicht leer sein.",
   "memoria.settings.budget": "Erinnerungskontext-Budget",
   "memoria.settings.budgetUnit": "Token",

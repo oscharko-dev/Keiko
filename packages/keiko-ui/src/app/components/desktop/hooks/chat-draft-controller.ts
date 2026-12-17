@@ -1,4 +1,5 @@
 import type { PrivateDraftSurface } from "@/lib/chat-draft-api";
+import type { CodingWorkbenchHandoffResolution } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { dirty, newEntry, type DraftEntry } from "./chat-draft-state";
 import type { ChatDraftActions } from "./chat-draft-runtime";
@@ -101,6 +102,15 @@ export class ChatDraftController {
     const editVersion = this.entry(chatId).editVersion;
     return this.forEntry(chatId, (actions) => actions.restoreSaved(chatId, editVersion));
   }
+  commitHandoff(
+    key: string,
+    previousText: string,
+    text: string,
+    handoff: CodingWorkbenchHandoffResolution,
+  ): Promise<boolean> {
+    return this.run((actions) => actions.commitHandoff(key, previousText, text, handoff), false);
+  }
+
   prepareClose(): Promise<boolean> {
     if (!this.hasUnsaved()) return Promise.resolve(true);
     return this.run((actions) => actions.prepareClose(), false);

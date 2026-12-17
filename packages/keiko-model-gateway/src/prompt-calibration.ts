@@ -1,3 +1,4 @@
+import type { PartialStreamUsage } from "@oscharko-dev/keiko-security/errors/gateway";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import type { GatewayPromptTokenInput } from "./prompt-token-accounting.js";
 import type { ModelProviderConfig, UsageMetadata } from "./types.js";
@@ -80,14 +81,38 @@ export function promptCalibrationKey(
   );
 }
 
+type PromptUsage = Pick<
+  UsageMetadata,
+  "promptTokens" | "totalPromptTokens" | "promptCacheLayoutAmbiguous"
+>;
+
 /** The prompt size to calibrate from: the reported count including cache tokens it leaves out. */
-export function calibrationPromptTokens(usage: UsageMetadata): number {
+export function calibrationPromptTokens(usage: PromptUsage): number {
   return usage.totalPromptTokens ?? usage.promptTokens;
 }
 
 /** Whether the usage's cache layout allows the figure above to be trusted as the prompt's size. */
-export function calibrationLayout(usage: UsageMetadata): "known" | "ambiguous" {
+export function calibrationLayout(usage: PromptUsage): "known" | "ambiguous" {
   return usage.promptCacheLayoutAmbiguous === true ? "ambiguous" : "known";
+}
+
+/** The measured prompt size including cached tokens, when its full size is known. */
+export function knownPromptTokenCount(
+  usage: PromptUsage & Pick<PartialStreamUsage, "unmeasuredTokens">,
+): number | undefined {
+  if (
+    usage.unmeasuredTokens === "prompt" ||
+    usage.unmeasuredTokens === "both" ||
+    calibrationLayout(usage) !== "known"
+  )
+    return undefined;
+  const promptTokens = calibrationPromptTokens(usage);
+  return Number.isSafeInteger(usage.promptTokens) &&
+    usage.promptTokens >= 0 &&
+    Number.isSafeInteger(promptTokens) &&
+    promptTokens >= usage.promptTokens
+    ? promptTokens
+    : undefined;
 }
 
 export type PromptCalibrationInput = Pick<GatewayPromptTokenInput, "messages" | "tools">;

@@ -80,6 +80,25 @@ describe("useCodingWorkbenchMcp (#3903 AC3)", () => {
     expect(reports.join("\n")).toContain("mcp list failed");
   });
 
+  it("offers Retry after a paired status refusal, then shows the admitted server again", async () => {
+    const connected = { name: "docs", status: "connected", authorization: "none" };
+    fetchMcpMock
+      .mockResolvedValueOnce({ session: "active", servers: [connected] })
+      .mockResolvedValueOnce({ session: "active", servers: "unavailable" })
+      .mockResolvedValueOnce({ session: "active", servers: [connected] });
+    const hook = renderHook(({ revision }) => useCodingWorkbenchMcp({ ...RUN, revision }), {
+      initialProps: { revision: 3 },
+    });
+    await waitFor(() => expect(hook.result.current.servers).toEqual([connected]));
+    hook.rerender({ revision: RUN.revision + 1 });
+    await waitFor(() => expect(hook.result.current.status).toBe("unavailable"));
+    expect(hook.result.current.servers).toEqual([]);
+    act(() => hook.result.current.retry());
+    await waitFor(() => expect(hook.result.current.servers).toEqual([connected]));
+    expect(hook.result.current.status).toBe("ready");
+    expect(startMock).not.toHaveBeenCalled();
+  });
+
   it("hands the human the validated authorization page and settles a completed attempt", async () => {
     const { result } = await waiting();
     expect(result.current.authorization).toEqual({

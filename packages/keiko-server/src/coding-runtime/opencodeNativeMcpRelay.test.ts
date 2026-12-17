@@ -9,7 +9,13 @@ import {
 import { createMcpCredentialRelay } from "../mcp/mcpCredentialRelay.js";
 import { CODING_MCP_RELAY_MAX_BINDINGS } from "./codingRunCeilings.js";
 import { openCodeNativeMcpAdmission } from "./opencodeNativeMcp.js";
-import { bindNativeMcpRelays, recoverNativeMcpRun } from "./opencodeNativeMcpRelay.js";
+import {
+  bindNativeMcpRelays,
+  prepareMappedMcpCatalog,
+  recoverNativeMcpRun,
+} from "./opencodeNativeMcpRelay.js";
+import { deferred } from "../_support.js";
+import type { ExternalMcpConnection } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 
 const SECRET = "wiki-secret-canary";
 const ORIGIN = "http://127.0.0.1:1983";
@@ -332,6 +338,46 @@ it("publishes recovery before authority revocation and retains revocation when p
   expect(revoke).toHaveBeenCalledTimes(2);
   expect(mark).toHaveBeenCalledTimes(2);
 });
+
+it.each(["run", "settings"] as const)(
+  "ends mapped catalogue discovery on %s cancellation",
+  async (owner) => {
+    const started = deferred<undefined>();
+    const pending = deferred<ExternalMcpConnection>();
+    const run = new AbortController();
+    const generation = new AbortController();
+    const result = prepareMappedMcpCatalog(
+      {
+        relay: createMcpCredentialRelay(),
+        origin: ORIGIN,
+        secrets: {},
+        managed: {
+          generation: () => generation.signal,
+          serve: () => Promise.reject(new Error("No tool request before discovery")),
+        },
+        connectMappedCatalog: () => {
+          started.resolve(undefined);
+          return pending.promise;
+        },
+      },
+      [credentialed("notes", "KEIKO_MCP_SECRET_NOTES")],
+      "catalog-cancellation",
+      run.signal,
+    );
+    await started.promise;
+    (owner === "run" ? run : generation).abort();
+    await expect(result).rejects.toMatchObject({
+      failureCode: "mcp-server-unavailable",
+      reason: "mapped-mcp-catalog-unavailable",
+    });
+    pending.resolve({
+      signal: new AbortController().signal,
+      tools: [{ name: "find", inputSchema: { type: "object" } }],
+      call: () => Promise.resolve({ content: [] }),
+      close: () => Promise.resolve(),
+    });
+  },
+);
 
 describe("pre-warming the shared connection at bind (finding 12)", () => {
   function bindWith(connect: (name: string, correlationId: string) => Promise<never>): {

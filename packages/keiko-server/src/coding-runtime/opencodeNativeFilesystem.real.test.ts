@@ -287,7 +287,7 @@ describe("pinned native OpenCode filesystem service foundation", () => {
     "retains native handshake and Read while kernel containment refuses an external symlink",
     async () => {
       expect(process.platform).toBe("darwin");
-      expect(process.arch).toBe("arm64");
+      expect(["arm64", "x64"]).toContain(process.arch);
       if (BINARY === undefined || RESOURCE_ROOT === undefined)
         throw new Error("fixture-binary-missing");
       // The executable reports the expected version (the pin, or a supplied candidate), as every

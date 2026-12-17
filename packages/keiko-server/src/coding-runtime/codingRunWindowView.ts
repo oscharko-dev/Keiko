@@ -228,12 +228,14 @@ function windowSelection(
   return {
     workspaceSelectionBlock: block,
     workspaceSelectionRefused: selectionRefused,
-    admitWorkspaceSelection: (correlationId) =>
-      window.reserveSelection(
-        () =>
-          window.current()?.prepareWorkspaceSelection(correlationId) ??
-          !selectionRefused(correlationId),
-      ),
+    admitWorkspaceSelection: (correlationId, readmit) =>
+      window.reserveSelection(() => {
+        readmit?.();
+        return (
+          window.current()?.prepareWorkspaceSelection(correlationId, readmit) ??
+          !selectionRefused(correlationId)
+        );
+      }),
   };
 }
 

@@ -22,6 +22,7 @@ import type {
   Chat,
   ChatDraft,
   ChatDraftUpdate,
+  CodingWorkbenchDraftUpdate,
   ChatMessage,
   ChatTurnState,
   CreateChatOptions,
@@ -200,7 +201,10 @@ export interface UiStore {
   readonly readChatDraft: (id: string) => ChatDraft;
   readonly updateChatDraft: (id: string, update: ChatDraftUpdate) => ChatDraft;
   readonly readCodingWorkbenchDraft: (windowId: string) => ChatDraft;
-  readonly updateCodingWorkbenchDraft: (windowId: string, update: ChatDraftUpdate) => ChatDraft;
+  readonly updateCodingWorkbenchDraft: (
+    windowId: string,
+    update: CodingWorkbenchDraftUpdate,
+  ) => ChatDraft;
   readonly createChat: (
     projectPath: string,
     title: string,
@@ -257,6 +261,11 @@ export interface UiStore {
   ) => boolean;
   readonly countMessages: (chatId: string) => number;
   readonly findMessageById: (id: string) => ChatMessage | undefined;
+  readonly precedingUserForChatResponse: (
+    chatId: string,
+    assistantId: string,
+    originalTimestamp: number,
+  ) => string | undefined;
   readonly updateChatToolTranscript: (
     messageId: string,
     update: ChatToolTranscriptUpdate,

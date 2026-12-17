@@ -585,6 +585,7 @@ describe("coding task selection", () => {
     const render = (
       selection?: string,
       first: CodingWorkbenchRuntimeSnapshot = recovery(),
+      onDraftReset?: () => void,
     ): ReturnType<
       typeof renderHook<
         ReturnType<typeof useCodingTaskSession>,
@@ -599,6 +600,7 @@ describe("coding task selection", () => {
             root: "/repo",
             workspace: null,
             selection,
+            onDraftReset,
           }),
         { initialProps: { run: first as CodingWorkbenchRuntimeSnapshot | null } },
       );
@@ -619,6 +621,36 @@ describe("coding task selection", () => {
       await waitFor(() => expect(result.current.pending).toBe(false));
       expect(result.current.visibleRun).toBe(true);
     });
+
+    it.each(["button", "history pick"] as const)(
+      "keeps the draft until an unreadable recovery is acknowledged through %s",
+      async (entry) => {
+        const onDraftReset = vi.fn();
+        const blocked = {
+          ...recovery(false),
+          retryUnavailable: "start-selection-unreadable",
+        } as const;
+        const { result, rerender } = render(
+          entry === "history pick" ? "new:1" : undefined,
+          blocked,
+          onDraftReset,
+        );
+        if (entry === "button") {
+          await act(async () => {
+            await result.current.newTask();
+          });
+        }
+        expect(onDraftReset).not.toHaveBeenCalled();
+        expect(result.current.visibleRun).toBe(true);
+
+        rerender({ run: { ...blocked, recoveryAcknowledged: true } });
+        await act(async () => {
+          await result.current.newTask();
+        });
+        expect(onDraftReset).toHaveBeenCalledOnce();
+        expect(result.current.visibleRun).toBe(false);
+      },
+    );
 
     it("lets New task detach the window from an acknowledged recovery run", async () => {
       const { result } = render();

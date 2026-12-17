@@ -114,7 +114,7 @@ import {
   standingProfileWithout,
   type StandingProfile,
 } from "@oscharko-dev/keiko-memory-retrieval";
-import { renderedVersionOf } from "./memory-admission.js";
+import { publicConversationMemoryEntry } from "./memory-public-projection.js";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import {
   isMaintenanceDue,
@@ -1437,19 +1437,7 @@ function toMemoryResult(
       ).length,
       enabled: true,
       text: retrieval.contextBlock.text,
-      memories: retrieval.contextBlock.memories.map((item) => ({
-        memoryId: String(item.memoryId),
-        bodyExcerpt: item.bodyExcerpt,
-        inclusionReason: item.inclusionReason,
-        sourceKind: item.sourceKind,
-        ...(item.captureRationale !== undefined ? { captureRationale: item.captureRationale } : {}),
-        sensitivity: item.sensitivity,
-        confidence: item.confidence,
-        status: item.status,
-        capturedAt: item.capturedAt,
-        ...(item.earlierValues === undefined ? {} : { earlierValues: item.earlierValues }),
-        version: renderedVersionOf(item),
-      })),
+      memories: retrieval.contextBlock.memories.map(publicConversationMemoryEntry),
       budget: retrieval.budget,
     },
     actions: [],

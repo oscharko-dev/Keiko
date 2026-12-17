@@ -97,6 +97,14 @@ describe("sharedInformativeWordCount", () => {
 });
 
 describe("retrieveMemoryContext with the strict relevance floor", () => {
+  it("never admits a memory by a short name alone, in either profile", () => {
+    const records = [record("ci", "CI uses isolated workers.")];
+    for (const profile of [{}, { strictRelevanceProfile: "coding" }] as const) {
+      expect(included(strict("Explain CI", profile), records)).toEqual([]);
+      expect(included(strict("Explain the CI workers", profile), records)).toEqual(["ci"]);
+    }
+  });
+
   const tables = record("tables", "Ich bevorzuge Tabellen, wenn du mir Zahlen zeigst.");
   const pinned = record("pinned", "Antworte immer auf Deutsch.", { pinned: true });
   const correction = record("correction", "Mein Name ist Ana, nicht Anna.", {

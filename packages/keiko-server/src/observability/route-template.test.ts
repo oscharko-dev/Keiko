@@ -4,7 +4,7 @@
 //   * a route the server actually declares stays READABLE, because a request line whose route is
 //     unreadable is the reason the field incident took four releases;
 //   * the literal vocabulary this module carries is exactly the literal vocabulary of the declared
-//     route table, so the copy cannot drift into digesting a route word or accepting a stray one.
+//     route table, so the copy cannot drift into eliding a route word or accepting a stray one.
 
 import { describe, expect, it } from "vitest";
 
@@ -44,7 +44,7 @@ describe("route literal vocabulary", () => {
   // reducer cannot import the route table without closing a module cycle through the redaction
   // choke point. It carries the literals as data instead — and this test is what makes that copy
   // safe: adding a route without adding its literals turns this red instead of quietly reducing
-  // the new route to a line of digests.
+  // the new route to placeholders.
   it("matches the literals of the declared route table exactly", () => {
     const declared = declaredLiteralSegments();
     const carried = new Set(API_ROUTE_LITERAL_SEGMENTS);
@@ -72,19 +72,16 @@ describe("route literal vocabulary", () => {
 
   // The value of this reducer is that a declared route stays legible. If a pattern's literals do
   // not all survive, the request line degrades to digests and the operator is back to guessing.
-  it("reduces every declared route pattern to itself once its parameters are filled", () => {
-    for (const route of API_ROUTES) {
-      const filled = route.pattern
+  it.each(API_ROUTES)(
+    "preserves the literal segments of $method $pattern and elides its parameters",
+    ({ pattern }) => {
+      const filled = pattern
         .split("/")
         .map((segment) => (isParameterSegment(segment) ? "Acme-Q3-Financials" : segment))
         .join("/");
-      const reduced = redactRoutePath(filled, CAP);
-      expect(reduced, route.pattern).toBeDefined();
-      expect(reduced, route.pattern).not.toContain("Acme");
-      const template = route.pattern.replaceAll(/[:*][A-Za-z0-9_]+/g, "{id}");
-      expect(reduced?.replaceAll(/\{[0-9a-f]{16}\}/g, "{id}"), route.pattern).toBe(template);
-    }
-  });
+      expect(redactRoutePath(filled, CAP)).toBe(pattern.replaceAll(/[:*][A-Za-z0-9_]+/g, "{id}"));
+    },
+  );
 });
 
 describe("redactRoutePath for a rest route", () => {

@@ -105,17 +105,39 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.completedNotice":
     "Diese Aufgabe ist abgeschlossen. Deine nächste Nachricht öffnet sie wieder und setzt diesen Verlauf fort.",
   "codingWorkbench.runContext.freshSession.previous-session-not-kept":
-    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil die Sitzung des vorherigen Laufs nicht behalten wurde. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil die Sitzung des vorherigen Laufs nicht behalten wurde.",
+  "codingWorkbench.runContext.freshSession.wake-predecessor-fenced":
+    "Eine geplante Fortsetzung ist möglicherweise schon angelaufen. Keiko hält die bisherige Sitzung geschlossen und wiederholt die geplante Fortsetzung nicht automatisch. Dieser Lauf hat mit einer neuen Sitzung begonnen.",
   "codingWorkbench.runContext.freshSession.runtime-changed":
-    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil sich Coding-Laufzeit oder Modell seit dem vorherigen Lauf geändert haben. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil sich Coding-Laufzeit oder Modell seit dem vorherigen Lauf geändert haben.",
   "codingWorkbench.runContext.freshSession.workspace-changed":
-    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil sich der Arbeitsbereich seit dem vorherigen Lauf geändert hat. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil sich der Arbeitsbereich seit dem vorherigen Lauf geändert hat.",
   "codingWorkbench.runContext.freshSession.previous-session-unusable":
-    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil die Sitzung des vorherigen Laufs nicht wieder geöffnet werden konnte. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil die Sitzung des vorherigen Laufs nicht wieder geöffnet werden konnte.",
   "codingWorkbench.runContext.freshSession.memory-changed":
-    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil eine Erinnerung der vorherigen Sitzung vergessen, geändert oder in diesem Lauf nicht genutzt wird. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil eine Erinnerung der vorherigen Sitzung vergessen, geändert oder in diesem Lauf nicht genutzt wird.",
   "codingWorkbench.runContext.freshSession.model-keeps-no-history":
-    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil sich das Denken des gewählten Modells nicht in eine fortgesetzte Sitzung mitnehmen lässt. Er setzt mit dem Verlauf der Aufgabe fort, und alle Änderungen im Arbeitsbereich bleiben erhalten.",
+    "Dieser Lauf hat mit einer neuen Sitzung begonnen, weil sich das Denken des gewählten Modells nicht in eine fortgesetzte Sitzung mitnehmen lässt.",
+  "codingWorkbench.runContext.freshSession.historyAvailable":
+    "Das frühere Gespräch findest du im Coding-Verlauf.",
+  "codingWorkbench.runContext.freshSession.historyDispatched":
+    "Die neue Sitzung hat einen Auszug aus deinem früheren Gespräch erhalten.",
+  "codingWorkbench.runContext.freshSession.workspaceKept":
+    "Alle Änderungen im Arbeitsbereich bleiben erhalten.",
+  "codingWorkbench.runContext.freshSessionShort.previous-session-not-kept":
+    "Neue Sitzung, da die vorige nicht gespeichert ist",
+  "codingWorkbench.runContext.freshSessionShort.wake-predecessor-fenced":
+    "Neue Sitzung nach einem möglichen geplanten Start",
+  "codingWorkbench.runContext.freshSessionShort.runtime-changed":
+    "Neue Sitzung nach Laufzeit- oder Modellwechsel",
+  "codingWorkbench.runContext.freshSessionShort.workspace-changed":
+    "Neue Sitzung nach Wechsel des Arbeitsbereichs",
+  "codingWorkbench.runContext.freshSessionShort.previous-session-unusable":
+    "Neue Sitzung, da sich die vorige nicht öffnen lässt",
+  "codingWorkbench.runContext.freshSessionShort.memory-changed":
+    "Neue Sitzung nach einer Änderung in Memory",
+  "codingWorkbench.runContext.freshSessionShort.model-keeps-no-history":
+    "Neue Sitzung, da das Modell nicht fortsetzen kann",
   "codingWorkbench.history.importedNotice":
     "„{title}“ wurde aus einer Datei importiert. Deine nächste Nachricht setzt sie als neue Aufgabe fort, die diesen Verlauf behält und „{title}“ nicht verändert.",
   "codingWorkbench.history.finish": "Aufgabe abschließen",
@@ -525,7 +547,27 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.taskSeedWaiting":
     "Eine Aufgabe aus dem Chat wartet auf dieses Fenster. Es zeigt noch einen Lauf; drücke „Neue Aufgabe“, um die Aufgabe in das Eingabefeld zu übernehmen.",
   "codingWorkbench.composer.taskSeedUnread":
-    "Eine Aufgabe aus dem Chat wartet auf dieses Fenster. Sie kommt in das Eingabefeld, sobald dieses Fenster seinen Coding-Lauf lesen konnte; beim Zurückkehren zu diesem Fenster wird er erneut gelesen.",
+    "Eine Aufgabe aus dem Chat wartet, weil dieses Fenster seinen Coding-Lauf nicht lesen konnte.",
+  "codingWorkbench.composer.taskSeedStatusRetry": "Status erneut prüfen",
+  "codingWorkbench.composer.taskSeedTooLong":
+    "Die Chat-Übergabe überschreitet das Limit für Aufgaben in der Werkbank. Kürze sie oder wähle den Text aus, den du hinzufügen möchtest.",
+  "codingWorkbench.composer.taskSeedWouldOverflow":
+    "Die Chat-Übergabe und dein Entwurf überschreiten zusammen das Aufgabenlimit. Kürze einen der Texte und wähle aus, was du hinzufügen möchtest.",
+  "codingWorkbench.composer.taskSeedReviewReady":
+    "Die Chat-Übergabe wartet. Prüfe den Text und füge ihn deinem Entwurf hinzu, wenn du so weit bist.",
+  "codingWorkbench.composer.taskSeedEdit": "Chat-Übergabe prüfen",
+  "codingWorkbench.composer.taskSeedText": "Text aus dem Chat zum Hinzufügen",
+  "codingWorkbench.composer.taskSeedSpace": "Platz in deinem Aufgabenentwurf: {count} Zeichen.",
+  "codingWorkbench.composer.taskSeedAdd": "Zum Entwurf hinzufügen",
+  "codingWorkbench.composer.taskSeedSourceLoading": "Chat-Übergabe wird wiederhergestellt …",
+  "codingWorkbench.composer.taskSeedSaveFailed":
+    "Keiko konnte deine Auswahl nicht speichern. Die Übergabe bleibt offen.",
+  "codingWorkbench.composer.taskSeedSourceUnavailable":
+    "Keiko konnte diese Chat-Übergabe nicht wiederherstellen.",
+  "codingWorkbench.composer.taskSeedSlotUnavailable":
+    "Diese Workbench konnte die Chat-Übergabe nicht erneut zur Prüfung öffnen. Du kannst es erneut versuchen oder in Chat eine neue Übergabe starten.",
+  "codingWorkbench.composer.taskSeedSourceRetry": "Chat-Übergabe erneut laden",
+  "codingWorkbench.composer.taskSeedDismiss": "Chat-Übergabe verwerfen",
   "codingWorkbench.composer.activeRunElsewhere":
     "In dieser Installation läuft bereits ein anderer Coding-Lauf, deshalb zeigt dieses Fenster ihn jetzt an. Dein Aufgabentext bleibt erhalten, damit du ihn starten kannst, sobald dieser Lauf beendet ist.",
   "codingWorkbench.composer.workspaceMismatch":
@@ -589,6 +631,15 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.locationLocal": "Lokal",
   "codingWorkbench.repository.locationWorktree": "Neuer lokaler Worktree",
   "codingWorkbench.repository.locationBinding": "Gewählten Checkout vorbereiten…",
+  "codingWorkbench.repository.holdStarting":
+    "Der Arbeitsbereich ist schreibgeschützt, solange ein Coding-Lauf startet.",
+  "codingWorkbench.repository.holdUndo":
+    "Der Arbeitsbereich ist schreibgeschützt, solange du Änderungen eines Coding-Laufs rückgängig machen kannst.",
+  "codingWorkbench.repository.holdOther":
+    "Der Arbeitsbereich ist schreibgeschützt, solange ein anderer Coding-Vorgang ihn nutzt.",
+  "codingWorkbench.repository.holdRecovery":
+    "Der Arbeitsbereich ist schreibgeschützt, bis du die Wiederherstellung des Coding-Laufs bestätigst.",
+  "codingWorkbench.repository.holdRecheck": "Erneut prüfen",
   "codingWorkbench.repository.locationError":
     "Der gewählte Checkout konnte nicht geöffnet werden. Wähle den Branch in Git und versuche es erneut.",
   "codingWorkbench.repository.locationUnregistered":
@@ -1434,7 +1485,24 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.recovery.acknowledge": "Wiederherstellung bestätigen",
   "codingWorkbench.recovery.newTask": "Neue Aufgabe starten",
   "codingWorkbench.recovery.retryUnavailable":
-    "Dieser Lauf lässt sich nicht erneut versuchen: Keiko kann nicht mehr lesen, womit er gestartet wurde. Starte stattdessen eine neue Aufgabe.",
+    "Keiko kann die Einstellungen dieses Laufs nicht mehr lesen. Starte eine neue Aufgabe.",
+  "codingWorkbench.recovery.retryUnavailableNeedsAcknowledgement":
+    "Keiko kann die Einstellungen dieses Laufs nicht mehr lesen. Bestätige die Wiederherstellung, bevor du eine neue Aufgabe startest.",
+  "codingWorkbench.recovery.unavailableTitle": "Diese Wiederherstellung prüfen",
+  "codingWorkbench.recovery.observedNoAction":
+    "Laut Keikos Aktivitätsprotokoll hatte keine Aktion begonnen.",
+  "codingWorkbench.recovery.retryMode": "Die Wiederholung verwendet den Modus {mode}.",
+  "codingWorkbench.recovery.retryConnectors":
+    "Der Zugriff aus dem vorherigen Lauf umfasst {access}.",
+  "codingWorkbench.recovery.retryJiraPod": "den ausgewählten Jira Pod",
+  "codingWorkbench.recovery.retryGitHubPod": "den ausgewählten GitHub Pod",
+  "codingWorkbench.recovery.retryKnowledgePods": "die ausgewählten Wissensbereiche",
+  "codingWorkbench.recovery.retryMcpAll": "alle aktivierten MCP-Server",
+  "codingWorkbench.recovery.retryMcpSelected": "ausgewählte MCP-Server ({count})",
+  "codingWorkbench.recovery.retryMemoryOn": "Projekt-Memory ist aktiviert.",
+  "codingWorkbench.recovery.retryMemoryOff": "Projekt-Memory ist deaktiviert.",
+  "codingWorkbench.recovery.retryChangeSelection":
+    "Starte eine neue Aufgabe, um die Auswahl zu ändern.",
   "codingWorkbench.recovery.retryHint":
     "Um die Aufgabe als neuen Lauf zu wiederholen, beschreibe sie im Feld darunter. Eine Wiederholung nutzt die Konnektoren und die Memory-Wahl, mit denen dieser Lauf gestartet wurde; für eine andere Auswahl starte eine neue Aufgabe.",
   "codingWorkbench.header.notReady": "Nicht startbereit",
@@ -1863,6 +1931,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Keine Erinnerung, die dieser Lauf genutzt hat, ist jetzt aufgeführt.",
   "codingWorkbench.memories.summaryChecking": "Genutzte Erinnerungen",
   "codingWorkbench.memories.checking": "Keiko prüft, welche Erinnerungen dieser Lauf genutzt hat …",
+  "codingWorkbench.memories.unpaired":
+    "Kopple diese Browser-Sitzung, um die Erinnerungen wieder zu sehen.",
   "codingWorkbench.memories.withdrawn":
     "Eine Erinnerung, die dieser Lauf genutzt hat, wird nicht mehr aufgeführt. Sie wurde vergessen oder geändert, oder Memory wurde ausgeschaltet.",
   "codingWorkbench.memories.viaStart": "Zum Start",
@@ -1928,6 +1998,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Es wurde nichts gestartet ({code}). Ein Pod oder MCP-Server, mit dem dieser Lauf gestartet wurde, ist nicht mehr so verfügbar wie damals. Stelle ihn wieder her (Pods unter Knowledge Pods, MCP-Server in den Einstellungen) und versuche es erneut, oder starte eine neue Aufgabe, um andere zu wählen.",
   "codingWorkbench.alert.startRefusedRetryBindingChanged":
     "Es wurde nichts gestartet ({code}). Ein Pod oder MCP-Server, mit dem dieser Lauf gestartet wurde, hat sich geändert oder ist so nicht mehr nutzbar, deshalb lässt sich dieser Lauf nicht erneut versuchen. Starte eine neue Aufgabe, um neu zu wählen.",
+  "codingWorkbench.alert.startRefusedMcpRuntime":
+    "Es wurde nichts gestartet ({code}). Diese Coding-Laufzeit kann keine konfigurierten MCP-Server verwenden. Starte erneut ohne ausgewählte MCP-Server.",
   "codingWorkbench.alert.startRefusedMcpServerUnavailable":
     "Es wurde nichts gestartet ({code}). Ein für diese Aufgabe ausgewählter MCP-Server ist nicht mehr so verfügbar, wie er gewählt wurde: Er wurde in den Einstellungen ausgeschaltet, entfernt oder geändert. Öffne Connectors, entferne ihn oder wähle ihn erneut und starte dann noch einmal.",
   "codingWorkbench.alert.startRefusedMcpServerNameReserved":

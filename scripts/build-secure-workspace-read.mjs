@@ -3,10 +3,12 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
-import { resolveWindowsMsvcEnv, windowsToolFromPath } from "./lib/windows-msvc.mjs";
-import { fileURLToPath } from "node:url";
+import { resolveWindowsRuntimeMsvcEnv, windowsToolFromPath } from "./lib/windows-msvc.mjs";
+import { fileURLToPath, URL } from "node:url";
 
-const source = resolve("native/secure-workspace-read/secure_workspace_read.c");
+const source = fileURLToPath(
+  new URL("../native/secure-workspace-read/secure_workspace_read.c", import.meta.url),
+);
 
 function windowsCompilerFlags() {
   return [
@@ -74,23 +76,16 @@ const COMPILER_ENV_KEYS = {
   windows: ["PATH", "INCLUDE", "LIB", "LIBPATH"],
 };
 
-// The workflow persists no MSVC environment (#3084): outside a Developer Command Prompt the
-// toolchain is imported here, script-owned, exactly like the launcher compile.
-function windowsEnvironmentSource(environment, resolveMsvcEnvImpl) {
-  if (environment.INCLUDE !== undefined && environment.LIB !== undefined) return environment;
-  return resolveMsvcEnvImpl(environment);
-}
-
 export function buildCompilerEnvironment(
   target,
   environment,
-  resolveMsvcEnvImpl = resolveWindowsMsvcEnv,
+  resolveMsvcEnvImpl = resolveWindowsRuntimeMsvcEnv,
 ) {
   let keys;
   let source = environment;
   if (target === "windows-x64") {
     keys = COMPILER_ENV_KEYS.windows;
-    source = windowsEnvironmentSource(environment, resolveMsvcEnvImpl);
+    source = resolveMsvcEnvImpl(environment);
   } else if (target === "macos-arm64" || target === "macos-x64" || target === "linux-x64")
     keys = COMPILER_ENV_KEYS.posix;
   else throw new Error(`unsupported compiler environment target: ${target}`);
@@ -122,7 +117,7 @@ export async function runSecureWorkspaceReadBuild({
   argv = process.argv,
   environment = process.env,
   spawnSyncImpl = spawnSync,
-  resolveMsvcEnvImpl = resolveWindowsMsvcEnv,
+  resolveMsvcEnvImpl = resolveWindowsRuntimeMsvcEnv,
   resolveCompilerImpl = windowsToolFromPath,
 } = {}) {
   const invocation = compilerInvocation(argv);

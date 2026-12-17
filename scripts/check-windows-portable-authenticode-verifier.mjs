@@ -14,6 +14,7 @@ import {
   renderGeneratedVerifierAsset,
   sha256,
 } from "./generate-windows-portable-authenticode-verifier.mjs";
+import { WINDOWS_RUNTIME_TOOLCHAIN } from "./lib/windows-msvc.mjs";
 import {
   WINDOWS_RFC3161_VERIFIER_ASSEMBLY_BASE64,
   WINDOWS_RFC3161_VERIFIER_ASSEMBLY_BYTE_LENGTH,
@@ -29,6 +30,13 @@ const SHA256_PATTERN = /^[a-f0-9]{64}$/u;
 const BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u;
 const VISUAL_STUDIO_DIRECTORY = "Microsoft Visual Studio";
 const COMPILER_SUFFIX = join("MSBuild", "Current", "Bin", "Roslyn", "csc.exe");
+const PINNED_VISUAL_STUDIO_VERSION = WINDOWS_RUNTIME_TOOLCHAIN.visualStudio.installationVersion;
+const DEDICATED_COMPILER_SUFFIX = join(
+  VISUAL_STUDIO_DIRECTORY,
+  "Keiko",
+  PINNED_VISUAL_STUDIO_VERSION,
+  COMPILER_SUFFIX,
+);
 const FRAMEWORK_REFERENCE_SUFFIX = join(
   "Reference Assemblies",
   "Microsoft",
@@ -53,14 +61,23 @@ function assertContainedPath(root, candidate, label) {
   return contained;
 }
 
-function trustedCompilerPath(candidate, visualStudioRoot) {
+function trustedCompilerPath(candidate, programFilesRoot, programFilesX86Root) {
   const lexicalCandidate = resolve(candidate);
-  const lexicalRelative = assertContainedPath(visualStudioRoot, lexicalCandidate, "C# compiler");
-  if (!lexicalRelative.endsWith(`${sep}${COMPILER_SUFFIX}`)) {
+  const dedicatedCompiler = join(programFilesX86Root, DEDICATED_COMPILER_SUFFIX);
+  const dedicated = relative(dedicatedCompiler, lexicalCandidate) === "";
+  const root = dedicated ? programFilesX86Root : join(programFilesRoot, VISUAL_STUDIO_DIRECTORY);
+  const lexicalRelative = assertContainedPath(root, lexicalCandidate, "C# compiler");
+  if (!dedicated && !lexicalRelative.endsWith(`${sep}${COMPILER_SUFFIX}`)) {
     throw new Error("C# compiler path is outside the approved Visual Studio toolchain layout");
   }
-  const canonicalRoot = realpathSync(visualStudioRoot);
+  const canonicalRoot = realpathSync(root);
   const canonicalCandidate = realpathSync(lexicalCandidate);
+  if (
+    dedicated &&
+    relative(join(canonicalRoot, DEDICATED_COMPILER_SUFFIX), canonicalCandidate) !== ""
+  ) {
+    throw new Error("C# compiler does not resolve to the dedicated Visual Studio toolchain path");
+  }
   assertContainedPath(canonicalRoot, canonicalCandidate, "C# compiler");
   if (!lstatSync(canonicalCandidate).isFile()) {
     throw new Error("C# compiler path is not a regular file");
@@ -83,7 +100,6 @@ export function resolveTrustedVerifierToolchain(options, environment = process.e
   }
   const programFilesRoot = resolve(programFiles);
   const programFilesX86Root = resolve(programFilesX86);
-  const visualStudioRoot = resolve(programFilesRoot, VISUAL_STUDIO_DIRECTORY);
   const expectedReferences = resolve(programFilesX86Root, FRAMEWORK_REFERENCE_SUFFIX);
   if (resolve(options.referenceDirectory) !== expectedReferences) {
     throw new Error("framework references path is not the approved .NET Framework 4.8.1 path");
@@ -98,7 +114,7 @@ export function resolveTrustedVerifierToolchain(options, environment = process.e
     throw new Error("framework references path is not a directory");
   }
   return {
-    compilerPath: trustedCompilerPath(options.compilerPath, visualStudioRoot),
+    compilerPath: trustedCompilerPath(options.compilerPath, programFilesRoot, programFilesX86Root),
     referenceDirectory: canonicalReferences,
   };
 }
@@ -111,15 +127,7 @@ function discoverVisualStudioInstallation(programFilesX86Root, run) {
   }
   const result = run(
     vswherePath,
-    [
-      "-latest",
-      "-products",
-      "*",
-      "-requires",
-      "Microsoft.Component.MSBuild",
-      "-property",
-      "installationPath",
-    ],
+    ["-products", "*", "-requires", "Microsoft.Component.MSBuild", "-format", "json", "-utf8"],
     {
       encoding: "utf8",
       maxBuffer: DISCOVERY_OUTPUT_BYTES,
@@ -128,11 +136,23 @@ function discoverVisualStudioInstallation(programFilesX86Root, run) {
       windowsHide: true,
     },
   );
-  const installations = result.stdout?.split(/\r?\n/u).filter((line) => line.trim() !== "") ?? [];
-  if (result.error !== undefined || result.status !== 0 || installations.length !== 1) {
-    throw new Error("exactly one latest Visual Studio MSBuild installation is required");
+  if (result.error !== undefined || result.status !== 0 || typeof result.stdout !== "string") {
+    throw new Error("could not query the installed Visual Studio MSBuild toolchains");
   }
-  return installations[0];
+  const installations = JSON.parse(result.stdout);
+  if (!Array.isArray(installations)) throw new Error("invalid Visual Studio installation list");
+  const matching = installations.filter(
+    (installation) =>
+      installation?.installationVersion === PINNED_VISUAL_STUDIO_VERSION &&
+      typeof installation.installationPath === "string" &&
+      isAbsolute(installation.installationPath),
+  );
+  if (matching.length !== 1) {
+    throw new Error(
+      `exactly one Visual Studio ${PINNED_VISUAL_STUDIO_VERSION} MSBuild installation is required`,
+    );
+  }
+  return matching[0].installationPath;
 }
 
 export function discoverTrustedVerifierToolchain(environment = process.env, run = spawnSync) {
@@ -348,6 +368,7 @@ export function executeCheckCli({
     throw error;
   }
   writeOutput("windows-portable-authenticode-verifier: PASS\n");
+  return options;
 }
 
 if (

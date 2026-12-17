@@ -19,6 +19,7 @@ import {
 interface ProbeState {
   approvals: Record<string, unknown>;
   hashedFiles: string[];
+  synchronousHashes: string[];
   treeAttestations: number;
   failNextHash: boolean;
   diagnostics: unknown[];
@@ -27,6 +28,7 @@ interface ProbeState {
 const state = vi.hoisted((): ProbeState => ({
   approvals: {},
   hashedFiles: [],
+  synchronousHashes: [],
   treeAttestations: 0,
   failNextHash: false,
   diagnostics: [],
@@ -50,6 +52,7 @@ vi.mock("../file-sha256.js", async (importOriginal) => {
     ...actual,
     sha256FileSync: (path: string): string => {
       state.hashedFiles.push(path);
+      state.synchronousHashes.push(path);
       return actual.sha256FileSync(path);
     },
     sha256FileAsync: (path: string): Promise<string> => {
@@ -116,6 +119,7 @@ function write(path: string, body: string): void {
 
 interface Install {
   readonly env: NodeJS.ProcessEnv;
+  readonly keikoRoot: string;
   readonly supervisorPath: string;
   readonly payloadExecutable: string;
   readonly stepNodePath: string;
@@ -128,7 +132,16 @@ function windowsInstall(): Install {
   const keikoRoot = join(scope, "keiko");
   write(join(keikoRoot, "package.json"), JSON.stringify({ name: "@oscharko-dev/keiko" }));
   write(join(keikoRoot, "dist", "cli", "index.js"), "");
-  const runtimeRoot = join(scope, "keiko-coding-runtime-win32-x64", "runtime");
+  return {
+    env: { KEIKO_CLI_BIN_PATH: join(keikoRoot, "dist", "cli", "index.js") },
+    keikoRoot,
+    ...writeWindowsRuntime(join(scope, "keiko-coding-runtime-win32-x64", "runtime")),
+  };
+}
+
+function writeWindowsRuntime(
+  runtimeRoot: string,
+): Pick<Install, "payloadExecutable" | "supervisorPath" | "stepNodePath"> {
   write(join(runtimeRoot, "..", "package.json"), JSON.stringify({ name: PACKAGE }));
   const payload = join(runtimeRoot, "opencode-compatible", "payload");
   const payloadExecutable = join(payload, "bin", "opencode.exe");
@@ -142,7 +155,6 @@ function windowsInstall(): Install {
   const stepNodePath = join(runtimeRoot, "step-node", "node.exe");
   write(stepNodePath, STEP_NODE);
   return {
-    env: { KEIKO_CLI_BIN_PATH: join(keikoRoot, "dist", "cli", "index.js") },
     supervisorPath,
     payloadExecutable,
     stepNodePath,
@@ -169,6 +181,7 @@ function supervisorOutcome(events: readonly ServerLogEvent[]): unknown {
 
 beforeEach(() => {
   state.hashedFiles = [];
+  state.synchronousHashes = [];
   state.treeAttestations = 0;
   state.failNextHash = false;
   state.diagnostics = [];
@@ -193,6 +206,7 @@ beforeEach(() => {
         sizeBytes: SUPERVISOR.length,
         sourceTreeSha256: "d".repeat(64),
       },
+      stepNode: STEP_NODE_PIN,
     },
   };
   Object.defineProperty(process, "platform", { value: "win32", configurable: true });
@@ -226,6 +240,24 @@ describe("what a verification attests on the npm lane (#4491)", () => {
     expect(await resolveWindowsStepSupervisor(resolveInput(install, events))).toBeDefined();
     expect(supervisorOutcome(events)).toBe("available");
     expect(state.hashedFiles).not.toContain(install.payloadExecutable);
+  });
+
+  it("chooses a complete copy without synchronous or repeated hashes when two copies are installed", async () => {
+    const install = windowsInstall();
+    const near = writeWindowsRuntime(join(install.keikoRoot, "node_modules", PACKAGE, "runtime"));
+    write(near.stepNodePath, "patched step nodX");
+
+    const supervisor = await resolveWindowsStepSupervisor(resolveInput(install));
+
+    expect(supervisor?.stepNode?.executable).toBe(install.stepNodePath);
+    expect(state.synchronousHashes).toEqual([]);
+    expect(state.hashedFiles).toEqual([
+      near.supervisorPath,
+      near.stepNodePath,
+      install.supervisorPath,
+      install.stepNodePath,
+    ]);
+    expect(state.treeAttestations).toBe(0);
   });
 
   it("reads the bytes again for every verification and remembers nothing", async () => {

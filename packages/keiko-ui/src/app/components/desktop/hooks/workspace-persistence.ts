@@ -27,7 +27,11 @@ import { CHAT_TITLE_IS_DEFAULT_CFG_KEY } from "../windows/connectionUtils";
 import type { AppWindow, Connection } from "../windows/types";
 import { isSafeFigmaImageSrc } from "../figma-image-drag";
 import { isConnectedScopeFingerprint } from "./workspaceScopeIdentity";
-import { codingWindowSlot, isCodingWorkbenchSlot } from "./codingWorkbenchSlots";
+import {
+  chatHandoffReferenceOf,
+  codingWindowSlot,
+  isCodingWorkbenchSlot,
+} from "./codingWorkbenchSlots";
 import {
   EDITOR_SIDEBAR_DEFAULT_WIDTH,
   EDITOR_SIDEBAR_MIN_WIDTH,
@@ -144,6 +148,7 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
     "targetBranchRoot",
     "executionLocation",
     "leftRunId",
+    "taskSeedReference",
     // Parallel Coding Workbenches (owner decision 2026-12-12): the server slot the window owns, so a
     // reload reconnects each window to its own runs and active workspace.
     "workbenchSlot",
@@ -261,6 +266,16 @@ function sanitizeChatCreationRequestId(value: unknown): AppWindow["cfg"][string]
   return isDesktopChatCreationRequestId(value) && !isSecretShapedString(value) ? value : undefined;
 }
 
+function sanitizeChatHandoffReference(value: unknown): string | undefined {
+  const source = chatHandoffReferenceOf(value);
+  if (source === undefined || sanitizeCodingRoot(source.projectPath) === undefined)
+    return undefined;
+  const identifiers = [source.id, source.chatId, source.messageId, source.turnUserMessageId];
+  return identifiers.every((id) => id === undefined || isSafeOpaqueReference(id))
+    ? JSON.stringify(source)
+    : undefined;
+}
+
 const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueSanitizer>> = {
   "governedGit:rootBinding": sanitizeCodingRepositoryBinding,
   "coding:repositoryPath": sanitizeCodingRoot,
@@ -270,6 +285,7 @@ const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueS
   "coding:executionLocation": sanitizeCodingExecutionLocation,
   "coding:leftRunId": sanitizeOpaqueReferenceValue,
   "coding:workbenchSlot": sanitizeWorkbenchSlot,
+  "coding:taskSeedReference": sanitizeChatHandoffReference,
   "files:rootBinding": sanitizeCodingRepositoryBinding,
   "editor:rootBinding": sanitizeCodingRepositoryBinding,
   "governedPullRequest:descriptionOwnerAndRepo": sanitizeGitHubOwnerAndRepo,

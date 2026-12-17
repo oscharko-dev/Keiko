@@ -6,6 +6,7 @@
 
 import {
   discoverDevLaneOpenCode,
+  discoverNpmLaneSupervisorCandidates,
   discoverNpmLaneOpenCode,
   discoverNpmLaneRuntimeSupervisor,
   type DevLaneOpenCodeDiscovery,
@@ -79,10 +80,11 @@ export type SupervisorRuntimeDiscovery =
       readonly sizeBytes: number;
     };
 
-/** The same lane order as `discoverRuntimeLane`, with the npm lane narrowed to its supervisor. */
-export function discoverSupervisorRuntime(
-  host: PortableOpenCodeDiscoveryInput & DevLaneOpenCodeDiscoveryInput,
-): SupervisorRuntimeDiscovery | undefined {
+type RuntimeLaneHost = PortableOpenCodeDiscoveryInput & DevLaneOpenCodeDiscoveryInput;
+
+function supervisorBeforeNpm(
+  host: RuntimeLaneHost,
+): SupervisorRuntimeDiscovery | "npm" | undefined {
   const packaged = discoverPortableOpenCode(host);
   if (packaged !== undefined) {
     return "runtime" in packaged
@@ -98,13 +100,30 @@ export function discoverSupervisorRuntime(
       ? { kind: "activated-runtime", runtime: dev.runtime }
       : undefined;
   }
+  return "npm";
+}
+
+/** The same lane order as `discoverRuntimeLane`, with the npm lane narrowed to its supervisor. */
+export function discoverSupervisorRuntime(
+  host: RuntimeLaneHost,
+): SupervisorRuntimeDiscovery | undefined {
+  const installed = supervisorBeforeNpm(host);
+  if (installed !== "npm") return installed;
   const npm = discoverNpmLaneRuntimeSupervisor(host, { deferAttestationForSingleCopy: true });
-  return npm.outcome === "found"
-    ? {
-        kind: "npm-supervisor",
-        supervisorPath: npm.supervisorPath,
-        sha256: npm.sha256,
-        sizeBytes: npm.sizeBytes,
-      }
-    : undefined;
+  if (npm.outcome !== "found") return undefined;
+  const { supervisorPath, sha256, sizeBytes } = npm;
+  return { kind: "npm-supervisor", supervisorPath, sha256, sizeBytes };
+}
+
+/** The verification request owns all npm supervisor and step Node.js byte checks. */
+export function discoverSupervisorRuntimeCandidates(
+  host: RuntimeLaneHost,
+): readonly SupervisorRuntimeDiscovery[] {
+  const installed = supervisorBeforeNpm(host);
+  if (installed === undefined) return [];
+  if (installed !== "npm") return [installed];
+  return discoverNpmLaneSupervisorCandidates(host).map((candidate) => ({
+    kind: "npm-supervisor",
+    ...candidate,
+  }));
 }

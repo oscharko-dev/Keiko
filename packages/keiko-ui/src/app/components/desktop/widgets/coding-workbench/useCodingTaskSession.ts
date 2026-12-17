@@ -1,4 +1,5 @@
 "use client";
+import { recoveryBlocksNewTask } from "./codingWorkbenchRecovery";
 import {
   useCallback,
   useEffect,
@@ -58,6 +59,7 @@ export interface CodingTaskSession {
   /** Whether a handed-over draft may reach this window's composer now (see `CodingTaskHandoff`). */
   readonly handoff: CodingTaskHandoff;
   readonly newTask: () => Promise<void>;
+  readonly newTaskBlockedByRecovery?: true | undefined;
   readonly finish: () => Promise<void>;
   /** Repeats the read or update that failed and raised `error`; absent when nothing can be repeated. */
   readonly retry: (() => void) | undefined;
@@ -183,6 +185,7 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   return {
     ...sessionView(input, scoped, controller, ignoredRun.current, resolvedRun),
     newTask,
+    ...(recoveryBlocksNewTask(options.snapshot) ? { newTaskBlockedByRecovery: true } : {}),
     finish,
     retry,
     forkTargets: forkTargetsOf(input, scoped),
@@ -1038,7 +1041,7 @@ function useNewTask(
   const { sequence, setDetail, setError, setPending, retryOperation } = controller;
   const newTask = useCallback(async (): Promise<void> => {
     const current = latest.current;
-    if (current.active) return;
+    if (current.active || recoveryBlocksNewTask(current.snapshot)) return;
     reportTaskLeft(current);
     ignoredRun.current = current.snapshot?.runId;
     current.onLeftRun?.(ignoredRun.current);

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "visualStudio": {
+    "installationVersion": "18.12.12412.261",
+    "bootstrapperUrl": "https://download.visualstudio.microsoft.com/download/pr/646c5a89-4d3a-4f43-985e-9c4c6771f304/6a3058c089e2564cac188178cf918d4cca106ea007f04c9f8bc52d7f5d7fe20f/vs_BuildTools.exe",
+    "bootstrapperSha256": "6a3058c089e2564cac188178cf918d4cca106ea007f04c9f8bc52d7f5d7fe20f",
+    "components": [
+      "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+      "Microsoft.VisualStudio.Component.Windows11SDK.26100"
+    ]
+  },
+  "msvc": {
+    "version": "14.52.37025",
+    "compilerVersion": "19.52.37029.0",
+    "linkerVersion": "14.52.37029.0"
+  },
+  "windowsSdk": {
+    "version": "10.0.26100.0"
+  }
+}

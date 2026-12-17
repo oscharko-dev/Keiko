@@ -643,6 +643,26 @@ export interface WorkspaceInstance {
   readonly auditCorrelationId: string;
 }
 
+/** The folder selection authorized by a paired Workbench. */
+export interface FolderWorkspaceSelectionIntent {
+  readonly root: string;
+  readonly requestedBy: string;
+}
+
+/** The opaque, single-use server receipt must stay private to the selection client. */
+export interface FolderWorkspaceSelectionAttempt {
+  readonly attemptToken: string;
+}
+
+export interface FolderWorkspaceSelectionRequest
+  extends FolderWorkspaceSelectionIntent, FolderWorkspaceSelectionAttempt {}
+
+/** A 202 response is pending. A 200 response permits a fresh read of the active slot. */
+export type FolderWorkspaceSelectionSettlement =
+  { readonly settled: false } | { readonly settled: true };
+
+export const FOLDER_SELECTION_ATTEMPT_UNAVAILABLE = "FOLDER_SELECTION_ATTEMPT_UNAVAILABLE";
+
 export type WorkspaceKind = "git" | "folder";
 
 /** Namespace of a workspace bound in place to a local checkout; its SHA-256 identity follows. */
@@ -1756,6 +1776,21 @@ export function isWorkspaceRepairStrategyApplicable(input: {
 
 // ─── Reconciliation report (Issue #447, content-free; consumed by #446 UI + #448) ────
 
+const WORKSPACE_RUN_HOLD_REASONS = [
+  "run-starting",
+  "run-executing",
+  "recovery-unacknowledged",
+  "retained-undo",
+  "runtime-slot-held",
+] as const;
+
+export type WorkspaceRunHoldReason = (typeof WORKSPACE_RUN_HOLD_REASONS)[number];
+
+export interface WorkspaceRunHoldObservation {
+  readonly reason: WorkspaceRunHoldReason;
+  readonly outcome: WorkspaceReconciliationOutcome;
+}
+
 // The per-workspace reconciliation record. Content-free: ids, enums, the existing drift-marker /
 // recovery-hint shapes, two derived booleans, and an optional ISO timestamp.
 export interface WorkspaceReconciliationEntry {
@@ -1769,9 +1804,11 @@ export interface WorkspaceReconciliationEntry {
   readonly recoveryHints: readonly WorkspaceRecoveryHint[];
   // an automatic (non-operator) repair is available.
   readonly repairable: boolean;
-  // at least one recommended recovery needs an operator to act first.
+  // A workspace recovery hint needs an operator, or Coding recovery awaits acknowledgement.
   readonly operatorActionRequired: boolean;
   readonly lastVerifiedAt?: string;
+  // Present only when the live pass observed a Coding hold at the write boundary.
+  readonly runHold?: WorkspaceRunHoldReason;
 }
 
 export const WORKSPACE_RECONCILIATION_ENTRY_ALLOWED_KEYS: readonly string[] = [
@@ -1786,6 +1823,7 @@ export const WORKSPACE_RECONCILIATION_ENTRY_ALLOWED_KEYS: readonly string[] = [
   "repairable",
   "operatorActionRequired",
   "lastVerifiedAt",
+  "runHold",
 ] as const;
 
 // Pure: the two derived booleans on a reconciliation entry. `repairable` is true when an automatic
@@ -1804,23 +1842,19 @@ export function workspaceEntryOperatorActionRequired(
   return recoveryHints.some((hint) => hint.operatorActionRequired);
 }
 
-// A row a live run holds is `run-owned` unless its persisted state already shows a containment
-// escape: an unsafe path is never reported settled, whoever holds it.
-function entryStatus(input: {
-  readonly lifecycleState: TaskWorkspaceLifecycleState;
-  readonly health: TaskWorkspaceHealth;
-  readonly driftMarkers: readonly TaskWorkspaceDriftMarker[];
-  readonly runOwned?: boolean;
-}): WorkspaceReconciliationStatus {
-  const persisted = reconciliationStatusFromInstance(input);
-  return input.runOwned === true && persisted !== "unmanaged-path" ? "run-owned" : persisted;
+function statusWhileHeld(
+  reason: WorkspaceRunHoldReason,
+  outcome: Pick<WorkspaceReconciliationOutcome, "status" | "driftMarkers">,
+): WorkspaceReconciliationStatus {
+  const { status, driftMarkers } = outcome;
+  const usable =
+    status === "healthy" || (status === "drifted" && !driftMarkers.includes("branch-deleted"));
+  if (!usable) return status;
+  if (reason === "run-executing") return "run-owned";
+  return reason === "recovery-unacknowledged" ? "recovery-required" : "locked";
 }
 
-// Pure: build a content-free reconciliation entry from the persisted (content-free) instance fields.
-// The status is reconstructed from those fields so a read-only report matches what a live reconcile
-// last persisted, and the two derived booleans come from the recovery hints. Used by both the live and
-// stored-derived report paths so they cannot diverge (AC5).
-export function deriveReconciliationEntry(input: {
+interface ReconciliationEntryInput {
   readonly workspaceId: string;
   readonly taskId: string;
   readonly lifecycleState: TaskWorkspaceLifecycleState;
@@ -1828,26 +1862,58 @@ export function deriveReconciliationEntry(input: {
   readonly driftMarkers: readonly TaskWorkspaceDriftMarker[];
   readonly recoveryHints: readonly WorkspaceRecoveryHint[];
   readonly lastVerifiedAt?: string;
-  // A live pass found the row held by a running Coding run and left it unwritten.
+  // Compatibility for callers that already supply a confirmed live run without fresh observations.
   readonly runOwned?: boolean;
-}): WorkspaceReconciliationEntry {
-  const status = entryStatus(input);
+  readonly heldObservation?: WorkspaceRunHoldObservation;
+}
+
+function projectReconciliationFacts(
+  input: ReconciliationEntryInput,
+): Pick<WorkspaceReconciliationEntry, "status" | "health" | "driftMarkers" | "recoveryHints"> {
+  const { heldObservation, health, driftMarkers, recoveryHints } = input;
+  if (heldObservation === undefined) {
+    const persisted = reconciliationStatusFromInstance(input);
+    const status =
+      input.runOwned === true
+        ? statusWhileHeld("run-executing", { status: persisted, driftMarkers })
+        : persisted;
+    return { status, health, driftMarkers, recoveryHints };
+  }
+  const { reason, outcome } = heldObservation;
+  const status = statusWhileHeld(reason, outcome);
+  if (status === "run-owned") return { status, health, driftMarkers, recoveryHints };
+  return {
+    status,
+    health: reconciliationHealth(status),
+    driftMarkers: outcome.driftMarkers,
+    recoveryHints: outcome.recoveryHints,
+  };
+}
+
+// Pure: build a content-free entry. A stored report reconstructs the last persisted status (AC5),
+// while a live write refusal can add the current hold and report fresh facts without persisting them.
+export function deriveReconciliationEntry(
+  input: ReconciliationEntryInput,
+): WorkspaceReconciliationEntry {
+  const { heldObservation } = input;
+  const facts = projectReconciliationFacts(input);
+  const { status, recoveryHints } = facts;
   const settledByRun = status === "run-owned";
   return {
     schemaVersion: TASK_WORKSPACE_SCHEMA_VERSION,
     workspaceId: input.workspaceId,
     taskId: input.taskId,
-    status,
     lifecycleState: input.lifecycleState,
-    health: input.health,
-    driftMarkers: input.driftMarkers,
-    recoveryHints: input.recoveryHints,
-    // Nothing is repaired or asked of a person while the run that holds the row lives.
+    ...facts,
     repairable:
-      !settledByRun && workspaceEntryRepairable({ status, recoveryHints: input.recoveryHints }),
+      heldObservation === undefined &&
+      !settledByRun &&
+      workspaceEntryRepairable({ status, recoveryHints }),
     operatorActionRequired:
-      !settledByRun && workspaceEntryOperatorActionRequired(input.recoveryHints),
+      heldObservation?.reason === "recovery-unacknowledged" ||
+      (!settledByRun && workspaceEntryOperatorActionRequired(recoveryHints)),
     ...(input.lastVerifiedAt !== undefined ? { lastVerifiedAt: input.lastVerifiedAt } : {}),
+    ...(heldObservation === undefined ? {} : { runHold: heldObservation.reason }),
   };
 }
 
@@ -1870,10 +1936,25 @@ export function validateWorkspaceReconciliationEntry(input: unknown): TaskWorksp
   if (!isBoolean(input.operatorActionRequired)) {
     reasons.push("operatorActionRequired must be a boolean");
   }
+  validateReconciliationEntryMetadata(input, reasons);
+  return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+}
+
+function validateReconciliationEntryMetadata(
+  input: Readonly<Record<string, unknown>>,
+  reasons: string[],
+): void {
   if (input.lastVerifiedAt !== undefined && !isNonEmptyString(input.lastVerifiedAt)) {
     reasons.push("lastVerifiedAt must be a non-empty string when present");
   }
-  return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+  const { runHold } = input;
+  if (
+    runHold !== undefined &&
+    (typeof runHold !== "string" ||
+      !WORKSPACE_RUN_HOLD_REASONS.includes(runHold as WorkspaceRunHoldReason))
+  ) {
+    reasons.push("runHold invalid");
+  }
 }
 
 // The active-workspace restoration decision after a startup reconciliation. `none` = nothing to

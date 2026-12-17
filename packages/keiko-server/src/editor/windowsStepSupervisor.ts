@@ -20,6 +20,7 @@ import type {
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
   discoverSupervisorRuntime,
+  discoverSupervisorRuntimeCandidates,
   type SupervisorRuntimeDiscovery,
 } from "../coding-runtime/runtimeLaneDiscovery.js";
 import { sha256FileAsync, sha256FileSync } from "../file-sha256.js";
@@ -381,10 +382,28 @@ function discoveredSupervisor(
     const runtime = input.runtime();
     return runtime === undefined ? undefined : { kind: "activated-runtime", runtime };
   }
-  return discoverSupervisorRuntime({
+  return discoverSupervisorRuntime(supervisorDiscoveryHost(input, env));
+}
+
+function supervisorDiscoveryHost(
+  input: WindowsStepSupervisorInput,
+  env: NodeJS.ProcessEnv,
+): Parameters<typeof discoverSupervisorRuntime>[0] {
+  return {
     env,
     ...(input.correlationId === undefined ? {} : { correlationId: input.correlationId }),
-  });
+  };
+}
+
+function discoveredCandidates(
+  input: WindowsStepSupervisorInput,
+  env: NodeJS.ProcessEnv,
+): readonly SupervisorRuntimeDiscovery[] {
+  if (input.runtime === undefined) {
+    return discoverSupervisorRuntimeCandidates(supervisorDiscoveryHost(input, env));
+  }
+  const found = discoveredSupervisor(input, env);
+  return found === undefined ? [] : [found];
 }
 
 /** How long each byte attestation of a resolution took, in whole milliseconds. */
@@ -642,11 +661,9 @@ function recordResolution(
   );
 }
 
-// What a resolution settles before any byte is hashed: where the supervisor is, the read roots, the
-// person's Maven repository.
+// The read roots and Maven directory are the same for every installed supervisor candidate.
 interface ResolutionPlan {
   readonly env: NodeJS.ProcessEnv;
-  readonly selection: SupervisorSelection;
   readonly readRoots: readonly string[];
   readonly profile: string | undefined;
   readonly refused: WindowsReadRootRefusals;
@@ -655,21 +672,21 @@ interface ResolutionPlan {
 
 function planResolution(input: WindowsStepSupervisorInput): ResolutionPlan {
   const env = input.env ?? process.env;
-  const selection = supervisorSelection(discoveredSupervisor(input, env));
   const { roots: readRoots, profile, refused } = windowsStepReadRoots(env);
   const mavenRepository = (input.mavenRepository ?? windowsMavenRepository)(env);
-  return { env, selection, readRoots, profile, refused, mavenRepository };
+  return { env, readRoots, profile, refused, mavenRepository };
 }
 
 function stepNodeInput(
   binary: SupervisorBinary,
-  input: WindowsStepSupervisorInput,
+  pin: NpmLaneStepNodeApproval | undefined,
+  correlationId: string | undefined,
 ): Parameters<typeof resolveStepNode>[0] {
   return {
     supervisorPath: binary.outcome === "available" ? binary.helperPath : undefined,
-    pin: (input.stepNodePin ?? windowsStepNodePin)(),
+    pin,
     isDirectory: isRealDirectory,
-    correlationId: input.correlationId,
+    correlationId,
   };
 }
 
@@ -719,6 +736,70 @@ export interface AttestedWindowsStepSupervisor {
   readonly attestation: WindowsStepAttestationTimings;
 }
 
+interface AttestedSupervisorCandidate {
+  readonly binary: SupervisorBinary;
+  readonly stepNode: ReturnType<typeof resolveStepNode>;
+  readonly attestation: WindowsStepAttestationTimings;
+}
+
+async function attestCandidate(
+  discovery: SupervisorRuntimeDiscovery | undefined,
+  pin: NpmLaneStepNodeApproval | undefined,
+  correlationId: string | undefined,
+  clock: () => number,
+): Promise<AttestedSupervisorCandidate> {
+  const started = clock();
+  const binary = await attestSupervisor(
+    supervisorSelection(discovery),
+    sha256FileAsync,
+    correlationId,
+  );
+  const stepNodeStarted = clock();
+  const stepNode = await resolveStepNodeAsync(stepNodeInput(binary, pin, correlationId));
+  return {
+    binary,
+    stepNode,
+    attestation: {
+      supervisorMs: Math.max(0, stepNodeStarted - started),
+      stepNodeMs: Math.max(0, clock() - stepNodeStarted),
+    },
+  };
+}
+
+function attestPreferredSupervisor(
+  candidates: readonly SupervisorRuntimeDiscovery[],
+  input: WindowsStepSupervisorInput,
+): Promise<AttestedSupervisorCandidate> {
+  const pin = (input.stepNodePin ?? windowsStepNodePin)();
+  const clock = input.now ?? Date.now;
+  const [first, ...later] = candidates;
+  return later.reduce(
+    async (previous, candidate) => {
+      const preferred = await previous;
+      if (
+        preferred.binary.outcome === "available" &&
+        (pin === undefined || preferred.stepNode.outcome === "patched")
+      )
+        return preferred;
+
+      const attested = await attestCandidate(candidate, pin, input.correlationId, clock);
+      const selected =
+        attested.binary.outcome === "available" &&
+        (preferred.binary.outcome !== "available" || attested.stepNode.outcome === "patched")
+          ? attested
+          : preferred;
+      return {
+        ...selected,
+        attestation: {
+          supervisorMs: preferred.attestation.supervisorMs + attested.attestation.supervisorMs,
+          stepNodeMs: preferred.attestation.stepNodeMs + attested.attestation.stepNodeMs,
+        },
+      };
+    },
+    attestCandidate(first, pin, input.correlationId, clock),
+  );
+}
+
 /**
  * The supervisor a verification run's steps are framed to on Windows, resolved without blocking the
  * event loop, with the duration of each attestation. A verification checks only what its steps
@@ -732,17 +813,11 @@ export async function attestWindowsStepSupervisor(
   if ((input.platform ?? process.platform) !== "win32") {
     return { supervisor: undefined, attestation: none };
   }
-  const clock = input.now ?? Date.now;
   const plan = planResolution(input);
-  const supervisorStart = clock();
-  const binary = await attestSupervisor(plan.selection, sha256FileAsync, input.correlationId);
-  const stepNodeStart = clock();
-  // The runtime's patched Node.js, looked for only beside a verified supervisor (#4492).
-  const stepNode = await resolveStepNodeAsync(stepNodeInput(binary, input));
-  const attestation = {
-    supervisorMs: Math.max(0, stepNodeStart - supervisorStart),
-    stepNodeMs: Math.max(0, clock() - stepNodeStart),
-  };
+  const { binary, stepNode, attestation } = await attestPreferredSupervisor(
+    discoveredCandidates(input, plan.env),
+    input,
+  );
   return { supervisor: finishResolution(input, plan, binary, stepNode), attestation };
 }
 
@@ -762,6 +837,13 @@ export function resolveWindowsStepSupervisorSync(
 ): WindowsStepSupervisor | undefined {
   if ((input.platform ?? process.platform) !== "win32") return undefined;
   const plan = planResolution(input);
-  const binary = attestSupervisorSync(plan.selection, input.correlationId);
-  return finishResolution(input, plan, binary, resolveStepNode(stepNodeInput(binary, input)));
+  const selection = supervisorSelection(discoveredSupervisor(input, plan.env));
+  const binary = attestSupervisorSync(selection, input.correlationId);
+  const pin = (input.stepNodePin ?? windowsStepNodePin)();
+  return finishResolution(
+    input,
+    plan,
+    binary,
+    resolveStepNode(stepNodeInput(binary, pin, input.correlationId)),
+  );
 }

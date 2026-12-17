@@ -21,6 +21,7 @@ export type MemoryLearningTrigger = (typeof MEMORY_LEARNING_TRIGGERS)[number];
 
 export const MEMORY_LEARNING_PASS_OUTCOMES = [
   "completed",
+  "operator-parked",
   "cancelled",
   "unavailable",
   "failed",

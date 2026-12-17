@@ -815,7 +815,7 @@ describe("Coding Workbench runtime API contracts", () => {
     ).toMatchObject({ ok: false });
   });
 
-  it("accepts only the explicit configured MCP selection override", () => {
+  it("accepts only the configured MCP selection policies", () => {
     const readiness = {
       schemaVersion: "1",
       requestedMode: "governed-assist",
@@ -827,16 +827,43 @@ describe("Coding Workbench runtime API contracts", () => {
       toolProfile: "mapped",
     };
     expect(validateCodingWorkbenchRuntimeReadiness(readiness)).toMatchObject({ ok: true });
-    const explicit = { ...readiness, configuredMcpSelection: "explicit" };
-    expect(validateCodingWorkbenchRuntimeReadiness(explicit)).toEqual({
-      ok: true,
-      value: explicit,
-    });
+    for (const configuredMcpSelection of ["implicit", "explicit", "unavailable"]) {
+      const qualified = { ...readiness, configuredMcpSelection };
+      expect(validateCodingWorkbenchRuntimeReadiness(qualified)).toEqual({
+        ok: true,
+        value: qualified,
+      });
+    }
     for (const invalid of ["all", true, null]) {
       expect(
         validateCodingWorkbenchRuntimeReadiness({ ...readiness, configuredMcpSelection: invalid }),
       ).toMatchObject({ ok: false });
     }
+  });
+
+  it("validates the fresh history receipt only beside the closed fresh-session reason", () => {
+    const snapshot = {
+      schemaVersion: "1",
+      state: "running",
+      runId: "run-1",
+      revision: 1,
+      updatedAt: "2026-12-14T00:00:00.000Z",
+    } as const;
+    expect(validateCodingWorkbenchRuntimeSnapshot(snapshot)).toMatchObject({ ok: true });
+    const fresh = { ...snapshot, freshSessionReason: "runtime-changed" };
+    expect(validateCodingWorkbenchRuntimeSnapshot(fresh)).toMatchObject({ ok: true });
+    expect(
+      validateCodingWorkbenchRuntimeSnapshot({ ...fresh, freshSessionHistoryDispatched: true }),
+    ).toMatchObject({ ok: true });
+    expect(
+      validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, freshSessionHistoryDispatched: true }),
+    ).toMatchObject({ ok: false });
+    expect(
+      validateCodingWorkbenchRuntimeSnapshot({
+        ...fresh,
+        freshSessionHistoryDispatched: "excerpt",
+      }),
+    ).toMatchObject({ ok: false });
   });
 
   it("projects a content-free runtime snapshot with no authority details", () => {

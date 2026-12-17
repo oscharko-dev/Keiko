@@ -149,17 +149,23 @@ export type MemoryAuditEvent =
     })
   | (MemoryAuditEventEnvelope & {
       readonly kind: "memory:retrieved";
+      /** Present on workflow retrievals written with the originating run identity. */
+      readonly workflowRunId?: string;
+      /** Server-owned invocation identity, when retrieval came from an already bound call. */
+      readonly invocationId?: string;
       readonly scopes: readonly MemoryScope[];
       readonly matchedMemoryIds: readonly MemoryId[];
     })
   | (MemoryAuditEventEnvelope & {
       readonly kind: "memory:workflow-used";
       readonly workflowRunId: string;
+      readonly invocationId?: string;
       readonly usedMemoryIds: readonly MemoryId[];
     })
   | (MemoryAuditEventEnvelope & {
       readonly kind: "memory:workflow-omitted";
       readonly workflowRunId: string;
+      readonly invocationId?: string;
       readonly scopes: readonly MemoryScope[];
       readonly omittedMemoryId: MemoryId;
       readonly reason: string;
@@ -170,6 +176,7 @@ export type MemoryAuditEvent =
   | (MemoryAuditEventEnvelope & {
       readonly kind: "memory:workflow-omitted-count";
       readonly workflowRunId: string;
+      readonly invocationId?: string;
       readonly scopes: readonly MemoryScope[];
       readonly omittedCounts: readonly MemoryOmittedCount[];
     })

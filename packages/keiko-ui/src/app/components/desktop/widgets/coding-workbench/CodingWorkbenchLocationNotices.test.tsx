@@ -14,6 +14,8 @@ function state(
     denied: false,
     unbound: false,
     retry: vi.fn(),
+    retrySelection: overrides.retry ?? vi.fn(),
+    requestSelection: vi.fn(),
     ...overrides,
   };
 }
@@ -40,6 +42,21 @@ describe("LocationBindingNotices", () => {
     expect(screen.queryByText(PREPARING)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a guarded selection refusal and offers deliberate Retry during a hold", () => {
+    const retry = vi.fn();
+    const retrySelection = vi.fn();
+    render(
+      <LocationBindingNotices
+        locationState={state({ error: true, reason: "run-active", retry, retrySelection })}
+        runHold="retained-undo"
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(/A Coding run is still active/u);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retrySelection).toHaveBeenCalledOnce();
+    expect(retry).not.toHaveBeenCalled();
   });
 
   it("keeps the same notice when the reload ends, so the selector does not move", () => {

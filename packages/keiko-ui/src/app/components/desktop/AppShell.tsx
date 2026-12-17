@@ -17,7 +17,15 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 
 import dynamic, { type DynamicOptionsLoadingProps } from "next/dynamic";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode, SyntheticEvent } from "react";
 // Installs the browser transport for reportClientDiagnostic at module scope, so a diagnostic
 // raised during hydration or an early boot crash is delivered rather than only buffered.
@@ -1953,11 +1961,13 @@ function AppShellInner(): ReactNode {
   // pointer is global, so a switch may target any of them); the project path only triggers the
   // re-read. Best-effort: a server without the binding routes degrades to an empty inventory and
   // an unbound state (the switcher then shows "no active workspace").
-  const refreshActiveWorkspace = activeWorkspace.refresh;
+  const refreshActiveWorkspace = useEffectEvent((): void => {
+    void activeWorkspace.refresh();
+  });
   const activeProjectPath = session.activeProject?.path;
   useEffect(() => {
-    void refreshActiveWorkspace();
-  }, [refreshActiveWorkspace, activeProjectPath]);
+    refreshActiveWorkspace();
+  }, [activeProjectPath]);
   // Release 0.2.0 — user-visible feedback when a connect gesture is rejected because the
   // per-chat source limit is reached. Cleared on the next accepted bind and auto-dismissed.
   const [sourceConnectionNotice, setSourceConnectionNotice] = useState<string | null>(null);

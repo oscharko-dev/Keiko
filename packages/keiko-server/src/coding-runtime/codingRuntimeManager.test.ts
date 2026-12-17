@@ -25,7 +25,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative, win32 } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultServerDiagnosticSink, type ServerDiagnosticRecord } from "../diagnostics-log.js";
@@ -280,17 +280,19 @@ function testSupervisor(
     setTimer: (callback, delayMs): ReturnType<typeof setTimeout> => setTimeout(callback, delayMs),
   },
   supportsStdinLifetime?: true,
+  planSandbox = testSandboxPlanner,
 ): RuntimeProcessSupervisor {
   return createRuntimeProcessSupervisor({
     backend: new TestRuntimeProcessBackend(spawn, timer, TEST_QUALIFICATION, supportsStdinLifetime),
     qualifications: [TEST_QUALIFICATION],
-    planSandbox: testSandboxPlanner,
+    planSandbox,
   });
 }
 
 function testAsyncSupervisor(
   spawn: CodingRuntimeSpawnFn,
   prepare: (signal: AbortSignal) => Promise<void>,
+  planSandbox = testSandboxPlanner,
 ): RuntimeProcessSupervisor {
   const backend = new TestRuntimeProcessBackend(
     spawn,
@@ -311,7 +313,7 @@ function testAsyncSupervisor(
     }),
     runId: "run-1988",
     qualifications: [TEST_QUALIFICATION],
-    planSandbox: testSandboxPlanner,
+    planSandbox,
   });
 }
 
@@ -347,6 +349,17 @@ function testSandboxPlanner(
           }
         : {}),
     },
+  };
+}
+
+function testWindowsStartupSandbox(
+  request: LongLivedRuntimeSandboxRequest,
+): LongLivedRuntimeSandboxDecision {
+  const planned = testSandboxPlanner(request);
+  if (planned.kind !== "wrapped") throw new Error("test sandbox must own its launch");
+  return {
+    ...planned,
+    attestation: { ...planned.attestation, backend: "windows-wfp", platform: "win32" },
   };
 }
 
@@ -5221,6 +5234,9 @@ describe("coding runtime manager", () => {
           }),
           openCodeLifecycleAdapter: {
             handshake: vi.fn(() => {
+              helper.stderr.write(
+                "Error: EACCES: permission denied, open 'synthetic-start-path'\n",
+              );
               controlOutput.write(refusal);
               return new Promise<{ readonly ok: false; readonly reason: string }>((resolve) => {
                 setTimeout(() => {
@@ -5257,6 +5273,143 @@ describe("coding runtime manager", () => {
           ?.lines.filter((line) => line.extra?.diagnosticOperation === "coding-runtime.exit");
         expect(persisted?.map((line) => line.extra?.code)).toEqual(["supervisor-no-desktop"]);
         expect(JSON.stringify(persisted)).not.toContain(fixture.workspaceRoot);
+      } finally {
+        closeFileServerLogSinks();
+        resetServerLogger();
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it("keeps ordinary exit diagnostics after a run attains readiness", async () => {
+    const fixture = createManagedFixture();
+    const child = fakeChild();
+    const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
+    const manager = createTestCodingRuntimeManager({
+      processEnv: {},
+      diagnostics,
+      supervisor: testSupervisor(() => child.handle),
+      openCodeLifecycleAdapter: { handshake: () => Promise.resolve({ ok: true }) },
+    });
+    await expect(
+      manager.start(
+        launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+      ),
+    ).resolves.toMatchObject({ ok: true, status: "ready" });
+    child.stderr.write("Error: EACCES: permission denied, open 'synthetic-ready-path'\n");
+    child.exit(1);
+    await vi.waitFor(() => {
+      expect(manager.health()).toEqual({ status: "stopped" });
+    });
+    const exits = diagnostics.record.mock.calls
+      .map(([record]) => record)
+      .filter((record) => record.operation === "coding-runtime.exit");
+    expect(exits).toEqual([expect.objectContaining({ code: "1" })]);
+    expect(exits[0]?.runtimeStartupFailure).toBeUndefined();
+    expect(exits[0]?.runtimeStartupPhase).toBeUndefined();
+    expect(exits[0]?.runtimeStartupErrno).toBeUndefined();
+  });
+
+  it.each(["ordinary", "windows-sync", "windows-async"] as const)(
+    "classifies an unexpected pre-readiness exit after draining its split %s startup diagnostic",
+    async (kind) => {
+      const fixture = createManagedFixture();
+      const child = fakeChild();
+      const stateDir = tempDir("keiko-startup-classification-");
+      const runStateRoot = String.raw`C:\synthetic\private-state`;
+      const confidentialPath = `${runStateRoot}\\synthetic-private-startup-path`;
+      const windowsPath = win32.toNamespacedPath(confidentialPath);
+      const diagnosticsByLaunch = {
+        ordinary: {
+          suffix: ` '${confidentialPath}'`,
+          runtimeFacts: { runtimeStartupErrno: "EACCES" },
+        },
+        "windows-sync": {
+          suffix: ` '${windowsPath}'`,
+          runtimeFacts: {
+            runtimeStartupErrno: "EACCES",
+            runtimeStartupFsOperation: "realpath",
+            runtimeStartupPathRole: "run-state",
+          },
+        },
+        "windows-async": {
+          suffix: "",
+          runtimeFacts: {
+            runtimeStartupErrno: "EPERM",
+            runtimeStartupFsOperation: "realpath",
+            runtimeStartupPathDisposition: "omitted",
+          },
+        },
+      };
+      const { suffix, runtimeFacts } = diagnosticsByLaunch[kind];
+      vi.stubEnv("KEIKO_STATE_DIR", stateDir);
+      resetServerLogger();
+      try {
+        const diagnostics = {
+          record: vi.fn((record: ServerDiagnosticRecord): void => {
+            defaultServerDiagnosticSink.record(record);
+          }),
+        };
+        const handshake = vi.fn(async ({ startupOutput }: OpenCodeLifecycleHandshakeRequest) => {
+          await startupOutput.nextLine();
+          return { ok: true as const };
+        });
+        const spawn = (): CodingRuntimeSpawnHandle => child.handle;
+        const supervisor =
+          kind === "windows-async"
+            ? testAsyncSupervisor(spawn, () => Promise.resolve(), testWindowsStartupSandbox)
+            : testSupervisor(
+                spawn,
+                undefined,
+                undefined,
+                kind === "windows-sync" ? testWindowsStartupSandbox : undefined,
+              );
+        const manager = createTestCodingRuntimeManager({
+          processEnv: {},
+          diagnostics,
+          supervisor,
+          openCodeLifecycleAdapter: {
+            handshake,
+            prepare: () => Promise.resolve({ ok: true, env: { XDG_STATE_HOME: runStateRoot } }),
+          },
+        });
+        const starting = manager.start(
+          launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+        );
+        await vi.waitFor(() => {
+          expect(handshake).toHaveBeenCalledOnce();
+        });
+        const [prefix, tail] =
+          kind === "windows-async"
+            ? ["Error: EP", "ERM: operation not permitted"]
+            : ["Error: EAC", "CES: permission denied"];
+        child.stderr.write(prefix);
+        child.notifyExit(1);
+        child.stderr.end(`${tail}, realpath${suffix}\r\n`);
+        child.stdout.end();
+        await expect(starting).resolves.toMatchObject({ ok: false });
+        await vi.waitFor(() => {
+          expect(diagnostics.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+              correlationId: "run-1988",
+              operation: "coding-runtime.exit",
+              runtimeStartupFailure: "filesystem-access-denied",
+              runtimeStartupPhase: "awaiting-sidecar-readiness",
+              ...runtimeFacts,
+            }),
+          );
+        });
+        const persisted = readPersistedActivityLog(stateDir);
+        expect(persisted).toContain('"runtimeStartupFailure":"filesystem-access-denied"');
+        expect(persisted).toContain('"runtimeStartupPhase":"awaiting-sidecar-readiness"');
+        expect(persisted).not.toContain("synthetic-private-startup-path");
+        for (const [field, value] of Object.entries(runtimeFacts)) {
+          expect(persisted).toContain(`"${field}":"${value}"`);
+        }
+        if (kind === "ordinary") expect(persisted).not.toContain("runtimeStartupFsOperation");
+        expect(diagnostics.record).toHaveBeenCalledWith(
+          expect.objectContaining({ operation: "coding-runtime.exit", code: "1" }),
+        );
       } finally {
         closeFileServerLogSinks();
         resetServerLogger();

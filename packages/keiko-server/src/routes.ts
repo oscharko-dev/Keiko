@@ -243,6 +243,7 @@ import {
   handleSetActiveTaskWorkspace,
   handleSelectLocalCheckout,
   handleSelectFolderWorkspace,
+  folderSelectionAttemptRoutes,
 } from "./task-workspace/routes.js";
 import {
   handleContainerCapability,
@@ -484,6 +485,8 @@ export interface RouteContext {
   readonly req: IncomingMessage;
   readonly res: ServerResponse;
   readonly params: Readonly<Record<string, string>>;
+  /** The paired browser slot selected by the BFF dispatcher for this route. */
+  readonly workbenchSlot?: number;
   // Parsed request URL (loopback-authority base); handlers read the query without re-parsing.
   readonly url: URL;
   // RB-6: the request-scoped correlation id minted at request entry (server.ts). Handlers that build
@@ -1904,6 +1907,7 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     pattern: "/api/local-knowledge/citation-preview/editor-target",
     handler: handleKnowledgeCitationEditorTarget,
   },
+  ...folderSelectionAttemptRoutes,
   ...githubConnectionRoutes,
   ...githubPodRoutes,
 ]);

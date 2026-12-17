@@ -8,6 +8,7 @@ import type {
   CodingWorkbenchRuntimeSseEvent,
   SkillDiscoveryResultV1,
 } from "@oscharko-dev/keiko-contracts";
+import { parseCodingWorkbenchRuntimeMcpChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { validateSkillDiscoveryResultV1 } from "@oscharko-dev/keiko-contracts/runtime/coding-skill-discovery";
 import {
   CODING_WORKBENCH_PROMPT_REQUEST_MAX_BYTES,
@@ -59,6 +60,7 @@ import {
   handleCodingRuntimeRevertState,
   handleCodingRuntimeSkills,
   handleCodingRuntimeMemories,
+  handleCodingRuntimeMcpServers,
   handleCodingRuntimeStatus,
   handleCodingRuntimeStop,
   handleCodingRuntimeTakeover,
@@ -66,6 +68,9 @@ import {
   handleGetCodingRuntimeRun,
   openCodingRuntimeSse,
 } from "./codingRuntimeRoutes.js";
+
+import { createOpenCodeMcpServerListing } from "./opencodeNativeMcpAuthorization.js";
+import { createOpenCodeV2HttpClient } from "./opencodeV2HttpClient.js";
 
 const snapshot: CodingWorkbenchRuntimeSnapshot = {
   schemaVersion: "1",
@@ -751,6 +756,57 @@ describe("coding runtime routes", () => {
     expect(line).toMatchObject({ correlationId: "start-corr-ew", errorKind: "conflict" });
   });
 
+  it.each(["start", "retry"] as const)(
+    "returns and logs an unsupported configured MCP surface on %s",
+    async (operation) => {
+      const session = pairedAppSession();
+      const records: { readonly op: string }[] = [];
+      const deps = runtime({
+        codingAppSessionChannel: session.channel,
+        activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
+      });
+      const orchestrator = deps.codingRuntimeOrchestrator;
+      if (orchestrator === undefined) throw new Error("Runtime fixture missing its orchestrator");
+      vi.spyOn(orchestrator, operation).mockResolvedValue({
+        ok: false,
+        failureCode: "mcp-runtime-unsupported",
+        runId: "refused-run",
+      });
+      const path = "/api/coding-workbench/runtime/runs";
+      const retry = operation === "retry";
+      const request = context(
+        "{}",
+        retry ? { runId: "run-1" } : {},
+        retry ? `${path}/run-1/retry` : path,
+        session.cookie,
+        "mcp-refusal-corr",
+      );
+      const handle = retry ? handleCodingRuntimeRetry : handleCreateCodingRuntimeRun;
+      const refused = await handle(request, deps);
+      expect(refused.status).toBe(409);
+      expect(refused.body).toEqual({
+        error: {
+          code: "CODING_RUNTIME_MCP_RUNTIME_UNSUPPORTED",
+          message: "Runtime request was rejected.",
+          correlationId: "mcp-refusal-corr",
+        },
+      });
+      expect(records.filter((event) => event.op === "coding-runtime.operation.refused")).toEqual([
+        expect.objectContaining({
+          errorKind: "conflict",
+          correlationId: "mcp-refusal-corr",
+          extra: {
+            completeness: "complete",
+            loss: "none",
+            operation,
+            runId: "refused-run",
+            reason: "mcp-runtime-unsupported",
+          },
+        }),
+      ]);
+    },
+  );
+
   // A retry mints a NEW run against the predecessor named in the URL; when the runtime refuses it
   // after minting, every cause line is keyed to the new run. Keyed on the URL's predecessor, the
   // refusal line and the cause again shared no key (review of PR #3452).
@@ -1193,6 +1249,62 @@ describe("coding runtime routes", () => {
         ),
       ).resolves.toMatchObject({ status: 503 });
     });
+  });
+
+  it("keeps a failed live MCP listing distinct on the paired run channel", async () => {
+    const session = pairedAppSession();
+    const lifetime = new AbortController();
+    const fetchListing = vi
+      .fn<typeof fetch>()
+      .mockImplementation(() =>
+        Promise.resolve(
+          Response.json({ data: [{ name: "docs", status: { status: "connected" } }] }),
+        ),
+      );
+    const run = {
+      runId: "run-1",
+      workspaceRoot: "/workspace",
+      mcpAuthorizationLifetime: lifetime,
+      mcp: { actions: new Map(), servers: new Map<string, { remote: boolean }>() },
+      client: createOpenCodeV2HttpClient({
+        endpoint: "http://127.0.0.1:1984",
+        password: "fixture-password",
+        fetch: fetchListing,
+      }),
+    };
+    const listMcpServers = createOpenCodeMcpServerListing(
+      { readyRun: (id) => (id === run.runId ? run : undefined), activityLog: undefined },
+      "none",
+    );
+    const deps = runtime({ codingAppSessionChannel: session.channel });
+    Object.assign(deps.codingRuntimeOrchestrator ?? {}, { listMcpServers });
+    const path = "/api/coding-workbench/runtime/runs/run-1/mcp";
+    const read = async (cookie: string | undefined = session.cookie) => {
+      const response = await handleCodingRuntimeMcpServers(
+        context("", { runId: run.runId }, path, cookie),
+        deps,
+      );
+      expect(response.status).toBe(200);
+      return parseCodingWorkbenchRuntimeMcpChannelPayload(response.body);
+    };
+
+    expect(await read("not-an-app-session")).toEqual({ session: "unpaired" });
+    expect(await read()).toEqual({ session: "active" });
+    expect(fetchListing).not.toHaveBeenCalled();
+    run.mcp.servers.set("docs", { remote: false });
+    const connected = {
+      session: "active",
+      servers: [{ name: "docs", status: "connected", authorization: "none" }],
+    };
+    expect(await read()).toEqual(connected);
+    fetchListing.mockResolvedValueOnce(
+      new Response("synthetic runtime status failure", { status: 503 }),
+    );
+    expect(await read()).toEqual({ session: "active", servers: "unavailable" });
+    expect(await read()).toEqual(connected);
+    lifetime.abort();
+    expect(await read()).toEqual({ session: "active" });
+    expect(fetchListing).toHaveBeenCalledTimes(3);
   });
 
   // C02 (ADR-0137 D10): the slash commands the run's runtime lists, for the composer's `/` menu.
@@ -1725,8 +1837,9 @@ describe("coding runtime routes", () => {
         promptInputs: { delivery: false, references: false, commands: false, mentions: false },
         // ...and an unthreaded profile is never reported as native (#4068 W12).
         toolProfile: "mapped",
-        // ...and serves no Pods, so the Workbench offers none (#4698 review).
+        // ...and serves no Pods or configured MCP servers, so the Workbench offers none.
         podTools: false,
+        configuredMcpSelection: "unavailable",
       },
     });
     const serialized = JSON.stringify(result.body);
@@ -1785,25 +1898,32 @@ describe("coding runtime routes", () => {
     expect(await podTools({ codingRuntimeHostQualified: true })).toBe(false);
   });
 
-  it("offers explicit configured MCP selection only when the qualified backend supplies it", async () => {
-    const read = async (overrides: Partial<Record<string, unknown>>): Promise<unknown> => {
-      const result = await handleCodingRuntimeReadiness(
-        context("", {}, "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding"),
-        runtime({ codingRuntimeOrchestrator: undefined, ...overrides }),
+  it.each(["implicit", "explicit", "unavailable"] as const)(
+    "reports %s configured MCP selection from the qualified backend",
+    async (configuredMcpSelection) => {
+      const read = async (overrides: Partial<Record<string, unknown>>): Promise<unknown> => {
+        const result = await handleCodingRuntimeReadiness(
+          context(
+            "",
+            {},
+            "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding",
+          ),
+          runtime({ codingRuntimeOrchestrator: undefined, ...overrides }),
+        );
+        return result.body;
+      };
+      const mode = { codingRuntimeConfiguredMcpSelection: configuredMcpSelection };
+      expect(await read({ codingRuntimeHostQualified: true, ...mode })).toMatchObject({
+        configuredMcpSelection,
+      });
+      expect(await read({ codingRuntimeHostQualified: false, ...mode })).not.toHaveProperty(
+        "configuredMcpSelection",
       );
-      return result.body;
-    };
-    const mode = { codingRuntimeConfiguredMcpSelection: "explicit" };
-    expect(await read({ codingRuntimeHostQualified: true, ...mode })).toMatchObject({
-      configuredMcpSelection: "explicit",
-    });
-    expect(await read({ codingRuntimeHostQualified: false, ...mode })).not.toHaveProperty(
-      "configuredMcpSelection",
-    );
-    expect(await read({ codingRuntimeHostQualified: true })).not.toHaveProperty(
-      "configuredMcpSelection",
-    );
-  });
+      expect(await read({ codingRuntimeHostQualified: true })).toMatchObject({
+        configuredMcpSelection: "unavailable",
+      });
+    },
+  );
 
   it("reports the composed tool profile and never labels a mapped one native (#4068 W12)", async () => {
     const toolProfile = async (overrides: Partial<Record<string, unknown>>): Promise<unknown> => {
@@ -2578,6 +2698,197 @@ describe("coding runtime routes", () => {
     await expect(
       handler(context("{}", { runId: "run-9" }, runPath, session.cookie), deps),
     ).resolves.toMatchObject({ status: 404 });
+  });
+
+  it.each([
+    ["pause", handleCodingRuntimePause],
+    ["resume", handleCodingRuntimeResume],
+  ] as const)(
+    "carries the paired proof for %s and conceals lost admission",
+    async (operation, handler) => {
+      const session = pairedAppSession();
+      const expires = new AbortController();
+      const proof = {
+        ownerId: "paired-control-fixture",
+        signal: expires.signal,
+        isCurrent: () => !expires.signal.aborted,
+      };
+      const records: { readonly op: string }[] = [];
+      const deps = runtime({
+        codingAppSessionChannel: { ...session.channel, observeAdmissionAuthority: () => proof },
+        activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
+      });
+      const actor = deps.codingRuntimeOrchestrator;
+      if (actor === undefined) throw new Error("Missing test actor");
+      const control = vi.spyOn(actor, operation).mockImplementation(() => {
+        expires.abort();
+        const refusal = {
+          ok: false,
+          failureCode: "authority-resolution-failed",
+          controlAdmissionLost: true,
+        } as const;
+        return Promise.resolve(refusal);
+      });
+      const route = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
+      const correlationId = "paired-control-fixture";
+      const result = await handler(
+        context("{}", { runId: "run-1" }, route, session.cookie, correlationId),
+        deps,
+      );
+      expect(control).toHaveBeenCalledExactlyOnceWith("run-1", {}, proof, expect.any(AbortSignal));
+      expect(records.filter((event) => event.op === "coding-runtime.operation.refused")).toEqual([
+        expect.objectContaining({
+          correlationId,
+          errorKind: "authority-denied",
+          extra: {
+            completeness: "complete",
+            loss: "none",
+            operation,
+            reason: "authority-resolution-failed",
+          },
+        }),
+      ]);
+      expect(result).toEqual(
+        await handler(context("{}", { runId: "run-1" }, route, undefined, correlationId), deps),
+      );
+    },
+  );
+
+  describe.each([
+    ["pause", handleCodingRuntimePause],
+    ["resume", handleCodingRuntimeResume],
+  ] as const)("%s paired admission", (operation, handler) => {
+    it("conceals the run when the proof is unavailable after a bounded body rejection", async () => {
+      const session = pairedAppSession();
+      const channel = { ...session.channel, observeAdmissionAuthority: vi.fn(() => undefined) };
+      const records: { readonly op: string }[] = [];
+      const deps = runtime({
+        codingAppSessionChannel: channel,
+        activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
+      });
+      const path = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
+      const correlationId = "control-body-refusal";
+      const result = await handler(
+        context(
+          " ".repeat(64 * 1024) + "{}",
+          { runId: "run-1" },
+          path,
+          session.cookie,
+          correlationId,
+        ),
+        deps,
+      );
+      expect(channel.observeAdmissionAuthority).toHaveBeenCalledOnce();
+      expect(records.filter((event) => event.op === "coding-runtime.operation.refused")).toEqual([
+        expect.objectContaining({
+          correlationId,
+          errorKind: "authority-denied",
+          extra: {
+            completeness: "complete",
+            loss: "none",
+            operation,
+            reason: "authority-resolution-failed",
+          },
+        }),
+      ]);
+      expect(result).toEqual(
+        await handler(
+          context("{}", { runId: "missing" }, path, session.cookie, correlationId),
+          deps,
+        ),
+      );
+    });
+
+    it("keeps the existing bounded response for a current paired session", async () => {
+      const session = pairedAppSession();
+      const deps = runtime({ codingAppSessionChannel: session.channel });
+      const path = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
+      const atLimit = " ".repeat(64 * 1024 - 2) + "{}";
+      expect(
+        await handler(context(atLimit, { runId: "run-1" }, path, session.cookie), deps),
+      ).toMatchObject({ status: 200 });
+      expect(
+        await handler(context(atLimit + " ", { runId: "run-1" }, path, session.cookie), deps),
+      ).toMatchObject({ status: 413, body: { error: { code: "PAYLOAD_TOO_LARGE" } } });
+    });
+
+    it("conceals the run when the proof is unavailable after reading a malformed body", async () => {
+      const session = pairedAppSession();
+      const channel = { ...session.channel, observeAdmissionAuthority: vi.fn(() => undefined) };
+      const deps = runtime({ codingAppSessionChannel: channel });
+      const route = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
+      const result = await handler(
+        context("malformed", { runId: "run-1" }, route, session.cookie),
+        deps,
+      );
+      expect(channel.observeAdmissionAuthority).toHaveBeenCalledOnce();
+      expect(result).toEqual(await handler(context("malformed", { runId: "run-1" }, route), deps));
+      expect(
+        await handler(
+          context("malformed", { runId: "run-1" }, route, session.cookie),
+          runtime({ codingAppSessionChannel: session.channel }),
+        ),
+      ).toMatchObject({ status: 400 });
+    });
+
+    it("records the control refusal when the client disconnects before admission", async () => {
+      const session = pairedAppSession();
+      const records: { readonly op: string }[] = [];
+      const deps = runtime({
+        codingAppSessionChannel: session.channel,
+        activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
+      });
+      const route = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
+      const ctx = context("{}", { runId: "run-1" }, route, session.cookie);
+      const pending = handler(ctx, deps);
+      ctx.res.destroy();
+      expect(await pending).toMatchObject({ status: 404 });
+      expect(records.filter((event) => event.op === "coding-runtime.operation.refused")).toEqual([
+        expect.objectContaining({
+          errorKind: "authority-denied",
+          extra: {
+            completeness: "complete",
+            loss: "none",
+            operation,
+            reason: "authority-resolution-failed",
+          },
+        }),
+      ]);
+    });
+
+    it("forwards the client disconnect signal to the queued control", async () => {
+      const session = pairedAppSession();
+      const records: { readonly op: string }[] = [];
+      const deps = runtime({
+        codingAppSessionChannel: session.channel,
+        activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
+      });
+      const actor = deps.codingRuntimeOrchestrator;
+      if (actor === undefined) throw new Error("Missing test actor");
+      const route = `/api/coding-workbench/runtime/runs/run-1/${operation}`;
+      const ctx = context("{}", { runId: "run-1" }, route, session.cookie);
+      vi.spyOn(actor, operation).mockImplementation(
+        (_runId, _body, _proof, abandoned?: AbortSignal) => {
+          ctx.res.destroy();
+          const result =
+            abandoned?.aborted === true
+              ? ({
+                  ok: false,
+                  failureCode: "authority-resolution-failed",
+                  controlAdmissionLost: true,
+                } as const)
+              : ({ ok: true, snapshot } as const);
+          return Promise.resolve(result);
+        },
+      );
+      expect(await handler(ctx, deps)).toMatchObject({ status: 404 });
+      expect(
+        records.filter((event) => event.op === "coding-app-session.operation.state"),
+      ).toMatchObject([
+        { extra: { surface: "coding-run-admission", phase: "acquired" } },
+        { extra: { surface: "coding-run-admission", phase: "released", releaseReason: "aborted" } },
+      ]);
+    });
   });
 
   it("detaches the SSE subscriber exactly once when the response closes", () => {

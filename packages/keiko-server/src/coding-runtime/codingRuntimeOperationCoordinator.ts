@@ -2,7 +2,7 @@ import type {
   CodingWorkbenchAgent,
   CodingWorkbenchMcpAuthorizationStart,
   CodingWorkbenchMcpAuthorizationState,
-  CodingWorkbenchMcpServer,
+  CodingWorkbenchRuntimeMcpChannelPayload,
   CodingWorkbenchRuntimeEvent,
   CodingWorkbenchRuntimeQuestionsResponse,
 } from "@oscharko-dev/keiko-contracts";
@@ -764,7 +764,7 @@ export class CodingRuntimeOperationCoordinator {
   public listMcpServers(
     runId: string,
     correlationId?: string,
-  ): Promise<readonly CodingWorkbenchMcpServer[] | undefined> {
+  ): Promise<CodingWorkbenchRuntimeMcpChannelPayload["servers"]> {
     const port = this.liveMcpAuthorization(runId);
     return port?.listMcpServers(runId, correlationId) ?? Promise.resolve(undefined);
   }

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -115,6 +115,29 @@ describe("read-only cited source preview", () => {
     expect(JSON.stringify(writer.mock.calls)).not.toContain("confidential");
     expect(document.body).not.toHaveTextContent("stale confidential body");
   });
+
+  it.each(["image", "binary"] as const)(
+    "reaches the named %s reading pane from the modal's close control by Tab",
+    async (kind) => {
+      const user = userEvent.setup();
+      const base = textPreview();
+      const response: FilesPreviewResponse =
+        kind === "image"
+          ? { ...base, kind, mime: "image/png", url: "/api/files/image" }
+          : { ...base, kind, mime: "application/octet-stream", reason: "unsupported" };
+      vi.mocked(fetchFilesPreview).mockResolvedValueOnce(response);
+      render(
+        <FilePreview root="/repo" path="manual.html" variant="viewer" onClose={() => undefined} />,
+      );
+      const dialog = await screen.findByRole("dialog", { name: "manual.html" });
+      const pane = await within(dialog).findByRole("region", { name: "File preview: manual.html" });
+      expect(pane).toHaveAttribute("data-viewer-scroll");
+      await waitFor(() => expect(pane).toHaveFocus());
+      within(dialog).getByRole("button", { name: "Close preview" }).focus();
+      await user.tab();
+      expect(pane).toHaveFocus();
+    },
+  );
 
   it.each(["text", "image", "binary"] as const)(
     "records the actual %s preview lifecycle",

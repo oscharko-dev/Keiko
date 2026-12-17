@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import type { ChatConnectedScope } from "@/lib/types";
+import type { AppWindow } from "./types";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportFilesScopeDecision } from "@/lib/client-diagnostics";
 
@@ -22,8 +23,12 @@ export interface ChatWindowRuntimeTarget {
 interface ChatWindowRuntimeState {
   readonly runtime: ChatWindowRuntimeTarget;
   readonly registration: symbol;
-  readonly prepareClose: (() => Promise<boolean>) | undefined;
-  readonly isCloseReady: (() => boolean) | undefined;
+}
+
+interface WindowClosePreparation {
+  readonly prepare: (() => Promise<boolean>) | undefined;
+  readonly isReady: (() => boolean) | undefined;
+  readonly acceptsConfig: ((cfg: AppWindow["cfg"]) => boolean) | undefined;
 }
 
 export type ChatScopeTransition = "pending" | "failed" | undefined;
@@ -200,6 +205,7 @@ let snapshot: ReadonlyMap<string, ChatWindowFlow> = new Map();
 type ChatActivityListener = (conversationId?: string, correlationId?: string) => void;
 const listeners = new Set<ChatActivityListener>();
 let runtimes: ReadonlyMap<string, ChatWindowRuntimeState> = new Map();
+const closePreparations = new Map<string, WindowClosePreparation>();
 
 function subscribe(listener: ChatActivityListener): () => void {
   listeners.add(listener);
@@ -294,14 +300,11 @@ export function registerChatWindowRuntime(
   isCloseReady?: () => boolean,
 ): () => void {
   const registration = Symbol("chat-window-runtime");
-  runtimes = new Map(runtimes).set(windowId, {
-    runtime,
-    registration,
-    prepareClose,
-    isCloseReady,
-  });
+  runtimes = new Map(runtimes).set(windowId, { runtime, registration });
+  const unregisterClose = registerWindowClosePreparation(windowId, prepareClose, isCloseReady);
   for (const listener of listeners) listener();
   return (): void => {
+    unregisterClose();
     if (runtimes.get(windowId)?.registration !== registration) return;
     const next = new Map(runtimes);
     next.delete(windowId);
@@ -310,12 +313,21 @@ export function registerChatWindowRuntime(
   };
 }
 
-export function isChatWindowCloseReady(windowId: string): boolean {
-  return runtimes.get(windowId)?.isCloseReady?.() ?? true;
+export function registerWindowClosePreparation(
+  windowId: string,
+  prepare?: () => Promise<boolean>,
+  isReady?: () => boolean,
+  acceptsConfig?: (cfg: AppWindow["cfg"]) => boolean,
+): () => void {
+  const preparation = { prepare, isReady, acceptsConfig };
+  closePreparations.set(windowId, preparation);
+  return (): void => {
+    if (closePreparations.get(windowId) === preparation) closePreparations.delete(windowId);
+  };
 }
 
-export function chatWindowCloseGuard(windowId: string): (() => Promise<boolean>) | undefined {
-  return runtimes.get(windowId)?.prepareClose;
+export function windowClosePreparation(windowId: string): WindowClosePreparation | undefined {
+  return closePreparations.get(windowId);
 }
 
 export function chatWindowRuntimeTarget(windowId: string): ChatWindowRuntimeTarget | undefined {

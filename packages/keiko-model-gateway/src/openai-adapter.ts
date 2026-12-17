@@ -3,6 +3,7 @@ import { physicalSendRequest, SendHeldError } from "./gateway-physical-send.js";
 import type { ContentRedactionPolicy } from "@oscharko-dev/keiko-contracts";
 import {
   callerAdmittedRequest,
+  observeTransportFailure,
   onceCallerReservation,
   settleCallerAttempt,
   settleFailedCallerAttempt,
@@ -36,6 +37,7 @@ import {
   TimeoutError,
   TransportError,
   type GatewayEgressErrorCode,
+  type PartialStreamUsage,
   type ProviderReportedUsage,
 } from "@oscharko-dev/keiko-security/errors/gateway";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
@@ -66,8 +68,12 @@ import {
   carriedReasoning,
   normalizeChatResponse,
   normalizedFinishReason,
+  normalizedTokenUsage,
+  partialUsageFromAnswer,
   reasoningOfChatPayload,
   reasoningText,
+  reportedCount,
+  reportedPartialTokenUsage,
   textFromContent,
 } from "./normalize.js";
 import { redact, redactContent, redactSecretLiterals } from "@oscharko-dev/keiko-security";
@@ -550,14 +556,11 @@ function dispatchedMaxOutputTokens(
 }
 
 function chatDispatchFields(
-  url: string,
+  shape: LateSendShape,
   request: ProviderGatewayRequest,
-  config: ModelProviderConfig,
   body: string,
-  stream: boolean,
-  includeUsage: boolean,
-  bounds?: StreamReadBounds,
 ): ChatDispatchFields {
+  const { url, config, stream, includeUsage, readBounds: bounds } = shape;
   const maxOutputTokens = dispatchedMaxOutputTokens(request, config);
   const reasoningEffort = reasoningEffortField(request, config).reasoning_effort;
   return {
@@ -887,25 +890,6 @@ function finishReasonFromChunk(chunk: unknown): FinishReason | undefined {
   const choice = firstStreamChoice(chunk);
   const raw = choice?.finish_reason;
   return normalizedFinishReason(raw);
-}
-
-function nonNegativeCount(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
-}
-
-// Extracts prompt/completion token counts from the include_usage final chunk.
-function usageFromChunk(chunk: unknown): { prompt: number; completion: number } | undefined {
-  if (!isRecord(chunk) || !isRecord(chunk.usage)) {
-    return undefined;
-  }
-  return {
-    prompt: nonNegativeCount(chunk.usage.prompt_tokens),
-    completion: nonNegativeCount(chunk.usage.completion_tokens),
-  };
-}
-
-function reportedCount(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
 // O-11: the counts the provider itself reported in a usage record, only when it reported them. A
@@ -1300,25 +1284,18 @@ function requiresReasoningState(request: GatewayCallRequest, config: ModelProvid
   );
 }
 
-function providerReportedUsage(payload: unknown): boolean {
-  if (!isRecord(payload) || !isRecord(payload.usage)) return false;
-  return [payload.usage.prompt_tokens, payload.usage.completion_tokens].every(
-    (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0,
-  );
-}
-
 function bindCatalogResponse(
   response: NormalizedResponse,
   secrets: readonly string[],
   catalog: GatewayToolCatalogBridge,
   options: {
-    readonly usageReported: boolean;
+    readonly reportedUsage: PartialStreamUsage | undefined;
     readonly policy: ContentRedactionPolicy;
     readonly requiredReasoning: boolean;
   },
   onToolArgumentsRedacted: (redactedStringCount: number, toolCallCount: number) => void,
 ): NormalizedResponse {
-  const { usageReported, policy } = options;
+  const { reportedUsage, policy } = options;
   try {
     catalog.assertNativeTransport(response);
     const redacted = redactResponse(
@@ -1333,7 +1310,7 @@ function bindCatalogResponse(
     }
     return bindNormalizedToolCalls(redacted.response, catalog.bindCalls);
   } catch (error) {
-    if (usageReported) retainMeasuredCatalogFailureUsage(error, response.usage);
+    if (reportedUsage !== undefined) retainMeasuredCatalogFailureUsage(error, reportedUsage);
     throw error;
   }
 }
@@ -1342,31 +1319,31 @@ function assertUsableAssistantResponse(
   response: NormalizedResponse,
   modelId: string,
   secrets: readonly string[],
+  reportedUsage: PartialStreamUsage | undefined,
 ): void {
   if (response.content.trim().length > 0 || response.toolCalls.length > 0) {
     return;
   }
   // The budget ran out before any content: a reasoning model spent it on reasoning (#3591).
   if (response.finishReason === "length") {
-    throw withAnswerUsage(new ProviderOutputExhaustedError(modelId, secrets), response);
+    throw withAnswerUsage(
+      new ProviderOutputExhaustedError(modelId, secrets),
+      reportedUsage ?? partialUsageFromAnswer(response.usage),
+    );
   }
   // The answer completed with nothing usable in it: the model's result, not a broken stream (#3610).
   // Whether reasoning preceded it decides if the gateway steers a repair for it (#3873, F23).
   throw withAnswerUsage(
     new ProviderEmptyAnswerError(modelId, secrets, carriedReasoning(response)),
-    response,
+    reportedUsage ?? partialUsageFromAnswer(response.usage),
   );
 }
 
 // The provider answered, and its usage is known: it rides on the error like a failed stream's
 // partial usage, so a call that discards this answer for a steered repair can still count what the
 // provider processed (#3873 review). Counts only.
-function withAnswerUsage<E extends GatewayError>(error: E, response: NormalizedResponse): E {
-  error.partialUsage = {
-    promptTokens: response.usage.promptTokens,
-    completionTokens: response.usage.completionTokens,
-    streamedChars: 0,
-  };
+function withAnswerUsage<E extends GatewayError>(error: E, usage: PartialStreamUsage): E {
+  error.partialUsage = usage;
   return error;
 }
 
@@ -1716,10 +1693,9 @@ interface LateSend {
   /** Whether `error` is the caller's own refusal raised at the last preparation. */
   readonly refused: (error: unknown) => boolean;
   readonly reservation: () => ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>>;
-  /** The send's reservation, taken now when the transport failed before the body was prepared. */
-  readonly reservedForFailure: () => ReturnType<
-    NonNullable<GatewayCallRequest["attemptAdmission"]>
-  >;
+  readonly markDispatched: () => void;
+  readonly dispatched: () => boolean;
+  readonly observeFailure: (() => void) | undefined;
 }
 
 function apiKeyHeaders(config: ModelProviderConfig): Record<string, string> {
@@ -1814,8 +1790,6 @@ interface StreamAccumulator {
   refusal: string;
   finishReason: FinishReason;
   sawFinishReason: boolean;
-  prompt: number;
-  completion: number;
   // The provider's own usage record, kept as it came, so the streamed answer is normalized exactly
   // like a whole one.
   usage: Record<string, unknown> | undefined;
@@ -1830,8 +1804,6 @@ function newStreamAccumulator(): StreamAccumulator {
     refusal: "",
     finishReason: "stop",
     sawFinishReason: false,
-    prompt: 0,
-    completion: 0,
     usage: undefined,
     toolCalls: new ToolCallAccumulator(),
   };
@@ -2039,12 +2011,7 @@ function applyChunkMetadata(
     acc.finishReason = finish;
     acc.sawFinishReason = true;
   }
-  const usage = usageFromChunk(chunk);
-  if (usage !== undefined && isRecord(chunk) && isRecord(chunk.usage)) {
-    acc.prompt = usage.prompt;
-    acc.completion = usage.completion;
-    acc.usage = chunk.usage;
-  }
+  if (isRecord(chunk) && isRecord(chunk.usage)) acc.usage = chunk.usage;
   acc.refusal += refusalFromChunk(chunk);
   applyToolCallDelta(acc.toolCalls, chunk, counters);
 }
@@ -2104,6 +2071,17 @@ export class OpenAiAdapter implements ProviderAdapter {
     );
   }
 
+  private toolCatalog(request: GatewayRequest): GatewayToolCatalogBridge {
+    return createGatewayToolCatalogBridge(
+      request,
+      {
+        offerNow: this.catalogNow,
+        wallNow: this.catalogNow === this.now ? undefined : this.now,
+      },
+      this.log,
+    );
+  }
+
   call = async (
     request: GatewayCallRequest,
     config: ModelProviderConfig,
@@ -2122,7 +2100,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       );
     }
     const start = this.now();
-    const catalog = createGatewayToolCatalogBridge(request, this.catalogNow, this.log);
+    const catalog = this.toolCatalog(request);
     const toolRequest = {
       ...request,
       tools: catalog.tools.length === 0 ? undefined : catalog.tools,
@@ -2177,7 +2155,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       );
     }
     const start = this.now();
-    const catalog = createGatewayToolCatalogBridge(request, this.catalogNow, this.log);
+    const catalog = this.toolCatalog(request);
     const dispatched = await this.dispatchCompatibleStream(
       { ...request, tools: catalog.tools.length === 0 ? undefined : catalog.tools },
       config,
@@ -2346,6 +2324,10 @@ export class OpenAiAdapter implements ProviderAdapter {
     catalog: GatewayToolCatalogBridge,
     start: number,
   ): NormalizedResponse {
+    const reportedUsage = reportedPartialTokenUsage(
+      isRecord(payload) ? payload.usage : undefined,
+      0,
+    );
     const normalized = normalizeChatResponse(
       payload,
       config.modelId,
@@ -2357,13 +2339,13 @@ export class OpenAiAdapter implements ProviderAdapter {
       request.responseFormat?.type === "json_schema",
       secrets,
     );
-    assertUsableAssistantResponse(normalized, config.modelId, secrets);
+    assertUsableAssistantResponse(normalized, config.modelId, secrets, reportedUsage);
     return bindCatalogResponse(
       normalized,
       secrets,
       catalog,
       {
-        usageReported: providerReportedUsage(payload),
+        reportedUsage,
         policy: contentPolicy(request),
         requiredReasoning: requiresReasoningState(request, config),
       },
@@ -2429,12 +2411,11 @@ export class OpenAiAdapter implements ProviderAdapter {
   // content) so a mid-stream failure does not silently discard cost data.
   private withPartialUsage(
     mapped: Error,
-    acc: { content: string; prompt: number; completion: number },
+    acc: Pick<StreamAccumulator, "content" | "usage">,
   ): Error {
     if (mapped instanceof GatewayError && mapped.partialUsage === undefined) {
-      mapped.partialUsage = {
-        promptTokens: acc.prompt,
-        completionTokens: acc.completion,
+      mapped.partialUsage = reportedPartialTokenUsage(acc.usage, acc.content.length) ?? {
+        ...normalizedTokenUsage(acc.usage),
         streamedChars: acc.content.length,
       };
     }
@@ -2516,6 +2497,7 @@ export class OpenAiAdapter implements ProviderAdapter {
         prepareHeaders: () =>
           new Headers({ "content-type": "application/json", ...apiKeyHeaders(config) }),
         prepareAttemptBody: late.body,
+        onAttemptDispatch: late.markDispatched,
         signal: deadline.signal,
         fetchImpl: this.deps.fetchImpl,
         log: this.log,
@@ -2552,13 +2534,12 @@ export class OpenAiAdapter implements ProviderAdapter {
     secrets: readonly string[],
   ): unknown {
     if (late.refused(error)) {
-      settleFailedCallerAttempt(late.reservation(), error, false);
+      settleFailedCallerAttempt(late.reservation(), error, late.dispatched());
       return error;
     }
     const failure = this.mapDispatchError(error, config, signal, secrets);
-    // A transport failure before the body's preparation still reached for
-    // the provider: it is reserved and settled as dispatched, so the breaker counts it as before.
-    settleFailedCallerAttempt(late.reservedForFailure(), failure, true);
+    late.observeFailure?.();
+    settleFailedCallerAttempt(late.reservation(), failure, late.dispatched());
     return failure;
   }
 
@@ -2568,34 +2549,23 @@ export class OpenAiAdapter implements ProviderAdapter {
    * never prepares the body.
    */
   private lateSend(request: ProviderGatewayRequest, shape: LateSendShape): LateSend {
-    const bodyOf = (sent: GatewayCallRequest): string =>
-      JSON.stringify(
+    let reservation: ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>>;
+    let dispatchFields: ChatDispatchFields | undefined;
+    let dispatched = false;
+    const raised = new Set<unknown>();
+    const prepare = (): string => {
+      const current = physicalSendRequest(request);
+      reservation ??= this.transportReservation(current, shape.config);
+      const sent = callerAdmittedRequest(current, reservation);
+      const body = JSON.stringify(
         shape.stream
           ? buildStreamBody(sent, shape.config, shape.includeUsage)
           : buildBody(sent, shape.config),
       );
-    const planned = bodyOf(request);
-    // The dispatch line stands before the transport is entered and records the planned body; the
-    // final preparation applies the caller's refresh (which only removes withdrawn context) and
-    // its output grant to what is actually sent.
-    logChatDispatch(
-      this.log,
-      chatDispatchFields(
-        shape.url,
-        request,
-        shape.config,
-        planned,
-        shape.stream,
-        shape.includeUsage,
-        shape.readBounds,
-      ),
-    );
-    let reservation: ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>>;
-    const raised = new Set<unknown>();
-    const prepare = (): string => {
-      const sent = physicalSendRequest(request);
-      reservation ??= this.transportReservation(sent, shape.config);
-      return bodyOf(callerAdmittedRequest(sent, reservation));
+      dispatchFields = logLevelEnabled(this.log, "info")
+        ? chatDispatchFields(shape, sent, body)
+        : undefined;
+      return body;
     };
     return {
       body: (): string => {
@@ -2608,7 +2578,14 @@ export class OpenAiAdapter implements ProviderAdapter {
       },
       refused: (error) => raised.has(error),
       reservation: () => reservation,
-      reservedForFailure: () => (reservation ??= this.transportReservation(request, shape.config)),
+      markDispatched: (): void => {
+        const fields = dispatchFields;
+        dispatchFields = undefined;
+        if (fields !== undefined) logChatDispatch(this.log, fields);
+        dispatched = true;
+      },
+      dispatched: () => dispatched,
+      observeFailure: request[observeTransportFailure],
     };
   }
 

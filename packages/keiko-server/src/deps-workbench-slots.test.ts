@@ -758,6 +758,14 @@ async function assertRetainedRetrySuccessor(
   state: RetainedRetryUndoState,
   stop: UndoRetryRuntimeFixture["stop"],
 ): Promise<void> {
+  const heldWorkspace = requireResolvedRun(state.restarted, state.unrelatedRunId).record
+    ?.workspaceId;
+  if (heldWorkspace === undefined) throw new Error("Missing Undo workspace");
+  expect(state.restarted.workbenchWorkspaceHold?.(heldWorkspace)).toMatchObject({
+    runId: state.unrelatedRunId,
+    cause: "runtime-slot-held",
+    undoWindowOpen: true,
+  });
   const result = await state.prior.retry(RETIRED_LOCAL_RUN, {
     requestId: "retry-retained-from-undo",
     taskIntent: "Continue interrupted task",
@@ -1169,6 +1177,9 @@ describe("parallel Coding Workbench slots", () => {
           throw new Error("The first Workbench never reached launch preparation");
         }),
       ]);
+      const workspaceId = deps.workbenchSelection?.(1)?.workspaceLifecycle?.activeWorkspaceId();
+      if (workspaceId === undefined) throw new Error("Missing starting workspace");
+      expect(deps.workbenchWorkspaceHold?.(workspaceId)).toMatchObject({ cause: "run-starting" });
       const remove = (root: string): Promise<RouteResult | string> =>
         Promise.race([
           removeFixtureProject(deps, root),
@@ -1185,6 +1196,7 @@ describe("parallel Coding Workbench slots", () => {
       });
       launch.resolve(undefined);
       expect(await held).toMatchObject({ ok: true, snapshot: { state: "running" } });
+      expect(deps.workbenchWorkspaceHold?.(workspaceId)).toMatchObject({ cause: "run-executing" });
     } finally {
       launch.resolve(undefined);
       await held;
@@ -1370,6 +1382,10 @@ describe("parallel Coding Workbench slots", () => {
           state: "recovery-required",
         });
         expect(boundWorkspaceInUse()).toBe(true);
+        expect(after.workbenchWorkspaceHold?.(workspaceId)).toMatchObject({
+          runId: "run-recovering",
+          cause: "recovery-unacknowledged",
+        });
         const acknowledged = await browser.fetch(`${url}/recovery-ack`, {
           method: "POST",
           headers: { ...headers, "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
@@ -1381,11 +1397,41 @@ describe("parallel Coding Workbench slots", () => {
           state: "recovery-required",
         });
         expect(boundWorkspaceInUse()).toBe(false);
+        expect(after.workbenchWorkspaceHold?.(workspaceId)).toBeUndefined();
       } finally {
         await closeUiTestServer(server);
       }
     },
   );
+
+  it("uses the managed workspace write guard during the detached startup pass", async () => {
+    const state = tmp("startup-workspace-hold-");
+    const uiDbPath = join(state, "keiko-ui.db");
+    const env = { PATH: process.env.PATH ?? "", [PARALLEL_SESSION_LIMIT_ENV]: "5" };
+    const initial = compose(env, false, uiDbPath);
+    const workspaceId = await seedManagedRemovalSelection(initial, join(state, "repository"));
+    const owner = requireWorkbenchDeps(initial, 4);
+    const workspace = owner.workspaceLifecycle?.getActive();
+    const snapshots = owner.codingRuntimeSnapshotStore;
+    if (workspace === undefined || snapshots === undefined)
+      throw new Error("Missing managed workspace owner fixture");
+    const runId = "run-startup-workspace-hold";
+    snapshots.create({ ...liveRun(runId), ...runtimeWorkspaceBindingFacts(workspace) });
+    const before = initial.workspaceProvisioning?.getInstance(workspaceId);
+    await initial.dispose?.();
+
+    const sink = createBufferedServerLogSink();
+    const restarted = compose(env, false, uiDbPath, sink);
+    await vi.waitFor(() => {
+      const refusal = sink.events.find((event) => {
+        return (
+          event.op === "coding-runtime.workspace-selection.refused" && event.extra?.runId === runId
+        );
+      });
+      expect(refusal?.extra).toMatchObject({ blockedBy: "recovery-unacknowledged" });
+    });
+    expect(restarted.workspaceProvisioning?.getInstance(workspaceId)).toEqual(before);
+  });
 
   it.each([
     ["digest only", false],

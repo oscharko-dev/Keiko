@@ -26,6 +26,8 @@ interface VersionRollback {
 // both compose from this ONE list — neither restates a migration's DDL of its own, and a future
 // migration is covered the moment its own rollback fragment is appended here.
 //
+// V105 backfills the existing erasure flag. To test its migration, seed the historical admission
+// before reopening the fixture. The v101 rollback below removes the flag for a pre-v101 fixture.
 // V48 only conservatively repairs mutation outcomes; no structural rollback applies. V57 only
 // widens the journal operation CHECK (no column added), as does V62 for project/Agile writes;
 // V63 admits component/version metadata writes, V64 comment updates, and V65 worklog/watch/vote
@@ -35,6 +37,10 @@ interface VersionRollback {
 // `coding_runtime_snapshots` (no column added), so there is nothing to structurally undo at fixture
 // granularity.
 const ROLLBACKS: readonly VersionRollback[] = [
+  {
+    version: 104,
+    sql: "ALTER TABLE coding_runtime_snapshots DROP COLUMN fresh_history_dispatched;",
+  },
   {
     version: 102,
     sql: "ALTER TABLE coding_runtime_snapshots DROP COLUMN fresh_session_reason;",

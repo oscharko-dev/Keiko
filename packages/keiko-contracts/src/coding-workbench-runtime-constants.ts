@@ -179,6 +179,8 @@ export type CodingWorkbenchRuntimeFailureCode =
  * cannot say otherwise, so the server's refusal is what names it (#4698).
  * `mcp-server-name-reserved` names a configured MCP server the run selected whose name is one of
  * Keiko's own managed servers: it is refused, never hidden behind the managed one.
+ * `mcp-runtime-unsupported` refuses a named configured MCP selection when the qualified runtime
+ * has no configured MCP surface. Readiness reports that same policy to the Workbench.
  * `mcp-server-unavailable` names a configured MCP server the start selected by name that the run
  * cannot admit as chosen: it is missing or disabled now. The start is refused rather than run
  * without it (#4698). A Retry whose server changed under the same name is `retry-binding-changed`.
@@ -200,6 +202,7 @@ export type CodingWorkbenchRuntimeStartRefusalCode =
   | "pod-runtime-unsupported"
   | "jira-pod-unavailable"
   | "github-pod-unavailable"
+  | "mcp-runtime-unsupported"
   | "mcp-server-name-reserved"
   | "mcp-server-unavailable"
   | "retry-selection-widened"

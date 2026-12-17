@@ -1,4 +1,10 @@
 import { vi } from "vitest";
+import {
+  FOLDER_WORKSPACE_BRANCH,
+  TASK_WORKSPACE_SCHEMA_VERSION,
+  folderWorkspaceHead,
+} from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
+import type { ActiveWorkspaceView } from "../lib/task-workspace-api";
 import type {
   WorkspaceApi,
   WorkspaceClipboardCaptureResult,
@@ -93,5 +99,50 @@ export function workspaceApiFixture(patch: Partial<WorkspaceApi> = {}): Workspac
     rect: vi.fn(() => null),
     currentView: vi.fn(() => ({ x: 0, y: 0, zoom: 1 })),
     ...patch,
+  };
+}
+
+/** A confirmed folder selection with the same instance, binding, and pointer identity. */
+export function folderSelectionViewFixture(
+  root: string,
+  workspaceId: string,
+  requestedBy: string,
+): ActiveWorkspaceView {
+  const identity = "plain-folder-identity";
+  const at = "2026-12-16T00:00:00.000Z";
+  const taskId = "folder-task";
+  return {
+    instance: {
+      schemaVersion: TASK_WORKSPACE_SCHEMA_VERSION,
+      workspaceId,
+      taskId,
+      repositoryId: "plain-folder-repository",
+      repositoryRoot: root,
+      baseBranch: FOLDER_WORKSPACE_BRANCH,
+      taskBranch: FOLDER_WORKSPACE_BRANCH,
+      executionLocation: "local",
+      workspaceKind: "folder",
+      managedWorktreePath: root,
+      gitdirIdentity: identity,
+      lifecycleState: "active",
+      health: "healthy",
+      lock: null,
+      createdAt: at,
+      updatedAt: at,
+      lastVerifiedHead: folderWorkspaceHead(identity),
+      driftMarkers: [],
+      recoveryHints: [],
+      auditCorrelationId: workspaceId,
+    },
+    binding: {
+      schemaVersion: TASK_WORKSPACE_SCHEMA_VERSION,
+      workspaceId,
+      taskId,
+      activeRoot: root,
+      boundSurfaces: [],
+      gitDeliveryRoot: root,
+      editorProjectRoot: root,
+    },
+    pointer: { workspaceId, setBy: requestedBy, setAt: at, updatedAt: at },
   };
 }

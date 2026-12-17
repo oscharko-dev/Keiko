@@ -40,6 +40,7 @@ type RuntimeDispatch = Dispatch<CodingWorkbenchRuntimeStateAction>;
 interface WorkspaceEffectInput {
   readonly activeBinding: ActiveWorkspaceApi["activeBinding"];
   readonly activeInstance: ActiveWorkspaceApi["activeInstance"];
+  readonly runHold?: ActiveWorkspaceApi["runHold"];
   readonly error: string | null;
   readonly loading: boolean;
   readonly switching: boolean;
@@ -499,6 +500,7 @@ export function useCodingWorkbenchSessionRenewalEffect(dispatch: RuntimeDispatch
 export function useCodingWorkbenchWorkspaceEffect({
   activeBinding,
   activeInstance,
+  runHold,
   error,
   loading,
   switching,
@@ -522,12 +524,13 @@ export function useCodingWorkbenchWorkspaceEffect({
           taskBranch: activeInstance.taskBranch,
           health: activeInstance.health,
           switching: false,
+          ...(runHold === undefined ? {} : { runHold }),
         },
       });
     } else {
       dispatch({ kind: "workspace-set", workspace: null });
     }
-  }, [activeBinding, activeInstance, dispatch, error, loading, switching]);
+  }, [activeBinding, activeInstance, dispatch, error, loading, runHold, switching]);
 }
 
 export function useCodingWorkbenchRuntimeStream({

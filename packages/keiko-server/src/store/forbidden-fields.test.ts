@@ -131,6 +131,7 @@ const ALLOWED_CODING_RUNTIME_SNAPSHOT_COLUMNS = new Set([
   // V102: why a run works in a fresh session instead of its task's earlier one (#4698). A closed
   // class name only.
   "fresh_session_reason",
+  "fresh_history_dispatched",
   // V96: immutable opaque workspace reference accepted when the run started.
   "workspace_id",
   "schema_version",

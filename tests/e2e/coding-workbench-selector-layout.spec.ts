@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
+import { expectComposerControlsToFit } from "./support/chat-composer.js";
 import {
   RUN_CHANNEL_READS,
   refuseLostSessionReads,
@@ -77,6 +78,20 @@ async function holdLostSessionInventory(page: Page): Promise<{
   });
   return { held: held.promise, release: gate.resolve };
 }
+
+test("active Workbench composer actions fit beside its context controls @smoke", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  const fixture = await installLiveCodingWorkbenchRuntime(page, { initialState: "running" });
+  await fixture.open();
+  const composer = fixture.workbench.locator(".cmp-bar");
+  const stop = composer.getByRole("button", { name: "Stop run" });
+  await expect(stop).toBeVisible();
+  await expectComposerControlsToFit(composer);
+  await stop.click({ trial: true });
+  fixture.assertValidRequests();
+});
 
 for (const mode of MODES) {
   test(`active narrow transcript remains visible with expanded readiness ${mode.locale} @smoke`, async ({

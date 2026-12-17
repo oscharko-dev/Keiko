@@ -7259,6 +7259,49 @@ describe("Keiko's note under an answer that claimed an effect its turn did not b
 });
 
 describe("Keiko's note travels with an answer handed to a coding task", () => {
+  it("offers a Coding handoff only after the provisional answer is settled", async () => {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, "en");
+    const start = vi.fn();
+    const question = makeMessage({ id: "handoff-question", content: "Build the feature" });
+    const fragment = makeMessage({
+      id: "handoff-fragment",
+      role: "assistant",
+      content: "We can start with",
+      timestamp: 2,
+    });
+    const settled = makeMessage({ ...fragment, content: "We can start with the auth check." });
+    const label = OPTIONAL_WIDGET_EN_MESSAGES["chat.answer.startCodingTask"];
+    function content(session: ReturnType<typeof makeSession>): React.ReactElement {
+      return (
+        <I18nProvider>
+          <CodingTaskHandoffProvider value={start}>
+            <ChatSessionProvider value={session}>
+              <ChatWindow />
+            </ChatSessionProvider>
+          </CodingTaskHandoffProvider>
+        </I18nProvider>
+      );
+    }
+    const session = makeSession({
+      activeChat: makeChat(),
+      messages: [question],
+      streamingAssistantMessage: fragment,
+      sendStatus: "streaming",
+    });
+    const view = render(content(session));
+    expect(await screen.findByText(fragment.content)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: label })).not.toBeInTheDocument();
+
+    view.rerender(content({ ...session, sendStatus: "awaiting-decision" }));
+    expect(screen.getByText(fragment.content)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: label })).not.toBeInTheDocument();
+
+    view.rerender(content(makeSession({ activeChat: makeChat(), messages: [question, settled] })));
+    fireEvent.click(await screen.findByRole("button", { name: label }));
+    expect(start.mock.calls[0]?.[0]).toBe(settled.content);
+  });
+
   // #4698 review: the handoff carries the same answer-plus-note text a Copy does.
   it("hands the answer and Keiko's note to the coding task together", async () => {
     await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
@@ -7295,7 +7338,18 @@ describe("Keiko's note travels with an answer handed to a coding task", () => {
     await screen.findByText(note);
     const label = catalog["chat.answer.startCodingTask"] ?? "";
     fireEvent.click(screen.getByRole("button", { name: label }));
-    expect(start.mock.calls).toEqual([[`${claim}\n\n${note}`]]);
+    expect(start.mock.calls).toEqual([
+      [
+        `${claim}\n\n${note}`,
+        {
+          chatId: makeChat().id,
+          projectPath: makeChat().projectPath,
+          messageId: "a-claim",
+          version: 1,
+          turnUserMessageId: "u-claim",
+        },
+      ],
+    ]);
   });
 });
 

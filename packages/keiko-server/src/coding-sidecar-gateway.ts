@@ -1,6 +1,7 @@
 import { requiresReasoningContinuation } from "./coding-reasoning-continuation.js";
 import { MAX_TIMER_DELAY_MS } from "./abort-race.js";
 import {
+  addDiscardedUsage,
   foldDiscardedAttempt,
   LiveTextHold,
   TEXTUAL_TOOL_CALL_MAX_RETRIES,
@@ -15,6 +16,11 @@ import {
 import { redactContent } from "@oscharko-dev/keiko-security";
 import { currentRedactionSecrets } from "./deps.js";
 import { ACTIVITY_FAILURE_DIAGNOSTIC_FIELDS } from "./activity-line-fields.js";
+import {
+  OPTIONAL_COUNT_FIELD,
+  REQUIRED_COUNT_FIELD,
+  REQUIRED_OPAQUE_ID_FIELD,
+} from "./activity-log-field-shapes.js";
 import { gatewaySpendRejectionReason } from "./gateway-spend-budget.js";
 import { CodingRuntimeLaunchRejectedError } from "./coding-runtime/launchFailure.js";
 import { MAX_RUNTIME_MAX_DURATION_MINUTES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
@@ -23,6 +29,7 @@ import {
   CancelledError,
   CircuitOpenError,
   ContextOverflowError,
+  takeDiscardedGatewayUsage,
   CallerAttemptAdmissionError,
   GatewayError,
   MalformedToolCallError,
@@ -907,9 +914,9 @@ const CODING_SIDECAR_GATEWAY_USAGE_SETTLED_OPERATION = defineActivityLogOperatio
   owner: "keiko-server",
   emitter: "coding-sidecar-gateway.logGatewayCompletionUsage",
   fields: {
-    runId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
-    completionTokens: { type: "integer", dataClass: "count", required: true },
-    promptTokens: { type: "integer", dataClass: "count", required: true },
+    runId: REQUIRED_OPAQUE_ID_FIELD,
+    completionTokens: REQUIRED_COUNT_FIELD,
+    promptTokens: REQUIRED_COUNT_FIELD,
     // `released-unspent`: the provider call never ran, the whole reservation went back (#3602).
     promptSource: {
       type: "string",
@@ -923,7 +930,7 @@ const CODING_SIDECAR_GATEWAY_USAGE_SETTLED_OPERATION = defineActivityLogOperatio
       required: true,
       values: ["settled", "retained-after-refusal", "unverified", "not-wired"],
     },
-    outputBytes: { type: "integer", dataClass: "count", required: true },
+    outputBytes: REQUIRED_COUNT_FIELD,
     source: {
       type: "string",
       dataClass: "closed-enum",
@@ -935,19 +942,18 @@ const CODING_SIDECAR_GATEWAY_USAGE_SETTLED_OPERATION = defineActivityLogOperatio
     // of the reasoning the provider returned (also when it was not forwarded), and the provider's
     // own reasoning-token count when it reports one, never an estimate. Never the text itself.
     // `required: false`: lines written before these fields existed lack them.
-    contentBytes: { type: "integer", dataClass: "count", required: false },
-    reasoningBytes: { type: "integer", dataClass: "count", required: false },
-    reasoningTokens: { type: "integer", dataClass: "count", required: false },
+    contentBytes: OPTIONAL_COUNT_FIELD,
+    reasoningBytes: OPTIONAL_COUNT_FIELD,
+    reasoningTokens: OPTIONAL_COUNT_FIELD,
     // #3873 review: the attempts of this turn the gateway discarded on its way to the answer (a
     // steered repair's first answer, a catalog-rejected tool call, a stream that failed after its
     // usage arrived), with their provider-reported tokens. `promptTokens` above already includes
-    // the discarded prompt tokens, because the run's allowance counts every prompt the provider
-    // processed. Absent when no attempt was discarded with reported usage.
-    discardedAttemptCount: { type: "integer", dataClass: "count", required: false },
-    discardedPromptTokens: { type: "integer", dataClass: "count", required: false },
-    discardedCompletionTokens: { type: "integer", dataClass: "count", required: false },
-    completeness: { type: "string", dataClass: "completeness-state", required: true },
-    loss: { type: "string", dataClass: "loss-state", required: true },
+    // the known discarded prompt tokens. Ambiguous cache layout is counted separately because it
+    // provides no measured full prompt size. Absent when no attempt was discarded with usage.
+    discardedAttemptCount: OPTIONAL_COUNT_FIELD,
+    discardedPromptTokens: OPTIONAL_COUNT_FIELD,
+    discardedCompletionTokens: OPTIONAL_COUNT_FIELD,
+    discardedUnknownPromptCount: OPTIONAL_COUNT_FIELD,
   },
   causal: "correlation",
   lifecycle: "end",
@@ -965,28 +971,28 @@ const CODING_SIDECAR_GATEWAY_OUTCOME_OPERATION = defineActivityLogOperation({
   owner: "keiko-server",
   emitter: "coding-sidecar-gateway.recordGatewayOutcome",
   fields: {
-    runId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
+    runId: REQUIRED_OPAQUE_ID_FIELD,
     outcome: {
       type: "string",
       dataClass: "closed-enum",
       required: true,
       values: ["accepted", "cancelled", "failed", "output-limit"],
     },
-    completionTokens: { type: "integer", dataClass: "count", required: true },
-    outputBytes: { type: "integer", dataClass: "count", required: true },
+    completionTokens: REQUIRED_COUNT_FIELD,
+    outputBytes: REQUIRED_COUNT_FIELD,
     // O-11: `false` when `completionTokens` is the default of a turn that measured nothing (no
     // answer byte reached the gateway), not a count the provider or the byte estimate produced; the
     // provider's own count, when it sent one, is `providerCompletionTokens`. `required: false`: lines written before this field lack it.
     completionTokensMeasured: { type: "boolean", dataClass: "closed-enum", required: false },
     // O-11: the completion tokens the provider itself reported for the attempt that failed, absent
     // (never 0) when it sent no usage; only on a `failed` outcome. A count only.
-    providerCompletionTokens: { type: "integer", dataClass: "count", required: false },
+    providerCompletionTokens: OPTIONAL_COUNT_FIELD,
     // #3878: the frames (or the one buffered answer) that carried model reasoning to the coding
     // runtime; 0 when the answer had none or the reasoning display is off. A count only.
-    reasoningFrames: { type: "integer", dataClass: "count", required: false },
+    reasoningFrames: OPTIONAL_COUNT_FIELD,
     // #3873 review: the UTF-8 bytes of model reasoning the runtime actually received, beside the
     // frames that carried them. `required: false`: lines written before this field existed lack it.
-    forwardedReasoningBytes: { type: "integer", dataClass: "count", required: false },
+    forwardedReasoningBytes: OPTIONAL_COUNT_FIELD,
     // #3873 review: on an `output-limit` turn, which byte bound ended it — the answer's or the
     // forwarded reasoning's — so a support analysis can tell the two cuts apart.
     limit: {
@@ -1021,7 +1027,7 @@ const CODING_SIDECAR_GATEWAY_OUTCOME_OPERATION = defineActivityLogOperation({
       required: false,
       values: ["retried-native", "retry-exhausted", "retry-skipped", "retry-interrupted"],
     },
-    textualToolCallRetries: { type: "integer", dataClass: "count", required: false },
+    textualToolCallRetries: OPTIONAL_COUNT_FIELD,
     // Legacy field name (#3907 AC3): an accepted answer updates same-generation serving evidence
     // while preserving the readiness check timestamp. It extends no TTL and starts no probe;
     // `not-renewable` means no eligible positive observation or a replaced configuration.
@@ -1031,8 +1037,6 @@ const CODING_SIDECAR_GATEWAY_OUTCOME_OPERATION = defineActivityLogOperation({
       required: false,
       values: ["renewed", "not-renewable"],
     },
-    completeness: { type: "string", dataClass: "completeness-state", required: true },
-    loss: { type: "string", dataClass: "loss-state", required: true },
   },
   diagnosticWhen: [{ field: "outcome", values: ["cancelled", "failed", "output-limit"] }],
   causal: "correlation",
@@ -1236,7 +1240,7 @@ export interface OpenCodeGatewayReadinessRegistry {
   readonly mappedMcpTools?: (runId: string) => ReadonlySet<string> | undefined;
   readonly mappedMcpReadiness?: (
     runId: string,
-    tools: readonly ToolDefinition[] | undefined,
+    tools: readonly ToolDefinition[] | "invalid" | undefined,
   ) => boolean;
   readonly mappedMcpReadinessRejected?: (runId: string) => boolean;
   readonly claim: (runId: string) => boolean;
@@ -1351,7 +1355,7 @@ function mappedMcpBinding(
       mappedMcpTools: (runId): ReadonlySet<string> | undefined => bindings.get(runId)?.aliases,
       mappedMcpReadiness: (runId, tools): boolean => {
         if (!isChallengeArmed(runId)) return true;
-        const ready = mappedMcpOffersAllServers(bindings.get(runId), tools);
+        const ready = tools !== "invalid" && mappedMcpOffersAllServers(bindings.get(runId), tools);
         if (ready) rejected.delete(runId);
         else rejected.add(runId);
         return ready;
@@ -3475,16 +3479,24 @@ function mappedMcpToolSplit(
   };
 }
 
-function isExactManagedToolSet(
+function gatewayToolContractStatus(
   tools: readonly ToolDefinition[] | undefined,
   profile: OpenCodeToolProfile = "direct",
   names?: ReadonlySet<string>,
-): boolean {
+): "exact" | "managed-invalid" | "mapped-mcp-invalid" {
   const { managed, mcp } = mappedMcpToolSplit(tools, profile, names);
-  return (
-    hasExactOpenCodeVisibleToolContract(managed, profile) &&
-    (mcp.length === 0 || isAdmittedOpenCodeNativeToolContract(mcp))
-  );
+  if (!hasExactOpenCodeVisibleToolContract(managed, profile)) return "managed-invalid";
+  return mcp.length === 0 || isAdmittedOpenCodeNativeToolContract(mcp)
+    ? "exact"
+    : "mapped-mcp-invalid";
+}
+
+function isExactManagedToolSet(
+  tools: readonly ToolDefinition[] | undefined,
+  profile?: OpenCodeToolProfile,
+  names?: ReadonlySet<string>,
+): boolean {
+  return gatewayToolContractStatus(tools, profile, names) === "exact";
 }
 
 function isAdmittedManagedToolSet(
@@ -4113,9 +4125,7 @@ function settleReservationAfterFailure(
       outputBytes: 0,
       contentBytes: 0,
       reasoningBytes: 0,
-      discardedAttemptCount: discarded.attemptCount,
-      discardedPromptTokens: discarded.promptTokens,
-      discardedCompletionTokens: discarded.completionTokens,
+      discarded,
     },
     "output-byte-estimate",
     settlement,
@@ -4335,6 +4345,7 @@ function settleFailedGatewayChat(
   bufferedStream: BufferedOpenAiStreamSession | undefined,
 ): RouteResult | typeof STREAMING {
   const cancelled = cancellation.signal.aborted;
+  addDiscardedUsage(delivery.textualRecovery.discarded, takeDiscardedGatewayUsage(error));
   recordGatewayOutcome(
     ctx,
     deps,
@@ -4654,9 +4665,25 @@ async function streamGatewayChat(
       error,
     });
     emitGatewayFailureDiagnostic(ctx, deps, error, runId, turnFailureRecorded);
-    settlePromptTokenReservation(deps, promptTokenReservation);
+    addDiscardedUsage(dispatch.textualRecovery.discarded, takeDiscardedGatewayUsage(error));
+    settleReservationAfterFailure(
+      ctx,
+      deps,
+      runId,
+      promptTokenReservation,
+      dispatch.textualRecovery,
+    );
     return runtimeRetry === "refused" ? providerRejectionError(error) : unavailableError();
   }
+  return await runGatewayStream(ctx, dispatch, iterator);
+}
+
+async function runGatewayStream(
+  ctx: RouteContext,
+  dispatch: GatewayChatDispatchContext,
+  iterator: AsyncIterator<GatewayStreamChunk>,
+): Promise<typeof STREAMING> {
+  const { deps, runId, promptTokenReservation } = dispatch;
   const session = createGatewayStreamSession(ctx, dispatch, iterator);
   try {
     if (beginGatewayStream(session)) {
@@ -4698,6 +4725,7 @@ async function pumpGatewayStreamWithCancellation(
   try {
     await pumpGatewayStream(session);
   } catch (error) {
+    addDiscardedUsage(session.recovery.state.discarded, takeDiscardedGatewayUsage(error));
     // A flush that found the response gone already settled the turn as cancelled.
     if (!(await flushPrefaceBeforeFailure(session))) return;
     const failureCode = gatewayStreamFailureCode(error);
@@ -4731,19 +4759,14 @@ async function pumpGatewayStreamWithCancellation(
   }
 }
 
-// A short first line held while the attempt could still turn out to be a tool call is prose the
-// attempt had already produced: when the attempt fails, it reaches the runtime before the failure
-// frame, exactly as if it had streamed, so the retry semantics do not depend on the hold. Held
-// tool-call markup is never forwarded. False when the response could no longer take the text: that
-// write has recorded the turn's one outcome (cancelled), so the failure must not settle it again.
-async function flushPrefaceBeforeFailure(session: GatewayStreamSession): Promise<boolean> {
-  const { hold } = session.recovery;
-  if (hold.isHolding || session.cancellation.signal.aborted) return true;
-  const text = hold.release();
-  if (text.length === 0) return true;
-  const wrote = await forwardStreamText(session, { content: text }, undefined);
-  if (wrote && text.trim().length > 0) session.recovery.proseForwarded = true;
-  return wrote;
+// The first attempt's short prose can still reach the runtime before a failure frame. A correction's
+// held text waits for the terminal payload to pass its combined limit. A failed write or output cut
+// already settled the turn and returns false to keep the failure path from settling it again.
+function flushPrefaceBeforeFailure(session: GatewayStreamSession): Promise<boolean> {
+  const { hold, state } = session.recovery;
+  if (state.retries > 0 || hold.isHolding || session.cancellation.signal.aborted)
+    return Promise.resolve(true);
+  return releaseInitialHeldText(session);
 }
 
 interface GatewayStreamSession {
@@ -4771,6 +4794,8 @@ interface GatewayStreamSession {
     // O-11: set when the stream failed and the provider had reported its completion tokens.
     providerCompletionTokens?: number;
     previousDeltaEndedWithHighSurrogate: boolean;
+    /** All assistant text already forwarded, across attempts and including whitespace. */
+    forwardedText: ReturnType<typeof incrementalUtf8ByteCount>;
     // #3878: the model reasoning forwarded so far, bounded apart from the answer's output budget.
     reasoningFrames: number;
     forwardedReasoningBytes: number;
@@ -4789,6 +4814,9 @@ interface StreamTextualRecovery {
   readonly restart: (request: GatewayRequest) => AsyncIterator<GatewayStreamChunk>;
   /** Whether text other than whitespace already reached the runtime during this attempt. */
   proseForwarded: boolean;
+  /** A complete leading sample kept visible while a corrective attempt replaces its unseen tail. */
+  visibleSamplePrefix: string | undefined;
+  continuationText: string;
 }
 
 function createStreamTextualRecovery(dispatch: GatewayChatDispatchContext): StreamTextualRecovery {
@@ -4802,6 +4830,8 @@ function createStreamTextualRecovery(dispatch: GatewayChatDispatchContext): Stre
         modelAlias,
       )(request)[Symbol.asyncIterator](),
     proseForwarded: false,
+    visibleSamplePrefix: undefined,
+    continuationText: "",
   };
 }
 
@@ -4830,6 +4860,7 @@ function createGatewayStreamSession(
       promptTokens: 0,
       outputBytes: 0,
       previousDeltaEndedWithHighSurrogate: false,
+      forwardedText: { bytes: 0, endsWithHighSurrogate: false },
       reasoningFrames: 0,
       forwardedReasoningBytes: 0,
       previousReasoningEndedWithHighSurrogate: false,
@@ -4882,7 +4913,7 @@ function recordSessionOutcome(
     outcome,
     {
       completionTokens: metrics.completionTokens,
-      outputBytes: metrics.outputBytes,
+      outputBytes: Math.max(metrics.outputBytes, metrics.forwardedText.bytes),
       ...(metrics.providerCompletionTokens === undefined
         ? {}
         : { providerCompletionTokens: metrics.providerCompletionTokens }),
@@ -4971,9 +5002,8 @@ async function settleTerminalResponse(
   return "ended";
 }
 
-// A turn that wrote its tool call as text is asked for again, unless the retries are spent or text
-// already reached the runtime (a retry would then duplicate that prose): either way it then fails
-// as an invalid tool call (`retry-exhausted`, `retry-skipped`) and never passes through as an answer.
+// Retry a textual call while its candidate markup is unseen. A complete leading sample can stay
+// visible while its held tail is replaced.
 async function settleTextualRecovery(
   session: GatewayStreamSession,
   response: NormalizedResponse,
@@ -4983,22 +5013,37 @@ async function settleTextualRecovery(
     await settleTextualAnswer(session, response);
     return "retry";
   }
-  if (state.retries > 0) state.outcome = "retried-native";
-  return (await flushHeldText(session)) ? "deliver" : "stop";
+  if (state.retries > 0) {
+    state.outcome = "retried-native";
+    // The correction's remaining held text and terminal tool payload share its delivery bound.
+    return "deliver";
+  }
+  return (await releaseInitialHeldText(session)) ? "deliver" : "stop";
+}
+
+function releaseInitialHeldText(session: GatewayStreamSession): Promise<boolean> {
+  const text = session.recovery.hold.release();
+  if (text.length === 0) return Promise.resolve(true);
+  // The held suffix completes the first attempt's text, which was already measured per delta.
+  return forwardAnswerText(session, text, {
+    bytes: session.metrics.outputBytes,
+    endsWithHighSurrogate: session.metrics.previousDeltaEndedWithHighSurrogate,
+  });
 }
 
 // An answer that wrote its tool call as text: it is asked for again, or fails. A call that cannot be
-// asked for again — its retries are spent, or prose of this attempt already reached the runtime, so
-// a retry would duplicate it — fails as an invalid tool call, so a run never settles as a success on
-// a call that never ran. The prose already shown stays; markup still held is dropped, so the failure
-// path forwards nothing more of this attempt; its measured usage still settles there.
+// asked for again fails as an invalid tool call. Any text already shown stays, and held markup
+// is discarded. The failed attempt's provider usage still settles.
 async function settleTextualAnswer(
   session: GatewayStreamSession,
   response: NormalizedResponse,
 ): Promise<void> {
-  const { state, proseForwarded } = session.recovery;
+  const { recovery } = session;
+  const { state, proseForwarded } = recovery;
+  const sample = recovery.hold.completedSamplePrefix;
   const retriesLeft = state.retries < TEXTUAL_TOOL_CALL_MAX_RETRIES;
-  if (retriesLeft && !proseForwarded) {
+  if (retriesLeft && (!proseForwarded || sample !== undefined)) {
+    if (sample !== undefined) recovery.visibleSamplePrefix = sample;
     await startTextualToolCallRetry(session, response);
     return;
   }
@@ -5008,15 +5053,15 @@ async function settleTextualAnswer(
   throw textualToolCallUnrecovered();
 }
 
-// The held text turned out to be an ordinary answer: it reaches the runtime now, in one frame.
-async function flushHeldText(session: GatewayStreamSession): Promise<boolean> {
-  const held = session.recovery.hold.release();
-  return held.length === 0 || (await forwardStreamText(session, { content: held }, undefined));
+function continuationAfterSample(prefix: string, content: string): string {
+  const afterWhitespace = content.trimStart();
+  const sample = prefix.trimStart();
+  if (afterWhitespace.startsWith(sample)) return afterWhitespace.slice(sample.length);
+  return afterWhitespace.trimEnd() === sample.trimEnd() ? "" : content;
 }
 
-// Discards the attempt that wrote its tool call as text, unseen, and asks again with the fixed hint.
-// The discarded attempt's output no longer counts against the next attempt's output bound; its
-// usage is counted beside the final answer's.
+// Discards the unseen call and asks again with the fixed hint. The final answer's usage includes
+// discarded provider work, and its delivery bound still counts all text the runtime already saw.
 async function startTextualToolCallRetry(
   session: GatewayStreamSession,
   response: NormalizedResponse,
@@ -5026,6 +5071,7 @@ async function startTextualToolCallRetry(
   foldDiscardedAttempt(state.discarded, response);
   state.retries += 1;
   recovery.proseForwarded = false;
+  recovery.continuationText = "";
   // The last attempt is held too: markup it writes again must never reach the runtime as an answer.
   recovery.hold.restart(true);
   await session.iterator.return?.();
@@ -5050,22 +5096,58 @@ function streamGatewayText(
 /** Returns true when the stream may continue with the next chunk. */
 async function streamGatewayDelta(session: GatewayStreamSession, token: string): Promise<boolean> {
   const { request, metrics } = session;
-  const deltaMetrics = incrementalUtf8ByteCount(token, metrics.previousDeltaEndedWithHighSurrogate);
+  const previousProviderEnd = metrics.previousDeltaEndedWithHighSurrogate;
+  const deltaMetrics = incrementalUtf8ByteCount(token, previousProviderEnd);
   metrics.outputBytes += deltaMetrics.bytes;
   metrics.previousDeltaEndedWithHighSurrogate = deltaMetrics.endsWithHighSurrogate;
   metrics.completionTokens = Math.ceil(metrics.outputBytes / OUTPUT_BYTES_PER_TOKEN_LIMIT);
   const budget = { completionTokens: metrics.completionTokens, outputBytes: metrics.outputBytes };
   // Mid-stream only the byte backstop applies: the token count here is an estimate.
   const overBudget = exceedsOutputBudget(budget, request.maxOutputTokens ?? 1, false);
-  const forwarded = overBudget ? token : session.recovery.hold.push(token);
+  if (overBudget) return forwardStreamText(session, {}, "answer");
+  if (session.recovery.visibleSamplePrefix !== undefined) {
+    // Buffer the gateway's credential-projected deltas, preserving their streaming projection.
+    session.recovery.continuationText += token;
+    return true;
+  }
+  const forwarded = session.recovery.hold.push(token);
   if (forwarded.length === 0) return true;
-  const sent = await forwardStreamText(
+  const sent = await forwardAnswerText(
     session,
-    { content: forwarded },
-    overBudget ? "answer" : undefined,
+    forwarded,
+    forwarded === token && metrics.forwardedText.endsWithHighSurrogate === previousProviderEnd
+      ? { ...deltaMetrics, bytes: metrics.forwardedText.bytes + deltaMetrics.bytes }
+      : undefined,
   );
-  if (sent && forwarded.trim().length > 0) session.recovery.proseForwarded = true;
+  if (sent) session.recovery.proseForwarded ||= forwarded.trim().length > 0;
   return sent;
+}
+
+function forwardedTextWith(
+  session: GatewayStreamSession,
+  text: string,
+): ReturnType<typeof incrementalUtf8ByteCount> {
+  const previous = session.metrics.forwardedText;
+  const delta = incrementalUtf8ByteCount(text, previous.endsWithHighSurrogate);
+  return {
+    bytes: previous.bytes + delta.bytes,
+    endsWithHighSurrogate: delta.endsWithHighSurrogate,
+  };
+}
+
+async function forwardAnswerText(
+  session: GatewayStreamSession,
+  text: string,
+  projected = forwardedTextWith(session, text),
+): Promise<boolean> {
+  const { metrics, request } = session;
+  if (projected.bytes > outputByteBackstop(request.maxOutputTokens ?? 1)) {
+    metrics.outputBytes = Math.max(metrics.outputBytes, projected.bytes);
+    return forwardStreamText(session, {}, "answer");
+  }
+  const wrote = await forwardStreamText(session, { content: text }, undefined);
+  if (wrote) metrics.forwardedText = projected;
+  return wrote;
 }
 
 // The reasoning passages one turn may carry: the first attempt that forwards reasoning and the
@@ -5152,14 +5234,60 @@ function assertCompleteStreamReasoning(
     throw new ResponseRedactionError("Required model continuation state is unavailable.");
 }
 
+type PreparedStreamOutput =
+  | { readonly allowed: false; readonly bytes: number }
+  | {
+      readonly allowed: true;
+      readonly bytes: number;
+      readonly toolCalls: ReturnType<typeof openAiToolCalls>;
+      readonly continuation:
+        | { readonly text: string; readonly projected: ReturnType<typeof incrementalUtf8ByteCount> }
+        | undefined;
+    };
+
+/** Check provider output first, then the combined payload the runtime can receive after recovery. */
+function prepareStreamOutput(
+  session: GatewayStreamSession,
+  response: NormalizedResponse,
+): PreparedStreamOutput {
+  const maxOutputTokens = session.request.maxOutputTokens ?? 1;
+  const providerBytes = Math.max(producedOutputBytes(response), session.metrics.outputBytes);
+  const completionTokens = response.usage.completionTokens;
+  if (
+    exceedsOutputBudget(
+      { completionTokens, outputBytes: providerBytes },
+      maxOutputTokens,
+      completionTokens > 0,
+    )
+  )
+    return { allowed: false, bytes: providerBytes };
+
+  const toolCalls = openAiToolCalls(response.toolCalls);
+  const { state, hold, visibleSamplePrefix, continuationText } = session.recovery;
+  if (state.retries === 0)
+    return { allowed: true, bytes: providerBytes, toolCalls, continuation: undefined };
+
+  const text =
+    visibleSamplePrefix === undefined
+      ? hold.release()
+      : continuationAfterSample(visibleSamplePrefix, continuationText);
+  const toolBytes = toolCalls.length === 0 ? 0 : Buffer.byteLength(JSON.stringify(toolCalls));
+  const projected = forwardedTextWith(session, text);
+  const deliveredBytes = projected.bytes + toolBytes;
+  const bytes = Math.max(providerBytes, deliveredBytes);
+  return deliveredBytes > outputByteBackstop(maxOutputTokens)
+    ? { allowed: false, bytes }
+    : { allowed: true, bytes, toolCalls, continuation: { text, projected } };
+}
+
 async function streamGatewayResponse(
   session: GatewayStreamSession,
   response: NormalizedResponse,
 ): Promise<void> {
-  const { ctx, request, iterator, metrics, promptTokenReservation } = session;
+  const { ctx, iterator, metrics, promptTokenReservation } = session;
   const outcome = outputMetrics(response);
-  const producedBytes = Math.max(producedOutputBytes(response), metrics.outputBytes);
-  metrics.outputBytes = Math.max(outcome.outputBytes, metrics.outputBytes);
+  const output = prepareStreamOutput(session, response);
+  metrics.outputBytes = Math.max(outcome.outputBytes, output.bytes);
   metrics.promptTokens = response.usage.promptTokens;
   const promptSettlement = settlePromptTokenReservation(
     session.deps,
@@ -5169,15 +5297,19 @@ async function streamGatewayResponse(
   );
   settleStreamCompletionUsage(session, response, outcome, promptSettlement);
   assertCompleteStreamReasoning(session, response);
-  const providerReported = response.usage.completionTokens > 0;
-  const guarded = { completionTokens: metrics.completionTokens, outputBytes: producedBytes };
-  if (exceedsOutputBudget(guarded, request.maxOutputTokens ?? 1, providerReported)) {
+  if (!output.allowed) {
     await iterator.return?.();
     recordSessionOutcome(session, "output-limit", settledRepair(response.outputRepair), "answer");
     writeSessionTerminal(session, "length");
     return;
   }
-  if (!(await writeStreamedToolCalls(session, response))) return;
+  const { continuation, toolCalls } = output;
+  if (
+    continuation?.text &&
+    !(await forwardAnswerText(session, continuation.text, continuation.projected))
+  )
+    return;
+  if (!(await writeStreamedToolCalls(session, response, toolCalls))) return;
   writeSessionTerminal(session, response.finishReason);
   recordSessionOutcome(
     session,
@@ -5192,18 +5324,13 @@ async function streamGatewayResponse(
 async function writeStreamedToolCalls(
   session: GatewayStreamSession,
   response: NormalizedResponse,
+  toolCalls: ReturnType<typeof openAiToolCalls>,
 ): Promise<boolean> {
-  if (response.toolCalls.length === 0) return true;
+  if (toolCalls.length === 0) return true;
   const { ctx, id, created, modelId, iterator } = session;
   const wrote = writeOpenAiSse(
     ctx,
-    openAiStreamChunk(
-      id,
-      created,
-      modelId,
-      { tool_calls: openAiToolCalls(response.toolCalls) },
-      null,
-    ),
+    openAiStreamChunk(id, created, modelId, { tool_calls: toolCalls }, null),
     session.cancellation.transport,
   );
   if (wrote) return true;
@@ -5272,25 +5399,16 @@ interface AnswerShares {
   readonly contentBytes: number;
   readonly reasoningBytes: number;
   readonly reasoningTokens?: number;
-  readonly discardedAttemptCount?: number;
-  readonly discardedPromptTokens?: number;
-  readonly discardedCompletionTokens?: number;
+  readonly discarded?: NormalizedResponse["discardedAttemptUsage"];
 }
 
 function answerShares(response: NormalizedResponse): AnswerShares {
   const { reasoningBytes, reasoningTokens } = response.usage;
-  const discarded = response.discardedAttemptUsage;
   return {
     contentBytes: Buffer.byteLength(response.content, "utf8"),
     reasoningBytes: reasoningBytes ?? 0,
     ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
-    ...(discarded === undefined
-      ? {}
-      : {
-          discardedAttemptCount: discarded.attemptCount,
-          discardedPromptTokens: discarded.promptTokens,
-          discardedCompletionTokens: discarded.completionTokens,
-        }),
+    discarded: response.discardedAttemptUsage,
   };
 }
 
@@ -5302,20 +5420,22 @@ function exceedsReasoningBudget(response: NormalizedResponse, maxOutputTokens: n
   );
 }
 
-function discardedAttemptFields(shares: AnswerShares): {
+function discardedAttemptFields(discarded: AnswerShares["discarded"]): {
   readonly discardedAttemptCount?: number;
   readonly discardedPromptTokens?: number;
   readonly discardedCompletionTokens?: number;
+  readonly discardedUnknownPromptCount?: number;
 } {
-  const { discardedAttemptCount, discardedPromptTokens, discardedCompletionTokens } = shares;
-  if (
-    discardedAttemptCount === undefined ||
-    discardedPromptTokens === undefined ||
-    discardedCompletionTokens === undefined
-  ) {
-    return {};
-  }
-  return { discardedAttemptCount, discardedPromptTokens, discardedCompletionTokens };
+  if (discarded === undefined) return {};
+  const { attemptCount, promptTokens, completionTokens, unknownPromptCount } = discarded;
+  return {
+    discardedAttemptCount: attemptCount,
+    discardedPromptTokens: promptTokens,
+    discardedCompletionTokens: completionTokens,
+    ...(unknownPromptCount === undefined
+      ? {}
+      : { discardedUnknownPromptCount: unknownPromptCount }),
+  };
 }
 
 function logGatewayCompletionUsage(
@@ -5342,7 +5462,7 @@ function logGatewayCompletionUsage(
         ...(metrics.reasoningTokens === undefined
           ? {}
           : { reasoningTokens: metrics.reasoningTokens }),
-        ...discardedAttemptFields(metrics),
+        ...discardedAttemptFields(metrics.discarded),
         completeness: "complete",
         loss: "none",
       },
@@ -6615,6 +6735,43 @@ function routedChatRequest(
   return { parsed, resolved };
 }
 
+// A readiness request advertises descriptors without sending them to a model. Classify its mapped
+// contract before prompt estimation can turn an oversized advertisement into a context error.
+function mappedMcpReadinessRefusal(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  registry: OpenCodeGatewayReadinessRegistry | undefined,
+  admitted: GatewayRouteAdmission,
+  routed: ReturnType<typeof routedChatRequest>,
+): RouteResult | undefined {
+  const { authentication, runProfile } = admitted;
+  const { parsed, resolved } = routed;
+  if (
+    isRouteResult(parsed) ||
+    !authentication.runtimeAuthenticated ||
+    !isRuntimeReadinessProbe(parsed) ||
+    !isMatchingModelAlias(parsed.model, resolved.result.modelAlias, true, resolved !== runProfile)
+  ) {
+    return undefined;
+  }
+  const runId = authentication.runId;
+  if (!invalidMappedMcpReadiness(registry, runId, parsed.tools)) return undefined;
+  return refuseGatewayToolContract(ctx, deps, runId, parsed);
+}
+
+function invalidMappedMcpReadiness(
+  registry: OpenCodeGatewayReadinessRegistry | undefined,
+  runId: string,
+  tools: readonly ToolDefinition[] | undefined,
+): boolean {
+  const mapped = registry?.mappedMcpTools?.(runId);
+  return (
+    mapped !== undefined &&
+    gatewayToolContractStatus(tools, registry?.toolProfile, mapped) === "mapped-mcp-invalid" &&
+    registry?.mappedMcpReadiness?.(runId, "invalid") === false
+  );
+}
+
 function validatedChatRequest(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -6622,7 +6779,11 @@ function validatedChatRequest(
   body: Record<string, unknown> | RouteResult,
 ): RouteResult | ValidatedChatRequest {
   const { runProfile, authentication } = admitted;
-  const { parsed, resolved } = routedChatRequest(body, deps, runProfile, authentication);
+  const routed = routedChatRequest(body, deps, runProfile, authentication);
+  const registry = gatewayReadinessRegistry(deps);
+  const readinessRefusal = mappedMcpReadinessRefusal(ctx, deps, registry, admitted, routed);
+  if (readinessRefusal !== undefined) return readinessRefusal;
+  const { parsed, resolved } = routed;
   const estimatedPromptTokens = isRouteResult(parsed) ? 0 : promptTokenEstimate(parsed, resolved);
   const validationError = validationErrorForChatRequest(
     parsed,
@@ -6630,7 +6791,7 @@ function validatedChatRequest(
     resolved.result.runMetadata,
     authentication.runtimeAuthenticated,
     estimatedPromptTokens,
-    gatewayReadinessRegistry(deps)?.toolProfile ?? "direct",
+    registry?.toolProfile ?? "direct",
     resolved !== runProfile,
   );
   if (validationError !== undefined) {

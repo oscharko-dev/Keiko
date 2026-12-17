@@ -50,6 +50,7 @@ function controllableRun(): {
     gate,
     pause: (): void => {
       state.paused = true;
+      gate.wake();
     },
     resume: (): void => {
       state.paused = false;
@@ -72,6 +73,45 @@ function controllableRun(): {
         { kind: "model", correlationId: "corr-send-gate-1" },
       ),
   };
+}
+
+function coolingProvider(onWait: () => void): {
+  readonly gateway: Gateway;
+  readonly sent: () => number;
+} {
+  let sent = 0;
+  const gateway = new Gateway(
+    parseGatewayConfig({
+      providers: [
+        {
+          modelId: MODEL,
+          baseUrl: "https://send-gate.example.invalid/v1",
+          apiKey: "synthetic-test-token",
+          timeoutMs: 30_000,
+          maxRetries: 0,
+        },
+      ],
+      capabilities: [createDefaultChatCapability(MODEL)],
+      circuitBreaker: { failureThreshold: 1, cooldownMs: 1_000, halfOpenProbes: 1 },
+      codingOutageWindowMs: 2_000,
+    }),
+    {
+      fetchImpl: (): Promise<Response> => {
+        sent += 1;
+        const reply =
+          sent === 1
+            ? Response.json({ error: { message: "busy" } }, { status: 503 })
+            : doneResponse();
+        return Promise.resolve(reply);
+      },
+      log: {
+        write: (event): void => {
+          if (event.op === "gateway.circuit.wait" && event.extra?.outcome === "started") onWait();
+        },
+      },
+    },
+  );
+  return { gateway, sent: () => sent };
 }
 
 describe("the route deadline while a run's pause holds the call (#4698 lab audit)", () => {
@@ -149,6 +189,43 @@ describe("the send gate a paused run sets on its model calls (#4698 lab audit)",
     expect(end).toHaveBeenCalledOnce();
   });
 
+  it("holds the route deadline when Pause begins during provider admission", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    fakeTimeoutSignals();
+    const run = controllableRun();
+    const deadline = pausableRouteDeadline(500);
+    let onWait!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      onWait = resolve;
+    });
+    const { gateway, sent } = coolingProvider(onWait);
+    const base = { modelId: MODEL, messages: [{ role: "user", content: "Question" }] } as const;
+    await expect(gateway.chat(base)).rejects.toThrow();
+    const answer = gateway.chat({
+      ...base,
+      outagePolicy: "outage-window",
+      cancellationSignal: deadline.signal,
+      sendGate: runPauseSendGate(run.pass(), heldDeadline(deadline), () => undefined),
+    });
+    void answer.catch(() => undefined);
+    try {
+      await waiting;
+      await vi.advanceTimersByTimeAsync(250);
+      run.pause();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(deadline.signal.aborted).toBe(false);
+      expect(sent()).toBe(1);
+      run.resume();
+      // The shared provider cooldown elapsed during Pause, so Resume can admit immediately.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent()).toBe(2);
+      await expect(answer).resolves.toMatchObject({ content: "Done." });
+    } finally {
+      run.resume();
+      deadline.dispose();
+    }
+  });
+
   it("holds a provider retry after a 503 until Resume, then sends it once", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const run = controllableRun();
@@ -160,18 +237,7 @@ describe("the send gate a paused run sets on its model calls (#4698 lab audit)",
         run.pause();
         return Promise.resolve(Response.json({ error: { message: "busy" } }, { status: 503 }));
       }
-      return Promise.resolve(
-        Response.json({
-          id: "cmpl-send-gate",
-          object: "chat.completion",
-          created: 1,
-          model: MODEL,
-          choices: [
-            { index: 0, message: { role: "assistant", content: "Done." }, finish_reason: "stop" },
-          ],
-          usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
-        }),
-      );
+      return Promise.resolve(doneResponse());
     }) as typeof fetch;
     const gateway = new Gateway(
       parseGatewayConfig({
@@ -207,3 +273,16 @@ describe("the send gate a paused run sets on its model calls (#4698 lab audit)",
     deadline.dispose();
   });
 });
+
+function doneResponse(): Response {
+  return Response.json({
+    id: "cmpl-send-gate",
+    object: "chat.completion",
+    created: 1,
+    model: MODEL,
+    choices: [
+      { index: 0, message: { role: "assistant", content: "Done." }, finish_reason: "stop" },
+    ],
+    usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
+  });
+}

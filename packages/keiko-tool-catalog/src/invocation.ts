@@ -177,20 +177,25 @@ function captureBinding(input: ToolInvocationBinding): ToolInvocationBinding {
   remember(input, binding);
   return binding;
 }
-function assertLive(binding: ToolInvocationBinding, now: number): void {
-  requireCatalog(Number.isSafeInteger(now) && now >= 0, "invalid-compatibility");
-  requireCatalog(instant(binding.offered.expiresAt) > now, "expired-compatibility");
+interface InvocationReferenceTime {
+  readonly offerMs: number;
+  readonly catalogMs: number;
+}
+
+function assertLive(binding: ToolInvocationBinding, time: InvocationReferenceTime): void {
+  requireCatalog(Number.isSafeInteger(time.offerMs) && time.offerMs >= 0, "invalid-compatibility");
+  requireCatalog(instant(binding.offered.expiresAt) > time.offerMs, "expired-compatibility");
   const profile = binding.catalog.profiles.find((item) =>
     same(item.profile, binding.projection.profile),
   );
   requireCatalog(profile !== undefined, "invalid-identity");
-  for (const entry of profile.compatibility) assertCompatibilityTime(entry, now);
+  for (const entry of profile.compatibility) assertCompatibilityTime(entry, time.catalogMs);
 }
 function selectedTools(
   binding: ToolInvocationBinding,
-  now: number,
+  time: InvocationReferenceTime,
 ): readonly CompiledCatalogTool[] {
-  assertLive(binding, now);
+  assertLive(binding, time);
   return Object.freeze(
     binding.projection.tools.filter((tool) =>
       binding.offered.toolRefs.some((ref) => same(ref, tool.toolRef)),
@@ -201,10 +206,10 @@ function invocation(
   binding: ToolInvocationBinding,
   ref: ToolRef,
   args: unknown,
-  now: number,
+  time: InvocationReferenceTime,
 ): BoundToolInvocation {
   requireCatalog(
-    selectedTools(binding, now).some((tool) => same(tool.toolRef, ref)),
+    selectedTools(binding, time).some((tool) => same(tool.toolRef, ref)),
     "invalid-identity",
   );
   const descriptor = lookupCatalogTool(binding.catalog, ref);
@@ -221,19 +226,19 @@ function aliasInvocation(
   binding: ToolInvocationBinding,
   alias: string,
   args: unknown,
-  now: number,
+  time: InvocationReferenceTime,
 ): BoundToolInvocation {
-  const tool = selectedTools(binding, now).find((entry) => entry.alias === alias);
+  const tool = selectedTools(binding, time).find((entry) => entry.alias === alias);
   requireCatalog(tool !== undefined, "invalid-identity");
-  return invocation(binding, tool.toolRef, args, now);
+  return invocation(binding, tool.toolRef, args, time);
 }
 function normalize(
   binding: ToolInvocationBinding,
   input: unknown,
-  now: number,
+  time: InvocationReferenceTime,
 ): BoundToolInvocation {
   const value = catalogObject(copyCatalogJson(input));
-  assertLive(binding, now);
+  assertLive(binding, time);
   exactCatalogKeys(value, ["kind", "toolRef", "projectionDigest", "offerId", "arguments"]);
   requireCatalog(
     value.kind === "bound" &&
@@ -241,24 +246,30 @@ function normalize(
       value.offerId === binding.offered.offerId,
     "invalid-identity",
   );
-  return invocation(binding, toolRefFrom(value.toolRef), value.arguments, now);
+  return invocation(binding, toolRefFrom(value.toolRef), value.arguments, time);
 }
 /** Captures immutable content, not authority; runtime dispatch still re-enters the binding owner. */
 export function createToolInvocationNormalizer(
   input: ToolInvocationBinding,
+  catalogWallNow?: () => number,
 ): ToolInvocationNormalizer {
   const binding = captureBinding(input);
+  const reference = (offerMs: number): InvocationReferenceTime => ({
+    offerMs,
+    catalogMs: catalogWallNow?.() ?? offerMs,
+  });
   return Object.freeze({
     binding,
-    tools: (now: number): readonly CompiledCatalogTool[] => selectedTools(binding, now),
+    tools: (now: number): readonly CompiledCatalogTool[] => selectedTools(binding, reference(now)),
     resolveName: (name: string, now: number): ToolNameResolution =>
       resolveToolName(
-        selectedTools(binding, now).map((tool) => tool.alias),
+        selectedTools(binding, reference(now)).map((tool) => tool.alias),
         binding.projection.tools.map((tool) => tool.alias),
         name,
       ),
-    normalize: (value: unknown, now: number): BoundToolInvocation => normalize(binding, value, now),
+    normalize: (value: unknown, now: number): BoundToolInvocation =>
+      normalize(binding, value, reference(now)),
     bindAlias: (alias: string, args: unknown, now: number): BoundToolInvocation =>
-      aliasInvocation(binding, alias, args, now),
+      aliasInvocation(binding, alias, args, reference(now)),
   });
 }

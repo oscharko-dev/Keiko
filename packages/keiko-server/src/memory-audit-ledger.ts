@@ -7,22 +7,25 @@
 // per append stays bounded however many events the day has gathered; a full segment is never
 // written again, and the next append starts the next segment, chained to the full one's last event.
 //
-// Concurrency and crashes: an append writes one segment through the store's per-run lock (atomic
-// temp + rename), and only while that segment is below the bound, read under the lock. A segment
-// at the bound is immutable, so a new segment may read its predecessor's last hash without the
-// predecessor's lock. A crash leaves either the old or the new segment, never a torn one, and the
-// chain still verifies. The newest segment of a day is remembered per store in this process, so an
-// append normally reads one bounded segment; a stale or missing position is found again by reading
-// forward from segment 0.
+// The day checkpoint contains only the last committed segment index, sequence and event hash.
+// The store locks that checkpoint while writing the bounded segment and atomically advances it
+// afterward. A crash between those writes leaves the previous checkpoint and a valid extension.
+// A partial restore that loses the committed tail cannot be read or extended as a complete day.
+// Full segments remain immutable, and the writer's remembered position is only a search hint.
 //
 // A day written before segments existed can hold more than the bound in segment 0. It is treated as
 // full: the next append starts segment 1, chained to its last event, and never rewrites it.
 
 import { createHash } from "node:crypto";
+import {
+  isMemoryAuditDayId,
+  MEMORY_AUDIT_NAMESPACE,
+  MEMORY_AUDIT_RUN_ID,
+} from "@oscharko-dev/keiko-contracts/runtime/evidence";
 import type { MemoryAuditEvent } from "@oscharko-dev/keiko-contracts";
-import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
+import type { EvidenceStore, NodeEvidenceStore } from "@oscharko-dev/keiko-evidence";
 
-export const RUNID_PREFIX = "memory-audit-";
+export const RUNID_PREFIX = `${MEMORY_AUDIT_NAMESPACE}-`;
 export const MAX_SEGMENT_EVENTS = 512;
 // Far above any real day; reached only by a corrupt or hostile store, where the append fails closed.
 const MAX_SEGMENTS_PER_DAY = 999_999;
@@ -76,7 +79,58 @@ export function auditSegmentRunId(dayRunId: string, index: number): string {
   return index === 0 ? dayRunId : `${dayRunId}${SEGMENT_MARK}${String(index).padStart(6, "0")}`;
 }
 
-const SEGMENT_RUN_ID = /^(memory-audit-\d{4}-\d{2}-\d{2})(?:\.s(\d{6}))?$/u;
+const AUDIT_DAY_ROUTE = JSON.stringify({ version: 2, layout: "day-evidence-scope" });
+const AUDIT_TAIL_VERSION = 1;
+
+interface MemoryAuditDayTail {
+  readonly version: typeof AUDIT_TAIL_VERSION;
+  readonly segmentIndex: number;
+  readonly sequence: number;
+  readonly eventHash: string;
+}
+
+function auditDayTailRunId(dayRunId: string): string {
+  return `${dayRunId}.tail`;
+}
+
+function isBoundedInteger(value: unknown, min: number, max: number): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
+}
+
+function parseAuditDayTail(json: string | undefined): MemoryAuditDayTail | undefined {
+  if (json === undefined || json === "null") return undefined;
+  const tail = JSON.parse(json) as Partial<MemoryAuditDayTail> | null;
+  if (
+    tail?.version !== AUDIT_TAIL_VERSION ||
+    !isBoundedInteger(tail.segmentIndex, 0, MAX_SEGMENTS_PER_DAY) ||
+    !isBoundedInteger(tail.sequence, 1, Number.MAX_SAFE_INTEGER) ||
+    typeof tail.eventHash !== "string" ||
+    !/^[a-f0-9]{64}$/u.test(tail.eventHash)
+  ) {
+    throw new Error("memory audit day tail anchor is invalid");
+  }
+  return {
+    version: tail.version,
+    segmentIndex: tail.segmentIndex,
+    sequence: tail.sequence,
+    eventHash: tail.eventHash,
+  };
+}
+
+function requireAnchoredEvent(
+  tail: MemoryAuditDayTail,
+  events: readonly ParsedPersistedMemoryAuditEvent[],
+): void {
+  if (
+    !events.some(
+      (event) =>
+        event.integrity?.sequence === tail.sequence - 1 &&
+        event.integrity.eventHash === tail.eventHash,
+    )
+  ) {
+    throw new Error("memory audit day tail is missing");
+  }
+}
 
 function listAuditManifests(store: EvidenceStore, prefix: string): readonly string[] {
   const listing = (store as Partial<{ listByPrefix: (value: string) => readonly string[] }>)
@@ -91,15 +145,17 @@ function listedDaySegments(
 ): Map<string, number[]> {
   const days = new Map<string, number[]>();
   for (const runId of listAuditManifests(store, prefix)) {
-    const [, day, segment] = SEGMENT_RUN_ID.exec(runId) ?? [];
+    const [, day, segment, tail] = MEMORY_AUDIT_RUN_ID.exec(runId) ?? [];
     if (day === undefined || day < firstDay) continue;
-    const index = segment === undefined ? 0 : Number(segment);
-    if (runId !== auditSegmentRunId(day, index)) {
-      throw new Error("memory audit segment has a noncanonical manifest ID");
+    const indices = days.get(day) ?? [];
+    if (tail === undefined) {
+      const index = segment === undefined ? 0 : Number(segment);
+      if (runId !== auditSegmentRunId(day, index)) {
+        throw new Error("memory audit segment has a noncanonical manifest ID");
+      }
+      indices.push(index);
     }
-    const indices = days.get(day);
-    if (indices === undefined) days.set(day, [index]);
-    else indices.push(index);
+    days.set(day, indices);
   }
   return days;
 }
@@ -109,12 +165,126 @@ export function listMemoryAuditDays(
   store: EvidenceStore,
   since: number,
 ): readonly (readonly [string, readonly number[]])[] {
-  const days = listedDaySegments(store, RUNID_PREFIX, auditRunIdFor(since));
+  const firstDay = auditRunIdFor(since);
+  const days = listedDaySegments(store, RUNID_PREFIX, firstDay);
+  for (const day of evidenceScope(store, [MEMORY_AUDIT_NAMESPACE])?.listChildScopes() ?? []) {
+    if (day >= firstDay && isMemoryAuditDayId(day) && !days.has(day)) days.set(day, []);
+  }
   return [...days].sort(([left], [right]) => compareCodeUnits(left, right));
 }
 
 function listedSegmentIndices(store: EvidenceStore, dayRunId: string): readonly number[] {
   return listedDaySegments(store, dayRunId, dayRunId).get(dayRunId) ?? [];
+}
+
+function supportsEvidenceScopes(store: EvidenceStore): store is NodeEvidenceStore {
+  return typeof (store as Partial<NodeEvidenceStore>).scope === "function";
+}
+
+function evidenceScope(
+  store: EvidenceStore,
+  parts: readonly string[],
+): NodeEvidenceStore | undefined {
+  return supportsEvidenceScopes(store) ? store.scope(parts) : undefined;
+}
+
+function auditScopeParts(dayRunId: string): readonly string[] {
+  if (!isMemoryAuditDayId(dayRunId)) throw new Error("invalid memory audit day");
+  return [MEMORY_AUDIT_NAMESPACE, dayRunId];
+}
+
+interface AuditReadLocation {
+  readonly store: EvidenceStore;
+  readonly tailJson: string | undefined;
+}
+
+function requireRoutedAuditScope(store: EvidenceStore, dayRunId: string): AuditReadLocation {
+  const scope = evidenceScope(store, auditScopeParts(dayRunId));
+  const tailJson = scope?.get(auditDayTailRunId(dayRunId));
+  if (scope === undefined || tailJson === undefined) {
+    throw new Error("memory audit day scope or checkpoint is missing");
+  }
+  return { store: scope, tailJson };
+}
+
+function legacyAuditScopeRecords(
+  store: EvidenceStore,
+  dayRunId: string,
+  tailJson: string | undefined,
+  runIds: readonly string[] = listedSegmentIndices(store, dayRunId).map((index) =>
+    auditSegmentRunId(dayRunId, index),
+  ),
+): ReadonlyMap<string, string> {
+  const tailId = auditDayTailRunId(dayRunId);
+  const records = new Map<string, string>([[tailId, tailJson ?? "null"]]);
+  for (const runId of runIds) records.set(runId, readListedAuditJson(store, runId));
+  return records;
+}
+
+function requireConsistentStagedAuditScope(
+  scope: EvidenceStore,
+  legacy: ReadonlyMap<string, string>,
+): void {
+  for (const runId of scope.list()) {
+    const original = legacy.get(runId);
+    if (original === undefined || scope.get(runId) !== original) {
+      throw new Error("memory audit day scope conflicts with its unpublished routing record");
+    }
+  }
+}
+
+function openAuditDayForRead(store: EvidenceStore, dayRunId: string): AuditReadLocation {
+  const tailId = auditDayTailRunId(dayRunId);
+  const tailJson = store.get(tailId);
+  if (tailJson === AUDIT_DAY_ROUTE) return requireRoutedAuditScope(store, dayRunId);
+  const legacyView = { store, tailJson };
+  const staged = evidenceScope(store, auditScopeParts(dayRunId));
+  if (staged === undefined) return legacyView;
+  try {
+    requireConsistentStagedAuditScope(staged, legacyAuditScopeRecords(store, dayRunId, tailJson));
+  } catch (error) {
+    // A concurrent first write can publish the fully copied scope before this comparison finishes.
+    if (store.get(tailId) === AUDIT_DAY_ROUTE) return requireRoutedAuditScope(store, dayRunId);
+    throw error;
+  }
+  return legacyView;
+}
+
+function requireCapturedAuditJson(records: ReadonlyMap<string, string>, runId: string): string {
+  const json = records.get(runId);
+  if (json === undefined) throw new Error("memory audit migration lost a listed segment");
+  return json;
+}
+
+function initializeAuditDayScope(
+  store: NodeEvidenceStore,
+  dayRunId: string,
+  legacyTail: string | undefined,
+): void {
+  const snapshot = memoryAuditDaySnapshot({ store, tailJson: legacyTail }, dayRunId);
+  const captured = legacyAuditScopeRecords(store, dayRunId, legacyTail, snapshot.runIds);
+  replayAuditDay(snapshot, (runId) => requireCapturedAuditJson(captured, runId));
+  const scope = store.scope(auditScopeParts(dayRunId), true);
+  if (scope === undefined) throw new Error("memory audit day scope could not be prepared");
+  requireConsistentStagedAuditScope(scope, captured);
+  for (const [runId, json] of captured) {
+    if (scope.get(runId) === undefined) scope.put(runId, json);
+    if (scope.get(runId) !== json) throw new Error("memory audit day copy differs from its source");
+  }
+  requireConsistentStagedAuditScope(scope, captured);
+}
+
+function openAuditDayForWrite(store: EvidenceStore, dayRunId: string): EvidenceStore {
+  if (!supportsEvidenceScopes(store)) return store;
+  const tailId = auditDayTailRunId(dayRunId);
+  if (store.get(tailId) !== AUDIT_DAY_ROUTE) {
+    // Publish the route only after the entire verified day and its checkpoint are durable.
+    updateRecord(store, tailId, (legacyTail) => {
+      if (legacyTail !== AUDIT_DAY_ROUTE) initializeAuditDayScope(store, dayRunId, legacyTail);
+      return AUDIT_DAY_ROUTE;
+    });
+  }
+  return requireRoutedAuditScope(store, dayRunId).store;
 }
 
 // ─── Hash chain ───────────────────────────────────────────────────────────────
@@ -360,39 +530,112 @@ function assertSegmentEndsDay(store: EvidenceStore, dayRunId: string, index: num
 
 // The segment an append goes to: the first one below the bound, from the remembered position. A
 // remembered position whose predecessor is gone (a removed day) sends the search back to segment 0.
-function locateOpenSegment(store: EvidenceStore, dayRunId: string): number {
-  let index = rememberedSegment(store, dayRunId);
+function locateOpenSegment(
+  store: EvidenceStore,
+  dayRunId: string,
+  tail: MemoryAuditDayTail | undefined,
+): number {
+  let index = Math.max(rememberedSegment(store, dayRunId), tail?.segmentIndex ?? 0);
   if (index > 0 && !segmentOrPredecessorExists(store, dayRunId, index)) index = 0;
   for (; index <= MAX_SEGMENTS_PER_DAY; index += 1) {
     const state = segmentState(store, auditSegmentRunId(dayRunId, index));
     if (state === "absent") assertSegmentEndsDay(store, dayRunId, index);
-    if (state !== "full") return index;
+    if (state === "full") continue;
+    if (tail !== undefined && index < tail.segmentIndex)
+      throw new Error("memory audit day is missing a segment; refusing to fork the chain");
+    return index;
   }
   throw new Error("memory audit day has no room for another segment");
 }
 
-// Appends to one segment if it is still below the bound under its lock; returns whether it did.
+// Appends to one segment if it is still below the bound under its lock.
 function appendToSegment(
   store: EvidenceStore,
   dayRunId: string,
   index: number,
   events: readonly MemoryAuditEvent[],
-): boolean {
-  let appended = false;
+): MemoryAuditChainAnchor | undefined {
+  let appended: MemoryAuditChainAnchor | undefined;
   updateRecord(store, auditSegmentRunId(dayRunId, index), (existingJson) => {
     const existing = parseExistingEvents(existingJson);
     if (existingJson !== undefined && existing.length >= MAX_SEGMENT_EVENTS) return existingJson;
-    appended = true;
     const chained = existing.some((event) => event.integrity !== undefined);
     const start = chained ? GENESIS_ANCHOR : segmentStart(store, dayRunId, index);
-    return JSON.stringify(appendIntegrity(existing, events, start));
+    const next = appendIntegrity(existing, events, start);
+    appended = anchorAfter(next, start);
+    return JSON.stringify(next);
   });
   return appended;
 }
 
+function verifiedSegmentEnd(
+  events: readonly ParsedPersistedMemoryAuditEvent[],
+  start: MemoryAuditChainAnchor,
+): MemoryAuditChainAnchor {
+  const check = verifyEvents(events, start);
+  if (!check.ok) throw new Error(check.error);
+  return check.anchor;
+}
+
+function checkpointSegmentStart(
+  events: readonly ParsedPersistedMemoryAuditEvent[],
+  segmentIndex: number,
+): MemoryAuditChainAnchor {
+  if (segmentIndex === 0) return GENESIS_ANCHOR;
+  const first = events[0]?.integrity;
+  if (first === undefined) throw new Error("memory audit checkpoint segment has no first hash");
+  // The committed tail authenticates the links in this segment back to its first stored anchor.
+  return { previousHash: first.previousHash, sequence: first.sequence, started: true };
+}
+
+function assertAuditTailAvailable(
+  store: EvidenceStore,
+  dayRunId: string,
+  tail: MemoryAuditDayTail | undefined,
+): void {
+  if (tail === undefined) return;
+  const indices = verifyDayMembership(listedSegmentIndices(store, dayRunId), tail);
+  const known = parseExistingEvents(
+    readListedAuditJson(store, auditSegmentRunId(dayRunId, tail.segmentIndex)),
+  );
+  requireAnchoredEvent(tail, known);
+  let anchor = verifiedSegmentEnd(known, checkpointSegmentStart(known, tail.segmentIndex));
+  for (const index of indices.slice(tail.segmentIndex + 1)) {
+    const recovered = parseExistingEvents(
+      readListedAuditJson(store, auditSegmentRunId(dayRunId, index)),
+    );
+    anchor = verifiedSegmentEnd(recovered, anchor);
+  }
+}
+
+function appendAndAdvanceTail(
+  store: EvidenceStore,
+  dayRunId: string,
+  events: readonly MemoryAuditEvent[],
+  tail: MemoryAuditDayTail | undefined,
+): string {
+  assertAuditTailAvailable(store, dayRunId, tail);
+  for (;;) {
+    const index = locateOpenSegment(store, dayRunId, tail);
+    const appended = appendToSegment(store, dayRunId, index, events);
+    if (appended !== undefined) {
+      rememberSegment(store, dayRunId, index);
+      const next: MemoryAuditDayTail = {
+        version: AUDIT_TAIL_VERSION,
+        segmentIndex: index,
+        sequence: appended.sequence,
+        eventHash: appended.previousHash,
+      };
+      return JSON.stringify(next);
+    }
+    rememberSegment(store, dayRunId, index + 1);
+  }
+}
+
 /**
- * Appends events to the day's ledger. Batch callers pass every event of one operation at once, so
- * they land in one segment write.
+ * A successful append advances the day's durable checkpoint after the segment lands. Holding the
+ * checkpoint lock also serializes writers from different processes. If a process ends between these
+ * writes, the preceding checkpoint still proves the prefix and a chained extension can be recovered.
  */
 export function appendMemoryAuditEvents(
   store: EvidenceStore,
@@ -400,69 +643,115 @@ export function appendMemoryAuditEvents(
   events: readonly MemoryAuditEvent[],
 ): void {
   if (events.length === 0) return;
-  let index = locateOpenSegment(store, dayRunId);
-  // A segment that reached the bound while this append waited for its lock is skipped.
-  while (!appendToSegment(store, dayRunId, index, events)) {
-    rememberSegment(store, dayRunId, index + 1);
-    index = locateOpenSegment(store, dayRunId);
-  }
-  rememberSegment(store, dayRunId, index);
+  const dayStore = openAuditDayForWrite(store, dayRunId);
+  updateRecord(dayStore, auditDayTailRunId(dayRunId), (existing) =>
+    appendAndAdvanceTail(dayStore, dayRunId, events, parseAuditDayTail(existing)),
+  );
 }
 
-/** Proves the day's open segment can be read and written, without adding an event. */
+/** Proves the segment and its checkpoint writable before a mutation requires an audit event. */
 export function assertMemoryAuditDayWritable(store: EvidenceStore, dayRunId: string): void {
-  const index = locateOpenSegment(store, dayRunId);
-  updateRecord(store, auditSegmentRunId(dayRunId, index), (existingJson) => {
-    parseExistingEvents(existingJson);
-    return existingJson ?? "[]";
+  const dayStore = openAuditDayForWrite(store, dayRunId);
+  updateRecord(dayStore, auditDayTailRunId(dayRunId), (existing) => {
+    const tail = parseAuditDayTail(existing);
+    assertAuditTailAvailable(dayStore, dayRunId, tail);
+    const index = locateOpenSegment(dayStore, dayRunId, tail);
+    updateRecord(dayStore, auditSegmentRunId(dayRunId, index), (existingJson) => {
+      parseExistingEvents(existingJson);
+      return existingJson ?? "[]";
+    });
+    return existing ?? "null";
   });
 }
 
-/**
- * A day's segment run ids, in order. Throws when one is missing between segments that exist
- * (segment 0 included): a reader never presents part of a day as the whole day.
- */
+/** A day's segment IDs, with contiguous membership and its committed tail present. */
 export function memoryAuditDaySegments(store: EvidenceStore, dayRunId: string): readonly string[] {
-  return orderedSegmentIds(dayRunId, listedSegmentIndices(store, dayRunId));
+  return memoryAuditDaySnapshot(openAuditDayForRead(store, dayRunId), dayRunId).runIds;
 }
 
-function orderedSegmentIds(dayRunId: string, indices: readonly number[]): readonly string[] {
+function verifyDayMembership(
+  indices: readonly number[],
+  tail: MemoryAuditDayTail | undefined,
+): readonly number[] {
   const ordered = [...indices].sort((left, right) => left - right);
   if (ordered.some((index, position) => index !== position)) {
     throw new Error("memory audit day is missing a segment");
   }
-  return ordered.map((index) => auditSegmentRunId(dayRunId, index));
+  if (tail !== undefined && ordered[tail.segmentIndex] === undefined)
+    throw new Error("memory audit day tail is missing");
+  return ordered;
+}
+
+interface AuditDaySnapshot {
+  readonly runIds: readonly string[];
+  readonly tail: MemoryAuditDayTail | undefined;
+}
+
+function memoryAuditDaySnapshot(
+  location: AuditReadLocation,
+  dayRunId: string,
+  candidates?: readonly number[],
+): AuditDaySnapshot {
+  const { store, tailJson } = location;
+  const tail = parseAuditDayTail(tailJson);
+  // A replay's listing can precede a concurrent rotation. Refresh that day's membership once
+  // after capturing the tail so an ordinary rotation does not look like missing evidence.
+  const indices =
+    candidates !== undefined && (tail === undefined || candidates.includes(tail.segmentIndex))
+      ? candidates
+      : listedSegmentIndices(store, dayRunId);
+  const ordered = verifyDayMembership(indices, tail);
+  return { runIds: ordered.map((index) => auditSegmentRunId(dayRunId, index)), tail };
+}
+
+function readListedAuditJson(store: EvidenceStore, runId: string): string {
+  const json = store.get(runId);
+  if (json === undefined) throw new Error("listed memory audit segment could not be read");
+  return json;
 }
 
 /**
- * Reads a whole day in chain order and verifies the chain across its segments. Throws when the chain
- * is broken or a segment is unreadable: a reader never shows a ledger it cannot trust.
+ * Checks the chain and the committed tail, including after a partial external restore. Legacy
+ * records without a checkpoint can still establish chain integrity but have no tail anchor.
  */
 export function readVerifiedMemoryAuditDay(
   store: EvidenceStore,
   dayRunId: string,
-  indices = listedSegmentIndices(store, dayRunId),
+  indices?: readonly number[],
 ): readonly MemoryAuditEvent[] {
+  const location = openAuditDayForRead(store, dayRunId);
+  const snapshot = memoryAuditDaySnapshot(
+    location,
+    dayRunId,
+    location.store === store ? indices : undefined,
+  );
+  return replayAuditDay(snapshot, (runId) => readListedAuditJson(location.store, runId));
+}
+
+function replayAuditDay(
+  { runIds, tail }: AuditDaySnapshot,
+  readJson: (runId: string) => string,
+): readonly MemoryAuditEvent[] {
+  const tailRunId = tail === undefined ? undefined : runIds[tail.segmentIndex];
   const out: MemoryAuditEvent[] = [];
   let anchor = GENESIS_ANCHOR;
-  for (const runId of orderedSegmentIds(dayRunId, indices)) {
-    const json = store.get(runId);
-    if (json === undefined) throw new Error("listed memory audit segment could not be read");
-    const events = parseAuditEvents(json);
-    const check = verifyEvents(events, anchor);
-    if (!check.ok) throw new Error(check.error);
-    anchor = check.anchor;
+  for (const runId of runIds) {
+    const events = parseAuditEvents(readJson(runId));
+    anchor = verifiedSegmentEnd(events, anchor);
+    if (tail !== undefined && runId === tailRunId) requireAnchoredEvent(tail, events);
     for (const event of events as readonly MemoryAuditEvent[]) out.push(event);
   }
   return out;
 }
 
-/** A day's events across its segments, unverified. A segment that is no event list throws. */
+/** Reads the segment contents without checking the hash chain or filling unavailable segments. */
 export function readMemoryAuditDayUnverified(
   store: EvidenceStore,
   dayRunId: string,
 ): readonly MemoryAuditEvent[] {
-  return memoryAuditDaySegments(store, dayRunId).flatMap(
-    (runId) => parseAuditEvents(store.get(runId) ?? "[]") as readonly MemoryAuditEvent[],
+  const location = openAuditDayForRead(store, dayRunId);
+  return memoryAuditDaySnapshot(location, dayRunId).runIds.flatMap(
+    (runId) =>
+      parseAuditEvents(readListedAuditJson(location.store, runId)) as readonly MemoryAuditEvent[],
   );
 }

@@ -8,6 +8,7 @@ import {
   releaseCandidatePlan,
   releaseOwners,
   remoteTagCommit,
+  reserveStableNpmPublication,
   runReleaseCandidate,
 } from "../lib/release-candidate.mjs";
 
@@ -50,6 +51,7 @@ function fakeGithub(overrides = {}) {
     calls.push(args);
     const path = args.at(-1);
     const route = routes[path];
+    if (typeof route === "function") return route();
     if (route !== undefined) return route;
     throw new Error(`unexpected gh call: ${args.join(" ")}`);
   };
@@ -400,162 +402,236 @@ describe("planReleaseCandidate", () => {
 });
 
 describe("applyReleaseCandidatePlan", () => {
-  const writeBody = (sha) => ok({ ref: `refs/tags/${TAG}`, object: { sha, type: "commit" } });
-
-  function apply(action, { write = writeBody(CANDIDATE) } = {}) {
-    const writes = [];
-    const result = applyReleaseCandidatePlan({
-      candidateSha: CANDIDATE,
-      plan: { action, reason: "test", tag: TAG },
+  function apply(action, { respondToTag, tagRead = NOT_FOUND, tagRefOid } = {}) {
+    const effectiveOid = tagRefOid ?? (action === "move" ? OLDER : undefined);
+    const tagRef = `refs/tags/${TAG}`;
+    const calls = [];
+    const publication = fakePublicationRefs((args) => {
+      calls.push(args);
+      return tagRead;
+    }, respondToTag);
+    if (effectiveOid !== undefined) publication.refs.set(tagRef, effectiveOid);
+    const reservation = reserveStableNpmPublication({
+      runGh: publication.runGh,
       repository: REPO,
-      runGhWithTagToken: (args) => {
-        writes.push(args);
-        return write;
-      },
+      tag: TAG,
+      commit: CANDIDATE,
+      updatesLatest: false,
     });
-    return { result, writes };
+    try {
+      const result = applyReleaseCandidatePlan({
+        candidateSha: CANDIDATE,
+        plan: { action, tag: TAG, reason: "test" },
+        repository: REPO,
+        runGhWithTagToken: publication.runGh,
+        reservation,
+        tagRefOid: effectiveOid,
+      });
+      const writes = publication.transactions.filter((entries) =>
+        entries.some(({ name }) => name === tagRef),
+      );
+      return { result, writes, calls, holder: reservation.holder };
+    } finally {
+      reservation.release();
+    }
   }
 
-  it("creates the tag ref with the tag token and verifies from the write response", () => {
-    // GitHub's git-refs API is eventually consistent for read-after-write: a POST that returns
-    // 201 can be invisible to the next GET for a short window. On 2026-09-15 the v1.0.2 tag was
-    // written correctly (the ref points at the candidate SHA), but the subsequent verify-read
-    // returned 404 and turned "Point the release tag at the candidate" red. The write response
-    // body carries the ref just written, atomic with the write — that is what proves the write,
-    // not a subsequent GET.
-    const { result, writes } = apply("create");
+  it("creates the exact tag with the current holder and accepts the atomic acknowledgement without asking a replica", () => {
+    const { result, writes, calls, holder } = apply("create");
     expect(result).toBe("written");
+    expect(calls).toEqual([]);
     expect(writes).toStrictEqual([
       [
-        "api",
-        "--method",
-        "POST",
-        `repos/${REPO}/git/refs`,
-        "-f",
-        `ref=refs/tags/${TAG}`,
-        "-f",
-        `sha=${CANDIDATE}`,
+        { name: holder, beforeOid: CANDIDATE, afterOid: CANDIDATE, force: false },
+        {
+          name: `${PUBLICATION_PREFIX}tags/${TAG}`,
+          beforeOid: CANDIDATE,
+          afterOid: CANDIDATE,
+          force: false,
+        },
+        { name: `refs/tags/${TAG}`, beforeOid: ABSENT_REF, afterOid: CANDIDATE, force: false },
       ],
     ]);
   });
 
-  it("moves the tag ref with a forced update", () => {
-    expect(apply("move").writes).toStrictEqual([
+  it("moves only the exact old tag object with the still-current holder", () => {
+    const annotatedObject = "d".repeat(40);
+    const { writes, holder } = apply("move", { tagRefOid: annotatedObject });
+    expect(writes).toStrictEqual([
       [
-        "api",
-        "--method",
-        "PATCH",
-        `repos/${REPO}/git/refs/tags/${TAG}`,
-        "-f",
-        `sha=${CANDIDATE}`,
-        "-F",
-        "force=true",
+        { name: holder, beforeOid: CANDIDATE, afterOid: CANDIDATE, force: false },
+        {
+          name: `${PUBLICATION_PREFIX}tags/${TAG}`,
+          beforeOid: CANDIDATE,
+          afterOid: CANDIDATE,
+          force: false,
+        },
+        { name: `refs/tags/${TAG}`, beforeOid: annotatedObject, afterOid: CANDIDATE, force: true },
       ],
     ]);
   });
 
-  it.each(["skip", "keep"])("writes nothing for %s", (action) => {
-    expect(apply(action)).toStrictEqual({ result: false, writes: [] });
+  it.each(["skip", "keep"])("writes no tag for %s", (action) => {
+    expect(apply(action)).toMatchObject({ result: "not-written", writes: [], calls: [] });
   });
 
-  it("fails when GitHub refuses the write", () => {
-    expect(() => apply("create", { write: { status: 1, stdout: "", stderr: "HTTP 422" } })).toThrow(
-      "could not be written (create)",
+  it("fails a create plan paired with an existing tag object", () => {
+    expect(() => apply("create", { tagRefOid: OLDER })).toThrow(
+      "missing its exact previous ref state",
     );
   });
 
-  // 2026-12-02: the 1.5.14 release button ran 19 s after the merge push, so the candidate run and
-  // the request run both found no v1.5.14 tag and both POSTed it. The request won; the candidate's
-  // POST got "Reference already exists (HTTP 422)" and turned dev red although the tag pointed at
-  // exactly the commit the candidate wanted. A refused write now reads the tag back with the tag
-  // token: the plan's goal already holding is not a failure, anything else still is.
-  function applyAfterRefusal(action, tagRead) {
-    const calls = [];
-    const result = applyReleaseCandidatePlan({
-      candidateSha: CANDIDATE,
-      plan: { action, reason: "test", tag: TAG },
-      repository: REPO,
-      runGhWithTagToken: (args) => {
-        calls.push(args);
-        if (args[0] === "api" && args[1] === "--method") {
-          return { status: 1, stdout: "", stderr: "gh: Reference already exists (HTTP 422)" };
-        }
-        if (args.at(-1) === `repos/${REPO}/git/ref/tags/${TAG}`) return tagRead;
-        throw new Error(`unexpected gh call: ${args.join(" ")}`);
-      },
-    });
-    return { calls, result };
-  }
-
   it.each(["create", "move"])(
-    "accepts a refused %s when a concurrent writer already pointed the tag at the candidate",
+    "accepts a refused %s when exact readback already points at the candidate",
     (action) => {
-      const { calls, result } = applyAfterRefusal(
-        action,
-        ok({ object: { sha: CANDIDATE, type: "commit" } }),
-      );
+      const { calls, result } = apply(action, {
+        respondToTag: () => SERVER_ERROR,
+        tagRead: ok({ object: { sha: CANDIDATE, type: "commit" } }),
+      });
       expect(result).toBe("already-current");
-      expect(calls.at(-1)).toStrictEqual(["api", `repos/${REPO}/git/ref/tags/${TAG}`]);
+      expect(calls).toEqual([["api", `repos/${REPO}/git/ref/tags/${TAG}`]]);
     },
   );
 
-  it("still fails a refused create when the tag points at another commit", () => {
+  it("fails a refused create when the tag points at another commit", () => {
     expect(() =>
-      applyAfterRefusal("create", ok({ object: { sha: OLDER, type: "commit" } })),
+      apply("create", {
+        respondToTag: () => SERVER_ERROR,
+        tagRead: ok({ object: { sha: OLDER, type: "commit" } }),
+      }),
     ).toThrow(`could not be written (create); it points at ${OLDER}, not ${CANDIDATE}`);
   });
 
   it.each([
     ["missing", NOT_FOUND],
     ["unreadable", SERVER_ERROR],
-  ])("still fails a refused create when the tag read back is %s", (_label, tagRead) => {
-    expect(() => applyAfterRefusal("create", tagRead)).toThrow("could not be written (create)");
-  });
-
-  it("fails when the write response body reports a different SHA", () => {
-    expect(() => apply("move", { write: writeBody(OLDER) })).toThrow(
-      `points at ${OLDER} after the write (move), not ${CANDIDATE}`,
+  ])("fails a refused create when the tag readback is %s", (_label, tagRead) => {
+    expect(() => apply("create", { respondToTag: () => SERVER_ERROR, tagRead })).toThrow(
+      "could not be written (create)",
     );
   });
 
-  it("fails when the write response body is not JSON", () => {
-    expect(() => apply("create", { write: { status: 0, stdout: "not-json", stderr: "" } })).toThrow(
-      "write response (create) could not be parsed as JSON",
-    );
-  });
+  it.each([
+    [
+      "a different mutation identity",
+      ok({ data: { updateRefs: { clientMutationId: "unrelated" } } }),
+    ],
+    ["the JSON body is malformed", { status: 0, stdout: "not-json", stderr: "" }],
+    ["the response body is empty", { status: 0, stdout: "", stderr: "" }],
+  ])(
+    "fails without claiming a tag write when %s and exact readback is missing",
+    (_label, write) => {
+      expect(() => apply("create", { respondToTag: () => write })).toThrow(
+        "could not be written (create)",
+      );
+    },
+  );
+});
 
-  it("fails when the write response body is empty", () => {
-    // An empty stdout is a distinct boundary input from "not-json": both reach the same
-    // parse-error catch, but the empty case is what a gh subprocess actually produces when it
-    // returns status 0 but writes nothing (a runner that drops the response body before we
-    // read it, a piped shim that swallowed stdout). Refuse it the same way — never let a
-    // silent write pass as a proof.
-    expect(() => apply("create", { write: { status: 0, stdout: "", stderr: "" } })).toThrow(
-      "write response (create) could not be parsed as JSON",
-    );
-  });
+const PUBLICATION_PREFIX = "refs/heads/keiko-release/npm-publication/";
+const ABSENT_REF = "0".repeat(40);
 
-  it("fails when the write response body points at an annotated tag instead of a commit", () => {
-    // The candidate flow writes the ref straight to the commit SHA (POST /git/refs with
-    // sha=<commit>), so the response object.type must be "commit". An object.type of "tag"
-    // means the server did something we did not ask for — refuse rather than trust it.
-    expect(() =>
-      apply("create", {
-        write: ok({ ref: `refs/tags/${TAG}`, object: { sha: CANDIDATE, type: "tag" } }),
-      }),
-    ).toThrow(`points at ? after the write (create), not ${CANDIDATE}`);
-  });
+function fakePublicationRefs(writeTag = () => NOT_FOUND, interceptTagUpdate) {
+  const refs = new Map();
+  const transactions = [];
+  const runGh = (args, { input } = {}) => {
+    const path = args[1];
+    if (path === `repos/${REPO}`) return ok({ node_id: "release-repo", full_name: REPO });
+    if (path === "graphql") {
+      const { repositoryId, clientMutationId, refUpdates } = JSON.parse(input).variables.input;
+      expect(repositoryId).toBe("release-repo");
+      const tagUpdate = refUpdates.find(({ name }) => name === `refs/tags/${TAG}`);
+      expect(
+        refUpdates.filter((entry) => entry !== tagUpdate).every(({ force }) => force === false),
+      ).toBe(true);
+      transactions.push(refUpdates);
+      const commit = () => {
+        if (
+          refUpdates.some(({ name, beforeOid }) => (refs.get(name) ?? ABSENT_REF) !== beforeOid)
+        ) {
+          return SERVER_ERROR;
+        }
+        for (const { name, afterOid } of refUpdates) {
+          if (afterOid === ABSENT_REF) refs.delete(name);
+          else refs.set(name, afterOid);
+        }
+        return ok({ data: { updateRefs: { clientMutationId } } });
+      };
+      return tagUpdate === undefined || interceptTagUpdate === undefined
+        ? commit()
+        : interceptTagUpdate(commit);
+    }
+    const prefix = `repos/${REPO}/git/ref/`;
+    if (path.startsWith(`${prefix}heads/keiko-release/npm-publication/`)) {
+      const ref = `refs/${path.slice(prefix.length)}`;
+      const sha = refs.get(ref);
+      return sha === undefined ? NOT_FOUND : ok({ ref, object: { sha, type: "commit" } });
+    }
+    return writeTag(args);
+  };
+  return { refs, runGh, transactions };
+}
+
+it("fences an unacknowledged tag write when a later request holds the same tag", () => {
+  const tagRef = `refs/tags/${TAG}`;
+  const nextCandidate = "c".repeat(40);
+  let pending;
+  function intercept(commit) {
+    if (pending === undefined) {
+      pending = commit;
+      return SERVER_ERROR;
+    }
+    expect(pending().status).toBe(1);
+    expect(publication.refs.get(tagRef)).toBe(OLDER);
+    return commit();
+  }
+  const publication = fakePublicationRefs(() => readTag(), intercept);
+  publication.refs.set(tagRef, OLDER);
+  function readTag() {
+    return ok({ object: { sha: publication.refs.get(tagRef), type: "commit" } });
+  }
+  const github = fakeGithub({ [`repos/${REPO}/git/ref/tags/${TAG}`]: readTag });
+  const request = (candidateSha) =>
+    runReleaseCandidate({
+      appendFile: () => undefined,
+      decideReadiness: () => READY,
+      env: {
+        CANDIDATE_SHA: candidateSha,
+        GITHUB_REPOSITORY: REPO,
+        KEIKO_RELEASE_TAG_TOKEN: "app-token",
+      },
+      mode: "--request",
+      readText: (path) =>
+        path === "package.json" ? JSON.stringify(ROOT_PACKAGE) : '{"entries":[]}',
+      runGh: github.runGh,
+      runGhWithTagToken: publication.runGh,
+      runNpm: NPM_MISSING,
+    });
+  expect(() => request(CANDIDATE)).toThrow("could not be written (move)");
+  expect(request(nextCandidate).line).toContain(`${TAG} written (move)`);
+  expect(publication.refs.get(tagRef)).toBe(nextCandidate);
+  expect(publication.refs.size).toBe(1);
+});
+
+it("does not clear a later reservation at the same commit when its old owner releases again", () => {
+  const { refs, runGh } = fakePublicationRefs();
+  const coordinates = { runGh, repository: REPO, tag: TAG, commit: CANDIDATE, updatesLatest: true };
+  const previous = reserveStableNpmPublication(coordinates);
+  previous.release();
+  const current = reserveStableNpmPublication(coordinates);
+  previous.release();
+  expect(refs.get(current.holder)).toBe(CANDIDATE);
+  expect(refs.get(`${PUBLICATION_PREFIX}latest`)).toBe(CANDIDATE);
+  expect(() => reserveStableNpmPublication(coordinates)).toThrow(
+    "npm publication is already reserved",
+  );
+  current.release();
+  expect(refs.size).toBe(0);
 });
 
 describe("runReleaseCandidate", () => {
-  const writeResponse = ok({
-    ref: `refs/tags/${TAG}`,
-    object: { sha: CANDIDATE, type: "commit" },
-  });
-
-  function run(mode, env = {}, github = fakeGithub()) {
+  function run(mode, env = {}, github = fakeGithub(), publication = fakePublicationRefs()) {
     const appended = [];
-    const writes = [];
     const result = runReleaseCandidate({
       appendFile: (path, text) => appended.push([path, text]),
       decideReadiness: () => READY,
@@ -570,13 +646,13 @@ describe("runReleaseCandidate", () => {
       readText: (path) =>
         path === "package.json" ? JSON.stringify(ROOT_PACKAGE) : '{"entries":[]}',
       runGh: github.runGh,
-      runGhWithTagToken: (args) => {
-        writes.push(args);
-        return writeResponse;
-      },
+      runGhWithTagToken: publication.runGh,
       runNpm: NPM_MISSING,
     });
-    return { appended, result, writes };
+    const writes = publication.transactions.filter((entries) =>
+      entries.some(({ name }) => name === `refs/tags/${TAG}`),
+    );
+    return { appended, result, writes, publication };
   }
 
   it("plans without writing and hands the action to the workflow", () => {
@@ -604,8 +680,7 @@ describe("runReleaseCandidate", () => {
       readText: (path) =>
         path === "package.json" ? JSON.stringify(ROOT_PACKAGE) : '{"entries":[]}',
       runGh: github.runGh,
-      runGhWithTagToken: () =>
-        ok({ ref: `refs/tags/${TAG}`, object: { sha: CANDIDATE, type: "commit" } }),
+      runGhWithTagToken: fakePublicationRefs().runGh,
       runNpm: NPM_MISSING,
     });
     expect(result.line).toBe(
@@ -628,10 +703,10 @@ describe("runReleaseCandidate", () => {
       readText: (path) =>
         path === "package.json" ? JSON.stringify(ROOT_PACKAGE) : '{"entries":[]}',
       runGh: github.runGh,
-      runGhWithTagToken: (args) =>
-        args[1] === "--method"
-          ? { status: 1, stdout: "", stderr: "gh: Reference already exists (HTTP 422)" }
-          : ok({ object: { sha: CANDIDATE, type: "commit" } }),
+      runGhWithTagToken: fakePublicationRefs(
+        () => ok({ object: { sha: CANDIDATE, type: "commit" } }),
+        () => SERVER_ERROR,
+      ).runGh,
       runNpm: NPM_MISSING,
     });
     expect(result.line).toBe(
@@ -665,6 +740,31 @@ describe("runReleaseCandidate", () => {
     );
     // The request hands nothing to later jobs; only the summary reports it.
     expect(appended).toStrictEqual([["/summary", `${result.line}\n`]]);
+  });
+
+  it("refuses the release tag write while the publisher holds that tag reservation", () => {
+    const publication = fakePublicationRefs();
+    publication.refs.set(`${PUBLICATION_PREFIX}tags/${TAG}`, OLDER);
+    expect(() =>
+      run("--request", { KEIKO_RELEASE_TAG_TOKEN: "app-token" }, fakeGithub(), publication),
+    ).toThrow("npm publication is already reserved");
+    expect(publication.refs.get(`${PUBLICATION_PREFIX}tags/${TAG}`)).toBe(OLDER);
+    expect(publication.transactions).toHaveLength(1);
+  });
+
+  it("replans a tag write after admission and refuses an active tagged publisher", () => {
+    let runReads = 0;
+    const github = fakeGithub({
+      [`repos/${REPO}/actions/workflows/release.yml/runs?event=workflow_dispatch&per_page=100&page=1`]:
+        () =>
+          ok({ workflow_runs: runReads++ === 0 ? [] : [{ head_branch: TAG, status: "queued" }] }),
+    });
+    const publication = fakePublicationRefs();
+    expect(() =>
+      run("--request", { KEIKO_RELEASE_TAG_TOKEN: "app-token" }, github, publication),
+    ).toThrow(`a publish of ${TAG} is open`);
+    expect(publication.transactions).toHaveLength(2);
+    expect(publication.refs.size).toBe(0);
   });
 
   it("requests a release whose tag already points at the pressed commit without a write", () => {

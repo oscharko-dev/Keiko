@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   LAB_GUIDE,
+  LabRequestDeadlineError,
   labErrorLine,
   redactSecretHeaders,
   LAB_REPOSITORY_NAME,
@@ -38,6 +39,7 @@ import {
   loadTasks,
   minutesToMs,
   normalizeRunSuffix,
+  openApiSession,
   parseApprove,
   parseCli,
   registerProjectRequest,
@@ -222,6 +224,8 @@ describe("lab repository (fail closed)", () => {
       const calls = [];
       const post = async (path, body) => {
         calls.push([path, body]);
+        if (path === "/api/task-workspaces/folder/attempt")
+          return { status: 201, json: { attemptToken: "a".repeat(43) } };
         return { status: path === "/api/projects" ? 201 : 200, json: {} };
       };
       expect(await isGitCheckout(folder)).toBe(false);
@@ -230,14 +234,16 @@ describe("lab repository (fail closed)", () => {
       await selectLabCheckout(post, repo, "main");
       const selections = calls.filter(([path]) => path !== "/api/projects");
       expect(selections.map(([path]) => path)).toEqual([
+        "/api/task-workspaces/folder/attempt",
         "/api/task-workspaces/folder",
         "/api/task-workspaces/local",
       ]);
       expect(Object.keys(selections[0][1])).toEqual(["root", "requestedBy"]);
+      expect(selections[1][1]).toEqual({ ...selections[0][1], attemptToken: "a".repeat(43) });
       expect(folderRequest("/f")).toEqual({ root: "/f", requestedBy: "studio-operator" });
       const refused = async (path) => ({ status: path === "/api/projects" ? 201 : 409, json: {} });
       await expect(selectLabCheckout(refused, folder, "main")).rejects.toThrow(
-        /not starting a run/u,
+        /did not reserve the folder selection/u,
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -558,6 +564,45 @@ describe("a JSON request with an explicit whole-request deadline", () => {
         correlationId: "lab-correlation",
       });
     } finally {
+      await new Promise((settle) => server.close(settle));
+    }
+  });
+
+  it("retains received headers while enforcing the same deadline on the deferred body", async () => {
+    const waiting = Promise.withResolvers();
+    const server = createServer((request, response) => {
+      request.resume();
+      if (request.url.endsWith("/pair")) {
+        response.setHeader("Set-Cookie", "keiko_coding_app_session=synthetic-test");
+        response.end();
+        return;
+      }
+      response.writeHead(200, {
+        "Content-Type": "application/json",
+        "X-Keiko-Correlation-Id": "lab-correlation",
+      });
+      response.flushHeaders();
+      waiting.resolve(response);
+    });
+    await new Promise((settle) => server.listen(0, "127.0.0.1", settle));
+    try {
+      const { port } = server.address();
+      const session = await openApiSession(`http://127.0.0.1:${String(port)}`, {
+        KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET: "s".repeat(32),
+      });
+      const deadline = Date.now() + 30_000;
+      const headers = await session.requestResponse("GET", "/api/health", undefined, deadline);
+      expect(headers).toMatchObject({ status: 200, requestId: "lab-correlation" });
+      const pending = headers.readBody();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(deadline);
+      try {
+        (await waiting.promise).end('{"ok":true}');
+        await expect(pending).rejects.toBeInstanceOf(LabRequestDeadlineError);
+      } finally {
+        clock.mockRestore();
+      }
+    } finally {
+      server.closeAllConnections();
       await new Promise((settle) => server.close(settle));
     }
   });

@@ -108,7 +108,7 @@ describe("memory enablement", () => {
     const on = start(stateDirectory());
     try {
       expect(memoryLearningState(off.deps)).toBe("off");
-      expect(memoryLearningState(invalid.deps)).toBe("indeterminate");
+      expect(memoryLearningState(invalid.deps)).toBe("operator-invalid");
       expect(memoryEnablement(invalid.deps).effective).toBe(false);
       expect(memoryLearningState(on.deps)).toBe("on");
     } finally {

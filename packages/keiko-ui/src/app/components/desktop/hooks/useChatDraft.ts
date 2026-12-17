@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useReducer } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useReducer } from "react";
 import type { PrivateDraftSurface } from "@/lib/chat-draft-api";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import { ChatDraftController, type DraftPhase } from "./chat-draft-controller";
@@ -122,28 +122,39 @@ export function usePrivateDraft(
   return { text: entry.text, setText, persistence, controller };
 }
 
+/** Registers the native navigation warning for an unacknowledged private draft. */
+export function useBeforeDraftUnload(hasPendingDraft: () => boolean, flush?: () => void): void {
+  useLayoutEffect(() => {
+    const beforeUnload = (event: BeforeUnloadEvent): void => {
+      if (!hasPendingDraft()) return;
+      flush?.();
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    return (): void => window.removeEventListener("beforeunload", beforeUnload);
+  }, [flush, hasPendingDraft]);
+}
+
 /** A private save must be acknowledged before leaving; staged attachments remain transient. */
 export function useChatDraftUnloadGuard(
   controller: ChatDraftController,
   attachments: number,
 ): void {
+  const flush = useCallback((): void => controller.flush(), [controller]);
+  const hasPendingDraft = useCallback(
+    (): boolean => controller.hasUnsaved() || attachments !== 0,
+    [attachments, controller],
+  );
+  useBeforeDraftUnload(hasPendingDraft, flush);
   useEffect(() => {
-    const flush = (): void => controller.flush();
     const visibilityChanged = (): void => {
       if (document.visibilityState === "hidden") flush();
     };
-    const beforeUnload = (event: BeforeUnloadEvent): void => {
-      if (!controller.hasUnsaved() && attachments === 0) return;
-      controller.flush();
-      event.preventDefault();
-    };
-    window.addEventListener("beforeunload", beforeUnload);
     window.addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", visibilityChanged);
     return (): void => {
-      window.removeEventListener("beforeunload", beforeUnload);
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", visibilityChanged);
     };
-  }, [controller, attachments]);
+  }, [flush]);
 }

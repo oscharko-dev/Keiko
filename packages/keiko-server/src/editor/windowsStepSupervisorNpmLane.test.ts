@@ -11,11 +11,11 @@ const discovered = vi.hoisted((): { runtime: unknown; hosts: unknown[] } => ({
 }));
 
 vi.mock("../coding-runtime/runtimeLaneDiscovery.js", () => ({
-  discoverSupervisorRuntime: (host: unknown): unknown => {
+  discoverSupervisorRuntimeCandidates: (host: unknown): unknown[] => {
     discovered.hosts.push(host);
     return discovered.runtime === undefined
-      ? undefined
-      : { kind: "activated-runtime", runtime: discovered.runtime };
+      ? []
+      : [{ kind: "activated-runtime", runtime: discovered.runtime }];
   },
 }));
 

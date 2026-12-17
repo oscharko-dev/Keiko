@@ -1,9 +1,10 @@
 "use client";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type {
   AtlassianConnectorMetadata,
   listAtlassianConnectors,
 } from "@/lib/atlassian-connectors-api";
+import { admitsJiraPick, type JiraPodSnapshot } from "./podPickAdmission";
 import { useConnectorRefresh } from "./useConnectorRefresh";
 
 /**
@@ -34,51 +35,58 @@ function podChoices(metadata: readonly AtlassianConnectorMetadata[]): readonly P
         ],
   );
 }
+interface JiraCatalog extends JiraPodSnapshot {
+  readonly pods: readonly PodChoice[];
+}
+interface JiraCatalogRead extends JiraCatalog {
+  readonly generation: number;
+}
+
 export function usePodChoices(
   list: typeof listAtlassianConnectors,
   initiallyBound: boolean,
-): {
-  pods: readonly PodChoice[];
-  loading: boolean;
-  failed: boolean;
-  reload: () => void;
+): JiraCatalog & {
+  readonly reload: () => void;
+  readonly admitPick: (podId: string | null) => boolean;
 } {
-  const [pods, setPods] = useState<readonly PodChoice[]>([]);
-  const [loading, setLoading] = useState(initiallyBound);
-  const [failed, setFailed] = useState(false);
-  const [version, setVersion] = useState(initiallyBound ? 1 : 0);
-  // An effect event: a reader that is a new function on every render never reads again by itself.
+  const [snapshot, setSnapshot] = useState<JiraCatalogRead>({
+    pods: [],
+    loading: initiallyBound,
+    failed: false,
+    generation: initiallyBound ? 1 : 0,
+  });
+  const latest = useRef(snapshot);
+  const publish = useCallback((next: JiraCatalogRead): void => {
+    latest.current = next;
+    setSnapshot(next);
+  }, []);
+  const reload = (): void => {
+    // Revoke the last confirmation before any callback from the previous render can use it.
+    const current = latest.current;
+    publish({ ...current, loading: true, failed: false, generation: current.generation + 1 });
+  };
+  const { generation, pods, loading, failed } = snapshot;
+  // A reader that is a new function on each render never reads again by itself.
   const read = useEffectEvent(() => list());
   useEffect(() => {
-    if (version === 0) return;
+    if (generation === 0) return;
     let active = true;
+    const finish = (result: JiraCatalog): void => {
+      if (active && latest.current.generation === generation) publish({ generation, ...result });
+    };
     void read()
-      .then((items) => {
-        if (active) setPods(podChoices(items));
-      })
-      .catch(() => {
-        if (active) setFailed(true);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+      .then((items) => finish({ pods: podChoices(items), failed: false, loading: false }))
+      .catch(() => finish({ pods: latest.current.pods, failed: true, loading: false }));
     return (): void => {
       active = false;
     };
-  }, [version]);
-  useConnectorRefresh(() => {
-    setLoading(true);
-    setFailed(false);
-    setVersion((value) => value + 1);
-  });
+  }, [generation, publish]);
+  useConnectorRefresh(reload);
   return {
     pods,
     loading,
     failed,
-    reload: (): void => {
-      setLoading(true);
-      setFailed(false);
-      setVersion((value) => value + 1);
-    },
+    reload,
+    admitPick: (podId) => admitsJiraPick(latest.current, podId),
   };
 }

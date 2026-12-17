@@ -7,6 +7,7 @@ import { KEIKO_CONTRACTS_VERSION } from "./version.js";
 
 const runtimeContractSubpaths = [
   "./runtime/evaluation-gates",
+  "./runtime/evidence",
   "./runtime/figma-codegen",
   "./runtime/figma-url",
   "./runtime/git-delivery-provider",

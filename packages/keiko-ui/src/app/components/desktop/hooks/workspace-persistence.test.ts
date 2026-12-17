@@ -22,6 +22,7 @@ import { subText } from "../windows/connectionUtils";
 import { isSecretShapedString } from "./isSecretShapedString";
 import { chatReferenceFingerprint } from "../widgets/chatReferenceFingerprint";
 import { connectedScopeFingerprint } from "./workspaceScopeIdentity";
+import { allocatedCodingWindow } from "./codingWorkbenchSlots";
 
 vi.mock("@/lib/atlassian-connectors-api", async (original) => ({
   ...(await original<typeof import("@/lib/atlassian-connectors-api")>()),
@@ -58,6 +59,30 @@ function hostileWindow(type: string, extra: Record<string, unknown> = {}): unkno
 }
 
 describe("workspace-persistence", () => {
+  it("round-trips an oversized Chat handoff only as its scoped message identity", () => {
+    const handoff = JSON.stringify({
+      id: "handoff-fixture",
+      chatId: "chat-fixture",
+      messageId: "message-fixture",
+      projectPath: "/repos/chat-source",
+      version: 2,
+    });
+    const allocated = allocatedCodingWindow(1, {
+      newWorkbench: true,
+      taskSeed: "private Chat body ".repeat(4_000),
+      taskSeedId: "handoff-fixture",
+      taskSeedReference: handoff,
+    });
+    const persisted = sanitizePersistedWorkspace([win({ ...allocated, type: "coding" })], []);
+    const serialized = JSON.stringify(persisted.wins);
+    expect(serialized).not.toContain("private Chat body");
+    expect(parsePersistedWindows(serialized)?.[0]).toMatchObject({
+      id: "coding-slot-1",
+      cfg: { workbenchSlot: 1, taskSeedReference: handoff },
+    });
+    expect(parsePersistedWindows(serialized)?.[0]?.cfg).not.toHaveProperty("taskSeedId");
+  });
+
   it("keeps existing Agent run reports and their links when retired windows are dropped", () => {
     const run = win({
       id: "agents-result",

@@ -4,7 +4,7 @@
 // its own server slot. The first Workbench (slot 0) follows the shell's active workspace exactly as
 // before; every further one holds its own, so binding a repository there never moves the shell's
 // or another Workbench's, and every request below names the window's slot.
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useEffectEvent, type ReactNode } from "react";
 import { PRIMARY_WORKBENCH_SLOT, WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import { ActiveWorkspaceProvider } from "../../context/ActiveWorkspaceContext";
 import { useActiveWorkspaceState } from "../../hooks/useActiveWorkspaceState";
@@ -21,11 +21,13 @@ interface SlotScopeProps {
 
 function FurtherWorkbenchScope({ slot, children }: SlotScopeProps): ReactNode {
   const workspace = useActiveWorkspaceState(slot);
-  const { refresh } = workspace;
-  // The shell loads slot 0 at boot; a further Workbench reads its own binding when it opens.
+  const refresh = useEffectEvent((): void => {
+    void workspace.refresh();
+  });
+  // The shell loads slot 0 at boot; a further Workbench loads whenever its slot opens.
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    refresh();
+  }, [slot]);
   if (workspace.errorCode === WORKBENCH_SLOT_UNAVAILABLE) return <SlotUnavailable slot={slot} />;
   return (
     <WorkbenchSlotProvider slot={slot}>

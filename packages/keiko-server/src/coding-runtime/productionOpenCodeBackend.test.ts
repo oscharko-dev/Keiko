@@ -23,6 +23,7 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 
 import { validateCodingWorkbenchRuntimeEvent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-validation";
+import { GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 
 import type { CodingToolAuthorityPort } from "./codingToolFacadePorts.js";
 import type { CodingToolResult } from "./codingToolIpc.js";
@@ -51,6 +52,7 @@ import type {
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { createMcpCredentialRelay } from "../mcp/mcpCredentialRelay.js";
 import { createRepositoryCredentialRelay } from "../repository-relay/repositoryCredentialRelay.js";
+import { bindNativeMcpRelays } from "./opencodeNativeMcpRelay.js";
 import {
   devLaneCheckoutRoot,
   discoverDevLaneOpenCode,
@@ -75,7 +77,6 @@ import {
   CodingRuntimeLaunchRejectedError,
   CodingRuntimeMcpServerNameReservedError,
   CodingRuntimeMcpServerUnavailableError,
-  CodingRuntimeRetryBindingChangedError,
   refusedLaunch,
 } from "./launchFailure.js";
 import { CODING_MEMORY_SERVER_NAME, type CodingMemoryRecall } from "./codingMemoryRecallMcp.js";
@@ -1043,11 +1044,12 @@ describe("production OpenCode backend composition", () => {
         tools: {},
       });
       const stepAside = vi.fn<(runId: string) => void>();
+      const recordBind = vi.fn<(runId: string) => void>();
       const recall = {
         attach: () => undefined,
         useProjectMemory: () => undefined,
         resolve: () => undefined,
-        recordBind: () => undefined,
+        recordBind,
         connections: vi.fn((base: CodingJiraConnections | undefined) => base),
         closeRun: () => Promise.resolve(),
         stepAside,
@@ -1064,12 +1066,24 @@ describe("production OpenCode backend composition", () => {
       const input = runInput(root);
       let servers = [own(CODING_MEMORY_SERVER_NAME), own(CODING_KNOWLEDGE_SERVER_NAME)];
       const compose = vi.spyOn(composition, "createOpenCodeRuntimeComposition");
+      const bindRecall = (runId: string): boolean => {
+        const composed = compose.mock.lastCall?.[0];
+        if (composed === undefined) throw new Error("Missing runtime composition");
+        return bindNativeMcpRelays({
+          servers: composed.mcpServers?.(runId) ?? [],
+          mode: "autonomous-delivery",
+          runId,
+          relay: composed.mcpRelay,
+          activityLog: undefined,
+        }).has(CODING_MEMORY_SERVER_NAME);
+      };
       const backend = createProductionOpenCodeBackend({
         ...backendInput(root, releaseQualifiedLinuxRuntime(root)),
         gatewayReadiness: createOpenCodeGatewayReadinessRegistry("native"),
         codingMemoryRecall: recall,
         codingKnowledgePods: knowledgePods,
         mcpRelay: createMcpCredentialRelay(),
+        mcpConnections: unconnectedMcpFixture(),
         mcpServers: () => servers,
       });
       const authority: CodingJiraRunAuthority = {
@@ -1091,6 +1105,8 @@ describe("production OpenCode backend composition", () => {
       ]);
       // The person's own server keeps its ordinary tool rows (#4698 review).
       expect(composed?.memoryRecallRows).toBe("configured");
+      expect(bindRecall(input.request.runId)).toBe(true);
+      expect(recordBind).not.toHaveBeenCalled();
       await run.dispose?.();
       expect(() =>
         backend.createRun({
@@ -1132,9 +1148,15 @@ describe("production OpenCode backend composition", () => {
         },
         jiraAuthority: { ...authority, runId: managedRunId },
       });
-      expect(compose.mock.calls.at(-1)?.[0].memoryRecallRows).toBe("managed");
+      const managedComposition = compose.mock.lastCall?.[0];
+      if (managedComposition === undefined) throw new Error("Missing managed runtime composition");
+      expect(managedComposition.memoryRecallRows).toBe("managed");
       // A retained session's memory text must still hold in the scopes this run's start chose.
-      expect(compose.mock.calls.at(-1)?.[0].memoryContinuationScopes).toEqual([{ kind: "global" }]);
+      expect(managedComposition.memoryContinuationScopes).toEqual([{ kind: "global" }]);
+      expect(recordBind).not.toHaveBeenCalled();
+      expect(bindRecall(managedRunId)).toBe(true);
+      expect(recordBind).toHaveBeenCalledExactlyOnceWith(managedRunId);
+      expect(stepAside).toHaveBeenCalledExactlyOnceWith(input.request.runId);
       await managed.dispose?.();
     } finally {
       rmSync(root, { force: true, recursive: true });
@@ -1162,6 +1184,7 @@ describe("production OpenCode backend composition", () => {
         gatewayReadiness: createOpenCodeGatewayReadinessRegistry("native"),
         mcpServers: registry,
       });
+      expect(backend.configuredMcpSelection).toBe("implicit");
       const admitted = backend.admitMcpServers?.(input.request);
       if (admitted === undefined) throw new Error("expected an admitting backend");
       expect(admitted.mcpServerDefinitions?.map(({ name }) => name)).toEqual(["wiki"]);
@@ -1173,6 +1196,25 @@ describe("production OpenCode backend composition", () => {
       expect(composed?.mcpServers?.(input.request.runId).map(({ name }) => name)).toEqual(["wiki"]);
       expect(registry).toHaveBeenCalledOnce();
       await run.dispose?.();
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it("offers no configured MCP on a native backend with no registry", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-no-native-registry-")));
+    try {
+      const backend = createProductionOpenCodeBackend({
+        ...backendInput(root, releaseQualifiedLinuxRuntime(root)),
+        gatewayReadiness: createOpenCodeGatewayReadinessRegistry("native"),
+        mcpServers: undefined,
+      });
+      const { request } = runInput(root);
+      expect(backend.configuredMcpSelection).toBe("unavailable");
+      expect(backend.admitMcpServers?.(request)).toBe(request);
+      expect(() => backend.admitMcpServers?.({ ...request, mcpServers: ["docs"] })).toThrow(
+        /^mcp-runtime-unsupported$/u,
+      );
     } finally {
       rmSync(root, { force: true, recursive: true });
     }
@@ -1190,7 +1232,13 @@ describe("production OpenCode backend composition", () => {
         gatewayReadiness: createOpenCodeGatewayReadinessRegistry("direct"),
         mcpServers: registry,
       });
+      expect(backend.configuredMcpSelection).toBe("unavailable");
       expect(backend.admitMcpServers?.(input.request)).toBe(input.request);
+      const empty = { ...input.request, mcpServers: [] };
+      expect(backend.admitMcpServers?.(empty)).toBe(empty);
+      expect(() => backend.admitMcpServers?.({ ...input.request, mcpServers: ["docs"] })).toThrow(
+        /^mcp-runtime-unsupported$/u,
+      );
       const run = backend.createRun(input);
       expect(registry).not.toHaveBeenCalled();
       await run.dispose?.();
@@ -1200,12 +1248,12 @@ describe("production OpenCode backend composition", () => {
   });
 
   it.each([
-    [undefined, CodingRuntimeMcpServerUnavailableError],
-    [{ mcpServers: { docs: "a".repeat(64) } }, CodingRuntimeMcpServerUnavailableError],
-    ["unrecorded", CodingRuntimeRetryBindingChangedError],
+    [undefined, /^mcp-runtime-unsupported$/u],
+    [{ mcpServers: { docs: "a".repeat(64) } }, /^mcp-runtime-unsupported$/u],
+    ["unrecorded", /^retry-binding-changed$/u],
   ] as const)(
     "refuses an explicit MCP selection on Windows Direct with predecessor %j",
-    (predecessor, error) => {
+    (predecessor, reason) => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-windows-direct-")));
       try {
         const input = runInput(root);
@@ -1215,13 +1263,14 @@ describe("production OpenCode backend composition", () => {
           gatewayReadiness: createOpenCodeGatewayReadinessRegistry("direct"),
           mcpServers: registry,
         });
+        expect(backend.configuredMcpSelection).toBe("unavailable");
         const request = {
           ...input.request,
           mcpServers: ["docs"],
           retryPredecessorIdentities: predecessor,
         };
-        expect(() => backend.admitMcpServers?.(request)).toThrow(error);
-        expect(() => backend.createRun({ ...input, request })).toThrow(error);
+        expect(() => backend.admitMcpServers?.(request)).toThrow(reason);
+        expect(() => backend.createRun({ ...input, request })).toThrow(reason);
         expect(registry).not.toHaveBeenCalled();
       } finally {
         rmSync(root, { force: true, recursive: true });
@@ -1242,13 +1291,14 @@ describe("production OpenCode backend composition", () => {
         tools: name === "automatic" ? {} : { probe: "read" },
       })),
     );
+    const mcpConnections = unconnectedMcpFixture();
     const compose = vi.spyOn(composition, "createOpenCodeRuntimeComposition");
     const backend = createProductionOpenCodeBackend({
       ...backendInput(root, brokerRuntime(root, "portable-evaluation")),
       gatewayReadiness: createOpenCodeGatewayReadinessRegistry("direct"),
       mcpServers: registry,
       mcpRelay: createMcpCredentialRelay(),
-      mcpConnections: unconnectedMcpFixture(),
+      mcpConnections,
     });
     try {
       expect(backend).toHaveProperty("configuredMcpSelection", "explicit");
@@ -1262,7 +1312,10 @@ describe("production OpenCode backend composition", () => {
         const composed = compose.mock.calls.at(-1)?.[0];
         expect(composed).toMatchObject({ toolProfile: "direct", mappedMcp: true });
         expect(composed?.mcpServers?.(request.runId).map(({ name }) => name)).toEqual(["docs"]);
-        expect(composed?.mcpRelay?.managed).toBeDefined();
+        expect(composed?.mcpRelay).toMatchObject({
+          managed: mcpConnections,
+          connectMappedCatalog: mcpConnections.connect,
+        });
       } finally {
         await run.dispose?.();
       }
@@ -1272,7 +1325,59 @@ describe("production OpenCode backend composition", () => {
     }
   });
 
-  it("refuses a Windows Settings automatic-only catalog at admission", () => {
+  it.each(["admission", "standalone launch"] as const)(
+    "enforces the selected Windows mapped MCP tool count at %s",
+    async (entry) => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-windows-budget-")));
+      const input = runInput(root);
+      const { maxTools } = GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS;
+      const rows = [
+        { name: "docs", count: maxTools / 2 },
+        { name: "reference", count: maxTools / 2 },
+        { name: "extra", count: 1 },
+      ];
+      const backend = createProductionOpenCodeBackend({
+        ...backendInput(root, brokerRuntime(root, "portable-evaluation")),
+        gatewayReadiness: createOpenCodeGatewayReadinessRegistry(),
+        mcpServers: () =>
+          rows.map(({ name, count }) => ({
+            name,
+            description: undefined,
+            enabled: true,
+            transport: { kind: "remote", url: `https://${name}.example.test/mcp` },
+            tools: Object.fromEntries(
+              Array.from({ length: count }, (_, index) => [
+                `probe_${String(index)}`,
+                "read" as const,
+              ]),
+            ),
+          })),
+        mcpRelay: createMcpCredentialRelay(),
+        mcpConnections: unconnectedMcpFixture(),
+      });
+      const attempt = async (mcpServers: readonly string[]): Promise<void> => {
+        const request = { ...input.request, mcpServers };
+        if (entry === "admission") {
+          expect(backend.admitMcpServers?.(request).mcpServers).toEqual(mcpServers);
+          return;
+        }
+        await backend.createRun({ ...input, request }).dispose?.();
+      };
+      try {
+        await expect(attempt(["docs", "reference"])).resolves.toBeUndefined();
+        await expect(attempt(["docs", "reference", "extra"])).rejects.toThrow(
+          CodingRuntimeMcpServerUnavailableError,
+        );
+      } finally {
+        rmSync(root, { force: true, recursive: true });
+      }
+    },
+  );
+
+  it.each([
+    { kind: "automatic-only", discovery: "automatic" as const, tools: {} },
+    { kind: "long mapped alias", tools: { ["t".repeat(64)]: "read" as const } },
+  ])("refuses a Windows Settings $kind server at admission", ({ discovery, tools }) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-windows-automatic-")));
     const input = runInput(root);
     const backend = createProductionOpenCodeBackend({
@@ -1283,9 +1388,9 @@ describe("production OpenCode backend composition", () => {
           name: "docs",
           description: undefined,
           enabled: true,
-          discovery: "automatic",
+          ...(discovery === undefined ? {} : { discovery }),
           transport: { kind: "remote", url: "https://docs.example.test/mcp" },
-          tools: {},
+          tools,
         },
       ],
       mcpRelay: createMcpCredentialRelay(),

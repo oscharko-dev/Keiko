@@ -14,7 +14,7 @@
 // and commits that read, whether or not a newer click superseded it. The surface therefore ends on
 // the server's pointer, never on the click order (#3381 review).
 
-import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import type {
   WorkspaceBinding,
   WorkspaceInstance,
@@ -33,6 +33,7 @@ import {
 import {
   restoreVerifiedActiveTaskWorkspace,
   TaskWorkspaceRestoreVerificationError,
+  type RestoredWorkspaceRunHold,
 } from "@/lib/verified-task-workspace-restore";
 import { ApiError } from "@/lib/api-shared-primitives";
 import { useTranslate, type I18nTranslate } from "@/lib/i18n";
@@ -52,6 +53,7 @@ const STUDIO_OPERATOR = "studio-operator";
 interface State {
   readonly instances: readonly WorkspaceInstance[];
   readonly active: ActiveWorkspaceView | null;
+  readonly runHold: RestoredWorkspaceRunHold | undefined;
   readonly loading: boolean;
   readonly switching: boolean;
   readonly error: string | null;
@@ -64,6 +66,7 @@ interface ReadCommit {
   readonly instances: readonly WorkspaceInstance[];
   readonly inventoryUnavailable: boolean;
   readonly active: ActiveWorkspaceView | null;
+  readonly runHold: RestoredWorkspaceRunHold | undefined;
 }
 
 // `settle` commits the read of the operation the surface is waiting for and clears the error with
@@ -76,6 +79,7 @@ type ReloadMode = "settle" | "reconcile";
 // `refused` says only that a mutation was refused: the binding read last still stands (#4666).
 type Action =
   | { readonly kind: "load-start" }
+  | { readonly kind: "reconcile-start" }
   | { readonly kind: "mutate-start" }
   | ({ readonly kind: ReloadMode } & ReadCommit)
   | {
@@ -87,6 +91,7 @@ type Action =
 const INITIAL: State = {
   instances: [],
   active: null,
+  runHold: undefined,
   loading: true,
   switching: false,
   error: null,
@@ -101,6 +106,7 @@ function committed(read: ReadCommit, kept: Pick<State, "error" | "errorCode">): 
   return {
     instances: read.instances,
     active: read.active,
+    runHold: read.runHold,
     loading: false,
     switching: false,
     ...kept,
@@ -113,6 +119,8 @@ function reducer(state: State, action: Action): State {
   switch (action.kind) {
     case "load-start":
       return { ...state, loading: true, error: null, errorCode: null };
+    case "reconcile-start":
+      return { ...state, loading: true };
     case "mutate-start":
       return { ...state, switching: true, error: null, errorCode: null };
     case "settle":
@@ -138,9 +146,16 @@ function reducer(state: State, action: Action): State {
 // each is a typed error whose message is only a non-localized safety net: `messageFor` maps the
 // class to the operator's locale, so no surface renders the fallback text verbatim.
 class TaskWorkspaceProvisionError extends Error {
-  public constructor() {
+  public constructor(readonly neverDispatched = false) {
     super("The task workspace could not be verified and activated.");
     this.name = "TaskWorkspaceProvisionError";
+  }
+}
+
+class TaskWorkspaceFolderSettlementError extends Error {
+  public constructor(cause: unknown) {
+    super("The folder selection outcome could not be checked.", { cause });
+    this.name = "TaskWorkspaceFolderSettlementError";
   }
 }
 
@@ -215,11 +230,15 @@ async function runMutation(action: () => Promise<unknown>): Promise<MutationOutc
   }
 }
 
-// Only the server's own answer that it refused a request proves the mutation changed nothing. A
-// request that failed in transport, a response that could not be read, a server failure or a step
-// after the request may have applied it, so the binding shown is no longer confirmed (#4667).
+// A setup failure before dispatch or an explicit refusal proves that the write changed nothing.
+// An uncertain transport failure or failure after dispatch can still have moved the pointer.
 function provenRefusal(error: unknown): boolean {
-  return error instanceof ApiError && error.status >= 400 && error.status < 500;
+  return (
+    error instanceof TaskWorkspaceModuleLoadError ||
+    error instanceof TaskWorkspaceRepairOperatorRequiredError ||
+    (error instanceof TaskWorkspaceProvisionError && error.neverDispatched) ||
+    (error instanceof ApiError && error.status >= 400 && error.status < 500)
+  );
 }
 
 function errorCodeOf(error: unknown): string | undefined {
@@ -246,6 +265,9 @@ function messageFor(error: unknown, t: I18nTranslate): string {
   if (error instanceof TaskWorkspaceProvisionError) {
     return t("workspace.binding.provisionFailed");
   }
+  if (error instanceof TaskWorkspaceFolderSettlementError) {
+    return t("workspace.binding.folderSettlementFailed");
+  }
   if (error instanceof TaskWorkspaceModuleLoadError) {
     return t("workspace.binding.moduleLoadFailed");
   }
@@ -259,6 +281,69 @@ function messageFor(error: unknown, t: I18nTranslate): string {
   return "Task workspace action failed.";
 }
 
+interface WorkspaceOperationScope {
+  readonly workbenchSlot: number;
+  readonly redemptions: number;
+  operationSeq: number;
+  mutationSeq: number;
+  inFlightMutations: number;
+  pendingReconciliation: symbol | null;
+  switchTail: Promise<boolean> | null;
+  verifiedWorkspaceId: string | null;
+}
+
+// Slot pointers survive both browser re-pairing and Workbench close/reopen. The mounted owner
+// registers the only callback that can reconcile its slot; the retired caller passes no data.
+const slotReconciliations = new Map<number, () => void>();
+
+interface PendingFolderSelection {
+  readonly settle: () => Promise<void>;
+  inFlight: Promise<void> | undefined;
+}
+
+const slotFolderSelections = new Map<number, Set<PendingFolderSelection>>();
+
+/** The browser lost a write response. Its exact attempt survives slot remount and re-pair. */
+export function reconcileSlotFolderSelection(
+  slot: number | undefined,
+  settle: () => Promise<void>,
+): void {
+  const workbenchSlot = slot ?? PRIMARY_WORKBENCH_SLOT;
+  const pending = slotFolderSelections.get(workbenchSlot) ?? new Set<PendingFolderSelection>();
+  pending.add({ settle, inFlight: undefined });
+  slotFolderSelections.set(workbenchSlot, pending);
+  slotReconciliations.get(workbenchSlot)?.();
+}
+
+function settleSlotFolderSelections(slot: number): Promise<void[]> | undefined {
+  const pending = slotFolderSelections.get(slot);
+  if (pending === undefined) return undefined;
+  return Promise.all(
+    Array.from(pending, (selection) => {
+      selection.inFlight ??= selection.settle().then(
+        () => {
+          pending.delete(selection);
+          if (pending.size === 0) slotFolderSelections.delete(slot);
+        },
+        (error: unknown) => {
+          selection.inFlight = undefined;
+          throw new TaskWorkspaceFolderSettlementError(error);
+        },
+      );
+      return selection.inFlight;
+    }),
+  );
+}
+
+/** Re-read the current owner if a retired write applied or its outcome is uncertain. */
+export function reconcileSlotAfterRetiredWorkspaceWrite(
+  slot: number,
+  outcome: MutationOutcome,
+): void {
+  if (!outcome.ok && provenRefusal(outcome.error)) return;
+  slotReconciliations.get(slot)?.();
+}
+
 /**
  * The active workspace of one Coding Workbench slot. The shell holds slot 0, the workspace every
  * other surface follows; each further Coding Workbench window holds its own (owner decision
@@ -269,21 +354,35 @@ export function useActiveWorkspaceState(
 ): ActiveWorkspaceApi {
   const [state, dispatch] = useReducer(reducer, INITIAL);
   const t = useTranslate();
-  const operationSeqRef = useRef(0);
-  const mutationSeqRef = useRef(0);
-  const switchTail = useRef<Promise<boolean> | null>(null);
-  // How many mutations have reached the server and not yet answered. Zero at the moment one
-  // answers means that mutation is the last applied request of the burst — the one whose effect
-  // the server ends on, and therefore the one that owns the authoritative re-read.
-  const inFlightMutationsRef = useRef(0);
-  // The workspace identity whose restore verification this session holds — NOT a per-session "has
-  // verified once" flag. Restore-time verification exists for the case where a pointer is claimed
-  // without runtime start authority (release-audit F-09b), and `switchTo` routes through the same
-  // `reload`, so a session-wide latch would let every workspace activated after the first claim its
-  // binding unverified (`setActiveTaskWorkspace` does not reconcile). Keying on the identity keeps
-  // repeated reloads of the SAME workspace off the heavy git/filesystem pass (#2841 review) while
-  // every newly activated binding is verified before a surface claims it.
-  const verifiedWorkspaceIdRef = useRef<string | null>(null);
+  const redemptions = useCodingAppSessionRedemptions();
+  // One committed slot and pairing own their counters, switch queue and restore verification.
+  const scope = useMemo<WorkspaceOperationScope>(
+    () => ({
+      workbenchSlot,
+      redemptions,
+      operationSeq: 0,
+      mutationSeq: 0,
+      inFlightMutations: 0,
+      pendingReconciliation: null,
+      switchTail: null,
+      verifiedWorkspaceId: null,
+    }),
+    [redemptions, workbenchSlot],
+  );
+  const currentScope = useRef<WorkspaceOperationScope | null>(scope);
+  useLayoutEffect(() => {
+    currentScope.current = scope;
+    return (): void => {
+      currentScope.current = null;
+      scope.verifiedWorkspaceId = null;
+      scope.operationSeq += 1;
+    };
+  }, [scope]);
+  const ownsScope = useCallback((): boolean => currentScope.current === scope, [scope]);
+  const ownsOperation = useCallback(
+    (operationSeq: number): boolean => ownsScope() && scope.operationSeq === operationSeq,
+    [ownsScope, scope],
+  );
 
   // Re-reads the active binding plus the inventory, committing both in one settle. An inventory
   // failure never hides the active binding — the list degrades to empty (and leaves a diagnostic).
@@ -298,67 +397,97 @@ export function useActiveWorkspaceState(
       // actually granted is cached: a rejected or failed verification leaves nothing held and the next
       // load re-verifies whatever is active (fail closed). Switching away and back therefore verifies
       // again — the earlier workspace may have drifted while another one was bound.
-      const readActive = async (): Promise<ActiveWorkspaceView | null> => {
-        const verifiedWorkspaceId = verifiedWorkspaceIdRef.current;
-        verifiedWorkspaceIdRef.current = null;
-        const restored = await restoreVerifiedActiveTaskWorkspace({
-          verifiedWorkspaceId,
-          workbenchSlot,
-        });
-        verifiedWorkspaceIdRef.current = restored.verified
-          ? (restored.view?.instance.workspaceId ?? null)
-          : null;
-        return restored.view;
+      const verifiedWorkspaceId = scope.verifiedWorkspaceId;
+      scope.verifiedWorkspaceId = null;
+      const restored = await restoreVerifiedActiveTaskWorkspace({
+        verifiedWorkspaceId,
+        workbenchSlot: scope.workbenchSlot,
+      });
+      const ownsRestore = (): boolean => {
+        if (ownsOperation(operationSeq)) return true;
+        if (restored.verified) {
+          reportClientDiagnostic("Superseded active workspace verification discarded.", {
+            correlationId: newClientCorrelationId(),
+          });
+        }
+        return false;
       };
-      const active = await readActive();
-      // A superseded operation stops here: its inventory would be discarded anyway.
-      if (operationSeqRef.current !== operationSeq) return;
+      if (!ownsRestore()) return;
       // The inventory is EVERY managed workspace, not the selected folder's: the active pointer is
       // global, so a switch may target any repository, and a workspace paused in one repository
       // must stay resumable from this panel whatever folder is selected. Scoping the list to the
       // folder left the panel saying "no managed task workspaces yet" right under a bound or
       // just-paused workspace whenever the two differed (observed live, 2026-09-03).
       const inventory = await readInventory();
-      if (operationSeqRef.current !== operationSeq) return;
+      if (!ownsRestore()) return;
+      scope.verifiedWorkspaceId = restored.verified
+        ? (restored.view?.instance.workspaceId ?? null)
+        : null;
       dispatch({
         kind: mode,
         instances: inventory.instances,
         inventoryUnavailable: inventory.unavailable,
-        active,
+        active: restored.view,
+        runHold: restored.runHold,
       });
     },
-    [workbenchSlot],
+    [ownsOperation, scope],
   );
 
-  const refresh = useCallback(async (): Promise<boolean> => {
-    const operationSeq = (operationSeqRef.current += 1);
-    dispatch({ kind: "load-start" });
-    try {
-      await reload(operationSeq, "settle");
-      return operationSeqRef.current === operationSeq;
-    } catch (error) {
-      if (operationSeqRef.current !== operationSeq) return false;
-      dispatch(failure("read-failed", error, t));
-      return false;
-    }
-  }, [reload, t]);
-
-  // The post-mutation read, committed under its own operation sequence so a newer operation still
-  // wins the state. A read that fails after an APPLIED mutation surfaces as the error without
-  // denying that the mutation happened.
+  // Reads settle under their own sequence, so a newer operation always owns the commit. A
+  // superseded read leaves the same-slot reconciliation pending for its owner's next read.
   const commitServerTruth = useCallback(
-    async (mode: ReloadMode): Promise<void> => {
-      const operationSeq = (operationSeqRef.current += 1);
+    async (mode: ReloadMode): Promise<boolean> => {
+      if (!ownsScope()) return false;
+      const operationSeq = (scope.operationSeq += 1);
+      const pending = scope.pendingReconciliation;
       try {
-        await reload(operationSeq, mode);
-      } catch (error) {
-        if (operationSeqRef.current === operationSeq) {
-          dispatch(failure("read-failed", error, t));
+        if (pending !== null) {
+          scope.verifiedWorkspaceId = null;
+          reportClientDiagnostic("Active workspace refresh follows a retired scope's mutation.");
         }
+        const folderSettlements = settleSlotFolderSelections(scope.workbenchSlot);
+        if (folderSettlements !== undefined) {
+          scope.verifiedWorkspaceId = null;
+          dispatch({ kind: "reconcile-start" });
+          await folderSettlements;
+          if (!ownsOperation(operationSeq)) return false;
+        }
+        await reload(operationSeq, mode);
+        return ownsOperation(operationSeq);
+      } catch (error) {
+        if (ownsOperation(operationSeq)) dispatch(failure("read-failed", error, t));
+        return false;
+      } finally {
+        if (scope.pendingReconciliation === pending && ownsOperation(operationSeq))
+          scope.pendingReconciliation = null;
       }
     },
-    [reload, t],
+    [ownsOperation, ownsScope, reload, scope, t],
   );
+
+  const refresh = useCallback((): Promise<boolean> => {
+    if (!ownsScope()) return Promise.resolve(false);
+    dispatch({ kind: "load-start" });
+    return commitServerTruth("settle");
+  }, [commitServerTruth, ownsScope]);
+
+  const reconcileWhenIdle = useCallback(async (): Promise<void> => {
+    if (scope.inFlightMutations === 0 && scope.pendingReconciliation !== null)
+      await commitServerTruth("reconcile");
+  }, [commitServerTruth, scope]);
+
+  useLayoutEffect(() => {
+    const reconcile = (): void => {
+      scope.pendingReconciliation = Symbol();
+      void reconcileWhenIdle();
+    };
+    slotReconciliations.set(scope.workbenchSlot, reconcile);
+    return (): void => {
+      if (slotReconciliations.get(scope.workbenchSlot) === reconcile)
+        slotReconciliations.delete(scope.workbenchSlot);
+    };
+  }, [reconcileWhenIdle, scope]);
 
   // Shared mutation envelope: guard with `switching`, run the wire call, then reload + commit
   // atomically. Surfaces keep the previous active root until reload lands (no mixed transient state).
@@ -381,56 +510,64 @@ export function useActiveWorkspaceState(
     async (error: unknown, latest: boolean): Promise<false> => {
       if (provenRefusal(error)) {
         if (latest) dispatch(failure("refused", error, t));
+        // A retired scope's write can still have moved this slot while our own call was pending.
+        await reconcileWhenIdle();
         return false;
       }
       if (latest) dispatch(failure("read-failed", error, t));
-      if (latest || inFlightMutationsRef.current === 0) await commitServerTruth("reconcile");
+      if (latest || scope.inFlightMutations === 0) await commitServerTruth("reconcile");
       return false;
     },
-    [commitServerTruth, t],
+    [commitServerTruth, reconcileWhenIdle, scope, t],
   );
 
   const mutate = useCallback(
-    async (action: () => Promise<unknown>): Promise<boolean> => {
-      const mutationSeq = (mutationSeqRef.current += 1);
-      const operationSeq = (operationSeqRef.current += 1);
-      inFlightMutationsRef.current += 1;
+    async (action: (isCurrent: () => boolean) => Promise<unknown>): Promise<boolean> => {
+      if (!ownsScope()) return false;
+      const mutationSeq = (scope.mutationSeq += 1);
+      const operationSeq = (scope.operationSeq += 1);
+      scope.inFlightMutations += 1;
       dispatch({ kind: "mutate-start" });
-      const outcome = await runMutation(action);
-      inFlightMutationsRef.current -= 1;
+      const isCurrent = (): boolean => ownsScope() && scope.mutationSeq === mutationSeq;
+      const outcome = await runMutation(() => action(isCurrent));
+      scope.inFlightMutations -= 1;
+      if (!ownsScope()) {
+        reconcileSlotAfterRetiredWorkspaceWrite(scope.workbenchSlot, outcome);
+        return outcome.ok;
+      }
       if (!outcome.ok) {
-        const latest =
-          mutationSeqRef.current === mutationSeq && operationSeqRef.current === operationSeq;
+        const latest = scope.mutationSeq === mutationSeq && ownsOperation(operationSeq);
         return settleFailedMutation(outcome.error, latest);
       }
-      // `mutationSeqRef` orders the CLIENT's commits; it cannot un-apply a request the server is
+      // The mutation sequence orders the CLIENT's commits; it cannot un-apply a request the server is
       // already executing. Two switches in flight settle in whatever order the server answers, so
       // the newest CLICK is not necessarily the newest server pointer: if ws-2 answers first and
       // reloads, and ws-1's POST lands last, the server is on ws-1 while the surface advertises
       // ws-2 — every bound surface then claims a root the runtime does not have (#3381 review).
       // The LAST applied request to settle therefore always re-reads, superseded or not, and that
       // read is what the surface ends on: the state converges on the server, never on click order.
-      const superseded = mutationSeqRef.current !== mutationSeq;
-      if (superseded && inFlightMutationsRef.current > 0) return true;
+      const superseded = scope.mutationSeq !== mutationSeq;
+      if (superseded && scope.inFlightMutations > 0) return true;
       await commitServerTruth(superseded ? "reconcile" : "settle");
       return true;
     },
-    [commitServerTruth, settleFailedMutation],
+    [commitServerTruth, ownsOperation, ownsScope, scope, settleFailedMutation],
   );
 
   const switchTo = useCallback(
     (workspaceId: string): Promise<boolean> => {
+      if (!ownsScope()) return Promise.resolve(false);
       // Serialize server mutations, not merely UI responses: the latest selection must be
       // the final applied pointer. Other mutation outcomes still reconcile with server truth.
       const run = (): Promise<boolean> =>
         mutate(() =>
           setActiveTaskWorkspace({ workspaceId, requestedBy: STUDIO_OPERATOR, workbenchSlot }),
         );
-      const pending = switchTail.current?.then(run, run) ?? run();
-      switchTail.current = pending;
+      const pending = scope.switchTail?.then(run, run) ?? run();
+      scope.switchTail = pending;
       return pending;
     },
-    [mutate, workbenchSlot],
+    [mutate, ownsScope, scope, workbenchSlot],
   );
 
   const clearActive = useCallback(
@@ -482,16 +619,21 @@ export function useActiveWorkspaceState(
 
   const provision = useCallback(
     (input: { root: string; taskId: string; baseBranch: string }): Promise<boolean> =>
-      mutate(async () => {
+      mutate(async (isCurrent) => {
         // Only the Coding Workbench provisions, so the shell keeps the bind sequence out of its
         // first-load bundle and fetches it at the first provision (#4667).
-        const { bindVerifiedTaskWorkspace } = await loadTaskWorkspaceBinding();
+        const { bindVerifiedTaskWorkspace, VERIFIED_TASK_WORKSPACE_BIND_RETIRED } =
+          await loadTaskWorkspaceBinding();
         const result = await bindVerifiedTaskWorkspace({
           ...input,
           requestedBy: STUDIO_OPERATOR,
           workbenchSlot,
+          isCurrent,
         });
-        if (!result.ok) throw new TaskWorkspaceProvisionError();
+        if (!result.ok)
+          throw new TaskWorkspaceProvisionError(
+            result.code === VERIFIED_TASK_WORKSPACE_BIND_RETIRED && result.stage === "provision",
+          );
       }),
     [mutate, workbenchSlot],
   );
@@ -501,13 +643,12 @@ export function useActiveWorkspaceState(
   // would still pass for the displayed repository while the server starts a run elsewhere. Every
   // later pairing or local restore therefore re-reads the pointer, like each session-bound read
   // (F65); the boot-time load stays with the shell.
-  const redemptions = useCodingAppSessionRedemptions();
-  const seenRedemptions = useRef(redemptions);
+  const seenRedemptions = useRef(scope.redemptions);
   useEffect(() => {
-    if (seenRedemptions.current === redemptions) return;
-    seenRedemptions.current = redemptions;
+    if (seenRedemptions.current === scope.redemptions) return;
+    seenRedemptions.current = scope.redemptions;
     void refresh();
-  }, [redemptions, refresh]);
+  }, [refresh, scope.redemptions]);
 
   const activeBinding: WorkspaceBinding | null = state.active?.binding ?? null;
   const activeInstance: WorkspaceInstance | null = state.active?.instance ?? null;
@@ -518,6 +659,7 @@ export function useActiveWorkspaceState(
       activeBinding,
       activeInstance,
       activeRoot: activeBinding?.activeRoot ?? null,
+      runHold: state.readFailed ? undefined : state.runHold,
       loading: state.loading,
       switching: state.switching,
       error: state.error,
@@ -540,6 +682,7 @@ export function useActiveWorkspaceState(
       state.error,
       state.errorCode,
       state.readFailed,
+      state.runHold,
       state.inventoryUnavailable,
       activeBinding,
       activeInstance,

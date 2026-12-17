@@ -33,7 +33,10 @@ import {
   type ToolNameResolution,
   type CatalogSchemaMismatch,
 } from "@oscharko-dev/keiko-tool-catalog";
-import { MalformedToolCallError } from "@oscharko-dev/keiko-security/errors/gateway";
+import {
+  MalformedToolCallError,
+  type PartialStreamUsage,
+} from "@oscharko-dev/keiko-security/errors/gateway";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import {
   statedExpectations,
@@ -47,7 +50,6 @@ import type {
   NormalizedResponse,
   NormalizedToolCall,
   ToolDefinition,
-  UsageMetadata,
 } from "./types.js";
 import { isUsableToolCallId } from "./normalize.js";
 import { logCorrelationId, resolveLogSink, type ModelGatewayLogSink } from "./observability.js";
@@ -312,13 +314,9 @@ function isExactContentTool(
 }
 
 /** Retains counts the provider reported before its semantically invalid tool call was rejected. */
-export function retainMeasuredCatalogFailureUsage(error: unknown, usage: UsageMetadata): void {
+export function retainMeasuredCatalogFailureUsage(error: unknown, usage: PartialStreamUsage): void {
   if (!(error instanceof GatewayToolCatalogError) || error.partialUsage !== undefined) return;
-  error.partialUsage = {
-    promptTokens: usage.promptTokens,
-    completionTokens: usage.completionTokens,
-    streamedChars: 0,
-  };
+  error.partialUsage = usage;
 }
 function requireBridge(value: boolean, reason: ToolResultReason<"invalid">): asserts value {
   if (!value) throw new GatewayToolCatalogError(reason);
@@ -493,13 +491,16 @@ function isNativeExtensionAlias(normalizer: ToolInvocationNormalizer, alias: str
   );
 }
 
-function normalizerFor(advertisement: GatewayToolCatalogAdvertisement): ToolInvocationNormalizer {
+function normalizerFor(
+  advertisement: GatewayToolCatalogAdvertisement,
+  wallNow: (() => number) | undefined,
+): ToolInvocationNormalizer {
   const binding: ToolInvocationBinding = {
     catalog: advertisement.catalog,
     projection: advertisement.projection,
     offered: advertisement.offered,
   };
-  return createToolInvocationNormalizer(binding);
+  return createToolInvocationNormalizer(binding, wallNow);
 }
 /**
  * The argument ceilings the call is captured under: the changeset ceilings for the governed
@@ -1014,12 +1015,18 @@ function recordBoundOffer(
   );
 }
 
+interface CatalogClocks {
+  readonly offerNow: () => number;
+  readonly wallNow?: (() => number) | undefined;
+}
+
 function prepare(
   request: GatewayRequest,
-  now: () => number,
+  clocks: CatalogClocks,
   log: ModelGatewayLogSink,
   recordProjection: boolean,
 ): GatewayToolCatalogBridge {
+  const now = clocks.offerNow;
   const input = dataField(request, "toolCatalog");
   const oldTools = dataField(request, "tools");
   if (input === undefined) {
@@ -1040,7 +1047,7 @@ function prepare(
       );
     return nativeBridge(advertisement, now, log);
   }
-  const normalizer = normalizerFor(advertisement);
+  const normalizer = normalizerFor(advertisement, clocks.wallNow);
   const tools = definitions(normalizer, now());
   const mapped = bridge(normalizer, tools, now, log);
   const mcp = advertisement.runtimeMcpTools;
@@ -1056,13 +1063,14 @@ function prepare(
  */
 export function createGatewayToolCatalogBridge(
   request: GatewayRequest,
-  now: () => number,
+  clock: (() => number) | CatalogClocks,
   sink?: ModelGatewayLogSink,
   recordProjection = true,
 ): GatewayToolCatalogBridge {
   const log = resolveLogSink(sink);
+  const clocks = typeof clock === "function" ? { offerNow: clock } : clock;
   try {
-    return prepare(request, now, log, recordProjection);
+    return prepare(request, clocks, log, recordProjection);
   } catch (cause) {
     return recordAndReject(log, "projection", cause);
   }
