@@ -518,6 +518,15 @@ export function deadlineBoundGitRunner(
   };
 }
 
+/** The options of one HTTP Git read: the supplied ones, bounded by the whole-read deadline. */
+export function gitHttpReadOptions(
+  options: GitRouteOptions | undefined,
+  deps: UiHandlerDeps,
+): GitRouteOptions {
+  const supplied = options ?? deps.gitRouteOptions;
+  return { ...supplied, readDeadlineMs: supplied?.readDeadlineMs ?? GIT_HTTP_READ_DEADLINE_MS };
+}
+
 export function gitHttpReadHandler(
   read: (
     ctx: GitReadRequest,
@@ -525,13 +534,8 @@ export function gitHttpReadHandler(
     options?: GitRouteOptions,
   ) => Promise<RouteResult>,
 ): (ctx: RouteContext, deps: UiHandlerDeps, options?: GitRouteOptions) => Promise<RouteResult> {
-  return (ctx, deps, options): Promise<RouteResult> => {
-    const supplied = options ?? deps.gitRouteOptions;
-    return read(gitHttpReadRequest(ctx, deps), deps, {
-      ...supplied,
-      readDeadlineMs: supplied?.readDeadlineMs ?? GIT_HTTP_READ_DEADLINE_MS,
-    });
-  };
+  return (ctx, deps, options): Promise<RouteResult> =>
+    read(gitHttpReadRequest(ctx, deps), deps, gitHttpReadOptions(options, deps));
 }
 
 const WHITESPACE = /\s/u;
@@ -1660,7 +1664,10 @@ export async function handleGitDiff(
   const abortSignal =
     upstream === undefined ? request.signal : AbortSignal.any([request.signal, upstream]);
   try {
-    return await readGitDiff(gitHttpReadRequest(ctx, deps), deps, { ...options, abortSignal });
+    return await readGitDiff(gitHttpReadRequest(ctx, deps), deps, {
+      ...gitHttpReadOptions(options, deps),
+      abortSignal,
+    });
   } finally {
     request.dispose();
   }
@@ -1947,7 +1954,7 @@ export async function handleGitStructuredDiff(
       const { options, scope, path, repository } = prepareDiffContext(
         gitHttpReadRequest(ctx, deps),
         deps,
-        rawOptions,
+        gitHttpReadOptions(rawOptions, deps),
         parseStructuredScope,
       );
       const repo = await repository;

@@ -633,6 +633,46 @@ describe("FilesWidget", () => {
     }
   });
 
+  it("starts a fresh Git status read after the deadline even when the stalled one ignores the abort (#4795)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      vi.mocked(fetchGitStatus).mockImplementationOnce(() => new Promise(() => undefined));
+      vi.mocked(fetchGitStatus).mockResolvedValue({
+        schemaVersion: "1",
+        root: "/repo",
+        state: "unavailable",
+        available: false,
+        reason: "not-a-repository",
+        detached: false,
+        clean: true,
+        stagedCount: 0,
+        unstagedCount: 0,
+        untrackedCount: 0,
+        conflictedCount: 0,
+        changes: [],
+        truncated: false,
+        maxChanges: 500,
+      });
+      vi.mocked(fetchFilesTree).mockResolvedValue({
+        root: "/repo",
+        path: "",
+        truncated: false,
+        entries: [],
+      });
+
+      render(<FilesWidget root="/repo" />);
+      await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(75_000);
+      });
+
+      window.dispatchEvent(new Event("focus"));
+      await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(2));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("refreshes every matching Git indicator while leaving unrelated repositories alone", async () => {
     let repositoryReads = 0;
     vi.mocked(fetchGitStatus).mockImplementation((root: string) => {

@@ -49,6 +49,7 @@ import {
   selectedRootPathspecArgs,
   type GitProcessRunner,
 } from "./gitRoutes.js";
+import { handleGitSummary } from "./gitRepositoryReads.js";
 
 let root: string;
 let store: UiStore;
@@ -168,6 +169,32 @@ describe("one deadline for a whole Git read (#4795)", () => {
     });
 
     expect(result.status).toBe(200);
+    expect(runner.mock.calls.length).toBeGreaterThan(0);
+    for (const [, options] of runner.mock.calls) {
+      expect(options.timeoutMs).toBeLessThanOrEqual(GIT_HTTP_READ_DEADLINE_MS);
+    }
+  });
+
+  it.each([
+    [
+      "diff",
+      (c: RouteContext, d: UiHandlerDeps) => handleGitDiff(c, d),
+      "/api/git/diff?scope=worktree&path=a.ts&",
+    ],
+    [
+      "structured diff",
+      (c: RouteContext, d: UiHandlerDeps) => handleGitStructuredDiff(c, d),
+      "/api/git/diff/structured?scope=unstaged&",
+    ],
+    ["summary", (c: RouteContext, d: UiHandlerDeps) => handleGitSummary(c, d), "/api/git/summary?"],
+  ])("bounds the %s read by the same deadline", async (_name, handle, path) => {
+    const runner = vi.fn<GitProcessRunner>(() => Promise.resolve(ok(`${root}\n`)));
+    const base = deps(runner);
+    await handle(ctx(`${path}root=${encodeURIComponent(root)}`), {
+      ...base,
+      gitRouteOptions: { ...base.gitRouteOptions, timeoutMs: 10 * GIT_HTTP_READ_DEADLINE_MS },
+    });
+
     expect(runner.mock.calls.length).toBeGreaterThan(0);
     for (const [, options] of runner.mock.calls) {
       expect(options.timeoutMs).toBeLessThanOrEqual(GIT_HTTP_READ_DEADLINE_MS);

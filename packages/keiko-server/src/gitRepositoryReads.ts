@@ -22,6 +22,7 @@ import { GIT_HISTORY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtim
 import { GIT_REPOSITORY_SUMMARY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/git-repository-summary";
 import {
   classifyFailure,
+  gitHttpReadOptions,
   optionsWithDefaults,
   operationStateReporter,
   readOperationInProgress,
@@ -398,7 +399,7 @@ export async function handleGitSummary(
   rawOptions?: GitRouteOptions,
 ): Promise<RouteResult> {
   return runFilesHandler(async () => {
-    const options = optionsWithDefaults(rawOptions ?? deps.gitRouteOptions, ctx.correlationId);
+    const options = optionsWithDefaults(gitHttpReadOptions(rawOptions, deps), ctx.correlationId);
     const cacheKey = gitSummaryCacheKey(ctx, deps, options);
     const cached = cachedGitSummary(deps, cacheKey);
     if (cached !== undefined) return cached.value;

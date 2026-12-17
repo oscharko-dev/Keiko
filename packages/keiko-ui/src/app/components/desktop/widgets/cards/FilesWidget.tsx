@@ -765,12 +765,14 @@ function readSharedGitStatus(root: string): Promise<GitRepositoryStatusResponse>
   if (existing !== undefined) return existing;
   const deadline = new AbortController();
   const timer = setTimeout(() => {
-    deadline.abort(new DOMException("The Git status read took too long.", "TimeoutError"));
+    // Free the slot at once: a request that ignores the abort must not be joined again.
+    if (gitStatusRequests.get(root) === request) gitStatusRequests.delete(root);
+    deadline.abort(new DOMException("Git status read deadline", "TimeoutError"));
   }, FILES_GIT_STATUS_DEADLINE_MS);
   const request = fetchGitStatus(root, { includeIgnored: true, signal: deadline.signal }).finally(
     () => {
       clearTimeout(timer);
-      gitStatusRequests.delete(root);
+      if (gitStatusRequests.get(root) === request) gitStatusRequests.delete(root);
     },
   );
   gitStatusRequests.set(root, request);
