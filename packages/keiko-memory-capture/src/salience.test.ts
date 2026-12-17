@@ -923,11 +923,15 @@ describe("extractSalientMemories", () => {
       expect(outcomes).toEqual([]);
     });
 
-    it.each<readonly [string, string, string?]>([
-      ["an event that shares the number", "I saw 132 points on the board."],
-      ["another thing counted", "I reached 132 km."],
-      ["a number without what it counts", "I reached 132."],
-      ["another number", "I reached 130 points."],
+    it.each([
+      [
+        "an event that shares the number",
+        "I saw 132 points on the board.",
+        "My high score is 124 points",
+      ],
+      ["another thing counted", "I reached 132 km.", "My high score is 124 points"],
+      ["a number without what it counts", "I reached 132.", "My high score is 124 points"],
+      ["another number", "I reached 130 points.", "My high score is 124 points"],
       [
         "a game the sentence does not name",
         "I reached 132 points.",
@@ -936,9 +940,9 @@ describe("extractSalientMemories", () => {
       ["a lower number", "I reached 132 points.", "My high score is 140 points"],
     ])("%s ends no known number: %s", async (_name, said, before) => {
       const words = said.slice(0, -1);
-      const state = (before ?? "My high score is 124 points").replace(/\d+/u, "132");
+      const state = before.replace(/\d+/u, "132");
       const outcomes = await learn(said, [fact(words, words, { ...changed, state })], {
-        knownFacts: known(before ?? "My high score is 124 points"),
+        knownFacts: known(before),
       });
       expect(outcomes.filter((one) => JSON.stringify(one).includes('"supersede"'))).toEqual([]);
     });
