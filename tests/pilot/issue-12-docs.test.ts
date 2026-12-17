@@ -131,8 +131,10 @@ describe("Issue #12 docs drift", () => {
     expect(publish).toContain('run: npm run release:publish -- --tag "$NPM_DIST_TAG"');
   });
 
+  // The README is written for decision makers; the npm guide carries the operator statements it
+  // used to make, so each positive pin reads the guide and each negative pin still reads both.
   it("states that gen-tests and investigate do not persist evidence manifests", () => {
-    const readme = readText("README.md");
+    const readme = readText("docs/install-with-npm.md");
     const runbook = readText("docs/pilot/runbook.md");
 
     expect(readme).toContain(
@@ -143,25 +145,31 @@ describe("Issue #12 docs drift", () => {
     );
   });
 
-  it("keeps the README opening copy free of per-run manifest claims", () => {
-    const readme = readText("README.md");
-    const topMatter = readme.split(/\n---\n/)[0] ?? "";
+  it("keeps the README and the npm guide free of per-run manifest claims", () => {
+    const guide = readText("docs/install-with-npm.md");
 
-    expect(topMatter).toMatch(
+    expect(guide).toMatch(
       /manifest-producing\s+surfaces\s+emit\s+redacted\s+evidence\s+for\s+audit/i,
     );
-    expect(topMatter).not.toMatch(/\b(?:every|each)\s+run\b.*\bmanifest\b/i);
+    for (const text of [readText("README.md"), guide]) {
+      expect(text).not.toMatch(/\b(?:every|each)\s+run\b.*\bmanifest\b/i);
+    }
   });
 
   it("keeps shipped README repository docs links resolvable outside the tarball", () => {
     const readme = readText("README.md");
 
-    expect(readme).toContain("https://github.com/oscharko-dev/Keiko/blob/dev/docs/ui-runbook.md");
+    expect(readme).toContain(
+      "https://github.com/oscharko-dev/Keiko/blob/dev/docs/install-with-npm.md",
+    );
+    expect(readText("docs/install-with-npm.md")).toContain(
+      "https://github.com/oscharko-dev/Keiko/blob/dev/docs/ui-runbook.md",
+    );
     expect(readme).not.toMatch(/\]\((?:\.\/)?docs\//);
   });
 
   it("keeps UI runbook config and missing-model errors aligned with the BFF contract", () => {
-    const readme = readText("README.md");
+    const readme = readText("docs/install-with-npm.md");
     const uiRunbook = readText("docs/ui-runbook.md");
 
     expect(readme).toContain("The UI can create a local runtime config during first-run setup.");
@@ -178,7 +186,7 @@ describe("Issue #12 docs drift", () => {
   });
 
   it("keeps UI host documentation aligned with the loopback bind implementation", () => {
-    const readme = readText("README.md");
+    const readme = readText("docs/install-with-npm.md");
     const uiRunbook = readText("docs/ui-runbook.md");
     const uiCli = readText("packages/keiko-cli/src/ui.ts");
     const uiServer = readText("packages/keiko-server/src/server.ts");
@@ -198,7 +206,7 @@ describe("Issue #12 docs drift", () => {
   });
 
   it("keeps the shipped default UI port aligned", () => {
-    const readme = readText("README.md");
+    const readme = readText("docs/install-with-npm.md");
     const uiRunbook = readText("docs/ui-runbook.md");
     const wireContracts = readText("packages/keiko-contracts/src/bff-wire.ts");
 
@@ -210,6 +218,7 @@ describe("Issue #12 docs drift", () => {
   it("keeps release docs and UI copy free of customer-specific model wording", () => {
     const combined = [
       readText("README.md"),
+      readText("docs/install-with-npm.md"),
       readText("docs/pilot/go-no-go.md"),
       readText("docs/pilot/runbook.md"),
       readText("docs/security-and-audit-boundaries.md"),
@@ -254,9 +263,11 @@ describe("Issue #12 docs drift", () => {
   });
 
   it("keeps README surface coverage from claiming full UI parity", () => {
-    const readme = readText("README.md");
+    const guide = readText("docs/install-with-npm.md");
 
-    expect(readme).toContain("Surface coverage is intentionally not identical.");
-    expect(readme).not.toContain("These are reachable from all three surfaces");
+    expect(guide).toContain("Surface coverage is intentionally not identical.");
+    for (const text of [readText("README.md"), guide]) {
+      expect(text).not.toContain("These are reachable from all three surfaces");
+    }
   });
 });

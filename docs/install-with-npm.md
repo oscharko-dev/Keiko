@@ -44,3 +44,11 @@ Connected folders do not need Git metadata or a `package.json`. Run `npx keiko i
 
 Keiko includes the Jira and GitHub connectors. To use the connectors from another local MCP
 client, see the [standalone connector guide](https://github.com/oscharko-dev/Keiko/blob/dev/docs/standalone-connector-mcp.md).
+
+## How the npm installation behaves
+
+- The CLI, the UI and the SDK share one product. Surface coverage is intentionally not identical. `keiko gen-tests` and `keiko investigate` print a reviewable report but do not persist an evidence manifest. Manifest-producing surfaces emit redacted evidence for audit.
+- The UI can create a local runtime config during first-run setup. To list models, Keiko calls the gateway model list endpoint you configured — credentials stay in your local config.
+- Keiko serves loopback only: `npx keiko start` and the UI validate a loopback host value, and the server always binds `127.0.0.1`. `npx keiko start --port <n>` sets the Port to bind (default: 1983).
+
+The [operator runbook](https://github.com/oscharko-dev/Keiko/blob/dev/docs/ui-runbook.md) is the full operator reference.
