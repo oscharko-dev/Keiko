@@ -85,6 +85,7 @@ jobs:
       documentation-only: ${{ steps.classify.outputs.documentation-only }}
       windows-relevant: ${{ steps.classify.outputs.windows-relevant }}
       cross-platform-os: ${{ steps.classify.outputs.cross-platform-os }}
+      browser-engines-relevant: ${{ steps.classify.outputs.browser-engines-relevant }}
     steps:
       # The classifier decides whether the cross-platform matrix runs, so a pull request must not be
       # able to edit its own classifier and suppress the native install checks (CWE-807). The code
@@ -108,6 +109,10 @@ jobs:
             node scripts/check-documentation-only-change.mjs
             missing_windows_relevant=false
             missing_cross_platform_os=false
+            missing_browser_engines_relevant=false
+            if ! grep -q '^browser-engines-relevant=' "${GITHUB_OUTPUT}"; then
+              missing_browser_engines_relevant=true
+            fi
             if ! grep -q '^windows-relevant=' "${GITHUB_OUTPUT}"; then
               missing_windows_relevant=true
             fi
@@ -119,7 +124,10 @@ jobs:
                 echo "windows-relevant=true"
               fi
               if [[ "${missing_cross_platform_os}" == "true" ]]; then
-                echo 'cross-platform-os=["ubuntu-latest","macos-latest","windows-latest"]'
+                echo 'cross-platform-os=["macos-latest","windows-latest"]'
+              fi
+              if [[ "${missing_browser_engines_relevant}" == "true" ]]; then
+                echo "browser-engines-relevant=true"
               fi
             } >> "${GITHUB_OUTPUT}"
           else
@@ -127,7 +135,8 @@ jobs:
             {
               echo "documentation-only=false"
               echo "windows-relevant=true"
-              echo 'cross-platform-os=["ubuntu-latest","macos-latest","windows-latest"]'
+              echo 'cross-platform-os=["macos-latest","windows-latest"]'
+              echo "browser-engines-relevant=true"
             } >> "${GITHUB_OUTPUT}"
           fi
 
@@ -526,6 +535,23 @@ jobs:
         # dependency-review policy and check:workspace-supply-chain reject — so it is fetched here
         # and verified against a pinned SHA-256, the same way the Sonar Scanner CLI is obtained.
         run: npm run provision:usearch
+      # Moved from the retired Linux cross-platform leg (#4810); macOS and Windows keep their own.
+      - name: Verify local paths, timezone and runtime selection (Linux)
+        env:
+          TZ: Europe/Berlin
+        run: >-
+          node node_modules/vitest/vitest.mjs run
+          packages/keiko-server/src/knowledge-chat-turn.test.ts
+          packages/keiko-server/src/editor/verificationRuntimeTarget.test.ts
+          packages/keiko-memory-capture/src/salience.test.ts
+          packages/keiko-memory-capture/src/stated-validity.test.ts
+          packages/keiko-git/src/git-executable.test.ts
+          packages/keiko-sandbox/src/native-build-toolchain.test.ts
+          scripts/__tests__/host-executable.test.mjs
+          scripts/__tests__/github-native-https.test.mjs
+          scripts/__tests__/host-npm-invocation.test.mjs
+          scripts/__tests__/check-activity-log.test.mjs
+          scripts/__tests__/qualify-npm-folder-package.test.mjs
       - name: Activity Log implementation gate
         # The one documented local command, run unchanged (after the USearch runtime, which a
         # scenario may drive). Over the full registered inventory it composes registry/inventory
@@ -1733,9 +1759,6 @@ jobs:
       - name: Verify productive native sources on macOS
         if: runner.os == 'macOS'
         run: npm run check:native:macos
-      - name: Setup Linux sandbox isolation
-        if: runner.os == 'Linux'
-        uses: ./.github/actions/setup-sandbox-isolation
       - name: Typecheck the complete package graph
         run: npm run typecheck
       - name: Provision the approved USearch native runtime
@@ -1774,6 +1797,10 @@ jobs:
         timeout-minutes: 10
         run: npm run provision:smoke
       - name: Installable-package smoke (Issue #169 AC2 / #284 AC4 cross-platform)
+        # #4810: on Windows one install smoke runs, the customer default with native optional
+        # dependencies (next step). The two passes differ only in `--omit=optional` and cost ~20 min
+        # of the longest required job; the optional-omitted form stays proven on macOS and Linux.
+        if: runner.os != 'Windows'
         env:
           # Pack the dist already built by the steps above instead of re-running the Linux-oriented
           # `prepack` publish gate (arch-check / package-surface / supply-chain shell out to npx/npm
@@ -1884,7 +1911,12 @@ jobs:
 
   firefox-smoke:
     name: Firefox smoke (shard ${{ matrix.shard }}/2)
-    needs: verified-tree
+    # #4810 (owner decision 2026-12-17): only a change a browser executes or renders can behave
+    # differently here than in the required Chromium smoke. The trusted base-revision classifier
+    # decides, and any missing or unknown verdict runs the smoke. The job itself always runs and
+    # concludes, so its name keeps its place in the aggregate and in proven-tree reuse (ADR-0178):
+    # an identical tree gets the identical verdict on dev.
+    needs: [change-scope, verified-tree]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && needs.verified-tree.outputs.tree-verified != 'true' }}
     timeout-minutes: 60
     runs-on: ubuntu-latest
@@ -1895,6 +1927,15 @@ jobs:
       matrix:
         shard: [1, 2]
     steps:
+      - name: Report whether a browser engine can see this change
+        env:
+          BROWSER_ENGINES_RELEVANT: ${{ needs.change-scope.outputs.browser-engines-relevant }}
+        run: |
+          if [ "${BROWSER_ENGINES_RELEVANT:-}" = "false" ]; then
+            echo "No changed path is executed or rendered by a browser engine; the smoke is not needed."
+          else
+            echo "Running the smoke (browser-engines-relevant=${BROWSER_ENGINES_RELEVANT:-unknown})."
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -1910,18 +1951,24 @@ jobs:
           KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/check-ci-merge-candidate.mjs
       - name: Verify governed Node.js and npm toolchain
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Install workspaces (single root lockfile after #167)
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         run: npm ci --ignore-scripts
       - name: Setup Linux sandbox isolation
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         uses: ./.github/actions/setup-sandbox-isolation
       - name: Build internal packages so contracts dist resolves for UI tsc
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         run: npm run build:packages
       - name: Install Playwright Firefox
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         run: ./node_modules/.bin/playwright install --with-deps firefox
       # Distribute the complete original selection across isolated runners. Each shard retains
       # the existing single worker and 20-minute boundary; no journey or assertion is omitted.
       - name: Release smoke E2E (Firefox)
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         timeout-minutes: 20
         run: npm run test:e2e:smoke:firefox -- --shard=${{ matrix.shard }}/2
       - name: Upload Firefox smoke traces on failure
@@ -1940,7 +1987,12 @@ jobs:
   # OS/media integration claim.
   webkit-smoke:
     name: WebKit smoke (shard ${{ matrix.shard }}/2)
-    needs: verified-tree
+    # #4810 (owner decision 2026-12-17): only a change a browser executes or renders can behave
+    # differently here than in the required Chromium smoke. The trusted base-revision classifier
+    # decides, and any missing or unknown verdict runs the smoke. The job itself always runs and
+    # concludes, so its name keeps its place in the aggregate and in proven-tree reuse (ADR-0178):
+    # an identical tree gets the identical verdict on dev.
+    needs: [change-scope, verified-tree]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && needs.verified-tree.outputs.tree-verified != 'true' }}
     timeout-minutes: 60
     runs-on: ubuntu-latest
@@ -1951,6 +2003,15 @@ jobs:
       matrix:
         shard: [1, 2]
     steps:
+      - name: Report whether a browser engine can see this change
+        env:
+          BROWSER_ENGINES_RELEVANT: ${{ needs.change-scope.outputs.browser-engines-relevant }}
+        run: |
+          if [ "${BROWSER_ENGINES_RELEVANT:-}" = "false" ]; then
+            echo "No changed path is executed or rendered by a browser engine; the smoke is not needed."
+          else
+            echo "Running the smoke (browser-engines-relevant=${BROWSER_ENGINES_RELEVANT:-unknown})."
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -1966,18 +2027,24 @@ jobs:
           KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/check-ci-merge-candidate.mjs
       - name: Verify governed Node.js and npm toolchain
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Install workspaces (single root lockfile after #167)
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         run: npm ci --ignore-scripts
       - name: Setup Linux sandbox isolation
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         uses: ./.github/actions/setup-sandbox-isolation
       - name: Build internal packages so contracts dist resolves for UI tsc
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         run: npm run build:packages
       - name: Install Playwright WebKit
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         run: ./node_modules/.bin/playwright install --with-deps webkit
       # Distribute the complete original selection across isolated runners. Each shard retains
       # the existing single worker and 20-minute boundary; no journey or assertion is omitted.
       - name: Release smoke E2E (WebKit Safari proxy)
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         timeout-minutes: 20
         run: npm run test:e2e:smoke:webkit -- --shard=${{ matrix.shard }}/2
       - name: Upload WebKit smoke traces on failure

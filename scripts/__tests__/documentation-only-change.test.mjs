@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { isDocumentationOnlyChange } from "../lib/documentation-only-change.mjs";
+import { isBrowserEngineRelevantChange } from "../lib/browser-engine-relevant-change.mjs";
 import { isWindowsRelevantChange } from "../lib/windows-relevant-change.mjs";
 import {
   crossPlatformOsForEvent,
@@ -116,6 +117,59 @@ describe("isWindowsRelevantChange", () => {
   });
 });
 
+describe("isBrowserEngineRelevantChange", () => {
+  it.each([
+    ["packages/keiko-ui/src/app/page.tsx"],
+    ["packages/keiko-editor/src/index.ts"],
+    ["packages/keiko-contracts/src/index.ts"],
+    ["packages/keiko-server/src/http.ts"],
+    ["packages/keiko-cli/src/ui.ts"],
+    ["tests/e2e/smoke.spec.ts"],
+    ["design-system/keiko-tokens.css"],
+    ["package-lock.json"],
+    ["package.json"],
+    [".github/workflows/ci.yml"],
+    ["scripts/lib/ui-browser-evidence.mjs"],
+    ["scripts/check-e2e-suite-wiring.mjs"],
+    ["src/index.ts"],
+    ["an-unknown-top-level-file"],
+  ])("runs Firefox and WebKit for %s", (path) => {
+    expect(isBrowserEngineRelevantChange(["docs/x.md", path])).toBe(true);
+  });
+
+  it("skips them when every path is one no browser executes", () => {
+    expect(
+      isBrowserEngineRelevantChange([
+        "docs/qa/local-gates.md",
+        "README.md",
+        "native/windows/helper.c",
+        "packages/keiko-memory-vault/src/vault.ts",
+        "packages/keiko-model-gateway/src/http.ts",
+        "scripts/check-dependency-currency.mjs",
+        "scripts/__tests__/check-dependency-currency.test.mjs",
+      ]),
+    ).toBe(false);
+  });
+
+  it("fails open on an empty, malformed or traversing change set", () => {
+    expect(isBrowserEngineRelevantChange([])).toBe(true);
+    expect(isBrowserEngineRelevantChange(undefined)).toBe(true);
+    expect(isBrowserEngineRelevantChange([""])).toBe(true);
+    expect(isBrowserEngineRelevantChange([42])).toBe(true);
+    expect(isBrowserEngineRelevantChange(["packages/keiko-git/../keiko-ui/x.ts"])).toBe(true);
+  });
+
+  it("is reported by the verdict and fails open when the change set is unknown", () => {
+    const backend = resolveVerdict("base", "head", () => ["packages/keiko-git/src/x.ts"]);
+    expect(backend.browserEnginesRelevant).toBe(false);
+    const thrown = resolveVerdict("base", "head", () => {
+      throw new Error("no git");
+    });
+    expect(thrown.browserEnginesRelevant).toBe(true);
+    expect(verdictLine({ ...backend })).toContain("Firefox/WebKit skipped");
+  });
+});
+
 describe("resolveVerdict", () => {
   it("reports documentation-only for a prose change set", () => {
     const verdict = resolveVerdict("base", "head", () => ["README.md", "docs/qa/local-gates.md"]);
@@ -144,6 +198,7 @@ describe("resolveVerdict", () => {
       documentationOnly: false,
       reason: "no base sha supplied",
       windowsRelevant: true,
+      browserEnginesRelevant: true,
     });
   });
 
@@ -176,7 +231,7 @@ describe("verdictLine", () => {
   it("reports the reduced matrix accurately", () => {
     expect(
       verdictLine({ documentationOnly: false, reason: "x", windowsRelevant: false }),
-    ).toContain("running the Linux/macOS matrix");
+    ).toContain("running the macOS matrix");
   });
 
   it("reports the documentation-only skip accurately", () => {
@@ -187,7 +242,7 @@ describe("verdictLine", () => {
 });
 
 describe("crossPlatformOsForEvent", () => {
-  const full = ["ubuntu-latest", "macos-latest", "windows-latest"];
+  const full = ["macos-latest", "windows-latest"];
 
   it.each(["push", "workflow_dispatch", "merge_group", "schedule", ""])(
     "uses the full fail-open matrix for %s",
@@ -197,10 +252,7 @@ describe("crossPlatformOsForEvent", () => {
   );
 
   it("omits Windows only for a positively classified pull request", () => {
-    expect(crossPlatformOsForEvent(false, "pull_request")).toEqual([
-      "ubuntu-latest",
-      "macos-latest",
-    ]);
+    expect(crossPlatformOsForEvent(false, "pull_request")).toEqual(["macos-latest"]);
     expect(crossPlatformOsForEvent(true, "pull_request")).toEqual(full);
   });
 });
@@ -244,7 +296,8 @@ describe("the change-scope entry point", () => {
     expect(readFileSync(outputPath, "utf8")).toBe(
       "documentation-only=false\n" +
         "windows-relevant=true\n" +
-        'cross-platform-os=["ubuntu-latest","macos-latest","windows-latest"]\n',
+        'cross-platform-os=["macos-latest","windows-latest"]\n' +
+        "browser-engines-relevant=true\n",
     );
   });
 

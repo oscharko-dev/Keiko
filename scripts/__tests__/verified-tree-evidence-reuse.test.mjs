@@ -398,8 +398,11 @@ describe.each(BROWSER_SMOKE_JOBS)("complete $browser smoke shards", (browser) =>
     expect(job.strategy).toEqual({ "fail-fast": false, matrix: { shard: [1, 2] } });
     expect(job.permissions).toEqual({ contents: "read" });
     const smoke = job.steps.find((step) => step.name === browser.step);
+    // #4810: the smoke runs whenever the fail-open classifier cannot prove that no changed path
+    // reaches a browser engine; the job itself always runs, so ADR-0178 reuse keeps its evidence.
     expect(smoke).toEqual({
       name: browser.step,
+      if: "${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}",
       "timeout-minutes": 20,
       run: `npm run ${browser.script} -- --shard=\${{ matrix.shard }}/2`,
     });

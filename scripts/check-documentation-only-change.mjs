@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { isDocumentationOnlyChange } from "./lib/documentation-only-change.mjs";
+import { isBrowserEngineRelevantChange } from "./lib/browser-engine-relevant-change.mjs";
 import { isWindowsRelevantChange } from "./lib/windows-relevant-change.mjs";
 
 function changedPaths(baseSha, headSha) {
@@ -36,6 +37,7 @@ export function resolveVerdict(baseSha, headSha, listChangedPaths = changedPaths
       documentationOnly: false,
       reason: "no base sha supplied",
       windowsRelevant: true,
+      browserEnginesRelevant: true,
     };
   }
   try {
@@ -44,18 +46,22 @@ export function resolveVerdict(baseSha, headSha, listChangedPaths = changedPaths
       documentationOnly: isDocumentationOnlyChange(paths),
       reason: `${String(paths.length)} changed path(s)`,
       windowsRelevant: isWindowsRelevantChange(paths),
+      browserEnginesRelevant: isBrowserEngineRelevantChange(paths),
     };
   } catch (error) {
     return {
       documentationOnly: false,
       reason: `could not resolve the change set (${error instanceof Error ? error.name : "unknown"})`,
       windowsRelevant: true,
+      browserEnginesRelevant: true,
     };
   }
 }
 
-const FULL_CROSS_PLATFORM_OS = Object.freeze(["ubuntu-latest", "macos-latest", "windows-latest"]);
-const NON_WINDOWS_CROSS_PLATFORM_OS = Object.freeze(["ubuntu-latest", "macos-latest"]);
+// No Linux leg (#4810): Core quality, Build-scan and the coverage shards already build, typecheck
+// and install-smoke the package on Linux, and Core quality runs the timezone-sensitive path tests.
+const FULL_CROSS_PLATFORM_OS = Object.freeze(["macos-latest", "windows-latest"]);
+const NON_WINDOWS_CROSS_PLATFORM_OS = Object.freeze(["macos-latest"]);
 
 export function crossPlatformOsForEvent(windowsRelevant, eventName) {
   return eventName === "pull_request" && windowsRelevant === false
@@ -65,15 +71,22 @@ export function crossPlatformOsForEvent(windowsRelevant, eventName) {
 
 function matrixDescription(documentationOnly, windowsRelevant) {
   if (documentationOnly) return "cross-platform matrix skipped";
-  if (windowsRelevant === false) return "running the Linux/macOS matrix";
+  if (windowsRelevant === false) return "running the macOS matrix";
   return "running the full matrix";
 }
 
-export function verdictLine({ documentationOnly, reason, windowsRelevant }) {
+export function verdictLine({
+  documentationOnly,
+  reason,
+  windowsRelevant,
+  browserEnginesRelevant,
+}) {
   const matrix = matrixDescription(documentationOnly, windowsRelevant);
+  const engines = browserEnginesRelevant === false ? "skipped" : "run";
   return (
     `documentation-only-change: ${String(documentationOnly)} — ${reason}; ` +
-    `windows-relevant=${String(windowsRelevant)} (${matrix})`
+    `windows-relevant=${String(windowsRelevant)} (${matrix}); ` +
+    `browser-engines-relevant=${String(browserEnginesRelevant !== false)} (Firefox/WebKit ${engines})`
   );
 }
 
@@ -92,6 +105,11 @@ export function main() {
     appendFileSync(outputPath, `documentation-only=${String(verdict.documentationOnly)}\n`, "utf8");
     appendFileSync(outputPath, `windows-relevant=${String(verdict.windowsRelevant)}\n`, "utf8");
     appendFileSync(outputPath, `cross-platform-os=${JSON.stringify(crossPlatformOs)}\n`, "utf8");
+    appendFileSync(
+      outputPath,
+      `browser-engines-relevant=${String(verdict.browserEnginesRelevant)}\n`,
+      "utf8",
+    );
   }
 }
 

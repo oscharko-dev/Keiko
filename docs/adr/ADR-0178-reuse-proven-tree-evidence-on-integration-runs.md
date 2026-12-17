@@ -77,6 +77,18 @@ joins both job results and rejects a failed, cancelled, missing or unexpected sk
 result, including when tree reuse is claimed. Only the existing Editor fast-path exception
 permits Firefox to skip without reuse; `ui` still requires successful verified-tree resolution.
 
+**Amendment (owner decision, 2026-12-17, #4810) — Firefox and WebKit only where an engine can see
+the change.** The Firefox and WebKit jobs still always run, so the aggregate and the reuse chain
+above stay unchanged. Inside the job, every step after the merge-candidate check runs only when
+`change-scope` publishes `browser-engines-relevant != 'false'`. The classifier
+(`scripts/lib/browser-engine-relevant-change.mjs`) publishes `false` only when every changed path
+is provably outside what a browser renders or executes (documentation, native code, back-end-only
+packages, non-browser tooling); it publishes `true` on any unknown path, a missing base revision or
+its own error. Chromium journeys keep running on every change. The same change drops the Ubuntu leg
+of `cross-platform-smoke`: its only unique assertion, the local-path and timezone suite, now runs in
+`core-quality`, and the Windows leg keeps only the ignore-scripts optional-dependency install smoke
+because the plain install smoke repeats it.
+
 For admitted lifecycle events (ADR-0139 D4), `protected-branch-gate`, `secret-scan`,
 `change-scope`, and the resolver itself always run: they cost
 under two minutes in total and they judge the integration commit's own identity and history rather
