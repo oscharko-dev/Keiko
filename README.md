@@ -67,7 +67,7 @@ The [trust overview](https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/R
 
 No separate Node.js, Docker or terminal is needed. The packages are not yet signed with Apple or Microsoft certificates, so the first launch asks once: on macOS **System Settings → Privacy & Security → Open Anyway**, on Windows **More info → Run anyway**. Windows 11 Smart App Control has no such option and can block Keiko; see [Smart App Control](https://github.com/oscharko-dev/Keiko/blob/dev/docs/troubleshooting/portable-launch-setup.md#smart-app-control).
 
-Where nothing may be installed, or without administrator rights on a Mac, use the [standalone folder package](https://github.com/oscharko-dev/Keiko/blob/dev/docs/release/standalone-folder-package.md). Keiko is also available [on npm](https://www.npmjs.com/package/@oscharko-dev/keiko).
+Where nothing may be installed, or without administrator rights on a Mac, use the [standalone folder package](https://github.com/oscharko-dev/Keiko/blob/dev/docs/release/standalone-folder-package.md). Keiko is also available [on npm](https://www.npmjs.com/package/@oscharko-dev/keiko); see [Install with npm](https://github.com/oscharko-dev/Keiko/blob/dev/docs/install-with-npm.md).
 
 ## Feedback and help
 

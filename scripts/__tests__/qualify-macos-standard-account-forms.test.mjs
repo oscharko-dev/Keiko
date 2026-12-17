@@ -169,9 +169,9 @@ describe("the Node.js a person unpacks in their own folder", () => {
     for (const line of list.slice(1)) expect(line.startsWith("  ")).toBe(true);
   });
 
-  it("is printed in README.md exactly as the qualification runs it", () => {
+  it("is printed in docs/install-with-npm.md exactly as the qualification runs it", () => {
     const block = `\`\`\`bash\n${NODE_USER_INSTALL_LINES.join("\n")}\n\`\`\``;
-    expect(read("README.md")).toContain(block);
+    expect(read("docs/install-with-npm.md")).toContain(block);
   });
 });
 
