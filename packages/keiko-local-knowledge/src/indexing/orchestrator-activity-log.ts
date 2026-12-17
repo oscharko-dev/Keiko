@@ -63,6 +63,11 @@ const DOCUMENT_EMBEDDING_STARTED_OPERATION = defineActivityLogOperation({
     chunkCount: { type: "integer", dataClass: "count", required: true },
     batchCount: { type: "integer", dataClass: "count", required: true },
     batchSize: { type: "integer", dataClass: "count", required: true },
+    // Cross-document batching (#4780): how many documents and chunks share this embedding flush,
+    // and whether this is a document embedded alone after its shared flush failed.
+    flushDocumentCount: { type: "integer", dataClass: "count", required: false },
+    flushChunkCount: { type: "integer", dataClass: "count", required: false },
+    isolationRetry: { type: "boolean", dataClass: "closed-enum", required: false },
   },
   causal: "correlation",
   lifecycle: "start",
@@ -486,6 +491,11 @@ export type IndexingActivity =
       readonly chunkCount: number;
       readonly batchCount: number;
       readonly batchSize: number;
+      readonly flush?: {
+        readonly documentCount: number;
+        readonly chunkCount: number;
+        readonly isolationRetry: boolean;
+      };
     }
   | {
       readonly op: "indexing.document.skipped";
@@ -665,6 +675,13 @@ function emitDocumentStart(sink: KnowledgeLogSink | undefined, event: IndexingAc
         chunkCount: event.chunkCount,
         batchCount: event.batchCount,
         batchSize: event.batchSize,
+        ...(event.flush === undefined
+          ? {}
+          : {
+              flushDocumentCount: event.flush.documentCount,
+              flushChunkCount: event.flush.chunkCount,
+              isolationRetry: event.flush.isolationRetry,
+            }),
       }),
     );
     return true;

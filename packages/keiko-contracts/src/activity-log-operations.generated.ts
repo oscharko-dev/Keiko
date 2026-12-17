@@ -43153,6 +43153,21 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      flushDocumentCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      flushChunkCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      isolationRetry: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
     },
     causal: "correlation",
     lifecycle: "start",

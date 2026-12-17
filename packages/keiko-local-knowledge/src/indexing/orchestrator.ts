@@ -294,6 +294,12 @@ interface RunState {
   // restore snapshot" section below), keyed by DocumentId. Restored only if that same
   // document's re-processing ends this run in failure.
   readonly restoreSnapshots: Map<string, DocumentRestoreSnapshot>;
+  // Chunked documents waiting for a shared embedding flush (#4780), in discovery order. Their
+  // restore snapshots stay captured until the flush finalizes them.
+  readonly pendingEmbedding: PendingEmbeddingDocument[];
+  // True while the events of one settled flush group leave. A stop (identity failure, outage
+  // breaker) waits for the group's last event, so every document of it is reported.
+  yieldingSettledFlush: boolean;
 }
 
 function buildCounters(state: RunState): JobCounters {
@@ -953,7 +959,7 @@ function lastChunkIdOfBatch(vectors: EmbedBatchResult["vectors"]): ChunkId | nul
 
 async function embedOneChunkBatch(
   state: RunState,
-  documentId: DocumentId,
+  documentId: DocumentId | undefined,
   batch: readonly ChunkToEmbed[],
 ): Promise<EmbedBatchResult> {
   return embedChunkBatch(batch, {
@@ -969,8 +975,14 @@ async function embedOneChunkBatch(
     // The batcher's lines are the ones an operator reads during a stall, and with concurrency 4
     // they interleave across documents — so they carry the same correlation context as the
     // orchestrator's own, down to the document.
+    // A flush shared by several documents carries the job context; each document's own
+    // `indexing.document.embedding-started` line names the flush it joined.
     ...(state.options.logSink !== undefined
-      ? { logSink: state.options.logSink, logContext: documentLogContext(state, documentId) }
+      ? {
+          logSink: state.options.logSink,
+          logContext:
+            documentId === undefined ? state.logContext : documentLogContext(state, documentId),
+        }
       : {}),
   });
 }
@@ -1001,35 +1013,252 @@ async function embedChunkBatches(
   return { vectorCount, errors, lastChunkId };
 }
 
+interface EmbeddingFlushInfo {
+  readonly documentCount: number;
+  readonly chunkCount: number;
+  readonly isolationRetry: boolean;
+}
+
+// Embeds one document's chunks in batches of `batchSize`. `flush` names the shared flush this
+// document belongs to; absent means the document is embedded on its own, as before #4780.
 async function embedDocumentChunks(
+  state: RunState,
+  documentId: DocumentId,
+  chunks: readonly ChunkToEmbed[],
+  flush?: EmbeddingFlushInfo,
+): Promise<EmbedDocumentResult> {
+  const batches = sliceIntoBatches(chunks, state.batchSize);
+  logEmbeddingStarted(state, documentId, chunks.length, batches.length, flush);
+  return embedChunkBatches(state, documentId, batches);
+}
+
+// The flush plan for one document: how many chunks became how many batches at which cap. It is
+// the last line before the outbound call, so a run that stalls in embedding stops exactly here.
+function logEmbeddingStarted(
+  state: RunState,
+  documentId: DocumentId,
+  chunkCount: number,
+  batchCount: number,
+  flush: EmbeddingFlushInfo | undefined,
+): void {
+  emitIndexingActivity(state.options.logSink, {
+    op: "indexing.document.embedding-started",
+    context: documentLogContext(state, documentId),
+    chunkCount,
+    batchCount,
+    batchSize: state.batchSize,
+    ...(flush === undefined ? {} : { flush }),
+  });
+}
+
+type PreparedDocumentEmbedding =
+  { readonly chunks: readonly ChunkToEmbed[] } | { readonly failed: EmbedDocumentResult };
+
+async function prepareDocumentEmbedding(
   state: RunState,
   documentId: DocumentId,
   source: KnowledgeSource,
   relativePath: string,
-): Promise<EmbedDocumentResult> {
+): Promise<PreparedDocumentEmbedding> {
   // Text-like documents are re-read from disk; binary parsers persist a normalized text
   // projection so chunk slicing stays aligned with extracted content.
   const sourceText = resolveChunkSourceText(state, documentId, source, relativePath);
   const chunks = await prepareChunksToEmbedSafely(state, documentId, sourceText);
-  if (chunks === null) {
-    return contextualRetrievalFailureResult();
-  }
+  if (chunks === null) return { failed: contextualRetrievalFailureResult() };
   replaceLexicalRowsForChunks(state, documentId, chunks);
-  if (chunks.length === 0) {
-    return { vectorCount: 0, errors: [], lastChunkId: null };
+  return { chunks };
+}
+
+// ─── Cross-document embedding flushes (#4780) ─────────────────────────────────
+// A source of many short documents used to send one embedding call per document. Chunked
+// documents now wait in `state.pendingEmbedding` until `batchSize` chunks are pending, the source
+// ends, or another lane needs the gateway; one call then embeds them together. Discovery order is
+// kept, each document is still finalized on its own (events, counters, snapshot restore), and a
+// document whose shared flush failed deterministically is retried alone, so it fails alone.
+interface PendingEmbeddingDocument {
+  readonly result: ExtractionResult;
+  readonly documentId: DocumentId;
+  readonly chunks: readonly ChunkToEmbed[];
+}
+
+const NO_CHUNKS_EMBEDDED: EmbedDocumentResult = Object.freeze({
+  vectorCount: 0,
+  errors: [],
+  lastChunkId: null,
+});
+
+function pendingChunkCount(state: RunState): number {
+  return state.pendingEmbedding.reduce((count, entry) => count + entry.chunks.length, 0);
+}
+
+function isPendingEmbedding(state: RunState, documentId: DocumentId): boolean {
+  return state.pendingEmbedding.some((entry) => entry.documentId === documentId);
+}
+
+/** Greedy groups of whole documents up to `batchSize` chunks; a larger document stays alone. */
+function flushGroups(
+  pending: readonly PendingEmbeddingDocument[],
+  batchSize: number,
+): readonly (readonly PendingEmbeddingDocument[])[] {
+  const groups: PendingEmbeddingDocument[][] = [];
+  let current: PendingEmbeddingDocument[] = [];
+  let count = 0;
+  for (const entry of pending) {
+    if (current.length > 0 && count + entry.chunks.length > batchSize) {
+      groups.push(current);
+      current = [];
+      count = 0;
+    }
+    current.push(entry);
+    count += entry.chunks.length;
   }
-  const batches = sliceIntoBatches(chunks, state.batchSize);
-  // The flush plan for this document: how many chunks became how many batches at which cap. It
-  // is the last line before the first outbound call, so a run that stalls in embedding stops
-  // exactly here — with the count of work it was about to issue.
-  emitIndexingActivity(state.options.logSink, {
-    op: "indexing.document.embedding-started",
-    context: documentLogContext(state, documentId),
-    chunkCount: chunks.length,
-    batchCount: batches.length,
-    batchSize: state.batchSize,
-  });
-  return embedChunkBatches(state, documentId, batches);
+  if (current.length > 0) groups.push(current);
+  return groups;
+}
+
+function documentResultFrom(
+  vectors: EmbedBatchResult["vectors"],
+  documentId: DocumentId,
+): EmbedDocumentResult {
+  const own = vectors.filter((vector) => vector.documentId === documentId);
+  return { vectorCount: own.length, errors: [], lastChunkId: lastChunkIdOfBatch(own) };
+}
+
+function hasEveryVector(
+  vectors: EmbedBatchResult["vectors"],
+  entry: PendingEmbeddingDocument,
+): boolean {
+  return documentResultFrom(vectors, entry.documentId).vectorCount === entry.chunks.length;
+}
+
+function isBatchWideError(error: IndexingJobError): boolean {
+  return error.code === "INCOMPATIBLE_EMBEDDING_IDENTITY" || error.code === "CANCELLED";
+}
+
+// A shared flush that failed only transiently (gateway down, rate limit) fails each incomplete
+// document with those errors, so the outage breaker counts documents as before. A deterministic
+// failure may belong to one input only: each incomplete document is then embedded alone.
+async function settleFailedFlush(
+  state: RunState,
+  group: readonly PendingEmbeddingDocument[],
+  batch: EmbedBatchResult,
+  flush: EmbeddingFlushInfo,
+): Promise<readonly EmbedDocumentResult[]> {
+  const transientOnly = batch.errors.every((error) => error.transient === true);
+  const results: EmbedDocumentResult[] = [];
+  for (const entry of group) {
+    if (hasEveryVector(batch.vectors, entry)) {
+      results.push(documentResultFrom(batch.vectors, entry.documentId));
+    } else if (transientOnly || cancellationRequested(state)) {
+      results.push({
+        ...documentResultFrom(batch.vectors, entry.documentId),
+        errors: batch.errors,
+      });
+    } else {
+      const alone = { ...flush, isolationRetry: true };
+      results.push(await embedDocumentChunks(state, entry.documentId, entry.chunks, alone));
+    }
+  }
+  return results;
+}
+
+async function embedFlushGroup(
+  state: RunState,
+  group: readonly PendingEmbeddingDocument[],
+): Promise<readonly EmbedDocumentResult[]> {
+  const [only] = group;
+  if (group.length === 1 && only !== undefined) {
+    return [await embedDocumentChunks(state, only.documentId, only.chunks)];
+  }
+  const chunks = group.flatMap((entry) => entry.chunks);
+  const flush = { documentCount: group.length, chunkCount: chunks.length, isolationRetry: false };
+  for (const entry of group)
+    logEmbeddingStarted(state, entry.documentId, entry.chunks.length, 1, flush);
+  const batch = await embedOneChunkBatch(state, undefined, chunks);
+  const batchWide = batch.errors.filter(isBatchWideError);
+  if (batchWide.length > 0) {
+    return group.map(() => ({ ...NO_CHUNKS_EMBEDDED, errors: batchWide }));
+  }
+  if (batch.errors.length > 0) return settleFailedFlush(state, group, batch, flush);
+  return group.map((entry) => documentResultFrom(batch.vectors, entry.documentId));
+}
+
+function* finalizeEmbeddedDocument(
+  state: RunState,
+  result: ExtractionResult,
+  documentId: DocumentId,
+  embedResult: EmbedDocumentResult,
+): Generator<IndexingEvent> {
+  const handling = applyEmbedResult(
+    state,
+    result.sourceId,
+    documentId,
+    result.relativePath,
+    [],
+    embedResult,
+  );
+  restoreSnapshotOnFailure(state, documentId, handling.events);
+  yield* persistedEvents(handling);
+}
+
+// Documents that will not be embedded in this run (cancellation, or a run stopped by an identity
+// failure) get their pre-run state back, exactly like a document cancelled before its embedding.
+function abandonPendingEmbedding(
+  state: RunState,
+  pending: readonly PendingEmbeddingDocument[],
+): void {
+  for (const entry of pending) {
+    const snapshot = state.restoreSnapshots.get(String(entry.documentId));
+    discardRestoreSnapshot(state, entry.documentId);
+    if (snapshot !== undefined) restoreDocumentSnapshot(state, entry.documentId, snapshot);
+  }
+}
+
+// Settles one group completely (counters, snapshots, job row) before any of its events leave. A
+// consumer that stops on one of them (identity failure, outage breaker) therefore never leaves a
+// document of the group half-finalized.
+async function settleFlushGroup(
+  state: RunState,
+  group: readonly PendingEmbeddingDocument[],
+): Promise<readonly IndexingEvent[] | undefined> {
+  const results = await embedFlushGroup(state, group);
+  // Cancelled before anything was stored: the group is left unsettled and gets its pre-run
+  // state back, like a document cancelled before its embedding.
+  if (cancellationRequested(state) && results.every((result) => result.vectorCount === 0)) {
+    return undefined;
+  }
+  const events = group.flatMap((entry, position) => [
+    ...finalizeEmbeddedDocument(
+      state,
+      entry.result,
+      entry.documentId,
+      results[position] ?? NO_CHUNKS_EMBEDDED,
+    ),
+  ]);
+  persistJobProgress(state);
+  return events;
+}
+
+async function* flushPendingEmbedding(state: RunState): AsyncGenerator<IndexingEvent> {
+  const unsettled = state.pendingEmbedding.splice(0);
+  // Whatever ends this flush early (cancellation, a stop after a yielded event, a thrown error)
+  // returns every document not yet settled to its pre-run state.
+  try {
+    for (const group of flushGroups(unsettled, state.batchSize)) {
+      if (cancellationRequested(state)) return;
+      const events = await settleFlushGroup(state, group);
+      if (events === undefined) return;
+      unsettled.splice(0, group.length);
+      state.yieldingSettledFlush = true;
+      try {
+        yield* events;
+      } finally {
+        state.yieldingSettledFlush = false;
+      }
+    }
+  } finally {
+    abandonPendingEmbedding(state, unsettled);
+  }
 }
 
 // ─── Document handlers ────────────────────────────────────────────────────────
@@ -1987,22 +2216,30 @@ async function* embedAndFinalizeChunkedDocument(
   result: ExtractionResult,
   documentId: DocumentId,
 ): AsyncGenerator<IndexingEvent> {
-  const embedResult = await embedDocumentChunks(
+  const prepared = await prepareDocumentEmbedding(
     state,
     documentId,
     sourceForResult(state, result),
     result.relativePath,
   );
-  const handling = applyEmbedResult(
-    state,
-    result.sourceId,
-    documentId,
-    result.relativePath,
-    [],
-    embedResult,
-  );
-  restoreSnapshotOnFailure(state, documentId, handling.events);
-  yield* persistedEvents(handling);
+  if ("failed" in prepared) {
+    yield* finalizeEmbeddedDocument(state, result, documentId, prepared.failed);
+    return;
+  }
+  if (prepared.chunks.length === 0) {
+    yield* finalizeEmbeddedDocument(state, result, documentId, NO_CHUNKS_EMBEDDED);
+    return;
+  }
+  // Only an array-batch transport turns a shared flush into fewer calls. A scalar one would send
+  // the same number of requests and, against a dead gateway, more of them before the breaker
+  // trips, so it keeps the per-document path.
+  if (typeof state.options.embeddingAdapter.requestBatch !== "function") {
+    const embedded = await embedDocumentChunks(state, documentId, prepared.chunks);
+    yield* finalizeEmbeddedDocument(state, result, documentId, embedded);
+    return;
+  }
+  state.pendingEmbedding.push({ result, documentId, chunks: prepared.chunks });
+  if (pendingChunkCount(state) >= state.batchSize) yield* flushPendingEmbedding(state);
 }
 
 async function* handlePersistedDocument(
@@ -2027,6 +2264,8 @@ async function* handlePersistedDocument(
     documentId,
   );
   if (checkpoint?.strategy === "progressive-pdf") {
+    // The bounded lane embeds on its own; documents waiting for a shared flush go first.
+    yield* flushPendingEmbedding(state);
     yield* handleBoundedDocument(state, result, documentId, checkpoint);
     return;
   }
@@ -2142,8 +2381,10 @@ async function* handleDiscoveryEvent(
   yield* handleFileExtracted(state, evt.result);
   // Safety-net cleanup: `handlePersistedDocument`'s own success/failure branches already clear
   // the snapshot it owns, but the "genuinely unchanged" and "extraction failed" outcomes never
-  // reach that function — discard is a no-op if it already ran.
-  discardRestoreSnapshot(state, evt.result.outcome.document.id);
+  // reach that function — discard is a no-op if it already ran. A document waiting for a shared
+  // embedding flush keeps its snapshot until the flush finalizes it.
+  const documentId = evt.result.outcome.document.id;
+  if (!isPendingEmbedding(state, documentId)) discardRestoreSnapshot(state, documentId);
 }
 
 // The discovery lane's progress tick AND the extraction-start marker, deliberately one line.
@@ -2229,14 +2470,14 @@ async function* streamDiscoveryEvent(
   source: KnowledgeSource,
   evt: ExtractionEvent,
 ): AsyncGenerator<IndexingEvent, boolean> {
+  let stop = false;
   for await (const event of handleDiscoveryEvent(state, source, evt)) {
     persistJobProgress(state);
     yield event;
-    if (shouldStopAfterEvent(event)) {
-      return true;
-    }
+    stop ||= shouldStopAfterEvent(event);
+    if (stop && !state.yieldingSettledFlush) return true;
   }
-  return false;
+  return stop;
 }
 
 // ─── Per-source pipeline ──────────────────────────────────────────────────────
@@ -2335,6 +2576,7 @@ async function* runOneSource(
     }
     const shouldStop = yield* streamDiscoveryEvent(state, source, evt);
     if (shouldStop) {
+      abandonPendingEmbedding(state, state.pendingEmbedding.splice(0));
       return;
     }
     // After yielding a batch we re-check the signal — the consumer's awaiting iterator
@@ -2344,6 +2586,8 @@ async function* runOneSource(
       break;
     }
   }
+  // The source's last documents are still waiting for their shared flush.
+  yield* flushPendingEmbedding(state);
   const failedCount = state.failedDocuments - failedDocumentsBefore;
   logSourceCompleted(state, progress, {
     sourceDigest,
@@ -2470,6 +2714,8 @@ function buildInitialState(
     vectorsPersisted: 0,
     lastResumeToken: null,
     restoreSnapshots: new Map(),
+    pendingEmbedding: [],
+    yieldingSettledFlush: false,
     consecutiveTransientEmbedFailures: 0,
     discoveryLimitWarningPersisted: false,
     discoveryFailedDocuments: 0,
@@ -3046,7 +3292,10 @@ export async function* runIndexingJob(options: IndexingOptions): AsyncIterable<I
 // provider timeout + backoff — minutes per document), so a large corpus "runs" for days doing
 // nothing. Once this many transient adapter failures accumulate WITHOUT an intervening
 // successfully embedded document, the run aborts with a distinct terminal error instead.
-// Deterministic failures and skips never count — they say nothing about the gateway.
+// Deterministic failures and skips never count — they say nothing about the gateway. With
+// cross-document flushes (#4780) one failed shared call fails each of its documents, so a single
+// outage-failed flush of five or more documents trips the breaker; the batcher has already spent
+// its retries on that call.
 export const CONSECUTIVE_TRANSIENT_FAILURE_LIMIT = 5;
 
 // `satisfies` pins both producer literals to the contract-owned code list: renaming or
@@ -3082,17 +3331,14 @@ async function* iterateSourceEvents(
   state: RunState,
   source: KnowledgeSource,
 ): AsyncGenerator<IndexingEvent, IndexingJobError | undefined> {
+  let fatal: IndexingJobError | undefined;
   for await (const evt of runOneSource(state, source)) {
     yield emit(state, evt);
-    if (evt.kind === "document-failed" && evt.error.code === "INCOMPATIBLE_EMBEDDING_IDENTITY") {
-      return evt.error;
-    }
-    const tripped = breakerTripError(state);
-    if (tripped !== undefined) {
-      return tripped;
-    }
+    fatal ??= shouldStopAfterEvent(evt) && evt.kind === "document-failed" ? evt.error : undefined;
+    fatal ??= breakerTripError(state);
+    if (fatal !== undefined && !state.yieldingSettledFlush) return fatal;
   }
-  return undefined;
+  return fatal;
 }
 
 function emit(state: RunState, event: IndexingEvent): IndexingEvent {

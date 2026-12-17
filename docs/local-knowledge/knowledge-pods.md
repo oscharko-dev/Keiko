@@ -454,6 +454,21 @@ configured. Pods indexed before the endpoint fingerprint existed are compared by
 With an unchanged gateway the compatibility contract above still holds (no re-index on opening
 Keiko); changing the central embedding model is the one event that asks for re-indexing.
 
+### Embedding many short documents together
+
+Indexing embeds the chunks of several documents in one call when the gateway's transport
+accepts an array of inputs (#4780). Chunked documents wait until the indexing batch size (64
+chunks by default) is reached, the source ends, or a large page-windowed document needs the
+gateway; they are then embedded together, in discovery order, with the embedding batcher's item,
+character and token caps still in force. A document larger than the batch is embedded on its
+own as before, and a scalar transport keeps one document per flush. Each document is still
+finalized on its own. If a shared call fails deterministically, every document it left
+incomplete is embedded alone, so only the document whose input is refused fails. If it fails
+only transiently, each of those documents fails and counts toward the outage breaker; all of
+them are settled and reported before the breaker ends the run. Cancellation and every early end
+give waiting documents their pre-run state back. `indexing.document.embedding-started` records
+`flushDocumentCount`, `flushChunkCount` and `isolationRetry` for a shared flush.
+
 ## Retrieval activity projection
 
 Grounded local-knowledge and hybrid answers may include a `retrievalActivity` object.
