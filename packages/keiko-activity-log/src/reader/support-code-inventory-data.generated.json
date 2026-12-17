@@ -617,6 +617,7 @@
     "keiko-contracts/activity-log-label-policy",
     "keiko-contracts/activity-log-loss",
     "keiko-contracts/activity-log-registry-metadata",
+    "keiko-contracts/answer-language",
     "keiko-contracts/atlassian-connector-url",
     "keiko-contracts/atlassian-connectors",
     "keiko-contracts/atlassian-connectors-validation",
