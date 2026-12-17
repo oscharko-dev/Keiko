@@ -41,8 +41,6 @@ body:
         - Existing architecture boundaries, quality gates, security posture, evidence semantics, and deterministic verification must not be weakened.
         - Productive model calls must remain behind the Model Gateway.
         - Workflow authority must remain explicit and documented.
-    validations:
-      required: true
 
   - type: textarea
     id: revalidation_contract
@@ -67,8 +65,6 @@ body:
         - If this epic is reassigned, interrupted, or resumed across handoffs, rerun the revalidation before continuing and record a delta note on what changed and what assumptions still hold.
         - A genuinely new product decision, unsafe conflict, or material scope expansion is escalated to the Product Owner before implementation continues.
         - Closeout depends on verified current-head behavior and evidence, not checklist completion alone.
-    validations:
-      required: true
 
   - type: textarea
     id: reuse_gate
@@ -79,8 +75,6 @@ body:
         - Reuse, extend or generalize existing functionality when it can meet the outcome without weakening boundaries, security, evidence semantics, deterministic verification or maintainability.
         - New functionality is allowed only for capability gaps that remain after that review is recorded here or in a child issue.
         - Never create a parallel workspace, graph, relationship, policy, evidence, memory, connector, workflow or UI subsystem when an existing one can be extended through a documented contract.
-    validations:
-      required: true
 
   - type: textarea
     id: target_outcome
@@ -104,8 +98,6 @@ body:
         - User action required and remediation:
         - Release-note aggregation rule:
         - Internal-only items that must stay out of default patch notes:
-    validations:
-      required: true
 
   - type: textarea
     id: implementation_order
@@ -114,6 +106,21 @@ body:
       description: A numbered list of child issues in delivery order. Each is a sub-issue of this epic, ordered the same way, and defines its own verification gates.
     validations:
       required: true
+
+  - type: textarea
+    id: child_issues
+    attributes:
+      label: Child Issues And Working Rules
+      description: Keep this text; it reaches the filed epic.
+      value: |
+        - This epic is a planning and coordination container. Do not implement it directly; execute its child issues in order.
+        - Child issues are created from the Feature / Task form, not as free-form issues, and name this epic in their Parent Epic field.
+        - Every child is a GitHub sub-issue of this epic, ordered the same way as Required Implementation Order.
+        - Board fields and lifecycle follow [CONTRIBUTING.md › Delivery board](https://github.com/oscharko-dev/Keiko/blob/dev/CONTRIBUTING.md#delivery-board).
+        - Write all issue work, pull request descriptions, code comments, configuration properties, schema fields and documentation in professional English.
+        - Use accurate enterprise product terminology; state limitations precisely, without prototype-only, placeholder, fake or informal framing.
+        - Build production-ready, state-of-the-art solutions while keeping the implementation simple, maintainable and focused on the issue scope.
+        - Be creative where it improves product quality, but avoid special cases, speculative abstractions and process overhead.
 
   - type: checkboxes
     id: execution_mode
@@ -145,15 +152,14 @@ body:
       label: Definition of Done
       value: |
         - [ ] The integration branch is green on the required checks **before** any closeout evidence document is written. Evidence composed over a red branch is void: fix the branch, then write the evidence.
-        - [ ] Every child was closed only after each of its acceptance criteria had a test that failed before the change and passed after it.
-        - [ ] Children were composed by merges, not accumulated as direct commits.
+        - [ ] Every child was closed only after each of its acceptance criteria had a test that failed before the change and passed after it. A criterion carried by a test that passes with and without the change is not closed.
+        - [ ] Children were composed by merges, not accumulated as direct commits. An epic whose children never met in a merge has never been integrated.
+        - [ ] Each implementation pull request records whether existing functionality was reused, extended or generalized, or why a new implementation was required.
         - [ ] Every child issue is closed with its acceptance criteria and expected verification updated, and its reuse, extension or generalization decision recorded.
         - [ ] Every review finding on the implementation pull requests was fixed or dispositioned with evidence before merge, and board fields were kept current at each handoff.
         - [ ] Every required GitHub check is green on the current head of every implementation pull request ([CONTRIBUTING.md › Pull requests](https://github.com/oscharko-dev/Keiko/blob/dev/CONTRIBUTING.md#pull-requests)).
         - [ ] Security review took place where trust boundaries, model access, execution, patch application, generated artifacts or validation guardrails changed.
         - [ ] Final closure evidence, known limitations and follow-ups are recorded here or in the final child issue. Follow-ups are sub-issues in the right order or moved to another epic with a reason.
-    validations:
-      required: true
 
   - type: textarea
     id: stop_conditions

@@ -87,6 +87,15 @@ function optionFailures(element, where) {
   return valid ? [] : [`malformed form: ${where} options`];
 }
 
+// A prefilled value satisfies GitHub's "required" check without any input, so a required field
+// that carries one is a gate that never closes.
+function prefilledRequiredFailures(element, where) {
+  const prefilled = nonEmptyString(element.attributes?.value);
+  return prefilled && element.validations?.required === true
+    ? [`malformed form: ${where} required with a prefilled value`]
+    : [];
+}
+
 function elementFailures(element, index, ids) {
   const where = `element ${String(index)}`;
   if (element === null || typeof element !== "object" || !ELEMENT_TYPES.has(element.type)) {
@@ -100,6 +109,7 @@ function elementFailures(element, index, ids) {
     ...(nonEmptyString(attributes.label) ? [] : [`malformed form: ${where} label`]),
     ...idFailures(element, where, ids),
     ...optionFailures(element, where),
+    ...prefilledRequiredFailures(element, where),
   ];
 }
 
@@ -273,6 +283,10 @@ describe("every issue form", () => {
     [
       "dropdown without options",
       "name: X\ndescription: Y\nlabels: [a]\nbody:\n  - type: dropdown\n    id: a\n    attributes:\n      label: A\n      options: []\n",
+    ],
+    [
+      "required field with a prefilled value",
+      "name: X\ndescription: Y\nlabels: [a]\nbody:\n  - type: textarea\n    id: a\n    attributes:\n      label: A\n      value: filled\n    validations:\n      required: true\n",
     ],
   ])("rejects a form with a %s", (_label, candidate) => {
     expect(formFailures(parseForm(candidate))).not.toEqual([]);

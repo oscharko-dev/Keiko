@@ -59,8 +59,6 @@ body:
         - [ ] What will be reused, extended, generalized or left untouched:
         - [ ] Refactoring or consolidation was considered where existing functionality is close but not yet shaped for this issue.
         - [ ] Any new implementation closes a real capability gap and is not a parallel implementation of existing behavior.
-    validations:
-      required: true
 
   - type: textarea
     id: revalidation_contract
@@ -82,8 +80,6 @@ body:
         - Any shift in assumptions must be traceable: update this issue and parent epic; reconcile overlapping work; and update affected ADR sections before continuing.
         - New product decisions, unsafe conflicts, or material scope expansion are escalated to the Product Owner before implementation proceeds.
         - Closeout is based on current-head evidence and behavior, not checklist completion alone.
-    validations:
-      required: true
 
   - type: textarea
     id: scope
@@ -113,8 +109,6 @@ body:
         - Affected state stores:
         - User action required and remediation:
         - Internal-only rationale, if applicable:
-    validations:
-      required: true
 
   - type: textarea
     id: deliverables
@@ -142,8 +136,6 @@ body:
         - [ ] Product runtime changes ship their Activity Log evidence and pass `npm run check:activity-log` (AGENTS.md §8).
         - [ ] Security review when trust boundaries, auth or session, secrets, CSP, model access, execution, patch application or external calls change.
         - [ ] Documentation links are checked when documentation changes.
-    validations:
-      required: true
 
   - type: textarea
     id: settlement
@@ -171,4 +163,13 @@ body:
     id: engineering_notes
     attributes:
       label: Engineering Notes
-      description: Constraints, related ADRs, known risks. All work on this issue is written in professional English and follows AGENTS.md.
+      description: Constraints, related ADRs and known risks. Keep the working rules below.
+      value: |
+        Working rules:
+
+        - Write all issue work, pull request descriptions, code comments, configuration properties, schema fields and documentation in professional English.
+        - Use accurate enterprise product terminology; state limitations precisely, without prototype-only, placeholder, fake or informal framing.
+        - Build production-ready, state-of-the-art solutions while keeping the implementation simple, maintainable and focused on the issue scope.
+        - Be creative where it improves product quality, but avoid special cases, speculative abstractions and process overhead.
+        - Follow AGENTS.md. Board fields and lifecycle follow [CONTRIBUTING.md › Delivery board](https://github.com/oscharko-dev/Keiko/blob/dev/CONTRIBUTING.md#delivery-board).
+

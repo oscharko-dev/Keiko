@@ -100,7 +100,8 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      value: |
+      description: Number each step, starting from a fresh start of Keiko where possible.
+      placeholder: |
         1.
         2.
         3.
@@ -143,9 +144,9 @@ body:
     attributes:
       label: Diagnostic report (optional)
       description: |
-        Helps us rebuild the problem without access to your computer. To create it, choose **Create error report** on a visible error message and then **Download report**. For a problem without an error message, run `keiko support export --incident <id>` (see the [support guide](https://github.com/oscharko-dev/Keiko/blob/dev/docs/observability/support-workspace.md)). Keiko never sends it anywhere by itself.
+        Helps us rebuild the problem without access to your computer. Choose **Create error report** on a visible error message, then **Download report**. For a problem without an error message, run `keiko support export`, which records the problem and writes its report ([support guide](https://github.com/oscharko-dev/Keiko/blob/dev/docs/observability/support-workspace.md)). Keiko never sends a report anywhere by itself.
 
-        **What it contains.** By design the report holds no prompts, chat or file contents, paths, endpoints, credentials or personal data. It does hold technical metadata: versions, platform, process and correlation identifiers, timings, error classes, Keiko stack frames and fingerprints (hashes). That metadata can still reveal details about your setup. This issue is public, so attach the report only if you may publish it. Otherwise, write here that you have one and send it through your Keiko support or pilot contact.
+        **What it contains.** By design the report holds no prompts, chat or file contents, paths, endpoints, credentials or personal data. It does hold technical metadata: versions, platform, process and correlation identifiers, timings, error classes, Keiko stack frames and fingerprints (hashes). That metadata can still reveal details about your setup. Issues are public: attach a report to an issue only if you may publish it, and otherwise send it through your Keiko support or pilot contact.
       placeholder: Drag the downloaded report file here, or leave empty.
 
   - type: dropdown

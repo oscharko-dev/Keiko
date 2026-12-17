@@ -53,7 +53,7 @@ Do not include API keys, customer data, private screenshots, internal model endp
 
 ## Screenshots or diagnostic report
 
-<!-- Attach redacted screenshots. A diagnostic report (Create error report on a visible error, then Download report; otherwise `keiko support export --incident <id>`) by design holds no prompts, chat or file contents, paths, endpoints, credentials or personal data, but it does hold technical metadata and fingerprints that can reveal details about your setup. Send it only through your Keiko support or pilot contact. -->
+<!-- Attach redacted screenshots. For a diagnostic report: Choose **Create error report** on a visible error message, then **Download report**. For a problem without an error message, run `keiko support export`, which records the problem and writes its report ([support guide](observability/support-workspace.md)). Keiko never sends a report anywhere by itself. By design the report holds no prompts, chat or file contents, paths, endpoints, credentials or personal data. It does hold technical metadata: versions, platform, process and correlation identifiers, timings, error classes, Keiko stack frames and fingerprints (hashes). That metadata can still reveal details about your setup. Issues are public: attach a report to an issue only if you may publish it, and otherwise send it through your Keiko support or pilot contact. -->
 
 ## Impact
 

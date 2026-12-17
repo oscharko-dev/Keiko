@@ -32,7 +32,7 @@ Use these only when a reviewed need requires them.
 - The hard denials hold in every mode: invalid or expired authority, a path outside the opened
   folder, denied sensitive paths, secret exfiltration, unsupported actions, exhausted budgets and
   platform restrictions ([ADR-0129](../adr/ADR-0129-product-wide-authority-and-autonomy-model.md)).
-- Diagnostic reports are created only when a person exports one.
+- Diagnostic report files are written only when a person exports one.
 
 ## Not available yet
 

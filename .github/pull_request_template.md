@@ -65,7 +65,7 @@ Not applicable, with reason:
 
 ## Delivery and integration
 
-- [ ] The linked issue and its board fields follow [CONTRIBUTING.md › Delivery board](https://github.com/oscharko-dev/Keiko/blob/dev/CONTRIBUTING.md#delivery-board).
+- [ ] The linked issue was on the board before work started, names its parent epic and is that epic's GitHub sub-issue (unless this PR updates an epic container directly), and its board fields follow [CONTRIBUTING.md › Delivery board](https://github.com/oscharko-dev/Keiko/blob/dev/CONTRIBUTING.md#delivery-board).
 - [ ] Repairs stayed on this branch: no direct `dev` push, force-push, finding dismissal or required-gate bypass.
 - [ ] Integration into `dev`, including arming native auto-merge, is done only by `oscharko` or `HendrikD2005` (or an agent acting under the owner account with the owner's explicit authorization) after the required checks settle on the exact head (ADR-0135).
 
@@ -73,6 +73,8 @@ Not applicable, with reason:
 
 - [ ] The PR implements only the linked issue scope.
 - [ ] Every review finding is fixed or answered with evidence before its thread is resolved ([review settlement](https://github.com/oscharko-dev/Keiko/blob/dev/docs/qa/review-settlement.md)); checks are repeated after the latest fix.
+- [ ] Every review thread is resolved before merge, and none without a reply.
+- [ ] The linked issue records the reuse, extension, generalization or new-gap rationale before closure.
 - [ ] Acceptance criteria and closure evidence in the issue are updated only where evidence exists.
 - [ ] `Resolves #<issue_number>` is used only when this PR should close the issue.
 
@@ -93,4 +95,4 @@ Risk sets review depth only; it does not change required checks or owner-only in
 ## Learning
 
 - Confirmed failure class and regression proof, if applicable:
-- [EXPERIENCE.md](https://github.com/oscharko-dev/Keiko/blob/dev/EXPERIENCE.md) entry updated, or why no durable lesson is needed:
+- [EXPERIENCE.md](https://github.com/oscharko-dev/Keiko/blob/dev/EXPERIENCE.md) entry updated, or why no durable lesson is needed (routine success needs no entry):

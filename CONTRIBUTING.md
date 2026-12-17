@@ -937,15 +937,16 @@ before work starts. The issue forms and the pull request template point here ins
 these rules.
 
 - **Structure.** An epic is a coordination container; executable work lives in child issues created
-  from the Feature / Task form. Every child starts with `Parent Epic: #<number>` and is linked as a
+  from the Feature / Task form, never as free-form issues. Every child names its epic in the form's
+  Parent Epic field (a free-form body starts with `Parent Epic: #<number>`) and is linked as a
   GitHub sub-issue of that epic, not only referenced in its body, so the board renders the epic as
-  a swimlane. Children are ordered under the epic in their implementation order; follow-up issues
+  a swimlane. Children are ordered under the epic as in its Required Implementation Order; follow-up issues
   join as sub-issues in the right place or move to another epic with a stated reason.
 - **Fields before autonomous delivery.** An epic: `Classification: Epic`, `Status: Open Epics`,
   `Workflow State: Triaged`, `Priority: P0 Now | P1 Next | P2 Later | P3 Backlog`, positioned so
   open epics read top to bottom in delivery order. A child: `Classification: Task`,
   `Status: Open Issues`, `Workflow State: New` or `Triaged`, inherited or explicit `Priority`. Both:
-  `Human Review Required: No` unless an owner-only action is required.
+  `Human Review Required: No`.
 - **Lifecycle.** `Workflow State` is one of `New`, `Triaged`, `In Progress`, `PR Open`, `Blocked`,
   `Waiting for User` or `Done`. When work starts, set the label `status: in progress`, set `Status`
   and `Workflow State` to `In Progress`, and fill `Owner / Agent` and `Branch`. When the pull
