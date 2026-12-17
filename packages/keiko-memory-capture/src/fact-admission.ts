@@ -52,17 +52,13 @@ export const FACT_SUBJECTS = ["self", "team", "other", "unclear"] as const;
 
 export type FactSubject = (typeof FACT_SUBJECTS)[number];
 
-// When the model says a fact holds (#4792): "now", "changed" for something the person did or reached
-// whose result holds now, "over" for what no longer holds. Null when the answer gave none of these.
-export const FACT_TIMES = ["now", "changed", "over"] as const;
-
-export type FactTime = (typeof FACT_TIMES)[number];
-
 export interface ProposedFact {
   readonly body: string;
   readonly evidence: string;
   readonly about: string;
-  readonly time?: FactTime | null;
+  // What is true now when the person told of something they did or reached ("I live in Hamburg" for
+  // "I moved to Hamburg"), as the model states it. Null when it named no such change (#4792).
+  readonly state?: string | null;
 }
 
 // What the person said just before this message, in their own words: the only place a pronoun in
@@ -1260,18 +1256,18 @@ const CHILDHOOD_RE = anyWordPattern([
 const CONDITION_RE = anyWordPattern([CONDITION_WORDS]);
 
 // Whether the words can tell of a change the person completed and that holds now: not ahead, not of
-// another part of life, under no condition. The model's typed word counts only on such words (#4792).
+// another part of life, under no condition. The model's typed state counts only on such words (#4792).
 export function canTellCompletedChange(evidence: string): boolean {
   return ![AHEAD_RE, CHILDHOOD_RE, CONDITION_RE].some((pattern) => pattern.test(evidence));
 }
 
-// A completed change reads like a past in both languages, so the model's typed word decides there and
+// A completed change reads like a past in both languages, so the model's typed state decides there and
 // nowhere else: a marked past ("früher", "used to"), a habit or a thought ("I lived", "I thought")
 // stays over whatever the model says (#4792).
-function isPast(evidence: string, time: FactTime | null | undefined): boolean {
+function isPast(evidence: string, changed: boolean): boolean {
   const claim = claimClause(evidence);
   if ([PAST_RE, PRETERITE_RE, CONSIDERED_RE].some((over) => over.test(claim))) return true;
-  if (time === "changed" && canTellCompletedChange(evidence)) return false;
+  if (changed && canTellCompletedChange(evidence)) return false;
   if (EVENT_PRETERITE_RE.test(claim)) return true;
   return PERFECT_AUXILIARY_RE.test(claim) && hasPastParticiple(claim);
 }
@@ -1361,11 +1357,15 @@ function speechActDropReason(evidence: string, sentence: string): FactDropReason
   return null;
 }
 
+function isChange(fact: ProposedFact): boolean {
+  return (fact.state ?? "").trim().length > 0;
+}
+
 function contextDropReason(
   evidence: string,
   sentence: string,
   prefix: string,
-  time: FactTime | null | undefined,
+  changed: boolean,
 ): FactDropReason | null {
   const speechAct = speechActDropReason(evidence, sentence);
   if (speechAct !== null) return speechAct;
@@ -1375,7 +1375,7 @@ function contextDropReason(
   if (isHypothetical(evidence, framing)) return "hypothetical";
   if (IRONY_RE.test(sentence) || IRONIC_OPENING_RE.test(sentence)) return "ironic";
   if (UNCERTAIN_RE.test(sentence)) return "uncertain";
-  if (isPast(evidence, time)) return "past-statement";
+  if (isPast(evidence, changed)) return "past-statement";
   const opening = `${prefix}${openingToSubject(evidence)}`;
   const rest = sentence.slice(prefix.length);
   return isDeniedByPrefix(prefix) || isReported(opening, rest) ? "negated-context" : null;
@@ -1779,7 +1779,7 @@ export function admitProposedFact(
     return dropped("personal-identifier");
   }
   const reason =
-    contextDropReason(words, sentence, userText.slice(from, start), fact.time) ??
+    contextDropReason(words, sentence, userText.slice(from, start), isChange(fact)) ??
     surroundingDropReason(userText, span, fact.about);
   if (reason !== null) return dropped(reason);
   const claim = resolvedClaim(fact.body, words, context);

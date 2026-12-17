@@ -32,7 +32,6 @@ import {
   REASON_MOODS,
   REASON_POLARITIES,
   REASON_SPEAKERS,
-  FACT_TIMES,
   SALIENCE_FACT_TYPES,
   type CaptureContext,
   type FactChangeBasis,
@@ -133,7 +132,7 @@ const SALIENCE_RESPONSE_FORMAT: ResponseFormat = {
             "type",
             "relation",
             "related",
-            "time",
+            "state",
             "decision",
           ],
           properties: {
@@ -143,8 +142,8 @@ const SALIENCE_RESPONSE_FORMAT: ResponseFormat = {
             type: { type: "string", enum: SALIENCE_FACT_TYPES },
             relation: { type: "string", enum: ["new", "same", "update", "contradiction"] },
             related: { type: ["integer", "null"] },
-            // When the fact holds; a completed change may end a known fact (#4792).
-            time: { type: "string", enum: FACT_TIMES },
+            // What is true now after something the person did or reached (#4792).
+            state: { type: ["string", "null"] },
             // How the person stands to a choice; capture verifies it before a decision is learned.
             decision: {
               anyOf: [

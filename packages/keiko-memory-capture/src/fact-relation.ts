@@ -8,7 +8,7 @@ import {
   type MemoryType,
 } from "@oscharko-dev/keiko-contracts/memory";
 
-import { canTellCompletedChange, type FactTime } from "./fact-admission.js";
+import { canTellCompletedChange } from "./fact-admission.js";
 import {
   anyWordPattern,
   factWords,
@@ -508,19 +508,19 @@ function statesChange(body: string, evidence: string, knownBody: string): boolea
 
 // "I just reached 132 points" ends "My high score is 124 points" and "I moved to Hamburg" ends "I live
 // in Berlin", although the words share little. The model restates the new state in the known fact's
-// words ("I live in Hamburg"); the restatement counts only when it differs from the known fact in a
+// words ("I live in Hamburg"); that state counts only when it differs from the known fact in a
 // number or a one-at-a-time value, and that value stands in the person's own words (#4792).
 function completesChange(input: FactRelationInput, knownBody: string): boolean {
-  const { evidence, restated, time } = input;
-  if (time !== "changed" || restated === undefined) return false;
+  const { evidence, state } = input;
+  if (state === undefined || state === null) return false;
   if (isNegated(evidence) || !canTellCompletedChange(evidence)) return false;
-  const comparison = compareFacts(restated, knownBody);
+  const comparison = compareFacts(state, knownBody);
   const changes =
     comparison === "number-changed" ||
-    (comparison === "slot-changed" && singleValueChanged(restated, knownBody));
+    (comparison === "slot-changed" && singleValueChanged(state, knownBody));
   const said = factWords(evidence);
   return (
-    changes && unmatched(factWords(restated), factWords(knownBody)).every((w) => hasWord(said, w))
+    changes && unmatched(factWords(state), factWords(knownBody)).every((w) => hasWord(said, w))
   );
 }
 
@@ -558,10 +558,8 @@ export interface FactRelationInput {
   // The person's sentence just before the evidence. A bare remark there ("Das war falsch.") states
   // the change the fact itself does not mention.
   readonly remark?: string | undefined;
-  // When the model says the fact holds. What is over never ends what holds now.
-  readonly time?: FactTime | null;
-  // The model's own statement of the fact, read only to see what a completed change is about.
-  readonly restated?: string;
+  // What is true now, as the model states it, when the person told of something they did or reached.
+  readonly state?: string | null;
 }
 
 // A remark that states a change and no fact of its own: "Das war falsch.", "Korrektur:".

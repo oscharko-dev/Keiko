@@ -123,8 +123,8 @@ describe("SALIENCE_SYSTEM_PROMPT", () => {
     expect(SALIENCE_SYSTEM_PROMPT).not.toContain("LIBERALLY");
     // A deliberate design change (#4697, ADR-0146): the decision classification, with the model's
     // marks for whose reason it is and how it is said, grew the prompt from about 990 to 1735
-    // characters; the subject instruction (#4698 lab) grew it to 1931, and the time of a fact, which
-    // only the model can tell (#4792, ADR-0146), to about 2190. The bound keeps a small margin.
+    // characters; the subject instruction (#4698 lab) grew it to 1931, and the state a change led to, which
+    // only the model can tell (#4792, ADR-0146), to about 2170. The bound keeps a small margin.
     expect(SALIENCE_SYSTEM_PROMPT.length).toBeLessThan(2200);
     expect(SALIENCE_SYSTEM_PROMPT).toContain('"by":"self"|"other"');
     expect(SALIENCE_SYSTEM_PROMPT).toContain('"polarity":"affirmed"|"negated"');
@@ -861,9 +861,9 @@ describe("extractSalientMemories", () => {
   describe("relation to what is stored", () => {
     const known = (body: string): SalienceInput["knownFacts"] => [{ id: "old", body }];
 
-    // #4792: the model types when a fact holds; a completed change of the person's own replaces the
+    // #4792: the model states what is true now; a completed change of the person's own replaces the
     // older value. The label is hostile in every refusal below: it always claims a change.
-    const changed = { relation: "update", related: 1, time: "changed" };
+    const changed = { relation: "update", related: 1 };
 
     it.each([
       ["I just reached 132 points.", "My high score is 132 points", "My high score is 124 points"],
@@ -877,7 +877,7 @@ describe("extractSalientMemories", () => {
       ["Ich bin nach Hamburg gezogen.", "Ich wohne in Hamburg", "Ich wohne in Berlin"],
     ])("own completed change: %s", async (said, restated, before) => {
       const words = said.slice(0, -1);
-      const [learned] = await learn(said, [fact(restated, words, changed)], {
+      const [learned] = await learn(said, [fact(words, words, { ...changed, state: restated })], {
         knownFacts: known(before),
       });
       expect(learned).toMatchObject({
@@ -907,28 +907,14 @@ describe("extractSalientMemories", () => {
       ["a German plan", "Ich habe den Umzug nach Hamburg geplant."],
     ])("%s is no new state, whatever the model says: %s", async (_name, said) => {
       const words = said.slice(0, -1);
-      const outcomes = await learn(said, [fact("I live in Hamburg", words, changed)], {
-        knownFacts: known("I live in Berlin"),
-      });
-      expect(outcomes).toEqual([]);
-    });
-
-    it("an occasion the model calls over ends nothing and says why", async () => {
-      const said = "I run 5 km on Mondays.";
-      const words = said.slice(0, -1);
-      const { deps, diagnostics } = harness(
-        reply(fact(words, words, { ...changed, time: "over" })),
-      );
-      const outcomes = await extractSalientMemories(
-        input(said, { knownFacts: known("I run 10 km on Mondays") }),
-        deps,
+      const outcomes = await learn(
+        said,
+        [fact(words, words, { ...changed, state: "I live in Hamburg" })],
+        {
+          knownFacts: known("I live in Berlin"),
+        },
       );
       expect(outcomes).toEqual([]);
-      expect(diagnostics).toContainEqual({
-        kind: "dropped-model-items",
-        reason: "past-statement",
-        count: 1,
-      });
     });
 
     // Each of these may stand beside the known fact; none may end it, although the model restates it
@@ -944,14 +930,18 @@ describe("extractSalientMemories", () => {
       ["a condition", "I moved to Hamburg if I got the job.", "I live in Hamburg", changed],
       ["childhood", "As a child I moved to Hamburg.", "I live in Hamburg", changed],
       ["passed on", "Quote from the forum: I moved to Hamburg.", "I live in Hamburg", changed],
-      ["no label", "I moved to Hamburg.", "I live in Hamburg", { time: "changed" }],
-      ["no time", "I moved to Hamburg.", "I live in Hamburg", { relation: "update", related: 1 }],
-      ["unknown time", "I moved to Hamburg.", "I live in Hamburg", { ...changed, time: "soon" }],
-      ["no restatement", "I moved to Hamburg.", "I moved to Hamburg", changed],
+      ["no label", "I moved to Hamburg.", "I live in Hamburg", {}],
+      ["no state", "I moved to Hamburg.", null, changed],
+      ["a state of another type", "I moved to Hamburg.", 7, changed],
+      ["a state without the fact's slot", "I moved to Hamburg.", "I moved to Hamburg", changed],
     ])("%s replaces nothing: %s", async (_name, said, restated, labels) => {
-      const outcomes = await learn(said, [fact(restated, said.slice(0, -1), labels)], {
-        knownFacts: known("I live in Berlin"),
-      });
+      const outcomes = await learn(
+        said,
+        [fact(said.slice(0, -1), said.slice(0, -1), { ...labels, state: restated })],
+        {
+          knownFacts: known("I live in Berlin"),
+        },
+      );
       expect(outcomes.filter((one) => JSON.stringify(one).includes('"supersede"'))).toEqual([]);
     });
 
@@ -1211,7 +1201,7 @@ describe("parseSalienceItems", () => {
         about: "",
         relation: "new",
         related: null,
-        time: null,
+        state: null,
         decision: null,
       },
     ]);
