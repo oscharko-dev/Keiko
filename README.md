@@ -135,6 +135,7 @@ client, see the [standalone connector guide](https://github.com/oscharko-dev/Kei
 
 ### What's new in 1.5.17
 
+- **Opening Keiko on managed Windows computers.** Keiko 1.5.16 could not be opened where the browser policy blocks `file://` pages. Keiko now opens in the browser without such a page.
 - **Git on a busy computer.** Pull and fetch, and reading changes, no longer stop after five seconds when the computer is slow to answer.
 - **Answers in your language.** Keiko answers in the language of your question. Before, it answered in German unless you asked for another language.
 - **Memory.** A fact is kept when the model adds a full stop to the end of the words it quotes. A changed number replaces the old one when it is written as a word, too. What you did or reached (“I just reached 132 points”, “I moved to Hamburg”) counts as the new state.
@@ -142,7 +143,6 @@ client, see the [standalone connector guide](https://github.com/oscharko-dev/Kei
 - **Windows.** On computers without a system permission that the Coding runtime needs, a Coding run still cannot start. The Coding Workbench now names the cause and points to the troubleshooting page. The fix has to come from the Bun runtime that OpenCode is built on.
 - **Keiko's avatar.** It greets you on the empty workspace, where it opens a new Chat, and in a new Coding Workbench.
 - **Trust overview.** The documentation explains what Keiko sends where, what administrators can control, and how releases are supported and verified.
-- **Third-party packages.** Updated, including upstream security fixes for the WebSocket library.
 
 ### What's new in 1.5.16
 

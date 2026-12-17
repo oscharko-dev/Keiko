@@ -5527,8 +5527,7 @@
         "Knowledge Pods: a question that ends with a full stop finds the same documents as without it. #4781",
         "Windows: on computers without a system permission that the Coding runtime needs, a Coding run still cannot start. The Coding Workbench now names the cause and points to the troubleshooting page. The fix has to come from the Bun runtime that OpenCode is built on. #4774",
         "Keiko's avatar greets you on the empty workspace, where it opens a new Chat, and in a new Coding Workbench. #4783",
-        "Documentation: a trust overview explains what Keiko sends where, what administrators can control, and how releases are supported and verified. #4783",
-        "Maintenance: updated third-party packages, including upstream security fixes for the WebSocket library. #4777"
+        "Documentation: a trust overview explains what Keiko sends where, what administrators can control, and how releases are supported and verified. #4783"
       ],
       "review": {
         "status": "reviewed",
