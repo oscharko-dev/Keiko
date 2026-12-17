@@ -306,3 +306,59 @@ describe("every issue form", () => {
     );
   });
 });
+
+// docs/user-finding-report.md promises the account-free form has the GitHub form's fields, in the
+// same order, with the same labels and the same dropdown and checkbox values, so a maintainer can
+// transfer a report field for field. Both sides are read from their files; neither restates the
+// other.
+const accountFreeFormPath = join(templatesDir, "../../docs/user-finding-report.md");
+
+function formFields(form) {
+  return form.body
+    .filter((element) => element.type !== "markdown")
+    .map((element) => ({
+      label: element.attributes.label,
+      values:
+        element.type === "dropdown"
+          ? element.attributes.options
+          : element.type === "checkboxes"
+            ? element.attributes.options.map((option) => option.label)
+            : [],
+    }));
+}
+
+function accountFreeFields(markdown) {
+  const block = /```markdown\n([\s\S]*?)\n```/.exec(markdown)?.[1] ?? "";
+  return block
+    .split(/^## /m)
+    .slice(1)
+    .map((section) => {
+      const [label = "", ...rest] = section.split("\n");
+      const body = rest.join("\n");
+      const oneOf = /<!-- (?:[^<]*?\. )?One of: ([\s\S]*?)\. -->/.exec(body)?.[1];
+      const checked = [...body.matchAll(/^- \[ \] (.+)$/gm)].map((match) => match[1]);
+      return {
+        label: label.trim(),
+        values: oneOf === undefined ? checked : oneOf.split(/;\s*/),
+      };
+    });
+}
+
+describe("account-free user-finding form", () => {
+  const form = parseForm(readFileSync(join(templatesDir, "user_finding.yml"), "utf8"));
+  const markdown = readFileSync(accountFreeFormPath, "utf8");
+
+  it("matches the GitHub form field for field, with the same values", () => {
+    expect(accountFreeFields(markdown)).toEqual(formFields(form));
+  });
+
+  it.each([
+    ["a renamed field", (text) => text.replace("## Expected result", "## Expected outcome")],
+    ["a dropped option", (text) => text.replace("Voice; ", "")],
+    ["a reworded checkbox", (text) => text.replace("- [ ] This report", "- [ ] The report")],
+  ])("detects %s", (_label, mutate) => {
+    const mutated = mutate(markdown);
+    expect(mutated).not.toBe(markdown);
+    expect(accountFreeFields(mutated)).not.toEqual(formFields(form));
+  });
+});

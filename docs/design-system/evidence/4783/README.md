@@ -9,5 +9,6 @@ new chat" action; the workbench scene is decorative.
 | Workspace | [avatar-workspace-light.png](avatar-workspace-light.png) | [avatar-workspace-dark.png](avatar-workspace-dark.png) |
 | Workbench | [avatar-workbench-light.png](avatar-workbench-light.png) | [avatar-workbench-dark.png](avatar-workbench-dark.png) |
 
-The pictures are static: the hover lift and the focus ring are not shown. The component and its
+The pictures are static: the hover lift and the focus ring are not shown. The workbench captures
+ran without a configured coding model, so the readiness notice above the scene is expected there. The component and its
 rules are described in [design-system/patterns.html](../../../../design-system/patterns.html#empty).
