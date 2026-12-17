@@ -14,15 +14,18 @@ The committed performance evidence documents live in `docs/release/`:
 
 ## When evidence must be regenerated
 
-Almost never on a pull request (ADR-0139 D10). The pull-request gate
-(`check:perf-evidence:editor`) validates evidence **integrity** —
-canonical structure, budgets, stamps, the pinned-baseline anchor, and the D12
-measurement-toolchain digest — and deliberately does **not** require the recorded source tree,
-lockfile, or working tree to match HEAD. Per-PR performance protection comes from the
-deterministic bundle gates (`check:editor-release-evidence`, `check:editor-bundle-size`), which
-rebuild the shipped editor on every pull request.
+Never on a pull request (ADR-0139 D10, amended by #4808). Committed evidence is judged after
+integration: the release-required `ui` job on the push to `dev` runs the integrity and toolchain
+checks for every target (`check:perf-evidence`, `check:perf-evidence:coding-runtime`,
+`check:tool-catalog-performance`), `prepack` judges the tool-catalog evidence again when the release
+tarball is staged, and `nightly-perf-evidence` reports drift first. The integrity check validates
+canonical structure, budgets, stamps, the pinned-baseline anchor, and the measurement-toolchain
+digest, and deliberately does **not** require the recorded source tree, lockfile, or working tree to
+match HEAD. Per-PR performance protection comes from the deterministic bundle gates
+(`check:editor-release-evidence`, `check:editor-bundle-size`), which rebuild the shipped editor on
+every pull request.
 
-You must regenerate in-flight only when your change edits the **measurement toolchain itself**
+You owe a regeneration before the next release only when your change edits the **measurement toolchain itself**
 (the scripts listed in `scripts/d12-measurement-toolchain.mjs`) — changing the ruler requires
 re-measuring with it. The gate that judges the evidence (`scripts/perf-evidence-gate.mjs`, behind
 `check:perf-evidence*`) is deliberately **not** a digest member: the ruler lives in

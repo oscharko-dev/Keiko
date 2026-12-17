@@ -272,6 +272,14 @@ self-check imports, the measuring specs, their configs, fixtures, and support; p
 consumers (unit tests, static spec-structure tests) are not part of the digest, so editing a test
 never forces a re-measurement.
 
+**Amendment 2026-12-17 (#4808, owner decision):** the integrity check no longer runs on pull
+requests or merge groups. The ruler check on a pull request was the most frequent red `ui` step and
+still forced re-measurements mid-review. Committed performance evidence (editor D12, workspace,
+coding runtime, tool catalog) is now judged on the push to `dev` by the release-required `ui` job
+(base ref empty, so the toolchain digest is evaluated unconditionally) and again by `prepack` when
+the release tarball is staged; the nightly lane reports drift first. A pull request that moves a
+ruler therefore merges, and the re-measurement is owed before the next release.
+
 Per-pull-request performance protection does not regress: the deterministic bundle gates
 (`check:editor-release-evidence`, `check:editor-bundle-size`) rebuild the shipped editor on every
 pull request and fail on any change to what users load, and the scheduled nightly lane (D3)

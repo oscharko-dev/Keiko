@@ -2122,28 +2122,23 @@ jobs:
         uses: ./.github/actions/setup-sandbox-isolation
       - name: Build internal packages so contracts dist resolves for UI tsc
         run: npm run build:packages
-      # Provenance checks are deterministic and do not need browsers. Keep them before audits,
-      # lint, UI compilation, and every E2E so stale evidence fails in minutes rather than after
-      # the complete Chromium/Firefox/WebKit sequence.
+      # Committed performance evidence is judged after integration, not on pull requests (#4808,
+      # owner decision 2026-12-17). The pins compare committed documents with a file-granular
+      # toolchain digest and measure nothing on a hosted runner; on pull requests they were the
+      # most frequent red `ui` step and forced reference-machine re-measurements mid-review. On a
+      # push to dev the base ref is empty, so the toolchain digest is evaluated unconditionally,
+      # and `ui` is a release-required check: drift still blocks the release. The nightly lane
+      # reports it earlier, and `prepack` judges the tool-catalog evidence again when the release
+      # tarball is staged.
       - name: Validate tool-catalog performance evidence
+        if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
         run: npm run check:tool-catalog-performance
-      - name: Validate immutable editor D12 performance evidence
-        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
-        env:
-          KEIKO_PERF_EVIDENCE_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-        run: npm run check:perf-evidence:editor
-      - name: Validate workspace performance evidence freshness
-        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
-        env:
-          KEIKO_PERF_EVIDENCE_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-        run: npm run check:perf-evidence:workspace
       - name: Validate coding runtime performance evidence
         if: >-
-          hashFiles('docs/release/2952-coding-runtime-calibration.json',
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+          && hashFiles('docs/release/2952-coding-runtime-calibration.json',
           'docs/release/2952-coding-runtime-perf-evidence.json',
           'scripts/coding-runtime-performance-budget.json') != ''
-        env:
-          KEIKO_PERF_EVIDENCE_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: npm run check:perf-evidence:coding-runtime
       - name: Security audit UI dependencies (moderate and above)
         # Same shipped-graph scope as the audit in the build job; the UI's dev toolchain (eslint,

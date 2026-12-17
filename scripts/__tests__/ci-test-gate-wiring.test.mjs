@@ -214,8 +214,9 @@ const REQUIRED_CI_COMMANDS = [
   "npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage",
   "npm run test:e2e:editor-debugging-2348",
   // Performance e2e evidence + freshness/budget gate (Step 07, GEN-TEST-E2E-001).
+  // #4808: the editor D12 evidence is judged by `check:perf-evidence` (target `all`) after
+  // integration; the per-target pull-request step was retired with the other evidence pins.
   "npm run test:e2e:workspace-perf",
-  "npm run check:perf-evidence:editor",
   "npm run check:perf-evidence",
   // Grounding/retrieval release gates (Step 05, RB-4/RB-5).
   "npm run check:retrieval-quality",
@@ -324,7 +325,7 @@ describe("CI test/gate wiring guard", () => {
 
   it("refreshes workspace evidence without replacing the immutable D12 comparison", () => {
     const evidenceStep = ci.slice(
-      ci.indexOf("      - name: Build internal packages so contracts dist resolves for UI tsc"),
+      ci.indexOf("      - name: Validate tool-catalog performance evidence"),
       ci.indexOf("      - name: Security audit UI dependencies"),
     );
     const performanceStep = ci.slice(
@@ -334,15 +335,20 @@ describe("CI test/gate wiring guard", () => {
     expect(performanceStep).toContain("npm run test:e2e:workspace-perf");
     expect(performanceStep).not.toContain("npm run test:e2e:editor-perf");
     expect(performanceStep).not.toContain("rm -f docs/release/1209-perf-evidence.json");
-    // ADR-0139 D7: the immutable editor evidence is validated on pull requests and merge groups;
-    // the workspace refresh and freshness gate stay on push/dispatch (post-merge) only.
-    expect(evidenceStep).toContain(
-      "if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}",
-    );
+    // #4808 (owner decision 2026-12-17): committed performance evidence is judged after
+    // integration, where `ui` is release-required, never on pull requests or merge groups.
     expect(evidenceStep).toContain("npm run check:tool-catalog-performance");
-    expect(evidenceStep).toContain("npm run check:perf-evidence:editor");
-    expect(evidenceStep).toContain("npm run check:perf-evidence:workspace");
     expect(evidenceStep).toContain("npm run check:perf-evidence:coding-runtime");
+    expect(evidenceStep).not.toContain("npm run check:perf-evidence:editor");
+    expect(evidenceStep).not.toContain("npm run check:perf-evidence:workspace");
+    expect(evidenceStep).not.toContain("pull_request");
+    expect(evidenceStep).not.toContain("merge_group");
+    expect(
+      evidenceStep.match(
+        /github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'/gu,
+      ),
+    ).toHaveLength(2);
+    expect(performanceStep).toContain("npm run check:perf-evidence\n");
     expect(ci.indexOf("Validate tool-catalog performance evidence")).toBeLessThan(
       ci.indexOf("Install Playwright browser"),
     );

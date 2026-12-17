@@ -407,7 +407,16 @@ describe("dev quality workflows", () => {
     )?.[0];
     expect(checkoutStep).toBeDefined();
     expect(checkoutStep).toContain("fetch-depth: 0");
-    expect(uiJob).toContain("npm run check:perf-evidence:editor");
+    expect(uiJob).toContain("run: npm run check:perf-evidence\n");
+  });
+
+  it("reports tool-catalog drift nightly and judges it again when the release tarball is staged", () => {
+    expect(nightlyPerfEvidence).toContain("npm run --silent check:tool-catalog-performance");
+    expect(nightlyPerfEvidence).toContain("steps.tool-catalog-drift.outcome == 'failure'");
+    expect(packageJson.scripts["arch:check"]).not.toContain("check:tool-catalog-performance");
+    for (const script of ["prepack", "prepublishOnly"]) {
+      expect(packageJson.scripts[script]).toContain("npm run check:tool-catalog-performance");
+    }
   });
 
   it("checks both committed performance documents nightly without running a hosted measurement", () => {
@@ -468,15 +477,15 @@ describe("dev quality workflows", () => {
     expect(performanceStep).not.toContain("rm -f docs/release/1209-perf-evidence.json");
     expect(performanceStep).toContain("rm -f docs/release/1580-workspace-perf-evidence.json");
     expect(performanceStep).toContain("npm run test:e2e:workspace-perf");
+    // #4808: committed evidence is judged on push and dispatch only, never on a pull request.
     expect(evidenceStep).toContain("Validate tool-catalog performance evidence");
     expect(evidenceStep).toContain("npm run check:tool-catalog-performance");
-    expect(evidenceStep).toContain("Validate immutable editor D12 performance evidence");
     expect(evidenceStep).toContain(
-      "if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}",
+      "if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}",
     );
-    expect(evidenceStep).toContain("npm run check:perf-evidence:editor");
-    expect(evidenceStep).toContain("Validate workspace performance evidence freshness");
-    expect(evidenceStep).toContain("npm run check:perf-evidence:workspace");
+    expect(evidenceStep).not.toContain("npm run check:perf-evidence:editor");
+    expect(evidenceStep).not.toContain("npm run check:perf-evidence:workspace");
+    expect(evidenceStep).not.toContain("pull_request");
     expect(evidenceStep).toContain("Validate coding runtime performance evidence");
     expect(uiJob.indexOf("Validate tool-catalog performance evidence")).toBeLessThan(
       uiJob.indexOf("Install Playwright browser"),
