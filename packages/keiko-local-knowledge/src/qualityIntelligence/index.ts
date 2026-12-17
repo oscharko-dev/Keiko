@@ -21,6 +21,7 @@ export {
   SCOPE_DOCUMENTS_MAX,
   SCOPE_TOTAL_CHARS_MAX,
   readScopeDocuments,
+  readScopeDocumentText,
   referenceForSpan,
   unionSections,
   type ScopeDocument,
@@ -28,6 +29,7 @@ export {
   type ScopeDocumentRead,
   type ScopeDocumentScope,
   type ScopeDocumentSection,
+  type ScopeDocumentText,
   type ScopeSpan,
 } from "./scopeDocuments.js";
 

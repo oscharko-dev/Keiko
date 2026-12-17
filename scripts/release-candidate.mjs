@@ -17,7 +17,8 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import
     decideReadiness: portableRehearsalReadiness,
     env: process.env,
     readText: (path) => readFileSync(resolve(process.cwd(), path), "utf8"),
-    spawn: (executable, args, env) => spawnHostExecutable(executable, args, { env }),
+    spawn: (executable, args, env, options) =>
+      spawnHostExecutable(executable, args, { env, ...options }),
     write: (stream, text) => process[stream].write(text),
   });
 }

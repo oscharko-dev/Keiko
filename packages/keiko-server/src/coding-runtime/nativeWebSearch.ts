@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
@@ -8,6 +8,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   gatewayFetch,
+  GatewayResponseBodyValidationError,
   readBytesCapped,
   type GatewayFetchOptions,
   type OutboundHttpEgressConfig,
@@ -188,10 +189,10 @@ function requestUrl(config: NativeWebSearchConfig): string {
   return url.toString();
 }
 
-function requestBody(query: string): string {
+function requestBody(query: string, id: string): string {
   return JSON.stringify({
     jsonrpc: "2.0",
-    id: 1,
+    id,
     method: "tools/call",
     params: { name: EXA_SEARCH_TOOL, arguments: { query, numResults: MAX_RESULTS } },
   });
@@ -216,19 +217,107 @@ function record(value: unknown): Readonly<Record<string, unknown>> | undefined {
     : undefined;
 }
 
-// A JSON-RPC answer arrives as one JSON body or as server-sent events; the first message that
-// carries a result is the answer. A message that is not JSON throws, and the search fails as an
-// unreadable response.
-function rpcResult(text: string): Readonly<Record<string, unknown>> | undefined {
-  const candidates = text.trimStart().startsWith("{")
-    ? [text]
-    : text
-        .split("\n")
-        .filter((line) => line.startsWith("data: "))
-        .map((line) => line.slice("data: ".length));
-  return candidates
-    .map((candidate) => record(record(JSON.parse(candidate))?.result))
-    .find((result) => result !== undefined);
+const LINE_FEED = 10;
+const CARRIAGE_RETURN = 13;
+
+function isLineBreak(byte: number | undefined): boolean {
+  return byte === LINE_FEED || byte === CARRIAGE_RETURN;
+}
+
+// An SSE event is complete only at a blank line. Keep each partial line in parts so a long line
+// split over many transport chunks is scanned once, and join multiple data fields as SSE specifies.
+class SearchReplyFrames {
+  private readonly decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  private line: Uint8Array[] = [];
+  private data: string[] = [];
+  private event = "message";
+  private firstLine = true;
+  private skipLf = false;
+
+  public *push(bytes: Uint8Array): Generator<string> {
+    if (bytes.length === 0) return;
+    let offset = this.skipLf && bytes[0] === LINE_FEED ? 1 : 0;
+    this.skipLf = bytes.at(-1) === CARRIAGE_RETURN;
+    for (let index = offset; index < bytes.length; index += 1) {
+      const current = bytes[index];
+      if (!isLineBreak(current)) continue;
+      const line = this.takeLine(bytes.subarray(offset, index));
+      if (current === CARRIAGE_RETURN && bytes[index + 1] === LINE_FEED) index += 1;
+      offset = index + 1;
+      const event = this.acceptLine(line);
+      if (event !== undefined) yield event;
+    }
+    if (offset < bytes.length) this.line.push(bytes.subarray(offset));
+  }
+
+  private takeLine(tail: Uint8Array): string {
+    const bytes = this.line.length === 0 ? tail : Buffer.concat([...this.line, tail]);
+    this.line = [];
+    const line = decodeReplyBytes(this.decoder, bytes);
+    if (!this.firstLine) return line;
+    this.firstLine = false;
+    return line.startsWith("\uFEFF") ? line.slice(1) : line;
+  }
+
+  private acceptLine(line: string): string | undefined {
+    if (line === "") {
+      const payload = this.event === "message" ? this.data.join("\n") : "";
+      this.event = "message";
+      this.data = [];
+      return payload.trim() === "" ? undefined : payload;
+    }
+    const colon = line.indexOf(":");
+    const field = colon < 0 ? line : line.slice(0, colon);
+    const raw = colon < 0 ? "" : line.slice(colon + 1);
+    const value = raw.startsWith(" ") ? raw.slice(1) : raw;
+    if (field === "event") this.event = value || "message";
+    if (field === "data") this.data.push(value);
+    return undefined;
+  }
+}
+
+interface SearchRpcReply {
+  readonly answer: NativeWebSearchAnswer | undefined;
+}
+
+function validResultContent(value: unknown): boolean {
+  const part = record(value);
+  return typeof part?.type === "string" && (part.type !== "text" || typeof part.text === "string");
+}
+
+function searchToolResult(value: unknown): Readonly<Record<string, unknown>> | undefined {
+  const result = record(value);
+  return Array.isArray(result?.content) &&
+    result.content.every(validResultContent) &&
+    (result.isError === undefined || result.isError === false)
+    ? result
+    : undefined;
+}
+
+function isPeerRpcMessage(envelope: Readonly<Record<string, unknown>>): boolean {
+  const { id, method, params } = envelope;
+  return (
+    typeof method === "string" &&
+    (id === undefined || typeof id === "string" || Number.isInteger(id)) &&
+    (params === undefined || record(params) !== undefined) &&
+    !Object.hasOwn(envelope, "result") &&
+    !Object.hasOwn(envelope, "error")
+  );
+}
+
+/** MCP peers assign request IDs independently. Only a response uses our ID as a reply key. */
+function matchingSearchReply(
+  text: string,
+  requestId: string | number,
+  credential: string | undefined,
+): SearchRpcReply | undefined {
+  const envelope = record(JSON.parse(text));
+  if (envelope?.jsonrpc !== "2.0" || isPeerRpcMessage(envelope) || envelope.id !== requestId)
+    return undefined;
+  if (Object.hasOwn(envelope, "error") || Object.hasOwn(envelope, "method"))
+    return { answer: undefined };
+  const result = searchToolResult(envelope.result);
+  return { answer: result === undefined ? undefined : resultAnswer(result, credential) };
 }
 
 function resultText(result: Readonly<Record<string, unknown>>): string | undefined {
@@ -289,17 +378,27 @@ function credentialForms(credential: string): readonly string[] {
   return [...new Set([credential, encodeURIComponent(credential), formEncoded])];
 }
 
-/**
- * The results of one answer, in the provider's text format; anything else yields none. The answer
- * loses every occurrence of `credential` before any field is read or bounded, so no title, URL or
- * excerpt can carry it, whole or cut.
- */
+/** Decode a bounded JSON body or a finite sequence of already-framed RPC messages. */
 export function parseNativeWebSearchAnswer(
   text: string,
   credential?: string,
+  requestId: string | number = 1,
 ): NativeWebSearchAnswer | undefined {
-  const result = rpcResult(text);
-  if (result === undefined || result.isError === true) return undefined;
+  if (text.trimStart().startsWith("{")) {
+    return matchingSearchReply(text, requestId, credential)?.answer;
+  }
+  for (const frame of new SearchReplyFrames().push(new TextEncoder().encode(text))) {
+    const reply = matchingSearchReply(frame, requestId, credential);
+    if (reply !== undefined) return reply.answer;
+  }
+  return undefined;
+}
+
+// Remove the provider credential before reading or bounding any title, URL or excerpt.
+function resultAnswer(
+  result: Readonly<Record<string, unknown>>,
+  credential: string | undefined,
+): NativeWebSearchAnswer {
   const body = resultText(result);
   if (body === undefined) return { results: [], credentialRedacted: false };
   const visible =
@@ -382,13 +481,101 @@ function answerEvidence(
       };
 }
 
+interface SearchReplyScope {
+  readonly signal: AbortSignal;
+  readonly requestId: string;
+  readonly credential: string | undefined;
+  responseBytes: number;
+}
+
+function decodeReplyBytes(decoder: TextDecoder, bytes: Uint8Array): string {
+  try {
+    return decoder.decode(bytes);
+  } catch (error) {
+    throw new SyntaxError("Web search returned invalid UTF-8", { cause: error });
+  }
+}
+
+async function firstSearchEvent(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  scope: SearchReplyScope,
+): Promise<NativeWebSearchAnswer | undefined> {
+  const frames = new SearchReplyFrames();
+  scope.signal.throwIfAborted();
+  for (;;) {
+    const remaining = MAX_RESPONSE_BYTES - scope.responseBytes;
+    const { done, value } = await reader.read();
+    if (!done) scope.responseBytes += value.byteLength;
+    scope.signal.throwIfAborted();
+    if (done) return undefined;
+    // The transport can include bytes after a valid terminal reply in the same read. Count what
+    // arrived, but give the framer only the admitted prefix and keep the over-limit tail out of it.
+    const exceedsLimit = value.byteLength > remaining;
+    const admitted = exceedsLimit ? new Uint8Array(value.subarray(0, remaining)) : value;
+    for (const frame of frames.push(admitted)) {
+      const reply = matchingSearchReply(frame, scope.requestId, scope.credential);
+      if (reply !== undefined) return reply.answer;
+    }
+    if (exceedsLimit) throw new GatewayResponseBodyValidationError("size-exceeded");
+  }
+}
+
+async function readSearchEventStream(
+  response: Response,
+  scope: SearchReplyScope,
+): Promise<NativeWebSearchAnswer | undefined> {
+  const reader = response.body?.getReader();
+  if (reader === undefined) return undefined;
+  const cancel = (): void => {
+    // Cancel settles a pending read immediately. A provider's cleanup must not hold its answer.
+    void reader.cancel().catch(() => undefined);
+  };
+  scope.signal.addEventListener("abort", cancel, { once: true });
+  try {
+    return await firstSearchEvent(reader, scope);
+  } finally {
+    scope.signal.removeEventListener("abort", cancel);
+    cancel();
+    reader.releaseLock();
+  }
+}
+
+async function readSearchReply(
+  response: Response,
+  scope: SearchReplyScope,
+): Promise<NativeWebSearchAnswer | undefined> {
+  const mediaType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  if (response.ok && mediaType === "text/event-stream") {
+    return readSearchEventStream(response, scope);
+  }
+  const bytes = await readBytesCapped(response, MAX_RESPONSE_BYTES);
+  scope.responseBytes = bytes.byteLength;
+  scope.signal.throwIfAborted();
+  return response.ok
+    ? parseNativeWebSearchAnswer(
+        decodeReplyBytes(new TextDecoder("utf-8", { fatal: true }), bytes),
+        scope.credential,
+        scope.requestId,
+      )
+    : undefined;
+}
+
 async function performSearch(
   deps: NativeWebSearchDeps,
   config: NativeWebSearchConfig,
   request: SearchRequest,
 ): Promise<NativeWebSearchOutcome> {
   const now = deps.now ?? Date.now;
-  let responseBytes = 0;
+  const requestId = randomUUID();
+  const deadline = AbortSignal.timeout(TIMEOUT_MS);
+  const signal =
+    request.signal === undefined ? deadline : AbortSignal.any([request.signal, deadline]);
+  const scope: SearchReplyScope = {
+    signal,
+    requestId,
+    credential: config.apiKey,
+    responseBytes: 0,
+  };
   try {
     const response = await (deps.fetchImpl ?? gatewayFetch)(requestUrl(config), {
       method: "POST",
@@ -397,28 +584,26 @@ async function performSearch(
         accept: "application/json, text/event-stream",
         "content-type": "application/json",
       },
-      body: requestBody(request.query),
+      body: requestBody(request.query, requestId),
       egress: egressFor(config, deps.egress?.()),
       timeoutMs: TIMEOUT_MS,
       maxResponseBytes: MAX_RESPONSE_BYTES,
+      maxSseEventBytes: MAX_RESPONSE_BYTES,
       log: deps.activityLog,
       logContext: { correlationId: request.runId },
-      ...(request.signal === undefined ? {} : { signal: request.signal }),
+      signal,
     });
-    const bytes = await readBytesCapped(response, MAX_RESPONSE_BYTES);
-    responseBytes = bytes.byteLength;
-    const answer = response.ok
-      ? parseNativeWebSearchAnswer(new TextDecoder().decode(bytes), config.apiKey)
-      : undefined;
-    const evidence = answerEvidence(answer, responseBytes);
+    const answer = await readSearchReply(response, scope);
+    const evidence = answerEvidence(answer, scope.responseBytes);
     recordWebSearch(deps.activityLog, request.runId, evidence, now() - request.startedAt);
     return evidence.outcome;
   } catch (error) {
-    const outcome: NativeWebSearchOutcome = { status: "failed", reason: failureReason(error) };
+    const reason = signal.aborted ? "timeout" : failureReason(error);
+    const outcome: NativeWebSearchOutcome = { status: "failed", reason };
     recordWebSearch(
       deps.activityLog,
       request.runId,
-      { outcome, responseBytes, error },
+      { outcome, responseBytes: scope.responseBytes, error },
       now() - request.startedAt,
     );
     return outcome;

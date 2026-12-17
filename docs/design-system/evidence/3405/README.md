@@ -1334,3 +1334,16 @@ a 2 MB limit. No updater text changed. The nine Chromium cases passed in the Lin
 Node 26.13.1, and the three records were renewed from a clean clone of `5f37e08c7`; the Editor bundle
 record did not change. The captures differed only in the fallback font of that container and were kept
 as committed.
+
+## Merged message catalogs — 2026-12-16 (#4713)
+
+Merging `dev` combined two changes to the optional message catalogs. All nine Chromium cases passed
+on macOS arm64 with Node 26.13.1, and the three records bind the merged sources. The captures kept
+their dimensions; three inspected pairs differed only in the macOS system font, so the committed
+Linux captures stay.
+
+## Memory notice in Chat — 2026-12-17 (1.5.16)
+
+The optional message catalogs gained the Chat texts that name why memory is off. No updater text
+changed. All nine Chromium cases passed on macOS arm64 with Node 26.13.1, and the three records
+bind the new sources. The macOS captures were not kept; the committed Linux captures stay.

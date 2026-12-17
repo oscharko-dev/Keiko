@@ -1,8 +1,13 @@
 import type { ReactNode } from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  parseMcpServerRegistry,
+  type McpServerDefinition,
+} from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
+import { useCodingWorkbenchConnectors } from "./widgets/coding-workbench/useCodingWorkbenchConnectors";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import {
@@ -23,7 +28,10 @@ const PODS: readonly PodChoice[] = [
   { id: "pod-one", name: "Lab Jira", ready: true },
   { id: "pod-two", name: "Staging Jira", ready: false },
 ];
-afterEach(() => localStorage.removeItem(I18N_STORAGE_KEY));
+afterEach(() => {
+  localStorage.removeItem(I18N_STORAGE_KEY);
+  vi.unstubAllGlobals();
+});
 
 function props(overrides: Partial<ConnectorsMenuProps> = {}): ConnectorsMenuProps {
   return {
@@ -49,6 +57,155 @@ async function openMenu(
   await user.click(screen.getByRole("button", { name }));
   return screen.getByRole("region", { name: "Connectors" });
 }
+
+function settingsServers(wikiAutomatic = false): readonly McpServerDefinition[] {
+  const transport = { kind: "remote", url: "https://synthetic.example.test/mcp" };
+  const registry = parseMcpServerRegistry({
+    schemaVersion: 1,
+    servers: [
+      {
+        name: "wiki",
+        transport,
+        ...(wikiAutomatic ? { discovery: "automatic", tools: {} } : { tools: { list: "read" } }),
+      },
+      { name: "docs", transport, tools: { open: "read" } },
+      { name: "automatic", transport, discovery: "automatic", tools: {} },
+      { name: "oversized", transport, tools: { ["t".repeat(128)]: "read" } },
+    ],
+  });
+  if (!registry.ok) throw new Error("Invalid configured server fixture");
+  return registry.servers;
+}
+
+function installMappedSettings(
+  servers: () => readonly McpServerDefinition[] | Promise<readonly McpServerDefinition[]>,
+): void {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string): Promise<Response> =>
+      Response.json(
+        url === "/api/mcp/servers"
+          ? { revision: "settings-revision", servers: await servers() }
+          : { pods: [], connectors: [], capsules: [], capsuleSets: [] },
+      ),
+    ),
+  );
+}
+
+function MappedWorkbenchConnectors(): ReactNode {
+  const { menu } = useCodingWorkbenchConnectors(undefined, "explicit");
+  return <ConnectorsMenu {...menu} busy={false} />;
+}
+
+describe("mapped configured MCP choices from Settings", () => {
+  it.each([
+    ["automatic", "Add named tools in MCP Settings."],
+    ["oversized", "Choose shorter tool names or rename the server in MCP Settings."],
+  ] as const)(
+    "shows %s as unavailable while keeping eligible rows selectable",
+    async (name, hint) => {
+      installMappedSettings(() => settingsServers());
+      const user = userEvent.setup();
+      render(<MappedWorkbenchConnectors />);
+      const section = within(await openMenu(user, "Connectors")).getByRole("region", {
+        name: "MCP servers",
+      });
+      const unavailable = await within(section).findByRole("switch", {
+        name: new RegExp(name, "u"),
+      });
+      expect(unavailable).toBeDisabled();
+      expect(unavailable).not.toBeChecked();
+      expect(unavailable).toHaveTextContent(hint);
+      await user.click(unavailable);
+      expect(screen.getByRole("button", { name: "Connectors" })).toBeVisible();
+
+      const eligible = within(section).getByRole("switch", { name: "wiki" });
+      await user.click(eligible);
+      expect(eligible).toBeChecked();
+      expect(screen.getByRole("button", { name: "Connectors: 1 selected" })).toBeVisible();
+    },
+  );
+
+  it("waits for a confirmed Settings read before adding a mapped server and allows removal throughout", async () => {
+    let failRead!: (reason: Error) => void;
+    const pending = new Promise<readonly McpServerDefinition[]>((_resolve, reject) => {
+      failRead = reject;
+    });
+    let outcome: "ready" | "pending" = "ready";
+    installMappedSettings(() => (outcome === "ready" ? settingsServers() : pending));
+    const user = userEvent.setup();
+    render(<MappedWorkbenchConnectors />);
+    const initial = await openMenu(user, "Connectors");
+    const wiki = await within(initial).findByRole("switch", { name: "wiki" });
+    await user.click(wiki);
+    expect(wiki).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Connectors: 1 selected" }));
+
+    outcome = "pending";
+    const panel = await openMenu(user, "Connectors: 1 selected");
+    const mcp = within(within(panel).getByRole("region", { name: "MCP servers" }));
+    expect(mcp.getByRole("status")).toHaveTextContent(
+      "Checking which MCP servers this runtime can use…",
+    );
+    expect(mcp.getByRole("switch", { name: "docs" })).toBeDisabled();
+    expect(mcp.getByRole("switch", { name: "wiki" })).toBeEnabled();
+    expect(mcp.queryByText("Check whether this server is enabled in MCP Settings.")).toBeNull();
+
+    failRead(new Error("synthetic Settings read failure"));
+    const retry = await mcp.findByRole("button", { name: "Load again" });
+    expect(mcp.getByRole("switch", { name: "docs" })).toBeDisabled();
+    const held = mcp.getByRole("switch", { name: "wiki" });
+    await user.click(held);
+    expect(held).not.toBeChecked();
+    expect(held).toBeDisabled();
+
+    outcome = "ready";
+    await user.click(retry);
+    await waitFor(() => expect(mcp.getByRole("switch", { name: "docs" })).toBeEnabled());
+  });
+
+  it.each(["ineligible", "unlisted"] as const)(
+    "keeps a selected row removable when its Settings definition becomes %s",
+    async (change) => {
+      let settingsChanged = false;
+      installMappedSettings(() => {
+        const servers = settingsServers(settingsChanged && change === "ineligible");
+        return settingsChanged && change === "unlisted"
+          ? servers.filter(({ name }) => name !== "wiki")
+          : servers;
+      });
+      const user = userEvent.setup();
+      render(<MappedWorkbenchConnectors />);
+
+      const initial = await openMenu(user, "Connectors");
+      const wiki = await within(initial).findByRole("switch", { name: "wiki" });
+      await user.click(wiki);
+      expect(wiki).toBeChecked();
+      await user.click(screen.getByRole("button", { name: "Connectors: 1 selected" }));
+      settingsChanged = true;
+
+      const reopened = await openMenu(user, "Connectors: 1 selected");
+      const label = change === "ineligible" ? /^wiki.*Add named tools/u : /^wiki.*Check whether/u;
+      const held = await within(reopened).findByRole("switch", { name: label });
+      expect(held).toBeChecked();
+      expect(held).toBeEnabled();
+
+      const docs = within(reopened).getByRole("switch", { name: "docs" });
+      await user.click(docs);
+      expect(held).toBeChecked();
+      expect(screen.getByRole("button", { name: "Connectors: 2 selected" })).toBeVisible();
+      await user.click(held);
+      if (change === "ineligible") {
+        expect(held).not.toBeChecked();
+        expect(held).toBeDisabled();
+      } else {
+        expect(within(reopened).queryByRole("switch", { name: label })).not.toBeInTheDocument();
+      }
+      expect(docs).toHaveFocus();
+      expect(screen.getByRole("button", { name: "Connectors: 1 selected" })).toBeVisible();
+    },
+  );
+});
 
 describe("nextServerSelection", () => {
   it("returns null once every enabled server is selected", () => {
@@ -244,7 +401,11 @@ describe("ConnectorsMenu", () => {
     const onServersChange = vi.fn();
     render(
       <ConnectorsMenu
-        {...props({ servers: [{ name: "wiki", state: "connected" }], pods: [], onServersChange })}
+        {...props({
+          servers: [{ name: "wiki", state: "connected", mappedEligibility: "eligible" }],
+          pods: [],
+          onServersChange,
+        })}
         configuredMcpSelection="explicit"
       />,
     );
@@ -254,6 +415,23 @@ describe("ConnectorsMenu", () => {
     expect(wiki).not.toBeChecked();
     await user.click(wiki);
     expect(onServersChange).toHaveBeenCalledExactlyOnceWith(["wiki"]);
+  });
+
+  it("shows why configured MCP is unavailable and omits the switches and count", async () => {
+    const user = userEvent.setup();
+    render(
+      <ConnectorsMenu
+        {...props({ servers: [{ name: "wiki", state: "connected" }], pods: [] })}
+        configuredMcpSelection="unavailable"
+      />,
+    );
+    const section = within(await openMenu(user, "Connectors")).getByRole("region", {
+      name: "MCP servers",
+    });
+    expect(within(section).queryByRole("switch", { name: "wiki" })).not.toBeInTheDocument();
+    expect(within(section).getByRole("status")).toHaveTextContent(
+      "This runtime cannot use configured MCP servers.",
+    );
   });
 
   it("reflects an explicit server selection", async () => {
@@ -784,6 +962,30 @@ describe("ConnectorsMenu catalog states (#4698 review)", () => {
     expect(onPodChange).toHaveBeenCalledExactlyOnceWith(null);
     await user.click(within(section).getByRole("button", { name: "Load again" }));
     expect(onRetryPods).toHaveBeenCalledOnce();
+  });
+
+  it("allows only clearing a Jira pick while Retry still shows the last ready rows", async () => {
+    const user = userEvent.setup();
+    const onPodChange = vi.fn();
+    const choices = {
+      pods: [
+        { id: "pod-one", name: "Lab Jira", ready: true },
+        { id: "pod-three", name: "Ops Jira", ready: true },
+      ],
+      boundPodId: "pod-one",
+      onPodChange,
+    };
+    const { rerender } = render(<ConnectorsMenu {...props({ ...choices, podsLoading: true })} />);
+    const section = within(await openMenu(user)).getByRole("region", { name: "Jira Pods" });
+    const newPick = within(section).getByRole("switch", { name: /Ops Jira/ });
+    expect(newPick).toBeDisabled();
+    await user.click(within(section).getByRole("switch", { name: /Lab Jira/ }));
+    expect(onPodChange).toHaveBeenCalledExactlyOnceWith(null);
+
+    rerender(<ConnectorsMenu {...props(choices)} />);
+    expect(newPick).toBeEnabled();
+    await user.click(newPick);
+    expect(onPodChange).toHaveBeenLastCalledWith("pod-three");
   });
 
   it("shows a held administration grant switched on while the list loads, and lets it be cleared", async () => {

@@ -28,6 +28,7 @@ import {
   type RealtimeNegotiationOutcome,
   type RealtimeNegotiationRequest,
 } from "@oscharko-dev/keiko-model-gateway";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const ANSWER_SDP =
   "v=0\r\no=- 2 2 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=recvonly\r\n";
@@ -125,13 +126,13 @@ function depsWith(overrides: Partial<UiHandlerDeps>): UiHandlerDeps {
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => undefined,
-    store: createInMemoryUiStore(),
+    store: withMemoryAllowed(createInMemoryUiStore()),
     ...overrides,
   };
 }
 
 function depsWithChat(overrides: Partial<UiHandlerDeps>): { deps: UiHandlerDeps; chat: Chat } {
-  const store = createInMemoryUiStore();
+  const store = withMemoryAllowed(createInMemoryUiStore());
   const projectPath = mkdtempSync(join(tmpdir(), "keiko-voice-control-"));
   store.createProject(projectPath, "Voice control test");
   const chat = store.createChat(projectPath, "Voice chat", "chat");

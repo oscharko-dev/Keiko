@@ -3,6 +3,7 @@ import { recordJiraOperationActivity } from "../atlassian/jiraOperationActivity.
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
+import type { CodingWorkbenchRuntimeReadiness } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   CodingRuntimeMcpServerUnavailableError,
   CodingRuntimeRetryBindingChangedError,
@@ -306,10 +307,13 @@ export function requireRunMcpServers(
   definitions: readonly McpServerDefinition[] | undefined,
   selection: readonly string[] | undefined,
   predecessor: CodingRunRetryPredecessor | undefined,
+  policy: CodingWorkbenchRuntimeReadiness["configuredMcpSelection"],
 ): void {
   const identities = predecessor === "unrecorded" ? predecessor : predecessor?.mcpServers;
   const { missing, changed } = unavailableRunMcpServers(definitions ?? [], selection, identities);
   if (changed.length > 0) throw new CodingRuntimeRetryBindingChangedError();
+  if (policy === "unavailable" && (selection?.length ?? 0) > 0)
+    throw new CodingRuntimeMcpServerUnavailableError("mcp-runtime-unsupported");
   if (missing.length > 0) throw new CodingRuntimeMcpServerUnavailableError();
 }
 

@@ -23,6 +23,8 @@ const BUILT_PACKAGE_PROVIDERS = [
 const NPM_RUN = /\bnpm run(?:-script)?(?:\s+-s)?\s+([\w:.-]+)/gu;
 const NPM_TEST = /\bnpm (?:test|t)\b/u;
 const CODE_EXTENSION = /\.(?:mjs|cjs|js|ts|mts)$/u;
+const DIRECT_NPM_RUN = /^npm run(?:-script)?(?:\s+-s)?\s+([\w:.-]+)$/u;
+const AND_CHAIN_TOKEN = /"(?:\\.|[^"\\])*"|'[^']*'|&&|[^"'\\&;|()\r\n`<>#$]+/gu;
 
 export function rootPackageScripts(root = process.cwd()) {
   return JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts ?? {};
@@ -50,6 +52,52 @@ export function providesBuiltPackages(command, scripts = rootPackageScripts(), d
   return nested.some(
     (script) => typeof script === "string" && providesBuiltPackages(script, scripts, depth + 1),
   );
+}
+
+// Only a standalone npm invocation can prove an in-step build. npm's simple && chains
+// run left-to-right and fail fast. Shell constructs outside that subset give no build credit.
+function failFastNpmCommands(script) {
+  const tokens = script.match(AND_CHAIN_TOKEN);
+  if (tokens?.join("") !== script) return [script];
+  const commands = [];
+  let command = "";
+  for (const token of tokens) {
+    if (token === "&&") {
+      commands.push(command.trim());
+      command = "";
+    } else {
+      command += token;
+    }
+  }
+  return [...commands, command.trim()];
+}
+
+function inspectNpmBuildOrder(command, scripts, missing, built, active) {
+  if (command === "node scripts/build-packages.mjs") return true;
+  if (command === "node scripts/clean.mjs") return false;
+  const name = DIRECT_NPM_RUN.exec(command)?.[1];
+  const script = name === undefined ? undefined : scripts[name];
+  if (typeof script !== "string") {
+    if (!built) {
+      missing.push(
+        ...repositoryScriptsIn(command, scripts).filter((entry) => importGraphReachesDist(entry)),
+      );
+    }
+    return built;
+  }
+  if (active.has(name)) throw new Error(`recursive npm script: ${name}`);
+  const nested = new Set(active).add(name);
+  return failFastNpmCommands(script).reduce(
+    (available, subcommand) =>
+      inspectNpmBuildOrder(subcommand, scripts, missing, available, nested),
+    built,
+  );
+}
+
+export function unbuiltPackageConsumersIn(command, scripts = rootPackageScripts()) {
+  const missing = [];
+  inspectNpmBuildOrder(String(command ?? "").trim(), scripts, missing, false, new Set());
+  return missing;
 }
 
 function isRegularFile(path) {

@@ -32,6 +32,12 @@ import {
   discoverNpmLaneOpenCode,
   type DevLaneOpenCodeDiscovery,
 } from "./devLanePortableCodingRuntime.js";
+import * as npmLane from "./devLanePortableCodingRuntime.js";
+import { createOpenCodeGatewayReadinessRegistry } from "../coding-sidecar-gateway.js";
+import {
+  createSharedOpenCodeRuntimeDiscovery,
+  resolveProductionOpenCodeActivation,
+} from "./productionOpenCodeActivation.js";
 import type { NpmLaneRuntimeApproval } from "./npmLaneRuntimeApprovals.js";
 import {
   OPENCODE_RUNTIME_APPROVAL_FILE,
@@ -214,6 +220,18 @@ function discover(
   });
 }
 
+function withTestPins(
+  discoverWithHost: typeof discoverNpmLaneOpenCode,
+  signer: OpenCodeRuntimeApprovalTrustedKey,
+): typeof discoverNpmLaneOpenCode {
+  return (host) =>
+    discoverWithHost({
+      ...host,
+      npmLaneApprovals: { "macos-arm64": COMPILED },
+      runtimeApprovalTrustedKeys: [signer],
+    });
+}
+
 function admissionLines(log: ReturnType<typeof createBufferedServerLogSink>): unknown[] {
   return log.events
     .filter((event) => event.op === "coding-runtime.signed-runtime-admission")
@@ -254,10 +272,100 @@ describe("owner-signed OpenCode runtime admission", () => {
     });
     expect(openCodeContractVersion(NEWER_VERSION)).toBe(OPENCODE_PINNED_VERSION);
     expect(admissionLines(log)).toMatchObject([
-      { correlationId: "discover-1", outcome: "admitted" },
+      {
+        correlationId: "discover-1",
+        outcome: "admitted",
+        target: "macos-arm64",
+        upstreamVersion: NEWER_VERSION,
+      },
     ]);
-    expect(JSON.stringify(log.events)).not.toContain(NEWER_VERSION);
+    expect(JSON.stringify(log.events)).not.toContain(target.runtimeRoot);
   });
+
+  it("correlates the selected signed approval and the production runtime activation", () => {
+    const signer = owner();
+    const target = install();
+    placeApproval(target, signed(signer.privateKeyPem));
+    const log = createBufferedServerLogSink();
+    const realDiscovery = npmLane.discoverNpmLaneOpenCode;
+    const discoverNpm = vi
+      .spyOn(npmLane, "discoverNpmLaneOpenCode")
+      .mockImplementation(withTestPins(realDiscovery, signer.key));
+    try {
+      const discovery = createSharedOpenCodeRuntimeDiscovery()({
+        env: target.env,
+        platform: "darwin",
+        arch: "arm64",
+        activityLog: log,
+      });
+      expect(discovery.portable?.sidecar.summary.upstreamVersion).toBe(NEWER_VERSION);
+      const activation = log.events.find(
+        (event) => event.op === "coding-runtime.dev-lane.activated",
+      );
+      expect(activation?.correlationId).toMatch(/^[a-f0-9-]{36}$/u);
+      expect(admissionLines(log)).toMatchObject([
+        {
+          correlationId: activation?.correlationId,
+          outcome: "admitted",
+          target: "macos-arm64",
+          upstreamVersion: NEWER_VERSION,
+          keyId: signer.key.keyId,
+        },
+      ]);
+      expect(JSON.stringify(log.events)).not.toContain(target.runtimeRoot);
+    } finally {
+      discoverNpm.mockRestore();
+    }
+  });
+
+  it.each([
+    { env: {}, reason: "loopback-unavailable", outcome: "refused" },
+    { env: { KEIKO_UI_PORT: "1983", KEIKO_RUNTIME_PORT: "1984" }, outcome: "activated" },
+  ] as const)(
+    "correlates the final Workbench verdict $outcome with the selected signed approval",
+    ({ env, outcome, ...expected }) => {
+      const signer = owner();
+      const target = install();
+      placeApproval(target, signed(signer.privateKeyPem));
+      const log = createBufferedServerLogSink();
+      const realDiscovery = npmLane.discoverNpmLaneOpenCode;
+      const discoverNpm = vi
+        .spyOn(npmLane, "discoverNpmLaneOpenCode")
+        .mockImplementation(withTestPins(realDiscovery, signer.key));
+      try {
+        const activation = resolveProductionOpenCodeActivation({
+          env: { ...target.env, ...env },
+          platform: "darwin",
+          arch: "arm64",
+          activityLog: log,
+          runtimeStateDir: join(dirname(target.runtimeRoot), "fixture-state"),
+          runtimeEvidence: { observe: vi.fn() },
+          gatewayReadiness: createOpenCodeGatewayReadinessRegistry("native"),
+          resolveWorkspaceRoot: (): undefined => undefined,
+        });
+        expect(activation.unavailableReason).toBe(
+          "reason" in expected ? expected.reason : undefined,
+        );
+        expect(activation.runtimeVersion?.opencode).toBe(
+          outcome === "activated" ? NEWER_VERSION : undefined,
+        );
+        const selected = log.events.find(
+          (event) => event.op === "coding-runtime.signed-runtime-admission",
+        );
+        expect(selected?.correlationId).toMatch(/^[a-f0-9-]{36}$/u);
+        const verdicts = log.events.filter(
+          (event) => event.op === "coding-runtime.workbench-activation",
+        );
+        expect(verdicts).toMatchObject([
+          { correlationId: selected?.correlationId, extra: { outcome, ...expected } },
+        ]);
+        if (outcome === "activated") expect(verdicts[0]?.extra).not.toHaveProperty("reason");
+        expect(JSON.stringify(log.events)).not.toContain(target.runtimeRoot);
+      } finally {
+        discoverNpm.mockRestore();
+      }
+    },
+  );
 
   it("judges a package without an approval exactly as before and logs nothing", () => {
     const log = createBufferedServerLogSink();
@@ -283,8 +391,17 @@ describe("owner-signed OpenCode runtime admission", () => {
     // A signature alone never makes a version approved: its bytes must verify too, and the
     // evidence says so instead of recording an admission the package never earned.
     expect(isApprovedOpenCodeRuntimeVersion(NEWER_VERSION)).toBe(false);
+    const approvalFile = readFileSync(join(target.runtimeRoot, OPENCODE_RUNTIME_APPROVAL_FILE));
     expect(admissionLines(log)).toMatchObject([
-      { correlationId: "discover-1", outcome: "refused", reason: "package-unverified" },
+      {
+        correlationId: "discover-1",
+        outcome: "refused",
+        reason: "package-unverified",
+        keyId: signer.key.keyId,
+        approvalSha256: createHash("sha256").update(approvalFile).digest("hex"),
+        target: "macos-arm64",
+        upstreamVersion: NEWER_VERSION,
+      },
     ]);
   });
 
@@ -381,6 +498,7 @@ describe("owner-signed OpenCode runtime admission", () => {
   // runs, so a copy ranked below it is never read; each verdict names the approval it is about.
   it("never reads a copy ranked below the one that runs, and names each verdict's approval", () => {
     const signer = owner();
+    const supersededSigner = owner();
     const target = install();
     nestedCopy(target, NEWER_EXECUTABLE);
     const nestedApproval = join(
@@ -392,18 +510,25 @@ describe("owner-signed OpenCode runtime admission", () => {
       OPENCODE_RUNTIME_APPROVAL_FILE,
     );
     write(nestedApproval, JSON.stringify(signed(signer.privateKeyPem)));
-    placeApproval(target, signed(signer.privateKeyPem));
+    placeApproval(target, signed(supersededSigner.privateKeyPem));
     // The lower-ranked copy's payload no longer verifies; it must not matter, and is not read.
     write(join(target.runtimeRoot, "opencode-compatible", "planted.txt"), "planted");
     const log = createBufferedServerLogSink();
-    expect(discover(target, [signer.key], log).outcome).toBe("activated");
+    expect(discover(target, [signer.key, supersededSigner.key], log).outcome).toBe("activated");
     const lines = admissionLines(log);
     expect(lines).toEqual([
-      expect.objectContaining({ outcome: "admitted", keyId: signer.key.keyId }),
+      expect.objectContaining({
+        outcome: "admitted",
+        keyId: signer.key.keyId,
+        target: "macos-arm64",
+        upstreamVersion: NEWER_VERSION,
+      }),
       expect.objectContaining({
         outcome: "refused",
         reason: "package-superseded",
-        keyId: signer.key.keyId,
+        keyId: supersededSigner.key.keyId,
+        target: "macos-arm64",
+        upstreamVersion: NEWER_VERSION,
       }),
     ]);
     // The digest of each installed file's exact bytes, as `sha256sum` reports it.
@@ -546,7 +671,10 @@ describe("owner-signed OpenCode runtime admission", () => {
       outcome: "refused",
       reason: "payload-tampered",
     });
-    expect(admissionLines(log)).toMatchObject([{ outcome: "refused", reason }]);
+    const lines = admissionLines(log);
+    expect(lines).toMatchObject([{ outcome: "refused", reason }]);
+    for (const field of ["keyId", "approvalSha256", "target", "upstreamVersion"])
+      expect(lines[0]).not.toHaveProperty(field);
     expect(isApprovedOpenCodeRuntimeVersion(NEWER_VERSION)).toBe(false);
   });
 

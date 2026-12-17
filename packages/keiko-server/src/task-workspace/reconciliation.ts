@@ -34,7 +34,6 @@ import type {
   WorkspaceReconciliationFacts,
   WorkspaceReconciliationOutcome,
   WorkspaceReconciliationReport,
-  WorkspaceReconciliationStatus,
 } from "@oscharko-dev/keiko-contracts";
 import {
   TASK_WORKSPACE_SCHEMA_VERSION,
@@ -44,6 +43,8 @@ import {
   reconciliationRequiresRecoveryFlag,
   resolveActiveRestoration,
   validateTaskWorkspaceTransition,
+  type WorkspaceRunHoldObservation,
+  type WorkspaceRunHoldReason,
 } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 import { deriveRepositoryId } from "./naming.js";
 import { inspectManagedGitdirIdentityOutcome, managedIdentityDriftFor } from "./gitdir-identity.js";
@@ -56,7 +57,7 @@ import {
   recordWorkspaceLifecycle,
   runWithWorkspaceLifecycleFailureLogging,
 } from "./activity-log.js";
-import { asRepositoryUnreachable, TaskWorkspaceError } from "./errors.js";
+import { asRepositoryUnreachable, TaskWorkspaceError, WorkspaceRunHoldError } from "./errors.js";
 import { buildWorkspaceEvent, WORKSPACE_LIFECYCLE_EVIDENCE_KIND } from "./evidence.js";
 import type {
   WorkspaceReconciliationService,
@@ -77,9 +78,8 @@ interface ReconcileCtx {
   readonly parentCorrelationId?: string | undefined;
   // The server's write guard (parallel Workbenches, 2026-12-12), when the pass runs on request.
   readonly admit?: WorkspaceWriteAdmission | undefined;
-  // The rows of THIS live pass a running Coding run holds: left as the run admitted them and
-  // reported `run-owned`, never carried forward as unverifiable.
-  readonly runOwned?: Set<string>;
+  // Hold evidence belongs to this live report. The durable workspace rows stay as they were.
+  readonly heldObservations?: Map<string, WorkspaceRunHoldObservation>;
 }
 
 // The result of reconciling a single instance: the freshly persisted record plus the pure outcome.
@@ -541,10 +541,10 @@ async function consultRepository(
 
 function entryFromInstance(
   instance: WorkspaceInstance,
-  runOwned = false,
+  heldObservation?: WorkspaceRunHoldObservation,
 ): WorkspaceReconciliationEntry {
   return deriveReconciliationEntry({
-    ...(runOwned ? { runOwned } : {}),
+    ...(heldObservation === undefined ? {} : { heldObservation }),
     workspaceId: instance.workspaceId,
     taskId: instance.taskId,
     lifecycleState: instance.lifecycleState,
@@ -590,7 +590,7 @@ function buildReport(
   clearDangling: boolean,
 ): WorkspaceReconciliationReport {
   const entries = instances.map((instance) =>
-    entryFromInstance(instance, ctx.runOwned?.has(instance.workspaceId) === true),
+    entryFromInstance(instance, ctx.heldObservations?.get(instance.workspaceId)),
   );
   const pointer = ctx.deps.activePointerStore.get();
   const restoration = resolveActiveRestoration(
@@ -628,7 +628,7 @@ async function reconcileImpl(
   repositoryRoot: string | undefined,
   correlationId: string | undefined,
 ): Promise<WorkspaceReconciliationReport> {
-  const ctx = { ...operationCtx, runOwned: new Set<string>() };
+  const ctx = { ...operationCtx, heldObservations: new Map<string, WorkspaceRunHoldObservation>() };
   const instances = instancesFor(ctx.deps, repositoryRoot);
   const byRepo = new Map<string, WorkspaceInstance[]>();
   for (const instance of instances) {
@@ -838,45 +838,43 @@ async function reconcileOneOrCarryForward(
           // honestly: the carried entry reports health `unknown` — this pass could not verify the
           // row — without persisting a drift that was not observed (#3376 review).
           if (gathered === undefined) return carriedForward(fresh);
-          // A row a Workbench's run uses is not rewritten under it: it stays as the run admitted it
-          // and the report says the run holds it. Busy is a state, not an unverifiable row.
-          if (!writeAdmitted(ctx, fresh, nowMs)) return runHeldRow(ctx, fresh, gathered);
+          const hold = workspaceWriteHold(ctx, fresh);
+          if (hold !== undefined) return runHeldRow(ctx, fresh, gathered, nowMs, hold);
           return reconcileWithContext(ctx, gathered, fresh, nowMs, correlationId).instance;
         },
       ),
   );
 }
 
-// What a live run's own work can do to its worktree: move HEAD, leave uncommitted changes, hold a
-// lock. A row a live run holds that the live facts classify only this way is `run-owned`.
-const RUN_OWNED_LIVE_STATUSES: ReadonlySet<WorkspaceReconciliationStatus> = new Set([
-  "healthy",
-  "drifted",
-  "locked",
-]);
-
-/**
- * The report row of a workspace a live run holds: nothing is written under the run. A live
- * verdict a run's work cannot explain (the worktree gone, an escaped path, a broken pointer) is
- * reported as observed, so `run-owned` never hides a broken binding; anything else is the run's
- * state and the row stands as the run admitted it.
- */
+/** Keep the durable row while the report carries the observed binding and exact hold. */
 function runHeldRow(
   ctx: ReconcileCtx,
   fresh: WorkspaceInstance,
   gathered: FactsAndHead,
+  startedAtMs: number,
+  reason: WorkspaceRunHoldReason,
 ): WorkspaceInstance {
-  const live = classifyWorkspaceReconciliation(gathered.facts);
-  if (RUN_OWNED_LIVE_STATUSES.has(live.status)) {
-    ctx.runOwned?.add(fresh.workspaceId);
-    return fresh;
-  }
-  return {
-    ...fresh,
-    health: reconciliationHealth(live.status),
-    driftMarkers: live.driftMarkers,
-    recoveryHints: live.recoveryHints,
+  // The write is already blocked. An advisory lock must not hide a broken binding in the report.
+  const heldObservation = {
+    reason,
+    outcome: classifyWorkspaceReconciliation({ ...gathered.facts, lockedByOtherActor: false }),
   };
+  ctx.heldObservations?.set(fresh.workspaceId, heldObservation);
+  const entry = entryFromInstance(fresh, heldObservation);
+  logWorkspaceLifecycle(ctx.deps, {
+    operation: "reconcile",
+    outcome: "blocked",
+    workspaceId: fresh.workspaceId,
+    taskId: fresh.taskId,
+    correlationId: ctx.correlationId,
+    parentCorrelationId: ctx.parentCorrelationId,
+    attempt: 1,
+    durationMs: Math.max(0, ctx.deps.now() - startedAtMs),
+    worktreeCount: gathered.worktreeCount,
+    errorCode: "RUN_ACTIVE",
+    driftMarker: entry.status === "run-owned" ? undefined : entry.driftMarkers[0],
+  });
+  return fresh;
 }
 
 /**
@@ -885,26 +883,16 @@ function runHeldRow(
  * Workbench's run uses the workspace) is a fact about this row, logged once, never a failed pass;
  * any other error still fails the row.
  */
-function writeAdmitted(ctx: ReconcileCtx, instance: WorkspaceInstance, nowMs: number): boolean {
-  if (ctx.admit === undefined) return true;
+function workspaceWriteHold(
+  ctx: ReconcileCtx,
+  instance: WorkspaceInstance,
+): WorkspaceRunHoldReason | undefined {
   try {
-    ctx.admit({ kind: "workspace-transition", workspaceId: instance.workspaceId });
-    return true;
+    ctx.admit?.({ kind: "workspace-transition", workspaceId: instance.workspaceId });
+    return undefined;
   } catch (error) {
     if (!(error instanceof TaskWorkspaceError) || error.code !== "RUN_ACTIVE") throw error;
-    logWorkspaceLifecycle(ctx.deps, {
-      operation: "reconcile",
-      outcome: "blocked",
-      workspaceId: instance.workspaceId,
-      taskId: instance.taskId,
-      correlationId: ctx.correlationId,
-      parentCorrelationId: ctx.parentCorrelationId,
-      attempt: 1,
-      durationMs: Math.max(0, ctx.deps.now() - nowMs),
-      worktreeCount: 1,
-      errorCode: error.code,
-    });
-    return false;
+    return error instanceof WorkspaceRunHoldError ? error.reason : "runtime-slot-held";
   }
 }
 

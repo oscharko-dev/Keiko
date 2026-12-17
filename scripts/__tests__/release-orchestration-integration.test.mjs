@@ -139,8 +139,10 @@ describe("release orchestration integration (#3548, ADR-0177 D9)", () => {
     expect(release.on).toStrictEqual({ workflow_dispatch: null });
     expect(release.jobs.publish.needs).toStrictEqual([
       "authorize",
+      "stage-npm-root",
       "qualify-customer-shape",
       "native-boundary",
+      "qualify-npm-runtime",
     ]);
   });
 });

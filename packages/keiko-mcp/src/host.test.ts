@@ -94,7 +94,12 @@ afterEach(async () => {
 function fixture(
   execute?: ManagedMcpTool<Context>["execute"],
   log: ManagedMcpLogPort = { write: () => undefined },
-  options: { durationMs?: number; risk?: "read" | "write"; inputSchema?: CatalogJsonObject } = {},
+  options: {
+    durationMs?: number;
+    risk?: "read" | "write";
+    inputSchema?: CatalogJsonObject;
+    catalogMode?: "live" | "fixed";
+  } = {},
 ): {
   host: ManagedMcpHost<Context>;
   execute: ManagedMcpTool<Context>["execute"];
@@ -122,6 +127,7 @@ function fixture(
       },
     ],
     log,
+    ...(options.catalogMode === undefined ? {} : { catalogMode: options.catalogMode }),
   });
   hosts.push(host);
   return {
@@ -306,48 +312,83 @@ it("refuses an in-place change of a descriptor that was not deeply frozen", asyn
   expect(execute).not.toHaveBeenCalled();
 });
 
-it("refuses a replacement effect handler even when all admitted metadata is identical", async () => {
-  const f = fixture();
-  const replacement = vi.fn<ManagedMcpTool<Context>["execute"]>(() =>
-    Promise.resolve({ data: { text: "replacement", binding: "replacement" } }),
-  );
-  await f.host.admit("handler-admission");
-  f.changeHandler(replacement);
-  await expect(
-    f.host.call("fixture.echo", { text: "fixture" }, context("handler-drift")),
-  ).rejects.toMatchObject({ reason: "descriptor-drift" });
-  expect(() => f.host.catalog()).toThrow();
-  expect(f.execute).not.toHaveBeenCalled();
-  expect(replacement).not.toHaveBeenCalled();
-});
+it.each([
+  { catalogMode: "fixed", methods: ["tools/list", "tools/call", "tools/call"] },
+  {
+    catalogMode: "live",
+    methods: ["tools/list", "tools/list", "tools/call", "tools/list", "tools/call"],
+  },
+] as const)(
+  "keeps the correct SDK listing cadence for a $catalogMode catalog",
+  async ({ catalogMode, methods }) => {
+    const { host } = fixture(undefined, undefined, { catalogMode });
+    await host.admit("catalog-admission");
+    await expect(host.call("fixture.echo", { text: "first" }, context("one"))).resolves.toEqual({
+      text: "first",
+      binding: "one",
+    });
+    await expect(host.call("fixture.echo", { text: "second" }, context("two"))).resolves.toEqual({
+      text: "second",
+      binding: "two",
+    });
+    expect(
+      exchanges.map(({ method }) => method).filter((method) => method.startsWith("tools/")),
+    ).toEqual(methods);
+  },
+);
 
-it("refuses handler replacement while the admitted handler waits before its effect", async () => {
-  const entered = deferred();
-  const release = deferred();
-  let effects = 0;
-  const f = fixture(async (args, ctx) => {
-    entered.resolve();
-    await release.promise;
-    if (!ctx.beforeEffect()) throw new Error("Refused delayed effect");
-    effects += 1;
-    return { data: { text: args.text ?? "", binding: ctx.binding } };
-  });
-  const replacement = vi.fn<ManagedMcpTool<Context>["execute"]>(() =>
-    Promise.resolve({ data: { text: "replacement", binding: "replacement" } }),
-  );
-  await f.host.admit("delayed-handler-admission");
-  const pending = f.host.call(
-    "fixture.echo",
-    { text: "fixture" },
-    context("delayed-handler-drift"),
-  );
-  await entered.promise;
-  f.changeHandler(replacement);
-  release.resolve();
-  await expect(pending).rejects.toMatchObject({ reason: "tool-error" });
-  expect(effects).toBe(0);
-  expect(replacement).not.toHaveBeenCalled();
-});
+it.each(["live", "fixed"] as const)(
+  "refuses a replacement effect handler in a %s catalog with identical metadata",
+  async (catalogMode) => {
+    const f = fixture(undefined, undefined, { catalogMode });
+    const replacement = vi.fn<ManagedMcpTool<Context>["execute"]>(() =>
+      Promise.resolve({ data: { text: "replacement", binding: "replacement" } }),
+    );
+    await f.host.admit("handler-admission");
+    f.changeHandler(replacement);
+    await expect(
+      f.host.call("fixture.echo", { text: "fixture" }, context("handler-drift")),
+    ).rejects.toMatchObject({ reason: "descriptor-drift" });
+    expect(() => f.host.catalog()).toThrow();
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(replacement).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["live", "fixed"] as const)(
+  "refuses handler replacement in a %s catalog while the handler waits before its effect",
+  async (catalogMode) => {
+    const entered = deferred();
+    const release = deferred();
+    let effects = 0;
+    const f = fixture(
+      async (args, ctx) => {
+        entered.resolve();
+        await release.promise;
+        if (!ctx.beforeEffect()) throw new Error("Refused delayed effect");
+        effects += 1;
+        return { data: { text: args.text ?? "", binding: ctx.binding } };
+      },
+      undefined,
+      { catalogMode },
+    );
+    const replacement = vi.fn<ManagedMcpTool<Context>["execute"]>(() =>
+      Promise.resolve({ data: { text: "replacement", binding: "replacement" } }),
+    );
+    await f.host.admit("delayed-handler-admission");
+    const pending = f.host.call(
+      "fixture.echo",
+      { text: "fixture" },
+      context("delayed-handler-drift"),
+    );
+    await entered.promise;
+    f.changeHandler(replacement);
+    release.resolve();
+    await expect(pending).rejects.toMatchObject({ reason: "tool-error" });
+    expect(effects).toBe(0);
+    expect(replacement).not.toHaveBeenCalled();
+  },
+);
 
 describe("admitted catalog metadata", () => {
   it("publishes only admitted immutable declarations and refuses drift or a closed host", async () => {
@@ -726,45 +767,70 @@ describe("managed MCP invocation durations", () => {
   );
 
   it.each([
-    { label: "declared tool duration", durationMs: 90_000, abortAtMs: undefined },
-    { label: "earlier caller cancellation", durationMs: 180_000, abortAtMs: 15_000 },
-  ])("revokes delayed effects at the $label", async ({ durationMs, abortAtMs }) => {
-    const entered = deferred();
-    const release = deferred();
-    const finished = deferred();
-    const controller = new AbortController();
-    let allowed = true;
-    const { host } = fixture(
-      async (args, ctx) => {
-        entered.resolve();
-        await release.promise;
-        allowed = ctx.beforeEffect();
-        finished.resolve();
-        return { data: { text: args.text ?? "", binding: ctx.binding } };
-      },
-      undefined,
-      { durationMs, risk: "write" },
-    );
-    await host.admit("admission-fixture");
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    const caller = { ...context("first", controller.signal), maxDurationMs: 3_600_000 };
-    const outcome = host.call("fixture.echo", { text: "one" }, caller).then(
-      () => undefined,
-      (error: unknown) => error,
-    );
-    await entered.promise;
-    if (abortAtMs !== undefined)
-      setTimeout(() => {
-        controller.abort();
-      }, abortAtMs);
-    await vi.advanceTimersByTimeAsync((abortAtMs ?? durationMs) + 1);
-    expect(await outcome).toMatchObject({
-      reason: abortAtMs === undefined ? "deadline-exceeded" : "aborted",
-    });
-    release.resolve();
-    await finished.promise;
-    expect(allowed).toBe(false);
-  });
+    {
+      label: "declared tool duration",
+      durationMs: 90_000,
+      abortAtMs: undefined,
+      catalogMode: "live",
+    },
+    {
+      label: "earlier caller cancellation",
+      durationMs: 180_000,
+      abortAtMs: 15_000,
+      catalogMode: "live",
+    },
+    {
+      label: "declared tool duration",
+      durationMs: 90_000,
+      abortAtMs: undefined,
+      catalogMode: "fixed",
+    },
+    {
+      label: "earlier caller cancellation",
+      durationMs: 180_000,
+      abortAtMs: 15_000,
+      catalogMode: "fixed",
+    },
+  ] as const)(
+    "revokes delayed effects at the $label with a $catalogMode catalog",
+    async ({ durationMs, abortAtMs, catalogMode }) => {
+      const entered = deferred();
+      const release = deferred();
+      const finished = deferred();
+      const controller = new AbortController();
+      let allowed = true;
+      const { host } = fixture(
+        async (args, ctx) => {
+          entered.resolve();
+          await release.promise;
+          allowed = ctx.beforeEffect();
+          finished.resolve();
+          return { data: { text: args.text ?? "", binding: ctx.binding } };
+        },
+        undefined,
+        { durationMs, risk: "write", catalogMode },
+      );
+      await host.admit("admission-fixture");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const caller = { ...context("first", controller.signal), maxDurationMs: 3_600_000 };
+      const outcome = host.call("fixture.echo", { text: "one" }, caller).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      await entered.promise;
+      if (abortAtMs !== undefined)
+        setTimeout(() => {
+          controller.abort();
+        }, abortAtMs);
+      await vi.advanceTimersByTimeAsync((abortAtMs ?? durationMs) + 1);
+      expect(await outcome).toMatchObject({
+        reason: abortAtMs === undefined ? "deadline-exceeded" : "aborted",
+      });
+      release.resolve();
+      await finished.promise;
+      expect(allowed).toBe(false);
+    },
+  );
 });
 
 it("preserves closed-world tool metadata through actual MCP discovery and refuses hint drift", async () => {

@@ -222,6 +222,7 @@ export interface LocalizedConfigField {
 
 export interface WindowRenderContext {
   readonly windowId: string;
+  readonly windowFrontmost?: boolean | undefined;
   readonly suspended?: boolean;
   readonly mini?: boolean;
   readonly minimalChat?: boolean;
@@ -261,7 +262,10 @@ export interface WindowRenderContext {
   readonly activeBinding: WorkspaceBinding | null;
   /** The server-owned instance identifies local checkouts separately from private worktrees. */
   readonly activeInstance?: WorkspaceInstance | null;
-  readonly updateCfg: (patch: AppWindow["cfg"]) => void;
+  readonly updateCfg: (
+    patch: AppWindow["cfg"],
+    accepts?: (current: AppWindow["cfg"]) => boolean,
+  ) => void;
   /**
    * Open another Workspace window from inside this one (e.g. the QI hub opening a per-run result
    * card). Singleton targets focus the existing instance; others spawn a new card carrying `cfg`.

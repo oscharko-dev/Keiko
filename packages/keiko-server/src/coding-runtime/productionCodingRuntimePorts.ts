@@ -236,6 +236,8 @@ export interface ProductionRuntimeTurnPort {
         correlationId?: string,
       ) => Promise<readonly CodingWorkbenchCommand[] | undefined>)
     | undefined;
+  /** Read-only live status for a run's admitted mapped MCP servers. */
+  readonly listMcpServers?: OpenCodeMcpAuthorizationRunPort["listMcpServers"] | undefined;
   /** A native run's MCP servers and their OAuth authorization (#3903 AC3). */
   readonly mcpAuthorization?: OpenCodeMcpAuthorizationRunPort | undefined;
   /** The subagents and skills the run's runtime lists for the `@` and `$` menus (#3906). */
@@ -849,6 +851,7 @@ export function createOpenCodeRuntimeTurnPort(runPort: OpenCodeRunPort): Product
       ? {}
       : { listCommands: runPort.listCommands, admitCommand: runPort.admitCommand }),
     ...(runPort.listMentions === undefined ? {} : { listMentions: runPort.listMentions }),
+    listMcpServers: runPort.listMcpServers,
     ...(runPort.mcpAuthorization === undefined
       ? {}
       : { mcpAuthorization: runPort.mcpAuthorization }),
@@ -2192,8 +2195,17 @@ function runMcpAuthorization(
   const port = (runId: string): OpenCodeMcpAuthorizationRunPort | undefined =>
     runs.get(runId)?.turnPort.mcpAuthorization;
   return {
-    listMcpServers: (runId, correlationId) =>
-      port(runId)?.listMcpServers(runId, correlationId) ?? Promise.resolve(undefined),
+    listMcpServers: (
+      runId,
+      correlationId,
+    ): ReturnType<OpenCodeMcpAuthorizationRunPort["listMcpServers"]> => {
+      const turnPort = runs.get(runId)?.turnPort;
+      return (
+        turnPort?.listMcpServers?.(runId, correlationId) ??
+        turnPort?.mcpAuthorization?.listMcpServers(runId, correlationId) ??
+        Promise.resolve(undefined)
+      );
+    },
     startMcpAuthorization: (runId, server, correlationId) =>
       port(runId)?.startMcpAuthorization(runId, server, correlationId) ??
       Promise.resolve({ outcome: "refused", reason: "unavailable" }),

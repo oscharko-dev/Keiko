@@ -25,6 +25,7 @@ import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js
 import type { ConversationMemoryRuntimeContext } from "./memory-conversation-context.js";
 import { captureSalientFromTurn } from "./memory-salience.js";
 import { createInMemoryUiStore, type UiStore } from "./store/index.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const directories: string[] = [];
 const vaults: MemoryVaultStore[] = [];
@@ -40,7 +41,7 @@ afterEach(() => {
   for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function fixture(): {
+function fixture(store = withMemoryAllowed(createInMemoryUiStore())): {
   readonly deps: UiHandlerDeps;
   readonly vault: MemoryVaultStore;
   readonly context: ConversationMemoryRuntimeContext;
@@ -50,7 +51,6 @@ function fixture(): {
   directories.push(dir);
   const vault = createMemoryVault({ memoryDir: dir, redactString: (value) => value });
   vaults.push(vault);
-  const store = createInMemoryUiStore();
   stores.push(store);
   const model = vi.fn().mockResolvedValue({
     content: JSON.stringify({
@@ -166,6 +166,17 @@ describe("chat memory switches", () => {
     expect(disabled.context.enabled).toBe(false);
     expect(disabled.context.memories).toEqual([]);
     expect(suppliedMemoryText(disabled).trim()).toBe("");
+  });
+
+  it("neither recalls nor captures for a Chat that asks while the person never decided", async () => {
+    const { deps, vault, context } = fixture(createInMemoryUiStore());
+    seed(vault, context);
+    const recalled = await buildMemoryResult(chatRequest("What cups do I prefer?"), deps, context);
+    expect(recalled.context.enabled).toBe(false);
+    expect(suppliedMemoryText(recalled).trim()).toBe("");
+    expect(await collectMemoryActions(deps, chatRequest(REMEMBER), context)).toMatchObject([
+      { kind: "rejected", reason: "memory-off-person" },
+    ]);
   });
 
   it("preserves the Chat's own opt-out with both central switches on", async () => {

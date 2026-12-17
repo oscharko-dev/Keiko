@@ -15,6 +15,11 @@ import { UNINSTALL_JOURNAL_FILE } from "./uninstall-journal.js";
 import { isProcessAlive, isProcessId } from "@oscharko-dev/keiko-security/process-scope";
 import { isKeikoUiLaunchId } from "@oscharko-dev/keiko-contracts/runtime/ui-launch";
 import {
+  isMemoryAuditDayId,
+  isMemoryAuditScopeFile,
+  MEMORY_AUDIT_NAMESPACE,
+} from "@oscharko-dev/keiko-contracts/runtime/evidence";
+import {
   isOperatorCapabilityFileName,
   operatorCapabilityStagingFileNameIn,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
@@ -1168,7 +1173,40 @@ const toolResultsSubtree: OwnedSubtree = {
   childSubtree: NO_CHILD,
 };
 
+const evidenceGuardsSubtree: OwnedSubtree = {
+  category: "evidence",
+  whole: false,
+  ownsFile: (name): boolean => name === ".manifest-reclaim.sqlite",
+  childSubtree: NO_CHILD,
+};
+
+const privateEvidenceSubtree: OwnedSubtree = {
+  category: "evidence",
+  whole: false,
+  ownsFile: (): boolean => false,
+  childSubtree: (name) => (name === "guards" ? evidenceGuardsSubtree : undefined),
+};
+
+function memoryAuditDaySubtree(day: string): OwnedSubtree | undefined {
+  if (!isMemoryAuditDayId(day)) return undefined;
+  return {
+    category: "evidence",
+    whole: false,
+    ownsFile: (name) => isMemoryAuditScopeFile(name, day),
+    childSubtree: (name) => (name === ".keiko" ? privateEvidenceSubtree : undefined),
+  };
+}
+
+const memoryAuditSubtree: OwnedSubtree = {
+  category: "evidence",
+  whole: false,
+  ownsFile: (): boolean => false,
+  childSubtree: memoryAuditDaySubtree,
+};
+
 function evidenceChildSubtree(name: string): OwnedSubtree | undefined {
+  if (name === MEMORY_AUDIT_NAMESPACE) return memoryAuditSubtree;
+  if (name === ".keiko") return privateEvidenceSubtree;
   if (name === QI_SUBDIR) return qiSubtree;
   if (name === FIGMA_VAULT_SUBDIR) return figmaVaultSubtree;
   if (name === TOOL_RESULTS_SUBDIR) return toolResultsSubtree;

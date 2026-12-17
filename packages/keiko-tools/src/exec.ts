@@ -1219,6 +1219,9 @@ interface SpawnTarget {
     | undefined;
 }
 
+// Planning admits the policy, executable and cwd. Windows custody starts only with a reserved slot.
+type SpawnPlan = SpawnTarget | { readonly prepareStep: () => SpawnTarget | Promise<SpawnTarget> };
+
 /** One command's wall-time. Only the asynchronous Windows step opts into pre-spawn timing. */
 class WindowsStepDeadline {
   private readonly start = globalThis.performance.now();
@@ -1387,7 +1390,7 @@ function resolveSpawnTarget(
   executable: HostExecutable,
   cwd: string,
   deadline: WindowsStepDeadline,
-): SpawnTarget | Promise<SpawnTarget> {
+): SpawnPlan {
   switch (deps.policy.network) {
     case "inherit":
       if (deps.policy.filesystem === "execution-root") {
@@ -1437,7 +1440,7 @@ function resolveIsolatedSpawnTarget(
   executable: HostExecutable,
   cwd: string,
   deadline: WindowsStepDeadline,
-): SpawnTarget | Promise<SpawnTarget> {
+): SpawnPlan {
   const platform = deps.platform ?? process.platform;
   const probed = deps.sandboxAvailability ?? probeBackends(deps.processEnv, platform);
   // The Windows backend is exactly the presence of the pinned supervisor (#4496).
@@ -1452,17 +1455,7 @@ function resolveIsolatedSpawnTarget(
       platform,
       executionHome,
     });
-    if (executionHome === undefined) return target;
-    if (target instanceof Promise) {
-      return target.then(
-        (prepared) => ({ ...prepared, executionHome }),
-        (error: unknown) => {
-          releaseExecutionHome(deps, cwd, executionHome);
-          throw error;
-        },
-      );
-    }
-    return { ...target, executionHome };
+    return executionHome === undefined ? target : { ...target, executionHome };
   } catch (error) {
     releaseExecutionHome(deps, cwd, executionHome);
     throw error;
@@ -1499,7 +1492,8 @@ function releaseExecutionHome(
 }
 
 // What a target prepared before its run started: the execution home and the supervisor copy.
-function releaseSpawnTarget(deps: RunCommandDeps, cwd: string, target: SpawnTarget): void {
+function releaseSpawnTarget(deps: RunCommandDeps, cwd: string, target: SpawnPlan): void {
+  if ("prepareStep" in target) return;
   releaseExecutionHome(deps, cwd, target.executionHome);
   target.windowsStep?.release();
 }
@@ -1515,7 +1509,7 @@ function planIsolatedSpawnTarget(
     readonly platform: NodeJS.Platform;
     readonly executionHome: string | undefined;
   },
-): SpawnTarget | Promise<SpawnTarget> {
+): SpawnPlan {
   const { availability, executionHome, platform } = host;
   const decision = planIsolatedRun(
     {
@@ -1552,20 +1546,28 @@ function windowsStepTarget(
   decision: Extract<ReturnType<typeof planIsolatedRun>, { kind: "wrapped" }>,
   cwd: string,
   deadline: WindowsStepDeadline,
-): SpawnTarget | Promise<SpawnTarget> {
+): SpawnPlan {
   const supervisor = deps.windowsStepSupervisor;
   if (supervisor === undefined) {
     throw new CommandDeniedError("the Windows step supervisor is unavailable", input.command);
   }
-  if (supervisor.prepare === undefined) {
-    return bindWindowsStepTarget(input, deps, executable, decision, supervisor);
+  const prepare = supervisor.prepare;
+  if (prepare === undefined) {
+    return {
+      prepareStep: () => bindWindowsStepTarget(input, deps, executable, decision, supervisor),
+    };
   }
-  return prepareWindowsStepTarget(input, deps, cwd, deadline, supervisor.prepare, (prepared) =>
-    bindWindowsStepTarget(input, deps, hostExecutable(input, deps), decision, {
-      ...supervisor,
-      acquire: prepared.acquire,
-    }),
-  );
+  // An ordinary verification shares one wall clock across slot wait, custody and execution.
+  deadline.beginPreparation();
+  return {
+    prepareStep: () =>
+      prepareWindowsStepTarget(input, deps, cwd, deadline, prepare, (prepared) =>
+        bindWindowsStepTarget(input, deps, hostExecutable(input, deps), decision, {
+          ...supervisor,
+          acquire: prepared.acquire,
+        }),
+      ),
+  };
 }
 
 async function prepareWindowsStepTarget(
@@ -1578,7 +1580,8 @@ async function prepareWindowsStepTarget(
 ): Promise<SpawnTarget> {
   let prepared: PreparedWindowsStepSupervisorCopy | undefined;
   try {
-    prepared = await prepare(deadline.beginPreparation());
+    deadline.check();
+    prepared = await prepare(deadline.signal);
     deadline.check();
     // Custody waits on Windows subprocesses. No workspace or toolchain grant can cross that wait.
     if (resolveCwd(deps, input.cwd) !== cwd) {
@@ -1786,6 +1789,7 @@ interface RunState {
   childProcessError: Error | undefined;
   timer: NodeJS.Timeout | undefined;
   graceTimer: NodeJS.Timeout | undefined;
+  escalationAt: number | undefined;
   // The grace timer hands the raw-pid escalation to the check phase. This gives libuv one poll
   // phase to publish an exit observed while synchronous taskkill blocked the event loop, before we
   // decide whether that pid still belongs to this child.
@@ -1809,6 +1813,8 @@ interface WindowsStepState {
   control: Writable | undefined;
   answers: Readable | undefined;
   completion: WindowsStepCompletion | undefined;
+  stopCleanup?:
+    { readonly originalEscalationAt: number; readonly reason: "abort" | "timeout" } | undefined;
 }
 
 interface WindowsStepCompletion {
@@ -1949,12 +1955,7 @@ function retainedCounts(
 
 function cleanup(state: RunState, signal: AbortSignal): void {
   disarmCommandTriggers(state, signal);
-  if (state.graceTimer !== undefined) {
-    clearTimeout(state.graceTimer);
-  }
-  if (state.graceImmediate !== undefined) {
-    clearImmediate(state.graceImmediate);
-  }
+  disarmTerminationEscalation(state);
   state.windowsTerminationReservation?.release();
   state.windowsStep?.release();
   // Remove the ephemeral HOME exactly once, on whichever settle path fires first (C5).
@@ -2042,31 +2043,8 @@ function terminate(
   // Disarm the competing triggers now that the terminal cause is fixed: the timeout timer must not
   // later rewrite an abort into CommandTimeoutError, and the abort listener must not re-enter.
   disarmCommandTriggers(state, input.signal);
-  const killDeps: KillGroupDeps = {
-    platform: deps.platform ?? process.platform,
-    processEnv: deps.processEnv,
-    killWindowsTree:
-      deps.killWindowsTree ?? state.windowsTerminationReservation?.kill ?? nodeWindowsTreeKill,
-  };
-  state.graceTimer = setTimeout(() => {
-    // taskkill is synchronous. If it occupied the event loop past this deadline, Windows may have
-    // completed the child and queued libuv's exit notification while the timer was also overdue.
-    // A direct timer callback would run before the poll phase can update exitCode/signalCode, then
-    // taskkill the now-unowned raw pid a second time. Handoff to the check phase so that queued
-    // process-exit work is observed first; the identity guard is re-evaluated only there.
-    state.graceImmediate = setImmediate(() => {
-      state.graceImmediate = undefined;
-      if (childExited(child, state)) {
-        return;
-      }
-      // Report the escalation's OWN verified disposition. Dropping it left the one step that only
-      // runs when the child ignored SIGTERM with no evidence at all.
-      const escalated = killGroup(child, "SIGKILL", killDeps);
-      reportTermination(input, deps, reason, child.pid, escalated, escalated);
-    });
-    state.graceImmediate.unref();
-  }, deps.policy.terminationGraceMs);
-  state.graceTimer.unref();
+  const escalationAt = globalThis.performance.now() + deps.policy.terminationGraceMs;
+  armTerminationEscalation(child, deps, state, input, reason, escalationAt);
   // The SAME guard the SIGKILL escalation below carries, and for the same reason — it was missing
   // here. `state.settled` is set at 'close', but Node releases the child handle at 'exit', and
   // 'data' events keep arriving in the window between the two. An output-cap trigger firing in that
@@ -2078,8 +2056,51 @@ function terminate(
   // deliberately did not signal, which is a different fact from a tree-kill that failed.
   const disposition = childExited(child, state)
     ? "not-attempted"
-    : firstTermination(child, state, killDeps);
+    : firstTermination(child, state, terminationKillDeps(deps, state));
   reportTermination(input, deps, reason, child.pid, disposition);
+}
+
+function terminationKillDeps(deps: RunCommandDeps, state: RunState): KillGroupDeps {
+  return {
+    platform: deps.platform ?? process.platform,
+    processEnv: deps.processEnv,
+    killWindowsTree:
+      deps.killWindowsTree ?? state.windowsTerminationReservation?.kill ?? nodeWindowsTreeKill,
+  };
+}
+
+function disarmTerminationEscalation(state: RunState): void {
+  clearTimeout(state.graceTimer);
+  clearImmediate(state.graceImmediate);
+  state.graceTimer = undefined;
+  state.graceImmediate = undefined;
+  state.escalationAt = undefined;
+}
+
+function armTerminationEscalation(
+  child: ChildProcess,
+  deps: RunCommandDeps,
+  state: RunState,
+  input: RunCommandInput,
+  reason: CommandTerminationReason,
+  escalationAt: number,
+): void {
+  state.escalationAt = escalationAt;
+  const remaining = Math.max(0, Math.ceil(escalationAt - globalThis.performance.now()));
+  state.graceTimer = setTimeout(() => {
+    state.graceTimer = undefined;
+    // A synchronous taskkill may have queued exit while the timer was overdue. Wait for the
+    // check phase to revalidate the handle before any escalation can act on its PID.
+    state.graceImmediate = setImmediate(() => {
+      state.graceImmediate = undefined;
+      state.escalationAt = undefined;
+      if (childExited(child, state)) return;
+      const escalated = killGroup(child, "SIGKILL", terminationKillDeps(deps, state));
+      reportTermination(input, deps, reason, child.pid, escalated, escalated);
+    });
+    state.graceImmediate.unref();
+  }, remaining);
+  state.graceTimer.unref();
 }
 
 // A Windows step is ended through its supervisor, which terminates the whole job, reaps it and
@@ -2363,6 +2384,7 @@ function createRunState(
     childProcessError: undefined,
     timer: undefined,
     graceTimer: undefined,
+    escalationAt: undefined,
     graceImmediate: undefined,
     onAbort: undefined,
     home,
@@ -2579,25 +2601,64 @@ function observeWindowsStep(ctx: ExecContext): void {
 }
 
 function acceptWindowsStepResponse(ctx: ExecContext, step: WindowsStepState): void {
-  if (ctx.state.settled || ctx.state.terminalReason !== undefined || step.completion !== undefined)
-    return;
+  if (ctx.state.settled || step.completion !== undefined) return;
   const answer = step.responses.answer();
-  if (answer.kind === "prepared" || answer.kind === "malformed") {
-    decideWindowsStepLaunch(ctx, step, answer.kind);
+  if (step.stopCleanup !== undefined) {
+    if (answer.kind !== "reaped") restoreStopEscalation(ctx, step);
     return;
   }
-  if (
-    answer.kind !== "reaped" ||
-    ctx.deadline.remaining() === undefined ||
-    ctx.deadline.failure() !== undefined
-  )
+  if (answer.kind === "reaped") {
+    acceptWindowsStepReaped(ctx, step, answer.exitCode);
+  } else if (
+    ctx.state.terminalReason === undefined &&
+    (answer.kind === "prepared" || answer.kind === "malformed")
+  ) {
+    decideWindowsStepLaunch(ctx, step, answer.kind);
+  }
+}
+
+function acceptWindowsStepReaped(ctx: ExecContext, step: WindowsStepState, exitCode: number): void {
+  const { child, deadline, deps, input, state } = ctx;
+  if (deadline.remaining() === undefined) return;
+  if (state.terminalReason === undefined) {
+    const failure = deadline.failure();
+    if (failure !== undefined) terminate(child, deps, state, input, windowsStepStopReason(failure));
+  }
+  const reason = state.terminalReason;
+  if (reason === "abort" || reason === "timeout") {
+    // The pinned supervisor proved the job is empty. Preserve the original outcome and give its
+    // grant cleanup the same bounded window as a normal completion, if escalation is still pending.
+    if (state.escalationAt === undefined) return;
+    step.stopCleanup = { originalEscalationAt: state.escalationAt, reason };
+    disarmTerminationEscalation(state);
+    const cleanupEscalationAt = globalThis.performance.now() + WINDOWS_STEP_SUPERVISOR_CLEANUP_MS;
+    armTerminationEscalation(child, deps, state, input, reason, cleanupEscalationAt);
     return;
-  step.completion = { exitCode: answer.exitCode, finishedAt: ctx.deps.now() };
-  disarmCommandTriggers(ctx.state, ctx.input.signal);
-  ctx.state.timer = setTimeout(() => {
-    terminate(ctx.child, ctx.deps, ctx.state, ctx.input, "supervisor-cleanup");
+  }
+  if (reason !== undefined) return;
+  step.completion = { exitCode, finishedAt: deps.now() };
+  disarmCommandTriggers(state, input.signal);
+  state.timer = setTimeout(() => {
+    terminate(child, deps, state, input, "supervisor-cleanup");
   }, WINDOWS_STEP_SUPERVISOR_CLEANUP_MS);
-  ctx.state.timer.unref();
+  state.timer.unref();
+}
+
+function restoreStopEscalation(ctx: ExecContext, step: WindowsStepState): void {
+  const cleanup = step.stopCleanup;
+  step.stopCleanup = undefined;
+  const { child, deps, state, input } = ctx;
+  if (cleanup === undefined || state.escalationAt === undefined) return;
+  // Later bytes invalidate the terminal proof. The first deadline still owns escalation, even
+  // if it elapsed while the supervisor was given time to clean up.
+  disarmTerminationEscalation(state);
+  armTerminationEscalation(child, deps, state, input, cleanup.reason, cleanup.originalEscalationAt);
+}
+
+function windowsStepStopReason(
+  failure: CommandCancelledError | CommandTimeoutError,
+): "abort" | "timeout" {
+  return failure instanceof CommandTimeoutError ? "timeout" : "abort";
 }
 
 function decideWindowsStepLaunch(
@@ -2607,13 +2668,7 @@ function decideWindowsStepLaunch(
 ): void {
   const failure = ctx.deadline.failure();
   if (failure !== undefined) {
-    terminate(
-      ctx.child,
-      ctx.deps,
-      ctx.state,
-      ctx.input,
-      failure instanceof CommandTimeoutError ? "timeout" : "abort",
-    );
+    terminate(ctx.child, ctx.deps, ctx.state, ctx.input, windowsStepStopReason(failure));
     return;
   }
   if (response === "malformed") {
@@ -2740,29 +2795,28 @@ function prepareRun(
 // CommandCancelledError on abort; otherwise resolves a redacted, byte-capped CommandResult. All
 // failure paths are Promise rejections — the function never throws synchronously.
 export function runCommand(input: RunCommandInput, deps: RunCommandDeps): Promise<CommandResult> {
+  let deadline: WindowsStepDeadline | undefined;
   try {
-    const deadline = new WindowsStepDeadline(
+    const runDeadline = new WindowsStepDeadline(
       input.signal,
       input.timeoutMs ?? deps.policy.defaultTimeoutMs,
       deps.windowsStepPreparationTimeoutMs,
     );
+    deadline = runDeadline;
     if (input.signal.aborted) throw new CommandCancelledError("command cancelled before spawn");
     validateRunCommandInput(input, deps);
     const executable = hostExecutable(input, deps);
     const cwd = resolveCwd(deps, input.cwd);
-    const target = resolveSpawnTarget(input, deps, executable, cwd, deadline);
-    if (target instanceof Promise) {
-      return target
-        .then((prepared) => admitSpawnTarget(input, deps, prepared, cwd, deadline))
-        .catch((error: unknown) => {
-          throw asError(error, "command execution failed");
-        })
-        .finally(() => {
-          deadline.disarmPreparation();
-        });
-    }
-    return admitSpawnTarget(input, deps, target, cwd, deadline);
+    const target = resolveSpawnTarget(input, deps, executable, cwd, runDeadline);
+    return admitSpawnTarget(input, deps, target, cwd, runDeadline)
+      .catch((error: unknown) => {
+        throw asError(error, "command execution failed");
+      })
+      .finally(() => {
+        runDeadline.disarmPreparation();
+      });
   } catch (error) {
+    deadline?.disarmPreparation();
     return Promise.reject(asError(error, "command execution failed"));
   }
 }
@@ -2770,7 +2824,7 @@ export function runCommand(input: RunCommandInput, deps: RunCommandDeps): Promis
 function admitSpawnTarget(
   input: RunCommandInput,
   deps: RunCommandDeps,
-  target: SpawnTarget,
+  target: SpawnPlan,
   cwd: string,
   deadline: WindowsStepDeadline,
 ): Promise<CommandResult> {
@@ -2784,38 +2838,33 @@ function admitSpawnTarget(
     throw error;
   }
   if (capacity === undefined || immediate !== undefined) {
-    return startRun(input, deps, target, cwd, immediate, deadline);
+    return startAdmittedRun(input, deps, target, cwd, immediate, deadline);
   }
-  return acquireWindowsSlot(input.command, deps, capacity, deadline)
-    .then(
-      (reservation) => startRunAfterWait(input, deps, target, cwd, reservation, deadline),
-      (error: unknown) => {
-        releaseSpawnTarget(deps, cwd, target);
-        throw error;
-      },
-    )
-    .catch((error: unknown) => {
-      throw asError(error, "command execution failed");
-    });
+  return acquireWindowsSlot(input.command, deps, capacity, deadline).then(
+    (reservation) => startRunAfterWait(input, deps, target, cwd, reservation, deadline),
+    (error: unknown) => {
+      releaseSpawnTarget(deps, cwd, target);
+      throw error;
+    },
+  );
 }
 
-// A queued run may wait up to the slot allowance, so the host executable, cwd and spawn target
-// resolved before the wait are stale at spawn: the binary may have been replaced or the workspace
-// directory removed meanwhile. They are resolved and validated again with the slot in hand; a
-// refusal then releases the slot and what the first target held.
+// Host executable, cwd and policy checks done before a queue wait cannot authorize the
+// later spawn. Revalidate and resolve them again with the slot in hand before starting custody.
 function startRunAfterWait(
   input: RunCommandInput,
   deps: RunCommandDeps,
-  staleTarget: SpawnTarget,
+  staleTarget: SpawnPlan,
   staleCwd: string,
   reservation: WindowsTerminationReservation,
   deadline: WindowsStepDeadline,
 ): Promise<CommandResult> {
   let cwd: string;
-  let target: SpawnTarget | Promise<SpawnTarget>;
+  let target: SpawnPlan;
   try {
     releaseSpawnTarget(deps, staleCwd, staleTarget);
     deadline.check();
+    validateRunCommandInput(input, deps);
     const executable = hostExecutable(input, deps);
     cwd = resolveCwd(deps, input.cwd);
     target = resolveSpawnTarget(input, deps, executable, cwd, deadline);
@@ -2823,11 +2872,34 @@ function startRunAfterWait(
     reservation.release();
     throw error;
   }
+  return startAdmittedRun(input, deps, target, cwd, reservation, deadline);
+}
+
+function startAdmittedRun(
+  input: RunCommandInput,
+  deps: RunCommandDeps,
+  plan: SpawnPlan,
+  cwd: string,
+  acquired: WindowsTerminationReservation | undefined,
+  deadline: WindowsStepDeadline,
+): Promise<CommandResult> {
+  if (!("prepareStep" in plan)) return startRun(input, deps, plan, cwd, acquired, deadline);
+
+  let reservation = acquired;
+  let target: SpawnTarget | Promise<SpawnTarget>;
+  try {
+    reservation ??= reserveWindowsTermination(input, deps);
+    deadline.check();
+    target = plan.prepareStep();
+  } catch (error) {
+    reservation?.release();
+    throw error;
+  }
   if (target instanceof Promise) {
     return target.then(
       (prepared) => startRun(input, deps, prepared, cwd, reservation, deadline),
       (error: unknown) => {
-        reservation.release();
+        reservation?.release();
         throw error;
       },
     );

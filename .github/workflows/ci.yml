@@ -1328,7 +1328,8 @@ jobs:
           - platform_target: macos-x64
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+    # A cold install of the pinned Windows toolchain gets its own 30 minutes.
+    timeout-minutes: ${{ matrix.platform_target == 'windows-x64' && 40 || 10 }}
     permissions:
       contents: read
     steps:
@@ -1350,6 +1351,10 @@ jobs:
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Install dependencies
         run: npm ci --ignore-scripts
+      - name: Install the pinned Windows runtime toolchain
+        if: runner.os == 'Windows'
+        timeout-minutes: 30
+        run: pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1
       - name: Compile and functionally qualify the real secure-read helper
         run: node scripts/qualify-portable-secure-read.mjs ${{ matrix.platform_target }}
 
@@ -1548,10 +1553,33 @@ jobs:
       - name: Build
         run: npm run build
       - name: Prepare packaged CLI and UI assets
+        id: packaged-assets
         run: |
           npm run prepare:bin
           npm run build:ui
-          npm run check:editor-release-evidence
+      - name: Check Editor release evidence
+        id: editor-release-evidence
+        run: npm run check:editor-release-evidence
+      - name: Record the current Editor bundle inventory after an evidence failure
+        id: editor-release-evidence-artifact
+        if: ${{ failure() && steps.editor-release-evidence.outcome == 'failure' }}
+        run: |
+          node --input-type=module <<'JS'
+          import { writeFileSync } from "node:fs";
+          import { join } from "node:path";
+          import { measureReleaseEvidence } from "./scripts/editor-release-evidence.mjs";
+
+          const inventory = measureReleaseEvidence(process.cwd());
+          const target = join(process.env.RUNNER_TEMP, "1209-bundle-evidence.json");
+          writeFileSync(target, JSON.stringify(inventory, null, 2) + "\n", { flag: "wx" });
+          JS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() && steps.editor-release-evidence-artifact.outcome == 'success' }}
+        with:
+          name: editor-bundle-evidence-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/1209-bundle-evidence.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Prepare trusted Corepack from the locked dependency tree
         shell: bash
         run: node scripts/prepare-trusted-corepack.mjs >> "$GITHUB_PATH"
@@ -1615,6 +1643,35 @@ jobs:
           name: workspace-sboms-cyclonedx
           path: sbom/
           retention-days: 90
+      # Keep the canonical generated records available on a PR even when another check stops
+      # the normal updater E2E step before it can run. Core quality and UI still require the
+      # committed records to match the checked-out sources and run their existing gates. Run this
+      # producer after the packaged smoke, so its independent rebuild cannot change that payload.
+      - name: Check tracked updater UI evidence for candidate capture
+        id: updater-ui-evidence-drift
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.packaged-assets.outcome == 'success' }}
+        shell: bash
+        run: |
+          if npm run check:update-ui-evidence; then
+            echo 'capture=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'capture=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Generate the updater UI evidence from the PR candidate
+        id: updater-ui-evidence-capture
+        if: ${{ !cancelled() && steps.updater-ui-evidence-drift.outputs.capture == 'true' }}
+        timeout-minutes: 10
+        run: |
+          npm ci --ignore-scripts
+          ./node_modules/.bin/playwright install --with-deps chromium
+          npm run test:e2e:update-ui-1696
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.updater-ui-evidence-capture.outcome == 'success' }}
+        with:
+          name: updater-ui-evidence-${{ github.run_attempt }}
+          path: test-results/e2e-evidence/design-system/evidence/3405
+          if-no-files-found: error
+          retention-days: 7
 
   cross-platform-smoke:
     name: Cross-platform smoke (${{ matrix.os }})
@@ -1636,8 +1693,8 @@ jobs:
         os: ${{ fromJSON(needs.change-scope.outputs.cross-platform-os) }}
     runs-on: ${{ matrix.os }}
     # Healthy Windows legs took 27-43 min (2026-12-03/04) and a slow hosted runner runs every step
-    # about 1.7x longer, so 45 min ended healthy work; 75 min still stops a hung leg.
-    timeout-minutes: 75
+    # about 1.7x longer, so 45 min ended healthy work. Only Windows adds time for a cold toolchain install.
+    timeout-minutes: ${{ startsWith(matrix.os, 'windows') && 105 || 75 }}
     permissions:
       contents: read
     steps:
@@ -1778,23 +1835,10 @@ jobs:
         # an adversarial argument matrix on genuine Windows.
         timeout-minutes: 10
         run: node scripts/__tests__/windows-cmd-spawn-smoke.mjs
-      - name: Configure MSVC for native quality analysis
+      - name: Install the pinned Windows runtime toolchain
         if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
-          $installation = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $installation) { throw "Visual Studio C++ tools were not found" }
-          $vcvars = Join-Path $installation "VC/Auxiliary/Build/vcvars64.bat"
-          $vcvarsWrapper = Join-Path $env:RUNNER_TEMP "keiko-vcvars-env.cmd"
-          Set-Content -LiteralPath $vcvarsWrapper -Encoding ascii -Value "@call `"$vcvars`" >nul`r`n@set"
-          $environment = & cmd.exe /d /c $vcvarsWrapper
-          if ($LASTEXITCODE -ne 0) { throw "MSVC environment initialization failed" }
-          foreach ($name in @("PATH", "INCLUDE", "LIB", "LIBPATH")) {
-            $line = $environment | Where-Object { $_ -match "^$name=" } | Select-Object -First 1
-            if (-not $line) { throw "MSVC environment did not define $name" }
-            $line | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          }
+        timeout-minutes: 30
+        run: pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1
       - name: Verify productive native sources on Windows
         if: runner.os == 'Windows'
         run: npm run check:native:windows
@@ -1804,6 +1848,18 @@ jobs:
         # existing-install revalidation, launch failure, tamper rejection, and adversarial arguments.
         timeout-minutes: 20
         run: node scripts/__tests__/windows-setup-bootstrap-smoke.mjs
+      - name: Restore the stock container access of the hosted Windows image
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./scripts/restore-hosted-windows-container-access.ps1
+      - name: Qualify the selected Windows OpenCode through the shipping supervisor
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 8
+        # The installed, lockfile-pinned package is checked against its compiled approval.
+        # This smoke has no signing credentials or release attestation permissions.
+        run: node scripts/testing/qualify-opencode-windows-candidate.mjs --compiled-package "$($PWD.Path)/node_modules/@oscharko-dev/keiko-coding-runtime-win32-x64"
 
   firefox-smoke:
     name: Firefox smoke (shard ${{ matrix.shard }}/2)

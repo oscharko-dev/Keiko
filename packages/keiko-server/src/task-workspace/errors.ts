@@ -19,6 +19,8 @@ export type TaskWorkspaceErrorCode =
   // confirmed: every workspace selection is refused until a person ends or confirms that run. Not a
   // workspace lock, and retrying unchanged cannot succeed.
   | "RUN_ACTIVE"
+  | "FOLDER_SELECTION_ATTEMPT_UNAVAILABLE"
+  | "BROWSER_SESSION_REQUIRED"
   | "POINTER_DRIFT"
   | "PROVISIONING_FAILED"
   | "WORKSPACE_NOT_FOUND"
@@ -44,7 +46,10 @@ export type TaskWorkspaceErrorCode =
   | "REPOSITORY_UNREACHABLE";
 
 import { CodedHttpError, httpStatusFor } from "@oscharko-dev/keiko-contracts/runtime/http-error";
-import type { WorkspaceFailureClass } from "@oscharko-dev/keiko-contracts";
+import type {
+  WorkspaceFailureClass,
+  WorkspaceRunHoldReason,
+} from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 
 // The content-free outcome recorded in lifecycle evidence. `blocked` = a precondition/safety/conflict
 // gate rejected the request before or instead of mutating; `failed` = a mutation was attempted and
@@ -65,6 +70,8 @@ const ERROR_SPECS: Readonly<Record<TaskWorkspaceErrorCode, TaskWorkspaceErrorSpe
   EXISTING_UNMANAGED_PATH: { status: 409, outcome: "blocked" },
   LOCK_CONTENTION: { status: 409, outcome: "retry-required" },
   RUN_ACTIVE: { status: 409, outcome: "blocked" },
+  FOLDER_SELECTION_ATTEMPT_UNAVAILABLE: { status: 404, outcome: "blocked" },
+  BROWSER_SESSION_REQUIRED: { status: 401, outcome: "blocked" },
   POINTER_DRIFT: { status: 409, outcome: "retry-required" },
   PROVISIONING_FAILED: { status: 500, outcome: "failed" },
   WORKSPACE_NOT_FOUND: { status: 404, outcome: "blocked" },
@@ -92,6 +99,8 @@ const STATUS_MAP: Readonly<Record<TaskWorkspaceErrorCode, number>> = {
   EXISTING_UNMANAGED_PATH: ERROR_SPECS.EXISTING_UNMANAGED_PATH.status,
   LOCK_CONTENTION: ERROR_SPECS.LOCK_CONTENTION.status,
   RUN_ACTIVE: ERROR_SPECS.RUN_ACTIVE.status,
+  FOLDER_SELECTION_ATTEMPT_UNAVAILABLE: ERROR_SPECS.FOLDER_SELECTION_ATTEMPT_UNAVAILABLE.status,
+  BROWSER_SESSION_REQUIRED: ERROR_SPECS.BROWSER_SESSION_REQUIRED.status,
   POINTER_DRIFT: ERROR_SPECS.POINTER_DRIFT.status,
   PROVISIONING_FAILED: ERROR_SPECS.PROVISIONING_FAILED.status,
   WORKSPACE_NOT_FOUND: ERROR_SPECS.WORKSPACE_NOT_FOUND.status,
@@ -130,6 +139,8 @@ const WORKSPACE_FAILURE_CLASS_BY_CODE: Readonly<
   EXISTING_UNMANAGED_PATH: "blocked",
   LOCK_CONTENTION: "retryable",
   RUN_ACTIVE: "blocked",
+  FOLDER_SELECTION_ATTEMPT_UNAVAILABLE: "blocked",
+  BROWSER_SESSION_REQUIRED: "policy-denied",
   POINTER_DRIFT: "repairable",
   PROVISIONING_FAILED: "terminal",
   WORKSPACE_NOT_FOUND: "blocked",
@@ -187,6 +198,13 @@ export class TaskWorkspaceError extends CodedHttpError {
   // taxonomy. Route mappers surface it in the error body so the BFF/UI can branch on a stable signal.
   public get failureClass(): WorkspaceFailureClass {
     return classifyTaskWorkspaceError(this.code);
+  }
+}
+
+/** Internal proof for reporting a held workspace while retaining the public RUN_ACTIVE refusal. */
+export class WorkspaceRunHoldError extends TaskWorkspaceError {
+  public constructor(public readonly reason: WorkspaceRunHoldReason) {
+    super("RUN_ACTIVE", "A coding run is still using this workspace.");
   }
 }
 

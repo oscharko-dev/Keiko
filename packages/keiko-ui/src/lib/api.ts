@@ -4,6 +4,7 @@
  * Never logs response bodies.
  */
 
+import { codingAppSessionPairingSettled } from "./coding-app-session-client";
 import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import type { GitSyncExecuteRequest } from "@oscharko-dev/keiko-contracts/runtime/git-sync";
 import { reinspectSessionAfterMutationRefusal } from "./bff-session-reinspection";
@@ -1432,6 +1433,23 @@ export async function fetchChatMessages(
   );
 }
 
+/** Reads one historic reply in its original Chat and project, independent of the history page. */
+export async function fetchChatHandoffMessage(
+  source: {
+    readonly chatId: string;
+    readonly projectPath: string;
+    readonly messageId: string;
+    readonly turnUserMessageId?: string;
+  },
+  signal: AbortSignal,
+): Promise<MessagesResponse> {
+  await codingAppSessionPairingSettled();
+  const { chatId, projectPath, messageId, turnUserMessageId } = source;
+  const query = new URLSearchParams({ chatId, projectPath, messageId });
+  if (turnUserMessageId !== undefined) query.set("turnUserMessageId", turnUserMessageId);
+  return fetchJson(`/api/chats/messages?${query.toString()}`, { cache: "no-store", signal });
+}
+
 export interface CreateMessageInput {
   chatId: string;
   projectPath: string;
@@ -2097,13 +2115,16 @@ export async function fetchGitRemotes(root: string): Promise<GitRemotesResponse>
   return api.fetchGitRemotes(fetchJson, root);
 }
 
-export async function fetchGitDiff(input: {
-  readonly root: string;
-  readonly path?: string;
-  readonly scope?: GitDiffScope;
-}): Promise<GitRepositoryDiffResponse> {
-  const api = await loadGitWorkbenchApi("git-read");
-  return api.fetchGitDiff(fetchJson, input);
+export async function fetchGitDiff(
+  input: {
+    readonly root: string;
+    readonly path?: string;
+    readonly scope?: GitDiffScope;
+  },
+  options?: GitReadRequestOptions,
+): Promise<GitRepositoryDiffResponse> {
+  const api = await loadGitWorkbenchApi("git-read", options?.correlationId);
+  return api.fetchGitDiff(fetchJson, input, options);
 }
 
 // Issue #1199 — governed editor completion gateway. Posts the overlay buffer + cursor to the BFF,

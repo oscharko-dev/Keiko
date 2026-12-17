@@ -11,6 +11,8 @@ import type { Clock } from "./types.js";
 export interface GatewaySendGate {
   /** Whether no provider send may go out now. Read synchronously, right before each send. */
   readonly held: () => boolean;
+  /** Wake an admission already waiting on the provider when the caller begins a hold. */
+  readonly subscribeHeld?: ((wake: () => void) => () => void) | undefined;
   /** Resolves once sends may go out again; a rejection (the run ended while held) ends the call. */
   readonly released: (signal: AbortSignal | undefined) => Promise<void>;
 }
@@ -68,14 +70,16 @@ async function untilReleasedOrCancelled(
 }
 
 /**
- * The time one call spent held at its caller's gate, measured once per wait on the gateway's
- * clock. `clock` is the call's clock with that time taken out: every budget the call measures
+ * The elapsed hold time at a caller's gate. Overlapping waits of the same scoped offer share one
+ * interval. `clock` is the caller's clock with that time taken out: every budget it measures
  * against it (the call's retry budget, its outage window, a stream's startup budget, an attempt's
  * remaining time) excludes the pause, so a call resumed after a long pause still has the budget it
  * had when it was held.
  */
 export class CallPause {
   #pausedMs = 0;
+  #holds = 0;
+  #heldAt: number | undefined;
   readonly clock: Clock;
 
   constructor(
@@ -83,9 +87,17 @@ export class CallPause {
     private readonly gate: GatewaySendGate | undefined,
   ) {
     this.clock = {
-      now: (): number => this.base.now() - this.#pausedMs,
+      now: (): number => (this.#heldAt ?? this.base.now()) - this.#pausedMs,
       sleep: (ms, signal): Promise<void> => this.base.sleep(ms, signal),
     };
+  }
+
+  held(): boolean {
+    return this.gate?.held() === true;
+  }
+
+  subscribeHeld(wake: () => void): (() => void) | undefined {
+    return this.gate?.subscribeHeld?.(wake);
   }
 
   /**
@@ -97,11 +109,16 @@ export class CallPause {
   async released(signal: AbortSignal | undefined): Promise<void> {
     const gate = this.gate;
     if (gate?.held() !== true) return;
-    const heldAt = this.base.now();
+    this.#heldAt ??= this.base.now();
+    this.#holds += 1;
     try {
       await this.#untilFree(gate, signal);
     } finally {
-      this.#pausedMs += Math.max(0, this.base.now() - heldAt);
+      this.#holds -= 1;
+      if (this.#holds === 0) {
+        this.#pausedMs += Math.max(0, this.base.now() - this.#heldAt);
+        this.#heldAt = undefined;
+      }
     }
   }
 

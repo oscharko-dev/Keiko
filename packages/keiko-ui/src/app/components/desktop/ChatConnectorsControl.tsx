@@ -21,7 +21,7 @@ import { usePodChoices } from "./useJiraPodChoices";
 import { jiraConnectorFailureCode, jiraFailureCode } from "./jiraFailureText";
 import { useMcpServerChoices } from "./useMcpServerChoices";
 import { beginChatConnectorEvidence } from "./chat-connector-evidence";
-import { admitsNewPick, type PickableList } from "./podPickAdmission";
+import { admitsNewPick } from "./podPickAdmission";
 
 export interface ChatConnectorsControlProps {
   readonly chat: Chat;
@@ -219,12 +219,12 @@ function gitHubMenu(
 
 // Switching the grant off always goes; switching it on follows the one pick rule (#4698).
 function administrationChange(
-  pods: PickableList,
-  podId: string | null,
+  admitPick: ReturnType<typeof usePodChoices>["admitPick"],
+  podId: string | undefined,
   submit: (patch: UpdateChatInput) => void,
 ): (enabled: boolean) => void {
   return (jiraAdministrationEnabled) => {
-    if (!jiraAdministrationEnabled || admitsNewPick(pods, podId))
+    if (!jiraAdministrationEnabled || (podId !== undefined && admitPick(podId)))
       submit({ jiraAdministrationEnabled });
   };
 }
@@ -253,8 +253,8 @@ export function ChatConnectorsControl({
       github={gitHubMenu(github, chat.githubPodBinding?.podId, patch.submit)}
       jiraAdministrationEnabled={chat.jiraAdministrationEnabled === true}
       onJiraAdministrationChange={administrationChange(
-        pods,
-        chat.jiraPodBinding?.podId ?? null,
+        pods.admitPick,
+        chat.jiraPodBinding?.podId,
         patch.submit,
       )}
       {...connectorFeedback(servers, pods, patch)}
@@ -265,7 +265,7 @@ export function ChatConnectorsControl({
       }}
       onServersChange={(mcpServers) => patch.submit({ mcpServers })}
       onPodChange={(jiraPodId) => {
-        if (admitsNewPick(pods, jiraPodId))
+        if (pods.admitPick(jiraPodId))
           patch.submit({ jiraPodId, jiraAdministrationEnabled: false });
       }}
       onOpen={() => {

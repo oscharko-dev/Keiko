@@ -148,6 +148,7 @@ export interface CodingRuntimeLaunchResolver {
 
 export interface CodingRuntimeProjectMemoryRequest {
   readonly runId: string;
+  readonly invocationId?: string;
   readonly taskIntent: string;
   readonly scopes: readonly MemoryScope[];
 }
@@ -325,6 +326,8 @@ export type CodingRuntimeOrchestratorResult =
       readonly widenedSelectionField?: CodingWorkbenchRetryWidenedField | undefined;
       // #4271: the start's client hung up before a run existed; the refusal line names it.
       readonly startAbandoned?: true;
+      // The proof or connection lapsed before the pause control entered the actor's serial lane.
+      readonly controlAdmissionLost?: true;
       // The run id a refused start had already minted (issue admission, launch resolution). The
       // route's refusal line carries it, so the request correlation the operator sees as the support
       // id leads to the run-scoped lines that hold the actual cause; without it the two halves of one

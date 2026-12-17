@@ -54,6 +54,7 @@ import {
 import type { RouteContext } from "./routes.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import { disposeMemoryLearningRuntime, memoryLearningRuntime } from "./memory-learning.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 interface RecentCaptureWire {
   readonly outcome: "captured" | "proposed" | "auto-accepted" | "rejected";
@@ -151,7 +152,7 @@ function depsFor(
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => fakeModel(modelOutput),
-    store: createInMemoryUiStore(),
+    store: withMemoryAllowed(createInMemoryUiStore()),
     memoryVault: vault,
     memoryAuthorization: {
       reviewerId: "local-operator" as MemoryReviewerId,

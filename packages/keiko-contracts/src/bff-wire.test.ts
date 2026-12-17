@@ -3,7 +3,7 @@
 // broken invariant; tests assert structural absence of leak vectors (scopeId, workspaceRoot,
 // query text, excerpt content) and the documented `-1` sentinel for workspace-root scope.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { isDesktopChatStreamEvent } from "./desktop-chat-stream-wire.js";
 import {
   assertNeverFilesTreeEntryKind,
@@ -41,6 +41,8 @@ import {
   resolveGroundingLimits,
   UNKNOWN_REPOSITORY_ERROR_CODE,
   type Chat,
+  type ConversationMemoryContextEntryWire,
+  type ConversationStandingProfileEntryWire,
   type ChatGitChangeScope,
   type ChatLocalKnowledgeScope,
   type GitChangeBlockedReason,
@@ -187,6 +189,15 @@ function pack(overrides: Partial<ConnectedContextPack> = {}): ConnectedContextPa
     ...overrides,
   };
 }
+
+it("keeps rendered Memory versions out of browser entry types", () => {
+  expectTypeOf<
+    Extract<keyof ConversationMemoryContextEntryWire, "version">
+  >().toEqualTypeOf<never>();
+  expectTypeOf<
+    Extract<keyof ConversationStandingProfileEntryWire, "version">
+  >().toEqualTypeOf<never>();
+});
 
 describe("connected source comparison identity", () => {
   it("preserves the existing Files identity and normalizes root and relative separators", () => {

@@ -40,6 +40,7 @@ import type {
 } from "@oscharko-dev/keiko-model-gateway";
 import type { ModelCapability } from "@oscharko-dev/keiko-contracts";
 import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const POST_JSON_HEADERS = { "Content-Type": "application/json", "X-Keiko-CSRF": "1" } as const;
 const PATCH_JSON_HEADERS = { "Content-Type": "application/json", "X-Keiko-CSRF": "1" } as const;
@@ -200,7 +201,7 @@ beforeEach(async () => {
   tmp = mkdtempSync(join(tmpdir(), "keiko-release-gate-"));
   projectDir = join(tmp, "repo");
   mkdirSync(projectDir);
-  store = createInMemoryUiStore();
+  store = withMemoryAllowed(createInMemoryUiStore());
   store.createProject(projectDir, "repo");
   seenRequests = [];
   const started = await startUiTestServer({

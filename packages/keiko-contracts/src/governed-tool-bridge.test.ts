@@ -4,6 +4,7 @@ import {
   GATEWAY_NATIVE_EXACT_CONTENT_TOOLS,
   GATEWAY_NATIVE_FILE_CONTENT_TOOLS,
   GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS,
+  gatewayMappedMcpServerEligibility,
   gatewayNativeToolDefinitionBytes,
   gatewayNativeToolSchemaBytes,
   type GatewayNativeToolDefinition,
@@ -70,6 +71,32 @@ describe("governed tool bridge contract", () => {
   it("keeps the bound invocation arm owned by the lifecycle contract", () => {
     expectTypeOf<GovernedToolCallRequest["invocation"]>().toEqualTypeOf<BoundToolInvocation>();
     expectTypeOf<GatewayToolCatalogAdvertisement["kind"]>().toEqualTypeOf<"bound">();
+  });
+});
+
+describe("mapped MCP server eligibility", () => {
+  it("requires a named tool policy and tests every projected action at the gateway boundary", () => {
+    expect(gatewayMappedMcpServerEligibility({ name: "docs", tools: {} })).toBe(
+      "named-tools-required",
+    );
+    expect(
+      gatewayMappedMcpServerEligibility({
+        name: "docs",
+        tools: { ["t".repeat(59)]: "read" },
+      }),
+    ).toBe("eligible");
+    expect(
+      gatewayMappedMcpServerEligibility({
+        name: "docs",
+        tools: { list: "read", ["t".repeat(60)]: "read" },
+      }),
+    ).toBe("mapped-name-too-long");
+    expect(
+      gatewayMappedMcpServerEligibility({
+        name: "keiko_reserved",
+        tools: { list: "read" },
+      }),
+    ).toBe("mapped-name-unsupported");
   });
 });
 

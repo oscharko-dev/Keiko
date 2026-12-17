@@ -6,7 +6,7 @@
  * it consumes only the #444 contract TYPES and reaches the BFF over fetch.
  */
 
-import { ApiError, fetchGitStatus } from "./api";
+import { fetchGitStatus, type ApiError } from "./api";
 import { runtimeIssueFailure } from "./coding-workbench-issue-errors";
 import { bffFetchJson } from "./http";
 import { withWorkbenchSlot } from "./workbench-slot";
@@ -56,14 +56,16 @@ export interface WorkspaceMutationResult {
 // the parsed envelope onto the thrown `ApiError` (#449, ADR-0093 D3) via the `enrichError` hook.
 // `ApiError` is referenced only in that hook (runtime throw path), never at module load, so a partial
 // `@/lib/api` mock in unrelated UI tests is unaffected.
-async function taskWorkspaceFetch<T>(
+export async function taskWorkspaceFetch<T>(
   path: string,
   init?: RequestInit,
   correlationId?: string,
   workbenchSlot?: number,
+  onWriteDispatched?: () => void,
 ): Promise<T> {
   return bffFetchJson<T>(path, withWorkbenchSlot(init, workbenchSlot), {
     ...(correlationId === undefined ? {} : { correlationId }),
+    onWriteDispatched,
     enrichError: (error, envelope) => {
       // A non-2xx body that parsed but is not the `{ error: { … } }` envelope (a proxy answering
       // with `{}`) must still yield the redacted ApiError, never a TypeError from this hook.
@@ -195,25 +197,6 @@ export async function selectLocalCheckout(
   const { correlationId, workbenchSlot, ...request } = input;
   const body = await taskWorkspaceFetch<{ active: ActiveWorkspaceView }>(
     "/api/task-workspaces/local",
-    { method: "POST", body: JSON.stringify(request) },
-    correlationId,
-    workbenchSlot,
-  );
-  return body.active;
-}
-
-// Binds an ordinary folder that is not a Git repository, in place: no branch, no worktree (owner
-// decision 2026-10-30). The server refuses a folder that is a repository.
-export async function selectFolderWorkspace(
-  input: WorkbenchSlotScope & {
-    readonly root: string;
-    readonly requestedBy: string;
-    readonly correlationId?: string;
-  },
-): Promise<ActiveWorkspaceView> {
-  const { correlationId, workbenchSlot, ...request } = input;
-  const body = await taskWorkspaceFetch<{ active: ActiveWorkspaceView }>(
-    "/api/task-workspaces/folder",
     { method: "POST", body: JSON.stringify(request) },
     correlationId,
     workbenchSlot,

@@ -11,6 +11,7 @@ import {
   type ToolDescriptor,
   type ToolRef,
 } from "./governed-tool-catalog.js";
+import { mcpToolAction, type McpServerDefinition } from "./mcp-servers.js";
 import type { ToolCallMetadata } from "./tools.js";
 import type {
   BoundToolInvocation,
@@ -241,12 +242,34 @@ function validNativeTools(value: unknown): boolean {
   return true;
 }
 
+type GatewayMappedMcpToolNameRefusal = "mapped-name-too-long" | "mapped-name-unsupported";
+
+function mappedMcpToolNameRefusal(name: string): GatewayMappedMcpToolNameRefusal | undefined {
+  if (name.length > GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS.maxToolNameChars)
+    return "mapped-name-too-long";
+  if (!/^(?!keiko_)[a-z][a-z0-9-]*_[A-Za-z0-9_-]+$/u.test(name)) return "mapped-name-unsupported";
+  return undefined;
+}
+
 /** An OpenCode MCP alias outside Keiko's mapped tool namespace. */
 export function isGatewayMappedMcpToolName(name: string): boolean {
-  return (
-    name.length <= GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS.maxToolNameChars &&
-    /^(?!keiko_)[a-z][a-z0-9-]*_[A-Za-z0-9_-]+$/u.test(name)
-  );
+  return mappedMcpToolNameRefusal(name) === undefined;
+}
+
+export type GatewayMappedMcpServerEligibility =
+  "eligible" | "named-tools-required" | GatewayMappedMcpToolNameRefusal;
+
+/** Mapped-run admission and its chooser use the same named actions from Settings. */
+export function gatewayMappedMcpServerEligibility(
+  server: Pick<McpServerDefinition, "name" | "tools">,
+): GatewayMappedMcpServerEligibility {
+  const tools = Object.keys(server.tools);
+  if (tools.length === 0) return "named-tools-required";
+  for (const tool of tools) {
+    const refusal = mappedMcpToolNameRefusal(mcpToolAction(server.name, tool));
+    if (refusal !== undefined) return refusal;
+  }
+  return "eligible";
 }
 
 /** Bounded-shape admission of a native advertisement; never inspects what a tool would do. */

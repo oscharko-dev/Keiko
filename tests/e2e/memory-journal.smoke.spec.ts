@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { allowMemory } from "./support/memory-enablement.js";
 
 const CHAT_MODEL_ID = "e2e-chat-model";
 const REPLY_MARKER = "KEIKO_E2E_STREAM_OK";
@@ -40,6 +41,7 @@ function createProjectFixture(): string {
 async function createChat(
   request: APIRequestContext,
 ): Promise<{ readonly chat: ChatResponse["chat"]; readonly projectPath: string }> {
+  await allowMemory(request);
   const projectPath = createProjectFixture();
   const project = await request.post("/api/projects", {
     headers: MUTATION_HEADERS,

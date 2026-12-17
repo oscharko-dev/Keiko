@@ -1,7 +1,7 @@
 import type {
   CodingWorkbenchMcpAuthorizationStart,
   CodingWorkbenchMcpAuthorizationState,
-  CodingWorkbenchMcpServer,
+  CodingWorkbenchRuntimeMcpChannelPayload,
   CodingWorkbenchRunMemoriesUsed,
   CodingWorkbenchRuntimePendingApprovalReview,
   CodingWorkbenchRuntimePendingResearch,
@@ -39,6 +39,13 @@ type RunMutation = (
   correlationId?: string,
 ) => Promise<CodingRuntimeOrchestratorResult>;
 
+type PauseControlMutation = (
+  runId: string,
+  input: unknown,
+  authority?: CodingRuntimeAdmissionAuthority,
+  abandoned?: AbortSignal,
+) => Promise<CodingRuntimeOrchestratorResult>;
+
 /** Workbench operations shared by a local runtime and a host reached over a transport. */
 export interface CodingRunOperations {
   readonly start: (
@@ -65,8 +72,8 @@ export interface CodingRunOperations {
     authority?: CodingRuntimeAdmissionAuthority,
   ) => Promise<CodingRuntimeStartResult>;
   readonly acknowledgeRecovery: RunMutation;
-  readonly pause: RunMutation;
-  readonly resume: RunMutation;
+  readonly pause: PauseControlMutation;
+  readonly resume: PauseControlMutation;
   readonly revokeResearch: RunMutation;
   readonly submitFollowUp: RunMutation;
   readonly submitRevert: RunMutation;
@@ -87,7 +94,7 @@ export interface CodingRunOperations {
   readonly listMcpServers: (
     runId: string,
     correlationId?: string,
-  ) => Promise<readonly CodingWorkbenchMcpServer[] | undefined>;
+  ) => Promise<CodingWorkbenchRuntimeMcpChannelPayload["servers"]>;
   readonly startMcpAuthorization: (
     runId: string,
     input: unknown,

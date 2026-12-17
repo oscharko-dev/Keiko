@@ -31,6 +31,99 @@ const SERVER_DIAGNOSTIC_STAGES = ["grounded-pack-validation", "grounded-turn-com
 export type ServerDiagnosticStage = (typeof SERVER_DIAGNOSTIC_STAGES)[number];
 const DIAGNOSTIC_STAGE_SET: ReadonlySet<string> = new Set(SERVER_DIAGNOSTIC_STAGES);
 
+const RUNTIME_STARTUP_FAILURES = [
+  "database-open-failed",
+  "filesystem-access-denied",
+  "filesystem-path-missing",
+  "listener-unavailable",
+  "module-load-failed",
+  "multiple-startup-errors",
+  "no-startup-output",
+  "startup-output-incomplete",
+  "unclassified-startup-output",
+] as const;
+export type RuntimeStartupFailure = (typeof RUNTIME_STARTUP_FAILURES)[number];
+
+const RUNTIME_STARTUP_PHASES = ["awaiting-sidecar-readiness"] as const;
+type RuntimeStartupPhase = (typeof RUNTIME_STARTUP_PHASES)[number];
+
+export const RUNTIME_STARTUP_ERRNOS = ["EACCES", "EPERM", "ENOENT"] as const;
+type RuntimeStartupErrno = (typeof RUNTIME_STARTUP_ERRNOS)[number];
+
+export const RUNTIME_STARTUP_FS_OPERATIONS = [
+  "access",
+  "mkdir",
+  "open",
+  "read",
+  "realpath",
+  "rename",
+  "stat",
+  "unlink",
+  "write",
+] as const;
+export type RuntimeStartupFsOperation = (typeof RUNTIME_STARTUP_FS_OPERATIONS)[number];
+
+export const RUNTIME_STARTUP_PATH_ROLES = [
+  "run-config",
+  "run-state",
+  "run-home",
+  "run-temp",
+  "workspace",
+  "runtime-image",
+] as const;
+export type RuntimeStartupPathRole = (typeof RUNTIME_STARTUP_PATH_ROLES)[number];
+
+const RUNTIME_STARTUP_PATH_DISPOSITIONS = [
+  "omitted",
+  "unsupported-form",
+  "outside-known-roots",
+  "conflicting",
+] as const;
+type RuntimeStartupPathDisposition = (typeof RUNTIME_STARTUP_PATH_DISPOSITIONS)[number];
+
+export interface RuntimeStartupFields {
+  readonly runtimeStartupFailure?: RuntimeStartupFailure | undefined;
+  readonly runtimeStartupPhase?: RuntimeStartupPhase | undefined;
+  readonly runtimeStartupErrno?: RuntimeStartupErrno | undefined;
+  readonly runtimeStartupFsOperation?: RuntimeStartupFsOperation | undefined;
+  readonly runtimeStartupPathRole?: RuntimeStartupPathRole | undefined;
+  readonly runtimeStartupPathDisposition?: RuntimeStartupPathDisposition | undefined;
+}
+
+function diagnosticRuntimeStartupFields(record: ServerDiagnosticRecord): RuntimeStartupFields {
+  const runtimeStartupFailure = RUNTIME_STARTUP_FAILURES.find(
+    (reason) => reason === record.runtimeStartupFailure,
+  );
+  const runtimeStartupFsOperation =
+    runtimeStartupFailure === "filesystem-access-denied"
+      ? RUNTIME_STARTUP_FS_OPERATIONS.find((value) => value === record.runtimeStartupFsOperation)
+      : undefined;
+  const runtimeStartupPathRole =
+    runtimeStartupFsOperation === undefined
+      ? undefined
+      : RUNTIME_STARTUP_PATH_ROLES.find((value) => value === record.runtimeStartupPathRole);
+  return {
+    runtimeStartupFailure,
+    runtimeStartupPhase:
+      runtimeStartupFailure === undefined
+        ? undefined
+        : RUNTIME_STARTUP_PHASES.find((value) => value === record.runtimeStartupPhase),
+    runtimeStartupErrno:
+      runtimeStartupFailure === "filesystem-access-denied" ||
+      runtimeStartupFailure === "filesystem-path-missing"
+        ? RUNTIME_STARTUP_ERRNOS.find((value) => value === record.runtimeStartupErrno)
+        : undefined,
+    runtimeStartupFsOperation,
+    runtimeStartupPathRole,
+    runtimeStartupPathDisposition:
+      runtimeStartupFsOperation === undefined || runtimeStartupPathRole !== undefined
+        ? undefined
+        : RUNTIME_STARTUP_PATH_DISPOSITIONS.find(
+            (value) => value === record.runtimeStartupPathDisposition,
+          ),
+  };
+}
+
 function diagnosticStage(value: unknown): ServerDiagnosticStage | undefined {
   return typeof value === "string" && DIAGNOSTIC_STAGE_SET.has(value)
     ? (value as ServerDiagnosticStage)
@@ -87,6 +180,42 @@ const SERVER_DIAGNOSTIC_FAILURE_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: false,
       values: SERVER_DIAGNOSTIC_STAGES,
+    },
+    runtimeStartupFailure: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: RUNTIME_STARTUP_FAILURES,
+    },
+    runtimeStartupPhase: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: RUNTIME_STARTUP_PHASES,
+    },
+    runtimeStartupErrno: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: RUNTIME_STARTUP_ERRNOS,
+    },
+    runtimeStartupFsOperation: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: RUNTIME_STARTUP_FS_OPERATIONS,
+    },
+    runtimeStartupPathRole: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: RUNTIME_STARTUP_PATH_ROLES,
+    },
+    runtimeStartupPathDisposition: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: RUNTIME_STARTUP_PATH_DISPOSITIONS,
     },
     diagnosticOutcome: {
       type: "string",
@@ -262,7 +391,7 @@ export {
 // choke point: it sanitizes the record's correlation ids itself, so a caller that invokes
 // `.record()` directly is protected exactly like one that goes through `emitServerDiagnostic`.
 
-export interface ServerDiagnosticRecord {
+export interface ServerDiagnosticRecord extends RuntimeStartupFields {
   readonly correlationId: string;
   // The correlation id of the request/run that SPAWNED this one, set only when this record
   // belongs to a background job/HarnessEvent run whose own `correlationId` was minted fresh at
@@ -483,10 +612,14 @@ const UNSUPPORTED_REASON_FALLBACK = "unrecognised-mode";
 // `ts`; `correlationId`, `operation` and `errorClass` ride on the envelope.
 function diagnosticActivityLogFields(record: ServerDiagnosticRecord): Record<string, unknown> {
   const fields: Record<string, unknown> = { source: record.source };
-  for (const [key, value] of Object.entries(diagnosticValidationFields(record))) {
+  const boundedFields = {
+    ...diagnosticValidationFields(record),
+    ...diagnosticRuntimeStartupFields(record),
+    diagnosticStage: diagnosticStage(record.diagnosticStage),
+  };
+  for (const [key, value] of Object.entries(boundedFields)) {
     if (value !== undefined) fields[key] = value;
   }
-  addBoundedField(fields, "diagnosticStage", diagnosticStage(record.diagnosticStage));
   addBoundedField(fields, "code", boundedDiagnosticCode(record.code));
   if (
     record.parentCorrelationId !== undefined &&
@@ -1113,6 +1246,7 @@ function sanitizeDiagnosticRecord(record: ServerDiagnosticRecord): ServerDiagnos
     correlationId: sanitizedCorrelationId(record.correlationId),
     parentCorrelationId: sanitizedParentCorrelationId(record.parentCorrelationId),
     diagnosticStage: diagnosticStage(record.diagnosticStage),
+    ...diagnosticRuntimeStartupFields(record),
   };
 }
 

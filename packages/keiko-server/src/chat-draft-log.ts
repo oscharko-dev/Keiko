@@ -21,6 +21,18 @@ const CHAT_DRAFT_OPERATION = defineActivityLogOperation({
       required: false,
       values: ["chat", "coding-workbench"],
     },
+    saveOperation: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["close"],
+    },
+    closeDecision: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["acknowledged", "stale-revision", "pending-review", "rejected", "failed"],
+    },
     phase: {
       type: "string",
       dataClass: "closed-enum",
@@ -40,19 +52,30 @@ const CHAT_DRAFT_OPERATION = defineActivityLogOperation({
 });
 
 export type PrivateDraftSurface = "chat" | "coding-workbench";
+export type WorkbenchCloseDecision =
+  (typeof CHAT_DRAFT_OPERATION.fields.closeDecision.values)[number];
 
 export function logChatDraftOperation(
   correlationId: string | undefined,
   action: "read" | "save",
   phase: "started" | "completed" | "rejected" | "failed",
   httpStatus: number,
-  surface: PrivateDraftSurface = "chat",
+  surface: PrivateDraftSurface,
+  closeDecision?: WorkbenchCloseDecision,
 ): void {
   processServerLogSink().write(
     activityLogEvent(
       CHAT_DRAFT_OPERATION,
       { correlationId: correlationIdOrUnknown(correlationId) },
-      { action, surface, phase, httpStatus, completeness: "complete", loss: "none" },
+      {
+        action,
+        surface,
+        phase,
+        httpStatus,
+        completeness: "complete",
+        loss: "none",
+        ...(closeDecision === undefined ? {} : { saveOperation: "close", closeDecision }),
+      },
     ),
   );
 }

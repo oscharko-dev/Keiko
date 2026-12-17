@@ -1465,7 +1465,7 @@ describe("pinned native OpenCode search over a pre-existing hard link (#3900 AC2
   /** The pinned ripgrep's directory, verified as the production launch verifies it. */
   function verifiedRipgrepPath(): string {
     const resolution = resolveOpenCodeRipgrep({
-      target: "macos-arm64",
+      target: process.arch === "x64" ? "macos-x64" : "macos-arm64",
       location: {
         kind: "checkout",
         checkoutRoot: fileURLToPath(new URL("../../../..", import.meta.url)),

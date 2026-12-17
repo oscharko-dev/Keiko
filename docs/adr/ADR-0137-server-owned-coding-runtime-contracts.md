@@ -3084,15 +3084,15 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   the run settles failed with that cause instead of reporting success on a call that never ran, and
   the markup never reaches the runtime; the last attempt is held like the first). The text is never parsed
   into a tool call and nothing is executed from it. A buffered answer is simply discarded. A live
-  (streamed) turn holds back, from the first character that can start markup (a `<` followed by a
-  letter or `/`, or a line-leading code fence, `{` or `[`; never `a < b`), the rest of the attempt
-  until it finishes, so a discarded attempt never reaches the runtime; a held text that turns out to
-  be an ordinary answer is released in one frame, and a hold past 32 KiB is released unexamined. When
-  prose already reached the runtime before the markup began, a retry would deliver that prose and
-  then the retry's output, so the live turn is not retried (`retry-skipped`): it fails as an invalid
-  tool call like a spent recovery, the prose already shown stays (markup that streamed after a
-  first line settled as prose is not recalled), markup still held is dropped, and
-  nothing is ever duplicated. A textual tool call never passes through as an answer. The reasoning of a retried live attempt is not
+  (streamed) turn holds the part of its answer that might be a call until classification finishes.
+  A leading ordinary code sample streams through its closing line. If the held text that follows
+  is a textual call, a correction preserves the visible sample and delivers the corrected answer's
+  projected deltas after removing an exact repeated sample. Before releasing either correction
+  part, the gateway checks the provider output and the combined delivered bytes of the already-sent
+  text, the projected continuation and the native tool payload. Ordinary held text is released at
+  completion. A hold past 32 KiB is released unexamined. Prose already sent outside the recoverable
+  code prefix makes a correction unsafe to deliver. The gateway reports `retry-skipped` and
+  `invalid-tool-call` and discards any remaining held markup. The reasoning of a retried live attempt is not
   forwarded (the first attempt's was shown), a discarded attempt's usage is counted beside the final
   answer's (`discardedAttemptUsage`), and when a retry fails or is cancelled the discarded attempts'
   prompt tokens still settle into the run's reservation beside the estimate of the attempt that never
@@ -3314,7 +3314,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     root. Every write to a staged copy (the dropped process-lifetime rows such as the MCP tool cache,
     and a schedule edit) runs with `PRAGMA secure_delete = ON`, so no deleted cell or freed page
     keeps connector-provided content when the copy is hashed and published; a SQLite that does not
-    turn it on fails the stage. One entry per task; a new entry replaces the previous one and a run that retains nothing
+    turn it on fails the stage. The MCP tool-cache scrub only deletes keys whose `mcp/tools/` prefix
+    is followed by a complete lowercase SHA-256 digest. Other keys under that prefix go through the
+    unknown-row audit. One entry per task; a new entry replaces the previous one and a run that retains nothing
     removes it. The manifest binds the database's sha256 and size, the task, a digest of the workspace
     identity, the session id, the runtime version and the input window the history was built under.
     The copy must hold exactly one top-level session, the run's own, and no row in any grant,
@@ -3496,8 +3498,13 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
       before writing the lease. The marker keeps the entry ineligible if the directory move is
       rolled back after an interruption. A zero-row write restores the predecessor only after
       verifying that Keiko still held the lease. A confirmed release or an unconfirmed handoff keeps
-      the predecessor fenced against resumption and automatic wakes. The store keeps that copy
-      through settlement and successor publication, including when retention fails. A successor
+      the predecessor fenced against resumption and automatic wakes. A continuation checkout
+      distinguishes the marker in the canonical entry or in the task's separate fenced copy
+      from missing retained state. The scheduled wake remains blocked. An explicit continuation
+      can start fresh from Coding History, and its Workbench notice explains that the earlier
+      scheduled continuation may have started and will not replay automatically. The store keeps
+      the fenced copy through settlement and successor publication, including when retention fails.
+      A successor
       must carry the confirmed handoff proof for that exact predecessor and native session. The
       store prunes that predecessor after the audited successor publishes with the prior schedule
       consent, its database verifies, and the store confirms durable publication. A fresh session for
@@ -3725,6 +3732,13 @@ relay entry and reader identity; nothing is shared between runs or Workbench slo
 run-memory ledger, which is shared on purpose so start context and recalls of one run land in one
 "Memories used" list whichever Workbench serves it.
 
+- A Coding run advertises `knowledge.documents` for its selected Knowledge Pods. Its tool description
+  names that run and explains inventory, search, and source windows. Chat also offers its dedicated
+  requirements and review tools. Chat and Coding resolve a document window from the current
+  inventory alias. The final guard rechecks current scope and policy, then reads that exact document
+  by key to confirm its source, revision, and extracted text. A window cursor follows that reader
+  and document across changes to unrelated documents. Inventory, search, and review keep their
+  collection checks.
 - A configured server the run selected under a Pod's managed name refuses the start
   (`mcp-server-name-reserved`) before the one-use confirmation is consumed; the composed server list
   repeats the check as a fail-closed backstop. Recall instead steps aside (`name-taken`), because it
@@ -3736,10 +3750,19 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   and revocation stay live checks.
 - A recall answers one question, so it takes retrieval's strict relevance floor (as Chat does): a
   pinned or corrected memory the question is not about stays out, while the start context keeps the
-  standing policy. Retrieval decides validity before its bounded read (one window of records valid
-  at its clock, one of expired records read only to omit them), and semantic recall reads only the
-  valid window. "Valid at" is one vault condition, started and not ended, so a memory that starts
-  later or has ended never takes a place in a bounded window. The answer is fitted whole entry
+  standing policy. Coding recall compares the informative words of the question with the
+  substantive text, including a decision's stored reason. Shared ordinary usage verbs alone do not
+  qualify a Coding fact. A name below three characters, such as `CI`, `DB` or `Go`, is never
+  evidence on its own. Its meaning depends on the sentence around it, and no field of a record states
+  that meaning. Reading it from the wording was tried and rejected: each reviewed version delivered
+  an unrelated memory or lost the right one for some ordinary sentence. "Explain CI" therefore finds
+  nothing by word overlap.
+  "Explain the CI deployment" finds the memory by its longer word. Coding recall passes no
+  semantic scores to retrieval, so an embedder configured elsewhere does not change this.
+  Retrieval decides validity before its bounded read (one window of records valid at its clock,
+  one of expired records read only to omit them), and semantic recall reads only the valid window.
+  "Valid at" is one vault condition, started and not ended, so a memory that starts later or has
+  ended never takes a place in a bounded window. The answer is fitted whole entry
   by whole entry in rank order, skipping an entry that does not fit instead of stopping there.
 - Recall answers are untrusted memory text, fenced as `<untrusted-memory>`; their use is recorded
   only once the native response that carries the answer finished sending (the credential relay
@@ -3773,15 +3796,22 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   run inherits its seeded session's provenance at seeding, and its own provenance is that plus what
   it received since; retention reads only that. A resume or fork, a scheduled wake included, continues only
   when that provenance is complete and every named memory is still accepted, valid now, unchanged
-  and readable in the scopes the run's start chose, with Memory on. Otherwise the copy is removed
-  and the run starts a fresh session with the task's history context (`memory-withdrawn`,
+  and readable in the scopes the run's start chose, with Memory on. The store checks the bound
+  manifest's provenance before copying the database. A second check before the private copy opens
+  removes it if Memory eligibility changed during checkout. A refusal starts a fresh session with the
+  task's history context or blocks a scheduled wake (`memory-withdrawn`,
   `memory-provenance-unknown`; an entry retained before provenance existed counts as unknown).
   Forget and opt-out win over continuity. Both reasons map to the snapshot's closed
   `freshSessionReason` `memory-changed`, which the Workbench shows through the shared calm run
   context notice. Every `freshSessionReason` is written to the run's own snapshot row (V102
   `fresh_session_reason`) only once the fresh session exists, so a run that fails or is cancelled
-  before then announces nothing, and the notice survives a restart and leaves with the run. A follow-up inside a session that is still running is not re-seeded; the check
-  applies where a session is continued. So a Forget never promises more than holds: the
+  before then announces nothing, and the notice survives a restart and leaves with the run. The same
+  row records `fresh_history_dispatched` (V104) only after the native runtime acknowledges a prompt
+  carrying a bounded excerpt from the earlier task conversation. Slash-command and scheduled starts
+  build no history context. When the receipt is absent, the Workbench points to Coding History.
+  The short reason beside the composer opens the full notice at the run boundary in the transcript.
+  A follow-up inside a session that is still running is not re-seeded. The check applies where a
+  session is continued. So a Forget never promises more than holds: the
   run-memory ledger's `liveRunHolds` reads the provenance of every run that has not ended, and
   every Forget response (Memory window delete, forget, delete everything, the chat's "Vergiss das")
   carries `liveCodingSessionKeeps`: `certain` when a live run's provenance names a forgotten

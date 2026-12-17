@@ -135,7 +135,7 @@ function sessionActions(
     label: t("codingWorkbench.history.new"),
     icon: Icons.plus,
     run: (): void => void session.newTask(),
-    disabled: locked,
+    disabled: locked || session.newTaskBlockedByRecovery === true,
   };
   // A task that could not be read has nothing to fork, continue or complete: the way out is Coding
   // History or a new task.

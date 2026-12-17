@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -80,4 +80,19 @@ it("refuses a real SQLite lock that stays held through the busy budget", async (
       guard?.close();
     }
   });
+});
+
+it("configures the SQLite handle before locking without creating an on-disk journal", () => {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), "keiko-sqlite-guard-"));
+  const path = join(directory, "guard.sqlite");
+  try {
+    using guard = acquireSqliteFileGuard(path, (db) => {
+      expect(db.isTransaction).toBe(false);
+      expect(db.prepare("PRAGMA journal_mode = MEMORY").get()).toEqual({ journal_mode: "memory" });
+    });
+    expect(guard?.isTransaction).toBe(true);
+    expect(readdirSync(directory)).toEqual(["guard.sqlite"]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

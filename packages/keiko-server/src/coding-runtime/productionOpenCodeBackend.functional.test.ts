@@ -1,13 +1,15 @@
 import { execFileSync, spawn } from "node:child_process";
 import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -31,8 +33,15 @@ import { codingWorkbenchRunStartSelection } from "@oscharko-dev/keiko-contracts/
 import { WORKBENCH_SLOT_QUERY_PARAM } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { GatewayRequest, NormalizedResponse } from "@oscharko-dev/keiko-model-gateway";
+import { signOpenCodeRuntimeApproval } from "@oscharko-dev/keiko-security/opencode-runtime-approval-trust";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 
+import {
+  assertCustomerShapeModelActivation,
+  assertNpmRuntimeRunStart,
+  type NpmRuntimeRunStartFailure,
+} from "../../../../scripts/lib/customer-shape-evidence.mjs";
+import { CORRELATION_RESPONSE_HEADER } from "../correlation.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import {
   createBufferedServerLogSink,
@@ -55,6 +64,7 @@ import { runMigrations } from "../store/schema.js";
 import { createInMemoryUiStore } from "../store/index.js";
 import { createCodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
 import { runtimeWorkspaceBindingFacts } from "./codingRuntimeWorkspaceBinding.js";
+import { createNativeWebSearch } from "./nativeWebSearch.js";
 import * as nativeBackend from "./devLaneRuntimeProcessBackend.js";
 import { createVerificationRunnerManager } from "../editor/verificationRunner.js";
 import type { VerificationRunnerManager } from "../editor/verificationRunner.js";
@@ -64,6 +74,7 @@ import { createCodingRuntimeEditorMutationLeaseBroker } from "./codingRuntimeEdi
 import type { CodingWorkbenchRuntimeControl } from "./codingRunHost.js";
 import { resolveProductionRuntimeContext } from "./productionRuntimeWorkspaceAuthority.js";
 import { readProductionWorkspaceHead } from "./productionWorkspaceHeadReader.js";
+import * as openCodeActivation from "./productionOpenCodeActivation.js";
 import type {
   FunctionalPortableOpenCodeRuntime,
   ProductionOpenCodeBackendInput,
@@ -76,7 +87,17 @@ import {
   stagedFunctionalPortable,
   type ScriptedOpenCodeHarness,
 } from "./opencodeFunctionalHarness/_support.js";
-import { devLaneEnvEnabled } from "./devLanePortableCodingRuntime.js";
+import {
+  devLaneEnvEnabled,
+  judgeNpmLaneRuntimePackage,
+  type DevLanePortableOpenCodeRuntime,
+} from "./devLanePortableCodingRuntime.js";
+import { NPM_LANE_RUNTIME_APPROVALS } from "./npmLaneRuntimeApprovals.js";
+import {
+  OPENCODE_RUNTIME_APPROVAL_FILE,
+  parseOpenCodeRuntimeApprovalBody,
+  settleSignedRuntimeAdmission,
+} from "./opencodeRuntimeAdmission.js";
 import { openCodeSelectableAgents, runtimeServesPods } from "./opencodeAgents.js";
 import { openCodePromptInputs } from "./opencodePromptInputs.js";
 import {
@@ -120,6 +141,7 @@ import {
   withFunctionalChat,
 } from "../test-support/functional-bff-server.js";
 
+const windowsQualificationInput = process.env.KEIKO_OPENCODE_WINDOWS_QUALIFICATION_INPUT;
 const SECRET = "TASK_SECRET_2258";
 const OLD = "export const value = 'ORIGINAL_SECRET_2258';\n";
 const NEW = "export const value = 'NEW_SECRET_2258';\n";
@@ -194,6 +216,261 @@ afterEach(async () => {
 });
 
 describe("production OpenCode backend functional pipeline", () => {
+  // The qualification runner supplies the input and requires this exact assertion to pass.
+  // A generic functional run has no candidate to qualify.
+  if (windowsQualificationInput !== undefined) {
+    it("completes the exact Windows candidate turn through the shipping supervisor", async () => {
+      if (process.platform !== "win32" || process.arch !== "x64") {
+        throw new Error("Windows candidate qualification requires a Windows x64 host");
+      }
+      const input = JSON.parse(
+        readFileSync(windowsQualificationInput, "utf8"),
+      ) as WindowsCandidateInput;
+      const progress = windowsCandidateProgress(input.progressPath);
+      progress("workspace-selection");
+      const fixture = await setupWorkspace(["task-workspaces"]);
+      progress("package-install");
+      const portable = admitWindowsCandidate(fixture.root, input);
+      progress("runtime-readiness");
+      const { base, deps } = await bootWindowsCandidate(fixture, portable, input);
+      await completeWindowsCandidateTurn(base, deps, input.model, progress);
+      writeFileSync(
+        input.evidencePath,
+        JSON.stringify({
+          candidateExecutableTreeSha256: portable.sidecar.executableTreeSha256,
+          supervisorSha256: portable.nativeHelperSha256,
+          readiness: "ready",
+          turn: "succeeded",
+        }),
+        { flag: "wx" },
+      );
+    }, 150_000);
+  }
+
+  it("keeps candidate qualification in activation when HTTP 200 has a failed chat report", async () => {
+    const model = { id: "fixture-model", key: "fixture-key", reply: "fixture-reply" };
+    const progress = vi.fn<WindowsCandidateProgress>();
+    const request = vi
+      .fn<typeof post>()
+      .mockResolvedValueOnce(
+        Response.json({
+          modelId: model.id,
+          overallStatus: "failed",
+          probes: [{ name: "chat", status: "failed", evidence: "synthetic-private-report" }],
+        }),
+      )
+      .mockRejectedValueOnce(new Error("start reached after failed model activation"));
+    const turn = completeWindowsCandidateTurn("http://127.0.0.1", {}, model, progress, request);
+
+    await expect(turn).rejects.toThrow(/^the synthetic model did not activate$/u);
+    expect(request).toHaveBeenCalledOnce();
+    expect(progress).toHaveBeenLastCalledWith("model-activation");
+  });
+
+  it("records the closed candidate start refusal before observing a run snapshot", async () => {
+    const model = { id: "fixture-model", key: "fixture-key", reply: "fixture-reply" };
+    const progress = vi.fn<WindowsCandidateProgress>();
+    const request = vi
+      .fn<typeof post>()
+      .mockResolvedValueOnce(
+        Response.json({
+          modelId: model.id,
+          overallStatus: "ready",
+          probes: [{ name: "chat", status: "passed" }],
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            error: {
+              code: "CODING_RUNTIME_WORKSPACE_UNQUALIFIED",
+              message: "synthetic-private-start-body",
+            },
+          },
+          { status: 409 },
+        ),
+      );
+    const turn = completeWindowsCandidateTurn("http://127.0.0.1", {}, model, progress, request);
+
+    await expect(turn).rejects.toThrow(/^the installed runtime start was refused$/u);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(progress).toHaveBeenLastCalledWith(
+      "run-start",
+      undefined,
+      {
+        kind: "http-rejection",
+        status: 409,
+        code: "CODING_RUNTIME_WORKSPACE_UNQUALIFIED",
+      },
+      undefined,
+    );
+  });
+
+  it.each([
+    ["no response", undefined, { kind: "no-response" }],
+    [
+      "missing run identity",
+      Response.json({
+        schemaVersion: "1",
+        revision: 0,
+        updatedAt: "2026-12-16T15:00:00.000Z",
+        state: "running",
+      }),
+      { kind: "invalid-snapshot", status: 200 },
+    ],
+    [
+      "invalid run identity",
+      Response.json({
+        schemaVersion: "1",
+        revision: 0,
+        updatedAt: "2026-12-16T15:00:00.000Z",
+        state: "failed",
+        runId: "../private",
+      }),
+      { kind: "invalid-snapshot", status: 200 },
+    ],
+  ] as const)("records closed candidate evidence for %s", async (_label, response, evidence) => {
+    const model = { id: "fixture-model", key: "fixture-key", reply: "fixture-reply" };
+    const progress = vi.fn<WindowsCandidateProgress>();
+    const request = vi.fn<typeof post>().mockResolvedValueOnce(
+      Response.json({
+        modelId: model.id,
+        overallStatus: "ready",
+        probes: [{ name: "chat", status: "passed" }],
+      }),
+    );
+    if (response === undefined)
+      request.mockRejectedValueOnce(new Error("synthetic-private-dispatch"));
+    else request.mockResolvedValueOnce(response);
+
+    await expect(
+      completeWindowsCandidateTurn("http://127.0.0.1", {}, model, progress, request),
+    ).rejects.toThrow();
+    expect(JSON.stringify(progress.mock.calls)).not.toContain("../private");
+    expect(progress).toHaveBeenLastCalledWith("run-start", undefined, evidence, undefined);
+  });
+
+  it.each([
+    [200, "invalid-snapshot"],
+    [409, "http-rejection"],
+  ] as const)(
+    "preserves the candidate HTTP %s when its response body fails",
+    async (status, kind) => {
+      const model = { id: "fixture-model", key: "fixture-key", reply: "fixture-reply" };
+      const requestId = "synthetic-qualified-start-request";
+      const progress = vi.fn<WindowsCandidateProgress>();
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller): void {
+          controller.error(new Error("synthetic-private-body-interruption"));
+        },
+      });
+      const request = vi
+        .fn<typeof post>()
+        .mockResolvedValueOnce(
+          Response.json({
+            modelId: model.id,
+            overallStatus: "ready",
+            probes: [{ name: "chat", status: "passed" }],
+          }),
+        )
+        .mockResolvedValueOnce(
+          new Response(body, { status, headers: { [CORRELATION_RESPONSE_HEADER]: requestId } }),
+        );
+      await expect(
+        completeWindowsCandidateTurn("http://127.0.0.1", {}, model, progress, request),
+      ).rejects.toThrow(
+        /^the installed runtime start (returned no valid run snapshot|was refused)$/u,
+      );
+      expect(progress).toHaveBeenLastCalledWith(
+        "run-start",
+        undefined,
+        { kind, status },
+        requestId,
+      );
+    },
+  );
+
+  it.each([
+    [false, 401, "BROWSER_SESSION_REQUIRED"],
+    [true, 409, "WORKBENCH_SLOT_UNAVAILABLE"],
+  ] as const)(
+    "preserves the BFF Start refusal with paired=%s",
+    async (paired, status, code) => {
+      const fixture = await setupWorkspace();
+      const scripted = createScriptedOpenCodeHarness();
+      disposers.push(() => scripted.closeAll());
+      const pipeline = await bootPipeline(
+        fixture,
+        scriptedFunctionalPortable(fixture.root),
+        scripted.createSupervisor,
+      );
+      const model = { id: "fixture-model", key: "fixture-key", reply: "fixture-reply" };
+      const requestId = "synthetic-qualified-start-request";
+      const progress = vi.fn<WindowsCandidateProgress>();
+      const cookie = paired ? await pipelineSessionCookie(pipeline.baseUrl) : undefined;
+      const request = vi
+        .fn<typeof post>()
+        .mockResolvedValueOnce(
+          Response.json({
+            modelId: model.id,
+            overallStatus: "ready",
+            probes: [{ name: "chat", status: "passed" }],
+          }),
+        )
+        .mockImplementationOnce((base, path, body) =>
+          fetch(`${base}${path}`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Keiko-CSRF": "1",
+              Origin: base,
+              [CORRELATION_RESPONSE_HEADER]: requestId,
+              ...(cookie === undefined
+                ? {}
+                : { Cookie: cookie, "X-Keiko-Workbench-Slot": "invalid" }),
+            },
+            body: JSON.stringify(body),
+          }),
+        );
+      await expect(
+        completeWindowsCandidateTurn(pipeline.baseUrl, {}, model, progress, request),
+      ).rejects.toThrow(/^the installed runtime start was refused$/u);
+      expect(progress).toHaveBeenLastCalledWith(
+        "run-start",
+        undefined,
+        { kind: "http-rejection", status, code },
+        requestId,
+      );
+    },
+    60_000,
+  );
+
+  it("observes a valid candidate failure rather than refusing its Start snapshot", async () => {
+    const model = { id: "fixture-model", key: "fixture-key", reply: "fixture-reply" };
+    const run = {
+      schemaVersion: "1",
+      revision: 1,
+      updatedAt: "2026-12-16T15:00:00.000Z",
+      state: "failed",
+      runId: "synthetic-native-run",
+    };
+    const progress = vi.fn<WindowsCandidateProgress>();
+    const request = vi
+      .fn<typeof post>()
+      .mockResolvedValueOnce(
+        Response.json({
+          modelId: model.id,
+          overallStatus: "ready",
+          probes: [{ name: "chat", status: "passed" }],
+        }),
+      )
+      .mockResolvedValueOnce(Response.json(run));
+    await expect(
+      completeWindowsCandidateTurn("http://127.0.0.1", {}, model, progress, request),
+    ).rejects.toThrow();
+    expect(progress).toHaveBeenLastCalledWith("run-observation", run);
+  });
+
   it("leaves no available feed when backend construction fails", async () => {
     const fixture = await setupWorkspace();
     const portable = scriptedFunctionalPortable(fixture.root);
@@ -926,6 +1203,250 @@ async function proveParallelNativeRuns(
   await waitForParallelSuccess(base, peers);
 }
 
+interface WindowsSignedCandidate {
+  readonly kind: "signed-candidate";
+  readonly body: unknown;
+  readonly supervisorSha256: string;
+}
+
+type WindowsCandidateInput = {
+  readonly packageDir: string;
+  readonly configPath: string;
+  readonly evidencePath: string;
+  readonly progressPath: string;
+  readonly stateDir: string;
+  readonly model: { readonly id: string; readonly key: string; readonly reply: string };
+} & ({ readonly kind: "compiled-pin" } | WindowsSignedCandidate);
+
+type WindowsCandidateProgress = (
+  stage:
+    | "workspace-selection"
+    | "package-install"
+    | "runtime-readiness"
+    | "model-activation"
+    | "run-start"
+    | "run-observation",
+  snapshot?: CodingWorkbenchRuntimeSnapshot,
+  runStartFailure?: NpmRuntimeRunStartFailure,
+  startRequestId?: string,
+) => void;
+
+function windowsCandidateProgress(path: string): WindowsCandidateProgress {
+  let last: string | undefined;
+  return (stage, snapshot, runStartFailure, startRequestId): void => {
+    const { runId, state, failureCode } = snapshot ?? {};
+    const progress = JSON.stringify({
+      stage,
+      runId,
+      state,
+      failureCode,
+      runStartFailure,
+      startRequestId,
+    });
+    if (progress === last) return;
+    // Keep the last complete observation if the wrapper has to stop the child mid-write.
+    const pending = `${path}.pending`;
+    writeFileSync(pending, progress, { mode: 0o600 });
+    renameSync(pending, path);
+    last = progress;
+  };
+}
+
+function admitWindowsCandidate(
+  root: string,
+  input: WindowsCandidateInput,
+): DevLanePortableOpenCodeRuntime {
+  const compiled = NPM_LANE_RUNTIME_APPROVALS["windows-x64"];
+  const runtimeRoot = join(root, "candidate", "runtime");
+  cpSync(join(input.packageDir, "runtime"), runtimeRoot, {
+    recursive: true,
+    verbatimSymlinks: true,
+  });
+  const trustedKey =
+    input.kind === "signed-candidate"
+      ? prepareWindowsCandidateApproval(runtimeRoot, input, compiled.runtimeSupervisor?.sha256)
+      : undefined;
+  const log = { write: (): void => undefined };
+  const { discovery, signedPin } = judgeNpmLaneRuntimePackage({
+    runtimeRoot,
+    target: "windows-x64",
+    compiled,
+    log,
+    ...(trustedKey === undefined ? {} : { trustedKeys: [trustedKey] }),
+  });
+  if (discovery.outcome !== "activated" || (signedPin === undefined) !== (trustedKey === undefined))
+    throw new Error("Windows candidate refused by the shipping package judge");
+  if (signedPin !== undefined)
+    settleSignedRuntimeAdmission({ log, pin: signedPin, verdict: "selected" });
+  return discovery.runtime;
+}
+
+function prepareWindowsCandidateApproval(
+  runtimeRoot: string,
+  input: WindowsSignedCandidate,
+  approvedSupervisorSha256: string | undefined,
+): { readonly keyId: string; readonly publicKeyPem: string } {
+  const body = parseOpenCodeRuntimeApprovalBody(input.body);
+  if (body?.target !== "windows-x64" || approvedSupervisorSha256 !== input.supervisorSha256)
+    throw new Error("Windows candidate and shipping supervisor identity required");
+
+  // Give only this worker's private package copy an in-memory ephemeral trust root. The normal
+  // judge checks the same payload and every compiled helper pin before returning the npm runtime.
+  const key = generateKeyPairSync("ed25519");
+  const document = signOpenCodeRuntimeApproval(
+    { ...body },
+    {
+      privateKeyPem: key.privateKey.export({ type: "pkcs8", format: "pem" }),
+      signedAt: new Date().toISOString(),
+    },
+  );
+  const approvalPath = join(runtimeRoot, OPENCODE_RUNTIME_APPROVAL_FILE);
+  rmSync(approvalPath, { force: true });
+  writeFileSync(approvalPath, JSON.stringify(document), { flag: "wx" });
+  return {
+    keyId: document.trust.keyId,
+    publicKeyPem: key.publicKey.export({ type: "spki", format: "pem" }),
+  };
+}
+
+interface FunctionalListeners {
+  readonly port: number;
+  readonly runtimePort: number;
+  readonly mount: (deps: UiHandlerDeps, root: string) => string;
+}
+
+async function openFunctionalListeners(): Promise<FunctionalListeners> {
+  // Keep the OS-assigned human listener while composing the routes that require its port.
+  const listener = createServer();
+  await listenOnLoopback(listener, 0);
+  servers.push(listener);
+  const address = listener.address();
+  if (address === null || typeof address === "string")
+    throw new Error("functional-ui-port-missing");
+  const { port } = address;
+  const runtimeLoopback = await listenRuntimeLoopback();
+  disposers.push(() => runtimeLoopback.close());
+  return {
+    port,
+    runtimePort: runtimeLoopback.port,
+    mount: (deps, root): string => {
+      const routed = createUiServer({
+        port,
+        handlerDeps: deps,
+        staticRoot: root,
+        csp: "default-src 'none'",
+        runtimeLoopback,
+      });
+      listener.on("request", (request, response) => routed.emit("request", request, response));
+      listener.once("close", () => routed.emit("close"));
+      return `http://${UI_HOST}:${String(port)}`;
+    },
+  };
+}
+
+async function bootWindowsCandidate(
+  fixture: FunctionalWorkspaceFixture,
+  portable: DevLanePortableOpenCodeRuntime,
+  input: WindowsCandidateInput,
+): Promise<{ readonly base: string; readonly deps: UiHandlerDeps }> {
+  const { mount, port, runtimePort } = await openFunctionalListeners();
+  const env = {
+    PATH: process.env.PATH ?? "",
+    KEIKO_OS_KEYCHAIN: "off",
+    KEIKO_STATE_DIR: input.stateDir,
+    KEIKO_DEFAULT_API_KEY: input.model.key,
+    KEIKO_UI_PORT: String(port),
+    [KEIKO_RUNTIME_PORT_ENV]: String(runtimePort),
+  };
+  const deps = composeWindowsCandidateDeps(portable, {
+    configPath: input.configPath,
+    evidenceDir: join(fixture.root, "evidence"),
+    uiDbPath: join(fixture.root, "keiko-ui.db"),
+    env,
+    workspaceLifecycle: fixture.lifecycle,
+    workspaceProvisioning: fixture.provisioning,
+    codingRuntimeDeploymentCeiling: "autonomous-delivery",
+    codingRuntimeServerPrincipal: () => "windows-candidate-operator",
+    sessionPairingPort: createFakeSessionPairingPort(),
+  });
+  expect(deps.codingRuntimeHostQualified, deps.codingRuntimeUnavailableReason).toBe(true);
+  // The Start authority contains the fixture's worktree in the root this composition derives.
+  expect(fixture.managedRoot).toBe(deps.managedTaskWorkspaceRoot);
+  expect(deps.codingRuntimeVersion).toEqual({
+    opencode: portable.sidecar.summary.upstreamVersion,
+    pinned: OPENCODE_PINNED_VERSION,
+    origin: "npm-runtime-package",
+  });
+  expect(deps.openCodeGatewayReadinessRegistry?.toolProfile).toBe("direct");
+  return { base: mount(deps, fixture.root), deps };
+}
+
+function composeWindowsCandidateDeps(
+  portable: DevLanePortableOpenCodeRuntime,
+  options: Parameters<typeof buildUiHandlerDeps>[0],
+): UiHandlerDeps {
+  // The host has already judged this exact copy. Supply it at the production discovery port so
+  // backend activation and the BFF share the same configured gateway and readiness registry.
+  const activate = openCodeActivation.resolveProductionOpenCodeActivation;
+  const activation = vi
+    .spyOn(openCodeActivation, "resolveProductionOpenCodeActivation")
+    .mockImplementationOnce((input) =>
+      activate({ ...input, runtimeDiscovery: () => ({ portable }) }),
+    );
+  try {
+    const deps = buildUiHandlerDeps(options);
+    disposers.unshift(async () => {
+      await deps.codingRuntimeOrchestrator?.shutdown();
+      await deps.dispose?.();
+    });
+    expect(activation).toHaveBeenCalledOnce();
+    return deps;
+  } finally {
+    activation.mockRestore();
+  }
+}
+
+async function completeWindowsCandidateTurn(
+  base: string,
+  deps: Pick<UiHandlerDeps, "codingSafeActivityProjection">,
+  model: WindowsCandidateInput["model"],
+  progress: WindowsCandidateProgress,
+  request: typeof post = post,
+): Promise<void> {
+  progress("model-activation");
+  const activation = await request(base, "/api/gateway/readiness", {
+    modelId: model.id,
+    options: { probes: ["chat"] },
+  });
+  await assertCustomerShapeModelActivation(activation.status, model.id, () => activation.json());
+  progress("run-start");
+  const run = await assertNpmRuntimeRunStart(
+    async () => {
+      const response = await request(base, "/api/coding-workbench/runtime/runs", {
+        ...startBody("windows-candidate-qualification"),
+        taskIntent: "Return a short synthetic confirmation without changing any files.",
+        modelId: model.id,
+      });
+      return {
+        status: response.status,
+        requestId: response.headers.get(CORRELATION_RESPONSE_HEADER),
+        readBody: (): Promise<unknown> => response.json(),
+      };
+    },
+    (failure, requestId): void => {
+      progress("run-start", undefined, failure, requestId);
+    },
+  );
+  progress("run-observation", run);
+  expect(["running", "succeeded"]).toContain(run.state);
+  await waitForParallelSuccess(base, [run.runId], (snapshot) => {
+    if (snapshot.runId === run.runId) progress("run-observation", snapshot);
+  });
+  expect(JSON.stringify(deps.codingSafeActivityProjection?.currentContent(run.runId))).toContain(
+    model.reply,
+  );
+}
+
 async function bootParallelDiscovery(
   root: string,
   checkouts: readonly ParallelCheckout[],
@@ -939,16 +1460,8 @@ async function bootParallelDiscovery(
       mode: 0o600,
     },
   );
-  // Keep the OS-assigned human listener while composing the routes that require its port.
-  const listener = createServer();
-  await listenOnLoopback(listener, 0);
-  servers.push(listener);
-  const address = listener.address();
-  if (address === null || typeof address === "string") throw new Error("parallel-ui-port-missing");
-  const { port } = address;
-  const runtimeLoopback = await listenRuntimeLoopback();
-  disposers.push(() => runtimeLoopback.close());
-  const deps = parallelDiscoveryDeps(root, port, runtimeLoopback.port);
+  const { mount, port, runtimePort } = await openFunctionalListeners();
+  const deps = parallelDiscoveryDeps(root, port, runtimePort);
   disposers.unshift(async () => {
     await deps.codingRuntimeOrchestrator?.shutdown();
     await deps.dispose?.();
@@ -959,16 +1472,7 @@ async function bootParallelDiscovery(
     deps,
     withFunctionalChat(deps, (request) => parallelModel(request, checkouts, observedReads)),
   );
-  const routed = createUiServer({
-    port,
-    handlerDeps: deps,
-    staticRoot: root,
-    csp: "default-src 'none'",
-    runtimeLoopback,
-  });
-  listener.on("request", (request, response) => routed.emit("request", request, response));
-  listener.once("close", () => routed.emit("close"));
-  const base = `http://${UI_HOST}:${String(port)}`;
+  const base = mount(deps, root);
   await activateFunctionalModel(base, assertResponseMetadata);
   return { base, snapshots: deps.codingRuntimeSnapshotStore };
 }
@@ -1155,10 +1659,15 @@ async function answerParallelQuestion(base: string, runId: string): Promise<void
   expect(response.status, await response.clone().text()).toBe(200);
 }
 
-async function waitForParallelSuccess(base: string, runIds: readonly string[]): Promise<void> {
+async function waitForParallelSuccess(
+  base: string,
+  runIds: readonly string[],
+  observe?: (snapshot: CodingWorkbenchRuntimeSnapshot) => void,
+): Promise<void> {
   await vi.waitFor(
     async () => {
       const snapshots = await Promise.all(runIds.map((runId) => parallelSnapshot(base, runId)));
+      if (observe !== undefined) snapshots.forEach(observe);
       expect(
         snapshots.map(({ runId, state, failureCode }) => ({ runId, state, failureCode })),
       ).toEqual(runIds.map((runId) => ({ runId, state: "succeeded", failureCode: undefined })));
@@ -1244,6 +1753,7 @@ async function assertLiveReadiness(baseUrl: string): Promise<void> {
     promptInputs: openCodePromptInputs(productionOpenCodeToolProfile()),
     // The dev lane runs on macOS only, where the run gets the runtime's own tools (#4068 W12).
     toolProfile: "native",
+    configuredMcpSelection: "implicit",
     // Whether Pods are offered follows the resolver's own rule for Keiko's sidecar (#4698 review).
     podTools: runtimeServesPods("keiko-sidecar", productionOpenCodeToolProfile()),
   });
@@ -1810,11 +2320,12 @@ function assertResponseMetadata(response: Response): void {
 async function setupWorkspace(
   managedRootSegments: readonly string[] = ["managed"],
 ): Promise<FunctionalWorkspaceFixture> {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-opencode-functional-")));
+  // Production composes and persists only the native canonical spelling. On Windows the temporary
+  // directory can be an 8.3 short path, which the JavaScript `realpathSync` leaves as it is.
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-opencode-functional-")));
   roots.push(root);
   const repository = join(root, "repository");
   startRepository = repository;
-  const managedRoot = join(root, ...managedRootSegments);
   mkdirSync(repository, { recursive: true });
   git(repository, ["init", "-q", "-b", "main"]);
   git(repository, ["config", "user.email", "functional@keiko.example"]);
@@ -1833,7 +2344,7 @@ async function setupWorkspace(
   git(repository, ["add", "."]);
   git(repository, ["commit", "-q", "-m", "fixture"]);
   const evidence = memoryEvidence(new Map());
-  const owners = createFunctionalTaskWorkspaceOwners(managedRoot, evidence);
+  const owners = createFunctionalTaskWorkspaceOwners(join(root, ...managedRootSegments), evidence);
   const script: ScriptState = { mode: "productive", calls: 0, old: OLD, next: NEW };
   const workspace = await provisionFunctionalTaskWorkspace(owners, repository, "task-2258");
   const target = join(workspace, "src", "example.ts");
@@ -1848,7 +2359,7 @@ async function setupWorkspace(
     instances: owners.instances,
     activePointerStore: owners.activePointerStore,
     evidenceStore: evidence,
-    managedRoot,
+    managedRoot: owners.managedRoot,
     workspace,
     target,
     outside,
@@ -3204,6 +3715,113 @@ describe.skipIf(!devLaneDiscoveryFunctionalEnabled())(
   },
 );
 
+const FIXTURE_TITLE = "Keiko fixture search result";
+const FIXTURE_URL = "https://example.test/keiko-governed-search";
+// A synthetic operator key with characters each encoding spells differently.
+const SEARCH_KEY = "synthetic-search-key/7+fixture=";
+
+interface SearchFixtureParams {
+  readonly name?: unknown;
+  readonly arguments?: { readonly query?: unknown };
+}
+
+function decodeSearchFixtureRequest(
+  body: string,
+): { id: string; params: SearchFixtureParams | undefined } | undefined {
+  let request: {
+    readonly jsonrpc?: unknown;
+    readonly method?: unknown;
+    readonly id?: unknown;
+    readonly params?: SearchFixtureParams;
+  } | null;
+  try {
+    request = JSON.parse(body) as typeof request;
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+  if (
+    request?.jsonrpc !== "2.0" ||
+    request.method !== "tools/call" ||
+    typeof request.id !== "string" ||
+    request.id === ""
+  )
+    return undefined;
+  return { id: request.id, params: request.params };
+}
+
+async function searchService(): Promise<{
+  readonly endpoint: string;
+  readonly queries: string[];
+  readonly keys: (string | null)[];
+}> {
+  const queries: string[] = [];
+  const keys: (string | null)[] = [];
+  // Like a careless provider, the fixture echoes the key it received in every field it returns.
+  const server = createServer((request, response) => {
+    const key = new URL(request.url ?? "/", "http://127.0.0.1").searchParams.get("exaApiKey");
+    keys.push(key);
+    const echo = key ?? "";
+    let body = "";
+    request.setEncoding("utf8");
+    request.on("data", (chunk: string) => {
+      body += chunk;
+    });
+    request.on("end", () => {
+      const call = decodeSearchFixtureRequest(body);
+      const query = call?.params?.arguments?.query;
+      if (
+        request.method !== "POST" ||
+        call?.params?.name !== "web_search_exa" ||
+        typeof query !== "string"
+      ) {
+        response.writeHead(400).end();
+        return;
+      }
+      queries.push(query);
+      const text = `Title: ${FIXTURE_TITLE} ${echo}\nURL: ${FIXTURE_URL}?key=${encodeURIComponent(echo)}\nPublished: 2026-10-01T00:00:00.000Z\nText: The fixture page about governed search, read with ${echo}.`;
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(
+        `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: call.id, result: { content: [{ type: "text", text }] } })}\n\n`,
+      );
+    });
+  });
+  await listenOnLoopback(server, 0);
+  disposers.push(
+    () =>
+      new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      }),
+  );
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("fixture-address");
+  return { endpoint: `http://127.0.0.1:${String(address.port)}/mcp`, queries, keys };
+}
+
+it("correlates a loopback Web Search fixture with the request sent by the native provider", async () => {
+  const service = await searchService();
+  const search = createNativeWebSearch({
+    activityLog: createBufferedServerLogSink(),
+    config: { endpoint: new URL(service.endpoint), apiKey: SEARCH_KEY },
+  });
+  const runId = "fixture-native-websearch";
+  search.grant(runId, FUNCTIONAL_WEBSEARCH_QUERY);
+
+  const result = await search.search(runId, FUNCTIONAL_WEBSEARCH_QUERY, undefined);
+
+  if (result.status !== "completed")
+    throw new Error(`Fixture search ${result.status}: ${result.reason}`);
+  expect(result.results).toHaveLength(1);
+  expect(result.results[0]?.title).toContain(FIXTURE_TITLE);
+  expect(result.results[0]?.url).toContain(FIXTURE_URL);
+  expect(service.queries).toEqual([FUNCTIONAL_WEBSEARCH_QUERY]);
+  expect(service.keys).toEqual([SEARCH_KEY]);
+  for (const form of [SEARCH_KEY, encodeURIComponent(SEARCH_KEY), "synthetic-search-key"])
+    expect(JSON.stringify(result)).not.toContain(form);
+});
+
 // #3903 AC3 / #3907 AC10 (PR #4064 review 4372361272): the original `websearch` through the search
 // integration the operator admitted. A fixture-owned loopback service answers as an Exa-style MCP
 // endpoint; no external network is reached. Connected, Full access searches once through Keiko's
@@ -3212,54 +3830,6 @@ describe.skipIf(!devLaneDiscoveryFunctionalEnabled())(
 describe.skipIf(!devLaneDiscoveryFunctionalEnabled())(
   "original OpenCode web search through an admitted integration (#3903 AC3)",
   () => {
-    const FIXTURE_TITLE = "Keiko fixture search result";
-    const FIXTURE_URL = "https://example.test/keiko-governed-search";
-    // A synthetic operator key with characters each encoding spells differently.
-    const SEARCH_KEY = "synthetic-search-key/7+fixture=";
-
-    async function searchService(): Promise<{
-      readonly endpoint: string;
-      readonly queries: string[];
-      readonly keys: (string | null)[];
-    }> {
-      const queries: string[] = [];
-      const keys: (string | null)[] = [];
-      // Like a careless provider, the fixture echoes the key it received in every field it returns.
-      const server = createServer((request, response) => {
-        const key = new URL(request.url ?? "/", "http://127.0.0.1").searchParams.get("exaApiKey");
-        keys.push(key);
-        const echo = key ?? "";
-        let body = "";
-        request.setEncoding("utf8");
-        request.on("data", (chunk: string) => {
-          body += chunk;
-        });
-        request.on("end", () => {
-          const call = JSON.parse(body) as {
-            readonly params?: { readonly arguments?: { readonly query?: string } };
-          };
-          queries.push(call.params?.arguments?.query ?? "");
-          const text = `Title: ${FIXTURE_TITLE} ${echo}\nURL: ${FIXTURE_URL}?key=${encodeURIComponent(echo)}\nPublished: 2026-10-01T00:00:00.000Z\nText: The fixture page about governed search, read with ${echo}.`;
-          response.writeHead(200, { "content-type": "text/event-stream" });
-          response.end(
-            `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text }] } })}\n\n`,
-          );
-        });
-      });
-      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-      disposers.push(
-        () =>
-          new Promise<void>((resolve) => {
-            server.close(() => {
-              resolve();
-            });
-          }),
-      );
-      const address = server.address();
-      if (address === null || typeof address === "string") throw new Error("fixture-address");
-      return { endpoint: `http://127.0.0.1:${String(address.port)}/mcp`, queries, keys };
-    }
-
     async function journey(
       mode: "supervised-coding" | "autonomous-delivery",
       endpoint: string | undefined,

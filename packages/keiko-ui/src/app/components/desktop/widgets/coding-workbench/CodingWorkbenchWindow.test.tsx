@@ -20,7 +20,7 @@ import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import { axe } from "jest-axe";
 import * as reportApi from "@/lib/support-report-api";
 import { ApiError } from "@/lib/api-shared-primitives";
-import { useReducer, useRef, type ReactElement } from "react";
+import { useEffect, useReducer, useRef, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CODING_SAFE_ACTIVITY_MAX_MESSAGE_UTF8_BYTES,
@@ -28,6 +28,7 @@ import {
   CODING_SAFE_ACTIVITY_MAX_TURN_UTF8_BYTES,
   CODING_SAFE_ACTIVITY_MAX_UTF8_BYTES,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
+import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { ACTIVITY_LOG_UNKNOWN_CORRELATION_ID } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { UNVERIFIED_GATEWAY } from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
 import { WORKSPACE_TRUST_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/workspace-trust";
@@ -47,7 +48,10 @@ import type {
   CodingWorkbenchRuntimeActions,
   UseCodingWorkbenchRuntimeResult,
 } from "@/lib/useCodingWorkbenchRuntime";
-import { useCodingWorkbenchRuntimeMutations } from "@/lib/coding-workbench-runtime-hooks";
+import {
+  useCodingWorkbenchRuntimeMutations,
+  useCodingWorkbenchRuntimeResources,
+} from "@/lib/coding-workbench-runtime-hooks";
 import * as runtimeApi from "@/lib/coding-workbench-runtime-api";
 import * as taskWorkspaceApi from "@/lib/task-workspace-api";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
@@ -145,9 +149,18 @@ vi.mock("../../hooks/useChatSession", async (importOriginal) => ({
   useGatewayModelCatalogSettled: (): boolean => catalogRefreshMock.settled,
 }));
 const mcpServerChoices = vi.hoisted(() => ({
-  servers: [] as readonly { readonly name: string; readonly state: "connected" }[],
+  servers: [] as readonly {
+    readonly name: string;
+    readonly state: "connected";
+    readonly mappedEligibility?: "eligible";
+  }[],
   loading: false,
   failed: false,
+  catalogStatus: "confirmed" as const,
+  admitMappedPick: (name: string): boolean =>
+    mcpServerChoices.servers.some(
+      (server) => server.name === name && server.mappedEligibility === "eligible",
+    ),
   reload: (): void => undefined,
 }));
 vi.mock("../../useMcpServerChoices", () => ({
@@ -223,26 +236,46 @@ const locationInputs = vi.hoisted(
       readonly folderMode: boolean;
       readonly location: string;
       readonly locationsPending: boolean | undefined;
+      readonly workspaceHold?: ActiveWorkspaceApi["runHold"];
+      readonly workspaceLoading?: boolean | undefined;
     }[],
 );
+const requestWorkspaceSelection = vi.hoisted(() => vi.fn());
 vi.mock("./useWorkbenchExecutionLocation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./useWorkbenchExecutionLocation")>()),
   useWorkbenchExecutionLocation: (input: {
     readonly folderMode: boolean;
     readonly location: string;
     readonly locationsPending?: boolean | undefined;
+    readonly workspaceHold?: ActiveWorkspaceApi["runHold"];
+    readonly workspaceLoading?: boolean | undefined;
   }): {
     ready: boolean;
     pending: boolean;
     error: boolean;
     retry: () => void;
+    retrySelection: () => void;
+    requestSelection: (...args: unknown[]) => void;
   } => {
     locationInputs.push({
       folderMode: input.folderMode,
       location: input.location,
       locationsPending: input.locationsPending,
+      ...(input.workspaceHold === undefined
+        ? {}
+        : {
+            workspaceHold: input.workspaceHold,
+            workspaceLoading: input.workspaceLoading,
+          }),
     });
-    return { ready: true, pending: false, error: false, retry: vi.fn() };
+    return {
+      ready: input.workspaceHold === undefined,
+      pending: input.workspaceHold !== undefined && input.workspaceLoading === true,
+      error: false,
+      retry: vi.fn(),
+      retrySelection: vi.fn(),
+      requestSelection: requestWorkspaceSelection,
+    };
   },
 }));
 
@@ -828,6 +861,40 @@ describe("CodingWorkbenchWindow", () => {
       );
     }
 
+    it("keeps the short fresh-session reason at the composer and the full explanation in the transcript", async () => {
+      taskSessionHookMock.mockReturnValue(restoredSession());
+      const run = restoredRun();
+      renderWorkbench({
+        ...run,
+        run: {
+          ...run.run,
+          value: snapshot({
+            state: "running",
+            runId: "run-7",
+            conversationId: "task-7",
+            freshSessionReason: "runtime-changed",
+            freshSessionHistoryDispatched: true,
+          }),
+        },
+      });
+
+      const stream = screen.getByRole("log");
+      const reason = within(stream).getByText(/the coding runtime or model changed/u);
+      const short = screen.getByRole("button", {
+        name: "New session after a runtime or model change",
+      });
+      expect(stream).not.toContainElement(short);
+      expect(within(stream).getByText(/received an excerpt/u)).toBeInTheDocument();
+      const announcement = screen
+        .getAllByRole("status")
+        .filter((region) => region.textContent?.includes("The new session received an excerpt"));
+      expect(announcement).toHaveLength(1);
+      expect(stream).not.toContainElement(announcement[0] ?? null);
+      expect(reason.closest("p")).toHaveAttribute("aria-live", "off");
+      await userEvent.click(short);
+      expect(reason.closest("p")).toHaveFocus();
+    });
+
     it("renders the captured conversation and the terminal outcome in the timeline", () => {
       taskSessionHookMock.mockReturnValue(restoredSession());
       activityHookMock.mockReturnValue({ ...IDLE_ACTIVITY, status: "ended" });
@@ -1365,11 +1432,13 @@ describe("CodingWorkbenchWindow", () => {
     "starts with only the explicitly selected server after %s",
     async (prior, { onTestFinished }) => {
       const user = userEvent.setup();
-      mcpServerChoices.servers = [{ name: "wiki", state: "connected" }];
+      mcpServerChoices.servers = [
+        { name: "wiki", state: "connected", mappedEligibility: "eligible" },
+      ];
       if (prior !== "single server") {
         mcpServerChoices.servers = [
           ...mcpServerChoices.servers,
-          { name: "build", state: "connected" },
+          { name: "build", state: "connected", mappedEligibility: "eligible" },
         ];
       }
       const state = liveState();
@@ -1871,6 +1940,63 @@ describe("CodingWorkbenchWindow", () => {
     await user.click(await screen.findByRole("option", { name: "fix/elsewhere" }));
 
     expect(onSelectBranch).toHaveBeenCalledExactlyOnceWith("fix/elsewhere", "/repos/keiko");
+  });
+
+  it("keeps repository selection available during retained Undo while Start waits for verification", async () => {
+    const user = userEvent.setup();
+    const onSelectRepository = vi.fn();
+    const liveActions = actions();
+    selectableRepositoriesMock.mockResolvedValue([
+      {
+        path: "/repo",
+        name: "Current repository",
+        favorite: false,
+        createdAt: 1,
+        lastOpenedAt: 1,
+        available: true,
+        workspaceAvailable: true,
+      },
+      {
+        path: "/free",
+        name: "Free repository",
+        favorite: false,
+        createdAt: 1,
+        lastOpenedAt: 1,
+        available: true,
+        workspaceAvailable: true,
+      },
+    ]);
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
+    render(
+      <ActiveWorkspaceProvider
+        value={{
+          ...activeWorkspaceWithBinding("/repo", "/worktrees/task-1"),
+          runHold: "retained-undo",
+        }}
+      >
+        <CodingWorkbenchWindow onSelectRepository={onSelectRepository} />
+      </ActiveWorkspaceProvider>,
+    );
+
+    await user.type(screen.getByLabelText("Task instructions"), "Review the checkout");
+    expect(locationInputs.at(-1)).toMatchObject({
+      workspaceHold: "retained-undo",
+      workspaceLoading: false,
+    });
+    expect(screen.getByRole("button", { name: "Start coding run" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    const repository = screen.getByRole("combobox", { name: "Choose coding repository" });
+    expect(repository).toBeEnabled();
+    await user.click(repository);
+    await user.click(await screen.findByRole("option", { name: /Free repository/u }));
+    expect(requestWorkspaceSelection).toHaveBeenLastCalledWith({
+      kind: "repository",
+      root: "/free",
+    });
+    expect(onSelectRepository).toHaveBeenCalledExactlyOnceWith("/free");
+    expect(liveActions.start).not.toHaveBeenCalled();
   });
 
   it("uses the bound repository for the composer context", () => {
@@ -3251,6 +3377,192 @@ describe("CodingWorkbenchWindow", () => {
     );
     expect(onTaskSeedHandled).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/A task from Chat is waiting/u)).toBeNull();
+  });
+
+  it.each(["mouse", "keyboard", "keyboard then another card", "card activation"] as const)(
+    "rechecks only the waiting handoff's slot via %s",
+    async (trigger) => {
+      const user = userEvent.setup();
+      const fallbackActions = actions();
+      const handled = vi.fn();
+      const idle = snapshot();
+      const seed = { id: "waiting-slot", text: "Rename the helper" };
+      let answer: (snapshot: CodingWorkbenchRuntimeSnapshot) => void = () => undefined;
+      const retried = new Promise<CodingWorkbenchRuntimeSnapshot>((resolve) => {
+        answer = resolve;
+      });
+      let firstTargetRead = true;
+      const status = vi
+        .spyOn(runtimeApi, "getCodingWorkbenchRuntimeStatus")
+        .mockImplementation((slot) => {
+          if (slot !== 1) return Promise.resolve(idle);
+          if (!firstTargetRead) return retried;
+          firstTargetRead = false;
+          return Promise.reject(new Error("synthetic slot status read failure"));
+        });
+      taskSessionHookMock.mockReturnValue({
+        ...defaultTaskSession(),
+        visibleRun: false,
+        handoff: "fresh",
+      });
+      function useFixtureRuntime(): UseCodingWorkbenchRuntimeResult {
+        const [state, dispatch] = useReducer(
+          codingWorkbenchRuntimeReducer,
+          liveState({ run: { status: "idle", error: null, value: null } }),
+        );
+        const stateRef = useRef(state);
+        stateRef.current = state;
+        const { refreshRun, readRunQuietly } = useCodingWorkbenchRuntimeResources(
+          stateRef,
+          dispatch,
+        );
+        useEffect(() => {
+          void refreshRun();
+        }, [refreshRun]);
+        return { state, actions: { ...fallbackActions, refreshRun, readRunQuietly } };
+      }
+      runtimeHookMock.mockImplementation(useFixtureRuntime);
+      function workbenches(targetFrontmost: boolean): ReactElement {
+        return (
+          <>
+            <section aria-label="Sibling Workbench">
+              <WorkbenchSlotProvider slot={0}>
+                <CodingWorkbenchWindow selectedRoot="/repo" windowFrontmost={!targetFrontmost} />
+              </WorkbenchSlotProvider>
+            </section>
+            <section aria-label="Target Workbench">
+              <WorkbenchSlotProvider slot={1}>
+                <CodingWorkbenchWindow
+                  selectedRoot="/repo"
+                  windowFrontmost={targetFrontmost}
+                  taskSeed={seed}
+                  onTaskSeedHandled={handled}
+                />
+              </WorkbenchSlotProvider>
+            </section>
+          </>
+        );
+      }
+      const view = render(workbenches(false));
+      const targetRegion = screen.getByRole("region", { name: "Target Workbench" });
+      const target = within(targetRegion);
+      const sibling = within(screen.getByRole("region", { name: "Sibling Workbench" }));
+      expect(await target.findByText(/A task from Chat is waiting/u)).toBeInTheDocument();
+      if (trigger === "mouse") expect(await axe(targetRegion)).toHaveNoViolations();
+      expect(sibling.queryByRole("button", { name: "Retry status check" })).toBeNull();
+      expect(handled).not.toHaveBeenCalled();
+      if (trigger !== "card activation") {
+        expect(target.queryByRole("button", { name: "Retry status check" })).not.toBeNull();
+        const retry = target.getByRole("button", { name: "Retry status check" });
+        if (trigger.startsWith("keyboard")) {
+          retry.focus();
+          await user.keyboard("{Enter}");
+        } else {
+          await user.click(retry);
+        }
+      }
+      // A card can also become frontmost without changing browser focus or visibility.
+      view.rerender(workbenches(true));
+      await waitFor(() =>
+        expect(
+          status.mock.calls.map(([slot]) => slot ?? -1).sort((left, right) => left - right),
+        ).toEqual([0, 1, 1]),
+      );
+      expect(handled).not.toHaveBeenCalled();
+      const siblingComposer = sibling.getByLabelText("Task instructions");
+      if (trigger === "keyboard") {
+        expect(target.getByRole("button", { name: "Retry status check" })).toHaveFocus();
+      }
+      if (trigger === "keyboard then another card") {
+        siblingComposer.focus();
+        view.rerender(workbenches(false));
+      }
+
+      await act(async () => {
+        answer(idle);
+      });
+      const composer = target.getByLabelText("Task instructions");
+      await waitFor(() => expect(composer).toHaveValue(seed.text));
+      expect(sibling.getByLabelText("Task instructions")).toHaveValue("");
+      expect(handled).toHaveBeenCalledOnce();
+      expect(
+        status.mock.calls.map(([slot]) => slot ?? -1).sort((left, right) => left - right),
+      ).toEqual([0, 1, 1]);
+      expect(target.queryByRole("button", { name: "Retry status check" })).toBeNull();
+      if (trigger === "keyboard") await waitFor(() => expect(composer).toHaveFocus());
+      if (trigger === "keyboard then another card") expect(siblingComposer).toHaveFocus();
+      expect(fallbackActions.start).not.toHaveBeenCalled();
+      expect(fallbackActions.submitFollowUp).not.toHaveBeenCalled();
+      expect(fallbackActions.retry).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps a failed task-history read distinct from the slot status Retry", () => {
+    const liveActions = actions();
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
+    taskSessionHookMock.mockReturnValue({
+      ...defaultTaskSession(),
+      visibleRun: false,
+      handoff: "unread",
+    });
+    const seed = { id: "waiting-history", text: "Rename the helper" };
+    const handled = vi.fn();
+    function workbench(frontmost: boolean): ReactElement {
+      return (
+        <CodingWorkbenchWindow
+          selectedRoot="/repo"
+          windowFrontmost={frontmost}
+          taskSeed={seed}
+          onTaskSeedHandled={handled}
+        />
+      );
+    }
+    const view = render(workbench(false));
+    view.rerender(workbench(true));
+
+    expect(screen.getByText(/A task from Chat is waiting/u)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry status check" })).toBeNull();
+    expect(liveActions.readRunQuietly).not.toHaveBeenCalled();
+    expect(handled).not.toHaveBeenCalled();
+  });
+
+  it("lets a person review an over-limit Chat handoff and stage a chosen excerpt without sending", async () => {
+    const user = userEvent.setup();
+    const liveActions = actions();
+    taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), handoff: "fresh" });
+    runtimeHookMock.mockReturnValue({
+      state: liveState({ run: { status: "empty", error: null, value: null } }),
+      actions: liveActions,
+    });
+    const text = "x".repeat(CODING_WORKBENCH_TASK_INTENT_MAX_CHARS + 1);
+    const onTaskSeedHandled = vi.fn();
+    render(
+      <CodingWorkbenchWindow
+        selectedRoot="/repo"
+        taskSeed={{ id: "seed:overflow", text }}
+        onTaskSeedHandled={onTaskSeedHandled}
+      />,
+    );
+
+    const composer = screen.getByLabelText("Task instructions");
+    fireEvent.change(composer, { target: { value: "Keep my draft" } });
+    expect(onTaskSeedHandled).not.toHaveBeenCalled();
+    expect(composer).toHaveValue("Keep my draft");
+    expect(screen.getByText(/This Chat handoff exceeds the Workbench/u)).toBeInTheDocument();
+
+    await user.click(screen.getByText("Review Chat handoff"));
+    const excerpt = screen.getByRole("textbox", { name: "Text to add from Chat" });
+    const add = screen.getByRole("button", { name: "Add to draft" });
+    expect(excerpt).toHaveValue(text);
+    expect(add).toBeDisabled();
+    expect(await axe(document.body)).toHaveNoViolations();
+    fireEvent.change(excerpt, { target: { value: "Fix the parser" } });
+    await user.click(add);
+
+    expect(onTaskSeedHandled).toHaveBeenCalledOnce();
+    expect(composer).toHaveValue("Keep my draft\n\nFix the parser");
+    await waitFor(() => expect(composer).toHaveFocus());
+    expect(liveActions.start).not.toHaveBeenCalled();
   });
 
   // #4698 review: the slot's run read can settle before the window's saved draft. The handoff waits
@@ -5180,6 +5492,60 @@ describe("CodingWorkbenchWindow", () => {
       expect(liveActions.retry).not.toHaveBeenCalled();
     });
 
+    it("describes the narrower mode and retained administrative access on an actionable Retry", async () => {
+      const user = userEvent.setup();
+      const state = recoveryState(true);
+      if (state.run.value === null) throw new Error("expected recovery status");
+      const liveActions = renderWorkbench({
+        ...state,
+        requestedMode: "autonomous-delivery",
+        run: {
+          ...state.run,
+          value: {
+            ...state.run.value,
+            allowedMode: "governed-assist",
+            startSelection: {
+              projectMemory: { enabled: false },
+              jiraPodId: "jira-predecessor",
+              githubPodId: null,
+              knowledgeScopes: [],
+              connectorScopes: ["issue-tracker.admin"],
+              mcpServers: [],
+            },
+          },
+        },
+      });
+      const draft = screen.getByRole("textbox", { name: "Task instructions" });
+      await user.type(draft, "Reconcile the previous run.");
+      const retry = screen.getByRole("button", { name: "Retry as a fresh run" });
+      expect(retry).toBeEnabled();
+      expect(retry).toHaveAccessibleDescription(/Ask for approval.*Jira instance administration/u);
+      expect(screen.getByText(/Start a new task to change the selection/u)).toBeVisible();
+      await user.click(retry);
+      expect(liveActions.retry).toHaveBeenCalledOnce();
+    });
+
+    it("asks for acknowledgment before offering New Task for an unreadable recovery", async () => {
+      const user = userEvent.setup();
+      const newTask = vi.fn(() => Promise.resolve());
+      taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), newTask });
+      const state = recoveryState(false);
+      if (state.run.value === null) throw new Error("expected recovery status");
+      renderWorkbench({
+        ...state,
+        canRetry: false,
+        run: {
+          ...state.run,
+          value: { ...state.run.value, retryUnavailable: "start-selection-unreadable" },
+        },
+      });
+      const action = screen.getByRole("button", { name: "Start a new task" });
+      expect(action).toBeDisabled();
+      expect(screen.getByText(/Acknowledge recovery before starting a new task/u)).toBeVisible();
+      await user.click(action);
+      expect(newTask).not.toHaveBeenCalled();
+    });
+
     // #4698 review: a run with nothing to inherit offers no Retry and points at a new task.
     it("offers a new task instead of a Retry when the run's start selection is unreadable", async () => {
       const user = userEvent.setup();
@@ -5196,7 +5562,9 @@ describe("CodingWorkbenchWindow", () => {
         },
       });
       expect(screen.getByRole("button", { name: "Retry as a fresh run" })).toBeDisabled();
-      expect(screen.getByText(/This run cannot be retried/)).toBeVisible();
+      expect(
+        screen.getByText(/Keiko can no longer read the settings used for this run/u),
+      ).toBeVisible();
       expect(screen.queryByText(/describe it in the box below/)).toBeNull();
       await user.click(screen.getByRole("button", { name: "Start a new task" }));
       expect(newTask).toHaveBeenCalledOnce();
@@ -5426,6 +5794,102 @@ describe("CodingWorkbenchWindow", () => {
         expectedWorkspaceBranch: "main",
       });
     });
+  });
+
+  it.each([
+    ["run-starting", "The workspace is read-only while a Coding run starts."],
+    ["retained-undo", "The workspace is read-only while Undo is available for a Coding run."],
+    ["runtime-slot-held", "The workspace is read-only while another Coding operation uses it."],
+  ] as const)("shows %s as a read-only workspace with a check action", async (runHold, text) => {
+    const user = userEvent.setup();
+    const refresh = vi.fn(() => Promise.resolve(true));
+    renderWorkbench(liveState(), actions(), undefined, {
+      ...activeWorkspaceWithBinding("/repo", "/worktrees/task-1"),
+      runHold,
+      refresh,
+    });
+
+    const notice = screen.getByText(text, { selector: "output" });
+    expect(notice).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it("uses the matching run's existing acknowledgement and refreshes the held workspace", async () => {
+    const user = userEvent.setup();
+    const refresh = vi.fn(() => Promise.resolve(true));
+    const workspace = {
+      ...activeWorkspaceWithBinding("/repo", "/worktrees/task-1"),
+      runHold: "recovery-unacknowledged" as const,
+      refresh,
+    };
+    const recovery = (acknowledged: boolean): CodingWorkbenchRuntimeState =>
+      liveState({
+        run: {
+          status: "ready",
+          error: null,
+          value: snapshot({
+            state: "recovery-required",
+            runId: "run-1",
+            workspaceId: "workspace-1",
+            ...(acknowledged ? { recoveryAcknowledged: true } : {}),
+          }),
+        },
+      });
+    const liveActions = actions();
+    runtimeHookMock.mockReturnValue({ state: recovery(false), actions: liveActions });
+    const workbench = (
+      <ActiveWorkspaceProvider value={workspace}>
+        <CodingWorkbenchWindow />
+      </ActiveWorkspaceProvider>
+    );
+    const view = render(workbench);
+    expect(
+      screen.getByText(
+        "The workspace is read-only until you acknowledge the Coding run’s recovery.",
+        {
+          selector: "output",
+        },
+      ),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Acknowledge recovery" }));
+    expect(liveActions.acknowledgeRecovery).toHaveBeenCalledOnce();
+
+    runtimeHookMock.mockReturnValue({ state: recovery(true), actions: liveActions });
+    view.rerender(
+      <ActiveWorkspaceProvider value={workspace}>
+        <CodingWorkbenchWindow />
+      </ActiveWorkspaceProvider>,
+    );
+    await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  });
+
+  it("opens Coding History when the held workspace's recovery is elsewhere", async () => {
+    const user = userEvent.setup();
+    const openHistory = vi.fn();
+    const liveActions = actions();
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
+    render(
+      <ActiveWorkspaceProvider
+        value={{
+          ...activeWorkspaceWithBinding("/repo", "/worktrees/task-1"),
+          runHold: "recovery-unacknowledged",
+        }}
+      >
+        <CodingWorkbenchWindow onOpenHistory={openHistory} />
+      </ActiveWorkspaceProvider>,
+    );
+
+    const notice = screen.getByText(
+      "The workspace is read-only until you acknowledge the Coding run’s recovery.",
+      {
+        selector: "output",
+      },
+    );
+    if (notice.parentElement === null) throw new Error("Missing workspace hold notice");
+    await user.click(within(notice.parentElement).getByRole("button", { name: "Coding History" }));
+    expect(openHistory).toHaveBeenCalledOnce();
+    expect(liveActions.acknowledgeRecovery).not.toHaveBeenCalled();
   });
 
   // #3390: after a server restart the operator's actual control was the composer's single "Start

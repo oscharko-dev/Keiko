@@ -182,7 +182,7 @@ describe("a native run's MCP servers and their authorization (#3903 AC3)", () =>
         CODING_GITHUB_SERVER_NAME,
       ]);
       const servers = await port.listMcpServers(RUN_ID, "cor-github");
-      expect(servers?.find(({ name }) => name === CODING_GITHUB_SERVER_NAME)).toEqual({
+      expect(servers).toContainEqual({
         name: CODING_GITHUB_SERVER_NAME,
         status: shown,
         authorization: "none",

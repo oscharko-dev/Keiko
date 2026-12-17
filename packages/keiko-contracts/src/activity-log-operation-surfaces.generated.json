@@ -267,6 +267,7 @@
   "coding-runtime.verification": "tools-workflows",
   "coding-runtime.verification-summarized": "tools-workflows",
   "coding-runtime.websearch.performed": "tools-workflows",
+  "coding-runtime.workbench-activation": "tools-workflows",
   "coding-runtime.workbench-checkout.refused": "bff",
   "coding-runtime.workbench-slot.refused": "bff",
   "coding-runtime.workspace-discovery": "tools-workflows",

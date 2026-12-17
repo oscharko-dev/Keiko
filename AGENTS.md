@@ -138,6 +138,8 @@ before you change that area.
   authority. Reaching the limit shows a notice (ADR-0137, ADR-0187).
 - **Knowledge Pods (2026-11-04):** local storage, no sharing roadmap or placeholders; the create
   dialog asks only for a name.
+- **Memory is off until a person allows it (2026-12-17):** without a stored **Allow memory** decision
+  no surface recalls or learns; `memory-enablement.ts` decides it once (ADR-0146 D4e).
 - **Memory logic stays out of the chat path (2026-12-05):** new memory logic goes into the
   `keiko-memory-*` packages or the server's `memory-*.ts` modules behind ports; `chat-handlers.ts`
   and `grounded-qa.ts` call them and decide nothing about memory themselves (#4637).
@@ -372,7 +374,9 @@ The bar is strict and **machine-enforced** — match it or the build is red.
   entry point.** A recomputed expectation moves together with a broken producer and stays green
   over a broken product (#2643). The same holds for a mock simplified past the violation it guards.
 - **Fix the whole class, at the owning layer.** Fix the invariant where it lives (usually a contract
-  or the state owner), not one call site of several.
+  or the state owner), not one call site of several. Enforce each invariant in one place that every
+  entry path passes through, with a test per path. At the second variant of the same defect class,
+  stop patching cases and replace them with one central fail-closed rule.
 - **No silent failures.** No empty `catch`. Errors surface with enough context to diagnose, and on
   the server with a correlation id that ties a UI-visible opaque 500 to a redacted operator
   diagnostic (gated by `check:error-observability`).
@@ -566,7 +570,9 @@ growing this always-loaded file. Reviewers use the existing
 - **A review finding thread is never resolved without a reply** — by any agent, human or script,
   including one that only waits for a merge. The resolution carries a **fix reference**
   or an **evidenced refutation** (what was claimed, and the guard, line or call that disproves it).
-  A silent resolve also makes the finding return on the next push.
+  A silent resolve also makes the finding return on the next push. A fix reply names the root cause,
+  the defect class, where the central fix lives and the test that fails without it. Temporary
+  containment is labelled as such and never resolves a finding.
 - **GitHub Actions are pinned to full 40-hex commit SHAs** with a version comment.
 - Fill in the [PR template](.github/pull_request_template.md) honestly; report failures and
   skipped steps truthfully; "green" claims must be backed by output you actually ran.

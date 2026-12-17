@@ -483,3 +483,19 @@ export interface SideFileWriteResult {
   // The realpath-contained absolute path the file was written at.
   readonly absolutePath: string;
 }
+
+export const MEMORY_AUDIT_NAMESPACE = "memory-audit";
+
+export const MEMORY_AUDIT_RUN_ID = /^(memory-audit-\d{4}-\d{2}-\d{2})(?:\.s(\d{6})|(\.tail))?$/u;
+
+export function isMemoryAuditDayId(value: string): boolean {
+  return MEMORY_AUDIT_RUN_ID.exec(value)?.[1] === value;
+}
+
+/** The local-state owner may inspect only the exact manifest and lock names for this day. */
+export function isMemoryAuditScopeFile(name: string, day: string): boolean {
+  const match = /^(.*)\.(?:json|lock)$/u.exec(name);
+  if (match?.[1] === undefined) return false;
+  const [, runDay, segment] = MEMORY_AUDIT_RUN_ID.exec(match[1]) ?? [];
+  return runDay === day && segment !== "000000";
+}

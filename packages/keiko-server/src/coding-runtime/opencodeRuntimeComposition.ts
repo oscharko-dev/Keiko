@@ -288,6 +288,9 @@ import {
 } from "./opencodeNativeMcp.js";
 import {
   bindNativeMcpRelays,
+  MAPPED_MCP_ADVERTISEMENT_INVALID,
+  MAPPED_MCP_CATALOG_UNAVAILABLE,
+  prepareMappedMcpCatalog,
   recoverNativeMcpRun,
   type OpenCodeMcpRelayInput,
 } from "./opencodeNativeMcpRelay.js";
@@ -296,6 +299,7 @@ import type { McpOAuthCredentialStore } from "../mcp/mcpOAuthCredentialStore.js"
 import { harvestMcpCredentials, seedMcpCredentials } from "./opencodeNativeMcpCredentials.js";
 import {
   createOpenCodeMcpAuthorizationRunPort,
+  createOpenCodeMcpServerListing,
   type OpenCodeMcpAuthorizationRunPort,
 } from "./opencodeNativeMcpAuthorization.js";
 import {
@@ -986,10 +990,9 @@ export interface OpenCodeRunPort {
    * turn that runs as a command is submitted through `submitTask` with the command in its inputs.
    */
   readonly listCommands?: OpenCodeCommandsRunPort["listCommands"] | undefined;
-  /**
-   * A native run's MCP servers and the human's authorization of one that uses OAuth (#3903 AC3,
-   * `opencodeNativeMcpAuthorization.ts`). Absent for the mapped profiles.
-   */
+  /** A mapped run's admitted MCP servers and their live status. */
+  readonly listMcpServers?: OpenCodeMcpAuthorizationRunPort["listMcpServers"] | undefined;
+  /** A native run's MCP servers and the human's OAuth authorization (#3903 AC3). */
   readonly mcpAuthorization?: OpenCodeMcpAuthorizationRunPort | undefined;
   /** The run's subagents and skills for the `@` and `$` menus (S15, #3906). */
   readonly listMentions?: OpenCodeCommandsRunPort["listMentions"] | undefined;
@@ -1190,6 +1193,7 @@ export function createOpenCodeRuntimeComposition(
       mcpRecovery,
       snapshots: toolProfile === "native",
       mcpAuthorization: toolProfile === "native",
+      mappedMcpStatus: toolProfile === "direct" && hasRuntimeMcp(input),
       mcpCredentials: input.mcpCredentials,
       promptInputs: openCodePromptInputs(toolProfile),
       refreshInstructions: (run) =>
@@ -1369,6 +1373,7 @@ interface RunPortProfile {
   readonly snapshots: boolean;
   /** Native runs offer their MCP servers' OAuth authorization (#3903 AC3). */
   readonly mcpAuthorization: boolean;
+  readonly mappedMcpStatus: boolean;
   /** Where an authorized MCP server's credential is kept between runs. */
   readonly mcpCredentials: McpOAuthCredentialStore | undefined;
   readonly promptInputs: OpenCodePromptInputsRunPort["promptInputs"];
@@ -1378,13 +1383,17 @@ interface RunPortProfile {
   readonly observeStartingMcpServers?: ((count: number) => void) | undefined;
 }
 
-// #3903 AC3: a native run's MCP authorization; a completed one keeps its credential at once.
-function nativeMcpAuthorization(
+function runMcpPorts(
   readyRun: ReadyRunLookup,
   activityLog: ServerLogSink | undefined,
   profile: RunPortProfile,
-): Pick<OpenCodeRunPort, "mcpAuthorization"> {
-  if (!profile.mcpAuthorization) return {};
+): Pick<OpenCodeRunPort, "listMcpServers" | "mcpAuthorization"> {
+  if (!profile.mcpAuthorization) {
+    return profile.mappedMcpStatus
+      ? { listMcpServers: createOpenCodeMcpServerListing({ readyRun, activityLog }, "none") }
+      : {};
+  }
+  // #3903 AC3: native authorization keeps a completed attempt's credential at once.
   return {
     mcpAuthorization: createOpenCodeMcpAuthorizationRunPort({
       readyRun,
@@ -1491,7 +1500,7 @@ function createRunPort(
     ),
     selectableAgents,
     ...createOpenCodeCommandsRunPort({ readyRun, capabilities: promptInputs, activityLog }),
-    ...nativeMcpAuthorization(readyRun, activityLog, profile),
+    ...runMcpPorts(readyRun, activityLog, profile),
     ...deliveryPorts,
     abortTask,
     ...(snapshots
@@ -2582,10 +2591,20 @@ function recordPrepareFailure(
     source: "opencode-runtime-composition.prepare",
     errorClass: contentFreeErrorClass(error),
     message: "runtime-start-failed",
-    code: prepareFailureReason(error),
+    code: prepareDiagnosticCode(error),
     ...(detail.frames === undefined ? {} : { frames: detail.frames }),
     ...(detail.causeChain === undefined ? {} : { causeChain: detail.causeChain }),
   });
+}
+
+function prepareDiagnosticCode(error: unknown): string {
+  if (
+    error instanceof CodingRuntimeLaunchRejectedError &&
+    (error.reason === MAPPED_MCP_ADVERTISEMENT_INVALID ||
+      error.reason === MAPPED_MCP_CATALOG_UNAVAILABLE)
+  )
+    return error.reason;
+  return prepareFailureReason(error);
 }
 
 async function disposeFailedPrepare(
@@ -2838,10 +2857,18 @@ async function nativeMcpChecks(
   input: OpenCodeRuntimeCompositionInput,
   request: OpenCodeLifecyclePrepareRequest,
 ): Promise<NativeMcpChecks> {
-  return {
-    validations: await mcpIssuerValidations(input, request),
-    relays: nativeMcpRelays(input, request),
-  };
+  const validations = await mcpIssuerValidations(input, request);
+  const servers = hasRuntimeMcp(input) ? (input.mcpServers?.(request.runId) ?? []) : [];
+  const mappedCatalogCheck =
+    input.mappedMcp === true
+      ? await prepareMappedMcpCatalog(
+          input.mcpRelay,
+          servers,
+          request.runId,
+          request.signal ?? AbortSignal.timeout(request.timeoutMs),
+        )
+      : undefined;
+  return { validations, relays: nativeMcpRelays(input, request, servers, mappedCatalogCheck) };
 }
 
 /** The relays a native run's servers with credential headers are reached through. */
@@ -2850,11 +2877,14 @@ function nativeMcpRelays(
     readonly mcpRecovery?: (runId: string) => Promise<void>;
   },
   request: OpenCodeLifecyclePrepareRequest,
+  servers: readonly McpServerDefinition[],
+  mappedCatalogCheck: Awaited<ReturnType<typeof prepareMappedMcpCatalog>>,
 ): ReadonlyMap<string, OpenCodeNativeMcpRelayEndpoint> {
-  if (!hasRuntimeMcp(input) || input.mcpServers === undefined) return new Map();
+  if (servers.length === 0) return new Map();
   const onRuntimeEvent = input.onRuntimeEvent;
   return bindNativeMcpRelays({
-    servers: input.mcpServers(request.runId),
+    servers,
+    mappedCatalogCheck,
     mode: request.env.KEIKO_CODING_MODE,
     runId: request.runId,
     relay: input.mcpRelay,

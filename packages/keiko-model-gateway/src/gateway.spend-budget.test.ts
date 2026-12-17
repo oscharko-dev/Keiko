@@ -1,5 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
-import { ConfigInvalidError, TransportError } from "@oscharko-dev/keiko-security/errors/gateway";
+import { EventEmitter } from "node:events";
+import { request as nodeHttpRequest, type ClientRequest } from "node:http";
+import { describe, expect, it, vi, type Mock } from "vitest";
+import {
+  CancelledError,
+  ConfigInvalidError,
+  TransportError,
+} from "@oscharko-dev/keiko-security/errors/gateway";
 import { Gateway, type GatewayCallRequest, type GatewaySpendReservation } from "./gateway.js";
 import { GatewayToolCatalogError, retainMeasuredCatalogFailureUsage } from "./toolCatalogBridge.js";
 import type {
@@ -10,6 +16,11 @@ import type {
   NormalizedResponse,
   ProviderAdapter,
 } from "./types.js";
+
+vi.mock("node:http", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:http")>()),
+  request: vi.fn(),
+}));
 
 const config: GatewayConfig = {
   capabilities: [
@@ -159,15 +170,17 @@ describe("Gateway attempt spend admission", () => {
       .mockReturnValueOnce({ settle: finalSettle });
     const firstMalformed = new GatewayToolCatalogError("invalid-arguments", undefined, true);
     retainMeasuredCatalogFailureUsage(firstMalformed, {
-      ...response.usage,
+      streamedChars: 0,
       promptTokens: 41,
       completionTokens: 7,
+      totalPromptTokens: 61,
     });
     const secondMalformed = new GatewayToolCatalogError("invalid-arguments", undefined, true);
     retainMeasuredCatalogFailureUsage(secondMalformed, {
-      ...response.usage,
+      streamedChars: 0,
       promptTokens: 43,
       completionTokens: 9,
+      promptCacheLayoutAmbiguous: true,
     });
     const call = vi
       .fn<() => Promise<NormalizedResponse>>()
@@ -181,13 +194,49 @@ describe("Gateway attempt spend admission", () => {
     expect(call).toHaveBeenCalledTimes(3);
     expect(reserve).toHaveBeenCalledTimes(3);
     expect(firstSettle).toHaveBeenCalledWith(
-      expect.objectContaining({ promptTokens: 41, completionTokens: 7 }),
+      expect.objectContaining({
+        promptTokens: 41,
+        completionTokens: 7,
+        totalPromptTokens: 61,
+      }),
     );
     expect(secondSettle).toHaveBeenCalledWith(
-      expect.objectContaining({ promptTokens: 43, completionTokens: 9 }),
+      expect.objectContaining({
+        promptTokens: 43,
+        completionTokens: 9,
+        promptCacheLayoutAmbiguous: true,
+      }),
     );
     expect(finalSettle).toHaveBeenCalledWith(response.usage);
   });
+
+  it.each([{ totalPromptTokens: 61 }, { promptCacheLayoutAmbiguous: true as const }])(
+    "passes cache metadata through streamed catalog rejection",
+    async (cacheMetadata) => {
+      const malformed = new GatewayToolCatalogError("invalid-arguments", undefined, true);
+      retainMeasuredCatalogFailureUsage(malformed, {
+        streamedChars: 0,
+        promptTokens: 41,
+        completionTokens: 7,
+        ...cacheMetadata,
+      });
+      const call = vi.fn<() => Promise<NormalizedResponse>>().mockRejectedValue(malformed);
+      const callStream = async function* (): AsyncGenerator<GatewayStreamChunk> {
+        yield { type: "done", response: await call() };
+      };
+      const settle = vi.fn();
+      const gateway = new Gateway(config, {
+        adapter: { call, callStream },
+        spendBudget: { reserve: (): GatewaySpendReservation => ({ settle }) },
+      });
+
+      await expect(consume(gateway.chatStream(request))).rejects.toBe(malformed);
+
+      expect(settle).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ promptTokens: 41, completionTokens: 7, ...cacheMetadata }),
+      );
+    },
+  );
 
   it("retains the upper reservation when a stream consumer disconnects", async () => {
     const settle = vi.fn();
@@ -206,6 +255,128 @@ describe("Gateway attempt spend admission", () => {
     const iterator = gateway.chatStream(request);
     await iterator.next();
     await iterator.return(undefined);
+    expect(settle).toHaveBeenCalledExactlyOnceWith(undefined);
+  });
+});
+
+const transportConfig: GatewayConfig = {
+  ...config,
+  providers: config.providers.map((provider) => ({
+    ...provider,
+    baseUrl: "http://127.0.0.1:8080/v1",
+    egress: { noProxy: ["127.0.0.1"] },
+    maxRetries: 0,
+  })),
+  circuitBreaker: { failureThreshold: 1, cooldownMs: 1_000, halfOpenProbes: 1 },
+};
+
+function nativeRequest(outcome: "connect-refused" | "connection-lost"): Mock<() => void> {
+  const connecting = outcome === "connect-refused";
+  const socket = Object.assign(new EventEmitter(), { connecting, destroyed: false });
+  const events = new EventEmitter();
+  const end = vi.fn(() => {
+    queueMicrotask(() => events.emit("error", new Error("connection lost after queuing")));
+  });
+  const result = Object.assign(events, {
+    destroyed: false,
+    setHeader: vi.fn(),
+    destroy: vi.fn(),
+    end,
+  });
+  vi.mocked(nodeHttpRequest).mockImplementationOnce(() => {
+    queueMicrotask(() => {
+      result.emit("socket", socket);
+      if (connecting) result.emit("error", new Error("connection refused"));
+    });
+    return result as unknown as ClientRequest;
+  });
+  return end;
+}
+
+describe("OpenAI transport spend and health boundaries", () => {
+  it.each(["chat", "stream"])(
+    "counts a native %s connection refusal against health without reserving spend",
+    async (mode) => {
+      const end = nativeRequest("connect-refused");
+      const reserve = vi.fn(() => ({ settle: vi.fn() }));
+      const gateway = new Gateway(transportConfig, { spendBudget: { reserve } });
+      const operation =
+        mode === "chat" ? gateway.chat(request) : consume(gateway.chatStream(request));
+      await expect(operation).rejects.toBeInstanceOf(TransportError);
+      expect(end).not.toHaveBeenCalled();
+      expect(gateway.circuitStatus(request.modelId)).toMatchObject({
+        state: "open",
+        consecutiveFailures: 1,
+      });
+      expect(reserve).not.toHaveBeenCalled();
+    },
+  );
+
+  it("retries a native connection refusal without using the later queued request's reservation", async () => {
+    const before = nativeRequest("connect-refused");
+    const after = nativeRequest("connection-lost");
+    const settle = vi.fn();
+    const reserve = vi.fn(() => ({ settle }));
+    const retrying: GatewayConfig = {
+      ...transportConfig,
+      providers: transportConfig.providers.map((provider) => ({ ...provider, maxRetries: 1 })),
+      circuitBreaker: { failureThreshold: 2, cooldownMs: 1_000, halfOpenProbes: 1 },
+    };
+    const gateway = new Gateway(retrying, {
+      spendBudget: { reserve },
+      clock: { now: (): number => 0, sleep: (): Promise<void> => Promise.resolve() },
+    });
+
+    await expect(gateway.chat(request)).rejects.toBeInstanceOf(TransportError);
+    expect(before).not.toHaveBeenCalled();
+    expect(after).toHaveBeenCalledOnce();
+    expect(gateway.circuitStatus(request.modelId).consecutiveFailures).toBe(2);
+    expect(reserve).toHaveBeenCalledOnce();
+    expect(settle).toHaveBeenCalledExactlyOnceWith(undefined);
+  });
+
+  it("releases a reservation at the connected transport when cancelled before queuing", async () => {
+    const end = nativeRequest("connection-lost");
+    const cancellation = new AbortController();
+    const settle = vi.fn();
+    const reserve = vi.fn(() => ({ settle }));
+    const callerSettle = vi.fn();
+    const attemptAdmission = (): { settle: typeof callerSettle } => {
+      cancellation.abort();
+      return { settle: callerSettle };
+    };
+    const gateway = new Gateway(transportConfig, { spendBudget: { reserve } });
+    await expect(
+      gateway.chat({ ...request, cancellationSignal: cancellation.signal, attemptAdmission }),
+    ).rejects.toBeInstanceOf(CancelledError);
+    expect(reserve).toHaveBeenCalledOnce();
+    expect(end).not.toHaveBeenCalled();
+    expect(callerSettle).toHaveBeenCalledExactlyOnceWith(undefined, false, "none");
+    expect(gateway.circuitStatus(request.modelId).consecutiveFailures).toBe(0);
+    expect(settle).toHaveBeenCalledExactlyOnceWith(undefined, false);
+  });
+
+  it("retains the upper reservation after a native request was queued", async () => {
+    const end = nativeRequest("connection-lost");
+    const settle = vi.fn();
+    const reserve = vi.fn(() => ({ settle }));
+    const gateway = new Gateway(transportConfig, { spendBudget: { reserve } });
+    await expect(gateway.chat(request)).rejects.toBeInstanceOf(TransportError);
+    expect(end).toHaveBeenCalledOnce();
+    expect(reserve).toHaveBeenCalledOnce();
+    expect(settle).toHaveBeenCalledExactlyOnceWith(undefined);
+  });
+
+  it("retains the upper reservation for an opaque transport that could have sent the body", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockRejectedValue(new Error("opaque transport failure"));
+    const settle = vi.fn();
+    const reserve = vi.fn(() => ({ settle }));
+    const gateway = new Gateway(transportConfig, { fetchImpl, spendBudget: { reserve } });
+    await expect(gateway.chat(request)).rejects.toBeInstanceOf(TransportError);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(reserve).toHaveBeenCalledOnce();
     expect(settle).toHaveBeenCalledExactlyOnceWith(undefined);
   });
 });

@@ -1,9 +1,9 @@
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
-import type {
-  McpServerDefinition,
-  McpSettingsSnapshot,
-} from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
+import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { createInMemoryUiStore } from "../store/index.js";
 import { EditorAgentAuthorityRegistry } from "../editor/agentAuthorityRegistry.js";
 import { AtlassianActionApprovalRegistry } from "../atlassian/actionApprovals.js";
@@ -26,10 +26,14 @@ import { mockRequest, mockResponse } from "../_support.js";
 import type { UiHandlerDeps } from "../deps.js";
 import type { RouteContext } from "../routes.js";
 import type { ChatReadGrantEntry } from "../atlassian/chatReadGrantState.js";
+import { createMcpSettingsStore, type McpSettingsStore } from "./mcpSettingsStore.js";
 
 const stores: ReturnType<typeof createInMemoryUiStore>[] = [];
+const settingsDirectories: string[] = [];
 afterEach(() => {
   for (const store of stores.splice(0)) store.close();
+  for (const directory of settingsDirectories.splice(0))
+    rmSync(directory, { recursive: true, force: true });
 });
 const CORRELATION = "mcp-chat-authority-proof";
 interface Fixture {
@@ -43,10 +47,46 @@ interface Fixture {
   readonly now: number;
   readonly turn: Parameters<typeof mintAcceptedMcpChatAuthority>[1];
   readonly accepted: Extract<ReturnType<typeof mintAcceptedMcpChatAuthority>, { ok: true }>;
+  readonly configurationDigest: string;
   readonly changeActor: () => void;
   readonly changeSettings: () => void;
   readonly disconnect: () => void;
 }
+function settingsFixture(discovery: "automatic" | undefined): {
+  readonly settings: McpSettingsStore;
+  readonly configurationDigest: string;
+  readonly changeSettings: () => void;
+  readonly disconnect: () => void;
+} {
+  const stateDir = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-chat-authority-")));
+  settingsDirectories.push(stateDir);
+  const settings = createMcpSettingsStore({ stateDir, env: {}, keychainAccess: () => undefined });
+  const server: McpServerDefinition = {
+    name: "synthetic",
+    description: "Synthetic test tools",
+    enabled: true,
+    transport: { kind: "local", command: [join(stateDir, "synthetic-mcp")], environment: {} },
+    tools: discovery === "automatic" ? {} : { write: "write", read: "read" },
+    ...(discovery === undefined ? {} : { discovery }),
+  };
+  const save = (servers: readonly McpServerDefinition[]): string => {
+    const expectedRevision = settings.read(CORRELATION).revision;
+    const updated = settings.update({ expectedRevision, servers, secrets: {} }, CORRELATION);
+    if (!updated.ok) throw new Error("Expected committed fixture settings");
+    return updated.snapshot.revision;
+  };
+  return {
+    settings,
+    configurationDigest: save([server]),
+    changeSettings: (): void => {
+      save([server, { ...server, name: "other" }]);
+    },
+    disconnect: (): void => {
+      save([]);
+    },
+  };
+}
+
 function fixture(
   mode: CodingWorkbenchMode | "unselected" = "governed-assist",
   ceiling: CodingWorkbenchMode = "autonomous-delivery",
@@ -70,15 +110,7 @@ function fixture(
     taskType: undefined,
   });
   if (admitted.kind !== "admitted") throw new Error("Expected accepted turn");
-  const server: McpServerDefinition = {
-    name: "synthetic",
-    description: "Synthetic test tools",
-    enabled: true,
-    transport: { kind: "local", command: ["/synthetic/mcp"], environment: {} },
-    tools: discovery === "automatic" ? {} : { write: "write", read: "read" },
-    ...(discovery === undefined ? {} : { discovery }),
-  };
-  let settings: McpSettingsSnapshot = { revision: "a".repeat(64), servers: [server] };
+  const { settings, configurationDigest, changeSettings, disconnect } = settingsFixture(discovery);
   let actor = "synthetic-operator";
   const registry = new AtlassianActionApprovalRegistry(() => now);
   const deps: McpChatAuthorityDeps = {
@@ -87,14 +119,7 @@ function fixture(
     agentAuthorityRegistry: new EditorAgentAuthorityRegistry(),
     atlassianActionApprovalRegistry: registry,
     autonomousDeliveryDeploymentCeiling: ceiling,
-    mcpSettings: {
-      read: () => settings,
-      generation: () => new AbortController().signal,
-      revoke: (): void => undefined,
-      revisionSignal: () => new AbortController().signal,
-      secret: () => undefined,
-      update: () => ({ ok: false, snapshot: settings }),
-    },
+    mcpSettings: settings,
   };
   const turn = {
     chatId: chat.id,
@@ -113,15 +138,12 @@ function fixture(
     now,
     turn,
     accepted,
+    configurationDigest,
     changeActor: (): void => {
       actor = "other-operator";
     },
-    changeSettings: (): void => {
-      settings = { ...settings, revision: "b".repeat(64) };
-    },
-    disconnect: (): void => {
-      settings = { ...settings, servers: [] };
-    },
+    changeSettings,
+    disconnect,
   };
 }
 function acceptance(
@@ -175,7 +197,7 @@ describe("configured MCP ordinary Chat authority", () => {
     const f = fixture();
     expect(f.accepted.envelope.subject).toMatchObject({
       kind: "configured-mcp",
-      configurationDigest: "a".repeat(64),
+      configurationDigest: f.configurationDigest,
     });
     expect(f.accepted.envelope.subject).not.toHaveProperty("podId");
     expect(
@@ -191,7 +213,7 @@ describe("configured MCP ordinary Chat authority", () => {
   });
   it("admits configured automatic discovery before it has cached tool names", () => {
     const f = fixture("governed-assist", "autonomous-delivery", "automatic");
-    expect(f.accepted.envelope.subject.configurationDigest).toBe("a".repeat(64));
+    expect(f.accepted.envelope.subject.configurationDigest).toBe(f.configurationDigest);
     expect(read(f).kind).toBe("review-required");
   });
   it.each(["actor", "configuration", "disconnect", "mode", "closed"])(

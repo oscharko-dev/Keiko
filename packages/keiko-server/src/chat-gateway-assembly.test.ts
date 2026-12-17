@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import { createInMemoryUiStore, type UiStore } from "./store/index.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 import {
   buildGatewayAssembly,
   prepareDesktopChatPrompt,
@@ -208,7 +209,7 @@ function createDeps(
 function createStore(): { readonly store: UiStore; readonly chatId: string } {
   const root = mkdtempSync(join(tmpdir(), "keiko-chat-assembly-"));
   mkdirSync(root, { recursive: true });
-  const store = createInMemoryUiStore();
+  const store = withMemoryAllowed(createInMemoryUiStore());
   store.createProject(root, "repo");
   const chat = store.createChat(root, "Prompt budget", CHAT_MODEL);
   return { store, chatId: chat.id };

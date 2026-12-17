@@ -35,6 +35,7 @@ import { createBufferedServerLogSink } from "../../../tests/support/buffered-ser
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import { memoryEmbeddingProviderIdentity } from "./memory-embedding.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const MODEL = "memory-source-fixture";
 const MEMORY = "Use pnpm for package installs.";
@@ -99,7 +100,7 @@ function fixture(calls: GatewayCallRequest[]): {
   readonly chatId: string;
 } {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-public-memory-source-")));
-  const store = createInMemoryUiStore();
+  const store = withMemoryAllowed(createInMemoryUiStore());
   const memoryDir = join(root, "memory");
   mkdirSync(memoryDir);
   const vault = createMemoryVault({

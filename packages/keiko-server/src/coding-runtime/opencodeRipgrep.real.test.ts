@@ -34,7 +34,10 @@ import {
   parseOpenCodeV2ChildEndpoint,
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
-import { RIPGREP_RUNTIME_MANIFEST } from "./ripgrepRuntime.js";
+import {
+  ripgrepProvisionedDirectory,
+  ripgrepTargetKeyForPortableTarget,
+} from "./ripgrepRuntime.js";
 import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
 
 /**
@@ -48,6 +51,7 @@ import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-
  * KEIKO_OPENCODE_REAL_BINARY and KEIKO_OPENCODE_REAL_RESOURCE_ROOT; without the latter two it is
  * skipped, and with them a missing provisioned ripgrep FAILS rather than hiding the gap.
  */
+const FIXTURE_TARGET = process.arch === "x64" ? "macos-x64" : "macos-arm64";
 const BINARY = process.env.KEIKO_OPENCODE_REAL_BINARY;
 const RESOURCE_ROOT = process.env.KEIKO_OPENCODE_REAL_RESOURCE_ROOT;
 const REPOSITORY_ROOT = resolve(import.meta.dirname, "../../../..");
@@ -399,7 +403,7 @@ async function scriptedTurn(run: Run, call: ScriptedCall): Promise<string> {
 /** The pinned ripgrep, verified exactly as the production launch verifies it. */
 function provisionedResolution(): OpenCodeRipgrepResolution {
   const resolution = resolveOpenCodeRipgrep({
-    target: "macos-arm64",
+    target: FIXTURE_TARGET,
     location: { kind: "checkout", checkoutRoot: REPOSITORY_ROOT },
     env: {},
   });
@@ -412,11 +416,14 @@ function provisionedResolution(): OpenCodeRipgrepResolution {
 
 /** A tampered copy at the provisioned location of a throwaway checkout: never verified. */
 function tamperedResolution(root: string): OpenCodeRipgrepResolution {
-  const directory = join(root, ".ripgrep", RIPGREP_RUNTIME_MANIFEST.version, "darwin-arm64");
+  const directory = ripgrepProvisionedDirectory(
+    root,
+    ripgrepTargetKeyForPortableTarget(FIXTURE_TARGET),
+  );
   mkdirSync(directory, { recursive: true, mode: 0o755 });
   writeFileSync(join(directory, "rg"), "#!/bin/sh\nexit 99\n", { mode: 0o755 });
   const resolution = resolveOpenCodeRipgrep({
-    target: "macos-arm64",
+    target: FIXTURE_TARGET,
     location: { kind: "checkout", checkoutRoot: root },
     env: {},
   });

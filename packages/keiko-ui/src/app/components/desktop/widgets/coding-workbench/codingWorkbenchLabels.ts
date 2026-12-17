@@ -1031,6 +1031,7 @@ type StartRefusedAlert =
   | "PodRuntime"
   | "JiraPodUnavailable"
   | "GitHubPodUnavailable"
+  | "McpRuntime"
   | "McpServerNameReserved"
   | "McpServerUnavailable"
   | "RetryPredecessorUnreadable"
@@ -1054,6 +1055,7 @@ const START_REFUSED_ALERT_OF_CODE: Readonly<Record<string, StartRefusedAlert>> =
   POD_RUNTIME_UNSUPPORTED: "PodRuntime",
   JIRA_POD_UNAVAILABLE: "JiraPodUnavailable",
   GITHUB_POD_UNAVAILABLE: "GitHubPodUnavailable",
+  MCP_RUNTIME_UNSUPPORTED: "McpRuntime",
   MCP_SERVER_NAME_RESERVED: "McpServerNameReserved",
   MCP_SERVER_UNAVAILABLE: "McpServerUnavailable",
   RETRY_PREDECESSOR_UNREADABLE: "RetryPredecessorUnreadable",
@@ -1070,6 +1072,7 @@ const RETRY_REFUSED_ALERT_OF_CODE: Readonly<Record<string, StartRefusedAlert>> =
   GITHUB_POD_UNAVAILABLE: "RetryBindingUnavailable",
   MCP_SERVER_UNAVAILABLE: "RetryBindingUnavailable",
   POD_RUNTIME_UNSUPPORTED: "RetryBindingChanged",
+  MCP_RUNTIME_UNSUPPORTED: "RetryBindingChanged",
   MCP_SERVER_NAME_RESERVED: "RetryBindingChanged",
 };
 

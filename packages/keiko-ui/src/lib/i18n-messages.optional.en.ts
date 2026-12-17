@@ -926,6 +926,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "filePreview.refreshStatus.reloaded": "Reloaded",
   "filePreview.refreshStatus.failed": "Refresh failed",
   "filePreview.openInEditor": "Open in editor",
+  "filePreview.editorOpenRefused": "The Editor could not open this file.",
   "filePreview.closePreview": "Close preview",
   "filePreview.loadingState": "Loading preview…",
   "filePreview.retry": "Retry",
@@ -3220,6 +3221,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.diffLayoutUnified": "One column",
   "githubResults.diffLayoutSplit": "Side by side",
   "githubResults.diffFiles": "Files in this diff",
+  "githubResults.diffJumpToFile": "Go to file",
   "githubResults.diffChanges": "Changes",
   "githubResults.diffRawText": "Diff text",
   "githubResults.diffFileMode": "The file mode of {path} changed from {from} to {to}.",
@@ -3275,6 +3277,14 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.connectors.jiraAdministrationHelp":
     "Separately allow changes to shared Jira configuration, such as screens and monitoring, for this selected Pod. Ordinary Jira writes continue to follow the chosen mode. Full access does not enable instance administration; Jira's own permissions still apply.",
   "chat.connectors.manage": "Manage",
+  "chat.connectors.mcpUnavailable": "This runtime cannot use configured MCP servers.",
+  "chat.connectors.mcpMappedChecking": "Checking which MCP servers this runtime can use…",
+  "chat.connectors.mcpMappedNamedTools": "Add named tools in MCP Settings.",
+  "chat.connectors.mcpMappedNameTooLong":
+    "Choose shorter tool names or rename the server in MCP Settings.",
+  "chat.connectors.mcpMappedNameUnsupported":
+    "Rename the server in MCP Settings to remove the reserved keiko_ prefix.",
+  "chat.connectors.mcpMappedServerMissing": "Check whether this server is enabled in MCP Settings.",
   "chat.connectors.noServers": "No MCP servers set up",
   "chat.connectors.mcpLoadFailed": "MCP servers could not be loaded.",
   "chat.connectors.jiraAdministrationWaiting":
@@ -5540,6 +5550,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.memory.panel": "Conversation memory",
   "chat.memory.enableForChat": "Enable MemoriaViva for this chat",
   "chat.memory.disableForChat": "Disable MemoriaViva for this chat",
+  "chat.memory.notAllowed":
+    "Memory is switched off. Switch on “Allow memory” in the MemoriaViva window to use it here.",
+  "chat.memory.operatorOff": "Memory is off because of an operator setting.",
   "chat.memory.included": "{count} memories included",
   "chat.memory.noneIncluded": "No memories included",
   "chat.memory.profileIncluded": "Profile facts in context ({count})",
@@ -5746,6 +5759,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.dialog.editConflict":
     "This memory changed while you were editing. Your draft is still here. Copy it before reopening the current memory.",
   "memoria.dialog.saving": "Saving...",
+  "memoria.dialog.confirmedCorrectionRefused":
+    "Keiko could not save this correction for the confirmed memory.",
+  "memoria.dialog.returnToMemory": "Return to memory",
   "memoria.dialog.bodyRequired": "Body cannot be empty.",
   "memoria.settings.budget": "Memory context budget",
   "memoria.settings.budgetUnit": "tokens",

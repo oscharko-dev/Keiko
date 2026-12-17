@@ -644,6 +644,50 @@ describe("ChatConnectorsControl", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("waits for Jira Retry to confirm stale rows before persisting a new pick", async () => {
+    const user = userEvent.setup();
+    const read = vi
+      .fn<() => Promise<readonly AtlassianConnectorMetadata[]>>()
+      .mockResolvedValue([POD]);
+    const persist = vi.fn<typeof updateGroundingScopes>().mockResolvedValue({
+      ...CHAT,
+      jiraPodBinding: binding("pod-one"),
+    });
+    render(
+      <ChatConnectorsControl chat={CHAT} onChatChanged={vi.fn()} list={read} persist={persist} />,
+    );
+    const section = within(await open(user)).getByRole("region", { name: "Jira Pods" });
+    const row = within(section).getByRole("switch", { name: /Lab Jira/ });
+    await waitFor(() => expect(row).toBeEnabled());
+
+    read.mockRejectedValueOnce(new Error("synthetic read failure"));
+    mocks.canonical.mockResolvedValueOnce(CHAT);
+    act(() => window.dispatchEvent(new Event(ATLASSIAN_CONNECTORS_CHANGED_EVENT)));
+    const retry = await within(section).findByRole("button", { name: "Load again" });
+    expect(row).toBeDisabled();
+
+    let confirm!: (pods: readonly AtlassianConnectorMetadata[]) => void;
+    read.mockReturnValueOnce(
+      new Promise((resolve) => {
+        confirm = resolve;
+      }),
+    );
+    await user.click(retry);
+    expect(row).toBeDisabled();
+    expect(row).toHaveTextContent("Checking…");
+    await user.click(row);
+    expect(persist).not.toHaveBeenCalled();
+
+    await act(async () => confirm([POD]));
+    expect(row).toBeEnabled();
+    await user.click(row);
+    expect(persist).toHaveBeenCalledOnce();
+    expect(persist.mock.calls[0]?.[1]).toEqual({
+      jiraPodId: "pod-one",
+      jiraAdministrationEnabled: false,
+    });
+  });
+
   it("passes the Manage handlers through", async () => {
     const user = userEvent.setup();
     const onManageServers = vi.fn();

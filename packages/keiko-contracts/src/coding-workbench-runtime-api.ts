@@ -776,8 +776,11 @@ export interface CodingWorkbenchRuntimeReadiness {
    * the server refuses a selected Pod as `pod-runtime-unsupported`.
    */
   readonly podTools?: boolean | undefined;
-  /** A qualified backend needs explicit configured MCP picks, with none selected by default. */
-  readonly configuredMcpSelection?: "explicit" | undefined;
+  /**
+   * Configured MCP choice reported by the qualified backend. Implicit starts with the enabled
+   * registry, explicit starts with no picks, and unavailable offers no configured servers.
+   */
+  readonly configuredMcpSelection?: "implicit" | "explicit" | "unavailable" | undefined;
   /**
    * The version facts of the activated runtime (#3904 AC4), only when it is available. Absent reads
    * as not reported, never as the pinned version: a server that cannot name the runtime it
@@ -1599,6 +1602,7 @@ export type CodingWorkbenchStartupMemoryWaitReason =
  */
 export const CODING_WORKBENCH_FRESH_SESSION_REASONS = [
   "previous-session-not-kept",
+  "wake-predecessor-fenced",
   "runtime-changed",
   "workspace-changed",
   "previous-session-unusable",
@@ -1630,6 +1634,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly startupMemoryWait?: CodingWorkbenchStartupMemoryWaitReason | undefined;
   /** Set when the run asked to continue its task's session and started a fresh one instead. */
   readonly freshSessionReason?: CodingWorkbenchFreshSessionReason | undefined;
+  /** The native runtime acknowledged a prompt carrying an excerpt of the earlier conversation. */
+  readonly freshSessionHistoryDispatched?: true | undefined;
   readonly runId?: string | undefined;
   /** Original start/retry intent; never rewritten by a narrower resume. */
   readonly requestedMode?: CodingWorkbenchMode | undefined;
@@ -2392,6 +2398,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "updatedAt",
   "startupMemoryWait",
   "freshSessionReason",
+  "freshSessionHistoryDispatched",
   "runId",
   "requestedMode",
   "effectiveMode",
@@ -2434,6 +2441,12 @@ function validateSnapshotReasons(value: Record<string, unknown>, errors: string[
     "freshSessionReason",
     errors,
   );
+  if (
+    value.freshSessionHistoryDispatched !== undefined &&
+    (value.freshSessionHistoryDispatched !== true || value.freshSessionReason === undefined)
+  ) {
+    errors.push("freshSessionHistoryDispatched must be true and requires a freshSessionReason");
+  }
   validateOptionalEnum(
     value.retryUnavailable,
     CODING_WORKBENCH_RETRY_UNAVAILABLE_REASONS,
@@ -2792,7 +2805,7 @@ export function validateCodingWorkbenchRuntimeReadiness(
   }
   validateOptionalEnum(
     value.configuredMcpSelection,
-    ["explicit"],
+    ["implicit", "explicit", "unavailable"],
     "configuredMcpSelection",
     errors,
   );

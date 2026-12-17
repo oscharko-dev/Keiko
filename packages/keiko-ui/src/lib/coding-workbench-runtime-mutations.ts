@@ -206,11 +206,12 @@ function definedFields<T extends object, K extends keyof T>(
  * narrowed it; a run recorded before it reads as the narrowest mode). A
  * broader mode chosen for another task is that task's decision, not this run's.
  */
-function retryModeOf(
+export function retryRequestedMode(
   shown: CodingWorkbenchMode,
-  started: CodingWorkbenchMode | undefined,
+  snapshot: Pick<CodingWorkbenchRuntimeSnapshot, "allowedMode">,
 ): CodingWorkbenchMode {
-  return started !== undefined && isCodingWorkbenchModeWidening(started, shown) ? started : shown;
+  const started = lastAllowedCodingRunMode(snapshot);
+  return isCodingWorkbenchModeWidening(started, shown) ? started : shown;
 }
 
 /**
@@ -599,7 +600,7 @@ export function createRetryMutation(
         {
           requestId: id,
           taskIntent,
-          requestedMode: retryModeOf(current.requestedMode, lastAllowedCodingRunMode(snapshot)),
+          requestedMode: retryRequestedMode(current.requestedMode, snapshot),
           expectedWorkspace: expectedWorkspaceOf(
             target.expectedWorkspaceRoot,
             target.expectedWorkspaceBranch,

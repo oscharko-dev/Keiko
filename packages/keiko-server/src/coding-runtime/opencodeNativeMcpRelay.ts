@@ -1,4 +1,10 @@
-import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import type {
+  ExternalMcpConnection,
+  ExternalMcpTool,
+  ManagedMcpInvocationContext,
+} from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import { mcpToolAction } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
+import { ManagedMcpError } from "@oscharko-dev/keiko-mcp";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import type {
   NativeMcpMutationJournal,
@@ -13,6 +19,9 @@ import type {
 import { CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { randomUUID } from "node:crypto";
 import type { CodingJiraConnections } from "./codingJiraPodMcp.js";
+import type { ConfiguredMcpConnections } from "../mcp/mcpConfiguredConnections.js";
+import { isAdmittedOpenCodeNativeToolContract } from "./opencodeNativeTools.js";
+import { raceAbort } from "../abort-race.js";
 import {
   MCP_RELAY_PATH_PREFIX,
   recordMcpRelay,
@@ -35,11 +44,112 @@ import {
  */
 export interface OpenCodeMcpRelayInput {
   readonly managed?: CodingJiraConnections | undefined;
+  /** Receives a managed server name only after the broker has reserved its relay. */
+  readonly onManagedBound?: ((serverName: string) => void) | undefined;
+  readonly connectMappedCatalog?: ConfiguredMcpConnections["connect"] | undefined;
   readonly relay: McpCredentialRelay;
   /** Keiko's attested loopback origin. */
   readonly origin: string;
   /** Keiko's own environment, where the `KEIKO_MCP_SECRET_*` values are held. */
   readonly secrets: Readonly<Record<string, string | undefined>>;
+}
+
+export const MAPPED_MCP_ADVERTISEMENT_INVALID = "mapped-mcp-advertisement-invalid";
+export const MAPPED_MCP_CATALOG_UNAVAILABLE = "mapped-mcp-catalog-unavailable";
+
+type MappedCatalogCheck = (server: McpServerDefinition, connection: ExternalMcpConnection) => void;
+
+interface MappedCatalogOffer {
+  readonly name: string;
+  readonly source: readonly ExternalMcpTool[];
+  readonly tools: ReturnType<typeof mappedToolOffer>;
+}
+
+function mappedToolOffer(
+  server: McpServerDefinition,
+  tools: readonly ExternalMcpTool[],
+): readonly { name: string; description: string; parameters: ExternalMcpTool["inputSchema"] }[] {
+  return tools
+    .filter(({ name }) => Object.hasOwn(server.tools, name))
+    .map(({ name, description, inputSchema }) => ({
+      name: mcpToolAction(server.name, name),
+      description: description ?? "",
+      parameters: inputSchema,
+    }));
+}
+
+function mappedOfferDigest(offer: ReturnType<typeof mappedToolOffer>): string {
+  const sorted = [...offer].sort((left, right) => left.name.localeCompare(right.name, "en"));
+  return sha256Hex(canonicalise(sorted));
+}
+
+async function mappedCatalogOffer(
+  relay: OpenCodeMcpRelayInput,
+  server: McpServerDefinition,
+  runId: string,
+  signal: AbortSignal,
+): Promise<MappedCatalogOffer> {
+  try {
+    const connect = relay.connectMappedCatalog;
+    const generation = relay.managed?.generation(server, runId);
+    if (connect === undefined || generation === undefined)
+      throw new ManagedMcpError("not-admitted");
+    const admission = AbortSignal.any([signal, generation]);
+    admission.throwIfAborted();
+    const connection = await raceAbort(connect(server.name, runId), admission);
+    admission.throwIfAborted();
+    connection.signal.throwIfAborted();
+    const source = connection.tools;
+    return { name: server.name, source, tools: mappedToolOffer(server, source) };
+  } catch {
+    throw new CodingRuntimeLaunchRejectedError(
+      "mcp-server-unavailable",
+      false,
+      MAPPED_MCP_CATALOG_UNAVAILABLE,
+    );
+  }
+}
+
+/** The combined selected tool contract must fit before the mapped sidecar can ask for readiness. */
+export async function prepareMappedMcpCatalog(
+  relay: OpenCodeMcpRelayInput | undefined,
+  servers: readonly McpServerDefinition[],
+  runId: string,
+  signal: AbortSignal,
+): Promise<MappedCatalogCheck | undefined> {
+  if (servers.length === 0) return undefined;
+  if (relay === undefined) {
+    throw new CodingRuntimeLaunchRejectedError(
+      "mcp-server-unavailable",
+      false,
+      MAPPED_MCP_CATALOG_UNAVAILABLE,
+    );
+  }
+  const offered = await Promise.all(
+    servers.map((server) => mappedCatalogOffer(relay, server, runId, signal)),
+  );
+  if (
+    offered.some(({ tools }) => tools.length === 0) ||
+    !isAdmittedOpenCodeNativeToolContract(offered.flatMap(({ tools }) => tools))
+  ) {
+    throw new CodingRuntimeLaunchRejectedError(
+      "mcp-server-unavailable",
+      false,
+      MAPPED_MCP_ADVERTISEMENT_INVALID,
+    );
+  }
+  const admitted = new Map(
+    offered.map(({ name, tools, source }) => [name, { digest: mappedOfferDigest(tools), source }]),
+  );
+  // Managed catalogues are immutable snapshots. A replacement must match what preparation admitted.
+  return (server, connection): void => {
+    const source = connection.tools;
+    const offer = admitted.get(server.name);
+    if (offer?.source === source) return;
+    if (mappedOfferDigest(mappedToolOffer(server, source)) !== offer?.digest)
+      throw new ManagedMcpError("descriptor-drift");
+    offer.source = source;
+  };
 }
 
 type BindRefusal =
@@ -114,14 +224,13 @@ function sendHooks(
 }
 
 function managedTarget(
-  input: OpenCodeMcpRelayInput,
-  runId: string,
+  input: BindInput,
   server: McpServerDefinition,
-  log: ServerLogSink | undefined,
   onUncertainMutation: (() => Promise<void>) | undefined,
-  mutation: NativeMutationAdmission,
 ): PreparedRelay | BindRefusal {
-  const manager = input.managed;
+  const { activityLog: log, mappedCatalogCheck, runId } = input;
+  const manager = input.relay?.managed;
+  const mutation = { journal: input.mutations, readmit: input.readmitMutation };
   if (manager === undefined) return "relay-unavailable";
   try {
     const generation = manager.generation(server, runId);
@@ -135,28 +244,28 @@ function managedTarget(
       signal: generation,
       upstream: (_url, request) => {
         const signal = AbortSignal.any([generation, request.signal]);
-        return manager.serve(
-          server.name,
-          new Request("https://managed-mcp.invalid/mcp", {
-            method: request.method,
-            headers: request.headers,
-            ...(request.body === undefined ? {} : { body: request.body }),
-            signal,
-          }),
-          {
-            ...managedInvocationContext(runId, server, signal, onUncertainMutation, mutation),
-            ...sendHooks(request),
-          },
-        );
+        const managedRequest = new Request("https://managed-mcp.invalid/mcp", {
+          method: request.method,
+          headers: request.headers,
+          ...(request.body === undefined ? {} : { body: request.body }),
+          signal,
+        });
+        const context = {
+          ...managedInvocationContext(runId, server, signal, onUncertainMutation, mutation),
+          ...sendHooks(request),
+        };
+        return mappedCatalogCheck === undefined
+          ? manager.serve(server.name, managedRequest, context)
+          : manager.serve(server.name, managedRequest, context, (connection) => {
+              mappedCatalogCheck(server, connection);
+            });
       },
     };
-    return {
-      name: server.name,
-      target,
-      bound: (): void => {
-        prewarmManaged(manager, server, runId, log);
-      },
+    const bound = (): void => {
+      input.relay?.onManagedBound?.(server.name);
+      if (mappedCatalogCheck === undefined) prewarmManaged(manager, server, runId, log);
     };
+    return { name: server.name, target, bound };
   } catch {
     recordMcpRelay(log, runId, MANAGED_BIND_REFUSAL);
     return "relay-unavailable";
@@ -223,6 +332,7 @@ function recoverOnce(
  */
 export function bindNativeMcpRelays(input: {
   readonly servers: readonly McpServerDefinition[];
+  readonly mappedCatalogCheck?: MappedCatalogCheck | undefined;
   readonly mutations?: NativeMcpMutationJournal | undefined;
   readonly readmitMutation?: ((identity: NativeMcpCallIdentity) => boolean) | undefined;
   readonly mode: string | undefined;
@@ -268,10 +378,7 @@ function preparedRelay(
 ): PreparedRelay | BindRefusal {
   if (input.relay === undefined) return "relay-unavailable";
   if (input.relay.managed === undefined) return remoteTarget(input.relay, input.runId, server);
-  return managedTarget(input.relay, input.runId, server, input.activityLog, onUncertainMutation, {
-    journal: input.mutations,
-    readmit: input.readmitMutation,
-  });
+  return managedTarget(input, server, onUncertainMutation);
 }
 
 /**

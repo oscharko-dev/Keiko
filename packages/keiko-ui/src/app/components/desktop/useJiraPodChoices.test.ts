@@ -22,3 +22,31 @@ it("reads once when its reader is a new function on every render", async () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 });
+
+it("waits for the newest read when a superseded request settles", async () => {
+  type Listing = Awaited<ReturnType<typeof listAtlassianConnectors>>;
+  let finishSuperseded!: (pods: Listing) => void;
+  let failNewest!: (error: Error) => void;
+  const read = vi
+    .fn<typeof listAtlassianConnectors>()
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishSuperseded = resolve;
+      }),
+    )
+    .mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        failNewest = reject;
+      }),
+    );
+  const { result } = renderHook(() => usePodChoices(read, true));
+  act(() => result.current.reload());
+  expect(read).toHaveBeenCalledTimes(2);
+
+  await act(async () => finishSuperseded([]));
+  expect(result.current.loading).toBe(true);
+
+  await act(async () => failNewest(new Error("synthetic read failure")));
+  expect(result.current.loading).toBe(false);
+  expect(result.current.failed).toBe(true);
+});

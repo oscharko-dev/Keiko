@@ -355,7 +355,8 @@ async function runRoute(
     );
     return;
   }
-  const outcome = await match.definition.handler(ctx, selection.deps);
+  const routeContext = "slot" in selection ? { ...ctx, workbenchSlot: selection.slot } : ctx;
+  const outcome = await match.definition.handler(routeContext, selection.deps);
   if (outcome === STREAMING) {
     return;
   }

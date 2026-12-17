@@ -127,7 +127,7 @@ describe("useCodingWorkbenchRunMemories", () => {
 
   it("drops the list when memory is switched off or the session is lost, then reads it again", async () => {
     fetchMock.mockResolvedValue({ session: "active", memories: [PRETTIER] });
-    const { result } = renderHook(() =>
+    const { result, rerender } = renderHook(() =>
       useCodingWorkbenchRunMemories({ runId: "run-settled", refresh: "r7" }),
     );
     await waitFor(() => expect(result.current.memories).toEqual([PRETTIER]));
@@ -147,9 +147,21 @@ describe("useCodingWorkbenchRunMemories", () => {
       reportCodingAppSessionUnpairedRead();
     });
     expect(result.current.memories).toEqual([]);
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
-    expect(result.current.memories).toEqual([]);
+    await waitFor(() =>
+      expect(result.current).toMatchObject({ memories: [], checking: false, unpaired: true }),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(4);
     settleCodingAppSessionUnpairedReport();
+    fetchMock.mockResolvedValue({ session: "active", memories: [PRETTIER] });
+    redemptions.count += 1;
+    rerender();
+    await waitFor(() =>
+      expect(result.current).toMatchObject({
+        memories: [PRETTIER],
+        checking: false,
+        unpaired: false,
+      }),
+    );
   });
 
   it("hides the previous session's list at once when a new app session is established", async () => {
@@ -538,6 +550,7 @@ describe("useCodingWorkbenchRunMemories", () => {
         partial: true,
         unavailable: false,
         checking: false,
+        unpaired: false,
         withdrawn: false,
       }),
     );
@@ -554,6 +567,7 @@ describe("useCodingWorkbenchRunMemories", () => {
         partial: false,
         unavailable: true,
         checking: false,
+        unpaired: false,
         withdrawn: false,
       }),
     );

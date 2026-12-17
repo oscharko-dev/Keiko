@@ -232,8 +232,12 @@ export function discoverNpmLaneOpenCode(
   const approval = (input.npmLaneApprovals ?? NPM_LANE_RUNTIME_APPROVALS)[target];
   if (approval === undefined) return { outcome: "inactive" };
   const log = input.activityLog ?? processServerLogSink();
+  const correlationId = input.correlationId ?? randomUUID();
   try {
-    const packageRoots = npmLaneRuntimePackageRoots(input, approval.packageName);
+    const { packageRoots, unreadable } = lookupNpmLaneRuntimePackages(
+      { ...input, correlationId },
+      approval.packageName,
+    );
     const judged = judgedInRankOrder(
       packageRoots.map((packageRoot, nearness) =>
         approvedCandidate(
@@ -242,7 +246,7 @@ export function discoverNpmLaneOpenCode(
             target,
             compiled: approval,
             log,
-            correlationId: input.correlationId,
+            correlationId,
             diagnostics: input.diagnostics,
             trustedKeys: input.runtimeApprovalTrustedKeys,
             retiredTrees: input.npmLaneRetiredTrees,
@@ -252,22 +256,14 @@ export function discoverNpmLaneOpenCode(
       ),
     );
     const selected = selectedNpmLanePackage(judged);
-    if (selected === undefined) return { outcome: "inactive" };
-    settleSignedAdmissions(judged, selected, log, input.correlationId);
+    if (selected === undefined)
+      return unreadable ? refused("payload-tampered") : { outcome: "inactive" };
+    settleSignedAdmissions(judged, selected, { log, target, correlationId });
     return selected.discovery;
   } catch (error) {
     // A verification that cannot be completed (an unreadable file, a directory that changed under
     // the walk) is a refusal, and the reason it could not be completed is evidence of its own.
-    emitServerDiagnostic(
-      input.diagnostics,
-      serverDiagnosticFromError({
-        correlationId: input.correlationId ?? randomUUID(),
-        operation: "coding.runtime.discover",
-        source: "coding.runtime.discovery",
-        error,
-        redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
-      }),
-    );
+    reportDiscoveryFailure({ ...input, correlationId }, error);
     return refused("payload-tampered");
   }
 }
@@ -279,14 +275,15 @@ export function discoverNpmLaneOpenCode(
  * A verification step runs only this supervisor, so it needs neither the OpenCode payload tree
  * nor the secure-read helper, which the sidecar's own launch path attests (#4491).
  */
+interface NpmLaneSupervisorCandidate {
+  readonly supervisorPath: string;
+  readonly sha256: string;
+  readonly sizeBytes: number;
+}
+
 export type NpmLaneSupervisorDiscovery =
   | { readonly outcome: "inactive" | "refused" }
-  | {
-      readonly outcome: "found";
-      readonly supervisorPath: string;
-      readonly sha256: string;
-      readonly sizeBytes: number;
-    };
+  | ({ readonly outcome: "found" } & NpmLaneSupervisorCandidate);
 
 /** Whether the file's bytes are the compiled supervisor pin: its size first, then its digest. */
 function supervisorMatchesPin(path: string, pin: NpmLaneRuntimeSupervisorApproval): boolean {
@@ -311,31 +308,21 @@ function admittedSupervisorPath(
  * permission error, a file removed while it was judged) is not a match: it is reported body-free
  * and the next copy is judged.
  */
-function matchingSupervisors(
+function* matchingSupervisors(
   input: DevLaneOpenCodeDiscoveryInput,
   packageRoots: readonly string[],
   target: DevLaneOpenCodeTarget,
-  pin: NpmLaneRuntimeSupervisorApproval,
-  deferAttestationForSingleCopy: boolean | undefined,
-): readonly string[] {
-  // A damaged or unreadable nearest copy must not hide a later one that matches. With only one
-  // copy, the verification caller can judge the bytes once and report a precise refusal.
-  const rankingPin =
-    deferAttestationForSingleCopy === true && packageRoots.length === 1 ? undefined : pin;
-  const admitted: string[] = [];
+  pin: NpmLaneRuntimeSupervisorApproval | undefined,
+): Generator<string, undefined> {
   for (const packageRoot of packageRoots) {
     try {
-      const path = admittedSupervisorPath(
-        join(packageRoot, NPM_LANE_RUNTIME_DIR),
-        target,
-        rankingPin,
-      );
-      if (path !== undefined) admitted.push(path);
+      const path = admittedSupervisorPath(join(packageRoot, NPM_LANE_RUNTIME_DIR), target, pin);
+      if (path !== undefined) yield path;
     } catch (error) {
       reportDiscoveryFailure(input, error);
     }
   }
-  return admitted;
+  return undefined;
 }
 
 /**
@@ -382,27 +369,63 @@ function reportDiscoveryFailure(
   );
 }
 
-export function discoverNpmLaneRuntimeSupervisor(
-  input: DevLaneOpenCodeDiscoveryInput,
-  options: { readonly deferAttestationForSingleCopy?: boolean } = {},
-): NpmLaneSupervisorDiscovery {
+type NpmLaneSupervisorOptions =
+  | { readonly purpose: "gateway-service"; readonly deferAttestationForSingleCopy?: never }
+  | { readonly purpose?: "editor-verification"; readonly deferAttestationForSingleCopy?: boolean };
+
+function npmLaneSupervisorPlan(input: DevLaneOpenCodeDiscoveryInput):
+  | { readonly outcome: "inactive" | "refused" }
+  | {
+      readonly outcome: "found";
+      readonly packageRoots: readonly string[];
+      readonly pin: NpmLaneRuntimeSupervisorApproval;
+      readonly stepNode: NpmLaneStepNodeApproval | undefined;
+    } {
   const target = targetFromDiscoveryInput(input);
   if (target !== "windows-x64") return { outcome: "inactive" };
   const approval = (input.npmLaneApprovals ?? NPM_LANE_RUNTIME_APPROVALS)[target];
   if (approval === undefined) return { outcome: "inactive" };
+  const { packageRoots, unreadable } = lookupNpmLaneRuntimePackages(input, approval.packageName);
+  if (packageRoots.length === 0) return { outcome: unreadable ? "refused" : "inactive" };
+  const pin = approval.runtimeSupervisor;
+  if (pin === undefined) return { outcome: "refused" };
+  return { outcome: "found", packageRoots, pin, stepNode: approval.stepNode };
+}
+
+/** Nearest first, with the same structural checks the synchronous locator applies. */
+export function discoverNpmLaneSupervisorCandidates(
+  input: DevLaneOpenCodeDiscoveryInput,
+): readonly NpmLaneSupervisorCandidate[] {
   try {
-    const packageRoots = npmLaneRuntimePackageRoots(input, approval.packageName);
-    if (packageRoots.length === 0) return { outcome: "inactive" };
-    const pin = approval.runtimeSupervisor;
-    if (pin === undefined) return { outcome: "refused" };
-    const admitted = matchingSupervisors(
-      input,
-      packageRoots,
-      target,
-      pin,
-      options.deferAttestationForSingleCopy,
+    const plan = npmLaneSupervisorPlan(input);
+    if (plan.outcome !== "found") return [];
+    const { packageRoots, pin } = plan;
+    return Array.from(
+      matchingSupervisors(input, packageRoots, "windows-x64", undefined),
+      (supervisorPath) => ({ supervisorPath, sha256: pin.sha256, sizeBytes: pin.sizeBytes }),
     );
-    const path = preferredSupervisor(input, admitted, approval.stepNode);
+  } catch (error) {
+    reportDiscoveryFailure(input, error);
+    return [];
+  }
+}
+
+export function discoverNpmLaneRuntimeSupervisor(
+  input: DevLaneOpenCodeDiscoveryInput,
+  options: NpmLaneSupervisorOptions = {},
+): NpmLaneSupervisorDiscovery {
+  try {
+    const plan = npmLaneSupervisorPlan(input);
+    if (plan.outcome !== "found") return plan;
+    const { packageRoots, pin } = plan;
+    // With only one copy, the verification caller can judge the bytes and report a precise refusal.
+    const rankingPin =
+      options.deferAttestationForSingleCopy === true && packageRoots.length === 1 ? undefined : pin;
+    const admitted = matchingSupervisors(input, packageRoots, "windows-x64", rankingPin);
+    const path =
+      options.purpose === "gateway-service"
+        ? admitted.next().value
+        : preferredSupervisor(input, [...admitted], plan.stepNode);
     return path === undefined
       ? { outcome: "refused" }
       : { outcome: "found", supervisorPath: path, sha256: pin.sha256, sizeBytes: pin.sizeBytes };
@@ -435,39 +458,35 @@ export function npmLaneRuntimePackageExpected(
  * against under Keiko's own `node_modules` while the operator installs a newer, owner-signed release
  * beside Keiko; both are found, and each is judged on its own (#4698 review).
  */
-function npmLaneRuntimePackageRoots(
+function lookupNpmLaneRuntimePackages(
   input: DevLaneOpenCodeDiscoveryInput,
   packageName: string,
-): readonly string[] {
+): { readonly packageRoots: readonly string[]; readonly unreadable: boolean } {
   const keikoRoot = productionUpdateFacts(input.env).packageRoot;
-  if (keikoRoot === undefined) return [];
+  if (keikoRoot === undefined) return { packageRoots: [], unreadable: false };
   const lookup = createRequire(join(keikoRoot, "package.json")).resolve.paths(packageName) ?? [];
-  const roots: string[] = [];
+  const roots = new Set<string>();
+  let unreadable = false;
   for (const directory of lookup) {
-    const root = installedPackageRoot(input, join(directory, packageName));
-    if (root !== undefined && !roots.includes(root)) roots.push(root);
+    const probe = installedPackageRoot(input, join(directory, packageName));
+    if (probe.kind === "found") roots.add(probe.root);
+    if (probe.kind === "unreadable") unreadable = true;
   }
-  return roots;
+  return { packageRoots: [...roots], unreadable };
 }
 
-/**
- * One lookup candidate's real package root, or none. Existence and the real path are two reads, so
- * npm may remove or replace a copy between them: a copy that is absent or vanished (`ENOENT`,
- * `ENOTDIR`) is simply not installed, and any other failure, a permission error on the manifest
- * included, is reported body-free while the remaining copies are still judged (#4698 review).
- */
+/** npm may remove a copy between the two probes. Access failures remain a verification refusal. */
 function installedPackageRoot(
   input: DevLaneOpenCodeDiscoveryInput,
   candidate: string,
-): string | undefined {
+): { readonly kind: "found"; readonly root: string } | { readonly kind: "absent" | "unreadable" } {
   try {
-    // A stat, not `existsSync`: an unreadable manifest is an install that is present but cannot be
-    // judged, which is evidence, never the same answer as a missing package (#4698 review).
     statSync(join(candidate, "package.json"));
-    return realpathSync(candidate);
+    return { kind: "found", root: realpathSync(candidate) };
   } catch (error) {
-    if (!isNotFoundError(error)) reportDiscoveryFailure(input, error);
-    return undefined;
+    if (isNotFoundError(error)) return { kind: "absent" };
+    reportDiscoveryFailure(input, error);
+    return { kind: "unreadable" };
   }
 }
 
@@ -634,9 +653,13 @@ function selectedNpmLanePackage(
 function settleSignedAdmissions(
   judged: readonly NpmLanePackageJudgement[],
   selected: NpmLanePackageJudgement,
-  log: ServerLogSink,
-  correlationId: string | undefined,
+  options: {
+    readonly log: ServerLogSink;
+    readonly target: DevLaneOpenCodeTarget;
+    readonly correlationId: string;
+  },
 ): void {
+  const { log, target, correlationId } = options;
   for (const candidate of judged) {
     if (candidate.signedPin === undefined) continue;
     settleSignedRuntimeAdmission({
@@ -646,7 +669,14 @@ function settleSignedAdmissions(
       verdict: signedVerdict(candidate, selected),
       ...(candidate.signedKeyId === undefined || candidate.approvalSha256 === undefined
         ? {}
-        : { approval: { keyId: candidate.signedKeyId, sha256: candidate.approvalSha256 } }),
+        : {
+            approval: {
+              keyId: candidate.signedKeyId,
+              sha256: candidate.approvalSha256,
+              target,
+              upstreamVersion: candidate.signedPin.version,
+            },
+          }),
     });
   }
 }
@@ -895,14 +925,17 @@ export function discoverDevCheckoutWindowsGatewayHelper(
 }
 
 /**
- * The helper `keiko gateway-service` hands to Windows when no release helper exists (#4068): the supervisor of the
- * runtime package installed next to this Keiko, admitted only at its compiled digest. A package
- * that is absent or does not verify yields nothing.
+ * The helper `keiko gateway-service` hands to Windows when no release helper exists (#4068).
+ * The nearest npm supervisor with the approved layout and compiled digest serves. The operator's
+ * command attests its private copy again before running it.
  */
 export function discoverNpmRuntimeWindowsGatewayHelper(
   input: Pick<DevLaneOpenCodeDiscoveryInput, "env" | "platform" | "arch" | "diagnostics">,
 ): WindowsGatewayHelper | undefined {
-  return windowsGatewayHelperOf(discoverNpmLaneOpenCode(input));
+  const supervisor = discoverNpmLaneRuntimeSupervisor(input, { purpose: "gateway-service" });
+  return supervisor.outcome === "found"
+    ? { helperPath: supervisor.supervisorPath, helperSha256: supervisor.sha256 }
+    : undefined;
 }
 
 /**

@@ -10,6 +10,7 @@ import { editorM11PairingFragment } from "./support/editor-m11-app-session.js";
 import { refuseLostSessionReads } from "./support/lost-browser-session.js";
 import { runAxe, formatViolations } from "./support/axe.js";
 import { activateChatModel, E2E_CHAT_MODEL_ID } from "./support/chat-model-activation.js";
+import { expectComposerControlsToFit } from "./support/chat-composer.js";
 
 // GEN-TEST-RELEASE-GATE-002 / GEN-TEST-E2E-006 — the ONLY CI browser gate never sent a chat message:
 // the central product flow (composer -> POST /api/desktop/chat/stream -> BFF -> gateway -> provider
@@ -532,6 +533,11 @@ test("creates, reviews, exports and reimports a private skill without automatic 
   await expect(dialog.getByRole("button", { name: "Active in this chat" })).toBeVisible();
   await dialog.getByRole("button", { name: "Close skills" }).click();
   await expect(page.getByRole("button", { name: /Garden calibration review.*v1/ })).toBeVisible();
+  await expectComposerControlsToFit(
+    page
+      .locator(".cmp-bar")
+      .filter({ has: page.getByRole("button", { name: /Garden calibration review.*v1/ }) }),
+  );
 });
 
 async function openFixtureComposer(

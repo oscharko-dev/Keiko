@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  CallerAttemptAdmissionError,
   Gateway,
   createScriptedGatewayClock,
   createScriptedGatewayFetch,
@@ -142,22 +143,28 @@ describe("Activity Log scenario: model-gateway", () => {
   it("reconstructs a failed transport call to a complete dependency-failure lifecycle", async () => {
     const startedAtMs = Date.now();
     const clock = createScriptedGatewayClock();
-    const fetchImpl = createScriptedGatewayFetch([{ networkError: true }], clock);
+    const fetchImpl = vi.fn(createScriptedGatewayFetch([{ networkError: true }], clock));
     const gateway = new Gateway(config([provider()]), {
       clock,
       fetchImpl,
       log: processServerLogSink(),
     });
 
-    await expect(gateway.chat(REQUEST)).rejects.toBeInstanceOf(TransportError);
+    const message = "Fiktive Zählung 示例";
+    const messages = [{ role: "user" as const, content: message }];
+    await expect(gateway.chat({ ...REQUEST, messages })).rejects.toBeInstanceOf(TransportError);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    const sentBody = fetchImpl.mock.calls[0]?.[1]?.body;
+    if (typeof sentBody !== "string")
+      throw new TypeError("Provider did not receive serialized JSON");
 
     const trace = await expectActivityLogScenario("model-gateway.dependency-failure", {
       stateDir,
       startedAtMs,
       expectedOps: [
         "gateway.chat.started",
-        "chat.request.dispatch",
         "http.gateway.fetch.started",
+        "chat.request.dispatch",
         "http.gateway.fetch.failed",
         "gateway.chat.failed",
       ],
@@ -170,8 +177,40 @@ describe("Activity Log scenario: model-gateway", () => {
     const started = persistedLine(raw, "gateway.chat.started");
     const failed = persistedLine(raw, "gateway.chat.failed");
     const fetchFailed = persistedLine(raw, "http.gateway.fetch.failed");
+    expect(persistedActivityLogLines(raw, "chat.request.dispatch")).toHaveLength(1);
+    expect(persistedLine(raw, "http.gateway.fetch.started")).toMatchObject({
+      correlationId: started.correlationId,
+      method: "POST",
+    });
+    expect(persistedLine(raw, "chat.request.dispatch")).toMatchObject({
+      correlationId: started.correlationId,
+      bodyBytes: Buffer.byteLength(sentBody, "utf8"),
+    });
+    expect(raw).not.toContain(message);
     expect(failed.correlationId).toBe(started.correlationId);
     expect(fetchFailed.correlationId).toBe(started.correlationId);
+  });
+
+  it("records the HTTP attempt without a dispatch when the late caller grant is refused", async () => {
+    const clock = createScriptedGatewayClock();
+    const fetchImpl = vi.fn(createScriptedGatewayFetch([{ networkError: true }], clock));
+    const gateway = new Gateway(config([provider()]), {
+      clock,
+      fetchImpl,
+      log: processServerLogSink(),
+    });
+
+    await expect(
+      gateway.chat({ ...REQUEST, attemptAdmission: () => undefined }),
+    ).rejects.toBeInstanceOf(CallerAttemptAdmissionError);
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    const raw = readPersistedActivityLog(stateDir);
+    const started = persistedLine(raw, "http.gateway.fetch.started");
+    expect(persistedLine(raw, "http.gateway.fetch.failed").correlationId).toBe(
+      started.correlationId,
+    );
+    expect(persistedActivityLogLines(raw, "chat.request.dispatch")).toHaveLength(0);
   });
 
   it("reconstructs a circuit-breaker rejection to a complete rejection lifecycle", async () => {

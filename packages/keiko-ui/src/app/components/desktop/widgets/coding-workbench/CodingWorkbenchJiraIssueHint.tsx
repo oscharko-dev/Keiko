@@ -22,7 +22,7 @@ export function CodingWorkbenchJiraIssueHint({
   readonly suggestion: JiraIssueSuggestion | undefined;
   /** The start's configuration holds still, as the connector menu does: choosing is unavailable. */
   readonly locked: boolean;
-  readonly onChoose: (podId: string) => void;
+  readonly onChoose: (podId: string) => boolean;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   if (suggestion === undefined) return null;
@@ -37,8 +37,9 @@ export function CodingWorkbenchJiraIssueHint({
         className={workbenchStyles.button}
         disabled={locked}
         onClick={() => {
-          onChoose(pod.id);
-          reportCodingWorkbenchInteraction({ interaction: "jira-issue-pod-chosen" });
+          if (onChoose(pod.id)) {
+            reportCodingWorkbenchInteraction({ interaction: "jira-issue-pod-chosen" });
+          }
         }}
       >
         {t("codingWorkbench.jiraIssue.use")}

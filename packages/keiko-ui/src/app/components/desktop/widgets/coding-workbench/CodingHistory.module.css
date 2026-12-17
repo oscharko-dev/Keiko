@@ -410,6 +410,7 @@
 .cmpRunContextNotice {
   display: flex;
   align-items: flex-start;
+  margin: 0;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border-subtle);
@@ -436,4 +437,29 @@
   color: var(--text-secondary);
   font: inherit;
   cursor: pointer;
+}
+
+.cmpFreshSessionJump {
+  align-self: flex-start;
+  max-inline-size: 100%;
+  min-block-size: var(--control-height-sm);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-secondary);
+  color: var(--text-secondary);
+  font-size: var(--text-body-sm);
+  line-height: var(--leading-normal);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.cmpFreshSessionJump:hover {
+  background: var(--surface-primary);
+  color: var(--text-primary);
+}
+.cmpFreshSessionJump:focus-visible,
+.cmpRunContextNotice:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }

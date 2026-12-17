@@ -777,9 +777,9 @@ describe("createMemoryAuditDeleteCommitHandler", () => {
 });
 
 describe("recordMemoryAudits", () => {
-  it("appends same-day events through one serialized store update", () => {
+  it("commits same-day events in one segment before advancing the checkpoint", () => {
     const backing = createInMemoryEvidenceStore();
-    let updateCount = 0;
+    const committed: string[] = [];
     const store: EvidenceStore = {
       put: backing.put,
       get: backing.get,
@@ -787,8 +787,10 @@ describe("recordMemoryAudits", () => {
       location: backing.location,
       delete: backing.delete,
       update: (runId, update) => {
-        updateCount += 1;
-        return backing.update?.(runId, update) ?? backing.put(runId, update(backing.get(runId)));
+        const path =
+          backing.update?.(runId, update) ?? backing.put(runId, update(backing.get(runId)));
+        committed.push(runId);
+        return path;
       },
     };
     const event = (id: string, memoryId: string): MemoryAuditEvent => ({
@@ -809,7 +811,12 @@ describe("recordMemoryAudits", () => {
       [event("evt-1", "mem-1"), event("evt-2", "mem-2")],
     );
 
-    expect(updateCount).toBe(1);
+    expect(committed).toHaveLength(2);
+    expect(committed[0]).toBe(auditRunIdFor(FIXED_NOW));
+    expect(JSON.parse(store.get(committed[1] ?? "") ?? "{}")).toMatchObject({
+      segmentIndex: 0,
+      sequence: 2,
+    });
     const events = readEvents(store, FIXED_NOW);
     expect(events.map((entry) => entry.eventId)).toEqual(["evt-1", "evt-2"]);
   });

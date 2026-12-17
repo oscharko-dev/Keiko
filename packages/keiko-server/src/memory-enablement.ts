@@ -50,7 +50,9 @@ function readPersonState(deps: MemoryEnablementDeps): PersonState {
       return reportUnreadable(deps, new Error("Invalid memory person setting"));
     }
     reportedUnreadable.delete(deps.store);
-    return preference?.enabled === false ? "off" : "on";
+    // Memory is opt-in (owner decision 2026-12-17): without a stored decision it is off, for Chat,
+    // Coding and every other reader of this switch.
+    return preference?.enabled === true ? "on" : "off";
   } catch (error) {
     return reportUnreadable(deps, error);
   }
@@ -85,15 +87,15 @@ export function memoryEffectivelyEnabled(deps: MemoryEnablementDeps): boolean {
 }
 
 /**
- * Whether queued learning may run now. `indeterminate` means a switch could not be read (the
- * person's setting, or an operator value that is neither on nor off): memory stays off, but waiting
- * learning is kept for when the switch is readable again, because a fault or a typo is nobody's
- * decision to switch memory off.
+ * A failed preference read can recover during this process. An invalid operator switch keeps
+ * learning parked until a bootstrap or configuration change. Both preserve pending marks.
  */
-export function memoryLearningState(deps: MemoryEnablementDeps): "on" | "off" | "indeterminate" {
+export function memoryLearningState(
+  deps: MemoryEnablementDeps,
+): "on" | "off" | "indeterminate" | "operator-invalid" {
   const operator = deps.memoryOperatorSwitch ?? "on";
   if (operator === "off") return "off";
-  if (operator !== "on") return "indeterminate";
+  if (operator === "invalid") return "operator-invalid";
   const person = readPersonState(deps);
   if (person === "unreadable") return "indeterminate";
   return person;

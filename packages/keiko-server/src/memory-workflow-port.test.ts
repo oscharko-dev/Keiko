@@ -116,6 +116,7 @@ describe("createWorkflowMemoryPort", () => {
       vault,
       evidenceStore,
       runId: runId("wr-1"),
+      invocationId: "invalid private text\n",
       redactString: (value) => value,
       now: () => nowMs,
     });
@@ -133,8 +134,10 @@ describe("createWorkflowMemoryPort", () => {
     expect(events[0]).toMatchObject({
       kind: "memory:retrieved",
       initiatorSurface: "workflow",
+      workflowRunId: "wr-1",
       matchedMemoryIds: ["mem-project-1"],
     });
+    expect(events[0]).not.toHaveProperty("invocationId");
     vault.close();
   });
 

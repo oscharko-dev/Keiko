@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ed9e03511faf22f40a4608bffbf72c60667c39165634fc26dc22a8a1bff9056b"
+    "catalogDigest": "c525479854c9b85ff85d4eeae5a837f5ee098f5bae781656cf99ce0008400c0c"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 835,
-    "proofCount": 861,
-    "resolvedProofCount": 861,
+    "operationCount": 836,
+    "proofCount": 862,
+    "resolvedProofCount": 862,
     "failureClassCount": 449,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -579,6 +579,7 @@
         "coding-runtime.verification",
         "coding-runtime.verification-summarized",
         "coding-runtime.websearch.performed",
+        "coding-runtime.workbench-activation",
         "coding-runtime.workspace-discovery",
         "coding-runtime.workspace-read",
         "coding-runtime.workspace-selection.refused",
@@ -2043,7 +2044,8 @@
       "packages/keiko-server/src/coding-runtime/opencodeNativeGitMetadata.test.ts"
     ],
     "coding-runtime.history.emitted-line": [
-      "packages/keiko-server/src/coding-runtime/codingRuntimeHistory.test.ts"
+      "packages/keiko-server/src/coding-runtime/codingRuntimeHistory.test.ts",
+      "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts"
     ],
     "coding-runtime.history-projection.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.test.ts",
@@ -2332,6 +2334,9 @@
     ],
     "coding-runtime.websearch.performed.emitted-line": [
       "packages/keiko-server/src/coding-runtime/nativeWebSearch.test.ts"
+    ],
+    "coding-runtime.workbench-activation.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.test.ts"
     ],
     "coding-runtime.workbench-checkout.refused.line": [
       "packages/keiko-server/src/gitDelivery/localMutationRoutes.test.ts",

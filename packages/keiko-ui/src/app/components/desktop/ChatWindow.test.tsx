@@ -16,7 +16,10 @@ import type {
   KnowledgePodSummary,
   MemoryId,
 } from "@oscharko-dev/keiko-contracts";
+import * as clientDiagnostics from "@/lib/client-diagnostics";
+import * as memoryApi from "@/lib/memory-api";
 import { deleteMemory } from "@/lib/memory-api";
+import { notifyMemoryVaultViewChange } from "@/lib/memory-vault-view-changes";
 import { LOCAL_KNOWLEDGE_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge";
 import { KNOWLEDGE_POD_SUMMARY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-pods";
 import {
@@ -3727,6 +3730,107 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
 });
 
 describe("ChatWindow memory controls", () => {
+  it("says that memory is switched off until the person allows it", async () => {
+    let allowed = false;
+    const enablement = vi
+      .spyOn(memoryApi, "fetchMemoryEnablement")
+      .mockImplementation(async () => ({
+        operator: "on",
+        person: allowed,
+        effective: allowed,
+        decidedBy: allowed ? "none" : "person",
+      }));
+    try {
+      renderWindow(makeSession({ activeChat: makeChat(), memoryEnabled: true }));
+      const toggle = screen.getByRole("button", { name: "Disable MemoriaViva for this chat" });
+      await waitFor(() => expect(toggle).toHaveAttribute("data-enabled", "false"));
+      expect(toggle).toHaveAttribute("aria-pressed", "true");
+      expect(toggle).toHaveAccessibleDescription(/Allow memory/u);
+      expect(toggle).toHaveAttribute("data-tip", expect.stringContaining("Allow memory"));
+
+      allowed = true;
+      act(() => notifyMemoryVaultViewChange({ kind: "invalidated", ids: [] }));
+      await waitFor(() => expect(toggle).toHaveAttribute("data-enabled", "true"));
+      expect(toggle).not.toHaveAccessibleDescription();
+    } finally {
+      enablement.mockRestore();
+    }
+  });
+
+  it("names the operator instead of a switch the person cannot use", async () => {
+    const enablement = vi.spyOn(memoryApi, "fetchMemoryEnablement").mockResolvedValue({
+      operator: "off",
+      person: true,
+      effective: false,
+      decidedBy: "operator",
+    });
+    try {
+      renderWindow(makeSession({ activeChat: makeChat(), memoryEnabled: true }));
+      const toggle = screen.getByRole("button", { name: "Disable MemoriaViva for this chat" });
+      await waitFor(() => expect(toggle).toHaveAccessibleDescription(/operator setting/u));
+      expect(toggle).not.toHaveAccessibleDescription(/Allow memory/u);
+    } finally {
+      enablement.mockRestore();
+    }
+  });
+
+  it("keeps a known refusal when a later read of the memory switch fails", async () => {
+    const enablement = vi
+      .spyOn(memoryApi, "fetchMemoryEnablement")
+      .mockResolvedValueOnce({
+        operator: "on",
+        person: false,
+        effective: false,
+        decidedBy: "person",
+      })
+      .mockRejectedValue(new Error("offline"));
+    const report = vi.spyOn(clientDiagnostics, "reportClientDiagnostic");
+    try {
+      renderWindow(makeSession({ activeChat: makeChat(), memoryEnabled: true }));
+      const toggle = screen.getByRole("button", { name: "Disable MemoriaViva for this chat" });
+      await waitFor(() => expect(toggle).toHaveAttribute("data-enabled", "false"));
+      act(() => notifyMemoryVaultViewChange({ kind: "invalidated", ids: [] }));
+      await waitFor(() => expect(report).toHaveBeenCalled());
+      expect(toggle).toHaveAttribute("data-enabled", "false");
+      expect(toggle).toHaveAccessibleDescription(/Allow memory/u);
+    } finally {
+      enablement.mockRestore();
+      report.mockRestore();
+    }
+  });
+
+  it("claims nothing about the memory switch it could not read and records the failure", async () => {
+    const enablement = vi
+      .spyOn(memoryApi, "fetchMemoryEnablement")
+      .mockRejectedValue(new Error("offline"));
+    const report = vi.spyOn(clientDiagnostics, "reportClientDiagnostic");
+    try {
+      renderWindow(makeSession({ activeChat: makeChat(), memoryEnabled: true }));
+      await waitFor(() =>
+        expect(report).toHaveBeenCalledWith(
+          "Keiko chat could not read the memory switch.",
+          expect.objectContaining({ errorKind: "unavailable" }),
+        ),
+      );
+      const toggle = screen.getByRole("button", { name: "Disable MemoriaViva for this chat" });
+      expect(toggle).toHaveAttribute("data-enabled", "true");
+      expect(toggle).not.toHaveAccessibleDescription();
+    } finally {
+      enablement.mockRestore();
+      report.mockRestore();
+    }
+  });
+
+  it("reads no memory switch for a chat that does not ask for memory", () => {
+    const enablement = vi.spyOn(memoryApi, "fetchMemoryEnablement");
+    try {
+      renderWindow(makeSession({ activeChat: makeChat(), memoryEnabled: false }));
+      expect(enablement).not.toHaveBeenCalled();
+    } finally {
+      enablement.mockRestore();
+    }
+  });
+
   it("uses the branded brain icon as the per-conversation MemoriaViva control", async () => {
     const setMemoryEnabled = vi.fn();
     const setMemoryBudgetTokens = vi.fn();
@@ -7259,6 +7363,49 @@ describe("Keiko's note under an answer that claimed an effect its turn did not b
 });
 
 describe("Keiko's note travels with an answer handed to a coding task", () => {
+  it("offers a Coding handoff only after the provisional answer is settled", async () => {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, "en");
+    const start = vi.fn();
+    const question = makeMessage({ id: "handoff-question", content: "Build the feature" });
+    const fragment = makeMessage({
+      id: "handoff-fragment",
+      role: "assistant",
+      content: "We can start with",
+      timestamp: 2,
+    });
+    const settled = makeMessage({ ...fragment, content: "We can start with the auth check." });
+    const label = OPTIONAL_WIDGET_EN_MESSAGES["chat.answer.startCodingTask"];
+    function content(session: ReturnType<typeof makeSession>): React.ReactElement {
+      return (
+        <I18nProvider>
+          <CodingTaskHandoffProvider value={start}>
+            <ChatSessionProvider value={session}>
+              <ChatWindow />
+            </ChatSessionProvider>
+          </CodingTaskHandoffProvider>
+        </I18nProvider>
+      );
+    }
+    const session = makeSession({
+      activeChat: makeChat(),
+      messages: [question],
+      streamingAssistantMessage: fragment,
+      sendStatus: "streaming",
+    });
+    const view = render(content(session));
+    expect(await screen.findByText(fragment.content)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: label })).not.toBeInTheDocument();
+
+    view.rerender(content({ ...session, sendStatus: "awaiting-decision" }));
+    expect(screen.getByText(fragment.content)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: label })).not.toBeInTheDocument();
+
+    view.rerender(content(makeSession({ activeChat: makeChat(), messages: [question, settled] })));
+    fireEvent.click(await screen.findByRole("button", { name: label }));
+    expect(start.mock.calls[0]?.[0]).toBe(settled.content);
+  });
+
   // #4698 review: the handoff carries the same answer-plus-note text a Copy does.
   it("hands the answer and Keiko's note to the coding task together", async () => {
     await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
@@ -7295,7 +7442,18 @@ describe("Keiko's note travels with an answer handed to a coding task", () => {
     await screen.findByText(note);
     const label = catalog["chat.answer.startCodingTask"] ?? "";
     fireEvent.click(screen.getByRole("button", { name: label }));
-    expect(start.mock.calls).toEqual([[`${claim}\n\n${note}`]]);
+    expect(start.mock.calls).toEqual([
+      [
+        `${claim}\n\n${note}`,
+        {
+          chatId: makeChat().id,
+          projectPath: makeChat().projectPath,
+          messageId: "a-claim",
+          version: 1,
+          turnUserMessageId: "u-claim",
+        },
+      ],
+    ]);
   });
 });
 

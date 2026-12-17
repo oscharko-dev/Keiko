@@ -16,6 +16,7 @@
 import type {
   ConversationMemoryContextEntryWire,
   ConversationMemoryResultWire,
+  ConversationStandingProfileEntryWire,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ChatMessage } from "@oscharko-dev/keiko-contracts";
 import type { MemoryId } from "@oscharko-dev/keiko-contracts/memory";
@@ -23,6 +24,7 @@ import type { MemoryRenderedVersion } from "@oscharko-dev/keiko-contracts/memory
 import type { GatewayCallRequest } from "@oscharko-dev/keiko-model-gateway";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import {
+  estimateTokens,
   isMemoryContextContinuationLine,
   renderMemoryContextEntry,
   standingProfileIneligibility,
@@ -42,7 +44,11 @@ import {
   logMemoryLeftOutOfAttempt,
   type MemoryAttemptRefusal,
 } from "./memory-enablement-log.js";
-import { renderedMemoryHolds, type MemoryPlacementRule } from "./memory-admission.js";
+import {
+  chatMemoryRenderedVersion,
+  renderedMemoryHolds,
+  type MemoryPlacementRule,
+} from "./memory-admission.js";
 import { UiStoreError } from "./store/errors.js";
 
 type Messages = GatewayCallRequest["messages"];
@@ -132,20 +138,8 @@ export function memoryAsAssembled(
   const included = new Set(assembled.memoryEntries);
   const { context } = memory;
   const memories = context.memories.filter((entry) => included.has(entry));
-  const profile = context.profile;
-  const dropProfile = !assembled.continuityIncluded && (profile?.entries.length ?? 0) > 0;
-  if (memories.length === context.memories.length && !dropProfile) return memory;
-  return {
-    ...memory,
-    context: {
-      ...context,
-      text: contextTextOf(context.text, memories),
-      memories,
-      ...(profile === undefined || !dropProfile
-        ? {}
-        : { profile: { ...profile, entries: [], tokens: 0 } }),
-    },
-  };
+  const profileEntries = assembled.continuityIncluded ? (context.profile?.entries ?? []) : [];
+  return projectDeliveredMemory(memory, memories, profileEntries);
 }
 
 /**
@@ -227,7 +221,6 @@ function carriedAs(
 /** A recalled entry or a profile line, with the version retrieval rendered it from. */
 interface RenderedMemory {
   readonly memoryId: string;
-  readonly version?: MemoryRenderedVersion | undefined;
 }
 
 function heldVersion(
@@ -236,7 +229,7 @@ function heldVersion(
   entry: RenderedMemory,
   nowMs: number,
 ): MemoryRenderedVersion | undefined {
-  const { version } = entry;
+  const version = chatMemoryRenderedVersion(entry);
   if (version === undefined) return undefined;
   const id = entry.memoryId as MemoryId;
   return renderedMemoryHolds(vault, undefined, id, version, nowMs, PLACEMENT_RULES[placement])
@@ -432,7 +425,10 @@ function withoutGone(
   attempt: AttemptRefresh,
 ): string {
   if (only === undefined) return text;
-  const kept = only.parts.items.filter((item) => keptText(fence, attempt.gone).has(item));
+  const retained = fence.carried
+    .filter(({ key }) => !attempt.gone.has(key))
+    .map(({ rendered }) => rendered);
+  const kept = matchRenderedOccurrences(only.parts.items, retained);
   const after = text.slice(only.end + fence.closing.length);
   if (kept.length === 0) {
     const before = withoutTrailingBlankLine(text.slice(0, only.start));
@@ -468,10 +464,20 @@ function locatedFences(text: string, fence: MemoryFence): readonly LocatedFence[
   return located;
 }
 
-// Texts of occurrences that still hold. A gone occurrence rendered exactly like one that holds is
-// the same text, so it may stay.
-function keptText(fence: MemoryFence, gone: ReadonlySet<OccurrenceKey>): ReadonlySet<string> {
-  return new Set(fence.carried.filter(({ key }) => !gone.has(key)).map(({ rendered }) => rendered));
+// The rendered text limits how many copies can remain. Traverse the surviving records in their
+// ranked order so an equivalent excerpt keeps the position of its retained record.
+function matchRenderedOccurrences(
+  items: readonly string[],
+  retained: readonly string[],
+): readonly string[] {
+  const remaining = new Map<string, number>();
+  for (const item of items) remaining.set(item, (remaining.get(item) ?? 0) + 1);
+  return retained.filter((item) => {
+    const count = remaining.get(item) ?? 0;
+    if (count === 0) return false;
+    remaining.set(item, count - 1);
+    return true;
+  });
 }
 
 function withoutTrailingBlankLine(text: string): string {
@@ -509,17 +515,41 @@ export function memoryResultStillHeld(
         : sentByAttempts(delivery, occurrenceKey(placement, entry.memoryId));
   const { context } = memory;
   const memories = context.memories.filter(holds("recall"));
-  const profile = context.profile;
-  const profileEntries = profile?.entries.filter(holds("profile")) ?? [];
-  const sameProfile = profileEntries.length === (profile?.entries.length ?? 0);
-  if (memories.length === context.memories.length && sameProfile) return memory;
+  const profileEntries = context.profile?.entries.filter(holds("profile")) ?? [];
+  return projectDeliveredMemory(memory, memories, profileEntries);
+}
+
+/** Price the same retained text that the answer can disclose, without changing its budget limit. */
+function projectDeliveredMemory(
+  memory: ConversationMemoryResultWire,
+  memories: readonly ConversationMemoryContextEntryWire[],
+  profileEntries: readonly ConversationStandingProfileEntryWire[],
+): ConversationMemoryResultWire {
+  const { context } = memory;
+  const { profile } = context;
+  const recallChanged = memories.length !== context.memories.length;
+  const profileChanged = profileEntries.length !== (profile?.entries.length ?? 0);
+  if (!recallChanged && !profileChanged) return memory;
+  const text = recallChanged ? contextTextOf(context.text, memories) : context.text;
   return {
     ...memory,
     context: {
       ...context,
-      text: contextTextOf(context.text, memories),
+      text,
       memories,
-      ...(profile === undefined ? {} : { profile: { ...profile, entries: profileEntries } }),
+      ...(recallChanged ? { budget: { ...context.budget, used: estimateTokens(text) } } : {}),
+      ...(profile !== undefined && profileChanged
+        ? {
+            profile: {
+              ...profile,
+              entries: profileEntries,
+              tokens: profileEntries.reduce(
+                (total, entry) => total + estimateTokens(entry.text),
+                0,
+              ),
+            },
+          }
+        : {}),
     },
   };
 }
@@ -534,9 +564,11 @@ function contextTextOf(
   text: string,
   memories: readonly ConversationMemoryContextEntryWire[],
 ): string {
-  const kept = new Set(memories.map((entry) => renderMemoryContextEntry(entry)));
   const parts = groupedLines(text, isMemoryContextContinuationLine);
-  const items = parts.items.filter((item) => kept.has(item));
+  const items = matchRenderedOccurrences(
+    parts.items,
+    memories.map((entry) => renderMemoryContextEntry(entry)),
+  );
   return items.length === 0 ? "" : [...parts.header, ...items].join("\n");
 }
 

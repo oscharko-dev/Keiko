@@ -135,12 +135,15 @@ export class CodingRuntimeMcpServerNameReservedError extends Error {
 }
 
 /**
- * A configured MCP server the start chose by name cannot be admitted as chosen: it is missing or
- * disabled now, or its definition changed since the predecessor a Retry continues admitted it.
+ * A configured MCP server selected by name cannot be admitted. The qualified runtime either has
+ * no configured MCP surface or cannot serve that particular server.
  */
 export class CodingRuntimeMcpServerUnavailableError extends Error {
-  public constructor() {
-    super("mcp-server-unavailable");
+  public constructor(
+    readonly reason:
+      "mcp-server-unavailable" | "mcp-runtime-unsupported" = "mcp-server-unavailable",
+  ) {
+    super(reason);
     this.name = "CodingRuntimeMcpServerUnavailableError";
   }
 }
@@ -178,6 +181,7 @@ export function launchRejectionDiagnosticReason(error: unknown): string | undefi
   if (error instanceof CodingRuntimeGitHubPodRefusedError) return `github-pod:${error.reason}`;
   if (error instanceof CodingRuntimeKnowledgePodRefusedError)
     return `knowledge-pod:${error.reason}`;
+  if (error instanceof CodingRuntimeMcpServerUnavailableError) return error.reason;
   return CLOSED_LAUNCH_REJECTIONS.find(([kind]) => error instanceof kind)?.[1];
 }
 
@@ -189,7 +193,6 @@ const CLOSED_LAUNCH_REJECTIONS: readonly (readonly [
   [CodingRuntimeAgentUnsupportedError, "agent-unsupported"],
   [CodingRuntimeInputsUnsupportedError, "inputs-unsupported"],
   [CodingRuntimeMcpServerNameReservedError, "mcp-server-name-reserved"],
-  [CodingRuntimeMcpServerUnavailableError, "mcp-server-unavailable"],
   [CodingRuntimeRetryBindingChangedError, "retry-binding-changed"],
 ];
 
@@ -243,7 +246,7 @@ export function classifyLaunchRejection(error: unknown): CodingWorkbenchRuntimeS
   const pod = podRefusalCode(error);
   if (pod !== undefined) return pod;
   if (error instanceof CodingRuntimeMcpServerNameReservedError) return "mcp-server-name-reserved";
-  if (error instanceof CodingRuntimeMcpServerUnavailableError) return "mcp-server-unavailable";
+  if (error instanceof CodingRuntimeMcpServerUnavailableError) return error.reason;
   if (error instanceof CodingRuntimeRetryBindingChangedError) return "retry-binding-changed";
   if (!(error instanceof CodingRuntimeLaunchRejectedError)) return "authority-resolution-failed";
   return LAUNCH_FAILURE_CODES.get(error.failureCode) ?? "authority-resolution-failed";

@@ -1,0 +1,152 @@
+name: Qualify a signed OpenCode update
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Runtime package target
+        type: choice
+        required: true
+        options: [macos-arm64, macos-x64, windows-x64]
+      candidate_run_id:
+        description: Run that staged the candidate package
+        type: string
+        required: true
+      candidate_artifact_id:
+        description: Artifact containing one candidate npm tarball
+        type: string
+        required: true
+      candidate_sha256:
+        description: Reviewed candidate npm tarball SHA-256
+        type: string
+        required: true
+      upstream_version:
+        description: Candidate OpenCode version
+        type: string
+        required: true
+      upstream_commit:
+        description: Candidate OpenCode commit
+        type: string
+        required: true
+      raw_schema_sha256:
+        description: Candidate OpenAPI document SHA-256
+        type: string
+        required: true
+      protocol_surface_sha256:
+        description: Shipping OpenCode protocol surface SHA-256
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  qualify:
+    if: github.repository == 'oscharko-dev/Keiko' && github.ref_type == 'tag'
+    runs-on: ${{ fromJSON('{"macos-arm64":"macos-15","macos-x64":"macos-15-intel","windows-x64":"windows-2025"}')[inputs.target] }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      receipt-artifact-id: ${{ steps.receipt.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Validate the shipping tag and candidate identity
+        shell: pwsh
+        env:
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          CANDIDATE_ARTIFACT_ID: ${{ inputs.candidate_artifact_id }}
+          CANDIDATE_SHA256: ${{ inputs.candidate_sha256 }}
+        run: |
+          $shippingSha = git rev-parse HEAD
+          if ($LASTEXITCODE -or $shippingSha -ne $env:GITHUB_SHA) { throw 'Unexpected shipping checkout' }
+          $version = node -p "require('./package.json').version"
+          if ($LASTEXITCODE -or $env:GITHUB_REF -cne "refs/tags/v$version") { throw 'Dispatch from the shipping Keiko release tag' }
+          if ($env:CANDIDATE_RUN_ID -cnotmatch '^[1-9][0-9]*$' -or
+              $env:CANDIDATE_ARTIFACT_ID -cnotmatch '^[1-9][0-9]*$' -or
+              $env:CANDIDATE_SHA256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid candidate artifact identity' }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.candidate_run_id }}
+          artifact-ids: ${{ inputs.candidate_artifact_id }}
+          path: ${{ runner.temp }}/opencode-qualification-input
+      - name: Build the shipping checkout
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build:packages
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($IsMacOS) {
+            npm run provision:ripgrep
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Restore the stock container access of the hosted Windows image
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./scripts/restore-hosted-windows-container-access.ps1
+      - name: Qualify the exact candidate on the native host
+        shell: pwsh
+        env:
+          TARGET: ${{ inputs.target }}
+          CANDIDATE_SHA256: ${{ inputs.candidate_sha256 }}
+          UPSTREAM_VERSION: ${{ inputs.upstream_version }}
+          UPSTREAM_COMMIT: ${{ inputs.upstream_commit }}
+          RAW_SCHEMA_SHA256: ${{ inputs.raw_schema_sha256 }}
+          PROTOCOL_SURFACE_SHA256: ${{ inputs.protocol_surface_sha256 }}
+          KEIKO_OS_KEYCHAIN: "off"
+        run: |
+          $inputDir = Join-Path $env:RUNNER_TEMP 'opencode-qualification-input'
+          $tarballs = @(Get-ChildItem -LiteralPath $inputDir -Force)
+          if ($tarballs.Count -ne 1 -or $tarballs[0].PSIsContainer -or $tarballs[0].LinkType -or
+              $tarballs[0].Name -notlike '*.tgz') { throw 'The candidate artifact must contain one regular npm tarball' }
+          $candidateTarball = $tarballs[0].FullName
+          if ((Get-FileHash -LiteralPath $candidateTarball -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:CANDIDATE_SHA256) {
+            throw 'The candidate tarball does not match the reviewed SHA-256'
+          }
+          $prefix = Join-Path $env:RUNNER_TEMP 'opencode-qualification-package'
+          npm --prefix $prefix install --ignore-scripts --offline --no-save --no-audit --no-fund $candidateTarball
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $name = @{
+            'macos-arm64' = 'keiko-coding-runtime-darwin-arm64'
+            'macos-x64' = 'keiko-coding-runtime-darwin-x64'
+            'windows-x64' = 'keiko-coding-runtime-win32-x64'
+          }[$env:TARGET]
+          $candidate = Join-Path $prefix "node_modules/@oscharko-dev/$name"
+          $receipt = Join-Path $env:RUNNER_TEMP 'qualification.json'
+          node scripts/opencode-runtime-approval.mjs qualify $candidate --upstream-version $env:UPSTREAM_VERSION --commit $env:UPSTREAM_COMMIT --raw-schema-sha256 $env:RAW_SCHEMA_SHA256 --protocol-surface-sha256 $env:PROTOCOL_SURFACE_SHA256 --receipt $receipt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: receipt
+        with:
+          name: opencode-qualification-${{ inputs.target }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qualification.json
+          if-no-files-found: error
+
+  attest:
+    needs: qualify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.qualify.outputs.receipt-artifact-id }}
+          path: ${{ runner.temp }}/attested-opencode-qualification
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/attested-opencode-qualification/qualification.json

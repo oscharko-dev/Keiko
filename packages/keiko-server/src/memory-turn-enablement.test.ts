@@ -4,6 +4,7 @@ import type { ConversationMemoryResultWire } from "@oscharko-dev/keiko-contracts
 import type { MemoryId } from "@oscharko-dev/keiko-contracts/memory";
 import type { MemoryRenderedVersion } from "@oscharko-dev/keiko-contracts/memory-workflow-port";
 import type { UiHandlerDeps } from "./deps.js";
+import { bindChatMemoryRenderedVersion, chatMemoryRenderedVersion } from "./memory-admission.js";
 import { answerMemoryResult, emptyMemoryResult } from "./memory-turn-enablement.js";
 
 const SENT: ConversationMemoryResultWire = {
@@ -27,27 +28,34 @@ const RENDERED_VERSION: MemoryRenderedVersion = {
   earlier: [{ memoryId: "mem-earlier" as MemoryId, bodySha256: "b".repeat(64) }],
 };
 
-// A result as retrieval stamps it: every rendered entry and profile line carries its version.
+// A result as retrieval stamps it: each entry has its own server-only association.
 const VERSIONED: ConversationMemoryResultWire = {
   ...SENT,
   context: {
     ...SENT.context,
     memories: [
-      {
-        memoryId: "mem-1",
-        bodyExcerpt: "The deploy window is Tuesday.",
-        inclusionReason: "relevant",
-        sourceKind: "explicit-user-instruction",
-        sensitivity: "public",
-        confidence: 0.9,
-        status: "accepted",
-        capturedAt: 1,
-        version: RENDERED_VERSION,
-      },
+      bindChatMemoryRenderedVersion(
+        {
+          memoryId: "mem-1",
+          bodyExcerpt: "The deploy window is Tuesday.",
+          inclusionReason: "relevant",
+          sourceKind: "explicit-user-instruction",
+          sensitivity: "public",
+          confidence: 0.9,
+          status: "accepted",
+          capturedAt: 1,
+        },
+        RENDERED_VERSION,
+      ),
     ],
     profile: {
       tokens: 4,
-      entries: [{ memoryId: "mem-2", text: "Prefers pnpm.", version: RENDERED_VERSION }],
+      entries: [
+        bindChatMemoryRenderedVersion(
+          { memoryId: "mem-2", text: "Prefers pnpm." },
+          RENDERED_VERSION,
+        ),
+      ],
     },
   },
 };
@@ -55,15 +63,8 @@ const VERSIONED: ConversationMemoryResultWire = {
 // Memory on; no vault to re-read, so a precomputed result passes through unfiltered.
 const MEMORY_ON = {
   memoryVault: undefined,
-  store: { readMemoryPersonSetting: () => undefined },
+  store: { readMemoryPersonSetting: () => ({ enabled: true }) },
 } as unknown as UiHandlerDeps;
-
-function carriesVersion(memory: ConversationMemoryResultWire): boolean {
-  return (
-    memory.context.memories.some((entry) => "version" in entry) ||
-    (memory.context.profile?.entries.some((entry) => "version" in entry) ?? false)
-  );
-}
 
 type Recall = () => Promise<ConversationMemoryResultWire>;
 const recallNothing: Recall = () => Promise.resolve(emptyMemoryResult(true));
@@ -74,11 +75,16 @@ describe("answerMemoryResult", () => {
     ["a precomputed result", VERSIONED, recallNothing],
     ["a fresh recall", undefined, recallVersioned],
   ])("never hands %s to the browser with its rendered versions", async (_name, sent, recall) => {
-    expect(carriesVersion(VERSIONED)).toBe(true);
     const shown = await answerMemoryResult(MEMORY_ON, { enabled: true }, sent, recall);
     expect(shown.context.memories.map((entry) => entry.memoryId)).toEqual(["mem-1"]);
     expect(shown.context.profile?.entries).toEqual([{ memoryId: "mem-2", text: "Prefers pnpm." }]);
-    expect(carriesVersion(shown)).toBe(false);
+    const serialized = JSON.stringify(shown);
+    expect(serialized).not.toContain("version");
+    expect(serialized).not.toContain(RENDERED_VERSION.bodySha256);
+    expect(serialized).not.toContain("mem-earlier");
+    for (const entry of [...shown.context.memories, ...(shown.context.profile?.entries ?? [])]) {
+      expect(chatMemoryRenderedVersion(entry)).toBe(RENDERED_VERSION);
+    }
   });
 
   it("keeps a precomputed result the attempts sent after Memory was switched off", async () => {

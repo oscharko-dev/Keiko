@@ -519,10 +519,10 @@ export interface CodingWorkbenchMcpServer {
   readonly authorization: "oauth" | "none";
 }
 
-/** `GET /runs/:runId/mcp`: absent `servers` when the run offers none; unpaired, the one constant. */
+/** `GET /runs/:runId/mcp`: absent `servers` when the run offers none, including unpaired reads. */
 export interface CodingWorkbenchRuntimeMcpChannelPayload {
   readonly session: "active" | "unpaired";
-  readonly servers?: readonly CodingWorkbenchMcpServer[] | undefined;
+  readonly servers?: readonly CodingWorkbenchMcpServer[] | "unavailable" | undefined;
 }
 
 export function unpairedCodingWorkbenchRuntimeMcpChannelPayload(): CodingWorkbenchRuntimeMcpChannelPayload {
@@ -608,6 +608,7 @@ export function parseCodingWorkbenchRuntimeMcpChannelPayload(
     return payload.servers === undefined ? { session: "unpaired" } : undefined;
   if (payload.session !== "active") return undefined;
   if (payload.servers === undefined) return { session: "active" };
+  if (payload.servers === "unavailable") return { session: "active", servers: "unavailable" };
   const servers = workbenchServers(payload.servers);
   return servers === undefined ? undefined : { session: "active", servers };
 }

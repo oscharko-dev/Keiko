@@ -62,6 +62,17 @@ export const requiredPlatformRuntimePackageNames = Object.freeze(namesByPublicat
 /** Approved packages whose first version is not yet on the registry; the main package omits them. */
 export const pendingPlatformRuntimePackageNames = Object.freeze(namesByPublication.pending);
 
+/** Platform packages a release must declare, including new compiled targets unless pending. */
+export function missingPlatformRuntimePackageNames(
+  declaredNames,
+  expectedNames = requiredPlatformRuntimePackageNames,
+  pendingNames = pendingPlatformRuntimePackageNames,
+) {
+  return [...expectedNames].filter(
+    (name) => !declaredNames.has(name) && !pendingNames.includes(name),
+  );
+}
+
 export function isPlatformRuntimePackage(name) {
   return typeof name === "string" && name.startsWith(platformRuntimePackagePrefix);
 }

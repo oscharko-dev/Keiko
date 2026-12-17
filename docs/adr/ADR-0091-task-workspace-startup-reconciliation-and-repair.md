@@ -146,7 +146,7 @@ Each maps to an unambiguous action:
 | Status | Meaning | Immediate action |
 |---|---|---|
 | `healthy` | Worktree present, contained, gitdir matches, HEAD matches stored `lastVerifiedHead`, branch exists, no stale lock | Restore if pointer target; record `lastVerifiedHead` |
-| `run-owned` | A live pass found the row held by a running Coding run: the server's write guard refused the write with `RUN_ACTIVE` (parallel Workbenches, 2026-12-12). Only a live pass reports it, and only when the live facts show what a run's own work does (`healthy`, `drifted`, `locked`); a worktree gone, an escaped path or a broken pointer is reported as observed, unpersisted. A row the pass could not verify at all (unreachable repository, failed gathering) stays `recovery-required`: unverifiable fails closed even under a run. The persisted row and the read-only report never carry `run-owned` | Leave the row as the run admitted it; restore if pointer target; not repairable, no operator action; the next pass after the run ends verifies it again (2026-12-14 lab: a reload during a run had shown two false errors) |
+| `run-owned` | A live pass reports `run-owned` when the `RUN_ACTIVE` write guard blocks reclassification and the binding verifies as `healthy` or shows ordinary `drifted` state. The live report evaluates a missing worktree, escaped path or broken pointer even when an advisory lock is present. It reports that failure without changing the saved row or lock. Unverifiable rows remain `recovery-required`. The persisted row and the stored report omit `run-owned` | Leave the row as the run admitted it; restore if pointer target; no repair or operator action; verify again on the next pass after the run ends |
 | `missing` | Worktree path does not exist (external deletion) on an operational instance | Mark `recovery-required`, flag `worktree-missing` |
 | `drifted` | Worktree present **and usable** but HEAD moved, branch deleted, uncommitted work, or a stale lock | Keep lifecycle, set health `drifted`, flag the marker + recovery hint (surface, do not force recovery) |
 | `locked` | A live lock is held by another actor | Defer — leave the instance unchanged (no flag) |
@@ -544,6 +544,12 @@ cycle against `repair`/`cleanup`/`activate`/`pause`, which take at most the sing
 order in `mutex.ts`) and never call back into `reconcile()`.
 
 **D4 — Active-workspace restoration on startup is conservative.**
+
+When a live pass cannot write a row because Coding holds the workspace, its report includes the
+closed `runHold` reason without changing the persisted instance. Only the exact admitted actor
+can establish `run-owned`. A reservation or retained Undo remains a write hold, and a durable
+unacknowledged run requires operator action in the Workbench. A missing or broken binding takes
+precedence over every hold, including when a live advisory lock also protects the row.
 
 Conservative means: classify first, restore only if clean. The reconciliation
 service does not auto-promote `recovery-required` → `active`. It does not

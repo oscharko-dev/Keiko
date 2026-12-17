@@ -1,4 +1,8 @@
-import type { ChatDraft, ChatDraftUpdate } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type {
+  ChatDraft,
+  CodingWorkbenchDraftUpdate,
+  CodingWorkbenchHandoffResolution,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import { ApiError } from "@/lib/api";
 import {
   readChatDraft,
@@ -38,7 +42,7 @@ function canSave(chatId: string, entry: DraftEntry): boolean {
 
 interface DraftTransport {
   readonly read: (key: string) => Promise<ChatDraft>;
-  readonly write: (key: string, update: ChatDraftUpdate) => Promise<ChatDraft>;
+  readonly write: (key: string, update: CodingWorkbenchDraftUpdate) => Promise<ChatDraft>;
 }
 
 // Bound at call time, so each surface reaches only its own endpoint.
@@ -153,6 +157,64 @@ export class ChatDraftActions {
       reportFailure(error, "save", entry.phase);
     } finally {
       this.settled(chatId, entry);
+    }
+  }
+
+  /** Commits a Workbench review without mutating optimistic composer text on a refusal. */
+  async commitHandoff(
+    key: string,
+    previousText: string,
+    text: string,
+    handoff: CodingWorkbenchHandoffResolution,
+  ): Promise<boolean> {
+    const entry = this.state.entry(key);
+    await this.waitUntilIdle(entry);
+    if (
+      this.state.surface !== "coding-workbench" ||
+      entry.disposed ||
+      entry.conflict ||
+      entry.base === undefined ||
+      entry.text !== previousText
+    )
+      return false;
+    entry.pending = true;
+    entry.phase = "saving";
+    const editVersion = entry.editVersion;
+    this.state.changed();
+    try {
+      const saved = await this.transport.write(key, {
+        text,
+        expectedRevision: entry.base.revision,
+        handoff,
+      });
+      if (!entry.disposed) this.applyHandoff(entry, saved, editVersion, text);
+      return true;
+    } catch (error) {
+      if (entry.disposed) return false;
+      entry.phase = failurePhase(error, "save");
+      entry.conflict ||= entry.phase === "conflict";
+      reportFailure(error, "save", entry.phase);
+      return false;
+    } finally {
+      this.settled(key, entry);
+    }
+  }
+
+  private applyHandoff(
+    entry: DraftEntry,
+    saved: ChatDraft,
+    editVersion: number,
+    requestedText: string,
+  ): void {
+    const disagreesWithLocal = dirty(entry) && saved.text !== requestedText;
+    entry.base = saved;
+    if (entry.editVersion === editVersion && !disagreesWithLocal) {
+      entry.text = saved.text;
+      entry.edited = false;
+      entry.phase = "saved";
+    } else {
+      entry.conflict = true;
+      entry.phase = "conflict";
     }
   }
 

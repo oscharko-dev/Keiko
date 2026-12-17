@@ -203,6 +203,8 @@ export interface MemoryRetrievalRequest {
   // exemption, because standing facts reach every answer through the standing profile instead.
   // Without it, the long-standing permissive floor applies (workflows, the memory context route).
   readonly strictRelevanceFloor?: boolean;
+  /** Coding recall also reads a decision's stored reason, and a shared usage verb is no topic. */
+  readonly strictRelevanceProfile?: "coding" | undefined;
   /** Informative words a memory must share with the question under the strict floor; default 1. */
   readonly lexicalMinSharedWords?: number;
   /**
