@@ -76,7 +76,7 @@
     "@oscharko-dev/keiko-contracts": "1.5.16",
     "@oscharko-dev/keiko-security": "1.5.16",
     "@oscharko-dev/keiko-tool-catalog": "1.5.16",
-    "marked": "18.4.0"
+    "marked": "18.4.1"
   },
   "private": true
 }
