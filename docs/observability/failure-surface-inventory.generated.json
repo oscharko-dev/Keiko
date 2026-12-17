@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "9d0451a4e4a5071303cc4317806139d63b7c450aa16bdf2f3d6386db63a0af71"
+    "catalogDigest": "5a7dc2f08b4834e34bc9307c7248650bc2c4aa401fcc9621378222ae898fcb7e"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 837,
-    "proofCount": 863,
-    "resolvedProofCount": 863,
+    "operationCount": 838,
+    "proofCount": 864,
+    "resolvedProofCount": 864,
     "failureClassCount": 449,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -451,6 +451,7 @@
         "coding-app-session.local-session.refused",
         "coding-app-session.operation.state",
         "coding-app-session.paired",
+        "coding-app-session.pairing.denied",
         "coding-app-session.pairing.failure-reported",
         "coding-app-session.proof.refused",
         "coding-app-session.rotated",
@@ -1927,6 +1928,9 @@
       "packages/keiko-server/src/coding-app-session/codingRunSessionLease.test.ts"
     ],
     "coding-app-session.paired.request": [
+      "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.test.ts"
+    ],
+    "coding-app-session.pairing.denied.window": [
       "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.test.ts"
     ],
     "coding-app-session.pairing.failure-reported.kind": [

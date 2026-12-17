@@ -29,14 +29,19 @@ import {
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { CODING_APP_SESSION_PAIRING_MAX_AGE_MS } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { emitSecurityLogEvent, securityErrorKind, type SecurityLogSink } from "./log-port.js";
 
-/** How long a page waits for its browser before it is removed. */
-export const BROWSER_HANDOFF_PAGE_TTL_MS = 60_000;
+/**
+ * How long a page waits for its browser before it is removed: exactly as long as the pairing
+ * attestation it carries stays redeemable, so a slow cold browser start finds the page as long as it
+ * could still pair (#4801).
+ */
+export const BROWSER_HANDOFF_PAGE_TTL_MS = CODING_APP_SESSION_PAIRING_MAX_AGE_MS;
 
 const PAGE_NAME = /^handoff-[0-9a-f]{32}\.html$/u;
 

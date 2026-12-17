@@ -26,10 +26,26 @@ export {
 /** A launcher-minted, single-use, process-bound pairing attestation presented at the pair endpoint. */
 export type SessionPairingAttestation = CodingAppSessionPairingAttestation;
 
-/** The port's decision. `denied` never distinguishes why, so a probe learns nothing from it. */
+/**
+ * Why the port denied a pairing, as a closed value. It reaches only the server's own Activity Log
+ * (the per-window pairing denial summary); the browser always receives the same content-free
+ * answer, so a probe learns nothing from it (#4801).
+ */
+export const SESSION_PAIRING_DENIAL_REASONS = [
+  "malformed",
+  "clock-invalid",
+  "stale",
+  "future-skew",
+  "replayed",
+  "capacity",
+  "claim-mismatch",
+] as const;
+export type SessionPairingDenialReason = (typeof SESSION_PAIRING_DENIAL_REASONS)[number];
+
+/** The port's decision. A denial carries its closed reason for the server's log only. */
 export type SessionPairingDecision =
   | { readonly outcome: "approved"; readonly principalLabel: string }
-  | { readonly outcome: "denied" };
+  | { readonly outcome: "denied"; readonly reason: SessionPairingDenialReason };
 
 /** The bounded principal a launcher-authorized local Keiko app-session represents. */
 export const LOCAL_APP_SESSION_PRINCIPAL_LABEL = "local-app-session";
@@ -39,5 +55,17 @@ export interface SessionPairingPort {
   readonly attest: (attestation: SessionPairingAttestation) => SessionPairingDecision;
 }
 
-/** A single denied decision reused everywhere so no call site invents a divergent shape. */
-export const SESSION_PAIRING_DENIED: SessionPairingDecision = { outcome: "denied" };
+const DENIED_DECISIONS: Readonly<Record<SessionPairingDenialReason, SessionPairingDecision>> =
+  Object.freeze(
+    Object.fromEntries(
+      SESSION_PAIRING_DENIAL_REASONS.map((reason) => [
+        reason,
+        Object.freeze({ outcome: "denied", reason }),
+      ]),
+    ) as Record<SessionPairingDenialReason, SessionPairingDecision>,
+  );
+
+/** The one denied decision per reason, reused everywhere so no call site invents a divergent shape. */
+export function sessionPairingDenied(reason: SessionPairingDenialReason): SessionPairingDecision {
+  return DENIED_DECISIONS[reason];
+}

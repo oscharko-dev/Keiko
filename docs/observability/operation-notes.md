@@ -2433,6 +2433,19 @@ accessory policy was refused, activation still requested) or `failed` (the AppKi
 returned or failed. `unknown` means no report (Windows). A complaint that the picker "selects nothing" is read from
 this line first (#4596).
 
+## Pairing denials
+
+`coding-app-session.pairing.denied` summarizes the refused `POST /pair` requests of one minute, like
+`coding-app-session.local-session.denied`: once at `warn` when the window reaches the alert
+threshold and once when it closes (`info` below the threshold), never one line per request. It
+counts each closed reason: `staleCount` (the link arrived after `CODING_APP_SESSION_PAIRING_MAX_AGE_MS`,
+120 s after the launcher minted it, for example after a very slow cold browser start),
+`futureSkewCount` (more than 30 s ahead of the server's clock), `replayedCount` (the link was already
+used once), `clockInvalidCount` (the server's clock went backwards or is invalid), `capacityCount`,
+`claimMismatchCount`, `malformedCount` and `authorityUnavailableCount` (this process has no pairing
+authority). It never carries the request id, the claim or the time. The browser always receives the
+same content-free answer (#4801).
+
 ## Failed first pairing
 
 `coding-app-session.pairing.failure-reported` is written when a browser whose first pairing failed

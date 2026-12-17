@@ -36,7 +36,10 @@ describe("production composition of the app-session channel (ADR-0141 D7)", () =
   it("composes the channel but cannot issue a session without launcher authority (fail closed)", () => {
     const channel = productionDeps({}).codingAppSessionChannel;
     expect(channel).toBeDefined();
-    expect(channel?.pair(fakePairingRequestBody())).toEqual({ paired: false });
+    expect(channel?.pair(fakePairingRequestBody())).toEqual({
+      paired: false,
+      reason: "authority-unavailable",
+    });
     expect(channel?.ensureLocalSession(undefined)).toEqual({
       status: "unavailable",
       reason: "proof-missing",
