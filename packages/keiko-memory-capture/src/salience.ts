@@ -1361,13 +1361,6 @@ function outcomeForItem(
   return reasoned === undefined ? admittedOutcome(item, index, turn, accepted) : reasoned;
 }
 
-// The state the model names, unless the change is told after a colon and may be someone else's
-// ("From the forum: I moved …").
-function toldState(fact: AdmittedFact): string | null {
-  const end = fact.sentence.indexOf(fact.evidence) + fact.evidence.length;
-  return /:\s/u.test(fact.sentence.slice(0, end)) ? null : fact.item.state;
-}
-
 function admittedOutcome(
   item: RawSalienceItem,
   index: number,
@@ -1385,7 +1378,8 @@ function admittedOutcome(
     ...(comparable ? { related } : {}),
     known: turn.known.filter((known) => comparableFact(fact, known)),
     remark: sentenceBefore(turn.sentences, fact.evidence),
-    state: toldState(fact),
+    sentence: fact.sentence,
+    state: item.state,
   });
   if (fact.subjectless && decision.kind !== "supersede") {
     turn.drop("no-first-person");

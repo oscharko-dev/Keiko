@@ -1257,7 +1257,7 @@ const CONDITION_RE = anyWordPattern([CONDITION_WORDS]);
 
 // Whether the words can tell of a change the person completed and that holds now: not ahead, not of
 // another part of life, under no condition. The model's typed state counts only on such words (#4792).
-export function canTellCompletedChange(evidence: string): boolean {
+function canTellCompletedChange(evidence: string): boolean {
   return ![AHEAD_RE, CHILDHOOD_RE, CONDITION_RE].some((pattern) => pattern.test(evidence));
 }
 

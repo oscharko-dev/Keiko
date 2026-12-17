@@ -942,6 +942,36 @@ describe("extractSalientMemories", () => {
     it.each([
       ["an unrelated event", "I bought a car.", "I live in Hamburg", changed],
       ["a visit", "I visited Hamburg.", "I live in Hamburg", changed],
+      ["moved and back", "I moved to Hamburg in March and returned.", "I live in Hamburg", changed],
+      [
+        "German, moved and back",
+        "Ich bin nach Hamburg gezogen und wieder zurück.",
+        "I live in Hamburg",
+        changed,
+      ],
+      [
+        "another person moved, no comma",
+        "Ich habe Anna geholfen die nach Hamburg gezogen ist.",
+        "I live in Hamburg",
+        changed,
+      ],
+      ["a wish", "I wish I moved to Hamburg.", "I live in Hamburg", changed],
+      ["a doubt", "I doubt I moved to Hamburg.", "I live in Hamburg", changed],
+      ["a temporary stay", "I moved to Hamburg temporarily.", "I live in Hamburg", changed],
+      [
+        "a stay of some months",
+        "I moved to Hamburg for three months.",
+        "I live in Hamburg",
+        changed,
+      ],
+      [
+        "a German stay of some months",
+        "Ich bin für drei Monate nach Hamburg gezogen.",
+        "I live in Hamburg",
+        changed,
+      ],
+      ["a purpose", "I moved to Hamburg to visit Anna.", "I live in Hamburg", changed],
+      ["an office", "I moved to the Hamburg office.", "I live in Hamburg", changed],
       ["a purchase", "I bought a flat in Hamburg.", "I live in Hamburg", changed],
       ["a German visit", "Ich habe Hamburg besucht.", "I live in Hamburg", changed],
       [
@@ -970,6 +1000,17 @@ describe("extractSalientMemories", () => {
         {
           knownFacts: known("I live in Berlin"),
         },
+      );
+      expect(outcomes.filter((one) => JSON.stringify(one).includes('"supersede"'))).toEqual([]);
+    });
+
+    // The model may quote less than the sentence says; the whole sentence decides.
+    it("a change cut out of a longer sentence replaces nothing", async () => {
+      const words = "I moved to Hamburg";
+      const outcomes = await learn(
+        `${words} for three months.`,
+        [fact(words, words, { ...changed, state: "I live in Hamburg" })],
+        { knownFacts: known("I live in Berlin") },
       );
       expect(outcomes.filter((one) => JSON.stringify(one).includes('"supersede"'))).toEqual([]);
     });
