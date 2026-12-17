@@ -630,16 +630,22 @@ describe("stable release rehearsal on dev", () => {
       // ADR-0177 D8: the tag build runs beside the commit's CI, so the release-required checks
       // gate the publish handoff after assemble (release-candidate-workflow.test.mjs) instead.
       expect(authority.run).not.toContain("verify-release-required-checks.mjs");
-      const rehearsal = namedStep(
-        job,
-        "Validate the release workflow authority a rehearsal will face",
-      );
-      expect(rehearsal.if).toContain("github.ref == 'refs/heads/dev'");
-      expect(rehearsal.run).toContain("npm run check:release-required-workflows");
+      // #4810: both file checks are pure functions of the tree, and Core quality judged this
+      // pull-request-proven tree once; a push must not judge it again on every staging leg.
+      const pushRuns = job.steps
+        .filter((step) => !String(step.if ?? "").includes("workflow_dispatch"))
+        .map((step) => step.run ?? "");
+      expect(pushRuns.join("\n")).not.toContain("npm run check:release-required-workflows");
+      expect(pushRuns.join("\n")).not.toContain("npm run check:portable-approvals");
     }
-    expect(namedStep(workflowJob("stage"), "Validate approved runtime inputs").if).toContain(
-      "github.ref == 'refs/heads/dev'",
+    expect(namedStep(workflowJob("stage"), "Validate approved runtime inputs").if).toBe(
+      "${{ github.event_name == 'workflow_dispatch' }}",
     );
+    const core = parse(readFileSync(".github/workflows/ci.yml", "utf8")).jobs[
+      "core-quality"
+    ].steps.map((step) => step.run);
+    expect(core).toContain("npm run check:release-required-workflows");
+    expect(core).toContain("npm run check:portable-approvals");
   });
 
   it("verifies a rehearsal in the rehearsal lane and a release in the release lane", () => {

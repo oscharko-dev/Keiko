@@ -233,7 +233,9 @@ The `Portable assets` workflow (`.github/workflows/portable-assets.yml`) automat
 build-and-test half of the portable release path. On every `v*` tag push (and on manual dispatch)
 it:
 
-1. Validates the committed approved runtime inputs with `npm run check:portable-approvals`.
+1. Relies on Core quality's single `npm run check:portable-approvals` and
+   `npm run check:release-required-workflows` verdict for the pull-request-proven tree of a `v*` tag
+   or dev push (#4810); a manual dispatch runs `check:portable-approvals` itself.
 2. Downloads and digest-verifies the approved coding sidecar payloads with
    `npm run portable:prepare-sidecars` on each native target runner.
 3. Stages all four production portable targets from those approvals with

@@ -72,6 +72,11 @@ The rehearsal skips exactly the checks that cannot be answered without the tag: 
 at the commit and names `v<version>`, and `scripts/verify-release-required-checks.mjs`, which reads
 the required check runs of the tagged commit. It still validates the release workflow authority
 (`check:release-required-workflows`) and the approved runtime inputs (`check:portable-approvals`).
+
+**Amendment (owner decision, 2026-12-17, #4810).** Both checks are pure functions of the tree, and
+Core quality judges them once on the pull-request-proven tree that every dev push and every stable
+tag carry. The staging legs no longer judge them again; only a manual dispatch, whose ref no pull
+request has to prove, still runs `check:portable-approvals` in `portable-assets.yml`.
 `release.yml` is not rehearsed: Keiko release-trust signing, npm publish, and the GitHub Release
 upload stay with an explicit human dispatch on the tag.
 
