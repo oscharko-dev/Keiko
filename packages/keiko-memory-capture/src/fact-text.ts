@@ -161,7 +161,7 @@ const HAS_DIGIT_RE = /\p{N}/u;
 // "bevorzuge" and "bevorzugt" are one word; a stem this short could be two.
 const MIN_SHARED_STEM = 4;
 
-// Number words are read as their digits, so a changed number replaces the older fact however it is
+// Number words that count something are read as their digits, so a changed number replaces the older fact however it is
 // written (#4791). The set is closed: two to twenty and the tens to ninety, in English and German.
 // "one", "ein" and "eine" are left out: they are also a pronoun and an article.
 const ENGLISH_NUMERALS = [
@@ -218,10 +218,25 @@ const NUMERAL_DIGITS: ReadonlyMap<string, string> = new Map([
 ]);
 const WORD_RE = /[\p{L}\p{N}]+/gu;
 
+// A number word is a value only where it counts something: "three cats". In a name ("Final Fantasy
+// Seven", "Seven Samurai") it stays a word, so two names never read as one changed number. What cannot
+// be told apart stays a word too, and both facts are kept.
+function countsSomething(text: string, start: number, word: string): boolean {
+  if (/^\p{Lu}/u.test(word)) return false;
+  const counted = /^\s+(\p{L}+)/u.exec(
+    text.slice(start + word.length, start + word.length + 80),
+  )?.[1];
+  if (counted === undefined || isFrameWord(counted)) return false;
+  const before = /(\p{L}+)\s+$/u.exec(text.slice(Math.max(0, start - 80), start))?.[1];
+  return before === undefined || /^(?:\p{Ll}|I$|Ich$|Wir$|We$)/u.test(before);
+}
+
 function withDigits(text: string): string {
-  return text
-    .normalize("NFC")
-    .replace(WORD_RE, (word) => NUMERAL_DIGITS.get(word.toLowerCase()) ?? word);
+  const composed = text.normalize("NFC");
+  return composed.replace(WORD_RE, (word, start: number) => {
+    const digits = NUMERAL_DIGITS.get(word.toLowerCase());
+    return digits !== undefined && countsSomething(composed, start, word) ? digits : word;
+  });
 }
 
 // "C#" and "C++" are different languages and "3.3" is not "3", so they stay one word.
@@ -243,6 +258,10 @@ function withTokens(words: ReadonlySet<string>): ReadonlySet<string> {
 
 const FRAME_TOKENS = withTokens(FRAME_WORDS);
 const NEGATION_TOKENS = withTokens(NEGATION_WORDS);
+
+function isFrameWord(word: string): boolean {
+  return FRAME_TOKENS.has(normalizeMemoryText(word));
+}
 
 export function factWords(text: string): readonly string[] {
   return tokenizeMemoryText(keepingValueMarks(text)).filter(

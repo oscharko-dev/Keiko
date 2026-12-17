@@ -1397,20 +1397,21 @@ describe("a quote the model closed itself", () => {
     ["I use Vim: when I am on the server", "I use Vim."],
     ["I use Vim - when I am on the server", "I use Vim."],
     ["I use Vim\u2014when I am on the server", "I use Vim."],
-    [
-      "I use Vim when I am on a server, e.g. at 10:30.",
-      "I use Vim when I am on a server, e.g. at 10:30",
-    ],
+    ["I use Vim when it is 10:30.", "I use Vim"],
   ])("keeps the condition that follows: %s", (text, quote) => {
     const statement = text.replace(/\.$/u, "");
     expect(admitOwn(text, quote)).toMatchObject({ admitted: true, evidence: statement });
   });
 
-  it("ends a condition at its next mark", () => {
-    const text = "Ich nutze Vim, wenn ich auf dem Server bin, und ich brauche Hilfe.";
-    expect(admitOwn(text, "Ich nutze Vim.")).toMatchObject({
-      evidence: "Ich nutze Vim, wenn ich auf dem Server bin",
-    });
+  // Where the sentence goes on after the condition, it may limit the statement further.
+  it.each([
+    ["I deploy when CI passes, and only to staging", "I deploy."],
+    ["I use Vim when, and only when, I am on the server", "I use Vim."],
+    ["I use Vim when I am on a server, e.g. at 10:30.", "I use Vim"],
+    ["Ich nutze Vim, wenn ich auf dem Server bin; sonst nie.", "Ich nutze Vim."],
+    ["Ich nutze Vim, wenn ich auf dem Server bin, und ich brauche Hilfe.", "Ich nutze Vim."],
+  ])("declines a quote whose condition is not the sentence's end: %s", (text, quote) => {
+    expect(dropOwn(text, quote)).toBe("not-clause-boundary");
   });
 
   it.each(["I use Vim. When you help me, be brief.", "I use Vim\nWhen you help me, be brief."])(

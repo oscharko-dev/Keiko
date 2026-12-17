@@ -1809,6 +1809,7 @@ function clauseSpan(text: string, evidence: string): ClauseSpan | FactDropReason
   const copiedEnd = copied + evidence.length;
   if (!endsAtClause(text, copiedEnd)) return "not-clause-boundary";
   const end = endWithCondition(text, copiedEnd);
+  if (end === null) return "not-clause-boundary";
   const { from, to } = sentenceAround(text, copied, end);
   if (end - copied > EVIDENCE_MAX_CHARS) return "evidence-too-long";
   const opened = clauseStart(text, { copied, end, sentenceFrom: from });
@@ -1818,18 +1819,25 @@ function clauseSpan(text: string, evidence: string): ClauseSpan | FactDropReason
   return { start, from, to, words: text.slice(start, end) };
 }
 
-// Where the span ends once the condition right after it is part of it: at that condition's next mark,
-// line or sentence end. A capitalized condition on a new line opens a sentence of its own.
-function endWithCondition(text: string, end: number): number {
+// Where the span ends once the condition right after it is part of it: at the sentence's end. A
+// condition after which the sentence goes on ("when CI passes, and only to staging") may be limited
+// further, so the incomplete quote is declined (null). A capitalized condition on a new line opens a
+// sentence of its own.
+function endWithCondition(text: string, end: number): number | null {
   const gap = CONDITION_FOLLOWS_RE.exec(text.slice(end))?.[0];
   if (gap === undefined || SENTENCE_END_RE.test(text.charAt(end - 1))) return end;
   const opens = end + gap.length;
   if (gap.includes("\n") && /\p{Lu}/u.test(text.charAt(opens))) return end;
+  return conditionEnd(text, opens);
+}
+
+function conditionEnd(text: string, opens: number): number | null {
   const dateDots = statedDateDots(text);
   let at = opens;
   while (at < text.length && !endsCondition(text, at, dateDots)) at += 1;
-  while (/\s/u.test(text.charAt(at - 1))) at -= 1;
-  return at;
+  const goesOn =
+    at < text.length && text.charAt(at) !== "\n" && !endsSentenceAt(text, at, dateDots);
+  return goesOn ? null : text.slice(0, at).trimEnd().length;
 }
 
 // A mark inside a word ("e.g.", "10:30") ends nothing.

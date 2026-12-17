@@ -29,7 +29,7 @@ describe("compareFacts", () => {
     ["Ich habe drei Katzen", "Ich habe vier Katzen", "number-changed"],
     ["Ich habe fünf Katzen", "Ich habe zwölf Katzen", "number-changed"],
     ["I have three cats", "I have 4 cats", "number-changed"],
-    ["I have 3 cats", "I have Forty cats", "number-changed"],
+    ["I have 3 cats", "I have forty cats", "number-changed"],
     ["I have three cats", "I have 3 cats", "same"],
     ["Nutzt Node 24 und Vim", "Nutzt Node 26 und Vim", "number-changed"],
     ["Mag Tabellen", "Mag keine Tabellen", "polarity-changed"],
@@ -127,6 +127,11 @@ describe("decideFactRelation", () => {
 
   it.each([
     ["I have three cats", "I have four dogs"],
+    ["I play Final Fantasy Seven", "I play Final Fantasy Eight"],
+    ["I play final fantasy seven", "I play final fantasy eight"],
+    ["I play Final Fantasy 7", "I play Final Fantasy Eight"],
+    ["I like Seven Samurai", "I like Eight Samurai"],
+    ["Ich schaue Ocean's Elf gern", "Ich schaue Ocean's Zwölf gern"],
     ["I like the red one", "I like three"],
     ["I have one cat", "I have two cats"],
     ["Ich habe ein Auto", "Ich habe zwei Katzen"],

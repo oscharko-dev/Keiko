@@ -583,13 +583,45 @@ function changedValues(
     .filter((value) => value.length > 0 && value.every((word) => hasWord(stated, word)));
 }
 
-// A changed number counts with what it counts: "reached 132" names no points.
-function reachesNumber(sentence: string, state: string, knownBody: string): boolean {
+// What a known fact may say around its number without naming anything the person left out: "My high
+// score is 124 points" says no more than "I reached 132 points". "My chess high score" does.
+const RECORD_WORDS: readonly string[] = factWords(
+  "high score highscore record best personal rekord bestleistung bestwert punktestand liegt",
+);
+
+function onlyNumber(words: readonly string[]): number | undefined {
+  const numbers = words.filter(isNumberWord);
+  return numbers.length === 1 ? Number(numbers[0]) : undefined;
+}
+
+// A number the person reached replaces a smaller record of the same thing. Everything the known fact
+// names besides its number must stand in the sentence or only say that it is a record, and no other
+// known fact may count the same thing; otherwise it is unclear which number the person means.
+function reachesNumber(
+  sentence: string,
+  state: string,
+  knownBody: string,
+  known: readonly KnownFact[],
+): boolean {
   if (compareFacts(state, knownBody) !== "number-changed") return false;
-  const changed = unmatched(factWords(state), factWords(knownBody));
-  return changedValues(sentence, state, NUMBER_CHANGE_RES).some(
-    (value) => value.length > changed.length && changed.every((number) => hasWord(value, number)),
-  );
+  const before = factWords(knownBody);
+  const changed = unmatched(factWords(state), before);
+  const [older, newer] = [onlyNumber(before), onlyNumber(changed)];
+  if (older === undefined || newer === undefined || newer <= older) return false;
+  return changedValues(sentence, state, NUMBER_CHANGE_RES).some((value) => {
+    const counted = unmatched(value, changed);
+    return (
+      counted.length > 0 &&
+      counted.length < value.length &&
+      unmatched(before, [...value, ...RECORD_WORDS]).every(isNumberWord) &&
+      !known.some((fact) => fact.body !== knownBody && countsToo(fact.body, counted))
+    );
+  });
+}
+
+function countsToo(body: string, counted: readonly string[]): boolean {
+  const words = factWords(body);
+  return words.some(isNumberWord) && counted.every((word) => hasWord(words, word));
 }
 
 function changesSlot(sentence: string, state: string, knownBody: string): boolean {
@@ -614,7 +646,10 @@ function completesChange(input: FactRelationInput, knownBody: string): boolean {
   const { state } = input;
   if (state === undefined || state === null) return false;
   const sentence = input.sentence ?? input.evidence;
-  return reachesNumber(sentence, state, knownBody) || changesSlot(sentence, state, knownBody);
+  return (
+    reachesNumber(sentence, state, knownBody, input.known) ||
+    changesSlot(sentence, state, knownBody)
+  );
 }
 
 function labelledChange(input: FactRelationInput, related: KnownFact): FactRelationDecision | null {

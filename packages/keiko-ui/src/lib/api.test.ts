@@ -2881,6 +2881,51 @@ describe("cloneRepository", () => {
     await rejection;
   });
 
+  // The server gives a Git read longer than the 15 s of other reads; the browser waits for it (#4793).
+  it.each([
+    ["status", (): Promise<unknown> => fetchGitStatus("/repo")],
+    ["summary", (): Promise<unknown> => fetchGitSummary("/repo")],
+    ["history", (): Promise<unknown> => fetchGitHistory({ root: "/repo" })],
+    ["remotes", (): Promise<unknown> => fetchGitRemotes("/repo")],
+    ["diff", (): Promise<unknown> => fetchGitDiff({ root: "/repo" })],
+    ["branches", (): Promise<unknown> => fetchGitBranches("/repo")],
+    [
+      "structured diff",
+      (): Promise<unknown> => fetchGitStructuredDiff({ root: "/repo", scope: "unstaged" }),
+    ],
+    [
+      "blame",
+      (): Promise<unknown> =>
+        fetchGitBlame({ root: "/repo", path: "a.ts", startLine: 1, maxLines: 5 }),
+    ],
+  ])("waits for a slow Git %s read", async (_name, read) => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    const stop = new Error("request seen");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(stop));
+    await expect(read()).rejects.toBe(stop);
+    expect(timeout.mock.calls).toEqual([[120_000]]);
+    timeout.mockRestore();
+  });
+
+  it("keeps the caller's own cancellation of a slow Git read", async () => {
+    const controller = new AbortController();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(
+        (_url: string, init: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init.signal?.addEventListener("abort", () => reject(init.signal?.reason), {
+              once: true,
+            });
+            controller.abort(new DOMException("Cancelled", "AbortError"));
+          }),
+      ),
+    );
+    await expect(
+      fetchGitStructuredDiff({ root: "/repo", scope: "unstaged" }, controller.signal),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
+
   it("bounds folder registration so a stalled server cannot hold the launcher forever", async () => {
     const controller = new AbortController();
     const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);

@@ -434,6 +434,35 @@ describe("a changed fact replaces the older one", () => {
     );
   });
 
+  // #4791, through the vault: names that hold a number are two facts, and a number reached ends only a
+  // known record that names nothing the person left out.
+  it.each([
+    ["I play Final Fantasy Seven", "I play Final Fantasy Eight", null],
+    [
+      "My chess high score is 124 points",
+      "I reached 132 points",
+      "My chess high score is 132 points",
+    ],
+  ])("keeps %s beside %s", async (older, said, state) => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, older, [stated(older)]);
+    await say(vault, ctx, said, [{ body: said, relation: "update", related: 1, state }]);
+
+    expect([...liveBodies(vault, ctx)].sort()).toEqual([older, said].sort());
+    expect(recordsWith(vault, ctx, "superseded")).toEqual([]);
+  });
+
+  // A condition the model's quote leaves out and that the sentence limits further is never lost.
+  it("stores no broader statement than the person's", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, "I deploy when CI passes, and only to staging", [
+      { body: "I deploy", evidence: "I deploy.", type: "constraint" },
+    ]);
+    expect(liveBodies(vault, ctx)).toEqual([]);
+  });
+
   it("leaves two alike statements about different things standing, whatever the model says", async () => {
     const vault = makeVault();
     const ctx = context();
@@ -492,6 +521,24 @@ describe("a changed fact replaces the older one", () => {
       "Ich bevorzuge Tabs über Spaces",
     ]);
     expect(liveBodies(vault, ctx)).toEqual(["Ich bevorzuge Spaces über Tabs"]);
+  });
+
+  // #4791: the explicit path compares by the same rule as the ambient one.
+  it.each([
+    ["I have three cats", "I have four cats", ["I have three cats"]],
+    ["I play Final Fantasy Seven", "I play Final Fantasy Eight", []],
+  ])("a clear statement after the learned %s: %s", async (older, said, superseded) => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, older, [stated(older)]);
+    const request = {
+      content: `Remember that ${said}`,
+      memory: { enabled: true },
+    } as unknown as SendDesktopChatRequest;
+    await collectMemoryActions(makeDeps(vault, []), request, ctx);
+
+    expect(liveBodies(vault, ctx)).toHaveLength(superseded.length === 0 ? 2 : 1);
+    expect(recordsWith(vault, ctx, "superseded").map((record) => record.body)).toEqual(superseded);
   });
 
   it("keeps an earlier clear statement when a later clear one only reads alike", async () => {

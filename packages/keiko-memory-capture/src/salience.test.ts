@@ -928,13 +928,44 @@ describe("extractSalientMemories", () => {
       ["another thing counted", "I reached 132 km."],
       ["a number without what it counts", "I reached 132."],
       ["another number", "I reached 130 points."],
-    ])("%s ends no known number: %s", async (_name, said) => {
+      [
+        "a game the sentence does not name",
+        "I reached 132 points.",
+        "My chess high score is 124 points",
+      ],
+      ["a lower number", "I reached 132 points.", "My high score is 140 points"],
+    ])("%s ends no known number: %s", async (_name, said, before) => {
       const words = said.slice(0, -1);
-      const state = "My high score is 132 points";
+      const state = (before ?? "My high score is 124 points").replace(/\d+/u, "132");
       const outcomes = await learn(said, [fact(words, words, { ...changed, state })], {
-        knownFacts: known("My high score is 124 points"),
+        knownFacts: known(before ?? "My high score is 124 points"),
       });
       expect(outcomes.filter((one) => JSON.stringify(one).includes('"supersede"'))).toEqual([]);
+    });
+
+    it("a number reached ends nothing while two known facts count the same thing", async () => {
+      const words = "I reached 132 points";
+      const outcomes = await learn(
+        `${words}.`,
+        [fact(words, words, { ...changed, state: "My high score is 132 points" })],
+        {
+          knownFacts: [
+            { id: "old", body: "My high score is 124 points" },
+            { id: "chess", body: "My chess high score is 90 points" },
+          ],
+        },
+      );
+      expect(outcomes.filter((one) => JSON.stringify(one).includes('"supersede"'))).toEqual([]);
+    });
+
+    // #4791: a number word changes a quantity, never a name that holds one.
+    it.each([
+      ["I have three cats", "I have four cats", true],
+      ["I play Final Fantasy Seven", "I play Final Fantasy Eight", false],
+    ])("%s, then %s", async (before, said, replaces) => {
+      const outcomes = await learn(`${said}.`, [fact(said, said)], { knownFacts: known(before) });
+      expect(outcomes).toHaveLength(1);
+      expect(JSON.stringify(outcomes).includes('"supersede"')).toBe(replaces);
     });
 
     // Each of these may stand beside the known fact; none may end it, although the model restates it

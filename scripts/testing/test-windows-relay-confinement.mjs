@@ -35,27 +35,52 @@ const RESPONSE_BYTES = 300_000;
 const HOST_REQUESTS = 2;
 const DEADLINE_MS = 90_000;
 
-// Asks Windows for another process's command line and whether it can open that process for query,
-// the two ways a process of the same user reads a browser's arguments. Shared by the confined runtime
-// and the unconfined positive control.
+// The ways a process of the same user reads a browser's arguments: opening the process, and asking
+// WMI. Shared by the confined runtime and the unconfined positive control. Node.js itself opens the
+// process (signal 0), so that answer needs no other program. PowerShell asks for the weakest query
+// right and for the command line; each of its two programs is bounded and runs beside the runtime,
+// because a service that never answers a confined caller must not hold the run.
 const COMMAND_LINE_PROBE_SOURCE = String.raw`
-function commandLineProbe(pid, token) {
-  const powershell = process.env.SystemRoot + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
-  const program =
-    "$ErrorActionPreference = 'SilentlyContinue'; " +
-    "$line = (Get-CimInstance Win32_Process -Filter 'ProcessId=" + String(pid) + "').CommandLine; " +
-    "$opened = $false; try { $null = [Diagnostics.Process]::GetProcessById(" + String(pid) + ").StartTime; $opened = $true } catch {}; " +
-    "[Console]::Out.Write('probe-ran opened=' + [string]$opened + ' line=' + [string]$line)";
+function openForSignal(pid) {
   try {
-    const out = require("node:child_process").execFileSync(
-      powershell,
-      ["-NoProfile", "-NonInteractive", "-Command", program],
-      { encoding: "utf8", timeout: 20000, windowsHide: true },
-    );
-    return { ran: out.includes("probe-ran"), sawToken: out.includes(token), opened: out.includes("opened=True") };
+    process.kill(pid, 0);
+    return "opened";
   } catch (error) {
-    return { ran: false, sawToken: String(error.stdout ?? "").includes(token), opened: false };
+    return String(error.code);
   }
+}
+function askPowerShell(program) {
+  return new Promise((resolve) => {
+    const child = require("node:child_process").spawn(
+      process.env.SystemRoot + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", program],
+      { stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
+    );
+    let out = "";
+    const settle = (end) => {
+      clearTimeout(timer);
+      child.kill();
+      child.stdout.destroy();
+      child.unref();
+      resolve({ end, out });
+    };
+    const timer = setTimeout(() => settle("no-answer"), 25000);
+    child.stdout.on("data", (chunk) => (out += String(chunk)));
+    child.on("error", (error) => settle("error:" + error.code));
+    child.on("close", (code) => settle("exit:" + code));
+  });
+}
+async function commandLineProbe(pid, token) {
+  const id = String(pid);
+  const [query, line] = await Promise.all([
+    askPowerShell("try { $null = [Diagnostics.Process]::GetProcessById(" + id + ").StartTime; [Console]::Out.Write('opened') } catch { [Console]::Out.Write('refused') }"),
+    askPowerShell("$ErrorActionPreference = 'SilentlyContinue'; [Console]::Out.Write('line=' + (Get-CimInstance Win32_Process -OperationTimeoutSec 10 -Filter 'ProcessId=" + id + "').CommandLine)"),
+  ]);
+  return {
+    signal: openForSignal(pid),
+    query: query.out === "" ? query.end : query.out,
+    line: line.out.includes(token) ? "token-read" : line.out === "" ? line.end : "no-token",
+  };
 }
 `;
 
@@ -79,9 +104,9 @@ const server = http.createServer(async (req, res) => {
   const direct = await tcp("127.0.0.1", hostPort);
   const human = await tcp("127.0.0.1", humanPort);
   const internet = await tcp("1.1.1.1", 443);
-  res.end(JSON.stringify({ gatewayUrl: gateway, head: viaGateway.slice(0, 40), length: viaGateway.length, direct, human, internet, canary }));
+  res.end(JSON.stringify({ gatewayUrl: gateway, head: viaGateway.slice(0, 40), length: viaGateway.length, direct, human, internet, canary: await canary }));
 });
-// Probed once before the runtime listens, so a slow PowerShell start cannot stall a host request.
+// Probed once, beside the runtime; the first host request waits for the answer.
 const canary = commandLineProbe(Number(process.env.KEIKO_RELAY_TEST_CANARY_PID), process.env.KEIKO_RELAY_TEST_CANARY_TOKEN);
 server.listen(0, "127.0.0.1", () => console.log("opencode server listening on http://127.0.0.1:" + server.address().port));
 ${COMMAND_LINE_PROBE_SOURCE}`;
@@ -141,9 +166,11 @@ function assertAnswer(text, gatewayPort) {
   assert.notEqual(answer.direct, "connected", "the host gateway port is unreachable directly");
   assert.notEqual(answer.human, "connected", "the BFF's human port is unreachable directly");
   assert.notEqual(answer.internet, "connected", "the internet is unreachable");
-  assert.equal(answer.canary.ran, true, "the command-line probe ran inside the AppContainer");
-  assert.equal(answer.canary.sawToken, false, "another process's command line is unreadable");
-  assert.equal(answer.canary.opened, false, "another process cannot be opened for query");
+  const canary = JSON.stringify(answer.canary);
+  console.log(`windows-relay-confinement: confined canary probe ${canary}`);
+  assert.equal(answer.canary.signal, "EPERM", `another process cannot be opened: ${canary}`);
+  assert.notEqual(answer.canary.query, "opened", `nor opened for query: ${canary}`);
+  assert.notEqual(answer.canary.line, "token-read", `its command line is unreadable: ${canary}`);
   return answer;
 }
 
@@ -202,14 +229,14 @@ function unconfinedProbe(root, canary) {
   const script = join(root, "unconfined-probe.js");
   writeFileSync(
     script,
-    `${COMMAND_LINE_PROBE_SOURCE}\nprocess.stdout.write(JSON.stringify(commandLineProbe(${String(
-      canary.child.pid,
-    )}, ${JSON.stringify(canary.token)})));\n`,
+    `${COMMAND_LINE_PROBE_SOURCE}\ncommandLineProbe(${String(canary.child.pid)}, ${JSON.stringify(
+      canary.token,
+    )}).then((result) => process.stdout.write(JSON.stringify(result)));\n`,
   );
   const result = JSON.parse(execFileSync(process.execPath, [script], { encoding: "utf8" }));
   assert.deepEqual(
     result,
-    { ran: true, sawToken: true, opened: true },
+    { signal: "opened", query: "opened", line: "token-read" },
     "outside the AppContainer the same probe reads the canary (positive control)",
   );
 }
