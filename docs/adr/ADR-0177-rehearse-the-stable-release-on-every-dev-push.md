@@ -70,8 +70,11 @@ without failing. An unreadable or ambiguous input fails closed.
 
 The rehearsal skips exactly the checks that cannot be answered without the tag: that the tag points
 at the commit and names `v<version>`, and `scripts/verify-release-required-checks.mjs`, which reads
-the required check runs of the tagged commit. It still validates the release workflow authority
-(`check:release-required-workflows`) and the approved runtime inputs (`check:portable-approvals`).
+the required check runs of the tagged commit. It still relies on a validated release workflow
+authority (`check:release-required-workflows`) and approved runtime inputs
+(`check:portable-approvals`); the amendment below names where each event judges them.
+`release.yml` is not rehearsed: Keiko release-trust signing, npm publish, and the GitHub Release
+upload stay with an explicit human dispatch on the tag.
 
 **Amendment (owner decision, 2026-12-17, #4810).** Both checks are pure functions of the one tree
 every staging leg builds, so each event judges them exactly once. A dev push leaves them to Core
@@ -79,8 +82,6 @@ quality, which judged the same tree on its pull request. A stable tag is its own
 both in `stage-linux-production`'s tag authority step, whose success `assemble` needs. A manual
 dispatch runs `check:portable-approvals` once in `stage-linux-manual`. The Windows and macOS
 staging legs judge neither.
-`release.yml` is not rehearsed: Keiko release-trust signing, npm publish, and the GitHub Release
-upload stay with an explicit human dispatch on the tag.
 
 ### D4 — A rehearsal signs under its own identity
 

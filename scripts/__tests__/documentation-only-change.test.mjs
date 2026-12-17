@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,6 +9,7 @@ import { isDocumentationOnlyChange } from "../lib/documentation-only-change.mjs"
 import { isBrowserEngineRelevantChange } from "../lib/browser-engine-relevant-change.mjs";
 import { isWindowsRelevantChange } from "../lib/windows-relevant-change.mjs";
 import {
+  changedPaths,
   crossPlatformOsForEvent,
   main,
   resolveVerdict,
@@ -176,6 +178,36 @@ describe("isBrowserEngineRelevantChange", () => {
     });
     expect(thrown.browserEnginesRelevant).toBe(true);
     expect(verdictLine({ ...backend })).toContain("Firefox/WebKit skipped");
+  });
+});
+
+describe("changedPaths", () => {
+  it("lists both sides of a rename, so moving browser code into docs stays relevant", () => {
+    const repository = mkdtempSync(join(tmpdir(), "keiko-renames-"));
+    const git = (...args) =>
+      execFileSync("git", ["-c", "commit.gpgsign=false", ...args], {
+        cwd: repository,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "t",
+          GIT_AUTHOR_EMAIL: "t@example.invalid",
+          GIT_COMMITTER_NAME: "t",
+          GIT_COMMITTER_EMAIL: "t@example.invalid",
+        },
+      }).trim();
+    git("init", "-q");
+    mkdirSync(join(repository, "packages", "keiko-ui"), { recursive: true });
+    mkdirSync(join(repository, "docs"));
+    writeFileSync(join(repository, "packages", "keiko-ui", "x.ts"), "export const x = 1;\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "base");
+    const base = git("rev-parse", "HEAD");
+    git("mv", "packages/keiko-ui/x.ts", "docs/x.md");
+    git("commit", "-q", "-m", "move");
+    const paths = changedPaths(base, git("rev-parse", "HEAD"), repository);
+    expect(paths).toEqual(expect.arrayContaining(["docs/x.md", "packages/keiko-ui/x.ts"]));
+    expect(isBrowserEngineRelevantChange(paths)).toBe(true);
   });
 });
 

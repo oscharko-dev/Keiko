@@ -568,14 +568,14 @@ describe("CI test/gate wiring guard", () => {
     expect(ci).not.toContain("RUNTIME_QUALIFICATION_RESULT");
   });
 
-  it("executes build and install smokes on macOS and Windows and typechecks once, on Linux", () => {
+  it("executes typecheck, build, and install smokes on Linux, macOS, and Windows", () => {
     const start = ci.indexOf("  cross-platform-smoke:");
     const end = ci.indexOf("\n  firefox-smoke:", start);
     const crossPlatform = ci.slice(start, end);
     expect(crossPlatform).toContain("fromJSON(needs.change-scope.outputs.cross-platform-os)");
-    // #4810: TypeScript checking is OS-independent, so it runs once, in Core quality.
-    expect(crossPlatform).not.toContain("npm run typecheck");
-    expect(crossPlatform).toContain("run: npm run build:packages");
+    // #4810: the Linux leg is gone; macOS and Windows keep their own typecheck, Linux's is Core
+    // quality's single one.
+    expect(crossPlatform).toContain("Typecheck the complete package graph");
     const coreTypecheck = parse(ci).jobs["core-quality"].steps.filter(
       (step) => step.run === "npm run typecheck",
     );
@@ -593,6 +593,7 @@ describe("CI test/gate wiring guard", () => {
     const crossPlatform = ci.slice(start, end);
     expect(ci).not.toContain("windows-cross-platform-smoke");
     expect(crossPlatform).toContain("fromJSON(needs.change-scope.outputs.cross-platform-os)");
+    expect(crossPlatform).toContain("npm run typecheck");
     expect(crossPlatform).toContain("npm run build");
     expect(crossPlatform).toContain("npm run prepare:bin");
     expect(crossPlatform).toContain("npm run build:ui");

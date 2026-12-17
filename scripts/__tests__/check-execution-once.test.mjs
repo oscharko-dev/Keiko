@@ -12,7 +12,9 @@ import {
 // This is a regression pin, not a complete proof: it sees `run:` steps of workflows that trigger on
 // pull_request, follows root package scripts and the installable smokes' prepack, and reads only
 // the simple event conditions. Checks hidden inside a script's own child processes, a composite
-// action or a reusable workflow are outside its view; the audit table covers those by hand.
+// action or a reusable workflow are outside its view, as are `npm test`, direct `vitest` calls,
+// `npm run --silent X`, `A || B` / `A | B` (one key) and backslash continuations. None of those
+// spellings hides a check in ci.yml today; the audit table covers the rest by hand.
 const RUNNER_PRECONDITIONS = new Set([
   "scripts/check-runtime-toolchain.mjs --exact",
   "scripts/check-ci-merge-candidate.mjs",

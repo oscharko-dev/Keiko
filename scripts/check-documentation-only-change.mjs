@@ -15,11 +15,14 @@ import { isDocumentationOnlyChange } from "./lib/documentation-only-change.mjs";
 import { isBrowserEngineRelevantChange } from "./lib/browser-engine-relevant-change.mjs";
 import { isWindowsRelevantChange } from "./lib/windows-relevant-change.mjs";
 
-function changedPaths(baseSha, headSha) {
+// A rename lists its source path too (`--no-renames`): moving browser code into docs/ deletes
+// that code, which a browser can see (#4810 review).
+export function changedPaths(baseSha, headSha, cwd = process.cwd()) {
   const output = execFileSync(
     resolveHostExecutable("git"),
-    ["diff", "--name-only", "-z", `${baseSha}...${headSha}`, "--"],
+    ["diff", "--name-only", "--no-renames", "-z", `${baseSha}...${headSha}`, "--"],
     {
+      cwd,
       encoding: "utf8",
       maxBuffer: 32 * 1024 * 1024,
     },

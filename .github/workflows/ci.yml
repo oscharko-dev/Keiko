@@ -180,8 +180,8 @@ jobs:
         run: node scripts/check-runtime-toolchain.mjs --exact
       # The review-bot suppression gate reads only the title and body of this event, so it runs
       # here, before the resolver: a title- or body-only edit that reuses the earlier evidence of
-      # its candidate merge tree (ADR-0178 D6) still has its metadata checked (Core quality runs
-      # the same gate in a full matrix).
+      # its candidate merge tree (ADR-0178 D6) still has its metadata checked. This is the gate's
+      # only execution (#4810).
       - name: Reject review-bot suppression in the pull-request metadata
         if: ${{ github.event_name == 'pull_request' }}
         run: node scripts/check-review-bot-suppression.mjs
@@ -1553,7 +1553,7 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && needs.verified-tree.outputs.tree-verified != 'true' }}
     needs: verified-tree
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -1780,10 +1780,10 @@ jobs:
       - name: Verify productive native sources on macOS
         if: runner.os == 'macOS'
         run: npm run check:native:macos
-      # TypeScript checking does not depend on the operating system; it runs once, in Core
-      # quality (#4810). The packages are still built here for the suites below.
-      - name: Build internal packages
-        run: npm run build:packages
+      # macOS and Windows install their own optional native packages, so this typecheck is a
+      # different proof than Core quality's Linux one and stays (#4810).
+      - name: Typecheck the complete package graph
+        run: npm run typecheck
       - name: Provision the approved USearch native runtime
         run: npm run provision:usearch
       - name: Verify local paths, timezone and runtime selection on this OS
@@ -1820,10 +1820,6 @@ jobs:
         timeout-minutes: 10
         run: npm run provision:smoke
       - name: Installable-package smoke (Issue #169 AC2 / #284 AC4 cross-platform)
-        # #4810: on Windows one install smoke runs, the customer default with native optional
-        # dependencies (next step). The two passes differ only in `--omit=optional` and cost ~20 min
-        # of the longest required job; the optional-omitted form stays proven on macOS and Linux.
-        if: runner.os != 'Windows'
         env:
           # Pack the dist already built by the steps above instead of re-running the Linux-oriented
           # `prepack` publish gate (arch-check / package-surface / supply-chain shell out to npx/npm
