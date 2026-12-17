@@ -52,10 +52,17 @@ export const FACT_SUBJECTS = ["self", "team", "other", "unclear"] as const;
 
 export type FactSubject = (typeof FACT_SUBJECTS)[number];
 
+// When the model says a fact holds (#4792): "now", "changed" for something the person did or reached
+// whose result holds now, "over" for what no longer holds. Null when the answer gave none of these.
+export const FACT_TIMES = ["now", "changed", "over"] as const;
+
+export type FactTime = (typeof FACT_TIMES)[number];
+
 export interface ProposedFact {
   readonly body: string;
   readonly evidence: string;
   readonly about: string;
+  readonly time?: FactTime | null;
 }
 
 // What the person said just before this message, in their own words: the only place a pronoun in
@@ -389,6 +396,11 @@ const PAST_RE = anyWordPattern([
   String.raw`(?:i|it|this|that|there)\s+was`,
   String.raw`(?:we|they|you)\s+were`,
 ]);
+// What the person weighed or planned is no change made, even in the perfect (#4792).
+const CONSIDERED_RE = anyWordPattern([
+  String.raw`habe?\s(?:[^,;:.!?]{0,200}\s)?(?:überlegt|ueberlegt|nachgedacht|gedacht|erwogen|geplant|vorgehabt)`,
+  String.raw`(?:i|i['’]ve)\s+(?:(?:have|just|also|really)\s+){0,2}(?:considered|planned|thought)`,
+]);
 const PERFECT_AUXILIARY_RE = anyWordPattern(["habe", "hab"]);
 // "Ich habe Excel genutzt" or "verwendet" is over. A participle is lower case, so a noun ("Gerät",
 // "Gewohnheit") is none. A change made holds now: "Ich habe zu Listen gewechselt".
@@ -481,25 +493,27 @@ const ENGLISH_PRETERITE = String.raw`(?:(?:always|often|usually|mostly|once|real
   "wrote",
   "drank",
   "ate",
-  "took",
-  "made",
-  "got",
   "knew",
   "thought",
-  "found",
-  "bought",
   "spent",
   "kept",
-  "became",
   "coded",
   "managed",
   "developed",
   "led",
 ].join("|")})`;
+const ENGLISH_EVENT = "(?:became|bought|found|got|made|took)";
 const PRETERITE_RE = anyWordPattern([
   String.raw`ich\s+${GERMAN_PRETERITE}`,
   String.raw`${GERMAN_PRETERITE}\s+ich`,
   String.raw`i\s+${ENGLISH_PRETERITE}`,
+  // A repeated event is a habit: "I always took the bus".
+  String.raw`i\s+(?:always|often|usually|mostly|once)\s+${ENGLISH_EVENT}`,
+]);
+// The simple past of one completed event. Its result may hold now ("I became team lead") or not ("I
+// took a taxi"): the words alone cannot tell, so it stands only when the model says it changed (#4792).
+const EVENT_PRETERITE_RE = anyWordPattern([
+  String.raw`i\s+(?:(?:really|also|just)\s+)?${ENGLISH_EVENT}`,
 ]);
 // "Anna und ich nutzen Jira" speaks for two: the pair opens its clause, or a plural verb follows.
 // "Ich mag Tabellen und ich nutze Excel" joins two of the person's own clauses.
@@ -1227,9 +1241,14 @@ function claimClause(evidence: string): string {
 }
 
 // "Ich nutze Excel, weil es früher besser war" is about now; only the claim's own tense counts.
-function isPast(evidence: string): boolean {
+// A completed change reads like a past in both languages, so the model's typed word decides there and
+// nowhere else: a marked past ("früher", "used to"), a habit or a thought ("I lived", "I thought")
+// stays over whatever the model says (#4792).
+function isPast(evidence: string, time: FactTime | null | undefined): boolean {
   const claim = claimClause(evidence);
-  if (PAST_RE.test(claim) || PRETERITE_RE.test(claim)) return true;
+  if ([PAST_RE, PRETERITE_RE, CONSIDERED_RE].some((over) => over.test(claim))) return true;
+  if (time === "changed") return false;
+  if (EVENT_PRETERITE_RE.test(claim)) return true;
   return PERFECT_AUXILIARY_RE.test(claim) && hasPastParticiple(claim);
 }
 
@@ -1322,6 +1341,7 @@ function contextDropReason(
   evidence: string,
   sentence: string,
   prefix: string,
+  time: FactTime | null | undefined,
 ): FactDropReason | null {
   const speechAct = speechActDropReason(evidence, sentence);
   if (speechAct !== null) return speechAct;
@@ -1331,7 +1351,7 @@ function contextDropReason(
   if (isHypothetical(evidence, framing)) return "hypothetical";
   if (IRONY_RE.test(sentence) || IRONIC_OPENING_RE.test(sentence)) return "ironic";
   if (UNCERTAIN_RE.test(sentence)) return "uncertain";
-  if (isPast(evidence)) return "past-statement";
+  if (isPast(evidence, time)) return "past-statement";
   const opening = `${prefix}${openingToSubject(evidence)}`;
   const rest = sentence.slice(prefix.length);
   return isDeniedByPrefix(prefix) || isReported(opening, rest) ? "negated-context" : null;
@@ -1735,7 +1755,7 @@ export function admitProposedFact(
     return dropped("personal-identifier");
   }
   const reason =
-    contextDropReason(words, sentence, userText.slice(from, start)) ??
+    contextDropReason(words, sentence, userText.slice(from, start), fact.time) ??
     surroundingDropReason(userText, span, fact.about);
   if (reason !== null) return dropped(reason);
   const claim = resolvedClaim(fact.body, words, context);

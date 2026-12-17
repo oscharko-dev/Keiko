@@ -435,6 +435,15 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   followed by a single value on its line ("Meine Mail: a@b.de") covers that line alone. Tense and
   pronouns are judged on the claim itself, not on its reason or condition, so "Ich nutze Tabellen,
   weil sie übersichtlich sind" stands; a decision, switch or migration made in the past holds now.
+  Every item also carries a typed `time` (#4792, owner decision 2026-12-17): `changed` for what the
+  person did or reached that holds now ("I just reached 132 points", "I moved to Hamburg"), `over`
+  for what no longer holds or was one occasion, else `now`. `changed` lets a completed event or a
+  German perfect stand. A marked past ("früher", "used to"), a past habit ("I lived …") and
+  something weighed or planned ("I thought about …", "Ich habe überlegt …") stay out whatever the
+  model says. With the label `update` or `contradiction` a completed change replaces the named fact
+  when both share a word or the known fact has a one-at-a-time value such as a home or an employer
+  (basis `completed-change`); a denied change or an addition ("also") never does. A fact typed
+  `over` never replaces anything. An answer without the field is read by its words alone.
   The rest of the sentence after a span is read too, because a span that stops at a comma would
   otherwise store the opposite: a retraction ("…, aber nicht mehr seit Mai", "…; stimmt gar nicht",
   "…, nein, …"), a restriction ("…, außer montags", "…, aber nur wenn …") or a change ahead ("…, but

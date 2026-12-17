@@ -5522,6 +5522,7 @@
         "Chat: Keiko answers in the language of the question. Before, it answered in German unless another language was asked for. #4789",
         "Memory: a fact is kept when the model adds a full stop to the end of the words it quotes. #4787",
         "Memory: a changed number replaces the older fact when it is written as a word, in English and German. #4791",
+        "Memory: what you did or reached yourself is learned as the new state and replaces the older one. #4792",
         "Knowledge Pods: a question that ends with a full stop finds the same documents as without it. #4781",
         "Windows: on computers without a system permission that the Coding runtime needs, a Coding run still cannot start. The Coding Workbench now names the cause and points to the troubleshooting page. The fix has to come from the Bun runtime that OpenCode is built on. #4774",
         "Keiko's avatar greets you on the empty workspace, where it opens a new Chat, and in a new Coding Workbench. #4783",

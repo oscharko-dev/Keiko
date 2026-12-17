@@ -37,7 +37,7 @@ export {
   REASON_SPEAKERS,
 } from "./decision-structure.js";
 export { sameFactWord } from "./fact-text.js";
-export { FACT_DROP_REASONS, mayResolvePreviousTurn } from "./fact-admission.js";
+export { FACT_DROP_REASONS, FACT_TIMES, mayResolvePreviousTurn } from "./fact-admission.js";
 export {
   FACT_CHANGE_BASES,
   FACT_RELATION_LABELS,

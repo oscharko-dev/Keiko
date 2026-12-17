@@ -200,6 +200,7 @@ export const MEMORY_LEARN_CHANGE_BASES = [
   "polarity-changed",
   "slot-changed",
   "stated-change",
+  "completed-change",
   "validity-changed",
   "details-added",
 ] as const satisfies readonly FactChangeBasis[];

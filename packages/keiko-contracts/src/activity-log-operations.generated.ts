@@ -48743,6 +48743,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "polarity-changed",
           "slot-changed",
           "stated-change",
+          "completed-change",
           "validity-changed",
           "details-added",
         ],

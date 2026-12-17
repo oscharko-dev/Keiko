@@ -8,6 +8,7 @@ import {
   type MemoryType,
 } from "@oscharko-dev/keiko-contracts/memory";
 
+import type { FactTime } from "./fact-admission.js";
 import {
   anyWordPattern,
   factWords,
@@ -41,6 +42,8 @@ export const FACT_CHANGE_BASES = [
   "polarity-changed",
   "slot-changed",
   "stated-change",
+  // The person told of something they did or reached whose result holds now (#4792).
+  "completed-change",
   // The person repeated the fact with a new end date (#4212).
   "validity-changed",
   // The person gave a reason for a learned decision it did not have yet (#4697).
@@ -503,10 +506,24 @@ function statesChange(body: string, evidence: string, knownBody: string): boolea
   return factWords(body).filter((word) => hasWord(known, word)).length >= MIN_CLAUSE_WORDS;
 }
 
+// "I just reached 132 points" ends "My high score is 124 points", and "I moved to Hamburg" ends "I
+// live in Berlin": a completed change ends a labelled fact it shares a word with, or one a person has
+// only one of at a time.
+function completesChange(body: string, evidence: string, knownBody: string): boolean {
+  return (
+    // "I have not moved to Hamburg" ends nothing.
+    !isNegated(evidence) &&
+    !bringsOwnPreferenceContext(body, knownBody) &&
+    (statesSameKind(body, evidence, knownBody) ||
+      slotValues(knownBody).some((value) => value !== undefined))
+  );
+}
+
 function labelledChange(
   body: string,
   evidence: string,
   related: KnownFact,
+  time: FactTime | null | undefined,
 ): FactRelationDecision | null {
   if (!sameSubject(body, related.body) || addsRatherThanReplaces(evidence)) return null;
   // A model label alone replaces only a one-at-a-time value; anything else needs a stated change.
@@ -523,6 +540,9 @@ function labelledChange(
   ) {
     return { kind: "supersede", factId: related.id, basis: "stated-change" };
   }
+  if (time === "changed" && completesChange(body, evidence, related.body)) {
+    return { kind: "supersede", factId: related.id, basis: "completed-change" };
+  }
   return null;
 }
 
@@ -536,6 +556,8 @@ export interface FactRelationInput {
   // The person's sentence just before the evidence. A bare remark there ("Das war falsch.") states
   // the change the fact itself does not mention.
   readonly remark?: string | undefined;
+  // When the model says the fact holds. What is over never ends what holds now.
+  readonly time?: FactTime | null;
 }
 
 // A remark that states a change and no fact of its own: "Das war falsch.", "Korrektur:".
@@ -566,7 +588,9 @@ function relationOf(input: FactRelationInput): FactRelationDecision {
   if (certain !== null) return certain;
   if (related === undefined) return { kind: "new" };
   if (label === "update" || label === "contradiction") {
-    return labelledChange(body, changeEvidence(evidence, remark), related) ?? { kind: "new" };
+    return (
+      labelledChange(body, changeEvidence(evidence, remark), related, input.time) ?? { kind: "new" }
+    );
   }
   // A "same" label the words do not prove is a new fact (#4698): keeping a fact twice is visible and
   // deletable, a dropped value is lost.
