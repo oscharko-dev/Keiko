@@ -112,6 +112,7 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 // Frames that only count (answer text and the model's progress); every other frame is an event.
 const COUNTED_FRAMES: ReadonlySet<unknown> = new Set(["token", "model-progress"]);
@@ -849,7 +850,7 @@ beforeEach(() => {
   tmp = mkdtempSync(join(realpathSync(tmpdir()), "keiko-stream-"));
   projectDir = join(tmp, "repo");
   mkdirSync(projectDir);
-  store = createInMemoryUiStore();
+  store = withMemoryAllowed(createInMemoryUiStore());
   store.createProject(projectDir, "repo");
 });
 

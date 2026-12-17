@@ -56,6 +56,7 @@ import { editorAgentRegistry } from "./agentSessionRegistry.js";
 import { buildLocalKnowledgeScope } from "./localKnowledgeRetrieval.js";
 import type { GitHubCodeContextApiPort } from "../coding-context/githubCodeContextConnector.js";
 import type { JiraCodeContextHttpPort } from "../coding-context/jiraCodeContextConnector.js";
+import { withMemoryAllowed } from "../test-support/memory-on-store.js";
 
 const tmpDirs: string[] = [];
 const vaults: MemoryVaultStore[] = [];
@@ -103,7 +104,7 @@ function baseDeps(overrides: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
     env: {},
     config: undefined,
     // The memory provider asks the person's memory switch, which lives in the UI store (#4214).
-    store: createInMemoryUiStore(),
+    store: withMemoryAllowed(createInMemoryUiStore()),
     ...overrides,
   } as unknown as UiHandlerDeps;
 }

@@ -32,6 +32,7 @@ import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js
 import { createInMemoryUiStore } from "./store/index.js";
 import { makeMemoryRecord } from "@oscharko-dev/keiko-contracts/memory-fixtures";
 import type { RouteContext, RouteResult } from "./routes.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 // ── Test helpers ──────────────────────────────────────────────────────────────
 
@@ -69,7 +70,7 @@ function makeDeps(overrides: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => undefined,
-    store: createInMemoryUiStore(),
+    store: withMemoryAllowed(createInMemoryUiStore()),
     ...overrides,
   };
 }

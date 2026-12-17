@@ -398,6 +398,14 @@ per-run control again is removed, not retained. A private window mode for Chat a
 Workbench, in which Memory neither reads nor learns, may later reuse the per-run selection
 (ADR-0146 D4e).
 
+## Memory is off until a person allows it (2026-12-17)
+
+An installation without a stored **Allow memory** decision runs without MemoriaViva on every surface:
+Chat, Coding Workbench, workflows and voice. This includes installations updated from 1.5.15, whose
+Coding runs read project memory without asking. Switching **Allow memory** on in the MemoriaViva
+window is the one decision that opens it; Chat keeps its additional per-chat opt-in. Stored memories
+are kept while memory is off. The server decides this once, in `memory-enablement.ts`.
+
 ## Existing memory proposals remain deletable (2026-12-05)
 
 Existing proposals in private, project, workspace, workflow and global scopes keep their

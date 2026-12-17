@@ -50,6 +50,7 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const USER_SAID = "User said:\n";
 
@@ -156,7 +157,7 @@ function makeVault(dir = tempDir("keiko-learning-vault-")): MemoryVaultStore {
 }
 
 function makeDeps(overrides: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
-  const store = overrides.store ?? createInMemoryUiStore();
+  const store = overrides.store ?? withMemoryAllowed(createInMemoryUiStore());
   stores.push(store);
   return {
     config: undefined,
@@ -619,7 +620,7 @@ describe("memory learning passes", () => {
       const audit = toggleableErasureAudit();
       const learner = fakeLearner();
       const deps = makeDeps({
-        store: createNodeUiStore(path),
+        store: withMemoryAllowed(createNodeUiStore(path)),
         evidenceStore: audit.evidenceStore,
         modelPortFactory: () => learner.port,
       });
@@ -735,7 +736,9 @@ describe("memory learning passes", () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const learner = fakeLearner();
       const deps = makeDeps({
-        store: createNodeUiStore(join(tempDir("keiko-learning-interrupted-tour-"), "ui.db")),
+        store: withMemoryAllowed(
+          createNodeUiStore(join(tempDir("keiko-learning-interrupted-tour-"), "ui.db")),
+        ),
         modelPortFactory: () => learner.port,
       });
       try {
@@ -1329,7 +1332,7 @@ describe("memory learning passes", () => {
   it("does not count a confirmation again after a cursor failure and restart", async () => {
     const storePath = join(tempDir("keiko-learning-store-"), "ui.db");
     const vaultDir = tempDir("keiko-learning-vault-");
-    const store = createNodeUiStore(storePath);
+    const store = withMemoryAllowed(createNodeUiStore(storePath));
     const deps = makeDeps({ store, memoryVault: makeVault(vaultDir) });
     const chat = makeChat(deps);
     const runtime = memoryLearningRuntime(deps);
@@ -1392,7 +1395,7 @@ describe("memory learning passes", () => {
     const storeDir = tempDir("keiko-learning-store-");
     const vaultDir = tempDir("keiko-learning-vault-");
     const openStore = (): UiStore => createNodeUiStore(join(storeDir, "ui.db"));
-    let store = openStore();
+    let store = withMemoryAllowed(openStore());
     const vault = makeVault(vaultDir);
     let calls = 0;
     // The first start dies while learning the second turn.

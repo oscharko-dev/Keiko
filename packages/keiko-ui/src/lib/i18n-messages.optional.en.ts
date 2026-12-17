@@ -5558,7 +5558,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.memory.disclosurePending": "MemoriaViva disclosure appears after the next response.",
   "chat.memory.usedTokens": "Used {used} of {tokens} MemoriaViva tokens.",
   "chat.memory.retrievalTokens": "Question-specific retrieval used {used} of {tokens} tokens.",
-  "chat.memory.disabledLast": "MemoriaViva was disabled for the last request.",
+  "chat.memory.disabledLast":
+    "MemoriaViva was disabled for the last request. The MemoriaViva window shows whether memory is allowed.",
   "chat.memory.retrievedHeading": "Memories retrieved for this question",
   "chat.memory.noneRetrieved": "No memories retrieved for this question.",
   "chat.memory.profileHeading": "Personal profile",

@@ -5840,7 +5840,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.memory.usedTokens": "{used} von {tokens} MemoriaViva-Token verwendet.",
   "chat.memory.retrievalTokens":
     "Für den Abruf zur Frage wurden {used} von {tokens} Token verwendet.",
-  "chat.memory.disabledLast": "MemoriaViva war für die letzte Anfrage deaktiviert.",
+  "chat.memory.disabledLast":
+    "MemoriaViva war für die letzte Anfrage deaktiviert. Im MemoriaViva-Fenster siehst du, ob das Gedächtnis erlaubt ist.",
   "chat.memory.retrievedHeading": "Für diese Frage abgerufene Erinnerungen",
   "chat.memory.noneRetrieved": "Für diese Frage wurden keine Erinnerungen abgerufen.",
   "chat.memory.profileHeading": "Persönliches Profil",

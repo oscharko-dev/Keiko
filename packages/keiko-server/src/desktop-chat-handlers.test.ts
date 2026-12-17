@@ -74,6 +74,7 @@ import {
 } from "./chat-turn-identity.js";
 import { LOCAL_CONVERSATION_MEMORY_USER_ID } from "./memory-conversation-context.js";
 import { rewindSchemaFixture } from "./store/legacySchemaTestFixture.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const POST_JSON_HEADERS = { "Content-Type": "application/json", "X-Keiko-CSRF": "1" } as const;
 const CHAT_MODEL = "example-chat-model";
@@ -590,7 +591,7 @@ beforeEach(async () => {
   tmp = mkdtempSync(join(realpathSync(tmpdir()), "keiko-ui-desktop-"));
   projectDir = join(tmp, "repo");
   mkdirSync(projectDir);
-  store = createInMemoryUiStore();
+  store = withMemoryAllowed(createInMemoryUiStore());
   store.createProject(projectDir, "repo");
   seenRequests = [];
   await startServer({ ...deps(), codingAppSessionChannel: browser.channel });

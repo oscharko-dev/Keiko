@@ -32,6 +32,7 @@ import {
   createVoiceRecapContentAttestationStore,
   type VoiceRecapContentAttestationStore,
 } from "./voice-recap-provenance.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const CHAT_MODEL = "chat-model";
 const VOICE_MODEL = "keiko-realtime";
@@ -48,7 +49,7 @@ beforeEach(() => {
   mkdirSync(projectPath);
   const memoryDir = join(tmp, "vault");
   mkdirSync(memoryDir);
-  store = createInMemoryUiStore();
+  store = withMemoryAllowed(createInMemoryUiStore());
   vault = createMemoryVault({ memoryDir, redactString: (value) => value });
   evidenceStore = createInMemoryEvidenceStore();
 });

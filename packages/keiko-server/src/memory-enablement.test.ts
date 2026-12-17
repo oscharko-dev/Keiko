@@ -16,9 +16,12 @@ import {
 import {
   memoryEnablement,
   memoryLearningState,
+  memoryTurnEnabled,
   resolveMemoryOperatorSwitch,
 } from "./memory-enablement.js";
+import type { CodingRuntimeProjectMemoryPort } from "./coding-runtime/codingRuntimeProjectMemory.js";
 import type { RouteContext } from "./routes.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const directories: string[] = [];
 
@@ -62,6 +65,18 @@ function start(
   };
 }
 
+function codingProjectMemory(
+  deps: ReturnType<typeof buildUiHandlerDeps>,
+): CodingRuntimeProjectMemoryPort {
+  const port = (
+    deps.codingRuntimeOrchestrator as unknown as {
+      deps: { projectMemory?: CodingRuntimeProjectMemoryPort };
+    }
+  ).deps.projectMemory;
+  if (port === undefined) throw new Error("Missing project memory port");
+  return port;
+}
+
 describe("memory enablement", () => {
   it.each([
     [undefined, "on"],
@@ -82,7 +97,7 @@ describe("memory enablement", () => {
         status: 200,
         body: {
           operator: "invalid",
-          person: true,
+          person: false,
           chat: true,
           effective: false,
           decidedBy: "operator",
@@ -106,6 +121,7 @@ describe("memory enablement", () => {
     const off = start(stateDirectory(), "off");
     const invalid = start(stateDirectory(), "enabled");
     const on = start(stateDirectory());
+    for (const { deps } of [off, invalid, on]) withMemoryAllowed(deps.store);
     try {
       expect(memoryLearningState(off.deps)).toBe("off");
       expect(memoryLearningState(invalid.deps)).toBe("operator-invalid");
@@ -116,9 +132,36 @@ describe("memory enablement", () => {
     }
   });
 
+  // Owner decision 2026-12-17: an installation whose person never decided runs without memory, also
+  // in Coding, whose runs ask for memory on their own. One stored decision opens every path.
+  it("keeps memory off on every path of an untouched installation", async () => {
+    const { deps } = start(stateDirectory());
+    try {
+      const coding = codingProjectMemory(deps);
+      expect(handleGetMemoryEnablement(enablementRequest(), deps).body).toMatchObject({
+        operator: "on",
+        person: false,
+        effective: false,
+        decidedBy: "person",
+      });
+      expect(memoryTurnEnabled(deps, { enabled: true })).toBe(false);
+      expect(coding.isEnabled?.()).toBe(false);
+      expect(memoryLearningState(deps)).toBe("off");
+
+      await handlePutMemoryEnablement(enablementRequest('{"enabled":true}'), deps);
+      expect(memoryTurnEnabled(deps, { enabled: true })).toBe(true);
+      expect(memoryTurnEnabled(deps, { enabled: false })).toBe(false);
+      expect(coding.isEnabled?.()).toBe(true);
+      expect(memoryLearningState(deps)).toBe("on");
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
   it("persists the person's decision across a restart and records the committed change", async () => {
     const dir = stateDirectory();
     const { deps, log } = start(dir);
+    withMemoryAllowed(deps.store);
     try {
       expect(
         handleGetMemoryEnablement(enablementRequest("", "?chat=off"), deps).body,

@@ -33,6 +33,7 @@ import { evidenceScreenshotPath } from "./support/evidence.js";
 import { openChatComposer } from "./support/chat-composer.js";
 import { fakeDictationMediaInit } from "./support/dictation-media.js";
 import { repetitionTag } from "./support/repetition.js";
+import { allowMemory } from "./support/memory-enablement.js";
 
 // Each repetition states its own fact (see repetitionTag).
 function memoryCaptureTranscript(info: TestInfo): string {
@@ -1034,6 +1035,7 @@ async function voiceMemoryCaptureFlow(
   transcript: string,
 ): Promise<void> {
   const since = Date.now() - 1_000;
+  await allowMemory(request);
   await activateChatModel(request);
   await page.addInitScript(fakeRealtimeInit({ emitTranscript: true, transcript }));
   await stubCapability(page, FULL_REALTIME_WEBRTC_CAPABILITY);
@@ -1497,6 +1499,7 @@ test("voice dialogue @smoke — turn-based identity memory stays in the private 
 }, testInfo) => {
   const name = `Vinaq${repetitionTag(testInfo)}`;
   const transcript = `Hallo Keiko, ich bin ${name}.`;
+  await allowMemory(request);
   await page.addInitScript(BATCH_AUDIO_INIT);
   await stubCapability(page, BATCH_VOICE_CAPABILITY);
   await page.route("**/api/voice/transcribe", (route) =>

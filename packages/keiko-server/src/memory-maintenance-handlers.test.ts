@@ -41,6 +41,7 @@ import type { RouteContext, RouteResult } from "./routes.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import { auditRunIdFor, readVerifiedMemoryAuditDay } from "./memory-audit-ledger.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const DAY = 864e5;
 const RETENTION_NOW = Date.parse("2026-08-02T08:00:00.000Z");
@@ -65,7 +66,7 @@ function makeDeps(overrides: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => undefined,
-    store: createInMemoryUiStore(),
+    store: withMemoryAllowed(createInMemoryUiStore()),
     ...overrides,
   };
 }
@@ -77,7 +78,7 @@ function makeUnattendedDeps(
   vault: MemoryVaultStore,
   mode: CodingWorkbenchMode = "autonomous-delivery",
 ): UiHandlerDeps {
-  const store: UiStore = createInMemoryUiStore();
+  const store: UiStore = withMemoryAllowed(createInMemoryUiStore());
   store.updateMemoryAutonomyPolicy(mode, 0);
   return makeDeps({ memoryVault: vault, store, codingRuntimeDeploymentCeiling: mode });
 }
@@ -534,7 +535,7 @@ describe("handleRunMaintenance", () => {
     // other diagnostics.
     const diagnostics: ServerDiagnosticRecord[] = [];
     const vault = makeVault();
-    const store = createInMemoryUiStore();
+    const store = withMemoryAllowed(createInMemoryUiStore());
     const faultyStore: UiStore = {
       ...store,
       readMemoryAutonomyPolicy: (): never => {
@@ -711,7 +712,7 @@ describe("handleRunMaintenance — autonomy-mode gate on promotion (ADR-0146 D2)
   it("does NOT promote when the ceiling is wide but the operator's persisted posture is governed-assist", () => {
     const vault = makeVault();
     seedStrongPublicProposal(vault);
-    const store: UiStore = createInMemoryUiStore();
+    const store: UiStore = withMemoryAllowed(createInMemoryUiStore());
     store.updateMemoryAutonomyPolicy("governed-assist", 0);
     const result = handleRunMaintenance(
       makeCtx(),
@@ -728,7 +729,7 @@ describe("handleRunMaintenance — autonomy-mode gate on promotion (ADR-0146 D2)
   it("does NOT promote when the operator requested a wide posture the deployment ceiling denies", () => {
     const vault = makeVault();
     seedStrongPublicProposal(vault);
-    const store: UiStore = createInMemoryUiStore();
+    const store: UiStore = withMemoryAllowed(createInMemoryUiStore());
     store.updateMemoryAutonomyPolicy("autonomous-delivery", 0);
     const result = handleRunMaintenance(
       makeCtx(),
@@ -741,7 +742,7 @@ describe("handleRunMaintenance — autonomy-mode gate on promotion (ADR-0146 D2)
   it("fails closed to no promotion when the deployment ceiling is malformed", () => {
     const vault = makeVault();
     seedStrongPublicProposal(vault);
-    const store: UiStore = createInMemoryUiStore();
+    const store: UiStore = withMemoryAllowed(createInMemoryUiStore());
     store.updateMemoryAutonomyPolicy("autonomous-delivery", 0);
     const result = handleRunMaintenance(
       makeCtx(),
@@ -758,7 +759,7 @@ describe("handleRunMaintenance — autonomy-mode gate on promotion (ADR-0146 D2)
   it("fails closed to no promotion when the persisted posture cannot be read", () => {
     const vault = makeVault();
     seedStrongPublicProposal(vault);
-    const store = createInMemoryUiStore();
+    const store = withMemoryAllowed(createInMemoryUiStore());
     const faultyStore: UiStore = {
       ...store,
       readMemoryAutonomyPolicy: () => {
