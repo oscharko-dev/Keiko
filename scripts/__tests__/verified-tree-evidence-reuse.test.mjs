@@ -768,6 +768,8 @@ describe("Coverage and SonarCloud reuses the proving run's coverage only when it
     );
     const step = jobs["verified-tree"].steps.find((candidate) => candidate.id === "coverage");
     expect(step.run).toBe("node scripts/resolve-reusable-coverage.mjs");
+    // An unreadable answer means "run the suites"; it must never turn a proven merge red.
+    expect(step["continue-on-error"]).toBe(true);
     expect(step.if).toBe(
       "${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.resolve.outputs.tree-verified == 'true' }}",
     );
@@ -793,7 +795,41 @@ describe("Coverage and SonarCloud reuses the proving run's coverage only when it
       (step) => step.name === "Require every coverage suite to have executed",
     );
     expect(gate.env.COVERAGE_REUSED).toBe("${{ " + REUSED + " }}");
-    expect(gate.run).toContain('if [ "${entry#*:}" != "skipped" ]; then');
-    expect(gate.run).toContain('if [ "${entry#*:}" != "success" ]; then');
+    const run = (env) =>
+      spawnSync("bash", ["-c", gate.run], {
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, ...env },
+      }).status;
+    const reused = {
+      COVERAGE_REUSED: "true",
+      EVIDENCE_RUN_ID: "44954604344",
+      PACKAGES_RESULT: "skipped",
+      SCRIPTS_RESULT: "skipped",
+      UI_RESULT: "skipped",
+      VERIFIED_TREE_RESULT: "success",
+    };
+    expect(run(reused)).toBe(0);
+    for (const broken of [
+      { PACKAGES_RESULT: "success" },
+      { UI_RESULT: "failure" },
+      { SCRIPTS_RESULT: "cancelled" },
+      { VERIFIED_TREE_RESULT: "failure" },
+      { EVIDENCE_RUN_ID: "" },
+      { EVIDENCE_RUN_ID: "12; echo" },
+      { COVERAGE_REUSED: "false" },
+    ]) {
+      expect(run({ ...reused, ...broken }), JSON.stringify(broken)).toBe(1);
+    }
+    const executed = {
+      ...reused,
+      COVERAGE_REUSED: "false",
+      PACKAGES_RESULT: "success",
+      SCRIPTS_RESULT: "success",
+      UI_RESULT: "success",
+    };
+    expect(run(executed)).toBe(0);
+    for (const result of ["skipped", "failure", "cancelled"]) {
+      expect(run({ ...executed, SCRIPTS_RESULT: result }), result).toBe(1);
+    }
   });
 });

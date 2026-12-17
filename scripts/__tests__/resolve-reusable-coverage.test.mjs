@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { URL } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -33,8 +34,16 @@ function withEnv(overrides) {
   }
 }
 
+// Answers like GitHub: a `name=` query lists only the artifacts carrying that name.
 function stubArtifacts(body, status = 200) {
-  const fetch = vi.fn(async () => ({ ok: status === 200, status, json: async () => body }));
+  const fetch = vi.fn(async (url) => {
+    const name = new URL(String(url)).searchParams.get("name");
+    const answer =
+      name !== null && Array.isArray(body.artifacts)
+        ? { artifacts: body.artifacts.filter((artifact) => artifact.name === name) }
+        : body;
+    return { ok: status === 200, status, json: async () => answer };
+  });
   vi.stubGlobal("fetch", fetch);
   return fetch;
 }
@@ -89,6 +98,33 @@ describe("resolveReusableCoverage", () => {
     expect(String(fetch.mock.calls[0]?.[0])).toContain(
       "/repos/owner/repo/actions/runs/4242/artifacts",
     );
+  });
+
+  it("asks for every coverage artifact by name, so a run with many artifacts still reuses", async () => {
+    withEnv({});
+    const unrelated = Array.from({ length: 150 }, (_, index) => ({
+      name: `trace-${String(index)}`,
+      expired: false,
+    }));
+    const all = [...unrelated, ...complete()];
+    const fetch = vi.fn(async (url) => {
+      const name = new URL(String(url)).searchParams.get("name");
+      const page = name === null ? all.slice(0, 100) : all.filter((a) => a.name === name);
+      return { ok: true, status: 200, json: async () => ({ artifacts: page }) };
+    });
+    vi.stubGlobal("fetch", fetch);
+    await expect(resolveReusableCoverage()).resolves.toEqual({ reusable: true, runId: "4242" });
+    const queried = fetch.mock.calls.map(([url]) => new URL(String(url)).searchParams.get("name"));
+    expect(queried).toEqual([...REUSABLE_COVERAGE_ARTIFACTS]);
+  });
+
+  it("refuses when a name query answers no artifact list", async () => {
+    withEnv({});
+    stubArtifacts({ message: "not a list" });
+    await expect(resolveReusableCoverage()).resolves.toMatchObject({
+      reusable: false,
+      reason: "coverage-blob-packages-1: artifact list unreadable",
+    });
   });
 
   it.each([

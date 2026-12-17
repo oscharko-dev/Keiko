@@ -58,11 +58,21 @@ export async function resolveReusableCoverage() {
   const runId = requireEnv("KEIKO_EVIDENCE_RUN_ID");
   if (!RUN_ID.test(runId)) return { reusable: false, reason: "evidence run id malformed" };
   const repo = requireEnv("KEIKO_REPOSITORY");
-  const payload = await api(
-    `/repos/${repo}/actions/runs/${runId}/artifacts?per_page=100`,
-    requireEnv("KEIKO_TOKEN"),
-  );
-  const verdict = acceptCoverageArtifacts(payload);
+  const token = requireEnv("KEIKO_TOKEN");
+  // One query per name, as `runRecordedCandidateTree` does: a run carries trace, SBOM and evidence
+  // artifacts too, so an unfiltered first page could cut a coverage artifact off and silently
+  // re-run the suites. A name query answers every artifact of that name, duplicates included.
+  const artifacts = [];
+  for (const name of REUSABLE_COVERAGE_ARTIFACTS) {
+    const payload = /** @type {{ artifacts?: unknown }} */ (
+      await api(`/repos/${repo}/actions/runs/${runId}/artifacts?name=${name}&per_page=100`, token)
+    );
+    if (!Array.isArray(payload?.artifacts)) {
+      return { reusable: false, reason: `${name}: artifact list unreadable` };
+    }
+    artifacts.push(...payload.artifacts);
+  }
+  const verdict = acceptCoverageArtifacts({ artifacts });
   return verdict.reusable ? { reusable: true, runId } : verdict;
 }
 

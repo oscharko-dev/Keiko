@@ -273,6 +273,9 @@ jobs:
       # answer, an unreadable one included, leaves `coverage-reusable` false and the suites run.
       - id: coverage
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.resolve.outputs.tree-verified == 'true' }}
+        # A failed step leaves the output empty, which already means "run the suites"; it must not
+        # turn this job, and with it a proven merge, red.
+        continue-on-error: true
         env:
           KEIKO_EVENT_NAME: ${{ github.event_name }}
           KEIKO_EVIDENCE_RUN_ID: ${{ steps.resolve.outputs.evidence-run-id }}

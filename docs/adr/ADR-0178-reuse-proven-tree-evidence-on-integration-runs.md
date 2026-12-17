@@ -109,8 +109,13 @@ the three suites only as `skipped` under that claim, and merges, evaluates the p
 runs the whole-project analysis on `dev` exactly as before. Any other answer — artifacts expired
 (they are kept for one day), missing, duplicated, an unreadable API answer, an unproven tree —
 leaves `coverage-reusable` false and the suites run as before; a download that fails after the
-check fails the analysis, and with it `ci`, closed. The trust is unchanged: the blobs were produced
-by the same tree's code in a run D2 already accepted as the tree's evidence. The release-required
+check fails the analysis, and with it `ci`, closed. Such a red run recovers with **Re-run all
+jobs**, which asks `Verified tree` again and falls back to the suites; re-running only the failed
+job keeps the stale answer and stays red. The resolver asks for each artifact by name, so a run
+with many other artifacts cannot hide one. The trust is unchanged: the blobs were produced by the
+same tree's code in a run D2 already accepted as the tree's evidence, including a fork pull
+request's run whose code could shape its own coverage; that is the same code that lands on `dev`
+and that every other reused gate already trusts. The release-required
 checks are unaffected: none of the coverage jobs is one, and `ci` still requires the analysis to
 succeed.
 
