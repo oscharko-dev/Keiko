@@ -1,0 +1,174 @@
+name: Feature / Task
+description: Plan one executable feature, task or chore under an epic.
+labels: ["type: task", "status: new"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One issue describes one independently reviewable result. Every implementation starts from an issue. Board fields follow [CONTRIBUTING.md › Delivery board](https://github.com/oscharko-dev/Keiko/blob/dev/CONTRIBUTING.md#delivery-board).
+
+        Write in professional English. Suspected vulnerabilities never go here: use [private vulnerability reporting](https://github.com/oscharko-dev/Keiko/security/advisories/new).
+
+  - type: input
+    id: parent_epic
+    attributes:
+      label: Parent Epic
+      description: The governing open epic. Link this issue as its GitHub sub-issue as well.
+      placeholder: "#1234"
+    validations:
+      required: true
+
+  - type: textarea
+    id: purpose
+    attributes:
+      label: Purpose
+      description: The user, developer, platform or governance outcome this issue must create.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: execution_mode
+    attributes:
+      label: Agent Execution Mode
+      options:
+        - label: Single-agent
+        - label: Agent team
+        - label: Audit-only
+        - label: Refactor-only
+        - label: Feature delivery
+        - label: Audit/verification-heavy
+        - label: Human-led / agent-assisted
+
+  - type: textarea
+    id: routing
+    attributes:
+      label: Agent Routing Hints
+      value: |
+        - Lead agent: `coordinator | developer | architect | pr-shepherd`.
+        - Suggested specialist agents: `explorer | implementor | test-engineer | security-reviewer | performance-engineer | a11y-auditor | docs-editor | docs-writer | verifier | pr-reviewer | pr-shepherd`.
+        - Primary area label: `area:...`.
+        - Expected write ownership: files or modules that may be edited, or `TBD by coordinator`.
+
+  - type: textarea
+    id: capability_review
+    attributes:
+      label: Existing Capability Review
+      description: What exists today and what this issue reuses, extends, generalizes or leaves untouched (AGENTS.md §5).
+      value: |
+        - [ ] Existing packages, UI surfaces, server routes, contracts, validation helpers, evidence models, memory and local-knowledge patterns, workflow state, and tool and workspace boundaries were inspected.
+        - [ ] What will be reused, extended, generalized or left untouched:
+        - [ ] Refactoring or consolidation was considered where existing functionality is close but not yet shaped for this issue.
+        - [ ] Any new implementation closes a real capability gap and is not a parallel implementation of existing behavior.
+    validations:
+      required: true
+
+  - type: textarea
+    id: revalidation_contract
+    attributes:
+      label: Task Orchestrator Revalidation Contract
+      description: Keep this text. A repository test pins every clause.
+      value: |
+        - Before sequencing, assigning, or implementing this task, revalidate against:
+          - the current target branch/code state,
+          - the current package graph and dependency surface,
+          - relevant contracts, ADRs, and governing gates,
+          - existing implementation paths that may already satisfy part of the outcome,
+          - concurrent or in-flight work that can invalidate assumptions.
+        - Issue text must include product goal, invariant and constraint boundary, acceptance boundary, evidence expectation, and the initial implementation decomposition.
+        - This issue text is a planning guardrail, not an immutable implementation contract.
+        - Technical refinements must never weaken acceptance criteria, trust boundaries, authority, redaction policy, or gate posture.
+        - Working, clean, secure, verified current code is authoritative. Keep technical decisions, file ownership, and sequencing aligned with live evidence, while preserving intended product outcomes and invariant posture.
+        - If this task is assigned, paused, or resumed across an agent handoff, rerun revalidation against current code and record a delta note identifying what assumptions were invalidated or remained stable.
+        - Any shift in assumptions must be traceable: update this issue and parent epic; reconcile overlapping work; and update affected ADR sections before continuing.
+        - New product decisions, unsafe conflicts, or material scope expansion are escalated to the Product Owner before implementation proceeds.
+        - Closeout is based on current-head evidence and behavior, not checklist completion alone.
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What is in scope. No implementation happens without an issue.
+    validations:
+      required: true
+
+  - type: textarea
+    id: out_of_scope
+    attributes:
+      label: Out of Scope
+      description: What is explicitly excluded. Deferred scope gets its own follow-up issue.
+
+  - type: textarea
+    id: update_impact
+    attributes:
+      label: Update Impact
+      description: Use `not-release-impacting` only when nothing observable changes (UX, reliability, performance, security, installation, update, state or compatibility).
+      value: |
+        - Release-note category: `critical-security | update-notes | state-or-compatibility-changes | new-additions | improvements | fixes | ui-polish | internal-only | not-release-impacting`.
+        - Priority: `critical | high | normal | low | internal`.
+        - User-visible change:
+        - Release-note bullet:
+        - Supported-from versions:
+        - Affected state stores:
+        - User action required and remediation:
+        - Internal-only rationale, if applicable:
+    validations:
+      required: true
+
+  - type: textarea
+    id: deliverables
+    attributes:
+      label: Deliverables
+      description: One checklist item per deliverable.
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: A checklist of observable, testable criteria. A regression criterion names a test that fails before the change and passes after it (AGENTS.md §7).
+    validations:
+      required: true
+
+  - type: textarea
+    id: verification
+    attributes:
+      label: Expected Verification
+      value: |
+        - [ ] Every required GitHub check is green on the current PR head ([CONTRIBUTING.md › Pull requests](https://github.com/oscharko-dev/Keiko/blob/dev/CONTRIBUTING.md#pull-requests) lists them).
+        - [ ] The local minimum loop, `npm run gates:sonar` and every touched-area gate from AGENTS.md §3 ran green.
+        - [ ] Product runtime changes ship their Activity Log evidence and pass `npm run check:activity-log` (AGENTS.md §8).
+        - [ ] Security review when trust boundaries, auth or session, secrets, CSP, model access, execution, patch application or external calls change.
+        - [ ] Documentation links are checked when documentation changes.
+    validations:
+      required: true
+
+  - type: textarea
+    id: settlement
+    attributes:
+      label: Review Settlement and Formal Issue Completion
+      value: |
+        - [ ] Actionable review findings are fixed or dispositioned with evidence before merge ([review settlement](https://github.com/oscharko-dev/Keiko/blob/dev/docs/qa/review-settlement.md)).
+        - [ ] Acceptance Criteria and Expected Verification are ticked only when evidence exists.
+        - [ ] Documentation, migration notes, screenshots or follow-up issues this issue asks for are completed.
+        - [ ] Board fields follow [CONTRIBUTING.md › Delivery board](https://github.com/oscharko-dev/Keiko/blob/dev/CONTRIBUTING.md#delivery-board); the issue stays open until merge, settled findings and recorded closure evidence.
+
+  - type: textarea
+    id: stop_conditions
+    attributes:
+      label: Stop Conditions
+      value: |
+        - [ ] Stop if the work would expand beyond this issue's scope, or its acceptance criteria are missing, contradictory or no longer match the epic.
+        - [ ] Stop if the work requires secrets, customer data, private runtime logs or token-bearing artifacts.
+        - [ ] Stop if two parallel agents would need to edit the same files.
+        - [ ] Stop if existing functionality can meet the outcome; record the reuse plan instead of building a duplicate.
+        - [ ] Stop if the change would weaken architecture boundaries, quality gates, security posture, evidence semantics, deterministic verification or required check guarantees.
+        - [ ] Stop after three CI or review-finding repair attempts with different root causes and report the blocker.
+
+  - type: textarea
+    id: engineering_notes
+    attributes:
+      label: Engineering Notes
+      description: Constraints, related ADRs, known risks. All work on this issue is written in professional English and follows AGENTS.md.

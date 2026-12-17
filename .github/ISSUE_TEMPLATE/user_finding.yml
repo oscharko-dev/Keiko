@@ -1,50 +1,98 @@
 name: User Finding
-description: Report a bug or defect found while using Keiko.
+description: Report a bug or defect you found while using Keiko.
 labels: ["type: user-finding", "bug", "status: new"]
 body:
   - type: markdown
     attributes:
       value: |
-        Use this form for bugs found by pilot or production users.
+        Thank you for reporting a problem. Precise steps and the exact error text help most.
 
-        **If you believe you have found a security vulnerability or a data-loss issue, do not describe it here.** Report it privately through [GitHub Security Advisories](https://github.com/oscharko-dev/Keiko/security/advisories/new), as [SECURITY.md](https://github.com/oscharko-dev/Keiko/blob/dev/SECURITY.md) requires. This form is public, so anything filed here is disclosed before a fix exists. The `Data loss or security concern` impact option below is for a finding whose security relevance only becomes clear later — it is not a private channel.
-
-        Do not include API keys, customer data, private screenshots, internal model endpoints, private logs, or other secrets. Redact sensitive values before submitting.
-
-        Maintainers and agents must track this finding in the public Keiko Product Delivery project. New reports start with project `Status` = `Open Issues`, `Workflow State` = `New`, and label `status: new`. When an agent claims the finding, it must set `Status` and `Workflow State` to `In Progress`, fill `Owner / Agent`, `Branch`, `Pull Request`, and keep `Human Review Required` set to `No`. While review findings or deterministic gates settle, use `Workflow State` = `PR Open` and label `status: in progress`; mark `Done` only after verified auto-merge, closure evidence, and issue closure.
+        **This form is public.** A suspected security vulnerability or data-loss issue does not belong here: report it through [private vulnerability reporting](https://github.com/oscharko-dev/Keiko/security/advisories/new) as [SECURITY.md](https://github.com/oscharko-dev/Keiko/blob/dev/SECURITY.md) describes. Never include API keys, passwords, customer data, internal endpoints or confidential screenshots.
 
   - type: input
     id: version
     attributes:
       label: Keiko version
-      description: Enter the installed Keiko version.
+      description: Shown in the footer of the Keiko window, or run `keiko --version`.
+      placeholder: e.g. 1.5.15
+    validations:
+      required: true
+
+  - type: dropdown
+    id: installation
+    attributes:
+      label: Installation
+      description: How Keiko was installed.
+      options:
+        - npm package (npm install -g @oscharko-dev/keiko)
+        - Portable archive (.zip)
+        - Windows setup (.exe)
+        - Standalone folder package
+        - npm folder package
+        - Built from source
+        - Not sure
     validations:
       required: true
 
   - type: dropdown
     id: platform
     attributes:
-      label: Platform
-      description: Select the operating system where the issue occurred.
+      label: Operating system
       options:
-        - macOS
+        - macOS (Apple silicon)
+        - macOS (Intel)
         - Windows
-        - Linux
+        - Linux (community tier)
     validations:
       required: true
 
   - type: input
-    id: browser
+    id: os_version
     attributes:
-      label: Browser
-      description: Enter the browser and version if the UI is involved.
-      placeholder: e.g. Chrome 125
+      label: Operating system version
+      placeholder: e.g. macOS 26.1, Windows 11 24H2
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Where the problem appeared.
+      options:
+        - Chat
+        - Coding Workbench
+        - Files and Editor
+        - Knowledge Pods
+        - Jira, Confluence or GitHub Pods
+        - Memory
+        - Voice
+        - Settings, models or MCP servers
+        - Installation, start or update
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: model
+    attributes:
+      label: Model and gateway type
+      description: Only when a model is involved. Name the type and model, never an endpoint address or key.
+      placeholder: e.g. Azure OpenAI gpt-4.1-mini, LiteLLM with a local Gemma model, Ollama
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Coding mode
+      description: Only for problems in a coding run.
+      options:
+        - Ask for approval
+        - Supervised workspace
+        - Full access
 
   - type: textarea
     id: summary
     attributes:
-      label: Summary
-      description: Describe the problem in one or two sentences.
+      label: What happened
+      description: One or two sentences, with the exact error text if one was shown.
     validations:
       required: true
 
@@ -52,7 +100,10 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      description: Provide the exact steps needed to reproduce the issue.
+      value: |
+        1.
+        2.
+        3.
     validations:
       required: true
 
@@ -60,7 +111,6 @@ body:
     id: expected
     attributes:
       label: Expected result
-      description: What should have happened?
     validations:
       required: true
 
@@ -68,49 +118,54 @@ body:
     id: actual
     attributes:
       label: Actual result
-      description: What happened instead?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often does it happen?
+      options:
+        - Every time
+        - Sometimes
+        - Once so far
     validations:
       required: true
 
   - type: textarea
-    id: evidence
+    id: screenshots
     attributes:
-      label: Evidence
-      description: Add redacted screenshots, console output, or logs if available.
-      placeholder: Redacted evidence only. Do not include secrets or customer data.
+      label: Screenshots or recordings
+      description: Drag files here. Crop or blur anything confidential first.
+
+  - type: textarea
+    id: diagnostic_report
+    attributes:
+      label: Diagnostic report (optional)
+      description: |
+        Helps us rebuild the problem without access to your computer. To create it, choose **Create error report** on a visible error message and then **Download report**. For a problem without an error message, run `keiko support export --incident <id>` (see the [support guide](https://github.com/oscharko-dev/Keiko/blob/dev/docs/observability/support-workspace.md)). Keiko never sends it anywhere by itself.
+
+        **What it contains.** By design the report holds no prompts, chat or file contents, paths, endpoints, credentials or personal data. It does hold technical metadata: versions, platform, process and correlation identifiers, timings, error classes, Keiko stack frames and fingerprints (hashes). That metadata can still reveal details about your setup. This issue is public, so attach the report only if you may publish it. Otherwise, write here that you have one and send it through your Keiko support or pilot contact.
+      placeholder: Drag the downloaded report file here, or leave empty.
 
   - type: dropdown
     id: user_impact
     attributes:
-      label: User impact
-      description: Select the highest observed impact.
+      label: Impact
+      description: The highest impact you observed.
       options:
-        - Degrades core workflow
-        - Degrades secondary workflow
+        - Blocks installation or startup
+        - Blocks a core workflow
+        - Degrades a core workflow
+        - Degrades a secondary workflow
         - Cosmetic or minor
-        - Data loss or security concern
     validations:
       required: true
-
-  - type: textarea
-    id: maintainer_triage
-    attributes:
-      label: Maintainer release impact triage
-      description: "Maintainers and agents only. Reporters may leave this blank."
-      value: |
-        Release-note category: 
-        Priority: 
-        User-visible change: 
-        Release-note bullet: 
-        Supported-from versions: 
-        Affected state stores: 
-        User action required and remediation: 
-        Internal-only rationale:
 
   - type: checkboxes
     id: submission_safety
     attributes:
-      label: Submission safety
+      label: Before you submit
       options:
-        - label: I have removed secrets, API keys, customer data, private endpoints, and private logs from this report.
+        - label: This report contains no secrets, API keys, customer data, internal endpoints or confidential content, and it does not describe a suspected security vulnerability.
           required: true

@@ -930,6 +930,35 @@ Publication never replaces an existing name; rename is permitted only when the f
 hard links unsupported. Any successor storage design must replace this bound atomically rather than
 remove it first.
 
+## Delivery board
+
+Planned work is tracked on the public `Keiko Product Delivery` project; every issue is added to it
+before work starts. The issue forms and the pull request template point here instead of repeating
+these rules.
+
+- **Structure.** An epic is a coordination container; executable work lives in child issues created
+  from the Feature / Task form. Every child starts with `Parent Epic: #<number>` and is linked as a
+  GitHub sub-issue of that epic, not only referenced in its body, so the board renders the epic as
+  a swimlane. Children are ordered under the epic in their implementation order; follow-up issues
+  join as sub-issues in the right place or move to another epic with a stated reason.
+- **Fields before autonomous delivery.** An epic: `Classification: Epic`, `Status: Open Epics`,
+  `Workflow State: Triaged`, `Priority: P0 Now | P1 Next | P2 Later | P3 Backlog`, positioned so
+  open epics read top to bottom in delivery order. A child: `Classification: Task`,
+  `Status: Open Issues`, `Workflow State: New` or `Triaged`, inherited or explicit `Priority`. Both:
+  `Human Review Required: No` unless an owner-only action is required.
+- **Lifecycle.** `Workflow State` is one of `New`, `Triaged`, `In Progress`, `PR Open`, `Blocked`,
+  `Waiting for User` or `Done`. When work starts, set the label `status: in progress`, set `Status`
+  and `Workflow State` to `In Progress`, and fill `Owner / Agent` and `Branch`. When the pull
+  request opens, set `Workflow State` to `PR Open` and fill `Pull Request`; it stays there, with the
+  label `status: in progress`, while review findings or gates settle. Only after merge and closure
+  evidence does the label become `status: done` and `Status` and `Workflow State` become `Done`.
+- **User findings** start as `Status: Open Issues`, `Workflow State: New`, label `status: new`.
+  Maintainers add the release-impact triage block, as a comment or in the issue body, when they
+  confirm the defect
+  ([release-impact runbook](docs/release/release-impact-runbook.md)).
+- **Closure.** An issue stays open until its implementation is merged, its review findings are
+  settled and its closure evidence is recorded; an epic stays open until every child is closed.
+
 ## Pull requests
 
 All required status checks must pass on the current pull-request head before a change can merge into

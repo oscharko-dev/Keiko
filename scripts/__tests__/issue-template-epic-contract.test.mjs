@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,9 +27,9 @@ const sharedRequirements = [
 
 const contracts = [
   {
-    heading: "## Implementation Orchestrator Revalidation Contract",
+    heading: "Implementation Orchestrator Revalidation Contract",
     name: "Epic",
-    path: join(templatesDir, "epic.md"),
+    path: join(templatesDir, "epic.yml"),
     requirements: [
       ["implementation revalidation", "Before planning and implementation, revalidate"],
       ["product and invariant boundaries", "product goals, invariants, constraints"],
@@ -39,9 +39,9 @@ const contracts = [
     ],
   },
   {
-    heading: "## Task Orchestrator Revalidation Contract",
+    heading: "Task Orchestrator Revalidation Contract",
     name: "Feature task",
-    path: join(templatesDir, "feature_task.md"),
+    path: join(templatesDir, "feature_task.yml"),
     requirements: [
       ["task revalidation", "Before sequencing, assigning, or implementing this task"],
       ["product and invariant boundaries", "product goal, invariant and constraint boundary"],
@@ -52,30 +52,92 @@ const contracts = [
   },
 ];
 
-function frontMatterFailures(text) {
-  const match = /^---\n([\s\S]*?)\n---\n/u.exec(text);
-  if (match === null) return ["malformed front matter"];
+const ELEMENT_TYPES = new Set(["markdown", "input", "textarea", "dropdown", "checkboxes"]);
+
+function nonEmptyString(value) {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+function parseForm(text) {
   try {
-    const parsed = parse(match[1] ?? "", { maxAliasCount: 0 });
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return ["malformed front matter"];
-    }
-    const missingFields = ["name", "about"].filter(
-      (field) => typeof parsed[field] !== "string" || parsed[field].trim() === "",
-    );
-    const failures = missingFields.map((field) => `malformed front matter: ${field}`);
-    const labels = parsed.labels;
-    if (
-      !Array.isArray(labels) ||
-      labels.length === 0 ||
-      labels.some((label) => typeof label !== "string" || label.trim() === "")
-    ) {
-      failures.push("malformed front matter: labels");
-    }
-    return failures;
+    const parsed = parse(text, { maxAliasCount: 0 });
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed
+      : undefined;
   } catch {
-    return ["malformed front matter"];
+    return undefined;
   }
+}
+
+function idFailures(element, where, ids) {
+  if (element.id === undefined) return [];
+  const valid = /^[a-z][a-z0-9_]*$/u.test(String(element.id)) && !ids.has(element.id);
+  ids.add(element.id);
+  return valid ? [] : [`malformed form: ${where} id`];
+}
+
+function optionFailures(element, where) {
+  if (element.type !== "dropdown" && element.type !== "checkboxes") return [];
+  const options = element.attributes?.options;
+  const optionText = (option) => (element.type === "dropdown" ? option : option?.label);
+  const valid =
+    Array.isArray(options) &&
+    options.length > 0 &&
+    options.every((option) => nonEmptyString(optionText(option)));
+  return valid ? [] : [`malformed form: ${where} options`];
+}
+
+function elementFailures(element, index, ids) {
+  const where = `element ${String(index)}`;
+  if (element === null || typeof element !== "object" || !ELEMENT_TYPES.has(element.type)) {
+    return [`malformed form: ${where} type`];
+  }
+  const attributes = element.attributes ?? {};
+  if (element.type === "markdown") {
+    return nonEmptyString(attributes.value) ? [] : [`malformed form: ${where} value`];
+  }
+  return [
+    ...(nonEmptyString(attributes.label) ? [] : [`malformed form: ${where} label`]),
+    ...idFailures(element, where, ids),
+    ...optionFailures(element, where),
+  ];
+}
+
+function formFailures(form) {
+  if (form === undefined) return ["malformed form"];
+  const failures = ["name", "description"]
+    .filter((field) => !nonEmptyString(form[field]))
+    .map((field) => `malformed form: ${field}`);
+  if (
+    !Array.isArray(form.labels) ||
+    form.labels.length === 0 ||
+    !form.labels.every(nonEmptyString)
+  ) {
+    failures.push("malformed form: labels");
+  }
+  if (!Array.isArray(form.body) || form.body.length === 0) {
+    failures.push("malformed form: body");
+    return failures;
+  }
+  const ids = new Set();
+  failures.push(...form.body.flatMap((element, index) => elementFailures(element, index, ids)));
+  return failures;
+}
+
+// GitHub omits markdown elements from the submitted issue and renders every other element as a
+// level-3 heading followed by its content, so only that text can carry a contract clause.
+function renderedIssueBody(form) {
+  return (form.body ?? [])
+    .filter((element) => element?.type !== "markdown")
+    .map((element) => {
+      const attributes = element?.attributes ?? {};
+      const content =
+        element?.type === "checkboxes"
+          ? (attributes.options ?? []).map((option) => `- [ ] ${String(option?.label)}`).join("\n")
+          : String(attributes.value ?? "");
+      return `### ${String(attributes.label)}\n\n${content}`;
+    })
+    .join("\n\n");
 }
 
 function occurrenceCount(text, value) {
@@ -103,36 +165,46 @@ function stripHtmlComments(text) {
   return sanitized;
 }
 
-function contractSection(text, heading) {
-  const sanitized = stripHtmlComments(text);
-  if (occurrenceCount(sanitized, heading) !== 1) return undefined;
-  const remainder = sanitized.slice(sanitized.indexOf(heading) + heading.length);
-  const nextSection = remainder.search(/\n## /u);
+function contractSection(body, heading) {
+  const marker = `### ${heading}\n`;
+  if (occurrenceCount(body, marker) !== 1) return undefined;
+  const remainder = body.slice(body.indexOf(marker) + marker.length);
+  const nextSection = remainder.search(/\n### /u);
   return nextSection < 0 ? remainder : remainder.slice(0, nextSection);
 }
 
 function contractFailures(contract, text) {
-  const sanitized = stripHtmlComments(text);
-  const section = contractSection(text, contract.heading);
-  const failures = section === undefined ? ["missing contract heading"] : [];
+  const form = parseForm(text);
+  const failures = formFailures(form);
+  if (form === undefined) return failures;
+  const body = stripHtmlComments(renderedIssueBody(form));
+  const section = contractSection(body, contract.heading);
+  if (section === undefined) failures.push("missing contract heading");
   const required = [...sharedRequirements, ...contract.requirements];
   failures.push(
     ...required.flatMap(([label, clause]) =>
-      occurrenceCount(sanitized, clause) === 1 && occurrenceCount(section ?? "", clause) === 1
+      occurrenceCount(body, clause) === 1 && occurrenceCount(section ?? "", clause) === 1
         ? []
         : [`missing or misplaced ${label}`],
     ),
   );
-  failures.push(...frontMatterFailures(text));
   return failures;
 }
 
-describe.each(contracts)("$name issue template contract", (contract) => {
+function withTextarea(text, label, value) {
+  const indented = value
+    .split("\n")
+    .map((line) => `        ${line}`)
+    .join("\n");
+  return `${text.trimEnd()}\n\n  - type: textarea\n    attributes:\n      label: ${label}\n      value: |\n${indented}\n`;
+}
+
+describe.each(contracts)("$name issue form contract", (contract) => {
   const text = readFileSync(contract.path, "utf8");
   const requirements = [...sharedRequirements, ...contract.requirements];
   const decoyClause = requirements[0][1];
 
-  it("accepts the canonical template", () => {
+  it("accepts the canonical form", () => {
     expect(contractFailures(contract, text)).toEqual([]);
   });
 
@@ -141,20 +213,19 @@ describe.each(contracts)("$name issue template contract", (contract) => {
   });
 
   it.each([
-    ["empty template", ""],
-    [
-      "malformed front matter",
-      text.replace(
-        /^---\n[\s\S]*?\n---\n/u,
-        '---\nname: "unterminated\nabout: valid\nlabels: valid\n---\n',
-      ),
-    ],
-    ["malformed contract", text.replace(contract.heading, "## Revalidation Notes")],
+    ["empty form", ""],
+    ["malformed form", text.replace(/^name: .*$/mu, 'name: "unterminated')],
+    ["form without labels", text.replace(/^labels: .*$/mu, "labels: []")],
+    ["malformed contract", text.replace(`label: ${contract.heading}`, "label: Revalidation Notes")],
     ["commented-out contract clause", text.replace(decoyClause, `<!-- ${decoyClause} -->`)],
     ["unclosed commented-out contract clause", text.replace(decoyClause, `<!-- ${decoyClause}`)],
-    ["contract clause outside its section", `${text.replace(decoyClause, "")}\n${decoyClause}\n`],
-    ["duplicate contract clause", `${text}\n${decoyClause}\n`],
-    ["duplicate contract heading", `${text}\n${contract.heading}\n`],
+    [
+      "contract clause outside its section",
+      withTextarea(text.replace(decoyClause, ""), "Notes", decoyClause),
+    ],
+    ["contract clause in a markdown element only", markdownOnly(text, decoyClause)],
+    ["duplicate contract clause", withTextarea(text, "Notes", decoyClause)],
+    ["duplicate contract heading", withTextarea(text, contract.heading, "- Placeholder.")],
     [
       "weakened gates",
       text.replace(
@@ -165,5 +236,53 @@ describe.each(contracts)("$name issue template contract", (contract) => {
     ["stale closeout evidence", text.replace("current-head", "previous-head")],
   ])("rejects a %s", (_label, candidate) => {
     expect(contractFailures(contract, candidate)).not.toEqual([]);
+  });
+});
+
+function markdownOnly(text, clause) {
+  const withoutClause = text.replace(clause, "");
+  return withoutClause.replace(
+    "  - type: markdown\n    attributes:\n      value: |\n",
+    `  - type: markdown\n    attributes:\n      value: |\n        ${clause}\n`,
+  );
+}
+
+describe("every issue form", () => {
+  const files = readdirSync(templatesDir).filter(
+    (file) => file.endsWith(".yml") && file !== "config.yml",
+  );
+
+  it("has no remaining Markdown issue template", () => {
+    expect(readdirSync(templatesDir).filter((file) => file.endsWith(".md"))).toEqual([]);
+  });
+
+  it.each(files)("%s is a well-formed issue form", (file) => {
+    expect(formFailures(parseForm(readFileSync(join(templatesDir, file), "utf8")))).toEqual([]);
+  });
+
+  it.each([
+    ["missing body", "name: X\ndescription: Y\nlabels: [a]\n"],
+    [
+      "unknown element type",
+      "name: X\ndescription: Y\nlabels: [a]\nbody:\n  - type: select\n    attributes:\n      label: Z\n",
+    ],
+    [
+      "duplicate id",
+      "name: X\ndescription: Y\nlabels: [a]\nbody:\n  - type: input\n    id: a\n    attributes:\n      label: A\n  - type: input\n    id: a\n    attributes:\n      label: B\n",
+    ],
+    [
+      "dropdown without options",
+      "name: X\ndescription: Y\nlabels: [a]\nbody:\n  - type: dropdown\n    id: a\n    attributes:\n      label: A\n      options: []\n",
+    ],
+  ])("rejects a form with a %s", (_label, candidate) => {
+    expect(formFailures(parseForm(candidate))).not.toEqual([]);
+  });
+
+  it("keeps blank issues disabled and the private security route first", () => {
+    const config = parse(readFileSync(join(templatesDir, "config.yml"), "utf8"));
+    expect(config.blank_issues_enabled).toBe(false);
+    expect(config.contact_links[0].url).toBe(
+      "https://github.com/oscharko-dev/Keiko/security/advisories/new",
+    );
   });
 });
