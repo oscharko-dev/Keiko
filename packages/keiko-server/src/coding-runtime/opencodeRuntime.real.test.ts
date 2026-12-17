@@ -806,18 +806,26 @@ function captureGatewayRequestSummary(
   let bytes = 0;
   // Every body the gateway itself admits is summarized, so a request near the bound is counted too.
   const captureLimit = profileInputBounds().maxRequestBytes;
-  req.on("data", (chunk: Buffer) => {
-    if (bytes >= captureLimit) return;
-    const value = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+  // The route reads the body only after an asynchronous intake step (#4698). A `data` listener would
+  // start the stream at once and leave the route an empty body, so events are observed as they pass.
+  const observe = (event: string | symbol, chunk: unknown): void => {
+    if (event === "end") {
+      const summary = gatewayRequestSummary(Buffer.concat(chunks));
+      summaries.push(
+        `authorization=${String(req.headers.authorization === `Bearer ${MODEL_CAPABILITY}`)}:${summary}`,
+      );
+      return;
+    }
+    if (event !== "data" || bytes >= captureLimit) return;
+    const value = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
     bytes += value.length;
     chunks.push(value);
-  });
-  req.once("end", () => {
-    const summary = gatewayRequestSummary(Buffer.concat(chunks));
-    summaries.push(
-      `authorization=${String(req.headers.authorization === `Bearer ${MODEL_CAPABILITY}`)}:${summary}`,
-    );
-  });
+  };
+  const emit = req.emit.bind(req);
+  req.emit = (event: string | symbol, ...args: unknown[]): boolean => {
+    observe(event, args[0]);
+    return emit(event, ...args);
+  };
 }
 
 function captureGatewayTerminalFrames(
