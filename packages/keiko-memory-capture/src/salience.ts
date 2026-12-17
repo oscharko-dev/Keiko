@@ -1361,9 +1361,11 @@ function outcomeForItem(
   return reasoned === undefined ? admittedOutcome(item, index, turn, accepted) : reasoned;
 }
 
-function followsColon(fact: AdmittedFact): boolean {
+// The state the model names, unless the change is told after a colon and may be someone else's
+// ("From the forum: I moved …").
+function toldState(fact: AdmittedFact): string | null {
   const end = fact.sentence.indexOf(fact.evidence) + fact.evidence.length;
-  return /:\s/u.test(fact.sentence.slice(0, end));
+  return /:\s/u.test(fact.sentence.slice(0, end)) ? null : fact.item.state;
 }
 
 function admittedOutcome(
@@ -1383,8 +1385,7 @@ function admittedOutcome(
     ...(comparable ? { related } : {}),
     known: turn.known.filter((known) => comparableFact(fact, known)),
     remark: sentenceBefore(turn.sentences, fact.evidence),
-    // A change told after a colon may be someone else's ("From the forum: I moved …").
-    state: followsColon(fact) ? null : item.state,
+    state: toldState(fact),
   });
   if (fact.subjectless && decision.kind !== "supersede") {
     turn.drop("no-first-person");

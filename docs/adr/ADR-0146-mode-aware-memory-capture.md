@@ -441,8 +441,10 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   ("früher", "used to"), a past habit ("I lived …"), something weighed or planned ("I thought about
   …", "Ich habe überlegt …"), a change of childhood and one under a condition gain nothing from it.
   With the label `update` or `contradiction` a completed change replaces the named fact (basis
-  `completed-change`) only when its state differs from that fact in a number or a one-at-a-time
-  value and the new value stands in the person's own words. What is stored is always the person's
+  `completed-change`) only when the state and the person's own words agree on one new value: the
+  words tell a move to it ("moved to", "nach … gezogen"), a new employer ("joined", "bei …
+  angefangen") or a number reached together with what it counts ("reached 132 points"). An event that
+  merely shares the value ("I visited Hamburg") ends nothing. What is stored is always the person's
   wording, never the model's state. A denied or coming change, an addition ("also") and words after
   a colon replace nothing; both facts then stand. An answer without the field is read by its words
   alone.

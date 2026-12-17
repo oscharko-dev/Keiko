@@ -875,6 +875,12 @@ describe("extractSalientMemories", () => {
         "Mein Highscore liegt bei 124 Punkten",
       ],
       ["Ich bin nach Hamburg gezogen.", "Ich wohne in Hamburg", "Ich wohne in Berlin"],
+      [
+        "Letzte Woche habe ich bei Initech angefangen.",
+        "Ich arbeite bei Initech",
+        "Ich arbeite bei Globex",
+      ],
+      ["I've recently relocated to New York.", "I live in New York", "I live in Berlin"],
     ])("own completed change: %s", async (said, restated, before) => {
       const words = said.slice(0, -1);
       const [learned] = await learn(said, [fact(words, words, { ...changed, state: restated })], {
@@ -917,10 +923,33 @@ describe("extractSalientMemories", () => {
       expect(outcomes).toEqual([]);
     });
 
+    it.each([
+      ["an event that shares the number", "I saw 132 points on the board."],
+      ["another thing counted", "I reached 132 km."],
+      ["a number without what it counts", "I reached 132."],
+      ["another number", "I reached 130 points."],
+    ])("%s ends no known number: %s", async (_name, said) => {
+      const words = said.slice(0, -1);
+      const state = "My high score is 132 points";
+      const outcomes = await learn(said, [fact(words, words, { ...changed, state })], {
+        knownFacts: known("My high score is 124 points"),
+      });
+      expect(outcomes.filter((one) => JSON.stringify(one).includes('"supersede"'))).toEqual([]);
+    });
+
     // Each of these may stand beside the known fact; none may end it, although the model restates it
     // as a new residence.
     it.each([
       ["an unrelated event", "I bought a car.", "I live in Hamburg", changed],
+      ["a visit", "I visited Hamburg.", "I live in Hamburg", changed],
+      ["a purchase", "I bought a flat in Hamburg.", "I live in Hamburg", changed],
+      ["a German visit", "Ich habe Hamburg besucht.", "I live in Hamburg", changed],
+      [
+        "another person moved",
+        "I helped Anna, who moved to Hamburg.",
+        "I live in Hamburg",
+        changed,
+      ],
       ["an addition", "I also moved to Hamburg.", "I live in Hamburg", changed],
       ["a denied change", "I have not moved to Hamburg.", "I do not live in Hamburg", changed],
       ["a change in progress", "I am moving to Hamburg.", "I live in Hamburg", changed],

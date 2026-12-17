@@ -506,22 +506,92 @@ function statesChange(body: string, evidence: string, knownBody: string): boolea
   return factWords(body).filter((word) => hasWord(known, word)).length >= MIN_CLAUSE_WORDS;
 }
 
+// How the person tells that one of the values a person has only one of changed, for the slots above at
+// the same place: "joined Initech", "bei Initech angefangen", "moved to Hamburg", "nach Hamburg
+// gezogen". An event that merely names the value ("I visited Hamburg") is none of these. A slot
+// without a pattern changes only by a stated value of its own.
+// The person is always the one who did it: "I helped Anna, who moved to Hamburg" tells of Anna.
+const I_DID = String.raw`(?:^|[^\p{L}])i(?:['’]ve)?\s+(?:(?:have|finally|just|now|recently)\s+){0,2}`;
+const ICH_HABE = String.raw`(?:^|[^\p{L}])(?:ich\s+(?:bin|habe?)|(?:bin|habe?)\s+ich)\s+(?:[^,;:.!?]{0,100}?\s)??`;
+const VALUE_BETWEEN = String.raw`(\S[^,;:.!?]{0,100}?)\s+`;
+
+function changePattern(...parts: readonly string[]): RegExp {
+  return new RegExp(parts.join(""), "u");
+}
+
+const EMPLOYER_CHANGE_RES: readonly RegExp[] = [
+  changePattern(I_DID, String.raw`(?:joined|started\s+(?:working\s+)?(?:at|with|for))\s+(\S.*)$`),
+  changePattern(
+    ICH_HABE,
+    String.raw`bei\s+`,
+    VALUE_BETWEEN,
+    String.raw`(?:angefangen|begonnen|eingestiegen)(?!\p{L})`,
+  ),
+];
+const HOME_CHANGE_RES: readonly RegExp[] = [
+  changePattern(I_DID, String.raw`(?:moved|relocated)\s+(?:back\s+)?to\s+(\S.*)$`),
+  changePattern(ICH_HABE, String.raw`nach\s+`, VALUE_BETWEEN, String.raw`(?:um)?gezogen(?!\p{L})`),
+];
+const SLOT_CHANGE_RES: readonly (readonly RegExp[])[] = [
+  EMPLOYER_CHANGE_RES,
+  EMPLOYER_CHANGE_RES,
+  HOME_CHANGE_RES,
+  HOME_CHANGE_RES,
+];
+// A number the person brought about themself: "reached 132 points", "132 Punkte erreicht".
+const NUMBER_CHANGE_RES: readonly RegExp[] = [
+  changePattern(I_DID, String.raw`(?:reached|scored|achieved|attained|hit)\s+(\S.*)$`),
+  changePattern(ICH_HABE, VALUE_BETWEEN, String.raw`(?:erreicht|erzielt|geschafft)(?!\p{L})`),
+];
+
+// The words each pattern reads as the new value, up to where the next phrase begins.
+function changedValues(evidence: string, patterns: readonly RegExp[]): readonly string[][] {
+  const normalized = `${normalizeMemoryText(evidence)} `;
+  return patterns.flatMap((pattern) => {
+    const value = pattern.exec(normalized)?.[1];
+    if (value === undefined) return [];
+    const end = VALUE_END_RE.exec(value);
+    return [[...factWordSequence(end === null ? value : value.slice(0, end.index))]];
+  });
+}
+
+// A changed number counts with what it counts: "reached 5 km" says nothing about 124 points.
+function reachesNumber(evidence: string, state: string, knownBody: string): boolean {
+  if (compareFacts(state, knownBody) !== "number-changed") return false;
+  const words = factWords(state);
+  const changed = unmatched(words, factWords(knownBody));
+  return changedValues(evidence, NUMBER_CHANGE_RES).some((value) =>
+    changed.every((number) => {
+      const at = value.findIndex((word) => sameFactWord(word, number));
+      const counted = value[at + 1];
+      return at !== -1 && counted !== undefined && hasWord(words, counted);
+    }),
+  );
+}
+
+function changesSlot(evidence: string, state: string, knownBody: string): boolean {
+  const before = slotValues(knownBody);
+  return slotValues(state).some((value, index) => {
+    const known = before[index];
+    if (value === undefined || known === undefined || sameWords(value, known)) return false;
+    return (
+      value.length > 0 &&
+      changedValues(evidence, SLOT_CHANGE_RES[index] ?? []).some((told) =>
+        value.every((word) => hasWord(told, word)),
+      )
+    );
+  });
+}
+
 // "I just reached 132 points" ends "My high score is 124 points" and "I moved to Hamburg" ends "I live
-// in Berlin", although the words share little. The model restates the new state in the known fact's
-// words ("I live in Hamburg"); that state counts only when it differs from the known fact in a
-// number or a one-at-a-time value, and that value stands in the person's own words (#4792).
+// in Berlin", although the words share little. Two things must agree (#4792): the model states what is
+// true now in the known fact's words ("I live in Hamburg"), and the person's own words tell the change
+// of that very value. A mere event that shares the value ("I visited Hamburg") ends nothing.
 function completesChange(input: FactRelationInput, knownBody: string): boolean {
   const { evidence, state } = input;
   if (state === undefined || state === null) return false;
   if (isNegated(evidence) || !canTellCompletedChange(evidence)) return false;
-  const comparison = compareFacts(state, knownBody);
-  const changes =
-    comparison === "number-changed" ||
-    (comparison === "slot-changed" && singleValueChanged(state, knownBody));
-  const said = factWords(evidence);
-  return (
-    changes && unmatched(factWords(state), factWords(knownBody)).every((w) => hasWord(said, w))
-  );
+  return reachesNumber(evidence, state, knownBody) || changesSlot(evidence, state, knownBody);
 }
 
 function labelledChange(input: FactRelationInput, related: KnownFact): FactRelationDecision | null {

@@ -73,6 +73,8 @@ describe("resolveWindowsUrlOpener", () => {
     "https://127.0.0.1:1983/",
     "http://example.com:1983/",
     "http://127.0.0.2:1983/",
+    "http://127.0.0.1.example.com/",
+    "http://127.0.0.1@example.com/",
     "calc.exe",
     String.raw`\\host\share\x.exe`,
     "file:///C:/x.html",
@@ -81,7 +83,13 @@ describe("resolveWindowsUrlOpener", () => {
     expect(() => resolveWindowsUrlOpener(url, ENV)).toThrow("windows-url-opener-url-invalid");
   });
 
-  it.each(["http://127.0.0.1:1983", "http://localhost:1983/", URL])("admits %j", (url) => {
+  it.each([
+    "http://127.0.0.1:1983",
+    "http://localhost:1983/",
+    // Port 80 disappears when the pairing URL is normalized.
+    "http://127.0.0.1/#keiko-app-session=x",
+    URL,
+  ])("admits %j", (url) => {
     expect(resolveWindowsUrlOpener(url, ENV).stdin).toBe(`${url}\n`);
   });
 });

@@ -91,6 +91,7 @@ interface ScriptedItem {
   readonly type?: string;
   readonly relation?: string;
   readonly related?: number | null;
+  readonly state?: string | null;
   readonly decision?: {
     readonly status: string;
     readonly option: string;
@@ -412,6 +413,26 @@ describe("a changed fact replaces the older one", () => {
       expect(recordsWith(vault, ctx, "superseded").map((record) => record.body)).toEqual([older]);
     },
   );
+
+  // #4792, through the vault: the person's own completed change ends the older home; an event that
+  // merely names the same place leaves it, whatever the model states.
+  it.each([
+    ["a move", "I moved to Hamburg", true],
+    ["a visit", "I visited Hamburg", false],
+  ])("%s decides about the stored home", async (_name, said, replaces) => {
+    const vault = makeVault();
+    const ctx = context();
+    const home = "I live in Berlin";
+    await say(vault, ctx, home, [stated(home)]);
+    await say(vault, ctx, said, [
+      { body: said, type: "fact", relation: "update", related: 1, state: "I live in Hamburg" },
+    ]);
+
+    expect([...liveBodies(vault, ctx)].sort()).toEqual(replaces ? [said] : [home, said].sort());
+    expect(recordsWith(vault, ctx, "superseded").map((record) => record.body)).toEqual(
+      replaces ? [home] : [],
+    );
+  });
 
   it("leaves two alike statements about different things standing, whatever the model says", async () => {
     const vault = makeVault();
