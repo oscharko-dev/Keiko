@@ -37,6 +37,8 @@ import {
   handleGitDiff,
   handleGitStructuredDiff,
   handleGitStatus,
+  deadlineBoundGitRunner,
+  GIT_HTTP_READ_DEADLINE_MS,
   platformGitPath,
   readBoundedSnapshotBytes,
   rethrowSnapshotPathError,
@@ -131,6 +133,59 @@ beforeEach(async () => {
 afterEach(async () => {
   store.close();
   await rm(root, { recursive: true, force: true });
+});
+
+describe("one deadline for a whole Git read (#4795)", () => {
+  it("gives each run the time left and settles a run after the deadline without starting Git", async () => {
+    let clock = 0;
+    const runner = vi.fn<GitProcessRunner>(() => Promise.resolve(ok("")));
+    const bounded = deadlineBoundGitRunner(runner, 1_000, () => clock);
+    await bounded(["status"], { cwd: root, maxBytes: 64, timeoutMs: 30_000, stallTimeoutMs: 5 });
+    clock = 900;
+    await bounded(["rev-parse"], { cwd: root, maxBytes: 64, timeoutMs: 30_000 });
+    clock = 1_000;
+    const spent = await bounded(["diff"], { cwd: root, maxBytes: 64, timeoutMs: 30_000 });
+
+    expect(runner).toHaveBeenCalledTimes(2);
+    expect(runner.mock.calls[0]?.[1]).toMatchObject({
+      timeoutMs: 1_000,
+      stallTimeoutMs: undefined,
+    });
+    expect(runner.mock.calls[1]?.[1]).toMatchObject({ timeoutMs: 100 });
+    expect(spent).toMatchObject({ exitCode: null, timedOut: true, truncated: true });
+  });
+
+  it("bounds a status read by the route deadline even when a longer run timeout is configured", async () => {
+    const runner = vi
+      .fn<GitProcessRunner>(() => Promise.resolve(ok("")))
+      .mockResolvedValueOnce(ok(`${root}\n`))
+      .mockResolvedValueOnce(ok(`${root}\n`))
+      .mockResolvedValueOnce(ok("## main\0"));
+    const base = deps(runner);
+    const result = await handleGitStatus(ctx(`/api/git/status?root=${encodeURIComponent(root)}`), {
+      ...base,
+      gitRouteOptions: { ...base.gitRouteOptions, timeoutMs: 10 * GIT_HTTP_READ_DEADLINE_MS },
+    });
+
+    expect(result.status).toBe(200);
+    expect(runner.mock.calls.length).toBeGreaterThan(0);
+    for (const [, options] of runner.mock.calls) {
+      expect(options.timeoutMs).toBeLessThanOrEqual(GIT_HTTP_READ_DEADLINE_MS);
+    }
+  });
+
+  it("answers a status read whose deadline is spent as unavailable without starting Git", async () => {
+    const runner = vi.fn<GitProcessRunner>(() => Promise.resolve(ok("")));
+    const base = deps(runner);
+    const result = await handleGitStatus(ctx(`/api/git/status?root=${encodeURIComponent(root)}`), {
+      ...base,
+      gitRouteOptions: { ...base.gitRouteOptions, readDeadlineMs: 0 },
+    });
+
+    expect(runner).not.toHaveBeenCalled();
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ available: false });
+  });
 });
 
 describe("GET /api/git/status", () => {

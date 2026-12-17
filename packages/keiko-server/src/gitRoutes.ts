@@ -105,6 +105,12 @@ const DEFAULT_DIFF_MAX_BYTES = 128 * 1024;
 export const DEFAULT_MAX_CHANGES = 500;
 // Long enough for a healthy read on a stalled machine; it only ends a Git that hangs.
 const DEFAULT_TIMEOUT_MS = 30_000;
+/**
+ * Bound of one whole HTTP Git read (status, branches, blame, history, remotes): every Git run the
+ * read makes shares it, so a read of several runs can no longer add one per-run timeout after the
+ * other and leave Files waiting for minutes (#4795). The client gives up shortly after it.
+ */
+export const GIT_HTTP_READ_DEADLINE_MS = 60_000;
 
 export interface GitRouteOptions {
   readonly runner?: GitProcessRunner | undefined;
@@ -112,6 +118,12 @@ export interface GitRouteOptions {
   readonly maxDiffBytes?: number | undefined;
   readonly maxChanges?: number | undefined;
   readonly timeoutMs?: number | undefined;
+  /**
+   * Bound shared by every Git run of one read, counted from the moment its options are normalized.
+   * Each run gets the smaller of `timeoutMs` and the time left; once it is spent, a run settles as
+   * timed out without starting Git.
+   */
+  readonly readDeadlineMs?: number | undefined;
   readonly abortSignal?: AbortSignal | undefined;
   /** Optional deterministic observation seam for concurrent snapshot-read verification. */
   readonly snapshotReadObserver?: (() => Promise<void> | void) | undefined;
@@ -222,9 +234,10 @@ export function optionsWithDefaults(
   correlationId: string | undefined,
 ): NormalizedGitRouteOptions {
   const runner = options?.runner ?? defaultGitProcessRunner;
+  const readDeadlineMs = options?.readDeadlineMs;
   return {
     runner: observedGitRunner(
-      runner,
+      readDeadlineMs === undefined ? runner : deadlineBoundGitRunner(runner, readDeadlineMs),
       options?.activityLog ?? processServerLogSink(),
       correlationId,
     ),
@@ -473,6 +486,38 @@ export function gitHttpReadRequest(ctx: RouteContext, deps: UiHandlerDeps): GitR
   };
 }
 
+const DEADLINE_SPENT_RESULT: GitProcessResult = {
+  exitCode: null,
+  signal: null,
+  stdout: "",
+  stderr: "",
+  truncated: true,
+  timedOut: true,
+  aborted: false,
+};
+
+/**
+ * Shares one deadline across every run made through the returned runner. A read's runs all go
+ * through `optionsWithDefaults(...).runner`, so this is the one place the whole read is bounded.
+ */
+export function deadlineBoundGitRunner(
+  runner: GitProcessRunner,
+  deadlineMs: number,
+  now: () => number = (): number => performance.now(),
+): GitProcessRunner {
+  const deadline = now() + deadlineMs;
+  return async (args, options): Promise<GitProcessResult> => {
+    const remaining = Math.floor(deadline - now());
+    if (remaining <= 0) return DEADLINE_SPENT_RESULT;
+    // A silence-bounded run ignores `timeoutMs`; a read never uses one, and none may outlive it.
+    return runner(args, {
+      ...options,
+      stallTimeoutMs: undefined,
+      timeoutMs: Math.min(options.timeoutMs, remaining),
+    });
+  };
+}
+
 export function gitHttpReadHandler(
   read: (
     ctx: GitReadRequest,
@@ -480,8 +525,13 @@ export function gitHttpReadHandler(
     options?: GitRouteOptions,
   ) => Promise<RouteResult>,
 ): (ctx: RouteContext, deps: UiHandlerDeps, options?: GitRouteOptions) => Promise<RouteResult> {
-  return (ctx, deps, options): Promise<RouteResult> =>
-    read(gitHttpReadRequest(ctx, deps), deps, options);
+  return (ctx, deps, options): Promise<RouteResult> => {
+    const supplied = options ?? deps.gitRouteOptions;
+    return read(gitHttpReadRequest(ctx, deps), deps, {
+      ...supplied,
+      readDeadlineMs: supplied?.readDeadlineMs ?? GIT_HTTP_READ_DEADLINE_MS,
+    });
+  };
 }
 
 const WHITESPACE = /\s/u;
