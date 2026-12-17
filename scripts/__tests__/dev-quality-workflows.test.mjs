@@ -410,12 +410,21 @@ describe("dev quality workflows", () => {
     expect(uiJob).toContain("run: npm run check:perf-evidence\n");
   });
 
-  it("reports tool-catalog drift nightly and judges it again when the release tarball is staged", () => {
+  // #4808: a dev push reuses the pull request's `ui` evidence (ADR-0178), so the release tarball
+  // stage is the one place where every committed-evidence pin blocks.
+  it("reports performance drift nightly and blocks the release tarball on every pin", () => {
     expect(nightlyPerfEvidence).toContain("npm run --silent check:tool-catalog-performance");
     expect(nightlyPerfEvidence).toContain("steps.tool-catalog-drift.outcome == 'failure'");
     expect(packageJson.scripts["arch:check"]).not.toContain("check:tool-catalog-performance");
     for (const script of ["prepack", "prepublishOnly"]) {
-      expect(packageJson.scripts[script]).toContain("npm run check:tool-catalog-performance");
+      for (const pin of [
+        "npm run check:tool-catalog-performance",
+        "npm run check:perf-evidence:editor",
+        "npm run check:perf-evidence:workspace",
+        "npm run check:perf-evidence:coding-runtime",
+      ]) {
+        expect(packageJson.scripts[script]).toContain(pin);
+      }
     }
   });
 
@@ -477,19 +486,10 @@ describe("dev quality workflows", () => {
     expect(performanceStep).not.toContain("rm -f docs/release/1209-perf-evidence.json");
     expect(performanceStep).toContain("rm -f docs/release/1580-workspace-perf-evidence.json");
     expect(performanceStep).toContain("npm run test:e2e:workspace-perf");
-    // #4808: committed evidence is judged on push and dispatch only, never on a pull request.
-    expect(evidenceStep).toContain("Validate tool-catalog performance evidence");
-    expect(evidenceStep).toContain("npm run check:tool-catalog-performance");
-    expect(evidenceStep).toContain(
-      "if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}",
-    );
-    expect(evidenceStep).not.toContain("npm run check:perf-evidence:editor");
-    expect(evidenceStep).not.toContain("npm run check:perf-evidence:workspace");
-    expect(evidenceStep).not.toContain("pull_request");
-    expect(evidenceStep).toContain("Validate coding runtime performance evidence");
-    expect(uiJob.indexOf("Validate tool-catalog performance evidence")).toBeLessThan(
-      uiJob.indexOf("Install Playwright browser"),
-    );
+    // #4808: no committed-evidence pin runs in this job before its functional checks; prepack
+    // blocks the release on all four instead.
+    expect(evidenceStep).not.toContain("check:tool-catalog-performance");
+    expect(evidenceStep).not.toContain("check:perf-evidence:");
     expect(freshnessStep).toContain(
       "if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}",
     );

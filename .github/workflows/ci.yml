@@ -2122,24 +2122,13 @@ jobs:
         uses: ./.github/actions/setup-sandbox-isolation
       - name: Build internal packages so contracts dist resolves for UI tsc
         run: npm run build:packages
-      # Committed performance evidence is judged after integration, not on pull requests (#4808,
-      # owner decision 2026-12-17). The pins compare committed documents with a file-granular
-      # toolchain digest and measure nothing on a hosted runner; on pull requests they were the
-      # most frequent red `ui` step and forced reference-machine re-measurements mid-review. On a
-      # push to dev the base ref is empty, so the toolchain digest is evaluated unconditionally,
-      # and `ui` is a release-required check: drift still blocks the release. The nightly lane
-      # reports it earlier, and `prepack` judges the tool-catalog evidence again when the release
-      # tarball is staged.
-      - name: Validate tool-catalog performance evidence
-        if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
-        run: npm run check:tool-catalog-performance
-      - name: Validate coding runtime performance evidence
-        if: >-
-          (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-          && hashFiles('docs/release/2952-coding-runtime-calibration.json',
-          'docs/release/2952-coding-runtime-perf-evidence.json',
-          'scripts/coding-runtime-performance-budget.json') != ''
-        run: npm run check:perf-evidence:coding-runtime
+      # Committed performance evidence no longer blocks pull requests (#4808, owner decision
+      # 2026-12-17). The pins compare committed documents with a file-granular toolchain digest and
+      # measure nothing on a hosted runner; on pull requests they were the most frequent red `ui`
+      # step and forced reference-machine re-measurements mid-review. A push to dev usually reuses
+      # this job's pull-request evidence (ADR-0178), so the pins are not judged there either: the
+      # nightly lane reports drift, and `prepack` blocks the release on it when the release tarball
+      # is staged.
       - name: Security audit UI dependencies (moderate and above)
         # Same shipped-graph scope as the audit in the build job; the UI's dev toolchain (eslint,
         # next lint plugins) is not part of the static export this job builds.

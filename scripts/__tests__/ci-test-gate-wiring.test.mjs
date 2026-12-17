@@ -324,9 +324,10 @@ describe("CI test/gate wiring guard", () => {
   });
 
   it("refreshes workspace evidence without replacing the immutable D12 comparison", () => {
+    const uiStart = ci.indexOf("\n  ui:\n");
     const evidenceStep = ci.slice(
-      ci.indexOf("      - name: Validate tool-catalog performance evidence"),
-      ci.indexOf("      - name: Security audit UI dependencies"),
+      uiStart,
+      ci.indexOf("      - name: Security audit UI dependencies", uiStart),
     );
     const performanceStep = ci.slice(
       ci.indexOf("      - name: Refresh workspace performance evidence"),
@@ -335,19 +336,16 @@ describe("CI test/gate wiring guard", () => {
     expect(performanceStep).toContain("npm run test:e2e:workspace-perf");
     expect(performanceStep).not.toContain("npm run test:e2e:editor-perf");
     expect(performanceStep).not.toContain("rm -f docs/release/1209-perf-evidence.json");
-    // #4808 (owner decision 2026-12-17): committed performance evidence is judged after
-    // integration, where `ui` is release-required, never on pull requests or merge groups.
-    expect(evidenceStep).toContain("npm run check:tool-catalog-performance");
-    expect(evidenceStep).toContain("npm run check:perf-evidence:coding-runtime");
-    expect(evidenceStep).not.toContain("npm run check:perf-evidence:editor");
-    expect(evidenceStep).not.toContain("npm run check:perf-evidence:workspace");
-    expect(evidenceStep).not.toContain("pull_request");
-    expect(evidenceStep).not.toContain("merge_group");
-    expect(
-      evidenceStep.match(
-        /github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'/gu,
-      ),
-    ).toHaveLength(2);
+    // #4808 (owner decision 2026-12-17): no committed-evidence pin runs before the functional UI
+    // checks any more; the release tarball stage (prepack) blocks on all four.
+    for (const pin of [
+      "npm run check:tool-catalog-performance",
+      "npm run check:perf-evidence:coding-runtime",
+      "npm run check:perf-evidence:editor",
+      "npm run check:perf-evidence:workspace",
+    ]) {
+      expect(evidenceStep).not.toContain(pin);
+    }
     expect(performanceStep).toContain("npm run check:perf-evidence\n");
     expect(ci.indexOf("Validate tool-catalog performance evidence")).toBeLessThan(
       ci.indexOf("Install Playwright browser"),

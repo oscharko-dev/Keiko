@@ -37,7 +37,7 @@ Existing linked decisions and executable gates remain the source to check before
   proof, turning CI red. Style components with **component-scoped classes** (e.g. `.cmp-*`), not
   by extending global CSS. See [`docs/design-system/`](docs/design-system/).
 - **Editor perf evidence does not need an in-flight regeneration — except for toolchain edits.**
-  The pull-request gate validates evidence integrity + budgets only (ADR-0139 D10), and since
+  The release-stage gate (prepack, #4808) validates evidence integrity + budgets only (ADR-0139 D10), and since
   ADR-0156 D2 it asks the toolchain-freshness question only of a diff that actually touches
   `D12_MEASUREMENT_TOOLCHAIN_PATHS`. Regenerate in-flight (`npm run perf:evidence:regen`) when
   your diff touches a path listed in that set — changing the ruler requires re-measuring with it.

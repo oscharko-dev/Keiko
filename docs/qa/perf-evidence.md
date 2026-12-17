@@ -2,7 +2,7 @@
 
 The committed performance evidence documents live in `docs/release/`:
 
-| Document                                 | Content                                                               | PR-time validation                           |
+| Document                                 | Content                                                               | Judged by (release stage, nightly)           |
 | ---------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------- |
 | `1209-perf-evidence.json`                | Immutable D12 baseline/candidate paired performance comparison        | `npm run check:perf-evidence:editor`         |
 | `1209-bundle-evidence.json`              | Editor release bundle measurement (B1/B2/B3) of the production export | `npm run check:editor-release-evidence`      |
@@ -15,10 +15,10 @@ The committed performance evidence documents live in `docs/release/`:
 ## When evidence must be regenerated
 
 Never on a pull request (ADR-0139 D10, amended by #4808). Committed evidence is judged after
-integration: the release-required `ui` job on the push to `dev` runs the integrity and toolchain
-checks for every target (`check:perf-evidence`, `check:perf-evidence:coding-runtime`,
-`check:tool-catalog-performance`), `prepack` judges the tool-catalog evidence again when the release
-tarball is staged, and `nightly-perf-evidence` reports drift first. The integrity check validates
+integration: `prepack` runs the integrity and toolchain checks for every target
+(`check:perf-evidence:editor`, `check:perf-evidence:workspace`,
+`check:perf-evidence:coding-runtime`, `check:tool-catalog-performance`) when the release tarball is
+staged and blocks the release on drift, and `nightly-perf-evidence` reports drift first. The integrity check validates
 canonical structure, budgets, stamps, the pinned-baseline anchor, and the measurement-toolchain
 digest, and deliberately does **not** require the recorded source tree, lockfile, or working tree to
 match HEAD. Per-PR performance protection comes from the deterministic bundle gates
@@ -139,7 +139,7 @@ legacy native profile, the shipped OpenCode V2 managed profile (including closed
 projection), and a 300-tool synthetic profile, the largest stable fixture below the
 producer's 262,144-byte catalog bound. A separate 320-tool fixture must be rejected with
 `input-bound`. Each case retains two warmups and then thirty samples. Lookup work is bounded by
-6,000 comparisons per sample, so the normal pull-request gate proves complete work without using a
+6,000 comparisons per sample, so the release-stage gate proves complete work without using a
 host-dependent timeout as a performance threshold.
 
 The initial committed ceiling uses the same percentile and derivation policy as the native
