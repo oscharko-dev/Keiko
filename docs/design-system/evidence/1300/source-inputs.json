@@ -25,6 +25,7 @@
   "packages/keiko-ui/src/app/memoriaviva/components/MemoryEnablementControl.module.css",
   "packages/keiko-ui/src/app/memoriaviva/components/MemoryList.module.css",
   "scripts/lib/css-rendered-evidence.mjs",
+  "scripts/lib/compare-strings.mjs",
   "scripts/lib/design-evidence-sources.mjs",
   "scripts/lib/host-executable.mjs",
   "scripts/lib/ui-browser-evidence.mjs",

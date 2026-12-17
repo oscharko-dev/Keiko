@@ -60,7 +60,7 @@
     },
     {
       "path": "docs/design-system/evidence/1300/source-inputs.json",
-      "sha256": "66a2a3f0a5cbd3a63a54f00ad1d1f2cf49966cf97569f4a5b0988836954ae90a"
+      "sha256": "d2e905b9be32eb4774300958fca3489f3d226b64b104f4a76873f6755f42f2ec"
     },
     {
       "path": "package-lock.json",
@@ -107,8 +107,12 @@
       "sha256": "a6b9b6b82aab0067d8cfc0c73a4338190e7a22ce06348f1efa2491d1f9d8467b"
     },
     {
+      "path": "scripts/lib/compare-strings.mjs",
+      "sha256": "08d572a01747974d1c7b142d81dee39859faca4292a9c45025e5679220795bdb"
+    },
+    {
       "path": "scripts/lib/design-evidence-sources.mjs",
-      "sha256": "a507c80bf1be68db1230bcb782c1f16db36e9f9894e2ea806b7afd28ed951546"
+      "sha256": "4adf45caba94400c5d202c549057933a229040ab58e51bb4ee46ec5ebe25b612"
     },
     {
       "path": "scripts/lib/host-executable.mjs",

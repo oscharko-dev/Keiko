@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { compareStrings } from "./compare-strings.mjs";
 import sourcePaths from "../../docs/design-system/evidence/1300/source-inputs.json" with { type: "json" };
 
 // The #1300 proofs are rendered screenshots, computed styles and axe results. A manifest input
@@ -30,8 +31,10 @@ const TRANSITIVE_SECTIONS = ["dependencies", "optionalDependencies", "peerDepend
 function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (value !== null && typeof value === "object") {
-    const keys = Object.keys(value).sort((left, right) => left.localeCompare(right));
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
+    // Code-unit order: a locale-aware comparator would make the hash depend on the host locale.
+    const keys = Object.keys(value).sort(compareStrings);
+    const members = keys.map((key) => JSON.stringify(key) + ":" + canonicalJson(value[key]));
+    return `{${members.join(",")}}`;
   }
   return JSON.stringify(value);
 }
@@ -134,7 +137,7 @@ export function renderClosureProjection(text) {
     seen.set(path, closureRecord(path, entry));
     pending.push(...requiredPaths(packages, path, entry));
   }
-  return canonicalJson([...seen.keys()].sort().map((path) => seen.get(path)));
+  return canonicalJson([...seen.keys()].sort(compareStrings).map((path) => seen.get(path)));
 }
 
 export function designEvidenceSourceHashes(root) {
