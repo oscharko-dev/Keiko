@@ -144,6 +144,14 @@ describe("MemoriaViva recall in a native Coding run", () => {
 
   it.each([
     ["Could you explain Go, then summarize the trade-offs?", []],
+    [
+      "CI means customer interview in this doc. The CI pipeline has three candidates this week. Check Prettier.",
+      PROJECT_FACT_BODY,
+    ],
+    [
+      "CI means customer interview in our research notes. How do we run CI when GitHub Actions starts the release workflow?",
+      [],
+    ],
     ["Warum haben wir Go gewählt?", []],
     ["Go is slow here.", []],
     ["Go env GOPATH prints the workspace location.", []],
