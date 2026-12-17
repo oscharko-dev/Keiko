@@ -24,7 +24,7 @@
 
 /* 320 x 240 at 1x: the scene keeps that 4:3 box and shrinks with the window's width and height. */
 .cmpAvatarScene[data-avatar-scene="workspace"] .cmpAvatarImage {
-  width: min(20rem, calc(100vw - 64px), calc(42vh * 4 / 3));
+  width: min(20rem, calc(100vw - var(--space-12)), calc(42vh * 4 / 3));
 }
 
 /* The desk runs out of the picture at its left and bottom edges; a short fade lets it settle into
@@ -51,11 +51,11 @@
   background: transparent;
   cursor: pointer;
   pointer-events: auto;
-  transition: transform 0.2s cubic-bezier(0.2, 0.7, 0.3, 1);
+  transition: transform var(--dur-base) var(--ease-out);
 }
 
 .cmpAvatarAction:hover {
-  transform: translateY(-2px);
+  transform: translateY(calc(-1 * var(--space-1)));
 }
 
 .cmpAvatarAction:active {
@@ -64,7 +64,7 @@
 
 .cmpAvatarAction:focus-visible {
   outline: var(--focus-width, 2px) solid var(--focus-ring);
-  outline-offset: 8px;
+  outline-offset: var(--space-4);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -85,8 +85,8 @@
 .cmpSceneBackdrop {
   --scene-fade-reach: 1.7;
   mask-image: radial-gradient(
-    ellipse calc(var(--scene-fade-rx, 0px) * var(--scene-fade-reach))
-      calc(var(--scene-fade-ry, 0px) * var(--scene-fade-reach)) at var(--scene-fade-x, 50%)
+    ellipse calc(var(--scene-fade-rx, 0px) * var(--scene-fade-reach, 1.7))
+      calc(var(--scene-fade-ry, 0px) * var(--scene-fade-reach, 1.7)) at var(--scene-fade-x, 50%)
       var(--scene-fade-y, 50%),
     rgb(0 0 0 / 0%) 0%,
     rgb(0 0 0 / 0%) 70%,

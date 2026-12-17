@@ -460,9 +460,10 @@
             lifts by two pixels on hover (no lift under reduced motion). The dot grid fades out
             behind the scene, sets in again close to its edge along a short, soft curve, and keeps
             full strength everywhere else; the fade follows the scene's measured size and position
-            at every window size. The workbench scene has no action and no fade, because its surface
-            is plain. Each picture is a lossless PNG with a 2x source and never grows past its 1x
-            size; it shrinks with the surface, so a short window shows the whole scene.
+            at every window size. The workbench scene has no action and no backdrop fade; only the
+            desk fades out at the picture's left and bottom cut edges, a short static mask. Each
+            picture is a lossless PNG with a 2x source and never grows past its 1x size; it shrinks
+            with the surface, so a short window shows the whole scene.
           </p>
         </div>
         <div class="card" style="padding: 24px">
