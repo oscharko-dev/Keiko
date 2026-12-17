@@ -3189,6 +3189,7 @@
     "keiko-ui/app/components/desktop/hooks/useKeyboardShortcuts",
     "keiko-ui/app/components/desktop/hooks/useKnowledgeCitationEditor",
     "keiko-ui/app/components/desktop/hooks/useLinkRevision",
+    "keiko-ui/app/components/desktop/hooks/useMemoryRefused",
     "keiko-ui/app/components/desktop/hooks/useModalInteractionLock",
     "keiko-ui/app/components/desktop/hooks/useNativeFileDialogCapability",
     "keiko-ui/app/components/desktop/hooks/usePdfCitationPreview",
