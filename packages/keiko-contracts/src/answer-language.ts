@@ -5,4 +5,4 @@
  * decides nothing about an answer.
  */
 export const ANSWER_LANGUAGE_RULE =
-  "Respond in the same language as the user's question, even when earlier messages, sources, tool results or context use another one; use a different language only when the user explicitly asks for it.";
+  "Respond in the same language as the user's question unless told otherwise.";
