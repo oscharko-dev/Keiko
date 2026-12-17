@@ -2092,6 +2092,62 @@ describe("searchVectorsForScope — citation fields", () => {
     expect(quoted.diagnostics.strategy).toBe("exact");
   });
 
+  // #4781: a full stop ends the sentence and is no part of its last word.
+  describe("a query that ends its sentence", () => {
+    const SCOPE = { capsuleIds: ["cap-sentence-end" as KnowledgeCapsuleId] };
+
+    async function search(
+      query: string,
+      strategy?: "auto" | "exact" | "broad" | "balanced",
+    ): ReturnType<typeof searchVectorsForScope> {
+      // One query vector for every query, so only the keyword side can move a result.
+      const adapter = scriptedAdapter({
+        responder: () => ({
+          ok: true,
+          value: {
+            vector: deterministicVector("query", DEFAULT_EMBEDDING.vectorDimensions),
+            modelId: DEFAULT_EMBEDDING.modelId,
+          },
+        }),
+      });
+      return await searchVectorsForScope(getFixture().store, adapter, SCOPE, query, {
+        topK: 10,
+        ...(strategy === undefined ? {} : { strategy }),
+      });
+    }
+
+    async function seed(): Promise<void> {
+      await seedCapsuleWithVectors(getFixture().store, {
+        capsuleId: "cap-sentence-end",
+        text: "Vitamin supplements lower readings. Doctors measured the pressure. Release v1.5.15 changed config.json for ABC-123. Pressure. Blood pressure falls with vitamin intake.",
+      });
+    }
+
+    it.each(["auto", "exact", "broad", "balanced"] as const)(
+      "ranks the same with and without the final full stop (%s)",
+      async (strategy) => {
+        await seed();
+        const plain = await search("Vitamin lowers blood pressure", strategy);
+        const ended = await search("Vitamin lowers blood pressure.", strategy);
+        const ranking = (outcome: typeof plain): readonly unknown[] =>
+          outcome.references.map((reference) => [reference.chunkId, reference.score]);
+        expect(plain.references.length).toBeGreaterThan(1);
+        expect(ranking(ended)).toEqual(ranking(plain));
+        expect(ended.diagnostics.strategy).toBe(plain.diagnostics.strategy);
+      },
+    );
+
+    it.each(["v1.5.15", "config.json", "ABC-123"])(
+      "keeps %s an exact term at the end of a sentence",
+      async (term) => {
+        await seed();
+        const ended = await search(`What changed in ${term}.`);
+        expect(ended.diagnostics.strategy).toBe("exact");
+        expect(ended.diagnostics.lexicalCandidateCount).toBeGreaterThan(0);
+      },
+    );
+  });
+
   it("reports the selected retrieval strategy without exposing query text", async () => {
     const { store } = getFixture();
     await seedCapsuleWithVectors(store, {
