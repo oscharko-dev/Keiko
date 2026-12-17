@@ -55,8 +55,7 @@ import type {
 export type LocalCheckoutEvidenceDeps = WorkspaceSelectionEvidenceDeps;
 
 const LOCAL_PREFIX = LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX;
-// Long enough for a busy machine: a healthy checkout must not be refused over one slow Git start.
-const GIT_TIMEOUT_MS = 30_000;
+const GIT_TIMEOUT_MS = 5_000;
 const GIT_OBJECT_TIMEOUT_MS = 60_000;
 const GIT_OBJECT_BUFFER_BYTES = 128 * 1024 * 1024;
 const GIT_OBJECT_ID = /^[a-f0-9]{40,64}$/u;
