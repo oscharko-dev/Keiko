@@ -5435,15 +5435,15 @@
         "Documents: a Chat reads PDF, Word and Excel files in a connected folder, as single files and through a Knowledge Pod, and names a file it cannot read together with the reason. #4757",
         "MemoriaViva is off until you switch on Allow memory in its window. This also applies to Coding, which read project memory without asking before. If you already use memory, switch it on once after the update; stored memories are kept. #4214",
         "MemoriaViva: one window to see, search, correct, pin and delete what Keiko knows, and stored answers no longer keep a copy of memory text. #4214",
-        "Parallel work: up to five Chats and Coding Workbenches are open at once, each with its own run. #4681",
+        "Parallel work: by default up to five Chats and Coding Workbenches are open at once, each with its own run. #4681",
         "Slow gateways: Keiko keeps waiting while a connection is alive, shows a calm notice and the model's speed, and lets you cancel at any time. #4689",
         "Coding Workbench: OpenCode 2.5.1, Knowledge Pods and MCP servers in a run, a composer shared with Chat, and runs that stay in one language, German or English. #4679",
-        "Coding Workbench: a missing model selection is named as the reason a run cannot start, and Undo, Pull and Retry act on the run they belong to. #4682",
+        "Coding Workbench: a missing model selection is named as the reason a run cannot start, and Undo, Pull and Retry act on the run they belong to. #4630, #4682",
         "GitHub in Chat: create and edit issues and pull requests, review with team templates, reply to threads, merge after confirmation, and manage branches and local Git. #4613",
         "GitHub: analyse failed checks, re-run them, read and publish releases, and audit reviews across pull requests. #4617",
         "Repositories: remove a repository from Keiko without touching its files, and register a folder again after you moved it. #4666",
         "MCP servers: Keiko sets aside only the tools it cannot use and keeps the server's other tools. #4663",
-        "Security: Keiko's browser routes require the paired browser session, and the repository relay, the read-only terminal and the voice connections check their input more strictly. #4673"
+        "Security: Keiko's browser routes require the paired browser session, and the repository relay, the read-only terminal and the voice connections check their input more strictly. #4673, #4636"
       ],
       "review": {
         "status": "reviewed",

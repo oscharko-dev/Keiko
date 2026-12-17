@@ -681,11 +681,6 @@ input digests were updated in the four proofs; the other digests, captures, the 
 the measurements, the tolerances and the accessibility records are unchanged, and no producer was
 rerun.
 
-PR #4629 uses the same exception when merging this release into the GitHub connector integration.
-The three declared manifests differ from its measured Linux run only in internal version fields and
-specifiers. The shared source hash generator updated those three input digests in all four proofs.
-The proofs retain the captures and verification results from that Linux run.
-
 ## Release 1.5.15 input metadata — 2026-12-04
 
 The release changes the version fields of `package.json`, `package-lock.json` and

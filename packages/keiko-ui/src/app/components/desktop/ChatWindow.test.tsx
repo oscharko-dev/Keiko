@@ -3757,6 +3757,23 @@ describe("ChatWindow memory controls", () => {
     }
   });
 
+  it("names the operator instead of a switch the person cannot use", async () => {
+    const enablement = vi.spyOn(memoryApi, "fetchMemoryEnablement").mockResolvedValue({
+      operator: "off",
+      person: true,
+      effective: false,
+      decidedBy: "operator",
+    });
+    try {
+      renderWindow(makeSession({ activeChat: makeChat(), memoryEnabled: true }));
+      const toggle = screen.getByRole("button", { name: "Disable MemoriaViva for this chat" });
+      await waitFor(() => expect(toggle).toHaveAccessibleDescription(/operator setting/u));
+      expect(toggle).not.toHaveAccessibleDescription(/Allow memory/u);
+    } finally {
+      enablement.mockRestore();
+    }
+  });
+
   it("claims nothing about the memory switch it could not read and records the failure", async () => {
     const enablement = vi
       .spyOn(memoryApi, "fetchMemoryEnablement")

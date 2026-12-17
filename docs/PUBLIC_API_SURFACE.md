@@ -117,7 +117,8 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
   `searchScopeDocuments`, `connectedDocumentLines`, `rankConnectedDocumentLines`) (#4757). The
   `@oscharko-dev/keiko-contracts` barrel adds the Coding run selection, run memory, Chat model status
   and launcher secret exports, and drops the retired memory proposal, consolidation and health scan
-  wire types (#4214, #4681, #4679).
+  wire types and constants together with `validateMemoryAcceptance`, `validateMemoryArchive` and
+  `validateMemoryRejection` (#4214, #4681, #4679).
 - 1.5.15: CLI entrypoints, root exports and UI stores are unchanged. The
   `@oscharko-dev/keiko-contracts` barrel adds the `GitHubChatToolAuthoritySubject` type for the
   GitHub connector. The new private package `@oscharko-dev/keiko-connector-runtime`, split out

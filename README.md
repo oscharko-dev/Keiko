@@ -138,7 +138,7 @@ client, see the [standalone connector guide](https://github.com/oscharko-dev/Kei
 - **Documents in connected folders.** A Chat reads PDF, Word and Excel files in a connected folder, as single files and through a Knowledge Pod. A file it cannot read is named together with the reason.
 - **MemoriaViva stays off until you allow it.** Keiko neither recalls nor learns until you switch on **Allow memory** in the MemoriaViva window. This now also holds for Coding, which read project memory without asking before. If you already use memory, switch it on once after the update; stored memories are kept.
 - **One window for memory.** See, search, correct, pin and delete what Keiko knows. Stored answers no longer keep a copy of memory text.
-- **Parallel work.** Up to five Chats and Coding Workbenches are open at once, each with its own run.
+- **Parallel work.** By default up to five Chats and Coding Workbenches are open at once, each with its own run.
 - **Slow gateways.** Keiko keeps waiting while a connection is alive, shows a calm notice and the model's speed, and lets you cancel at any time.
 - **Coding Workbench.** OpenCode 2.5.1, Knowledge Pods and MCP servers in a run, and a composer shared with Chat. A run stays in one language, and a missing model is named as the reason it cannot start.
 - **GitHub in Chat.** Create and edit issues and pull requests, review with team templates, reply to threads, merge after confirmation, analyse failed checks and publish releases.

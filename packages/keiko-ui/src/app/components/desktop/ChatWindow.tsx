@@ -5683,6 +5683,11 @@ function MemoryDisclosureButton({
   );
 }
 
+const MEMORY_REFUSAL_KEYS = {
+  operator: "chat.memory.operatorOff",
+  person: "chat.memory.notAllowed",
+} as const;
+
 function MemoryActivationButton({
   enabled,
   onChange,
@@ -5691,10 +5696,11 @@ function MemoryActivationButton({
   readonly onChange: (next: boolean) => void;
 }): ReactNode {
   const t = useTranslate();
-  const refused = useMemoryRefused(enabled);
+  const refusal = useMemoryRefused(enabled);
+  const refused = refusal !== undefined;
   const refusalId = useId();
   const label = enabled ? t("chat.memory.disableForChat") : t("chat.memory.enableForChat");
-  const hint = refused ? t("chat.memory.notAllowed") : label;
+  const hint = refusal === undefined ? label : t(MEMORY_REFUSAL_KEYS[refusal]);
   return (
     <button
       type="button"

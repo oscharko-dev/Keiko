@@ -5833,6 +5833,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.memory.disableForChat": "MemoriaViva für diesen Chat deaktivieren",
   "chat.memory.notAllowed":
     "Das Gedächtnis ist aus. Schalte im MemoriaViva-Fenster „Gedächtnis erlauben“ ein, um es hier zu nutzen.",
+  "chat.memory.operatorOff": "Das Gedächtnis ist wegen einer Betreibereinstellung aus.",
   "chat.memory.included": "{count} Erinnerungen einbezogen",
   "chat.memory.noneIncluded": "Keine Erinnerungen einbezogen",
   "chat.memory.profileIncluded": "Profilfakten im Kontext ({count})",
