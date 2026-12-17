@@ -453,6 +453,26 @@ describe("local checkout selection", () => {
     expect(service.activeRepositoryRoot()).toBeUndefined();
   });
 
+  it("selects a checkout whose Git answers slower than five seconds", async () => {
+    const { execFileSync: runGit } =
+      await vi.importActual<typeof import("node:child_process")>("node:child_process");
+    const service = fixture();
+    const slowestAnswerMs = 6_000;
+    const mock = vi.mocked(execFileSync);
+    mock.mockImplementation((...args) => {
+      const limit = args[2]?.timeout ?? 0;
+      if (limit > 0 && limit < slowestAnswerMs)
+        throw Object.assign(new Error("spawnSync git ETIMEDOUT"), { code: "ETIMEDOUT" });
+      return runGit(...args);
+    });
+    try {
+      service.selectLocal({ root, branch: "feature", requestedBy: "test" });
+      expect(git("branch", "--show-current")).toBe("feature");
+    } finally {
+      mock.mockImplementation(runGit);
+    }
+  });
+
   it("deduplicates a missing checkout while retaining the first correlated failure", () => {
     const activityLog = createBufferedServerLogSink();
     const service = fixture(activityLog);
