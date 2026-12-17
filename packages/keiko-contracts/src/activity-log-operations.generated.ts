@@ -46327,7 +46327,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["inventory", "search", "read", "review", "coverage"],
+        values: ["inventory", "search", "read", "retrieve", "review", "coverage"],
       },
       disposition: {
         type: "string",
@@ -46392,6 +46392,16 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       draftBatchCoveredRequirementCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      newPassageCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      remainingSearchCount: {
         type: "integer",
         dataClass: "count",
         required: false,

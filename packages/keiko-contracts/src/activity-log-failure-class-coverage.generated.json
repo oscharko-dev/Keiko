@@ -52922,6 +52922,12 @@
               "required": true
             },
             {
+              "name": "newPassageCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "operation",
               "type": "string",
               "dataClass": "closed-enum",
@@ -52935,6 +52941,12 @@
             },
             {
               "name": "readRequirementCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "remainingSearchCount",
               "type": "integer",
               "dataClass": "count",
               "required": false

@@ -241,6 +241,23 @@ read rechecks the attached scope, lifecycle and model-use policy, and revision-b
 changed sources. The inventory is bounded to 10,000 document descriptors and the existing complete
 text reader to 4,000,000 characters per document; exclusions remain explicit.
 
+### Follow-up search inside a turn
+
+A pod answer is not one-shot. `knowledge.documents` view `retrieve` takes the model's own
+question (`query`, up to 200 characters) and returns up to 8 passages ranked by Keiko's hybrid
+retrieval over the attached Pods: each with a stable `passageId`, the document name, its
+`documentScope` for a following `read`, a page or section location, up to 1,200 characters of
+untrusted text, and `isNew` when the turn has not seen it (#4799). The model can search again with
+other words as often as it needs. A turn (or Coding run) has 24 searches as a runaway guard, every
+result names `remainingSearches`, and two searches in a row that add no new passage end the
+follow-ups with the closed refusal `no-new-evidence`; a spent budget refuses with
+`retrieval-budget-spent`. A search that finds nothing answers `evidence: "none-found"`, the closed
+signal a later central "Ask Human" tool acts on; this view never asks the person itself. Every
+search uses the central embedding model and the pod guard above, the same scope, policy and
+redaction as the other views, and keyword search alone when no embedding model is configured.
+`knowledge.documents.operation` records `operation: "retrieve"` with `newPassageCount` and
+`remainingSearchCount`, never the query or passage text.
+
 When a document or review call refuses a stale continuation, changed source or no-longer-selected
 document, Chat renders the canonical refusal in the selected UI language and explains how to restart
 from the current Pod inventory. It never treats the refusal as a successful read, replays a call,

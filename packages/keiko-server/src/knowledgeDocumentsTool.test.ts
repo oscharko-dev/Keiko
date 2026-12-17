@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import {
   createDefaultChatCapability,
+  createDefaultEmbeddingCapability,
   parseGatewayConfig,
   type GatewayCallRequest,
   type NormalizedResponse,
@@ -57,6 +58,11 @@ import {
 } from "./knowledge-tool-execution.js";
 import { buildRedactor } from "./deps.js";
 import { KNOWLEDGE_RESULT_SCHEMA } from "./knowledgeDocumentsTool.js";
+import {
+  createKnowledgeRetrievalTurn,
+  KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX,
+  type KnowledgeRetrievalTurn,
+} from "./knowledge-retrieval-turn.js";
 
 vi.mock("@oscharko-dev/keiko-quality-intelligence", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@oscharko-dev/keiko-quality-intelligence")>();
@@ -1812,4 +1818,149 @@ describe("actual semantic review request source-bound schema", () => {
       ).toBeDefined();
     },
   );
+});
+
+describe("in-turn follow-up search over the attached Pods (#4799)", () => {
+  function retrieve(
+    f: PodFixture,
+    query: string,
+    turn: KnowledgeRetrievalTurn,
+  ): Promise<CatalogJsonObject> {
+    return call(
+      f,
+      "knowledge.documents",
+      { view: "retrieve", query },
+      {
+        knowledgeRetrievalTurn: turn,
+      },
+    );
+  }
+
+  it("lets one turn search again with its own wording and marks what it has already seen", async () => {
+    const f = await fixture();
+    const turn = createKnowledgeRetrievalTurn();
+
+    const first = await retrieve(f, "Schadenmeldungen telefonisch erfasst", turn);
+    const second = await retrieve(f, "Bearbeitung innerhalb von Minuten abgeschlossen", turn);
+
+    expect(first).toMatchObject({ outcome: "succeeded", view: "retrieve", evidence: "found" });
+    expect(items(first).length).toBeGreaterThan(0);
+    expect(items(first).every((item) => item.isNew === true)).toBe(true);
+    expect(first.newPassageCount).toBe(items(first).length);
+    expect(items(first)[0]?.passageId).toMatch(/^p[0-9a-f]{8}$/u);
+    expect(typeof items(first)[0]?.documentScope).toBe("string");
+    expect(second).toMatchObject({ outcome: "succeeded", evidence: "found" });
+    expect(second.remainingSearches).toBe(KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX - 2);
+    const lines = sink.events
+      .filter((event) => event.op === "knowledge.documents.operation")
+      .map(formatActivityLogProofLine);
+    expect(
+      lines.map((line) => expectActivityLogProof("knowledge.documents.operation.line", line)),
+    ).toMatchObject([
+      { operation: "retrieve", disposition: "served", newPassageCount: items(first).length },
+      { operation: "retrieve", disposition: "served" },
+    ]);
+    expect(lines.join()).not.toContain("Schadenmeldungen");
+  });
+
+  it("ends the follow-ups after two searches that add nothing new", async () => {
+    const f = await fixture();
+    const turn = createKnowledgeRetrievalTurn();
+    const query = "Schadenmeldungen telefonisch erfasst";
+
+    await retrieve(f, query, turn);
+    const repeat = await retrieve(f, query, turn);
+    await retrieve(f, query, turn);
+    const refused = await retrieve(f, "Thema verfügbar", turn);
+
+    expect(repeat.newPassageCount).toBe(0);
+    expect(repeat.nextStep).toMatch(/No passage you had not seen/u);
+    expect(refused).toMatchObject({ outcome: "failed", reason: "no-new-evidence" });
+  });
+
+  it("counts a search and its passages only once the result reached the model", async () => {
+    const f = await fixture();
+    const turn = createKnowledgeRetrievalTurn();
+    let checks = 0;
+
+    const denied = await call(
+      f,
+      "knowledge.documents",
+      { view: "retrieve", query: "Schadenmeldungen telefonisch erfasst" },
+      { knowledgeRetrievalTurn: turn, beforeEffect: () => (checks += 1) < 2 },
+    );
+    const retried = await retrieve(f, "Schadenmeldungen telefonisch erfasst", turn);
+
+    expect(denied).toMatchObject({ outcome: "failed", reason: "denied" });
+    expect(retried.newPassageCount).toBe(items(retried).length);
+    expect(items(retried).length).toBeGreaterThan(0);
+    expect(turn.searches).toBe(1);
+  });
+
+  it("refuses Pods indexed with another embedding model than the central one", async () => {
+    const f = await fixture();
+    const tool = createKnowledgeRequirementsProvider({
+      ...f.deps,
+      config: parseGatewayConfig({
+        providers: [
+          {
+            modelId: "central-embedding",
+            baseUrl: "https://embeddings.example.invalid/v1",
+            apiKey: "synthetic-embedding-key",
+          },
+        ],
+        capabilities: [createDefaultEmbeddingCapability("central-embedding")],
+      }),
+      configPresent: true,
+    })
+      .tools()
+      .find((candidate) => candidate.name === "knowledge.documents");
+    if (tool === undefined) throw new Error("Expected the shared Knowledge tool.");
+
+    const result = await tool.execute(
+      { view: "retrieve", query: "Schadenmeldungen telefonisch erfasst" },
+      context(f, { knowledgeRetrievalTurn: createKnowledgeRetrievalTurn() }),
+    );
+
+    expect(result.data).toMatchObject({ outcome: "failed", reason: "pods-need-reindex" });
+  });
+
+  it("refuses a search once the turn's searches are spent", async () => {
+    const f = await fixture();
+    const turn = createKnowledgeRetrievalTurn();
+    turn.searches = KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX;
+
+    const refused = await retrieve(f, "Schadenmeldungen", turn);
+
+    expect(refused).toMatchObject({ outcome: "failed", reason: "retrieval-budget-spent" });
+    expect(refused.nextStep).toMatch(/used up/u);
+  });
+
+  it("says so in a closed signal when the documents hold nothing for the question", async () => {
+    const f = await fixture();
+
+    const none = await retrieve(
+      f,
+      "Xylophon Quarzuhr Zebrastreifen",
+      createKnowledgeRetrievalTurn(),
+    );
+
+    expect(none).toMatchObject({ outcome: "succeeded", evidence: "none-found", items: [] });
+  });
+
+  it("refuses a search without a question and a Chat without attached Pods", async () => {
+    const f = await fixture();
+    const unbound = await podFixture([{ capsuleId: "cap-unbound", text: "Geheime Notiz." }], {
+      bindPods: false,
+    });
+    fixtures.push(unbound);
+
+    expect(await retrieve(f, "   ", createKnowledgeRetrievalTurn())).toMatchObject({
+      outcome: "failed",
+      reason: "query-required",
+    });
+    expect(await retrieve(unbound, "Geheime Notiz", createKnowledgeRetrievalTurn())).toMatchObject({
+      outcome: "failed",
+    });
+  });
 });

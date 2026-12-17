@@ -137,6 +137,7 @@ import {
   type ChatToolTurnEnd,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ToolConsumerContext } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
+import { createKnowledgeRetrievalTurn } from "./knowledge-retrieval-turn.js";
 import type {
   CatalogJsonObject,
   ToolResultEnvelope,
@@ -631,6 +632,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
         call: (request, signal): Promise<NormalizedResponse> =>
           this.callNestedModel(request, signal),
       }),
+      knowledgeRetrievalTurn: createKnowledgeRetrievalTurn(),
     };
     this.limits = chatToolTurnLimits(options.budget);
     this.budget = createHarnessCatalogBudget({
