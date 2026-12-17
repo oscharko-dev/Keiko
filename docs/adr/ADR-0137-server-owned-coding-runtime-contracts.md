@@ -3772,10 +3772,10 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   spells the established expansion out, or the quotation shares a word with it or is written in
   another script. A stated other meaning holds for every mention in the text, before and after it,
   except for a mention with its own technical proof. That is a technical description ("CI as
-  infrastructure"), the established expansion ("continuous integration (CI)"), or a sentence that is
+  infrastructure"), the established expansion ("continuous integration (CI)"), or a clause that is
   clearly about building, testing or running software ("How do we configure CI in GitHub
   Actions?"). One ordinary word such as "run" is no proof; a compound such as "the CI job", or a
-  second word of that field, is. The statement also ends where the text corrects it ("we mean
+  second word of that field, is. Words of another clause prove nothing. The statement also ends where the text corrects it ("we mean
   continuous integration"). An expansion that the text denies does not count as spelled out.
   Where one form has two readings, the rule refuses the topic: "CI (cached images)" looks like
   "CI (customer interview)", and "docker, Go and redis" after a finished statement looks like a

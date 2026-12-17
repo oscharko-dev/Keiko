@@ -231,6 +231,9 @@ describe("memories a Coding run used", () => {
     ["Could you explain Go, then summarize the trade-offs?", "mem-go-topic"],
     ["Warum haben wir Go gewählt?", "mem-go-topic"],
     ["Go is slow here.", "mem-go-topic"],
+    ["Go env GOPATH prints the workspace location.", "mem-go-topic"],
+    ["Go install golang.org/x/tools/gopls@latest is our tool setup command.", "mem-go-topic"],
+    ["Go test ./... is our verification command.", "mem-go-topic"],
     ["CI ist kontinuierliche Integration. Was haben wir dazu entschieden?", "mem-ci-topic"],
     ["CI is broken. What did we decide?", "mem-ci-topic"],
     ["Explain the Go board game. Check Prettier.", PROJECT_FACT_ID],
@@ -361,6 +364,14 @@ describe("memories a Coding run used", () => {
     ],
     ['CI means "intégration continue".', "mem-ci-topic"],
     ["Go check Prettier.", PROJECT_FACT_ID],
+    [
+      "CI means customer interview. Schedule CI with our user panel, then review the Docker build. Check Prettier.",
+      PROJECT_FACT_ID,
+    ],
+    [
+      'Continuous integration is explicitly not what we mean. CI means "the green light". Check Prettier.',
+      PROJECT_FACT_ID,
+    ],
     [
       "CI means customer interview on the research board. How do we configure CI in GitHub Actions?",
       "mem-ci-topic",

@@ -152,6 +152,33 @@ describe("a technical use after another meaning", () => {
   });
 });
 
+describe("technical words of another clause", () => {
+  it.each([
+    "Schedule X with our user panel, then review the Docker build.",
+    "Schedule X with our user panel and review the Docker build.",
+    "Review the Docker build, then schedule X with our user panel.",
+    "Who attends X while the GitHub pipeline is red?",
+    "Plan X with Anna; the Kubernetes upgrade can wait.",
+    "Plane X mit Anna, dann prüfe den Docker Build.",
+  ])("prove nothing about the name: %s", (question) => {
+    for (const name of NAMES) {
+      const meaning = `${name} means ${OTHER_EXPANSION[name]}.`;
+      expect(recalls(`${meaning} ${question.replaceAll("X", name)}`, name)).toBe(false);
+    }
+  });
+
+  it.each([
+    "Review the notes, then configure X in GitHub Actions.",
+    "In our Docker setup, why is X slow?",
+    "Ask Anna, and check why the X pipeline fails.",
+  ])("while those of its own clause do: %s", (question) => {
+    for (const name of NAMES) {
+      const meaning = `${name} means ${OTHER_EXPANSION[name]}.`;
+      expect(recalls(`${meaning} ${question.replaceAll("X", name)}`, name)).toBe(true);
+    }
+  });
+});
+
 describe("an ordinary word proves no technical use", () => {
   it.each([
     "Who runs X?",
@@ -195,6 +222,13 @@ describe("a denied meaning explains nothing", () => {
     'We do not mean continuous integration. CI means "the green light".',
     'We do not mean the continuous integration. CI means "the green light".',
     'CI does not stand for continuous integration. CI means "the green light".',
+    'Continuous integration is explicitly not what we mean. CI means "the green light".',
+    'Continuous integration is not the intended meaning. CI means "the green light".',
+    'Continuous integration was never meant. CI means "the green light".',
+    'We are not really talking about continuous integration. CI means "the green light".',
+    'By CI we do not actually mean continuous integration. CI means "the green light".',
+    'Read this as a signal instead of continuous integration. CI means "the green light".',
+    "Kontinuierliche Integration ist hier ausdrücklich nicht gemeint. CI bedeutet „grünes Licht“.",
     'It isn\'t about continuous integration. CI means "the green light".',
     "Das ist keine kontinuierliche Integration. CI bedeutet „grünes Licht“.",
   ])("in %s", (query) => {
@@ -204,6 +238,10 @@ describe("a denied meaning explains nothing", () => {
   it.each([
     'This is continuous integration. CI means "the green light".',
     'Never skip continuous integration. CI means "our checks".',
+    'Continuous integration is not slow. CI means "our checks".',
+    'Continuous integration is what we mean, not a customer interview. CI means "our checks".',
+    'Do not worry, continuous integration is what we mean. CI means "our checks".',
+    'We do not mean a signal but continuous integration. CI means "our checks".',
     'The problem is not the continuous integration. CI means "our checks".',
     "Das Problem ist nicht die kontinuierliche Integration. CI bedeutet „unsere Prüfungen“.",
     'Is it red or not? Continuous integration is slow. CI means "our checks".',
@@ -224,6 +262,15 @@ describe("a Go tool invocation", () => {
     "Go build fails. Why?",
     "Go run ./cmd/server crashes. Why?",
     "`Go test ./...` is our verification command.",
+    "Go env GOPATH prints the workspace location.",
+    "Go install golang.org/x/tools/gopls@latest is our tool setup command.",
+    "Go get github.com/acme/lib@v1.2.0 is blocked.",
+    "Go run ./cmd/server starts the API.",
+    "Go list -m all shows the modules.",
+    "Go generate writes the mocks.",
+    "Go doc fmt.Println explains it.",
+    "Go fmt rewrites the file.",
+    "Go version prints the toolchain.",
   ])("names the tool in %s", (query) => {
     expect(recalls(query, "Go")).toBe(true);
   });
@@ -232,6 +279,14 @@ describe("a Go tool invocation", () => {
     "Go run ./build.sh now.",
     "Go test the parser.",
     "Go vet it.",
+    "Go build docs.",
+    "Go build docs for the API.",
+    "Go get coffee.",
+    "Go install Docker.",
+    "Go list the open issues.",
+    "Go fix src/app.ts now.",
+    "Go run the tests.",
+    "Go doc it.",
     "Go vet.",
     "Go test --watch please.",
     "Go test src/app.ts is what Anna said.",

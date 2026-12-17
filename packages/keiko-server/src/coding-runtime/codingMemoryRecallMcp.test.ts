@@ -146,6 +146,12 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ["Could you explain Go, then summarize the trade-offs?", "Go uses isolated sockets."],
     ["Warum haben wir Go gewählt?", "Go uses isolated sockets."],
     ["Go is slow here.", "Go uses isolated sockets."],
+    ["Go env GOPATH prints the workspace location.", "Go uses isolated sockets."],
+    [
+      "Go install golang.org/x/tools/gopls@latest is our tool setup command.",
+      "Go uses isolated sockets.",
+    ],
+    ["Go test ./... is our verification command.", "Go uses isolated sockets."],
     [
       "CI ist kontinuierliche Integration. Was haben wir dazu entschieden?",
       "CI records every deployment.",
@@ -297,6 +303,14 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ],
     ['CI means "intégration continue".', "CI records every deployment."],
     ["Go check Prettier.", PROJECT_FACT_BODY],
+    [
+      "CI means customer interview. Schedule CI with our user panel, then review the Docker build. Check Prettier.",
+      PROJECT_FACT_BODY,
+    ],
+    [
+      'Continuous integration is explicitly not what we mean. CI means "the green light". Check Prettier.',
+      PROJECT_FACT_BODY,
+    ],
     [
       "CI means customer interview on the research board. How do we configure CI in GitHub Actions?",
       "CI records every deployment.",
