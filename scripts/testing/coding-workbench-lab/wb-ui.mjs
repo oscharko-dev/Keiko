@@ -116,6 +116,24 @@ export async function seedWorkbenchWindow(page, repo) {
   );
 }
 
+/**
+ * Pairs the page with the launcher fragment and opens the Workbench on the lab copy. Keiko names its
+ * data store only to a paired browser (#4673), so pairing comes before the window.
+ */
+export async function openPairedWorkbench(page, fragment, repo) {
+  const paired = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/coding-workbench/app-session/pair",
+    { timeout: UI_TIMEOUT_MS },
+  );
+  // A failed visit must surface as itself, not as this wait rejecting later.
+  paired.catch(() => undefined);
+  await page.goto(`/${fragment}`);
+  if (!(await paired).ok()) throw new Error("the lab browser was not paired");
+  await seedWorkbenchWindow(page, repo);
+  await page.goto("/");
+  return waitForWorkbench(page);
+}
+
 export async function waitForWorkbench(page) {
   const workbench = page.locator(WORKBENCH);
   await workbench.waitFor({ state: "visible", timeout: UI_TIMEOUT_MS });
@@ -516,17 +534,8 @@ async function driveRun(browser, options) {
   const context = await browser.newContext({ viewport: VIEWPORT, baseURL: options.base });
   const page = await context.newPage();
   page.on("pageerror", (error) => log("pageerror", errorMessage(error).slice(0, 200)));
-  // Keiko names its data store only to a paired browser (#4673), so pairing comes before the window.
   const { fragment } = await mintPairing();
-  const paired = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === "/api/coding-workbench/app-session/pair",
-    { timeout: UI_TIMEOUT_MS },
-  );
-  await page.goto(`/${fragment}`);
-  if (!(await paired).ok()) throw new Error("the lab browser was not paired");
-  await seedWorkbenchWindow(page, options.repo);
-  await page.goto("/");
-  await waitForWorkbench(page);
+  await openPairedWorkbench(page, fragment, options.repo);
   return operateRun(page, options);
 }
 
