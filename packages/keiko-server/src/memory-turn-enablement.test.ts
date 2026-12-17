@@ -63,7 +63,7 @@ const VERSIONED: ConversationMemoryResultWire = {
 // Memory on; no vault to re-read, so a precomputed result passes through unfiltered.
 const MEMORY_ON = {
   memoryVault: undefined,
-  store: { readMemoryPersonSetting: () => undefined },
+  store: { readMemoryPersonSetting: () => ({ enabled: true }) },
 } as unknown as UiHandlerDeps;
 
 type Recall = () => Promise<ConversationMemoryResultWire>;
