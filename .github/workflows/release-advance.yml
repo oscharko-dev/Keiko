@@ -7,14 +7,16 @@ name: Release advance
 # after the last prerequisite completed starts the publish. Nothing polls and nothing waits on a clock.
 # A request that is already published, superseded, or publishing is left alone, and each request is
 # published at most once: a failed publish needs a new press of the button, never an automatic retry.
+# The one exception (#4804): when every failed job of the first publish attempt executed zero steps under
+# a pinned runner-failure annotation (ADR-0161), it re-runs the failed jobs of that run once.
 #
 # `workflow_run` is the only trigger GitHub offers for "another workflow completed". Its classic misuse
 # is checking out the triggering run's head and executing it with the elevated token. This workflow
 # does the opposite by construction: it checks out the default branch commit its own definition came
 # from, runs only committed repository code, reads nothing from the triggering run, and skips every
 # pull-request run. Its only write grant
-# is `actions: write`, which dispatches release.yml; that run's authorize job then refuses any commit
-# no allowlisted owner requested.
+# is `actions: write`, which dispatches release.yml (or re-runs a first publish attempt that never ran a
+# step); that run's authorize job then refuses any commit no allowlisted owner requested.
 on:
   workflow_run:
     workflows:

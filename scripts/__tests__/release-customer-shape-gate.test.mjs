@@ -1127,6 +1127,129 @@ describe("native npm runtime qualification", () => {
     ).toThrow("no unique successful native receipt for windows-x64");
   });
 
+  // #4804: "Re-run failed jobs" copies each job that already succeeded into the new attempt with its
+  // original times, while its artifacts keep the attempt that executed it (1.5.16 run 49995429997).
+  // GitHub is the producer of this shape, so the fixture restates it from that run's jobs payload.
+  function partialRerunFixture({ restageInSecondAttempt = false } = {}) {
+    const { run, jobs, stage, receipts } = nativeArtifactFixture();
+    const executed = jobs.map((job, index) => ({
+      ...job,
+      id: 1_000 + index,
+      started_at: `2026-12-17T06:5${String(index)}:00Z`,
+      completed_at: `2026-12-17T07:0${String(index)}:00Z`,
+    }));
+    const failedTarget = (job) => job.name.endsWith("macos-x64");
+    const restaged = (job) =>
+      restageInSecondAttempt && job.name === "Stage the single root npm tarball";
+    const firstAttempt = executed.map((job) =>
+      failedTarget(job) ? { ...job, conclusion: "failure" } : job,
+    );
+    const secondAttempt = executed.map((job, index) =>
+      failedTarget(job) || restaged(job)
+        ? {
+            ...job,
+            id: 2_000 + index,
+            run_attempt: 2,
+            started_at: "2026-12-17T07:14:47Z",
+            completed_at: "2026-12-17T07:19:45Z",
+          }
+        : { ...job, id: 2_000 + index, run_attempt: 2 },
+    );
+    const rerunReceipt = artifactForRun(run, 70, "npm-runtime-release-60-2-macos-x64");
+    return {
+      run: { ...run, run_attempt: 2 },
+      jobs: [...firstAttempt, ...secondAttempt],
+      stage,
+      artifactId: stage.id,
+      artifacts: [
+        stage,
+        ...receipts.filter((receipt) => !receipt.name.endsWith("macos-x64")),
+        rerunReceipt,
+      ],
+      archiveLimit: 10_000,
+      receiptLimit: 10_000,
+    };
+  }
+
+  it("publishes the tarball staged by an earlier attempt after a partial re-run", () => {
+    const input = partialRerunFixture();
+    expect(qualifiedNpmArtifactSet(input).receipts.map(({ artifact }) => artifact.name)).toEqual([
+      "npm-runtime-release-60-1-macos-arm64",
+      "npm-runtime-release-60-2-macos-x64",
+      "npm-runtime-release-60-1-windows-x64",
+    ]);
+  });
+
+  it("binds every artifact to the attempt that executed its job after a partial re-run", () => {
+    expect(() =>
+      qualifiedNpmArtifactSet(partialRerunFixture({ restageInSecondAttempt: true })),
+    ).toThrow("the tagged release attempt did not authorize and stage its npm root");
+    const input = partialRerunFixture();
+    expect(() =>
+      qualifiedNpmArtifactSet({
+        ...input,
+        artifacts: input.artifacts.map((artifact) =>
+          artifact.name.endsWith("60-1-windows-x64")
+            ? { ...artifact, name: "npm-runtime-release-60-2-windows-x64" }
+            : artifact,
+        ),
+      }),
+    ).toThrow("no unique successful native receipt for windows-x64");
+    expect(() =>
+      qualifiedNpmArtifactSet({
+        ...input,
+        jobs: input.jobs.map((job) =>
+          job.run_attempt === 1 && job.name.endsWith("windows-x64")
+            ? { ...job, completed_at: "2026-12-17T07:09:59Z" }
+            : job,
+        ),
+      }),
+    ).toThrow("no unique successful native receipt for windows-x64");
+  });
+
+  it("follows a copy only to a successful execution of the same job, run and times", () => {
+    const input = partialRerunFixture();
+    const stagedOriginal = (job) =>
+      job.run_attempt === 1 && job.name === "Stage the single root npm tarball";
+    const withOriginal = (change) => ({
+      ...input,
+      jobs: input.jobs.map((job) => (stagedOriginal(job) ? change(job) : job)),
+    });
+    const refusal = "the tagged release attempt did not authorize and stage its npm root";
+    for (const change of [
+      (job) => ({ ...job, started_at: "2026-12-17T06:50:59Z" }),
+      (job) => ({ ...job, conclusion: "failure" }),
+      (job) => ({ ...job, run_id: 202 }),
+      (job) => ({ ...job, head_sha: "b".repeat(40) }),
+    ]) {
+      expect(() => qualifiedNpmArtifactSet(withOriginal(change))).toThrow(refusal);
+    }
+    const untimed = {
+      ...input,
+      jobs: input.jobs.map((job) =>
+        job.name === "Stage the single root npm tarball" ? { ...job, started_at: null } : job,
+      ),
+    };
+    expect(() => qualifiedNpmArtifactSet(untimed)).toThrow(refusal);
+  });
+
+  it("follows a chain of partial re-runs back to the executing attempt", () => {
+    const input = partialRerunFixture();
+    const thirdAttempt = input.jobs
+      .filter((job) => job.run_attempt === 2)
+      .map((job) => ({ ...job, id: job.id + 1_000, run_attempt: 3 }));
+    const set = qualifiedNpmArtifactSet({
+      ...input,
+      run: { ...input.run, run_attempt: 3 },
+      jobs: [...input.jobs, ...thirdAttempt],
+    });
+    expect(set.receipts.map(({ artifact }) => artifact.name)).toEqual([
+      "npm-runtime-release-60-1-macos-arm64",
+      "npm-runtime-release-60-2-macos-x64",
+      "npm-runtime-release-60-1-windows-x64",
+    ]);
+  });
+
   it("uses one credential-free staged tarball for tagged native qualification and publishing", () => {
     const release = parse(workflow);
     const stage = release.jobs["stage-npm-root"];

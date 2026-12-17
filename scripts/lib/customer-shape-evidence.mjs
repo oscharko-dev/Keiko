@@ -1185,6 +1185,35 @@ function successfulQualificationJob(job) {
   return job?.status === "completed" && job.conclusion === "success";
 }
 
+function sameSuccessfulExecution(candidate, job, run) {
+  return (
+    candidate.name === job.name &&
+    candidate.run_id === run.id &&
+    candidate.head_sha === run.head_sha &&
+    positiveReleaseId(candidate.run_attempt) &&
+    candidate.run_attempt < job.run_attempt &&
+    successfulQualificationJob(candidate) &&
+    candidate.started_at === job.started_at &&
+    candidate.completed_at === job.completed_at
+  );
+}
+
+/**
+ * The attempt in which `job` actually executed. A partial re-run ("Re-run failed jobs") copies every
+ * job that already succeeded into the new attempt as a new job with the original start and
+ * completion times, while the artifacts that execution uploaded keep the earlier attempt in their
+ * names. An artifact is therefore bound to its producing execution, never to the attempt that only
+ * carried a copy of it (#4804). A job without recorded times is its own execution.
+ */
+function executedQualificationAttempt(jobs, run, job) {
+  if (typeof job?.started_at !== "string" || typeof job.completed_at !== "string") {
+    return job?.run_attempt;
+  }
+  return jobs
+    .filter((candidate) => sameSuccessfulExecution(candidate, job, run))
+    .reduce((attempt, candidate) => Math.min(attempt, candidate.run_attempt), job.run_attempt);
+}
+
 function assertNpmStageAuthorization({ stage, artifactId, run, jobs, archiveLimit }) {
   assertNpmQualificationArtifact(stage, run, archiveLimit);
   const stageAttempt = Number(/^npm-root-release-([1-9]\d*)$/u.exec(stage.name)?.[1]);
@@ -1202,7 +1231,7 @@ function assertNpmStageAuthorization({ stage, artifactId, run, jobs, archiveLimi
     !successfulQualificationJob(stageAuthorization) ||
     !successfulQualificationJob(currentAuthorization) ||
     !successfulQualificationJob(stageJob) ||
-    stageJob.run_attempt !== stageAttempt
+    executedQualificationAttempt(jobs, run, stageJob) !== stageAttempt
   ) {
     throw new Error("the tagged release attempt did not authorize and stage its npm root");
   }
@@ -1220,10 +1249,11 @@ function qualifyingNpmReceiptArtifact({
 }) {
   const jobName = `${NATIVE_ADMISSION_JOB} / Qualify fresh npm runtime admission on ${target}`;
   const job = latestQualificationJob(jobs, run, jobName);
-  if (!successfulQualificationJob(job) || job.run_attempt < stageAttempt) {
+  const executedAttempt = executedQualificationAttempt(jobs, run, job);
+  if (!successfulQualificationJob(job) || executedAttempt < stageAttempt) {
     throw new Error(`the tagged release has no unique successful native receipt for ${target}`);
   }
-  const artifactName = `npm-runtime-release-${String(stage.id)}-${String(job.run_attempt)}-${target}`;
+  const artifactName = `npm-runtime-release-${String(stage.id)}-${String(executedAttempt)}-${target}`;
   const matches = artifacts.filter(
     (artifact) => artifact.name === artifactName && artifact.expired === false,
   );

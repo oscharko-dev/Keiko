@@ -62,5 +62,6 @@ rules:
       # its own definition came from (never the triggering run's head), runs only committed repository
       # code, reads no value of the triggering run, skips every pull-request run in its job condition,
       # and holds no secret. Its only write grant is `actions: write`, which dispatches release.yml on a
-      # tag; that run's authorize job refuses every commit no allowlisted release owner requested.
-      - release-advance.yml:18
+      # tag, or re-runs once a first publish attempt whose failed jobs never executed a step (ADR-0161
+      # classifier, #4804); that run's authorize job refuses every commit no allowlisted owner requested.
+      - release-advance.yml:20
