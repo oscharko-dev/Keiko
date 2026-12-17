@@ -196,8 +196,6 @@ export type SalienceDiagnostic =
       readonly rawItemCount: number;
       readonly acceptedCount: number;
       readonly knownFactCount: number;
-      /** Facts learned or confirmed from the person's own stated preference after the model gave none. */
-      readonly statedPreferenceCount?: number;
       /** Decisions learned and reasons added to learned decisions (#4697). */
       readonly decisionCount?: number;
       readonly reasonAddedCount?: number;

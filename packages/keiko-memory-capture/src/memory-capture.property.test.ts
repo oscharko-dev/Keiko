@@ -208,10 +208,6 @@ function wordsOf(text: string): Set<string> {
 // nutze Excel") or name the person's own thing from their previous message ("Sie beginnen …" →
 // "Meine Berichte beginnen …"); it may not bring in a word the person wrote in neither message.
 // The evidence span, by contrast, must stand in this message as written.
-// A sentence the person opens with an explicit preference of their own, which the stated-preference
-// fallback learns from their words when the model's items give no fact.
-const STATED_PREFERENCE_OPENING_RE =
-  /(?:^|[.!?]\s+|\n)(?:ich\s+bevorzuge|i\s+prefer|i\s+would\s+prefer|i['’]d\s+prefer)\s/iu;
 
 function expectOwnWords(outcome: SalienceOutcome, userText: string, earlier: string): void {
   if (outcome.kind !== "candidate") return;
@@ -395,7 +391,9 @@ describe("memory capture properties", () => {
     const reasons = [...reach.keys()].filter(
       (key) => key !== "candidate" && key !== "confirmation",
     );
-    expect(reasons.length, summary).toBeGreaterThanOrEqual(scaledFloor(10, 800, runs));
+    // #4205 L2 removed the language rules of admission; eight closed reasons remain reachable here
+    // (verbatim evidence, clause, model label, decision, denied content, relation), seven must show.
+    expect(reasons.length, summary).toBeGreaterThanOrEqual(scaledFloor(7, 800, runs));
     // …and the relations to known facts, not only a fact that stands alone.
     const relationSummary = JSON.stringify(Object.fromEntries(relations));
     for (const key of ["confirmation", "labelled-supersede", "deterministic-supersede"] as const) {
@@ -410,7 +408,6 @@ describe("memory capture properties", () => {
     { timeout: PROPERTY_TIMEOUT_MS },
     async () => {
       const proposed = new Map<ForeignSource, number>();
-      let withoutOpening = 0;
       const runs = runsOf("foreign evidence", 300);
       await checkProperty({
         name: "foreign evidence",
@@ -419,27 +416,22 @@ describe("memory capture properties", () => {
         shrink: shrinkForeignTurn,
         property: async (turn) => {
           const userText = turn.userText.normalize("NFC");
-          const foreign = turn.items.filter(
-            (candidate) => !userText.includes(candidate.evidence.normalize("NFC").trim()),
-          );
+          // A quote whose only difference is a closing stop the model added is the person's words
+          // (#4787), so it is not foreign.
+          const foreign = turn.items.filter((candidate) => {
+            const quote = candidate.evidence.normalize("NFC").trim();
+            return !userText.includes(quote) && !userText.includes(quote.replace(/\.$/u, ""));
+          });
           for (const candidate of foreign) {
             const source = foreignSourceOf(turn, candidate.evidence);
             proposed.set(source, (proposed.get(source) ?? 0) + 1);
           }
           const { outcomes } = await learn(inputOf(turn, turn.assistantText), reply(foreign));
-          // The foreign items add nothing: what is learned is exactly what the message alone yields
-          // without any model item, and that is only the person's own stated preference, if any.
-          const alone = await learn(inputOf(turn, turn.assistantText), reply([]));
-          expect(outcomes).toEqual(alone.outcomes);
-          for (const outcome of outcomes) expectOwnWords(outcome, userText, "");
-          if (!STATED_PREFERENCE_OPENING_RE.test(userText)) {
-            withoutOpening += 1;
-            expect(outcomes).toEqual([]);
-          }
+          // The foreign items add nothing: nothing is learned without the person's words, and no rule
+          // of any language learns in the model's place (#4205 L2).
+          expect(outcomes).toEqual([]);
         },
       });
-      // The unconditional "nothing learned" case must be reached, not only the stated-preference one.
-      expect(withoutOpening).toBeGreaterThanOrEqual(scaledFloor(150, 300, runs));
       // Each kind of foreign span must reach admission, or one of them was never tried.
       const summary = JSON.stringify(Object.fromEntries(proposed));
       for (const source of ["near-miss", "assistant", "earlier"] as const)

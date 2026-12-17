@@ -162,7 +162,7 @@
       }
     },
     "keiko-memory-capture": {
-      "files": 23,
+      "files": 22,
       "uncoveredFiles": 0,
       "uncoveredLines": 27,
       "totalLines": 1549,

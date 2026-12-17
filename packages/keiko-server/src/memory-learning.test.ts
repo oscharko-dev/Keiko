@@ -891,7 +891,9 @@ describe("memory learning passes", () => {
 
     expect(prompts).toHaveLength(2);
     expect(prompts.at(-1)).toBe(`${USER_SAID}${evidence}.`);
-    expect(bodies(deps, chat)).toEqual([]);
+    // The person's own words are stored (#4205 L2); nothing of the memory-off turn reaches them.
+    expect(bodies(deps, chat)).toEqual([evidence]);
+    expect(JSON.stringify(bodies(deps, chat))).not.toContain("Orion");
   });
 
   it("cancels a running pass for new Chat work and aborts the provider request", async () => {

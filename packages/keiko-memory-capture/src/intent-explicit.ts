@@ -965,7 +965,7 @@ export function tryExtractCorrection(
 const STATED_PREFERENCE_RE =
   /^(?:ich\s+bevorzuge|i\s+prefer|i\s+would\s+prefer|i['’]d\s+prefer)\s/iu;
 
-export function startsWithStatedPreference(sentence: string): boolean {
+function startsWithStatedPreference(sentence: string): boolean {
   return STATED_PREFERENCE_RE.test(sentence);
 }
 

@@ -67,9 +67,8 @@ never learned. See [memoria-viva-learning-passes.md](memoria-viva-learning-passe
 ### 3. The model proposes, deterministic checks decide
 
 For each marked turn the learner model receives the person's message and the assistant's answer as
-context. Two more inputs go with them under conditions: the person's immediately preceding message,
-when that message was written with memory on and the current one opens with a pronoun that points
-back to it (`mayResolvePreviousTurn`); and the bodies of up to 8 stored facts most similar to the
+context. Two more inputs go with them: the person's immediately preceding message, when that
+message was written with memory on (context for every turn, never a source); and the bodies of up to 8 stored facts most similar to the
 message, taken from `accepted` records with sensitivity `public`
 (`gatherKnownFacts`, `MAX_KNOWN_FACTS_SHOWN`). The learner can be a different configured model than
 the chat's.
@@ -78,18 +77,20 @@ The learner returns every durable fact the message states, with no fixed number,
 verbatim evidence, a subject (`self` or `team`), a type and a relation to the facts already known (`memory-salience.ts`,
 `keiko-memory-capture/src/salience.ts`). Code then checks the person's own words:
 
-- `fact-admission.ts` admits a fact only if its evidence is verbatim, one clause, and states
-  something the person says about themself or their team. Otherwise it drops the fact with a
-  closed reason, for example `question`, `request`, `quoted`, `hypothetical`, `third-party`,
-  `not-entailed` or `personal-identifier` (`FACT_DROP_REASONS`).
+- `fact-admission.ts` checks structure only (#4205 L2): the evidence is the person's verbatim
+  words within one sentence and of bounded length, and holds no personal identifier of the secret
+  floor. What is stored is the person's whole clause around the quote, found by marks alone. Whether
+  words are a question, a quotation, a hypothesis or about someone else is the model's judgement; a
+  choice becomes a decision only under the model's `self` or `team` label. Drops carry a closed
+  reason (`FACT_DROP_REASONS`).
 - `fact-relation.ts` decides whether a fact is `new`, confirms a stored fact, or supersedes one.
   A model label alone never replaces a fact; the code must confirm the change. Only a learned fact
   in the `user` scope gives way to a newer learned fact. A fact the person stated outright, and
   every fact in another scope (a learned `project` fact too), is fixed: a learned fact that would
   replace it is stored as a `new` fact beside it (`memory-salience.ts`, `fixed`).
 
-These admission checks are being removed step by step; the model, not a fixed rule, is to decide
-what is worth remembering.
+The remaining word rules (sentence rules, relation and same-fact rules) are removed in the next
+deletion steps of #4205; the model, not a fixed rule, is to decide what is worth remembering.
 
 ### 4. Content gates and acceptance
 
@@ -108,8 +109,8 @@ Refused in every mode (`memory-capture-policy.ts`, `capture-safety.ts`):
   outside the tenant (see **Embedding** below).
 
 These gates are patterns, not an understanding of the content, and the two paths differ. The learned
-path also drops statements about other people and personal identifiers by deterministic checks
-(`fact-admission.ts`); the deletion steps of #4205 remove those checks too. The explicit "remember"
+path also drops personal identifiers (`fact-admission.ts`); statements about other people are
+learned since #4205 L2. The explicit "remember"
 path has only the patterns above: a statement about a person, a customer number that no operator
 configured and a health statement are stored.
 

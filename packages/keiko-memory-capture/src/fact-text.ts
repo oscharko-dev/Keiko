@@ -4,12 +4,6 @@
 import { normalizeMemoryText, tokenizeMemoryText } from "@oscharko-dev/keiko-contracts/memory";
 import { sameFactWord } from "./words.js";
 
-const CLAUSE_PUNCTUATION = new Set([",", ";", ":", ".", "!", "?", "…", ")", "-", "–", "—"]);
-
-export function isClausePunctuation(character: string): boolean {
-  return CLAUSE_PUNCTUATION.has(character);
-}
-
 // Words that carry no fact of their own: pronouns, particles and the framing of a preference.
 const FRAME_WORDS = new Set([
   "ab",
@@ -319,20 +313,6 @@ export function isNegated(text: string): boolean {
   if (CONTRACTED_NEGATION_RE.test(normalized)) return true;
   // A hyphenated compound is one word: "no-code" and "Nicht-Raucher" deny nothing.
   return normalized.split(/[^\p{L}\p{N}-]+/u).some((word) => NEGATION_WORDS.has(trimHyphens(word)));
-}
-
-const LETTER_RE = /\p{L}/u;
-
-// The letters a word ends with, by code point, so an astral letter stays one letter. A dash or
-// comma glued before them ends the earlier word: "so—wurde" ends in "wurde".
-export function lastWord(token: string): string {
-  let start = 0;
-  let end = 0;
-  for (const character of token) {
-    end += character.length;
-    if (!LETTER_RE.test(character)) start = end;
-  }
-  return token.slice(start);
 }
 
 export function hasWord(words: readonly string[], word: string): boolean {

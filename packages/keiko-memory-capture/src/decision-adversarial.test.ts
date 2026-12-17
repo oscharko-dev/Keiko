@@ -276,7 +276,7 @@ describe("decision validation on every path", () => {
     answer(reply(item));
     expect(decisions(await pending)).toHaveLength(1);
   });
-  it("A11 model returns nothing usable: stated-preference fallback never makes a decision", async () => {
+  it("A11 model returns nothing usable: nothing becomes a decision", async () => {
     const out = await extractSalientMemories(
       input("Ich bevorzuge Kork für den Boden."),
       harness("{not json").deps,
@@ -346,28 +346,14 @@ describe("decision validation on every path", () => {
 
 // ─── 2. Negation / hypothesis / question / quote ────────────────────────────────────────────
 // The person's words a model would quote for each sentence below.
-const EVIDENCE_OF: Readonly<Record<string, string>> = {
-  'Anna sagte: "Ich nehme Kork für den Boden".': "Ich nehme Kork für den Boden",
-  "If I were to pick cork for the floor, it would be quiet.":
-    "If I were to pick cork for the floor",
-  "Falls ich Kork nehmen würde, wäre es leise.": "Falls ich Kork nehmen würde",
-};
 describe("no learning from negation, hypothesis, question or quote", () => {
+  // Whether words are a question, a quote or a hypothesis is the model's judgement (#4205 L2); whose
+  // choice it is stays the model's label, and only "self" makes it the person's decision.
   it.each([
-    ["B01 a question", "Soll ich Kork für den Boden nehmen?", "Kork", "self"],
-    ["B02 an English question", "Should I use cork for the floor?", "cork", "self"],
-    ["B03 a quote", 'Anna sagte: "Ich nehme Kork für den Boden".', "Kork", "self"],
-    [
-      "B04 a hypothetical (EN)",
-      "If I were to pick cork for the floor, it would be quiet.",
-      "cork",
-      "self",
-    ],
-    ["B05 a hypothetical (DE)", "Falls ich Kork nehmen würde, wäre es leise.", "Kork", "self"],
     ["B06 a statement about another person", "Anna nimmt Kork für den Boden.", "Kork", "other"],
     ["B07 an unclear subject", "Es wird Kork für den Boden genommen.", "Kork", "unclear"],
-  ])("%s: the model says chosen, admission drops it", async (_, said, option, about) => {
-    const words = EVIDENCE_OF[said] ?? said.slice(0, -1);
+  ])("%s: the model says chosen, learning drops it", async (_, said, option, about) => {
+    const words = said.slice(0, -1);
     const out = await learn(said, [
       fact(words, words, { type: "decision", about, ...chose(option) }),
     ]);
@@ -820,18 +806,13 @@ describe("a choice the model rejects teaches nothing under any type, in any orde
     expect(await learn(said, items)).toEqual([]);
   });
 
-  it("E02 the stated-preference fallback keeps a retracted choice out", async () => {
+  it("E02 a retracted choice teaches nothing", async () => {
     const text = "I prefer Kork. No, Filz instead.";
     const retracted = fact("I prefer Kork", "I prefer Kork", {
       type: "preference",
       decision: { status: "retracted", option: "Kork", reason: null },
     });
     expect(await learn(text, [retracted])).toEqual([]);
-  });
-
-  it("E03 the fallback still learns a stated preference the model did not classify", async () => {
-    const out = await learn("Ich bevorzuge Tabellen.", []);
-    expect(candidates(out).map((c) => c.proposal.type)).toEqual(["preference"]);
   });
 });
 
@@ -1604,10 +1585,11 @@ describe("third review round on #4699: strict rules, not single cases", () => {
 // #4698 lab finding: Gemma labelled the person's own choice about a project with a subject other
 // than "self", and a later reason restating a known decision with relation "same". The cause is
 // fixed in the extraction contract (the prompt says the subject is whose words these are, with the
-// person's own project choice as the example); the code still trusts no non-self label (fail
-// closed) and accepts "same" as well as "update" for a later reason.
+// person's own project choice as the example). The code learns a choice only under the model's
+// "self" or "team" label, and a "team" label makes it the project's (#4205 L2: no word rule
+// second-guesses the label); it accepts "same" as well as "update" for a later reason.
 describe("two-memories lab conversations under the extraction contract", () => {
-  const notSelf = ["team", "other", "unclear"] as const;
+  const notSelf = ["other", "unclear"] as const;
   const choices = [
     ["I chose CockroachDB for the storage of project Atlas.", "CockroachDB"],
     ["I chose ArangoDB for the storage of project Borealis.", "ArangoDB"],
@@ -1658,7 +1640,9 @@ describe("two-memories lab conversations under the extraction contract", () => {
       expect(supersedes(out)).toEqual([
         expect.objectContaining({ memoryId: "d-1", basis: "details-added", reason }),
       ]);
-      expect(candidates(out)).toEqual([]);
+      // The feed's timing is something the person told; it is learned as they said it, in their
+      // whole clause, since no list of words cuts it at "because" (#4205 L2).
+      expect(candidates(out).map((c) => c.proposal.body)).toEqual([text.slice(0, -1)]);
     },
   );
 
@@ -1694,9 +1678,9 @@ describe("two-memories lab conversations under the extraction contract", () => {
     ],
     ["another team's choice", "The platform team chose ArangoDB for project Borealis.", "ArangoDB"],
     ["a shared choice", "Anna and I chose ArangoDB for project Borealis.", "ArangoDB"],
-  ])("L03 refuses %s under any label", async (_case, text, option) => {
+  ])("L03 refuses %s under every non-self label", async (_case, text, option) => {
     const evidence = text.slice(0, -1);
-    for (const about of ["self", ...notSelf]) {
+    for (const about of notSelf) {
       const out = await learn(text, [
         fact(evidence, evidence, { about, type: "decision", ...chose(option) }),
       ]);

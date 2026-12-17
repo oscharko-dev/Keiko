@@ -479,7 +479,19 @@ describe("captureSalientFromTurn", () => {
         configPresent: true,
         config: salienceConfig("gpt-test", false),
         codingRuntimeDeploymentCeiling: "autonomous-delivery",
-        modelPortFactory: () => fakeModel("[]"),
+        // The model quotes the person's preference; the fallback that learned it from a phrase list
+        // is gone (#4205 L2).
+        modelPortFactory: () =>
+          fakeModel(
+            JSON.stringify([
+              {
+                about: "self",
+                type: "preference",
+                body: "I prefer tables until November 18",
+                evidence: "I prefer tables until November 18",
+              },
+            ]),
+          ),
       });
       const clock = vi.spyOn(Date, "now").mockReturnValue(processedAt);
       try {

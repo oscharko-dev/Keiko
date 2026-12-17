@@ -194,10 +194,8 @@ model gateway for memory-specific processing:
   call to another configured model with `KEIKO_MEMORY_SALIENCE_MODEL_ID`. This runs in a learning pass
   after the turn, never while the person waits (see
   [MemoriaViva learning passes](./memory/memoria-viva-learning-passes.md)). The call receives the person's text and the assistant's answer. Two
-  further inputs go with it. When a clause of the message opens with a
-  thing-pronoun (Sie, Es, They, It) that may refer to the message before it
-  (`mayResolvePreviousTurn`), the person's
-  preceding message of the same chat is added, if that turn also ran with
+  further inputs go with it. The person's preceding message of the same chat
+  is added as context for every turn (#4205 L2), if that turn also ran with
   memory on and the message passes the check described below. And up to eight facts Keiko already holds are added so the model
   can tell a correction from a new fact: the bodies of `accepted` and of still
   `proposed` memories classified `public`, never a non-public one

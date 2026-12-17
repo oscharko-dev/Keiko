@@ -19,7 +19,7 @@ const SINGLE_QUOTES = new Set(["'", "‘", "’"]);
 
 // Whether a position lies inside a Markdown fenced block (closed, or open to the end of the text)
 // or an inline code span of its line.
-export function isInsideCode(text: string, position: number): boolean {
+function isInsideCode(text: string, position: number): boolean {
   let offset = 0;
   let fenced = false;
   for (const line of text.split("\n")) {
@@ -81,7 +81,7 @@ function closesLaterOnLine(text: string, at: number): boolean {
 
 // An apostrophe sits inside a word ("don't", "Anna's"); a quote opens after a non-letter before a
 // letter when it closes later on its line, and closes after a non-space before a non-letter.
-export function singleQuoteRole(text: string, at: number): "open" | "close" | null {
+function singleQuoteRole(text: string, at: number): "open" | "close" | null {
   if (!SINGLE_QUOTES.has(text.charAt(at))) return null;
   const beforeIsWord = LETTER_OR_DIGIT_RE.test(text.charAt(at - 1));
   const afterIsWord = LETTER_OR_DIGIT_RE.test(text.charAt(at + 1));
@@ -89,11 +89,7 @@ export function singleQuoteRole(text: string, at: number): "open" | "close" | nu
   return closesAt(text, at) ? "close" : null;
 }
 
-export function isQuote(char: string): boolean {
-  return QUOTE_OPENERS.has(char) || QUOTE_CLOSERS.has(char) || QUOTE_TOGGLES.has(char);
-}
-
-export function isInsideQuotes(text: string, end: number): boolean {
+function isInsideQuotes(text: string, end: number): boolean {
   let open = false;
   for (let at = 0; at < end; at += 1) {
     const char = text.charAt(at);
@@ -115,7 +111,7 @@ export function isMarkedAsQuoted(text: string, start: number): boolean {
 }
 
 /** Whether a position stands on a line the person marked as quoted ("> "). */
-export function isOnQuotedLine(text: string, start: number): boolean {
+function isOnQuotedLine(text: string, start: number): boolean {
   const lineStart = text.lastIndexOf("\n", start - 1) + 1;
   return QUOTED_LINE_RE.test(text.slice(lineStart));
 }

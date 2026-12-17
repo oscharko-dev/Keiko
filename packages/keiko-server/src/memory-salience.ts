@@ -26,7 +26,6 @@ import { findConfiguredCapability, type ResponseFormat } from "@oscharko-dev/kei
 import {
   extractSalientMemories,
   isExplicitMemoryStatement,
-  mayResolvePreviousTurn,
   memoryTextSecretEgressRejectionReason,
   DECISION_STATUSES,
   REASON_MOODS,
@@ -423,9 +422,6 @@ function logExtractionSummary(
       subjectTeamCount: diagnostic.subjectLabels.team,
       subjectOtherCount: diagnostic.subjectLabels.other,
       subjectUnclearCount: diagnostic.subjectLabels.unclear,
-      ...(diagnostic.statedPreferenceCount === undefined
-        ? {}
-        : { statedPreferenceCount: diagnostic.statedPreferenceCount }),
     },
     turn.correlationId,
   );
@@ -997,16 +993,16 @@ interface TurnSalienceInputs {
   readonly signal: AbortSignal;
 }
 
-// A pronoun can point back only to the person's immediate preceding message when they wrote it
-// with Memory on. The same content policy applies to both messages.
+// The person's immediate preceding message, when they wrote it with Memory on, is context for the
+// learner (what a pronoun stands for); it is never a source of facts. The same content policy
+// applies to both messages.
 function previousUserText(
   deps: UiHandlerDeps,
   request: SalienceTurnRequest,
   context: ConversationMemoryRuntimeContext,
   policy: ReturnType<typeof memoryCapturePolicyForDeps>,
 ): string | undefined {
-  if (request.sourceMessageId === undefined || !mayResolvePreviousTurn(request.content))
-    return undefined;
+  if (request.sourceMessageId === undefined) return undefined;
   const previous = deps.store.memoryLearning?.readPreviousUserText(
     context.conversationId,
     request.sourceMessageId,

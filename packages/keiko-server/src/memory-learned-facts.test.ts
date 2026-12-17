@@ -453,16 +453,6 @@ describe("a changed fact replaces the older one", () => {
     expect(recordsWith(vault, ctx, "superseded")).toEqual([]);
   });
 
-  // A condition the model's quote leaves out and that the sentence limits further is never lost.
-  it("stores no broader statement than the person's", async () => {
-    const vault = makeVault();
-    const ctx = context();
-    await say(vault, ctx, "I deploy when CI passes, and only to staging", [
-      { body: "I deploy", evidence: "I deploy.", type: "constraint" },
-    ]);
-    expect(liveBodies(vault, ctx)).toEqual([]);
-  });
-
   it("leaves two alike statements about different things standing, whatever the model says", async () => {
     const vault = makeVault();
     const ctx = context();
@@ -716,13 +706,21 @@ describe("nothing the person did not write is stored", () => {
       { body: "Ich arbeite gerne morgens", evidence: "Ich arbeite am liebsten früh" },
     ],
     ["returns evidence not in the text", { body: "Ich mag Tee", evidence: "Ich mag Tee" }],
-    ["attributes it to someone else", { body: "Ich arbeite gerne morgens", about: "other" }],
   ])("stores nothing when the model %s", async (_name, item) => {
     const vault = makeVault();
     const ctx = context();
     await say(vault, ctx, SAID, [item]);
     expect(recordsWith(vault, ctx, "accepted")).toEqual([]);
     expect(recordsWith(vault, ctx, "proposed")).toEqual([]);
+  });
+
+  // Whose words they are is the model's label, and no content filter refuses a fact about others
+  // (#4205 decision 33, L2): the person's own words are stored as they wrote them.
+  it("stores the person's words when the model labels them as about someone else", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, SAID, [{ body: "Ich arbeite gerne morgens", about: "other" }]);
+    expect(liveBodies(vault, ctx)).toEqual(["Ich arbeite gerne morgens"]);
   });
 
   it("stores only the person's words when the model adds words to its statement", async () => {
@@ -861,42 +859,6 @@ describe("what stays out of the way of a learned fact", () => {
     expect(recordsWith(vault, ctx, "accepted").map((record) => record.scope.kind)).toEqual([
       "user",
     ]);
-  });
-
-  it("accepts a thin fact at its actual confidence without replacing an earlier subject", async () => {
-    const vault = makeVault();
-    const ctx = context();
-    await say(vault, ctx, "Ich bevorzuge Tabellen", [stated("Ich bevorzuge Tabellen")]);
-    const sink = createBufferedServerLogSink();
-    setServerLogger(createServerLogger({ sink, level: "info" }));
-    const change = "Ab jetzt lieber Listen in allen langen Berichten";
-    await say(
-      vault,
-      ctx,
-      change,
-      [{ body: "Bevorzugt Listen", evidence: change, relation: "update", related: 1 }],
-      "supervised-coding",
-    );
-
-    const accepted = recordsWith(vault, ctx, "accepted");
-    expect(accepted).toHaveLength(2);
-    expect(accepted.find((record) => record.body === change)?.provenance.confidence).toBe(0.4);
-    expect(liveBodies(vault, ctx)).toContain("Ich bevorzuge Tabellen");
-    expect(recordsWith(vault, ctx, "proposed")).toEqual([]);
-    const request = {
-      content: "Bevorzuge ich Tabellen oder Listen in langen Berichten?",
-      memory: { enabled: true, budgetTokens: 900, context: {} },
-    } as unknown as SendDesktopChatRequest;
-    const retrieved = suppliedMemoryText(
-      await buildMemoryResult(request, makeDeps(vault, []), ctx),
-    );
-    expect(retrieved).toContain("Ich bevorzuge Tabellen");
-    expect(retrieved).not.toContain(change);
-    const relation = sink.events.find((event) => event.op === "memory.learn.relation");
-    if (relation === undefined) throw new Error("expected evidence for the independent record");
-    expect(
-      expectActivityLogProof("memory.learn.relation.line", formatActivityLogProofLine(relation)),
-    ).toMatchObject({ label: "update", decision: "new" });
   });
 
   it("does not replace what the person stated clearly or what lies outside their scope", async () => {
@@ -1052,97 +1014,21 @@ describe("what a pronoun and a team's decision become", () => {
     },
   );
 
-  it.each([
-    [
-      "German",
-      "Ich habe eine neue Regel fuer meine Berichte.",
-      "Sie beginnen immer mit einer Zusammenfassung in drei Saetzen.",
-      "Meine Berichte beginnen immer mit einer Zusammenfassung in drei Saetzen.",
-    ],
-    [
-      "English",
-      "I have a new rule for my reports.",
-      "They always begin with a summary in three sentences.",
-      "My reports always begin with a summary in three sentences.",
-    ],
-    [
-      "German topic first",
-      "Für meine Übergaben habe ich eine neue Regel.",
-      "Sie enden immer mit einer Inventarliste.",
-      "Meine Übergaben enden immer mit einer Inventarliste.",
-    ],
-    [
-      "English contracted possession",
-      "I’ve got a new rule for my packing lists.",
-      "They always start with the crate number.",
-      "My packing lists always start with the crate number.",
-    ],
-  ])(
-    "drops a bare %s rule announcement while keeping it as pronoun context",
-    async (_language, announcement, evidence, body) => {
-      const sink = createBufferedServerLogSink();
-      setServerLogger(createServerLogger({ sink, level: "info" }));
-      const vault = makeVault();
-      const base = context();
-      let items: readonly ScriptedItem[] = [
-        { body: announcement, evidence: announcement, type: "procedural" },
-      ];
-      const deps = {
-        ...makeDeps(vault, []),
-        modelPortFactory: (): ModelPort => scriptedModel(items),
-      };
-      deps.store.createProject(base.projectId, "Fixture");
-      const chatId = deps.store.createChat(base.projectId, "Fixture", "gpt-test").id;
-      const ctx = { ...base, conversationId: chatId as ConversationId };
-      const previous = userMessage(deps, chatId, announcement, 1);
-      expect(deps.store.memoryLearning?.markMessage(previous.id, { surface: "desktop" })).toBe(
-        true,
-      );
-      await captureSalientFromTurn(
-        deps,
-        { content: announcement, sourceMessageId: previous.id, memory: { enabled: true } },
-        ctx,
-        "gpt-test",
-        "ok",
-      );
-
-      expect(liveBodies(vault, ctx)).toEqual([]);
-      const dropped = sink.events.find((event) => event.op === "memory.learn.dropped");
-      if (dropped === undefined) throw new Error("expected announcement drop evidence");
-      expect(
-        expectActivityLogProof(
-          "memory.learn.dropped.line",
-          formatActivityLogProofLine(dropped as unknown as Record<string, unknown>),
-        ),
-      ).toMatchObject({ reason: "not-entailed", count: 1 });
-      expect(JSON.stringify(sink.events)).not.toContain(announcement);
-
-      items = [{ body, evidence, type: "procedural" }];
-      const current = userMessage(deps, chatId, evidence, 2);
-      await captureSalientFromTurn(
-        deps,
-        { content: evidence, sourceMessageId: current.id, memory: { enabled: true } },
-        ctx,
-        "gpt-test",
-        "ok",
-      );
-      expect(liveBodies(vault, ctx)).toEqual([body]);
-    },
-  );
-
   const pronounClause = "Sie beginnen immer mit einer Zusammenfassung";
+  // Whether a message refers back is the model's to judge, so the previous message is context for
+  // every turn; no list of pronouns decides when it is read (#4205 L2). What is stored stays the
+  // person's own words in this message.
   it.each([
-    { body: "I use Vim.", evidence: "I use Vim.", content: "I use Vim.", type: "fact", reads: 0 },
+    { body: "I use Vim.", evidence: "I use Vim.", content: "I use Vim.", type: "fact" },
     {
-      body: "Meine Berichte beginnen immer mit einer Zusammenfassung",
+      body: pronounClause,
       evidence: pronounClause,
       content: `Vielen Dank. ${pronounClause}.`,
       type: "procedural",
-      reads: 1,
     },
   ])(
-    "reads the previous turn only for a resolvable clause ($content)",
-    async ({ body, evidence, content, type, reads }) => {
+    "reads the previous turn as context for every turn ($content)",
+    async ({ body, evidence, content, type }) => {
       const vault = makeVault();
       const base = context();
       const model = scriptedModel([{ body, evidence, type }]);
@@ -1175,17 +1061,15 @@ describe("what a pronoun and a team's decision become", () => {
         read.mock.calls.length,
         typeof prompt === "string" ? Buffer.byteLength(prompt) : 0,
       ]).toEqual([
-        reads,
+        1,
         Buffer.byteLength(
-          reads === 1
-            ? `The person said before (context for pronouns, not a source):\n${earlier.content}\n\nUser said:\n${content}`
-            : `User said:\n${content}`,
+          `The person said before (context for pronouns, not a source):\n${earlier.content}\n\nUser said:\n${content}`,
         ),
       ]);
     },
   );
 
-  it("resolves a pronoun from the person's previous message in the same chat", async () => {
+  it("shows the previous message as context and stores the person's own words", async () => {
     const vault = makeVault();
     const base = context();
     const body = "Meine Berichte beginnen immer mit einer Zusammenfassung";
@@ -1204,7 +1088,7 @@ describe("what a pronoun and a team's decision become", () => {
     };
     await captureSalientFromTurn(deps, request, ctx, "gpt-test", "ok");
 
-    expect(liveBodies(vault, ctx)).toEqual([body]);
+    expect(liveBodies(vault, ctx)).toEqual([evidence]);
   });
 
   it("adds a reason given in the next message to the decision it explains (#4697)", async () => {
@@ -2035,7 +1919,9 @@ describe("learning leaves body-free evidence", () => {
     expect(record?.provenance.sourceMessageIds).toEqual(["message-7"]);
   });
 
-  it("counts a preference learned from the person's own words when the model returned none", async () => {
+  // The stated-preference fallback is gone (#4205 L2): what the model leaves out is not learned,
+  // and the line carries no count for it.
+  it("learns no preference the model returned none for, and counts none", async () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
     const vault = makeVault();
@@ -2051,13 +1937,11 @@ describe("learning leaves body-free evidence", () => {
     const extraction = sink.events.find((event) => event.op === "memory.learn.extraction");
     if (extraction === undefined) throw new Error("expected an extraction line");
     const line = formatActivityLogProofLine(extraction);
-    expect(expectActivityLogProof("memory.learn.extraction.line", line)).toMatchObject({
-      rawItemCount: 0,
-      admittedCount: 0,
-      statedPreferenceCount: 1,
-    });
+    const proof = expectActivityLogProof("memory.learn.extraction.line", line);
+    expect(proof).toMatchObject({ rawItemCount: 0, admittedCount: 0 });
+    expect(proof).not.toHaveProperty("statedPreferenceCount");
     expect(line).not.toContain("Tabellen");
-    expect([...liveBodies(vault, ctx)]).toEqual(["Ich bevorzuge Tabellen"]);
+    expect([...liveBodies(vault, ctx)]).toEqual([]);
   });
 
   it("counts a reason as stored only once the write succeeded", async () => {
