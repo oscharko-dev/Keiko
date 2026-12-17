@@ -12,7 +12,8 @@
 // same probe outside the AppContainer opens it and reads the token, so the refusal is not vacuous.
 // The refusal is of PROCESS_QUERY_LIMITED_INFORMATION itself, asked by Node.js. The probe also asks
 // WMI through PowerShell; where PowerShell does not start in the AppContainer, as on the hosted
-// runner, the result names its exit code and nothing is claimed about WMI.
+// runner, the result names its exit code and nothing is claimed about WMI. The host checks
+// PowerShell's output only after the runtime printed its end marker (#4795).
 //
 //   node scripts/testing/test-windows-relay-confinement.mjs --helper <keiko-runtime-supervisor.exe>
 import assert from "node:assert/strict";
@@ -106,6 +107,10 @@ function probeResult(ends, printed, token) {
   };
 }
 
+// Printed by the confined runtime once the canary probe has ended; see RUNTIME_SOURCE.
+const PROBE_DONE_MARKER = "keiko-canary-probe-done";
+const PROBE_OUTPUT_WAIT_MS = 10_000;
+
 const RUNTIME_SOURCE = String.raw`const http = require("node:http");
 const net = require("node:net");
 const gateway = process.env.KEIKO_MODEL_GATEWAY_URL;
@@ -128,8 +133,13 @@ const server = http.createServer(async (req, res) => {
   const internet = await tcp("1.1.1.1", 443);
   res.end(JSON.stringify({ gatewayUrl: gateway, head: viaGateway.slice(0, 40), length: viaGateway.length, direct, human, internet, canary: await canary }));
 });
-// Probed once, beside the runtime; the first host request waits for the answer.
-const canary = commandLineProbe(Number(process.env.KEIKO_RELAY_TEST_CANARY_PID));
+// Probed once, beside the runtime; the first host request waits for the answer. The end marker is
+// written after PowerShell exited, on the same inherited stdout, so the host has read everything
+// PowerShell printed once it sees the marker.
+const canary = commandLineProbe(Number(process.env.KEIKO_RELAY_TEST_CANARY_PID)).then((ends) => {
+  console.log("${PROBE_DONE_MARKER}");
+  return ends;
+});
 server.listen(0, "127.0.0.1", () => console.log("opencode server listening on http://127.0.0.1:" + server.address().port));
 ${COMMAND_LINE_PROBE_SOURCE}`;
 
@@ -197,19 +207,42 @@ function assertAnswer(text, gatewayPort, printed, token) {
   return answer;
 }
 
+// Resolves once the runtime's stdout holds `marker`, so a check never reads output still in flight.
+// Bounded: a probe that never ends fails the proof instead of holding it.
+function waitForOutput(output, marker) {
+  if (output.text.includes(marker)) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      output.listeners.delete(check);
+      reject(new Error(`the runtime never printed ${marker}`));
+    }, PROBE_OUTPUT_WAIT_MS);
+    function check() {
+      if (!output.text.includes(marker)) return;
+      clearTimeout(timer);
+      output.listeners.delete(check);
+      resolve();
+    }
+    output.listeners.add(check);
+  });
+}
+
 async function exercise(child, gatewayPort, token) {
-  let stdout = "";
+  const output = { text: "", listeners: new Set() };
   const port = await new Promise((resolve, reject) => {
     child.stdout.on("data", (chunk) => {
-      stdout += String(chunk);
-      const match = /http:\/\/127\.0\.0\.1:(\d+)/u.exec(stdout);
+      output.text += String(chunk);
+      for (const listener of [...output.listeners]) listener();
+      const match = /http:\/\/127\.0\.0\.1:(\d+)/u.exec(output.text);
       if (match) resolve(Number(match[1]));
     });
     child.on("exit", (code) => reject(new Error(`supervisor exited early: ${String(code)}`)));
   });
   const answers = [];
-  for (let index = 0; index < HOST_REQUESTS; index += 1)
-    answers.push(assertAnswer(await hostRequest(port), gatewayPort, stdout, token));
+  for (let index = 0; index < HOST_REQUESTS; index += 1) {
+    const text = await hostRequest(port);
+    await waitForOutput(output, PROBE_DONE_MARKER);
+    answers.push(assertAnswer(text, gatewayPort, output.text, token));
+  }
   return answers;
 }
 
