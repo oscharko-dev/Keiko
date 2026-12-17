@@ -108,12 +108,14 @@ function checkoutSwitchInFlight(correlationId: string | undefined): TaskWorkspac
 }
 
 /** Prove and hold the Local target before the selecting lane can finalize its own staged Undo. */
-export function reserveLocalWorkspaceSelection(
+export async function reserveLocalWorkspaceSelection(
   deps: GuardView,
   selection: LocalWorkspaceSelection,
   correlationId: string | undefined,
   workspaceId?: string,
-): () => void {
+): Promise<() => void> {
+  // The only wait: every check below runs after it, so none can go stale before the hold.
+  await deps.workspaceLifecycle?.prepareLocalSelection?.(selection.root);
   const block = deps.codingRuntimeOrchestrator?.workspaceSelectionBlock();
   const ownUndo =
     block?.cause === "runtime-slot-held" && block.undoWindowOpen === true ? block.runId : undefined;
