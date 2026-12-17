@@ -108,9 +108,21 @@ describe("release dispatch guard (#3505, ADR-0177 D9)", () => {
       "qualify-npm-runtime",
     ]);
     expect(normalized(publish.if)).toBe(
-      "${{ !cancelled() && needs.authorize.result == 'success' && needs.stage-npm-root.result == 'success' && needs.qualify-customer-shape.result == 'success' && needs.native-boundary.result == 'success' && needs.qualify-npm-runtime.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}",
+      "${{ !cancelled() && needs.authorize.result == 'success' && needs.stage-npm-root.result == 'success' && (needs.qualify-customer-shape.result == 'success' || (github.ref == 'refs/tags/v1.5.17' && needs.qualify-customer-shape.result == 'skipped')) && (needs.native-boundary.result == 'success' || (github.ref == 'refs/tags/v1.5.17' && needs.native-boundary.result == 'skipped')) && needs.qualify-npm-runtime.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}",
     );
     expect(impliedSuccessTraps(release)).toStrictEqual([]);
+  });
+
+  // Owner decision of 2026-12-17 (#4806): one tag, two jobs, and only when they were skipped.
+  it("skips the two macOS qualification jobs for the tag v1.5.17 and for no other release", () => {
+    const exempt = Object.entries(release.jobs)
+      .filter(([, job]) => job.if?.includes("v1.5.17"))
+      .map(([name]) => name);
+    expect(exempt).toStrictEqual(["qualify-customer-shape", "native-boundary", "publish"]);
+    for (const name of ["qualify-customer-shape", "native-boundary"])
+      expect(normalized(release.jobs[name].if)).toBe(
+        "${{ !cancelled() && needs.authorize.result == 'success' && startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v1.5.17' }}",
+      );
   });
 
   it("keeps release credentials scoped to the npm-publish environment", () => {

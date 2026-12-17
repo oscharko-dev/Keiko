@@ -5519,7 +5519,7 @@
       "oneClickEligible": true,
       "releaseNoteBullets": [
         "Windows: Keiko opens again in a browser whose organisation blocks local file pages. Keiko 1.5.16 showed that the page was blocked instead of opening.",
-        "Git: pull and fetch, and reading changes, no longer stop after five seconds on a busy computer.",
+        "Git: pull and fetch, choosing a local checkout, and reading changes no longer stop after five seconds on a busy computer.",
         "Chat: Keiko answers in the language of the question. Before, it answered in German unless another language was asked for. #4789",
         "Memory: a fact is kept when the model adds a full stop to the end of the words it quotes. #4787",
         "Memory: a changed number replaces the older fact when it is written as a word, in English and German. #4791",

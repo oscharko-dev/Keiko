@@ -1109,6 +1109,10 @@ const OTHER_PRODUCT_QUALIFICATION_JOBS = [
   "Prove the macOS native boundary / macOS native boundary from the model's shell",
 ];
 
+// The owner let this one release publish without the jobs above (2026-12-17, #4806): GitHub had no
+// macOS runner for them. They are skipped on this tag only; a job that ran and failed still blocks.
+const RELEASE_WITHOUT_OTHER_QUALIFICATION = "v1.5.17";
+
 function positiveReleaseId(id) {
   return Number.isSafeInteger(id) && id > 0;
 }
@@ -1185,6 +1189,15 @@ function successfulQualificationJob(job) {
   return job?.status === "completed" && job.conclusion === "success";
 }
 
+// GitHub lists a skipped call of a reusable workflow under the caller's name alone, so a missing
+// entry means that the job never ran.
+function waivedQualificationJob(job, run) {
+  return (
+    run.head_branch === RELEASE_WITHOUT_OTHER_QUALIFICATION &&
+    (job === undefined || job.conclusion === "skipped")
+  );
+}
+
 function assertNpmStageAuthorization({ stage, artifactId, run, jobs, archiveLimit }) {
   assertNpmQualificationArtifact(stage, run, archiveLimit);
   const stageAttempt = Number(/^npm-root-release-([1-9]\d*)$/u.exec(stage.name)?.[1]);
@@ -1243,7 +1256,8 @@ export function qualifiedNpmArtifactSet(input) {
   }
   const stageAttempt = assertNpmStageAuthorization(input);
   for (const name of OTHER_PRODUCT_QUALIFICATION_JOBS) {
-    if (!successfulQualificationJob(latestQualificationJob(input.jobs, input.run, name))) {
+    const job = latestQualificationJob(input.jobs, input.run, name);
+    if (!successfulQualificationJob(job) && !waivedQualificationJob(job, input.run)) {
       throw new Error(`the tagged release qualification did not succeed for ${name}`);
     }
   }

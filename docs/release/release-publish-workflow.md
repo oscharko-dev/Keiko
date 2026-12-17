@@ -48,6 +48,13 @@ A stable release starts from a reviewed, unpublished version already integrated 
    dispatch `release.yml` directly on a tag, and cutting the tag by hand (`git tag -s v<version>` on the
    reviewed commit) remains the fallback while the App is unavailable. Do not publish packages and then
    manually remember the rest of the cleanup.
+
+   **Exception for 1.5.17 only (owner decision, 2026-12-17, #4806):** GitHub offered no macOS arm64
+   runner for `Qualify staged Coding Workbench on customer shape` and `Prove the macOS native
+boundary`, and cancelled them three times. On the tag `v1.5.17` both jobs are skipped and the
+   publish accepts that. A job that ran and failed still stops it, every other gate is unchanged,
+   and no other tag is exempt.
+
 5. After the product release is published and npm reports its version, publish the npm folder
    packages. An allowlisted, non-bot owner runs **Actions → npm folder packages → Run workflow** on
    `dev` with the version (`.github/workflows/npm-folder-publish.yml`). The workflow refuses a

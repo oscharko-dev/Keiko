@@ -1127,6 +1127,42 @@ describe("native npm runtime qualification", () => {
     ).toThrow("no unique successful native receipt for windows-x64");
   });
 
+  // Owner decision of 2026-12-17 (#4806).
+  it("publishes v1.5.17 alone without the two macOS jobs that were skipped", () => {
+    const names = [
+      "Qualify staged Coding Workbench on customer shape",
+      "Prove the macOS native boundary / macOS native boundary from the model's shell",
+    ];
+    const { run, jobs, stage, receipts } = nativeArtifactFixture();
+    const inputFor = (tag, change) => {
+      const artifacts = [stage, ...receipts].map((artifact) => ({
+        ...artifact,
+        workflow_run: { ...artifact.workflow_run, head_branch: tag },
+      }));
+      return {
+        run: { ...run, head_branch: tag },
+        jobs: jobs.flatMap((job) => (names.includes(job.name) ? change(job) : [job])),
+        stage: artifacts[0],
+        artifactId: stage.id,
+        artifacts,
+        archiveLimit: 10_000,
+        receiptLimit: 10_000,
+      };
+    };
+    const skipped = (job) => [{ ...job, conclusion: "skipped" }];
+    const absent = () => [];
+    for (const change of [skipped, absent]) {
+      expect(qualifiedNpmArtifactSet(inputFor("v1.5.17", change)).receipts).toHaveLength(3);
+      expect(() => qualifiedNpmArtifactSet(inputFor("v1.5.18", change))).toThrow(
+        "the tagged release qualification did not succeed",
+      );
+    }
+    for (const conclusion of ["failure", "cancelled", "timed_out"])
+      expect(() =>
+        qualifiedNpmArtifactSet(inputFor("v1.5.17", (job) => [{ ...job, conclusion }])),
+      ).toThrow("the tagged release qualification did not succeed");
+  });
+
   it("uses one credential-free staged tarball for tagged native qualification and publishing", () => {
     const release = parse(workflow);
     const stage = release.jobs["stage-npm-root"];
