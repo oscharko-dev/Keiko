@@ -1,0 +1,109 @@
+# Keiko trust overview
+
+This page is for security, data protection and procurement reviewers who assess Keiko. They
+include financial services under DORA, operators under NIS2, and public authorities that assess
+software against BSI IT-Grundschutz. Each answer links to the evidence behind it: a document, an
+architecture decision record (ADR), a test or a release attestation. The page is versioned with the
+source, so the copy in a release tag describes that release.
+
+Keiko holds no certification or attestation such as ISO 27001, SOC 2 or BSI C5. C5 is a catalogue
+for cloud services; Keiko is software that you install and run on your own computers. Nothing on
+this page is a legal statement or a statement of regulatory compliance.
+
+## In short
+
+- Keiko runs on your computer with the model provider that you choose. The vendor runs no service
+  that receives your prompts, files, conversations or logs.
+- A person chooses each task and how much an agent may do without asking. An installation can cap
+  that for everyone.
+- Every place Keiko can send data to is listed in [What leaves your machine](what-leaves-your-machine.md).
+
+## The five questions
+
+**1. Which package did we receive, and where does it come from?**
+Keiko is distributed as an npm package and as portable, standalone and setup downloads, with
+signed build provenance for each. The updater installs only releases that carry Keiko's release
+signature. See [support and updates](support-and-updates.md#how-an-update-is-verified) and
+[ADR-0121](../adr/ADR-0121-portable-managed-install-and-release-asset-update-authority.md).
+
+**2. Which data stays on this device, and what goes to a service we select?**
+Conversations, files, memory, knowledge indexes, credentials and logs stay on the device. Content
+goes only to services that you configure, such as your model provider, Jira, Confluence, GitHub or
+an MCP server. The one other connection is an anonymous update check. See
+[what leaves your machine](what-leaves-your-machine.md).
+
+**3. Who authorizes a task, what can the agent do, and how can a person stop it?**
+A person selects the task and one of three modes: **Ask for approval**, **Supervised workspace** or
+**Full access**. The mode decides what an agent may do without asking. Hard denials hold in every
+mode. A person can stop a run at any time, and the coding runtime runs confined by the operating
+system. See [security boundaries](../security-and-audit-boundaries.md) and
+[ADR-0129](../adr/ADR-0129-product-wide-authority-and-autonomy-model.md).
+
+**4. Which responsibilities belong to Keiko, to our IT team and to our providers?**
+Keiko enforces its boundaries and ships the fixes. Your IT team chooses the delivery form, the
+limits in [administrator controls](administrator-controls.md), device protection such as full-disk
+encryption, and backups. Your model provider is responsible for how it processes the requests that
+you send it, under your contract with that provider.
+
+**5. How do we stay supported and share diagnostics while protecting our work?**
+Use the latest `1.x` release; see [support and updates](support-and-updates.md). For a fault, a
+person can export a diagnostic report. It carries technical metadata, not prompts, file contents,
+paths or credentials, and Keiko never sends it anywhere. See the
+[support workspace](../observability/support-workspace.md).
+
+## Data on the device
+
+- Credentials (model keys, the Figma token, connector credentials) are sealed with AES-256-GCM. The
+  configuration file holds references only
+  ([ADR-0046](../adr/ADR-0046-local-credential-vault.md),
+  [ADR-0128](../adr/ADR-0128-atlassian-connector-authority-and-security-design.md)).
+- Memory and the local knowledge store are encrypted at rest
+  ([ADR-0035](../adr/ADR-0035-memory-vault-encryption-at-rest.md),
+  [ADR-0047](../adr/ADR-0047-local-knowledge-content-encryption.md)). Memory is off until a person
+  allows it.
+- The chat database is not encrypted by Keiko. Where chat content must be protected at rest, use
+  full-disk encryption ([local runtime state](../local-runtime-state-contract.md)).
+- The activity log holds no content and no personal data, and its size is bounded
+  ([ADR-0173](../adr/ADR-0173-server-activity-log-v2-machine-reconstruction-contract.md)).
+- `keiko uninstall --state` removes Keiko's stored data. Deleting files does not guarantee secure
+  erasure on SSDs; full-disk encryption covers that
+  ([local runtime state](../local-runtime-state-contract.md#confidentiality-enforcement-keiko-repair--keiko-uninstall)).
+
+## Scope
+
+Keiko serves one person under their own operating-system account. It is not a hosted service and
+has no multi-user sign-in. Its interface listens on this computer's loopback address only, and a
+browser must be paired with the running Keiko before it can use it
+([ADR-0141](../adr/ADR-0141-authenticated-local-app-session-channel.md)).
+
+## AI-specific risks
+
+- **Untrusted input.** Repository files, connector data, web content and model output are treated
+  as hostile input. They cannot widen an agent's authority.
+- **Human oversight.** The three modes decide which actions need a person's approval. An
+  installation can cap the mode with `KEIKO_CODING_DEPLOYMENT_CEILING`.
+- **Hard denials.** Expired authority, paths outside the opened folder, sensitive files, secret
+  exfiltration and unsupported actions are refused in every mode.
+- **Your model.** Answers and code can be wrong. Keiko shows every tool call with its input and
+  result, and changes can be reviewed and undone.
+
+## Known limits
+
+See [security boundaries](../security-and-audit-boundaries.md#known-limits). In particular: at Full
+access a Coding run can reach the internet, so project content can leave the computer; checks run a
+project's own scripts; and local files can be changed by anyone with access to the account.
+
+## Status
+
+| Area                                           | Status   | Where                                                                             |
+| ---------------------------------------------- | -------- | --------------------------------------------------------------------------------- |
+| Private vulnerability reporting and advisories | In place | [SECURITY.md](../../SECURITY.md)                                                  |
+| Build provenance for every release             | In place | [support and updates](support-and-updates.md#how-an-update-is-verified)           |
+| Outbound connection inventory                  | In place | [what leaves your machine](what-leaves-your-machine.md)                           |
+| Operating-system confinement of Coding runs    | In place | [security boundaries](../security-and-audit-boundaries.md#coding-run-confinement) |
+| Verification commands for every delivery form  | Partial  | [#4754](https://github.com/oscharko-dev/Keiko/issues/4754)                        |
+| Complete software bill of materials (SBOM)     | Partial  | [#4764](https://github.com/oscharko-dev/Keiko/issues/4764)                        |
+| Switch for the automatic update check          | Not yet  | [#4784](https://github.com/oscharko-dev/Keiko/issues/4784)                        |
+| Platform code signing (Apple, Windows)         | Not yet  | [#4004](https://github.com/oscharko-dev/Keiko/issues/4004)                        |
+| Reproducible builds                            | Not yet  | [#3996](https://github.com/oscharko-dev/Keiko/issues/3996)                        |
+| Pre-answered security questionnaire            | Not yet  | [#4785](https://github.com/oscharko-dev/Keiko/issues/4785)                        |

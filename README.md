@@ -415,6 +415,7 @@ See the [release notes and changelog](https://github.com/oscharko-dev/Keiko/rele
 - [Operator runbook](https://github.com/oscharko-dev/Keiko/blob/dev/docs/ui-runbook.md) — the full operator reference
 - [Contributing](https://github.com/oscharko-dev/Keiko/blob/dev/CONTRIBUTING.md) — the quality bar and how changes land
 - [Security policy](https://github.com/oscharko-dev/Keiko/blob/dev/SECURITY.md) — reporting and boundaries
+- [Trust overview](https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/README.md) — what leaves your machine, administrator controls and release verification
 - [Report a finding](https://github.com/oscharko-dev/Keiko/blob/dev/docs/user-finding-report.md) — structured, account-free intake
 
 ## License
