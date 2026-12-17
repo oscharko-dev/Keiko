@@ -116,7 +116,7 @@ evidence: the person's exact words for this one fact, copied character for chara
 body: one short statement of that fact in the person's language, using their words, without filler; name what a leading pronoun stands for.
 about: whose words these are, not their topic: "self" for the person's own first-person statement ("I chose X for project Y"), "team" for "we" or their team as a whole, "other" for anyone else, also what the person heard, read or saw of others, else "unclear".
 relation and related: how the fact relates to the numbered known facts, with the number of that fact, or "new" and null.
-time: "changed" for what the person did or reached that holds now ("I just reached 132 points", "I moved to X"); "over" for what no longer holds or was one occasion; else "now".
+time: "changed" for what the person did or reached that holds now ("I just reached 132 points", "I moved to X"), body then gives the new value in the known fact's words; "over" for what no longer holds or was one occasion; else "now".
 decision: for any choice the person names (any type), else null. status "chosen" only for their own firm choice, else "negated", "retracted" (taken back or corrected), "hypothetical", "question" or "one-off". option, reason text: copied exactly, the reason from the choice's own sentence; reason null if none. by "other" for a quote or someone else's reason; mood "asked" or "supposed" unless stated; polarity "negated" if denied. Reason for a numbered known decision: relation "update" or "same", related its number, option from it.
 
 Leave out questions, requests, hypotheticals, quotes, jokes, statements about other people or other groups, anything the assistant said, secrets, and anything you are unsure of. If nothing qualifies, return {"items":[]}.`;
@@ -1370,6 +1370,11 @@ function outcomeForItem(
   return reasoned === undefined ? admittedOutcome(item, index, turn, accepted) : reasoned;
 }
 
+function followsColon(fact: AdmittedFact): boolean {
+  const end = fact.sentence.indexOf(fact.evidence) + fact.evidence.length;
+  return /:\s/u.test(fact.sentence.slice(0, end));
+}
+
 // What is over or was one occasion says nothing against what holds now (#4792), and a fact without a
 // subject stands only as a change of a known one.
 function relationDropReason(
@@ -1398,7 +1403,9 @@ function admittedOutcome(
     ...(comparable ? { related } : {}),
     known: turn.known.filter((known) => comparableFact(fact, known)),
     remark: sentenceBefore(turn.sentences, fact.evidence),
-    time: item.time,
+    // A change told after a colon may be someone else's ("From the forum: I moved …").
+    time: followsColon(fact) ? null : item.time,
+    restated: item.body,
   });
   const refused = relationDropReason(fact, decision);
   if (refused !== null) {

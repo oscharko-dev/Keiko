@@ -124,7 +124,7 @@ describe("SALIENCE_SYSTEM_PROMPT", () => {
     // A deliberate design change (#4697, ADR-0146): the decision classification, with the model's
     // marks for whose reason it is and how it is said, grew the prompt from about 990 to 1735
     // characters; the subject instruction (#4698 lab) grew it to 1931, and the time of a fact, which
-    // only the model can tell (#4792, ADR-0146), to about 2140. The bound keeps a small margin.
+    // only the model can tell (#4792, ADR-0146), to about 2190. The bound keeps a small margin.
     expect(SALIENCE_SYSTEM_PROMPT.length).toBeLessThan(2200);
     expect(SALIENCE_SYSTEM_PROMPT).toContain('"by":"self"|"other"');
     expect(SALIENCE_SYSTEM_PROMPT).toContain('"polarity":"affirmed"|"negated"');
@@ -866,21 +866,26 @@ describe("extractSalientMemories", () => {
     const changed = { relation: "update", related: 1, time: "changed" };
 
     it.each([
-      ["I just reached 132 points.", "My high score is 124 points"],
-      ["I moved to Hamburg.", "I live in Berlin"],
-      ["I joined Initech last week.", "I work at Globex"],
-      ["I got a blue bike.", "I ride a red bike"],
-      ["Ich habe 132 Punkte erreicht.", "Mein Highscore liegt bei 124 Punkten"],
-      ["Ich bin nach Hamburg gezogen.", "Ich wohne in Berlin"],
-    ])("own completed change: %s ends %s", async (said, before) => {
+      ["I just reached 132 points.", "My high score is 132 points", "My high score is 124 points"],
+      ["I moved to Hamburg.", "I live in Hamburg", "I live in Berlin"],
+      ["I joined Initech last week.", "I work at Initech", "I work at Globex"],
+      [
+        "Ich habe 132 Punkte erreicht.",
+        "Mein Highscore liegt bei 132 Punkten",
+        "Mein Highscore liegt bei 124 Punkten",
+      ],
+      ["Ich bin nach Hamburg gezogen.", "Ich wohne in Hamburg", "Ich wohne in Berlin"],
+    ])("own completed change: %s", async (said, restated, before) => {
       const words = said.slice(0, -1);
-      const [learned] = await learn(said, [fact(words, words, changed)], {
+      const [learned] = await learn(said, [fact(restated, words, changed)], {
         knownFacts: known(before),
       });
       expect(learned).toMatchObject({
         kind: "candidate",
         relation: { kind: "supersede", memoryId: "old", basis: "completed-change" },
       });
+      // What is learned is the person's own words, never the model's restatement.
+      expect(learned === undefined ? [] : bodies([learned])).toEqual([words]);
     });
 
     it.each([
@@ -896,12 +901,13 @@ describe("extractSalientMemories", () => {
       ["a past state", "I lived in Hamburg as a child."],
       ["a marked past", "I used to live in Hamburg."],
       ["a German marked past", "Früher habe ich in Hamburg gewohnt."],
+      ["a German childhood", "Als Kind habe ich in Hamburg gewohnt."],
       ["a past habit", "I always took the bus in Hamburg."],
       ["a consideration in the perfect", "I have considered moving to Hamburg."],
       ["a German plan", "Ich habe den Umzug nach Hamburg geplant."],
     ])("%s is no new state, whatever the model says: %s", async (_name, said) => {
       const words = said.slice(0, -1);
-      const outcomes = await learn(said, [fact(words, words, changed)], {
+      const outcomes = await learn(said, [fact("I live in Hamburg", words, changed)], {
         knownFacts: known("I live in Berlin"),
       });
       expect(outcomes).toEqual([]);
@@ -925,19 +931,28 @@ describe("extractSalientMemories", () => {
       });
     });
 
+    // Each of these may stand beside the known fact; none may end it, although the model restates it
+    // as a new residence.
     it.each([
-      ["an unrelated event", "I bought a car.", "I have two cats", changed],
-      ["an addition", "I also moved to Hamburg.", "I live in Berlin", changed],
-      ["a denied change", "I have not moved to Hamburg.", "I live in Berlin", changed],
-      ["no label", "I moved to Hamburg.", "I live in Berlin", { time: "changed" }],
-      ["no time", "I moved to Hamburg.", "I live in Berlin", { relation: "update", related: 1 }],
-      ["an unknown time", "I moved to Hamburg.", "I live in Berlin", { ...changed, time: "soon" }],
-    ])("%s replaces nothing: %s", async (_name, said, before, labels) => {
-      const words = said.slice(0, -1);
-      const outcomes = await learn(said, [fact(words, words, labels)], {
-        knownFacts: known(before),
+      ["an unrelated event", "I bought a car.", "I live in Hamburg", changed],
+      ["an addition", "I also moved to Hamburg.", "I live in Hamburg", changed],
+      ["a denied change", "I have not moved to Hamburg.", "I do not live in Hamburg", changed],
+      ["a change in progress", "I am moving to Hamburg.", "I live in Hamburg", changed],
+      ["a change ahead", "I will move to Hamburg next year.", "I live in Hamburg", changed],
+      ["a German change ahead", "Ich werde nach Hamburg ziehen.", "I live in Hamburg", changed],
+      ["a thought", "I am thinking about moving to Hamburg.", "I live in Hamburg", changed],
+      ["a condition", "I moved to Hamburg if I got the job.", "I live in Hamburg", changed],
+      ["childhood", "As a child I moved to Hamburg.", "I live in Hamburg", changed],
+      ["passed on", "Quote from the forum: I moved to Hamburg.", "I live in Hamburg", changed],
+      ["no label", "I moved to Hamburg.", "I live in Hamburg", { time: "changed" }],
+      ["no time", "I moved to Hamburg.", "I live in Hamburg", { relation: "update", related: 1 }],
+      ["unknown time", "I moved to Hamburg.", "I live in Hamburg", { ...changed, time: "soon" }],
+      ["no restatement", "I moved to Hamburg.", "I moved to Hamburg", changed],
+    ])("%s replaces nothing: %s", async (_name, said, restated, labels) => {
+      const outcomes = await learn(said, [fact(restated, said.slice(0, -1), labels)], {
+        knownFacts: known("I live in Berlin"),
       });
-      expect(outcomes).toMatchObject([{ relation: { kind: "new" } }]);
+      expect(outcomes.filter((one) => JSON.stringify(one).includes('"supersede"'))).toEqual([]);
     });
 
     it("reversal: supersedes although the words are the same", async () => {

@@ -8,7 +8,7 @@ import {
   type MemoryType,
 } from "@oscharko-dev/keiko-contracts/memory";
 
-import type { FactTime } from "./fact-admission.js";
+import { canTellCompletedChange, type FactTime } from "./fact-admission.js";
 import {
   anyWordPattern,
   factWords,
@@ -506,25 +506,27 @@ function statesChange(body: string, evidence: string, knownBody: string): boolea
   return factWords(body).filter((word) => hasWord(known, word)).length >= MIN_CLAUSE_WORDS;
 }
 
-// "I just reached 132 points" ends "My high score is 124 points", and "I moved to Hamburg" ends "I
-// live in Berlin": a completed change ends a labelled fact it shares a word with, or one a person has
-// only one of at a time.
-function completesChange(body: string, evidence: string, knownBody: string): boolean {
+// "I just reached 132 points" ends "My high score is 124 points" and "I moved to Hamburg" ends "I live
+// in Berlin", although the words share little. The model restates the new state in the known fact's
+// words ("I live in Hamburg"); the restatement counts only when it differs from the known fact in a
+// number or a one-at-a-time value, and that value stands in the person's own words (#4792).
+function completesChange(input: FactRelationInput, knownBody: string): boolean {
+  const { evidence, restated, time } = input;
+  if (time !== "changed" || restated === undefined) return false;
+  if (isNegated(evidence) || !canTellCompletedChange(evidence)) return false;
+  const comparison = compareFacts(restated, knownBody);
+  const changes =
+    comparison === "number-changed" ||
+    (comparison === "slot-changed" && singleValueChanged(restated, knownBody));
+  const said = factWords(evidence);
   return (
-    // "I have not moved to Hamburg" ends nothing.
-    !isNegated(evidence) &&
-    !bringsOwnPreferenceContext(body, knownBody) &&
-    (statesSameKind(body, evidence, knownBody) ||
-      slotValues(knownBody).some((value) => value !== undefined))
+    changes && unmatched(factWords(restated), factWords(knownBody)).every((w) => hasWord(said, w))
   );
 }
 
-function labelledChange(
-  body: string,
-  evidence: string,
-  related: KnownFact,
-  time: FactTime | null | undefined,
-): FactRelationDecision | null {
+function labelledChange(input: FactRelationInput, related: KnownFact): FactRelationDecision | null {
+  const { body } = input;
+  const evidence = changeEvidence(input.evidence, input.remark);
   if (!sameSubject(body, related.body) || addsRatherThanReplaces(evidence)) return null;
   // A model label alone replaces only a one-at-a-time value; anything else needs a stated change.
   if (
@@ -540,7 +542,7 @@ function labelledChange(
   ) {
     return { kind: "supersede", factId: related.id, basis: "stated-change" };
   }
-  if (time === "changed" && completesChange(body, evidence, related.body)) {
+  if (completesChange(input, related.body)) {
     return { kind: "supersede", factId: related.id, basis: "completed-change" };
   }
   return null;
@@ -558,6 +560,8 @@ export interface FactRelationInput {
   readonly remark?: string | undefined;
   // When the model says the fact holds. What is over never ends what holds now.
   readonly time?: FactTime | null;
+  // The model's own statement of the fact, read only to see what a completed change is about.
+  readonly restated?: string;
 }
 
 // A remark that states a change and no fact of its own: "Das war falsch.", "Korrektur:".
@@ -583,14 +587,12 @@ export function decideFactRelation(input: FactRelationInput): FactRelationDecisi
 }
 
 function relationOf(input: FactRelationInput): FactRelationDecision {
-  const { body, evidence, label, related, known, remark } = input;
+  const { body, evidence, label, related, known } = input;
   const certain = deterministicRelation(body, evidence, known);
   if (certain !== null) return certain;
   if (related === undefined) return { kind: "new" };
   if (label === "update" || label === "contradiction") {
-    return (
-      labelledChange(body, changeEvidence(evidence, remark), related, input.time) ?? { kind: "new" }
-    );
+    return labelledChange(input, related) ?? { kind: "new" };
   }
   // A "same" label the words do not prove is a new fact (#4698): keeping a fact twice is visible and
   // deletable, a dropped value is lost.

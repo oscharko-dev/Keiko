@@ -1241,13 +1241,37 @@ function claimClause(evidence: string): string {
 }
 
 // "Ich nutze Excel, weil es früher besser war" is about now; only the claim's own tense counts.
+// What is still ahead in its grammar, whatever verb it uses: "I am moving", "I will move", "Ich werde
+// ziehen".
+const AHEAD_RE = anyWordPattern([
+  String.raw`i\s+(?:will|shall)`,
+  "i['’]ll",
+  String.raw`(?:i\s+am|i['’]m)\s+(?:\p{L}+\s+){0,2}\p{L}+ing`,
+  String.raw`ich\s+(?:werde|will|möchte|moechte)`,
+  String.raw`(?:werde|will|möchte|moechte)\s+ich`,
+]);
+// A change of another part of life: "As a child I moved to Hamburg".
+const CHILDHOOD_RE = anyWordPattern([
+  String.raw`as\s+a\s+(?:child|kid|teenager)`,
+  String.raw`in\s+my\s+(?:childhood|youth)`,
+  String.raw`als\s+(?:kind|jugendliche(?:r)?)`,
+  String.raw`in\s+meiner\s+(?:kindheit|jugend)`,
+]);
+const CONDITION_RE = anyWordPattern([CONDITION_WORDS]);
+
+// Whether the words can tell of a change the person completed and that holds now: not ahead, not of
+// another part of life, under no condition. The model's typed word counts only on such words (#4792).
+export function canTellCompletedChange(evidence: string): boolean {
+  return ![AHEAD_RE, CHILDHOOD_RE, CONDITION_RE].some((pattern) => pattern.test(evidence));
+}
+
 // A completed change reads like a past in both languages, so the model's typed word decides there and
 // nowhere else: a marked past ("früher", "used to"), a habit or a thought ("I lived", "I thought")
 // stays over whatever the model says (#4792).
 function isPast(evidence: string, time: FactTime | null | undefined): boolean {
   const claim = claimClause(evidence);
   if ([PAST_RE, PRETERITE_RE, CONSIDERED_RE].some((over) => over.test(claim))) return true;
-  if (time === "changed") return false;
+  if (time === "changed" && canTellCompletedChange(evidence)) return false;
   if (EVENT_PRETERITE_RE.test(claim)) return true;
   return PERFECT_AUXILIARY_RE.test(claim) && hasPastParticiple(claim);
 }
