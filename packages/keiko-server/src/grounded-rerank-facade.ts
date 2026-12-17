@@ -278,6 +278,7 @@ function buildRerankRequest(
       ? {}
       : { apiKeyHeaderName: reranker.apiKeyHeaderName }),
     modelId: reranker.modelId,
+    ...(reranker.api === undefined ? {} : { api: reranker.api }),
     query: input.query,
     documents: input.documents,
     topN: input.topN,

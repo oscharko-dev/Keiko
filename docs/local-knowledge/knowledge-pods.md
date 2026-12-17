@@ -398,6 +398,11 @@ Three clarifications on the current behavior:
   `status: "disabled"` with failure kind `not-configured` and is treated as an ordinary searched
   pod, not a degraded one, on both the single-scope and hybrid grounding paths. Only genuine
   failures (unavailable, timeout, transport, invalid-response) degrade the pod activity row.
+- The reranker speaks the Cohere rerank shape by default (`POST {baseUrl}/rerank` with
+  `documents` and `top_n`, answered by `results[]`), which LiteLLM, vLLM, llama.cpp, Jina, Infinity
+  and Cohere serve. A Hugging Face Text Embeddings Inference endpoint needs `reranker.api: "tei"`
+  (or `KEIKO_RERANKER_API=tei`): `texts` in, a bare `[{ index, score }]` array out. Any other
+  response shape is `invalid-response` and keeps the fused order (#4821).
 - Reranker input is bounded by the grounding budgets. On the Knowledge Pod path a configured
   reranker judges up to `maxRerankCandidates` fused passages (default 64, ceiling 100, never
   fewer than `maxPromptReferences`), each cut to `maxExcerptChars`, and the answer keeps the
