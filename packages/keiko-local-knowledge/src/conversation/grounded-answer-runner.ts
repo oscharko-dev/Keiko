@@ -126,6 +126,9 @@ function buildRetrievalDependencies(deps: GroundedAnswerDependencies): Retrieval
     ...(deps.retrieval.vectorIndex !== undefined
       ? { vectorIndex: deps.retrieval.vectorIndex }
       : {}),
+    ...(deps.retrieval.centralEmbeddingModel !== undefined
+      ? { centralEmbeddingModel: deps.retrieval.centralEmbeddingModel }
+      : {}),
     ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
   };
 }

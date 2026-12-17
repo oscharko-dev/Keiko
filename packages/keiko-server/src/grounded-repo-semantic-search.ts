@@ -21,6 +21,7 @@ import {
   scoreVector,
   shapeEmbeddingQuery,
   vectorIndexPortAsRepoAdapter,
+  type CentralEmbeddingModel,
   type KnowledgeStore,
   type RepositoryChunkLineRange,
   type RepositoryFileFingerprint,
@@ -50,6 +51,7 @@ import { isValidScopePath } from "@oscharko-dev/keiko-contracts/connected-contex
 import { raceAbortDeadline } from "./abort-race.js";
 import { currentGatewayConfig, type UiHandlerDeps } from "./deps.js";
 import {
+  centralEmbeddingModel,
   configuredEmbeddingProviders,
   localKnowledgeEmbeddingAdapterForProvider,
 } from "./local-knowledge-handlers.js";
@@ -110,6 +112,8 @@ interface EmbeddingContext extends SemanticRefreshOptions {
     typeof localKnowledgeEmbeddingAdapterForProvider
   >;
   readonly repositoryPod: ResolvedRepositoryPod;
+  // The same central model the adapter embeds with (#4821): a pod of another model is refused.
+  readonly centralEmbeddingModel: CentralEmbeddingModel | undefined;
   readonly observePodRetrieval?:
     ((observation: RepositoryPodRetrievalObservation) => void) | undefined;
 }
@@ -674,6 +678,9 @@ async function repositoryPodHits(
       chunkFilter,
       ...(signal === undefined ? {} : { signal }),
       ...(pod.context.vectorIndex === undefined ? {} : { vectorIndex: pod.context.vectorIndex }),
+      ...(ctx.centralEmbeddingModel === undefined
+        ? {}
+        : { centralEmbeddingModel: ctx.centralEmbeddingModel }),
       ...(observeQueryEmbedding === undefined ? {} : { observeQueryEmbedding }),
     },
   );
@@ -1223,6 +1230,7 @@ export function configuredRepoSemanticSearchProviderFor(
       Math.min(MAX_SEMANTIC_CANDIDATES, options.maxCandidates ?? MAX_SEMANTIC_CANDIDATES),
     ),
     localKnowledgeEmbeddingAdapter: localKnowledgeEmbeddingAdapterForProvider(deps, provider),
+    centralEmbeddingModel: centralEmbeddingModel(config),
     reserveRefreshSpend: refreshSpendReserver(
       deps,
       config,

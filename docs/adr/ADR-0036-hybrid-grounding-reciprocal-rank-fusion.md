@@ -249,6 +249,17 @@ keyword-only passage that shares one word of a long question behind the best sem
 exact-term passages by the share of the question they contain, not by their length") and the seeded
 property test `lexical-normalization.property.test.ts`.
 
+## Amendment (2026-12-17): one central embedding model, no cross-space pod fusion
+
+The owner decided that every Knowledge Pod question is answered with ONE central embedding model
+(#4821). Cross-space dense-lane fusion therefore no longer combines pods indexed with different
+models: when the caller names the central model (`centralEmbeddingModel`, which every server
+Knowledge Pod retrieval path passes), a pod of any other model is refused as a whole, keyword lane
+included, and reported `identity-incompatible`. Lane-local fusion remains for the one admitted
+embedding space. Callers that name no central model (offline evaluation) keep the earlier
+per-identity lanes. Regression tests: `scoped-vector-search.test.ts` ("one central embedding
+model (#4821)").
+
 ## Related
 
 - [ADR-0034](ADR-0034-hybrid-multi-source-grounding.md): establishes the hybrid merge layer and

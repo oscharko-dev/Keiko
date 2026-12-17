@@ -35,6 +35,7 @@ import {
   type RetrievalScopeInput,
 } from "./scoped-vector-search.js";
 import type { VectorIndexAdapter } from "./vector-index.js";
+import { embeddingIdentityMatchesCentralModel } from "./central-embedding-model.js";
 import { QWEN3_QUERY_INSTRUCTION_TASK } from "./embedding-query-shaping.js";
 import {
   deterministicVector,
@@ -3178,5 +3179,172 @@ describe("toScopeInput — single capsule sugar", () => {
     expect(input.sourceFilter).toEqual(["src-a"]);
     // GEN-PERF-LK-001 — the pre-loaded member metadata rides along by identity.
     expect(input.capsules).toBe(threadedCapsules);
+  });
+});
+
+describe("searchVectorsForScope — one central embedding model (#4821)", () => {
+  const CENTRAL = { modelId: "central-model", provider: "openai-compatible:central" } as const;
+  const centralIdentity: EmbeddingModelIdentity = {
+    ...DEFAULT_EMBEDDING,
+    modelId: CENTRAL.modelId,
+    provider: CENTRAL.provider,
+  };
+  const foreignIdentity: EmbeddingModelIdentity = {
+    ...DEFAULT_EMBEDDING,
+    modelId: "earlier-model",
+    provider: CENTRAL.provider,
+  };
+
+  async function seedPair(store: KnowledgeStore): Promise<void> {
+    await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-central",
+      sourceId: "src-central",
+      documentId: "doc-central",
+      identity: centralIdentity,
+      text: "The quarterly travel policy covers rail tickets.",
+    });
+    await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-foreign",
+      sourceId: "src-foreign",
+      documentId: "doc-foreign",
+      identity: foreignIdentity,
+      text: "Zebra rollout checklist names the zebra rollout owner.",
+    });
+  }
+
+  it("never answers from, or embeds for, a pod indexed with another model", async () => {
+    const { store } = getFixture();
+    await seedPair(store);
+    const embeddedModels: string[] = [];
+    const adapter = scriptedAdapter({
+      responder: (req): OpenAIEmbeddingOutcome => {
+        embeddedModels.push(req.modelId);
+        return fixedQueryVectorOutcome(req, deterministicVector(req.input, 1536));
+      },
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: ["cap-central" as KnowledgeCapsuleId, "cap-foreign" as KnowledgeCapsuleId] },
+      "zebra rollout owner",
+      { topK: 5, centralEmbeddingModel: CENTRAL },
+    );
+
+    expect(outcome.references.map((ref) => String(ref.capsuleId))).not.toContain("cap-foreign");
+    expect(embeddedModels).not.toContain("earlier-model");
+    expect(outcome.embeddingDegraded).toBe(true);
+    const foreignLane = outcome.diagnostics.embeddingLanes?.find((lane) =>
+      lane.capsuleIds.map(String).includes("cap-foreign"),
+    );
+    expect(foreignLane?.status).toBe("identity-incompatible");
+    expect(foreignLane?.queryEmbeddingRequested).toBe(false);
+  });
+
+  it("refuses a question to foreign pods alone with the re-index reason", async () => {
+    const { store } = getFixture();
+    await seedPair(store);
+
+    const outcome = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      { capsuleIds: ["cap-foreign" as KnowledgeCapsuleId] },
+      "zebra rollout owner",
+      { topK: 5, centralEmbeddingModel: CENTRAL },
+    );
+
+    expect(outcome.references).toEqual([]);
+    expect(outcome.noEvidenceReason).toBe("incompatible-embedding-identity");
+  });
+
+  it("keeps the admitted pod's own failure ahead of the refused pod's re-index reason", async () => {
+    const { store } = getFixture();
+    await seedPair(store);
+    const failing = scriptedAdapter({
+      responder: (): OpenAIEmbeddingOutcome => ({ ok: false, kind: "rate-limited" }),
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      failing,
+      { capsuleIds: ["cap-central" as KnowledgeCapsuleId, "cap-foreign" as KnowledgeCapsuleId] },
+      "unrelated words nobody wrote",
+      { topK: 5, centralEmbeddingModel: CENTRAL },
+    );
+
+    expect(outcome.references).toEqual([]);
+    expect(outcome.noEvidenceReason).not.toBe("incompatible-embedding-identity");
+  });
+
+  it("keeps the refused pod out of the keyword lane even when its text matches best", async () => {
+    const { store } = getFixture();
+    await seedPair(store);
+    const transformed: string[] = [];
+
+    const outcome = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      { capsuleIds: ["cap-foreign" as KnowledgeCapsuleId] },
+      "zebra rollout owner",
+      {
+        topK: 5,
+        strategy: "broad",
+        centralEmbeddingModel: CENTRAL,
+        queryTransformer: {
+          rewrite: ({ query }) => {
+            transformed.push(query);
+            return Promise.resolve([query]);
+          },
+        },
+      },
+    );
+
+    expect(outcome.diagnostics.lexicalCandidateCount).toBe(0);
+    expect(transformed).toEqual([]);
+  });
+
+  it("refuses a pod indexed through another endpoint with the same model name", async () => {
+    const { store } = getFixture();
+    await seedPair(store);
+
+    const outcome = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      { capsuleIds: ["cap-central" as KnowledgeCapsuleId] },
+      "travel policy rail tickets",
+      {
+        topK: 5,
+        centralEmbeddingModel: { ...CENTRAL, provider: "openai-compatible:elsewhere" },
+      },
+    );
+
+    expect(outcome.noEvidenceReason).toBe("incompatible-embedding-identity");
+  });
+
+  it("keeps answering from a pod of the central model, and from legacy-labelled pods", async () => {
+    const { store } = getFixture();
+    await seedPair(store);
+
+    const central = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      { capsuleIds: ["cap-central" as KnowledgeCapsuleId] },
+      "travel policy rail tickets",
+      { topK: 5, centralEmbeddingModel: CENTRAL },
+    );
+    expect(central.references.map((ref) => String(ref.capsuleId))).toContain("cap-central");
+
+    expect(
+      embeddingIdentityMatchesCentralModel(
+        { modelId: CENTRAL.modelId, provider: "openai" },
+        CENTRAL,
+      ),
+    ).toBe(true);
+    expect(
+      embeddingIdentityMatchesCentralModel(
+        { modelId: "earlier-model", provider: "openai" },
+        CENTRAL,
+      ),
+    ).toBe(false);
   });
 });

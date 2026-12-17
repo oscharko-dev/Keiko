@@ -41,6 +41,7 @@ import {
 import type { KnowledgeStore } from "../store.js";
 
 import { validateAnswerGrounding } from "./answer-grounding.js";
+import type { CentralEmbeddingModel } from "./central-embedding-model.js";
 import type { VectorIndexOptions } from "./vector-index.js";
 import {
   searchVectorsForScope,
@@ -62,6 +63,8 @@ export interface RetrievalDependencies {
   readonly logContext?: ModelGatewayLogContext;
   readonly queryTransformer?: QueryTransformer;
   readonly vectorIndex?: VectorIndexOptions;
+  // The central embedding model (#4821): pods indexed with another model are refused.
+  readonly centralEmbeddingModel?: CentralEmbeddingModel;
   // Optional cancellation. Honoured by the embedding adapter; the store reads are
   // synchronous so they cannot be interrupted, only the model call.
   readonly signal?: AbortSignal;
@@ -86,6 +89,9 @@ export async function runLocalKnowledgeRetrieval(
     ...(query.strategy !== undefined ? { strategy: query.strategy } : {}),
     ...(deps.queryTransformer !== undefined ? { queryTransformer: deps.queryTransformer } : {}),
     ...(deps.vectorIndex !== undefined ? { vectorIndex: deps.vectorIndex } : {}),
+    ...(deps.centralEmbeddingModel !== undefined
+      ? { centralEmbeddingModel: deps.centralEmbeddingModel }
+      : {}),
     ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
     ...(deps.logContext !== undefined ? { logContext: deps.logContext } : {}),
   });

@@ -43,6 +43,7 @@ import {
 import type { UiHandlerDeps } from "./deps.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import {
+  centralEmbeddingModel,
   configuredEmbeddingModelIds,
   configuredEmbeddingProviders,
   handleDeleteLocalKnowledgeCapsule,
@@ -2916,6 +2917,73 @@ describe("local-knowledge handlers", () => {
     expect(capsule?.embeddingModelIdentity.embeddingSpaceFingerprint).toMatch(
       /^keiko-embedding-space-fingerprint-v1:[a-f0-9]{24}$/u,
     );
+  });
+
+  // #4821: one central embedding model. A pod still pinned to another configured embedding model is
+  // moved onto the central one by a full re-embed and reported incompatible until then.
+  function centralLargeConfig(): GatewayConfig {
+    const base = gatewayConfig("text-embedding-3-small");
+    const [template] = base.providers;
+    if (template === undefined) throw new Error("missing provider template");
+    return {
+      ...base,
+      providers: [template, { ...template, modelId: "text-embedding-3-large" }],
+      capabilities: [
+        { ...embeddingCapability("text-embedding-3-small"), costClass: "high" },
+        { ...embeddingCapability("text-embedding-3-large"), costClass: "low" },
+      ],
+    };
+  }
+
+  it("moves a pod onto the central embedding model on full-reembed even when its own is still configured", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const docsRoot = join(tmp, "docs");
+    mkdirSync(docsRoot, { recursive: true });
+    writeFileSync(
+      join(docsRoot, "policy.md"),
+      "# Policy\n\n" + "Policy alpha beta gamma delta epsilon.\n".repeat(20),
+      "utf8",
+    );
+    const { store, capId } = seedStore(tmp);
+    addSourceToCapsule(store, capId, {
+      id: "src-1" as never,
+      displayName: "Policies",
+      tags: [],
+      scope: { kind: "folder", rootPath: docsRoot, recursive: true },
+    });
+    store.close();
+    const deps = depsFor(tmp, centralLargeConfig());
+
+    const before = await handleGetLocalKnowledgeCapsule(
+      { ...baseCtx(tmp, "GET"), params: { capsuleId: "cap-1" } },
+      deps,
+    );
+    expect(
+      (before.body as { readonly health: CapsuleHealth }).health.embeddingCompatibility,
+    ).toMatchObject({
+      status: "incompatible",
+      reason: "pinned-model-not-central",
+      pinnedModelId: "text-embedding-3-small",
+      currentModelId: "text-embedding-3-large",
+    });
+
+    const result = await handleReindexLocalKnowledgeCapsule(
+      { ...baseCtx(tmp, "POST", { mode: "full-reembed" }), params: { capsuleId: "cap-1" } },
+      deps,
+    );
+
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    const inspect = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const capsule = getCapsule(inspect, capId);
+    inspect.close();
+    expect(capsule?.embeddingModelIdentity.modelId).toBe("text-embedding-3-large");
+    expect(centralEmbeddingModel(centralLargeConfig())).toEqual({
+      modelId: "text-embedding-3-large",
+      provider: embeddingProviderIdentityForTest("https://gateway.example.test/v1"),
+    });
   });
 
   it("wires opt-in contextual retrieval through the normal indexing handler", async () => {

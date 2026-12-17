@@ -411,6 +411,21 @@ Three clarifications on the current behavior:
   keeps the first `maxPromptReferences` passages in fused order. The connector+folder hybrid path additionally applies `hybridMaxCandidates` and
   `hybridMaxExcerptBytes` to bound its pre-fusion RRF candidate pool.
 
+### One central embedding model
+
+Every Knowledge Pod question is embedded with ONE central embedding model: the first of the
+Model Gateway's embedding models in the preferred order (cheapest cost class first, the
+configured order breaking ties) that also binds pod creation and a full re-embed (#4821).
+Retrieval refuses, as a whole, any pod whose index was built with another model or through
+another endpoint: neither its dense lane nor its keyword lane contributes, no question vector
+is requested for it, its embedding lane reports `identity-incompatible`, and a question to such
+pods alone answers with the `incompatible-embedding-identity` re-index state. Two embedding
+spaces are never combined in one answer. Pod health reports `pinned-model-not-central` for such
+a pod, and a full re-embed moves it onto the central model even when its earlier model is still
+configured. Pods indexed before the endpoint fingerprint existed are compared by model id alone.
+With an unchanged gateway the compatibility contract above still holds (no re-index on opening
+Keiko); changing the central embedding model is the one event that asks for re-indexing.
+
 ## Retrieval activity projection
 
 Grounded local-knowledge and hybrid answers may include a `retrievalActivity` object.

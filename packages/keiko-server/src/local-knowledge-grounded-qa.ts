@@ -48,6 +48,8 @@ import {
   resolveScopeModelUsePolicy,
   runGroundedAnswer,
   type AnswerGenerator,
+  type CentralEmbeddingModel,
+  type RetrievalDependencies,
   type AnswerGeneratorInput,
   type KnowledgeStore,
   type QueryTransformer,
@@ -117,6 +119,7 @@ import {
   currentRedactionSecrets,
 } from "./deps.js";
 import { withAdoptedContextWindowRetry } from "./gateway-context-window.js";
+import { centralEmbeddingModel } from "./local-knowledge-handlers.js";
 import { fitKnowledgePrompt } from "./knowledge-prompt-window.js";
 import { sentPromptContext, type SentGroundedPrompt } from "./grounded-prompt-context.js";
 import {
@@ -335,6 +338,15 @@ function embeddingRequestForProvider(
       ? {}
       : { egress: provider.egress ?? config.egress }),
   };
+}
+
+// Every Knowledge Pod retrieval path binds the ONE central embedding model (#4821); a pod indexed
+// with another model is refused instead of being queried in its own vector space.
+export function centralEmbeddingModelOption(deps: UiHandlerDeps): {
+  readonly centralEmbeddingModel?: CentralEmbeddingModel;
+} {
+  const central = centralEmbeddingModel(currentGatewayConfig(deps));
+  return central === undefined ? {} : { centralEmbeddingModel: central };
 }
 
 export function createEmbeddingAdapter(deps: UiHandlerDeps): OpenAIEmbeddingAdapter | RouteResult {
@@ -3074,6 +3086,27 @@ function generatorContext(
   return { deps, correlationId, chatId: chat.id, userMessageId: input.userMessage?.id };
 }
 
+function scopedRetrievalDependencies(
+  deps: UiHandlerDeps,
+  env: Pick<ReturnType<typeof openStoreForDeps>, "store" | "vectorIndex">,
+  embeddingAdapter: OpenAIEmbeddingAdapter,
+  transform: {
+    readonly model: ModelPort;
+    readonly modelId: string;
+    readonly correlationId: string | undefined;
+  },
+): RetrievalDependencies {
+  const { model, modelId, correlationId } = transform;
+  return {
+    store: env.store,
+    embeddingAdapter,
+    ...(correlationId !== undefined ? { logContext: { correlationId } } : {}),
+    queryTransformer: createBroadQueryTransformer(model, modelId, correlationId),
+    vectorIndex: env.vectorIndex,
+    ...centralEmbeddingModelOption(deps),
+  };
+}
+
 async function runScopedGroundedAnswer(
   chat: Chat,
   input: AskInput,
@@ -3094,13 +3127,11 @@ async function runScopedGroundedAnswer(
   const startedAt = Date.now();
   const result = await runGroundedAnswer(
     {
-      retrieval: {
-        store: env.store,
-        embeddingAdapter,
-        ...(correlationId !== undefined ? { logContext: { correlationId } } : {}),
-        queryTransformer: createBroadQueryTransformer(model, modelId, correlationId),
-        vectorIndex: env.vectorIndex,
-      },
+      retrieval: scopedRetrievalDependencies(deps, env, embeddingAdapter, {
+        model,
+        modelId,
+        correlationId,
+      }),
       answerGenerator: generator,
       referenceReranker: referenceRerankerForScope(deps, env.store, selected, limits),
       citationFaithfulness: scopedCitationFaithfulness(env.store, limits),

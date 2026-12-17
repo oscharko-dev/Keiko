@@ -91,8 +91,8 @@ describe("requestLiteLLMRerank", () => {
   it("judges a pool larger than TEI's client batch in batches and merges them by score", async () => {
     const documents = Array.from({ length: 40 }, (_, i) => `passage ${String(i)}`);
     const bodies: { readonly texts: readonly string[] }[] = [];
-    const fetchImpl = vi.fn((_url: string, init: RequestInit) => {
-      const body = JSON.parse(init.body as string) as { readonly texts: readonly string[] };
+    const fetchImpl = vi.fn((_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(init?.body as string) as { readonly texts: readonly string[] };
       bodies.push(body);
       // First batch: its best passage scores 0.5; second batch: its local index 3 scores 0.9.
       const answer =

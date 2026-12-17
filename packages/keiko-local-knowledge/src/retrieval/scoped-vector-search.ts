@@ -67,6 +67,10 @@ import {
   type VectorIndexOptions,
 } from "./vector-index.js";
 import { dotProduct, scoreVector, vectorNorm } from "./vector-scoring.js";
+import {
+  embeddingIdentityMatchesCentralModel,
+  type CentralEmbeddingModel,
+} from "./central-embedding-model.js";
 
 const LEXICAL_RECALL_MAX_TERMS = 12;
 const LEXICAL_RECALL_MIN_TOKEN_LENGTH = 3;
@@ -150,6 +154,9 @@ export interface SearchOptions {
   readonly queryTransformTimeoutMs?: number;
   readonly maxExactVectorScanRows?: number;
   readonly vectorIndex?: VectorIndexOptions;
+  // The central embedding model (#4821). When set, a pod indexed with any other model is refused
+  // as a whole, dense and keyword lanes alike, and reported as identity-incompatible.
+  readonly centralEmbeddingModel?: CentralEmbeddingModel;
   /** Request-private, validated query data; never persisted or emitted as activity evidence. */
   readonly observeQueryEmbedding?: (observation: {
     readonly identity: EmbeddingModelIdentity;
@@ -1793,6 +1800,8 @@ interface SearchState {
   anyVectorSeen: boolean;
   anyDimensionCompatible: boolean;
   anyIdentityIncompatible: boolean;
+  foreignEmbeddingPodCount: number;
+  admittedPodCount: number;
   embeddingFailed: boolean;
   embeddingPolicyDenied: boolean;
   denseSkippedTooLarge: boolean;
@@ -1818,6 +1827,8 @@ function emptyState(): SearchState {
     anyVectorSeen: false,
     anyDimensionCompatible: false,
     anyIdentityIncompatible: false,
+    foreignEmbeddingPodCount: 0,
+    admittedPodCount: 0,
     embeddingFailed: false,
     embeddingPolicyDenied: false,
     denseSkippedTooLarge: false,
@@ -2297,6 +2308,10 @@ function selectTopCandidates(
   candidates: readonly FusedCandidate[],
   lexicalPolicyDenied: boolean,
 ): CandidateSelection {
+  // Every pod of the scope was refused for another embedding model: re-index is the remedy.
+  if (state.foreignEmbeddingPodCount > 0 && state.admittedPodCount === 0) {
+    return { ok: false, reason: "incompatible-embedding-identity" };
+  }
   if (!state.anyVectorSeen && candidates.length === 0) {
     return { ok: false, reason: "no-vectors" };
   }
@@ -2316,6 +2331,10 @@ function selectTopCandidates(
     !state.anyDimensionCompatible &&
     !state.embeddingFailed
   ) {
+    return { ok: false, reason: "incompatible-embedding-identity" };
+  }
+  // The admitted pods were searched and held nothing; the refused ones may, once re-indexed.
+  if (candidates.length === 0 && state.foreignEmbeddingPodCount > 0) {
     return { ok: false, reason: "incompatible-embedding-identity" };
   }
   if (candidates.length === 0) return { ok: false, reason: "below-min-score" };
@@ -2443,8 +2462,8 @@ export async function searchVectorsForScope(
   query: string,
   options: SearchOptions,
 ): Promise<SearchOutcome> {
-  const capsules = scope.capsules ?? loadCapsules(store, scope.capsuleIds);
-  if (capsules.length === 0) {
+  const scopeCapsules = scope.capsules ?? loadCapsules(store, scope.capsuleIds);
+  if (scopeCapsules.length === 0) {
     const profile = profileQuery(query, options.strategy);
     const budgets = candidateBudgets(options.topK, profile);
     return {
@@ -2475,8 +2494,12 @@ export async function searchVectorsForScope(
     };
   }
 
+  const state = emptyState();
+  const capsules = admitCentralEmbeddingPods(state, scopeCapsules, options.centralEmbeddingModel);
   const profile = profileQuery(query, options.strategy);
-  const searchQueries = await searchQueriesFor(query, profile, options);
+  // No admitted pod, no model call: the refused pods are not searched at all.
+  const searchQueries =
+    capsules.length === 0 ? [query] : await searchQueriesFor(query, profile, options);
   const budgets = candidateBudgets(options.topK, profile);
   const cache = new Map<string, Promise<EmbeddedQuery | RetrievalError>>();
   const preflightCache = new Map<string, Promise<IdentityPreflightResult>>();
@@ -2490,7 +2513,6 @@ export async function searchVectorsForScope(
     cache,
     preflightCache,
   });
-  const state = emptyState();
   const lexicalCollections: LexicalCollection[] = [];
   for (const searchQuery of searchQueries) {
     const variantProfile = profileQuery(searchQuery, profile.strategy);
@@ -2537,6 +2559,27 @@ export async function searchVectorsForScope(
   return hasEmbeddingDegradation(state, lexical.policyDenied)
     ? { references: refs, embeddingDegraded: true, diagnostics }
     : { references: refs, diagnostics };
+}
+
+function admitCentralEmbeddingPods(
+  state: SearchState,
+  capsules: readonly KnowledgeCapsule[],
+  central: CentralEmbeddingModel | undefined,
+): readonly KnowledgeCapsule[] {
+  state.admittedPodCount = capsules.length;
+  if (central === undefined) return capsules;
+  const admitted: KnowledgeCapsule[] = [];
+  for (const capsule of capsules) {
+    if (embeddingIdentityMatchesCentralModel(capsule.embeddingModelIdentity, central)) {
+      admitted.push(capsule);
+      continue;
+    }
+    state.foreignEmbeddingPodCount += 1;
+    state.anyIdentityIncompatible = true;
+    markLaneStatus(laneStateFor(state, capsule), "identity-incompatible");
+  }
+  state.admittedPodCount = admitted.length;
+  return admitted;
 }
 
 function sourceFilterForCapsule(

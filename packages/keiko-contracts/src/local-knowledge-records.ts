@@ -304,7 +304,9 @@ export type CapsuleEmbeddingCompatibilityReason =
   | "no-current-embedding-model"
   | "pinned-model-not-configured"
   | "configured-model-not-embedding"
-  | "gateway-provider-mismatch";
+  | "gateway-provider-mismatch"
+  // #4821: the pod was indexed with a configured embedding model that is not the central one.
+  | "pinned-model-not-central";
 
 export interface CapsuleEmbeddingCompatibility {
   readonly status: CapsuleEmbeddingCompatibilityStatus;

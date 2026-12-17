@@ -31,11 +31,13 @@ import {
   refreshRepositoryPod,
   removeSourceFromCapsule,
   runIndexingJob,
+  storedEmbeddingProviderMatches,
   updateSourceScopeInCapsule,
   updateCapsuleEmbeddingModelIdentity,
   updateCapsuleDetails,
   updateCapsuleState,
   type CapsuleDetailsPatch,
+  type CentralEmbeddingModel,
   type OcrAdapter,
 } from "@oscharko-dev/keiko-local-knowledge";
 import type {
@@ -124,7 +126,6 @@ import {
   listConfiguredCapabilities,
   requestOpenAIEmbedding,
   requestOpenAIEmbeddingBatch,
-  selectConfiguredModel,
   verifyEmbeddingCapability,
   type GatewayConfig,
   type ModelProviderConfig,
@@ -432,12 +433,9 @@ async function resolveIndexingProviderForCapsule(
   return undefined;
 }
 
-function forceReembedProviderForCapsule(
-  deps: UiHandlerDeps,
-  capsule: KnowledgeCapsule,
-): ModelProviderConfig | undefined {
-  const exact = configuredProviderForCapsule(deps, capsule);
-  if (exact !== undefined) return exact;
+// A full re-index moves a pod onto the central embedding model (#4821), even when its earlier model
+// is still configured: retrieval answers only from pods of the central model.
+function forceReembedProviderForCapsule(deps: UiHandlerDeps): ModelProviderConfig | undefined {
   return configuredEmbeddingProviders(currentGatewayConfig(deps))[0];
 }
 
@@ -483,7 +481,7 @@ async function rebindCapsuleEmbeddingIdentityForForceReembed(
   | { readonly ok: true; readonly resolved: ResolvedCapsuleEmbeddingProvider }
   | { readonly ok: false; readonly message: string }
 > {
-  const provider = forceReembedProviderForCapsule(deps, capsule);
+  const provider = forceReembedProviderForCapsule(deps);
   if (provider === undefined) {
     return {
       ok: false,
@@ -502,9 +500,7 @@ function providerPublicIdentity(provider: ModelProviderConfig | undefined): stri
 }
 
 function currentEmbeddingProvider(config: GatewayConfig): ModelProviderConfig | undefined {
-  const modelId = selectConfiguredModel(config, { kind: "embedding" });
-  if (modelId === undefined) return undefined;
-  return configuredEmbeddingProvider(config, modelId);
+  return configuredEmbeddingProviders(config)[0];
 }
 
 function baseEmbeddingCompatibilityFields(
@@ -540,6 +536,8 @@ const EMBEDDING_MODEL_NOT_EMBEDDING_MESSAGE =
   "The pinned model is configured, but it is not available as an embedding model.";
 const EMBEDDING_GATEWAY_CHANGED_MESSAGE =
   "The configured embedding gateway endpoint changed for this capsule. Run full re-embed for the current model.";
+const EMBEDDING_PINNED_MODEL_NOT_CENTRAL_MESSAGE =
+  "The capsule was indexed with an embedding model that is no longer the central one. Run full re-embed for the current model.";
 const EMBEDDING_COMPATIBLE_MESSAGE = "The pinned embedding model is configured for embeddings.";
 
 function embeddingCompatibilityResult(
@@ -584,6 +582,15 @@ function embeddingCompatibilityForPinnedProvider(
       "incompatible",
       "gateway-provider-mismatch",
       EMBEDDING_GATEWAY_CHANGED_MESSAGE,
+    );
+  }
+  if (currentProvider !== undefined && currentProvider.modelId !== pinnedProvider.modelId) {
+    return embeddingCompatibilityResult(
+      capsule,
+      currentProvider,
+      "incompatible",
+      "pinned-model-not-central",
+      EMBEDDING_PINNED_MODEL_NOT_CENTRAL_MESSAGE,
     );
   }
   return embeddingCompatibilityResult(
@@ -1574,11 +1581,7 @@ function storedProviderMatchesConfiguredProvider(
   storedProvider: string,
   provider: ModelProviderConfig,
 ): boolean {
-  // Legacy capsules created before #192 audit fixes stored the generic "openai" label.
-  // Keep those usable; new capsules store a non-secret endpoint fingerprint so future
-  // gateway swaps mark them incompatible instead of mixing unrelated vector spaces.
-  if (!storedProvider.startsWith("openai-compatible:")) return true;
-  return storedProvider === embeddingProviderIdentity(provider);
+  return storedEmbeddingProviderMatches(storedProvider, embeddingProviderIdentity(provider));
 }
 
 // Issue #621 / #677: select the first provider whose resolved capability is embedding-capable.
@@ -1615,6 +1618,17 @@ export function configuredEmbeddingModelIds(
 ): readonly string[] {
   if (config === undefined || config === null || config.providers.length === 0) return [];
   return preferredEmbeddingOrder(config, config.providers).map((provider) => provider.modelId);
+}
+
+// The ONE embedding model every Knowledge Pod question is embedded with (#4821): the first of the
+// preferred order that also binds pod creation and full re-index. Retrieval refuses pods indexed
+// with any other model.
+export function centralEmbeddingModel(
+  config: GatewayConfig | undefined,
+): CentralEmbeddingModel | undefined {
+  const provider = configuredEmbeddingProviders(config)[0];
+  if (provider === undefined) return undefined;
+  return { modelId: provider.modelId, provider: embeddingProviderIdentity(provider) };
 }
 
 export function configuredEmbeddingProviders(
