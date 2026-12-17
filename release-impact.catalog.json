@@ -5501,7 +5501,7 @@
       "releaseNoteCategory": "fixes",
       "releaseNotePriority": "normal",
       "userVisibleChange": "behavioral",
-      "userVisibleSummary": "Keiko answers in the language of the question. Git work no longer stops on a busy computer, memory keeps facts that some models quoted with an added full stop, and searches that end with a full stop find the same documents as without it. On Windows computers that cannot start a Coding run because of a missing system permission, the Coding Workbench names the cause. The empty workspace and a new Coding Workbench show Keiko's avatar.",
+      "userVisibleSummary": "On Windows, Keiko opens again in a browser whose organisation blocks local file pages. Keiko answers in the language of the question. Git work no longer stops on a busy computer, memory keeps facts that some models quoted with an added full stop, and searches that end with a full stop find the same documents as without it. On Windows computers that cannot start a Coding run because of a missing system permission, the Coding Workbench names the cause. The empty workspace and a new Coding Workbench show Keiko's avatar.",
       "internalOnly": false,
       "observableImpact": true,
       "defaultPatchNotes": true,
@@ -5518,6 +5518,7 @@
       "remediation": "no-action-required",
       "oneClickEligible": true,
       "releaseNoteBullets": [
+        "Windows: Keiko opens again in a browser whose organisation blocks local file pages. Keiko 1.5.16 showed that the page was blocked instead of opening.",
         "Git: pull and fetch, and reading changes, no longer stop after five seconds on a busy computer.",
         "Chat: Keiko answers in the language of the question. Before, it answered in German unless another language was asked for. #4789",
         "Memory: a fact is kept when the model adds a full stop to the end of the words it quotes. #4787",

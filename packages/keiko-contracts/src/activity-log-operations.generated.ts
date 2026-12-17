@@ -54322,6 +54322,38 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "security.browser-handoff.delivery",
+    category: "security",
+    owner: "keiko-security",
+    emitter: "browser-handoff-page.browserHandoffUrl",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      delivery: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["handoff-page", "opener-stdin"],
+      },
+    },
+    causal: "none",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["browser-handoff"],
+    proofIds: ["security.browser-handoff.delivery.line"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "security.fs.atomic-rename-failed",
     category: "security",
     owner: "keiko-security",

@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   utimesSync,
@@ -13,35 +14,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
-import { BROWSER_HANDOFF_PAGE_TTL_MS } from "@oscharko-dev/keiko-security";
+import { BROWSER_HANDOFF_PAGE_TTL_MS, resolveWindowsUrlOpener } from "@oscharko-dev/keiko-security";
 import { nativeBrowserCommand, resolveLauncherBrowser } from "./launcherBrowser.js";
 import { SESSION_PAIRING_LAUNCHER_SECRET_ENV } from "./launcherSessionPairingPort.js";
 
 vi.mock("node:child_process", () => ({ execFile: vi.fn(), spawn: vi.fn() }));
 // The real resolver validates the inbox PowerShell against the host's system directory, which a
 // Linux or macOS host does not have; the Windows opener's start options are what is pinned here.
-// The handoff page is written for real; only Windows' DACL tool, which needs the host's System32,
-// is a recorded seam.
-const protectHandoffDirectory = vi.hoisted(() =>
-  vi.fn(
-    (_path: string, _options: { readonly inheritToChildren?: boolean | undefined }): void =>
-      undefined,
-  ),
-);
+// The handoff page is written for real.
 vi.mock("@oscharko-dev/keiko-security", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@oscharko-dev/keiko-security")>();
   return {
     ...actual,
-    writeBrowserHandoffPage: vi.fn(
-      (...[directory, url, options]: Parameters<typeof actual.writeBrowserHandoffPage>) =>
-        actual.writeBrowserHandoffPage(directory, url, {
-          ...options,
-          protectDirectory: protectHandoffDirectory,
-        }),
-    ),
-    resolveWindowsUrlOpener: vi.fn(() => ({
+    resolveWindowsUrlOpener: vi.fn((url: string) => ({
       command: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
       args: ["-NoProfile", "-NonInteractive", "-EncodedCommand", "synthetic"],
+      stdin: `${url}\n`,
       timeoutMs: 30_000,
     })),
   };
@@ -91,7 +79,7 @@ it("bounds the OS opener and excludes provider and launcher secrets from its env
     vi.mocked(execFile).mockImplementation((...args: unknown[]) => {
       const callback = args.at(-1) as (error: Error | null) => void;
       callback(null);
-      return undefined as never;
+      return { stdin: null } as never;
     });
     expect(
       await resolveLauncherBrowser(env, stateRoot)?.open("firefox", "http://localhost:1983"),
@@ -109,7 +97,7 @@ it("bounds the OS opener and excludes provider and launcher secrets from its env
     vi.mocked(execFile).mockImplementation((...args: unknown[]) => {
       const callback = args.at(-1) as (error: Error | null) => void;
       callback(new Error("PRIVATE_NATIVE_ARGUMENT"));
-      return undefined as never;
+      return { stdin: null } as never;
     });
     await expect(
       resolveLauncherBrowser(env, stateRoot)?.open("chrome", "http://localhost:1983"),
@@ -126,22 +114,31 @@ it("bounds the OS opener and excludes provider and launcher secrets from its env
 it("starts the Windows PowerShell opener without a console window", async () => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
   Object.defineProperty(process, "platform", { value: "win32" });
+  const written: string[] = [];
+  const directory = join(stateRoot, "browser-handoff");
+  const pagesBefore = existsSync(directory) ? readdirSync(directory) : [];
   try {
     vi.mocked(execFile).mockImplementation((...args: unknown[]) => {
       const callback = args.at(-1) as (error: Error | null) => void;
       callback(null);
-      return undefined as never;
+      return {
+        stdin: { on: vi.fn(), end: (input: string): void => void written.push(input) },
+      } as never;
     });
     expect(
       await resolveLauncherBrowser(env, stateRoot)?.open("edge", "http://localhost:1983"),
     ).toBe("opened");
-    const [command, , options] = vi.mocked(execFile).mock.calls[0] ?? [];
+    const [command, args, options] = vi.mocked(execFile).mock.calls[0] ?? [];
     expect(command).toMatch(/powershell\.exe$/u);
     expect(options).toMatchObject({ shell: false, timeout: 30_000, windowsHide: true });
-    // The page's directory gets Keiko's owner-private DACL before the page is written.
-    const [protectedPath, protectOptions] = protectHandoffDirectory.mock.calls[0] ?? [];
-    expect(protectedPath).toBe(join(stateRoot, "browser-handoff"));
-    expect(protectOptions).toMatchObject({ inheritToChildren: true });
+    // ADR-0141: Windows writes no `file:` page, which a managed browser may refuse by policy. The
+    // loopback pairing URL reaches the opener on its standard input, never in its arguments.
+    expect(existsSync(directory) ? readdirSync(directory) : []).toEqual(pagesBefore);
+    expect((args ?? []).join(" ")).not.toContain("keiko-app-session");
+    expect(vi.mocked(resolveWindowsUrlOpener).mock.calls[0]?.[0]).toMatch(
+      /^http:\/\/localhost:1983\/#keiko-app-session=/u,
+    );
+    expect(written).toEqual([`${String(vi.mocked(resolveWindowsUrlOpener).mock.calls[0]?.[0])}\n`]);
   } finally {
     if (platform !== undefined) Object.defineProperty(process, "platform", platform);
   }

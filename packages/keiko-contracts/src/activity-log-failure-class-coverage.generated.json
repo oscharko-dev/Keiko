@@ -3851,11 +3851,11 @@
     {
       "failureClass": "browser-handoff",
       "requirementContract": "browser-handoff",
-      "productSurfaces": ["keiko-cli"],
-      "lifecycleTransitions": ["end"],
+      "productSurfaces": ["keiko-cli", "keiko-security"],
+      "lifecycleTransitions": ["end", "state"],
       "lifecycleOperations": {
         "start": [],
-        "state": [],
+        "state": ["security.browser-handoff.delivery"],
         "end": ["cli.lifecycle.browser-handoff"],
         "failure": [],
         "loss": []
@@ -3864,10 +3864,14 @@
         {
           "op": "cli.lifecycle.browser-handoff",
           "mode": "correlation"
+        },
+        {
+          "op": "security.browser-handoff.delivery",
+          "mode": "none"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["cli.lifecycle.browser-handoff"],
+      "resourceSignals": ["cli.lifecycle.browser-handoff", "security.browser-handoff.delivery"],
       "replayReferences": [],
       "operations": [
         {
@@ -3909,6 +3913,30 @@
             "causeChain": false
           },
           "proofIds": ["cli.lifecycle.browser-handoff.outcome"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "security.browser-handoff.delivery",
+          "owner": "keiko-security",
+          "category": "security",
+          "lifecycle": "state",
+          "causal": "none",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "delivery",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["security.browser-handoff.delivery.line"],
           "replayReferences": [],
           "missingObligations": []
         }

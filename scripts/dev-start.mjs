@@ -114,19 +114,32 @@ export async function pairedDevBrowserUrl(pairingSecret, baseUrl = publicBrowser
 }
 
 // `cmd /c start` percent-expands its argument, which corrupts a percent-encoded pairing fragment
-// (#2478); on Windows the URL therefore travels only inside a Base64-encoded PowerShell command.
+// (#2478); on Windows the URL therefore never travels through cmd.exe. It does not travel in the
+// opener's arguments either: the fixed PowerShell program reads it from standard input (ADR-0141),
+// like the installed launcher's opener (`resolveWindowsUrlOpener`).
+const WINDOWS_STDIN_URL_PROGRAM = [
+  "$keikoUrl = [Console]::In.ReadLine()",
+  "if ([string]::IsNullOrEmpty($keikoUrl)) { exit 3 }",
+  "Start-Process -FilePath $keikoUrl",
+].join("\n");
+
+// The opener admits only Keiko's own loopback origin, as `resolveWindowsUrlOpener` does.
+const WINDOWS_OPENER_URL =
+  /^http:\/\/(?:127\.0\.0\.1|localhost):\d{1,5}(?:[/#][!#-&(-;=?-_a-~]*)?$/u;
+
 export function resolveExternalOpener(url, platform = process.platform) {
   if (platform === "darwin") return { command: "open", args: [url] };
   if (platform === "win32") {
-    const command = `Start-Process '${url.replaceAll("'", "''")}'`;
+    if (!WINDOWS_OPENER_URL.test(url)) throw new TypeError("windows-url-opener-url-invalid");
     return {
       command: "powershell.exe",
       args: [
         "-NoProfile",
         "-NonInteractive",
         "-EncodedCommand",
-        Buffer.from(command, "utf16le").toString("base64"),
+        Buffer.from(WINDOWS_STDIN_URL_PROGRAM, "utf16le").toString("base64"),
       ],
+      stdin: `${url}\n`,
     };
   }
   return { command: "xdg-open", args: [url] };
@@ -134,18 +147,32 @@ export function resolveExternalOpener(url, platform = process.platform) {
 
 function openExternal(url) {
   const opener = resolveExternalOpener(url);
-  const child = spawn(opener.command, [...opener.args], { detached: true, stdio: "ignore" });
+  const readsStdin = opener.stdin !== undefined;
+  const child = spawn(opener.command, [...opener.args], {
+    detached: true,
+    stdio: [readsStdin ? "pipe" : "ignore", "ignore", "ignore"],
+  });
+  if (readsStdin) {
+    child.stdin.on("error", () => undefined);
+    child.stdin.end(opener.stdin);
+  }
   child.unref();
 }
 
-// A process's argument list is readable by every process of the same user, so the opener never
-// gets the pairing URL: it gets the `file:` URL of a one-shot owner-only page in the dev state,
-// written by the same writer the installed launcher uses (ADR-0141). The dev BFF sweeps it.
-export async function devBrowserHandoffPage(url, directory = join(stateDir, "browser-handoff")) {
+// A pairing URL never goes into an opener's argument list. What the opener gets instead is decided
+// by the installed launcher's own rule, `browserHandoffUrl` (ADR-0141): the `file:` URL of a one-shot
+// owner-only page in the dev state on macOS and Linux (the dev BFF sweeps it), the loopback URL
+// itself on Windows, whose opener reads it from standard input.
+export async function devBrowserHandoffPage(
+  url,
+  directory = join(stateDir, "browser-handoff"),
+  platform = process.platform,
+) {
   const security = await import(
     pathToFileURL(join(repoRoot, "packages", "keiko-security", "dist", "index.js")).href
   );
-  return security.writeBrowserHandoffPage(directory, url, {
+  return security.browserHandoffUrl(directory, url, {
+    platform,
     securityLogSink: security.unwiredSecurityLogSink(),
   });
 }

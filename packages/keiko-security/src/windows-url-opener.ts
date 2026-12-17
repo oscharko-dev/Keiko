@@ -5,9 +5,11 @@
 // the opener before it ran) although nothing was wrong with the browser.
 //
 // `cmd /c start` percent-expands its argument and would corrupt a percent-encoded pairing fragment
-// (#2478), so the URL travels only inside the Base64-encoded program, never through cmd.exe. The
-// program is framed like every other fixed program: `Start-Process` keeps its own limit, counted
-// from the program's first statement, and the host start is bounded separately.
+// (#2478), so the URL never travels through cmd.exe. It does not travel in the opener's arguments
+// either: the fixed program reads it from the opener's standard input, so a pairing URL never
+// appears in the PowerShell host's command line (ADR-0141). The program is framed like every other
+// fixed program: `Start-Process` keeps its own limit, counted from the program's first statement,
+// and the host start is bounded separately.
 import {
   boundedPowerShellProgram,
   boundedPowerShellTimeoutMs,
@@ -23,35 +25,54 @@ export type WindowsBrowserApp = "chrome.exe" | "firefox.exe" | "msedge.exe";
 export interface WindowsUrlOpener {
   readonly command: string;
   readonly args: readonly string[];
+  /**
+   * What the caller writes to the opener's standard input, then closes: the URL and one line feed.
+   * The opener reads the URL only from there, so a caller that does not write it opens nothing.
+   */
+  readonly stdin: string;
   /** How long a caller waits for the opener to end: host start allowance plus its own limit. */
   readonly timeoutMs: number;
 }
 
-function quoted(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
+// The only URLs Keiko hands to a browser here are its own loopback origin, with an optional path and
+// a percent-encoded pairing fragment: one line of printable ASCII without a quote, a backtick or an
+// angle bracket. Anything else, a program path or a share included, never reaches `Start-Process`.
+const LOOPBACK_URL = /^http:\/\/(?:127\.0\.0\.1|localhost):\d{1,5}(?:[/#][!#-&(-;=?-_a-~]*)?$/u;
+
+// The program reads the URL as data and passes it as one argument, so no quoting can let it become
+// PowerShell source. An empty read (a closed or unwritten input) exits without opening anything.
+function openerSource(app: WindowsBrowserApp | undefined): string {
+  const start =
+    app === undefined
+      ? "Start-Process -FilePath $keikoUrl"
+      : `Start-Process -FilePath '${app}' -ArgumentList $keikoUrl`;
+  return `$keikoUrl = [Console]::In.ReadLine()
+if ([string]::IsNullOrEmpty($keikoUrl)) { exit 3 }
+${start}`;
 }
 
 /**
  * The identity-validated inbox PowerShell command that opens `url` in the default browser, or in
- * `app` when one of the fixed browser executables is named.
+ * `app` when one of the fixed browser executables is named. The URL is returned as `stdin`, never
+ * placed in `args`.
  */
 export function resolveWindowsUrlOpener(
   url: string,
   env: Readonly<Record<string, string | undefined>> = process.env,
   app?: WindowsBrowserApp,
 ): WindowsUrlOpener {
-  const start =
-    app === undefined
-      ? `Start-Process ${quoted(url)}`
-      : `Start-Process ${quoted(app)} -ArgumentList ${quoted(url)}`;
+  if (!LOOPBACK_URL.test(url)) throw new TypeError("windows-url-opener-url-invalid");
   return {
     command: resolveWindowsPowerShellExecutable(env),
     args: [
       "-NoProfile",
       "-NonInteractive",
       "-EncodedCommand",
-      encodePowerShellProgram(boundedPowerShellProgram(start, WINDOWS_URL_OPENER_TIMEOUT_MS)),
+      encodePowerShellProgram(
+        boundedPowerShellProgram(openerSource(app), WINDOWS_URL_OPENER_TIMEOUT_MS),
+      ),
     ],
+    stdin: `${url}\n`,
     timeoutMs: boundedPowerShellTimeoutMs(WINDOWS_URL_OPENER_TIMEOUT_MS),
   };
 }
