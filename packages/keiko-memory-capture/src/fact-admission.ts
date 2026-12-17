@@ -1559,6 +1559,41 @@ function quotesMaskedIdentifier(evidence: string, text: string): boolean {
   return maskedSpans(evidence, text).some((span) => looksLikePersonalIdentifier(span));
 }
 
+// Where the model's quote stands in the person's words (#4697, #4787). Quotes are compared after NFC
+// and whitespace normalisation, so a model that writes one space where the person typed two still
+// quotes them. A model may also close its quote like a sentence where the person went on, so marks
+// that only close the quote may be missing from the person's words. Nothing else may differ, the
+// span returned is always the person's own, and where it ends is still judged by admission.
+const MAX_SPAN_WORDS = 200;
+const MAX_CLOSING_MARKS = 8;
+const QUOTE_CLOSING_MARK_RE = /[\s.!?\u2026"'\u201c\u201d\u2018\u2019\u00ab\u00bb]/u;
+
+function escapedPattern(word: string): string {
+  return word.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
+}
+
+function spanIn(text: string, quoted: string): string | undefined {
+  if (quoted.length === 0) return undefined;
+  if (text.includes(quoted)) return quoted;
+  const words = quoted.split(/\s+/u);
+  if (words.length > MAX_SPAN_WORDS) return undefined;
+  return new RegExp(words.map(escapedPattern).join(String.raw`\s+`), "u").exec(text)?.[0];
+}
+
+export function originalSpan(userText: string, evidence: string): string {
+  const text = userText.normalize("NFC");
+  const quoted = evidence.normalize("NFC").trim();
+  const exact = spanIn(text, quoted);
+  if (exact !== undefined) return exact;
+  // Mark by mark, so a mark the person wrote stays; a longer run of marks is no sentence's end.
+  for (let end = quoted.length - 1; end >= quoted.length - MAX_CLOSING_MARKS; end -= 1) {
+    if (!QUOTE_CLOSING_MARK_RE.test(quoted.charAt(end))) break;
+    const span = spanIn(text, quoted.slice(0, end).trimEnd());
+    if (span !== undefined) return span;
+  }
+  return evidence;
+}
+
 function spanDropReason(evidence: string, text: string): FactDropReason | null {
   if (evidence.length === 0) return "no-evidence";
   if (evidence.length > EVIDENCE_MAX_CHARS) return "evidence-too-long";
@@ -1658,7 +1693,7 @@ export function admitProposedFact(
 ): FactAdmission {
   // A decomposed "würde" must read like the composed one to every check below.
   const userText = spokenText.normalize("NFC");
-  const evidence = fact.evidence.normalize("NFC").trim();
+  const evidence = originalSpan(userText, fact.evidence).normalize("NFC").trim();
   const spanReason = spanDropReason(evidence, userText);
   if (spanReason !== null) return dropped(spanReason);
   const span = clauseSpan(userText, evidence);

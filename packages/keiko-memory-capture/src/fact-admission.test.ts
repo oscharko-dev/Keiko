@@ -1315,3 +1315,51 @@ describe("statements about others the person perceived", () => {
     },
   );
 });
+
+// A model may close its quote like a sentence where the person went on (#4787).
+describe("a quote the model closed itself", () => {
+  const SAID = "Ich bevorzuge Tabellen und ich brauche Hilfe beim Bericht";
+  const QUOTE = "Ich bevorzuge Tabellen";
+
+  it.each([".", "!", "?", "\u2026", "...", '."', ".\u201c", "\u201d", "\u2019", "\u00bb", ". "])(
+    "admits the person's own words when the quote ends in %j",
+    (marks) => {
+      expect(admit(SAID, `${QUOTE}${marks}`)).toEqual({ ...admit(SAID, QUOTE), admitted: true });
+    },
+  );
+
+  it("admits the sentence of a person who went on without a comma", () => {
+    const text =
+      "I started a new job at Example Corp last week and I need help with my onboarding plan";
+    expect(admit(text, "I started a new job at Example Corp last week.")).toMatchObject({
+      admitted: true,
+      evidence: "I started a new job at Example Corp last week",
+    });
+  });
+
+  it.each([
+    ["an altered word", "Ich bevorzuge Listen."],
+    ["an added word", "Ich bevorzuge nur Tabellen."],
+    ["a changed case", "Ich bevorzuge tabellen."],
+    ["a mark added inside", "Ich bevorzuge. Tabellen."],
+    ["a comma at the end", "Ich bevorzuge Tabellen,"],
+    ["marks alone", "..."],
+  ])("still drops %s", (_, evidence) => {
+    expect(reasonOf(SAID, evidence, QUOTE)).toBe("evidence-not-verbatim");
+  });
+
+  it("still drops a mark removed inside the quote", () => {
+    expect(reasonOf("Ich mag Tee, Kaffee und Kakao", "Ich mag Tee Kaffee.", "Tee")).toBe(
+      "evidence-not-verbatim",
+    );
+  });
+
+  it.each([
+    ["Ich mag Tabellen nicht", "Ich mag Tabellen.", "not-clause-boundary"],
+    ["Ich mag Teekannen", "Ich mag Tee.", "not-clause-boundary"],
+    ["Ich mag Tabellen, oder?", "Ich mag Tabellen.", "question"],
+    ['Er schrieb: "Ich mag Tabellen" in die Mail', "Ich mag Tabellen.", "quoted"],
+  ] as const)("judges where the person's words end: %s", (text, evidence, reason) => {
+    expect(reasonOf(text, evidence)).toBe(reason);
+  });
+});

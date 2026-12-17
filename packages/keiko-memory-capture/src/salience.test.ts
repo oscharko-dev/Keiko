@@ -198,6 +198,14 @@ describe("extractSalientMemories", () => {
     ]);
   });
 
+  // #4787: closing marks and runs of whitespace are forgiven together, and the person's words stay.
+  it("learns the person's words when the model closed the quote itself", async () => {
+    const outcomes = await learn("Ich arbeite gern  mit Tabellen und brauche Hilfe", [
+      fact("Arbeitet gern mit Tabellen", "Ich arbeite gern mit Tabellen."),
+    ]);
+    expect(bodies(outcomes)).toEqual(["Ich arbeite gern  mit Tabellen"]);
+  });
+
   it("never treats an assistant claim as a fact about the person", async () => {
     const { deps, diagnostics } = harness(reply(fact("Bevorzugt Listen", "ich bevorzuge Listen")));
     const outcomes = await extractSalientMemories(
@@ -1300,6 +1308,28 @@ describe("a reason for a decision Keiko learned before", () => {
         relationLabel: "update",
       },
     ]);
+  });
+
+  // #4787: a choice the person rejected still blocks its words, however the model closed the quote.
+  it("learns nothing from a rejected choice whose quote the model closed itself", async () => {
+    const said = "Ich nehme Kork für den Boden und ich melde mich morgen";
+    const rejected = fact(stored, `${stored}.`, {
+      type: "decision",
+      decision: { status: "retracted", option: "Kork", reason: null },
+    });
+    const copied = fact(stored, stored, { type: "fact" });
+    expect(candidates(await learn(said, [copied])).length).toBe(1);
+    expect(candidates(await learn(said, [copied, rejected]))).toEqual([]);
+  });
+
+  // #4787: the quote ends like a sentence where the person went on.
+  it("adds the reason when the model closed the quote itself", async () => {
+    const [added] = await learn(
+      "Weil Kork leiser ist und ich nachts arbeite",
+      [reasonItem({ evidence: "Weil Kork leiser ist." })],
+      { knownFacts: knownDecision },
+    );
+    expect(added).toMatchObject({ kind: "details-added", evidenceSpan: "Weil Kork leiser ist" });
   });
 
   it("only confirms a decision that already holds that reason", async () => {

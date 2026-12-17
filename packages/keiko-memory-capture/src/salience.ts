@@ -13,7 +13,12 @@
 import { MEMORY_BODY_MAX_CHARS_DEFAULT } from "./_constants.js";
 import { buildProposal } from "./_envelopes.js";
 import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
-import { admitProposedFact, isMarkedAsQuoted, mayResolvePreviousTurn } from "./fact-admission.js";
+import {
+  admitProposedFact,
+  isMarkedAsQuoted,
+  mayResolvePreviousTurn,
+  originalSpan,
+} from "./fact-admission.js";
 import {
   compareFacts,
   decideFactRelation,
@@ -416,10 +421,17 @@ interface SalienceAnswer {
   readonly unreadChoices: readonly string[];
 }
 
-function parseSalienceAnswer(raw: string): SalienceAnswer {
+// Every quote of the answer is resolved to the person's own words here, once, so learning a fact,
+// verifying a decision and blocking a rejected choice all read the same span (#4787).
+function parseSalienceAnswer(raw: string, userText: string): SalienceAnswer {
   const unreadChoices: string[] = [];
-  const items = parseSalienceItems(raw, (evidence) => unreadChoices.push(evidence));
-  return { items, unreadChoices };
+  const items = parseSalienceItems(raw, (evidence) =>
+    unreadChoices.push(originalSpan(userText, evidence)),
+  );
+  return {
+    items: items.map((item) => ({ ...item, evidence: originalSpan(userText, item.evidence) })),
+    unreadChoices,
+  };
 }
 
 // A choice that names a fact the model was not shown is no structured answer: every choice of that
@@ -645,29 +657,6 @@ function admittedType(item: RawSalienceItem, turn: LearningTurn): MemoryType | n
   return type;
 }
 
-// Quotes are compared after NFC and whitespace normalisation (#4697), so a model that writes one space
-// where the person typed two still quotes them; admission then works on the person's original span.
-const MAX_SPAN_WORDS = 200;
-
-function escapedPattern(word: string): string {
-  return word.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
-}
-
-function originalSpan(userText: string, evidence: string): string {
-  const text = userText.normalize("NFC");
-  const quoted = evidence.normalize("NFC").trim();
-  if (quoted.length === 0 || text.includes(quoted)) return evidence;
-  const words = quoted.split(/\s+/u);
-  if (words.length > MAX_SPAN_WORDS) return evidence;
-  const span = new RegExp(words.map(escapedPattern).join(String.raw`\s+`), "u").exec(text);
-  return span?.[0] ?? evidence;
-}
-
-function withOriginalSpan(item: RawSalienceItem, userText: string): RawSalienceItem {
-  const evidence = originalSpan(userText, item.evidence);
-  return evidence === item.evidence ? item : { ...item, evidence };
-}
-
 function admitItem(
   item: RawSalienceItem,
   index: number,
@@ -676,7 +665,7 @@ function admitItem(
   const type = admittedType(item, turn);
   if (type === null) return null;
   const { userText, previousUserText } = turn.input;
-  const admission = admitProposedFact(withOriginalSpan(item, userText), userText, {
+  const admission = admitProposedFact(item, userText, {
     previousUserText,
   });
   if (!admission.admitted) {
@@ -876,7 +865,7 @@ function statedDecisionEnd(
   turn: LearningTurn,
 ): number | null {
   const { userText, previousUserText } = turn.input;
-  const admission = admitProposedFact(withOriginalSpan(item, userText), userText, {
+  const admission = admitProposedFact(item, userText, {
     previousUserText,
   });
   if (!admission.admitted) return null;
@@ -1001,7 +990,7 @@ function markedSpanDrop(
   sentence: string,
 ): SalienceDropReason | null {
   const text = userText.normalize("NFC");
-  const span = originalSpan(text, evidence).normalize("NFC").trim();
+  const span = evidence.normalize("NFC").trim();
   const at = text.indexOf(span);
   if (at !== -1 && isMarkedAsQuoted(text, at)) return "quoted";
   const asked =
@@ -1040,7 +1029,7 @@ function reasonedDecision(later: LaterReason, turn: LearningTurn): SalienceOutco
     turn.drop("decision-reason-kept");
     return null;
   }
-  const evidence = originalSpan(turn.input.userText, item.evidence).trim();
+  const evidence = item.evidence.trim();
   const payload = checkedDecisionPayload(known.body, reason, turn.policy);
   // A reason the Vault would not keep, or one that needs a person's review, changes nothing.
   const policy = policyFor([evidence, reason], turn.policy);
@@ -1615,7 +1604,7 @@ export async function extractSalientMemories(
   }
   const shown = shownFacts(input);
   const raw = await callSalienceModel(input, shown, deps);
-  const parsed = parseSalienceAnswer(raw);
+  const parsed = parseSalienceAnswer(raw, input.userText);
   const answer = { ...parsed, items: withResolvedReferences(parsed.items, shown) };
   const { items } = answer;
   const droppedByReason = new Map<SalienceDropReason, number>();

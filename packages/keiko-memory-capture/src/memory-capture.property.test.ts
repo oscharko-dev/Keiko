@@ -499,6 +499,37 @@ describe("memory capture properties", () => {
       });
     },
   );
+
+  // #4787: marks that only close the model's quote change nothing about what is admitted.
+  it(
+    "gives the same admission for a quote the model closed itself",
+    { timeout: PROPERTY_TIMEOUT_MS },
+    async () => {
+      const name = "closing marks of a quote";
+      const { runs } = propertySettings({ name, runs: 400 });
+      let admitted = 0;
+      await checkProperty({
+        name,
+        runs,
+        generate: (random) => {
+          const own = OWN_SENTENCES(random).replace(/[\s.!?\u2026]+$/u, "");
+          const sentence = own.length === 0 ? "Ich mag Tabellen" : own;
+          return {
+            text: `${sentence} und danach geht es weiter`,
+            proposed: item(random, sentence),
+            marks: random.pick([".", "!", "...", "\u2026", ".\u201c", '."', " ."]),
+          };
+        },
+        property: ({ text, proposed, marks }) => {
+          const plain = admitProposedFact(proposed, text);
+          const closed = { ...proposed, evidence: `${proposed.evidence}${marks}` };
+          expect(admitProposedFact(closed, text)).toEqual(plain);
+          if (plain.admitted) admitted += 1;
+        },
+      });
+      expect(admitted).toBeGreaterThan(0);
+    },
+  );
 });
 
 // ─── Totality ────────────────────────────────────────────────────────────────
