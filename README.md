@@ -136,7 +136,8 @@ client, see the [standalone connector guide](https://github.com/oscharko-dev/Kei
 ### What's new in 1.5.17
 
 - **Git on a busy computer.** Pull, push and fetch, choosing a local checkout, and reading changes no longer stop after five seconds when the computer is slow to answer.
-- **Memory.** A fact is kept when the model adds a full stop or a closing quotation mark to the end of the words it quotes.
+- **Answers in your language.** Keiko answers in the language of your question. Before, it answered in German unless you asked for another language.
+- **Memory.** A fact is kept when the model adds a full stop to the end of the words it quotes.
 - **Knowledge Pods.** A question that ends with a full stop finds the same documents as without it.
 - **Windows.** On computers without a system permission that the Coding runtime needs, a Coding run still cannot start. The Coding Workbench now names the cause and points to the troubleshooting page. The fix has to come from the Bun runtime that OpenCode is built on.
 - **Keiko's avatar.** It greets you on the empty workspace, where it opens a new Chat, and in a new Coding Workbench.

@@ -140,6 +140,8 @@ before you change that area.
   dialog asks only for a name.
 - **Memory is off until a person allows it (2026-12-17):** without a stored **Allow memory** decision
   no surface recalls or learns; `memory-enablement.ts` decides it once (ADR-0146 D4e).
+- **Keiko answers in the language of the question (2026-12-17):** every Chat answer prompt takes
+  `ANSWER_LANGUAGE_RULE` from `keiko-contracts`; the interface language decides nothing (ADR-0107 D4).
 - **Memory logic stays out of the chat path (2026-12-05):** new memory logic goes into the
   `keiko-memory-*` packages or the server's `memory-*.ts` modules behind ports; `chat-handlers.ts`
   and `grounded-qa.ts` call them and decide nothing about memory themselves (#4637).

@@ -1,7 +1,9 @@
+import { ANSWER_LANGUAGE_RULE } from "@oscharko-dev/keiko-contracts/runtime/answer-language";
 import { describe, expect, it } from "vitest";
 import {
   GROUNDED_FOLDER_TOOL_CLAUSE,
   GROUNDED_SYSTEM_PROMPT,
+  GROUNDED_SYSTEM_PROMPT_PRESERVING,
   GROUNDED_SYSTEM_PROMPT_VERSION,
   groundedSystemPrompt,
 } from "./grounded-prompt.js";
@@ -12,7 +14,7 @@ import {
 
 describe("grounded answer prompts", () => {
   it("versions the shared bounded missing-file instruction without requesting pasted contents", () => {
-    expect(GROUNDED_SYSTEM_PROMPT_VERSION).toBe("connected-evidence-v4");
+    expect(GROUNDED_SYSTEM_PROMPT_VERSION).toBe("connected-evidence-v5");
     expect(GROUNDED_SYSTEM_PROMPT).toContain("Missing evidence: [src/example.ts]");
     expect(GROUNDED_SYSTEM_PROMPT).toContain("at most three separate lines");
     expect(GROUNDED_SYSTEM_PROMPT).toContain("selected scope");
@@ -55,10 +57,10 @@ describe("grounded answer prompts", () => {
   });
 
   it("mirrors the user's question language for grounded answers", () => {
-    expect(GROUNDED_SYSTEM_PROMPT).toContain("Respond in the same language as the user's question");
-    expect(LOCAL_KNOWLEDGE_SYSTEM_PROMPT).toContain(
-      "Respond in the same language as the user's question",
-    );
+    expect(ANSWER_LANGUAGE_RULE).toContain("Respond in the same language as the user's question");
+    expect(GROUNDED_SYSTEM_PROMPT).toContain(ANSWER_LANGUAGE_RULE);
+    expect(GROUNDED_SYSTEM_PROMPT_PRESERVING).toContain(ANSWER_LANGUAGE_RULE);
+    expect(LOCAL_KNOWLEDGE_SYSTEM_PROMPT).toContain(ANSWER_LANGUAGE_RULE);
   });
 
   it("permits governed memory for personal context without treating it as source evidence", () => {

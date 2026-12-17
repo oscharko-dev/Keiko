@@ -115,6 +115,10 @@
       "types": "./dist/bug-investigation-events.d.ts",
       "import": "./dist/bug-investigation-events.js"
     },
+    "./runtime/answer-language": {
+      "types": "./dist/answer-language.d.ts",
+      "import": "./dist/answer-language.js"
+    },
     "./runtime/citation-markers": {
       "types": "./dist/citation-markers.d.ts",
       "import": "./dist/citation-markers.js"

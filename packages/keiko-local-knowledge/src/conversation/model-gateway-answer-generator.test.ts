@@ -2,6 +2,7 @@
 // (deterministic, citation-ordered), the no-evidence gate (gateway MUST NOT be called
 // when grounding rejects), and signal propagation.
 
+import { ANSWER_LANGUAGE_RULE } from "@oscharko-dev/keiko-contracts/runtime/answer-language";
 import { describe, expect, it, vi } from "vitest";
 
 import type {
@@ -105,6 +106,12 @@ describe("ModelGatewayAnswerGenerator", () => {
       "[1] alpha.txt",
       "[2] beta.txt",
     ]);
+  });
+
+  it("asks for an answer in the language of the question (#4789)", () => {
+    expect(
+      buildPromptMessages("What is the limit?", assembleGroundedContext([]))[0]?.content,
+    ).toContain(ANSWER_LANGUAGE_RULE);
   });
 
   it("uses the generation-only answer question when one is supplied", async () => {
