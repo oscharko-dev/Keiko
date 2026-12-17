@@ -1343,9 +1343,15 @@ describe("a reason for a decision Keiko learned before", () => {
   it.each([
     "I use Vim when I am on the server",
     "I use Vim if I am on the server",
+    "I use Vim\nwhen I am on the server",
+    "I use Vim; when I am on the server",
+    "I use Vim, when I am on the server",
     "Ich nutze Vim wenn ich auf dem Server bin",
   ])("never stores a statement without the condition that follows it: %s", async (said) => {
-    const quote = `${said.split(" ").slice(0, 3).join(" ")}.`;
+    const quote = `${said
+      .split(/[\s;,]+/u)
+      .slice(0, 3)
+      .join(" ")}.`;
     const learned = bodies(await learn(said, [fact("Uses Vim", quote, { type: "fact" })]));
     expect(learned.every((body) => body === said)).toBe(true);
   });

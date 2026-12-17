@@ -1392,6 +1392,15 @@ describe("a quote the model closed itself", () => {
     ["I use Vim, if I am on the server", "I use Vim."],
     ["Ich nutze Vim, wenn ich auf dem Server bin", "Ich nutze Vim."],
     ["Ich nutze Vim, falls ich auf dem Server bin", "Ich nutze Vim."],
+    ["I use Vim\nwhen I am on the server", "I use Vim."],
+    ["I use Vim; when I am on the server", "I use Vim."],
+    ["I use Vim: when I am on the server", "I use Vim."],
+    ["I use Vim - when I am on the server", "I use Vim."],
+    ["I use Vim\u2014when I am on the server", "I use Vim."],
+    [
+      "I use Vim when I am on a server, e.g. at 10:30.",
+      "I use Vim when I am on a server, e.g. at 10:30",
+    ],
   ])("keeps the condition that follows: %s", (text, quote) => {
     const statement = text.replace(/\.$/u, "");
     expect(admitOwn(text, quote)).toMatchObject({ admitted: true, evidence: statement });
@@ -1402,6 +1411,17 @@ describe("a quote the model closed itself", () => {
     expect(admitOwn(text, "Ich nutze Vim.")).toMatchObject({
       evidence: "Ich nutze Vim, wenn ich auf dem Server bin",
     });
+  });
+
+  it.each(["I use Vim. When you help me, be brief.", "I use Vim\nWhen you help me, be brief."])(
+    "leaves a condition that opens its own sentence alone: %j",
+    (text) => {
+      expect(admitOwn(text, "I use Vim")).toMatchObject({ admitted: true, evidence: "I use Vim" });
+    },
+  );
+
+  it("reads the question a following condition belongs to", () => {
+    expect(dropOwn("I use Vim; when I am on the server?", "I use Vim.")).toBe("question");
   });
 
   it("drops a condition too long to be kept whole", () => {

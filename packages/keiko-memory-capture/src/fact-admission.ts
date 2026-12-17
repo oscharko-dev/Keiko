@@ -538,9 +538,10 @@ const CLAIM_END_RES: readonly RegExp[] = [
   /(?<![\s,])[,\s]\s*(?:weil|denn|obwohl|because|although|since)(?![\p{L}\p{N}])/iu,
   new RegExp(String.raw`(?<!\s),\s*(?:da|as|${CONDITION_WORDS})(?![\p{L}\p{N}])`, "iu"),
 ];
-// A condition right after the span: "I use Vim" in "I use Vim when I am on the server".
+// A condition right after the span, behind any mark that separates clauses: "I use Vim" in "I use Vim
+// when I am on the server".
 const CONDITION_FOLLOWS_RE = new RegExp(
-  String.raw`^\s*(?:,\s*)?(?:${CONDITION_WORDS})(?![\p{L}\p{N}])`,
+  String.raw`^\s*(?:[,;:–—-]\s*)?(?=(?:${CONDITION_WORDS})(?![\p{L}\p{N}]))`,
   "iu",
 );
 // A reason that is someone else's wish, word or taste: "weil Anna es so will", "because they asked".
@@ -1762,9 +1763,9 @@ interface ClauseSpan {
 function clauseSpan(text: string, evidence: string): ClauseSpan | FactDropReason {
   const copied = text.indexOf(evidence);
   const copiedEnd = copied + evidence.length;
-  const { from, to } = sentenceAround(text, copied, copiedEnd);
   if (!endsAtClause(text, copiedEnd)) return "not-clause-boundary";
-  const end = endWithCondition(text, copiedEnd, to);
+  const end = endWithCondition(text, copiedEnd);
+  const { from, to } = sentenceAround(text, copied, end);
   if (end - copied > EVIDENCE_MAX_CHARS) return "evidence-too-long";
   const opened = clauseStart(text, { copied, end, sentenceFrom: from });
   if (opened === null) return "evidence-too-long";
@@ -1774,14 +1775,24 @@ function clauseSpan(text: string, evidence: string): ClauseSpan | FactDropReason
 }
 
 // Where the span ends once the condition right after it is part of it: at that condition's next mark,
-// or where the sentence ends.
-function endWithCondition(text: string, end: number, sentenceEnd: number): number {
-  const lead = CONDITION_FOLLOWS_RE.exec(text.slice(end, sentenceEnd))?.[0];
-  if (lead === undefined) return end;
-  let at = end + lead.length;
-  while (at < sentenceEnd && !/^[,;:–—](?:\s|$)/u.test(text.slice(at, at + 2))) at += 1;
-  while (at > end && /[\s.!?…]/u.test(text.charAt(at - 1))) at -= 1;
+// line or sentence end. A capitalized condition on a new line opens a sentence of its own.
+function endWithCondition(text: string, end: number): number {
+  const gap = CONDITION_FOLLOWS_RE.exec(text.slice(end))?.[0];
+  if (gap === undefined || SENTENCE_END_RE.test(text.charAt(end - 1))) return end;
+  const opens = end + gap.length;
+  if (gap.includes("\n") && /\p{Lu}/u.test(text.charAt(opens))) return end;
+  const dateDots = statedDateDots(text);
+  let at = opens;
+  while (at < text.length && !endsCondition(text, at, dateDots)) at += 1;
+  while (/\s/u.test(text.charAt(at - 1))) at -= 1;
   return at;
+}
+
+// A mark inside a word ("e.g.", "10:30") ends nothing.
+function endsCondition(text: string, at: number, dateDots: ReadonlySet<number>): boolean {
+  if (text.charAt(at) === "\n") return true;
+  if (/[^\s.!?…]/u.test(text.charAt(at + 1))) return false;
+  return CLAUSE_SPLIT_RE.test(text.charAt(at)) || endsSentenceAt(text, at, dateDots);
 }
 
 interface CopiedSpan {
