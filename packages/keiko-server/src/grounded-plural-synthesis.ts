@@ -218,7 +218,7 @@ const GROUNDED_TOOL_EVIDENCE_GUIDANCE =
 
 export const GROUNDED_TOOL_TURN_GUIDANCE =
   GROUNDED_TOOL_EVIDENCE_GUIDANCE +
-  " Evidence is ranked excerpts: to cover every item of a document, read all with an offered tool. For progress, compliance or requirement coverage of a Jira project call jira.report once (requirementsFromPods for the Pods' requirements); never count issues yourself.";
+  " Evidence is ranked excerpts: to cover every item of a document, read all with an offered tool. When the excerpts do not answer the question and knowledge.documents is offered, search again with view retrieve and your own words (a synonym, a narrower term, one part of the question) before you say the documents do not contain it. For progress, compliance or requirement coverage of a Jira project call jira.report once (requirementsFromPods for the Pods' requirements); never count issues yourself.";
 
 /**
  * The rule of a grounded turn whose tool is the connected folder itself: the excerpts and the tool

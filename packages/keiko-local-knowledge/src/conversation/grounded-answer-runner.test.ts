@@ -546,6 +546,92 @@ describe("runGroundedAnswer — happy path", () => {
   });
 });
 
+describe("runGroundedAnswer — prompt-only follow-up search (#4799)", () => {
+  function scriptedGenerator(replies: readonly string[]): AnswerGenerator & {
+    readonly calls: AnswerGeneratorInput[];
+  } {
+    const calls: AnswerGeneratorInput[] = [];
+    return {
+      calls,
+      generate: async (input: AnswerGeneratorInput): Promise<string> => {
+        calls.push(input);
+        return Promise.resolve(replies[calls.length - 1] ?? "unscripted");
+      },
+    };
+  }
+
+  it("searches the same scope with the model's words and cites the passages it then saw", async () => {
+    const { store } = getFixture();
+    const seeded = await seedCapsuleWithVectors(store, { capsuleId: "cap-a" });
+    const generator = scriptedGenerator(["SEARCH: kappa lambda", "Found it [1]."]);
+    // Each wording lands exactly on a different seeded chunk vector.
+    const target: Readonly<Record<string, string>> = {
+      "alpha beta": "chunk-0-cap-a",
+      "kappa lambda": "chunk-9-cap-a",
+    };
+    const embeddingAdapter = scriptedAdapter({
+      responder: (request) => ({
+        ok: true,
+        value: {
+          vector: deterministicVector(target[request.input] ?? request.input, 3),
+          modelId: "text-embedding-test",
+        },
+      }),
+    });
+    const result = await runGroundedAnswer(
+      {
+        retrieval: { store, embeddingAdapter },
+        answerGenerator: generator,
+        followUpSearch: { maxSearches: 1 },
+      },
+      { conversationId: "conv-1", capsuleId: seeded.capsuleId, text: "alpha beta", topK: 1 },
+    );
+    expect(generator.calls).toHaveLength(2);
+    expect(generator.calls[0]?.followUpSearchInstruction).toContain("SEARCH:");
+    expect(generator.calls[1]?.followUpSearchInstruction).toContain("No further search");
+    const first = generator.calls[0]?.references.map((entry) => entry.chunkId) ?? [];
+    const answered = generator.calls[1]?.references.map((entry) => entry.chunkId) ?? [];
+    expect(answered.length).toBe(first.length + 1);
+    expect(answered.slice(1)).toEqual(first);
+    expect(result.references.map((entry) => entry.chunkId)).toEqual(answered);
+    expect(result.citations[0]?.reference.chunkId).toBe(answered[0]);
+    expect(result.followUpSearch).toEqual({
+      searchCount: 1,
+      addedReferenceCount: 1,
+      outcome: "answered-after-search",
+    });
+  });
+
+  it("offers no search to a caller that did not enable it", async () => {
+    const { store } = getFixture();
+    const seeded = await seedCapsuleWithVectors(store, { capsuleId: "cap-a" });
+    const generator = scriptedGenerator(["Answer [1]."]);
+    const result = await runGroundedAnswer(
+      { retrieval: { store, embeddingAdapter: scriptedAdapter() }, answerGenerator: generator },
+      { conversationId: "conv-1", capsuleId: seeded.capsuleId, text: "alpha beta" },
+    );
+    expect(generator.calls[0]?.followUpSearchInstruction).toBeUndefined();
+    expect(result.followUpSearch).toBeUndefined();
+  });
+
+  it("never offers the search on a citation repair", async () => {
+    const { store } = getFixture();
+    const seeded = await seedCapsuleWithVectors(store, { capsuleId: "cap-a" });
+    const generator = scriptedGenerator(["An answer without markers.", "Repaired [1]."]);
+    await runGroundedAnswer(
+      {
+        retrieval: { store, embeddingAdapter: scriptedAdapter() },
+        answerGenerator: generator,
+        followUpSearch: { maxSearches: 2 },
+      },
+      { conversationId: "conv-1", capsuleId: seeded.capsuleId, text: "alpha beta" },
+    );
+    expect(generator.calls).toHaveLength(2);
+    expect(generator.calls[1]?.citationRepair).toBe(true);
+    expect(generator.calls[1]?.followUpSearchInstruction).toBeUndefined();
+  });
+});
+
 describe("runGroundedAnswer — no-evidence short-circuit", () => {
   it("does not call the generator when query has no scope", async () => {
     const { store } = getFixture();

@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "b8772d52f59d51af1f90b3febd80e5929ed26e22173ed722b700b2b42b8152fb"
+    "catalogDigest": "dbd1f30252af8534988b90b53312b9500ad21a98aaf61c656693d45e94f3a2fd"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -3554,7 +3554,8 @@
     "search.citations.reconciled.line": [
       "packages/keiko-server/src/grounded-citation-log.test.ts",
       "packages/keiko-server/src/grounded-jira-read-repair.public-handler.test.ts",
-      "packages/keiko-server/src/grounded-qa-hybrid.test.ts"
+      "packages/keiko-server/src/grounded-qa-hybrid.test.ts",
+      "packages/keiko-server/src/local-knowledge-grounded-qa.rescue.test.ts"
     ],
     "search.citations.support-settled.line": [
       "packages/keiko-server/src/grounded-citation-log.test.ts"

@@ -774,6 +774,13 @@ function localKnowledgePromptSummary(input: AnswerGeneratorInput): string {
   );
 }
 
+// The prompt-only follow-up search offer (#4799) closes the question block, after the citations it
+// refers to. A citation repair never carries it: the repair must answer.
+function followUpSearchLines(input: AnswerGeneratorInput): readonly string[] {
+  const instruction = input.followUpSearchInstruction;
+  return instruction === undefined ? [] : ["", instruction];
+}
+
 function buildLocalKnowledgeMessages(
   question: string,
   input: AnswerGeneratorInput,
@@ -791,7 +798,7 @@ function buildLocalKnowledgeMessages(
   const repairInstruction =
     input.citationRepair === true
       ? ["", localKnowledgeRepairInstruction(assessmentAllowed, repairOriginal)]
-      : [];
+      : followUpSearchLines(input);
   const messages = [
     {
       role: "system",
@@ -2948,7 +2955,18 @@ function logScopedCitationReconciliation(
       refusal: enforcedNoEvidenceReason(result) !== undefined,
     },
     correlationId,
-    result.citationRepair === undefined ? {} : { citationRepairDisposition: result.citationRepair },
+    {
+      ...(result.citationRepair === undefined
+        ? {}
+        : { citationRepairDisposition: result.citationRepair }),
+      ...(result.followUpSearch === undefined
+        ? {}
+        : {
+            followUpSearchCount: result.followUpSearch.searchCount,
+            followUpSearchAddedReferenceCount: result.followUpSearch.addedReferenceCount,
+            followUpSearchOutcome: result.followUpSearch.outcome,
+          }),
+    },
   );
 }
 
@@ -3107,6 +3125,18 @@ function scopedRetrievalDependencies(
   };
 }
 
+// A model in a knowledge tool turn searches again through `knowledge.documents` (view retrieve);
+// every other model may ask for further searches in plain text instead of answering once (#4799).
+export const PROMPT_ONLY_FOLLOW_UP_SEARCHES_MAX = 2;
+
+function promptOnlyFollowUpSearch(deps: UiHandlerDeps): {
+  readonly followUpSearch?: { readonly maxSearches: number };
+} {
+  return deps.chatToolTurn === undefined
+    ? { followUpSearch: { maxSearches: PROMPT_ONLY_FOLLOW_UP_SEARCHES_MAX } }
+    : {};
+}
+
 async function runScopedGroundedAnswer(
   chat: Chat,
   input: AskInput,
@@ -3135,6 +3165,7 @@ async function runScopedGroundedAnswer(
       answerGenerator: generator,
       referenceReranker: referenceRerankerForScope(deps, env.store, selected, limits),
       citationFaithfulness: scopedCitationFaithfulness(env.store, limits),
+      ...promptOnlyFollowUpSearch(deps),
       signal,
     },
     localKnowledgeQuery(chat, input, deps),

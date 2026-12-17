@@ -258,6 +258,17 @@ redaction as the other views, and keyword search alone when no embedding model i
 `knowledge.documents.operation` records `operation: "retrieve"` with `newPassageCount` and
 `remainingSearchCount`, never the query or passage text.
 
+A model without a knowledge tool turn (no verified tool calling) gets the same second chance in
+plain text. Its answer prompt offers up to 2 further searches: a reply that is exactly one line
+`SEARCH: <words>` makes Keiko run the same scoped hybrid retrieval with those words, without the
+broad-query rewrite, put up to half a window of new passages in front of the earlier ones and ask
+again, saying how many searches are left. A search that repeats an earlier one (case, spacing and
+punctuation aside), finds no new passage or fails ends the searching, and the last request tells
+the model to answer from what it has. A citation repair never carries the offer. A reply that is
+still a search request is never shown as an answer: Keiko's own not-found notice stands instead.
+`search.citations.reconciled` records the search count, the added passage count and the closed
+outcome, never the search words.
+
 When a document or review call refuses a stale continuation, changed source or no-longer-selected
 document, Chat renders the canonical refusal in the selected UI language and explains how to restart
 from the current Pod inventory. It never treats the refusal as a successful read, replays a call,

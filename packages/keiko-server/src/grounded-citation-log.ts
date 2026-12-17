@@ -32,7 +32,11 @@ import {
 } from "./grounded-faithfulness.js";
 import { isNoEvidenceAnswerText } from "@oscharko-dev/keiko-contracts/runtime/no-evidence-answer";
 import { getServerLogger } from "./observability/index.js";
+import type { ConversationGroundedAnswer } from "@oscharko-dev/keiko-local-knowledge";
 import { hasCitationRepairProse } from "./grounded-citation-repair.js";
+
+// The runner's closed vocabulary, so the logged outcome cannot drift from the one it reports.
+type FollowUpSearchOutcome = NonNullable<ConversationGroundedAnswer["followUpSearch"]>["outcome"];
 
 export type CitationReconciliationOutcome =
   "cited" | "cited-with-dangling" | "dangling-only" | "uncited" | "refusal" | "assessment-only";
@@ -96,6 +100,20 @@ const SEARCH_CITATIONS_RECONCILED_OPERATION = defineActivityLogOperation({
     scopeIdentitySha256: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
     queryIdentitySha256: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
     followUpPass: { type: "integer", dataClass: "count", required: false },
+    followUpSearchCount: { type: "integer", dataClass: "count", required: false },
+    followUpSearchAddedReferenceCount: { type: "integer", dataClass: "count", required: false },
+    followUpSearchOutcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "not-used",
+        "answered-after-search",
+        "stopped-no-new-evidence",
+        "search-failed",
+        "unanswered",
+      ],
+    },
     insufficiencyDeclaredCount: { type: "integer", dataClass: "count", required: false },
     declaredInScopeCount: { type: "integer", dataClass: "count", required: false },
     declaredUnreadInScopeCount: { type: "integer", dataClass: "count", required: false },
@@ -135,6 +153,10 @@ export interface CitationReconciliationMetadata {
   readonly scopeIdentitySha256?: string | undefined;
   readonly queryIdentitySha256?: string | undefined;
   readonly followUpPass?: 0 | 1 | undefined;
+  /** Prompt-only follow-up searches of a Knowledge Pod answer (#4799); absent when not offered. */
+  readonly followUpSearchCount?: number | undefined;
+  readonly followUpSearchAddedReferenceCount?: number | undefined;
+  readonly followUpSearchOutcome?: FollowUpSearchOutcome | undefined;
   readonly insufficiencyDeclaredCount?: number | undefined;
   readonly declaredInScopeCount?: number | undefined;
   readonly declaredUnreadInScopeCount?: number | undefined;
@@ -170,6 +192,9 @@ function definedCitationMetadata(
     ...(metadata.queryIdentitySha256 === undefined
       ? {}
       : { queryIdentitySha256: metadata.queryIdentitySha256 }),
+    ...(metadata.followUpSearchOutcome === undefined
+      ? {}
+      : { followUpSearchOutcome: metadata.followUpSearchOutcome }),
     ...citationCountMetadata(metadata),
   };
 }
@@ -178,6 +203,8 @@ const CITATION_COUNT_KEYS = [
   "repairLineCountBefore",
   "repairLineCountAfter",
   "followUpPass",
+  "followUpSearchCount",
+  "followUpSearchAddedReferenceCount",
   "insufficiencyDeclaredCount",
   "declaredInScopeCount",
   "declaredUnreadInScopeCount",

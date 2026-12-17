@@ -51659,6 +51659,28 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      followUpSearchCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      followUpSearchAddedReferenceCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      followUpSearchOutcome: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: [
+          "not-used",
+          "answered-after-search",
+          "stopped-no-new-evidence",
+          "search-failed",
+          "unanswered",
+        ],
+      },
       insufficiencyDeclaredCount: {
         type: "integer",
         dataClass: "count",
