@@ -5391,9 +5391,7 @@ describe("coding runtime manager", () => {
         await expect(starting).resolves.toMatchObject({
           ok: false,
           failureCode:
-            kind === "windows-async"
-              ? "runtime-path-lookup-denied"
-              : (expect.not.stringMatching("runtime-path-lookup-denied") as string),
+            kind === "windows-async" ? "runtime-path-lookup-denied" : "protocol-schema-mismatch",
         });
         await vi.waitFor(() => {
           expect(diagnostics.record).toHaveBeenCalledWith(
@@ -5430,8 +5428,10 @@ describe("coding runtime manager", () => {
   it("names a denied Windows path lookup when the handshake fails before the exit is seen", async () => {
     const fixture = createManagedFixture();
     const child = fakeChild();
+    const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
     const manager = createTestCodingRuntimeManager({
       processEnv: {},
+      diagnostics,
       supervisor: testAsyncSupervisor(
         () => ({
           ...child.handle,
@@ -5459,6 +5459,14 @@ describe("coding runtime manager", () => {
       failureCode: "runtime-path-lookup-denied",
       retryable: false,
     });
+    expect(diagnostics.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        correlationId: "run-1988",
+        operation: "coding-runtime.exit",
+        runtimeStartupErrno: "EPERM",
+        runtimeStartupFsOperation: "realpath",
+      }),
+    );
   });
 
   // The Codex start folds onto the exit's teardown the same way the OpenCode one does: the attach

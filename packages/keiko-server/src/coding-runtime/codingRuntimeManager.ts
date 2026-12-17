@@ -2063,7 +2063,8 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     // Kept whichever came first, the exit or the failed handshake: both end in this one drain.
     active.startupFailureCode = startupFailureCode(observed);
     if (
-      !active.startupExitObserved ||
+      // A named cause is evidence even when the failed handshake ended the start first.
+      (active.startupExitObserved !== true && active.startupFailureCode === undefined) ||
       active.tree.failureReason?.() !== undefined ||
       active.tree.resourceLimitReason?.() !== undefined
     )

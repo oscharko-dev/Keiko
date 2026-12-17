@@ -154,6 +154,11 @@ describe("coding runtime process I/O", () => {
 
   it.each([
     ["EPERM: operation not permitted, realpath", true, "runtime-path-lookup-denied"],
+    [
+      String.raw`EPERM: operation not permitted, realpath 'C:\run\tmp'`,
+      true,
+      "runtime-path-lookup-denied",
+    ],
     ["EACCES: permission denied, realpath", true, undefined],
     ["EPERM: operation not permitted, open", true, undefined],
     ["EPERM: operation not permitted, realpath", false, undefined],
