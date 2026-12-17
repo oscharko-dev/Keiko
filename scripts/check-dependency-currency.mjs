@@ -15,13 +15,13 @@
 // Dependabot and the #2296 refresh own it, and a gate that reached the network would fail closed on
 // a registry hiccup instead of on a real drift.
 //
-// Three fail-closed checks:
+// Two fail-closed checks (the dependency-row comparison was retired with #4811: a prose table
+// that every dependency bump had to restate protected the document, not the product; Dependabot,
+// Dependency Review, Socket and OSV own dependency currency and risk):
 //
-//   1. Every governed dependency row resolves in `package-lock.json` for its declared scope, and
-//      the resolved version equals the documented version exactly.
-//   2. Every documented GitHub Action row matches the pins in `.github/workflows` and
+//   1. Every documented GitHub Action row matches the pins in `.github/workflows` and
 //      `.github/actions`: same commit SHA, same version comment.
-//   3. Completeness in both directions — every action pinned in a workflow has a row, and all pins
+//   2. Completeness in both directions — every action pinned in a workflow has a row, and all pins
 //      of one action repository agree on a single SHA and comment. That last part is why
 //      `github/codeql-action/init` and `/analyze` cannot drift apart: Dependabot does not group
 //      an action's sub-actions, so bumping one and not the other is a version-mismatch CI failure
@@ -35,12 +35,10 @@ import { parseDocument, visit } from "yaml";
 import { documentLines, isSeparatorRow, unquote } from "./lib/markdown-table.mjs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readJsonFile } from "./lib/json.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 export const CLOSEOUT_DOCUMENT = join("docs", "release", "2296-dependency-security-closeout.md");
-export const LOCKFILE = "package-lock.json";
 const WORKFLOW_DIRS = [join(".github", "workflows"), join(".github", "actions")];
 
 // `current` — resolved version is the newest reviewed release for this scope.
@@ -54,34 +52,6 @@ const SHA_PATTERN = /^[0-9a-f]{40}$/u;
 // YAML comment or a `run:` heredoc is not a step this repository executes, and counting one would
 // let the completeness check pass on an action no workflow actually uses.
 const USES_REFERENCE = /^([A-Za-z0-9._-]+\/[A-Za-z0-9._/-]+)@([0-9a-f]{40})$/u;
-const DEPENDENCY_SECTIONS = [
-  "dependencies",
-  "devDependencies",
-  "optionalDependencies",
-  "peerDependencies",
-];
-
-// Rows are identified by their own shape rather than by locating a heading, so reordering or
-// re-titling sections in the document cannot silently drop a table out of enforcement.
-export function parseDependencyRows(markdown) {
-  const rows = [];
-  for (const { line, cells } of documentLines(markdown)) {
-    if (cells === null || isSeparatorRow(line) || cells.length < 4) continue;
-    if (!DISPOSITIONS.has(cells[3])) continue;
-    // Action rows carry a disposition in the same column. Their third cell is a commit SHA, which
-    // no dependency version can be, so this keeps the two row shapes disjoint without requiring
-    // either table to sit under a particular heading.
-    if (SHA_PATTERN.test(unquote(cells[2]))) continue;
-    rows.push({
-      name: unquote(cells[0]),
-      scope: unquote(cells[1]),
-      version: unquote(cells[2]),
-      disposition: cells[3],
-    });
-  }
-  return rows;
-}
-
 // The full row schema is required, disposition included. Accepting a row on its SHA alone would
 // let the reviewed decision be deleted, mistyped, or replaced with prose while the gate stayed
 // green — the decision record is the artifact being enforced, not just the pin.
@@ -102,33 +72,6 @@ export function parseActionRows(markdown) {
   return rows;
 }
 
-// A dependency row whose disposition is missing or invalid is the same corrupted decision record as
-// a malformed action row, and was the same silent hole: `parseDependencyRows` skipped it, `evaluate`
-// checked only what remained, and the gate passed over a package it had stopped governing.
-//
-// Bound to the governed-baseline table rather than guessing by shape. The document's alert tables
-// have the same four-plus-cell, no-SHA shape, so a shape test flags `#20 | provider API key | …` as
-// a broken dependency row — which is how the first cut of this check failed. A parser that has to
-// guess which table it is reading will eventually guess wrong; the header answers it.
-export function malformedDependencyRows(markdown) {
-  const malformed = [];
-  let inTable = false;
-  for (const { line, cells } of documentLines(markdown)) {
-    if (cells === null) {
-      inTable = false;
-      continue;
-    }
-    if (isSeparatorRow(line)) continue;
-    if (cells[0] === "Package" && cells.length >= 4) {
-      inTable = true;
-      continue;
-    }
-    if (!inTable || cells.length < 4) continue;
-    if (!DISPOSITIONS.has(cells[3])) malformed.push(`${unquote(cells[0])} (${unquote(cells[1])})`);
-  }
-  return malformed;
-}
-
 // A SHA-shaped row whose disposition is missing or invalid is a corrupted decision record, not an
 // absent one, so it must fail loudly rather than silently drop out of enforcement.
 export function malformedActionRows(markdown) {
@@ -140,53 +83,6 @@ export function malformedActionRows(markdown) {
     malformed.push(unquote(cells[0]));
   }
   return malformed;
-}
-
-function workspaceDeclares(workspace, name) {
-  return DEPENDENCY_SECTIONS.some((section) => {
-    const declared = workspace[section];
-    return typeof declared === "object" && declared !== null && name in declared;
-  });
-}
-
-// A workspace may override a dependency locally; npm then places it under the workspace's own
-// node_modules and the hoisted root copy is a different resolution. Checking the root copy for a
-// workspace-scoped row would compare the wrong node, so the local path wins when it exists.
-//
-// The hoisted fallback is only valid while that workspace still DECLARES the dependency. Without
-// that condition a row outlives its own subject: drop `monaco-editor` from keiko-ui while another
-// workspace keeps the same hoisted version and the stale keiko-ui disposition passes forever, and
-// a misspelled scope never fails at all. Both now resolve to undefined and fail closed.
-export function resolveInstalledVersion(lockPackages, name, scope) {
-  const hoisted = lockPackages[`node_modules/${name}`]?.version;
-  // A `root` row governs the HOISTED root resolution — the copy that is actually bundled — and not
-  // a root manifest declaration. Requiring the root to declare the package would reject two correct
-  // rows: `postcss` is governed only through the root `overrides` block, and `monaco-editor` is the
-  // hoisted resolution of two workspaces' declarations. A root row that stops describing anything
-  // still fails, because the package then leaves the lockfile and resolves to undefined below.
-  if (scope === "root") return hoisted;
-  const workspace = lockPackages[`packages/${scope}`];
-  if (workspace === undefined) return undefined;
-  const local = lockPackages[`packages/${scope}/node_modules/${name}`];
-  if (local?.version !== undefined) return local.version;
-  return workspaceDeclares(workspace, name) ? hoisted : undefined;
-}
-
-export function dependencyFailures(rows, lockPackages) {
-  const failures = [];
-  for (const row of rows) {
-    const installed = resolveInstalledVersion(lockPackages, row.name, row.scope);
-    if (installed === undefined) {
-      failures.push(`${row.name} (${row.scope}): documented but absent from the resolved graph`);
-      continue;
-    }
-    if (installed !== row.version) {
-      failures.push(
-        `${row.name} (${row.scope}): documented ${row.version}, lockfile resolves ${installed}`,
-      );
-    }
-  }
-  return failures;
 }
 
 function actionRepository(reference) {
@@ -321,7 +217,6 @@ function collectYamlFiles(directory, accumulator) {
 export function defaultSeams() {
   return {
     readDocument: () => readFileSync(join(repoRoot, CLOSEOUT_DOCUMENT), "utf8"),
-    readLock: () => readJsonFile(join(repoRoot, LOCKFILE)).packages,
     readWorkflows: () =>
       WORKFLOW_DIRS.reduce(
         (files, directory) => collectYamlFiles(join(repoRoot, directory), files),
@@ -332,28 +227,17 @@ export function defaultSeams() {
 
 export function evaluate(seams) {
   const markdown = seams.readDocument();
-  const dependencyRows = parseDependencyRows(markdown);
   const actionRows = parseActionRows(markdown);
   const failures = [];
-  if (dependencyRows.length === 0) {
-    failures.push("closeout document declares no governed dependency rows");
-  }
   if (actionRows.length === 0) {
     failures.push("closeout document declares no GitHub Action rows");
-  }
-  for (const row of malformedDependencyRows(markdown)) {
-    failures.push(`${row}: dependency row has no valid disposition`);
   }
   for (const action of malformedActionRows(markdown)) {
     failures.push(`${action}: action row has no valid disposition`);
   }
   const { pins, mutableReferences } = collectWorkflowPins(seams.readWorkflows());
-  failures.push(
-    ...mutableReferences,
-    ...dependencyFailures(dependencyRows, seams.readLock()),
-    ...actionFailures(actionRows, pins),
-  );
-  return { failures, dependencyRows: dependencyRows.length, actionRows: actionRows.length };
+  failures.push(...mutableReferences, ...actionFailures(actionRows, pins));
+  return { failures, actionRows: actionRows.length };
 }
 
 export function main(seams = defaultSeams()) {
@@ -361,7 +245,7 @@ export function main(seams = defaultSeams()) {
   try {
     result = evaluate(seams);
   } catch (error) {
-    // Fail closed: an unreadable document or lockfile is a drift signal, never a silent pass.
+    // Fail closed: an unreadable document or workflow is a drift signal, never a silent pass.
     process.stderr.write(`dependency-currency: FAIL — ${String(error.message ?? error)}\n`);
     return 1;
   }
@@ -372,8 +256,7 @@ export function main(seams = defaultSeams()) {
     return 1;
   }
   process.stdout.write(
-    `dependency-currency: PASS — ${result.dependencyRows} governed dependency rows and ` +
-      `${result.actionRows} action rows match this checkout.\n`,
+    `dependency-currency: PASS — ${result.actionRows} action rows match this checkout.\n`,
   );
   return 0;
 }

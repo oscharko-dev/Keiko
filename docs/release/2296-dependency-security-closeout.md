@@ -8,8 +8,10 @@ This document supersedes the version claims in
 [`2293-dependency-update-decision-matrix.md`](2293-dependency-update-decision-matrix.md), which
 records the reviewing that happened during the implementation waves and is retained as the decision
 history. Where the two disagree, this document is authoritative, because it is the one a gate reads
-back: `npm run check:dependency-currency` fails closed when any row below stops describing the
-resolved dependency graph or the pinned workflow actions.
+back: `npm run check:dependency-currency` fails closed when any row of the GitHub Actions baseline
+stops describing the pinned workflow actions. Since #4811 (2026-12-17) the governed dependency
+baseline below is a historical record and is no longer compared with `package-lock.json`: Dependabot,
+Dependency Review, Socket and the OSV scan own dependency currency and risk.
 
 That gate is the point of this document. #2291's implementation waves landed through
 [#2304](https://github.com/oscharko-dev/Keiko/pull/2304) and were closed out with prose alone. Six
@@ -293,7 +295,8 @@ empty queue once, and nothing re-asked the question. `check:secret-scanning-queu
 
 ## Governed dependency baseline
 
-Every row is enforced by `npm run check:dependency-currency` against `package-lock.json`. `scope` is
+Historical record, no longer machine-checked since #4811. While it was enforced, every row was
+compared by `npm run check:dependency-currency` against `package-lock.json`. `scope` is
 `root` or a workspace directory under `packages/`; a workspace-local resolution wins over the
 hoisted root copy. A `root` row governs the **hoisted root resolution** — the copy that is actually
 bundled — not a root manifest declaration: `postcss` is governed only through the root `overrides`
