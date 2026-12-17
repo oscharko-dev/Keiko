@@ -161,10 +161,73 @@ const HAS_DIGIT_RE = /\p{N}/u;
 // "bevorzuge" and "bevorzugt" are one word; a stem this short could be two.
 const MIN_SHARED_STEM = 4;
 
+// Number words are read as their digits, so a changed number replaces the older fact however it is
+// written (#4791). The set is closed: two to twenty and the tens to ninety, in English and German.
+// "one", "ein" and "eine" are left out: they are also a pronoun and an article.
+const ENGLISH_NUMERALS = [
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+  "nine",
+  "ten",
+  "eleven",
+  "twelve",
+  "thirteen",
+  "fourteen",
+  "fifteen",
+  "sixteen",
+  "seventeen",
+  "eighteen",
+  "nineteen",
+  "twenty",
+];
+const GERMAN_NUMERALS = [
+  "zwei",
+  "drei",
+  "vier",
+  "fünf",
+  "sechs",
+  "sieben",
+  "acht",
+  "neun",
+  "zehn",
+  "elf",
+  "zwölf",
+  "dreizehn",
+  "vierzehn",
+  "fünfzehn",
+  "sechzehn",
+  "siebzehn",
+  "achtzehn",
+  "neunzehn",
+  "zwanzig",
+];
+const ENGLISH_TENS = ["thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+const GERMAN_TENS = ["dreißig", "vierzig", "fünfzig", "sechzig", "siebzig", "achtzig", "neunzig"];
+const NUMERAL_DIGITS: ReadonlyMap<string, string> = new Map([
+  ...[ENGLISH_NUMERALS, GERMAN_NUMERALS].flatMap((words) =>
+    words.map((word, index) => [word, String(index + 2)] as const),
+  ),
+  ...[ENGLISH_TENS, GERMAN_TENS].flatMap((words) =>
+    words.map((word, index) => [word, String((index + 3) * 10)] as const),
+  ),
+]);
+const WORD_RE = /[\p{L}\p{N}]+/gu;
+
+function withDigits(text: string): string {
+  return text
+    .normalize("NFC")
+    .replace(WORD_RE, (word) => NUMERAL_DIGITS.get(word.toLowerCase()) ?? word);
+}
+
 // "C#" and "C++" are different languages and "3.3" is not "3", so they stay one word.
 function keepingValueMarks(text: string): string {
   return (
-    text
+    withDigits(text)
       // Only from a word's start, so a long word is scanned once.
       .replace(/(?<![\p{L}\p{N}])(\p{L}[\p{L}\p{N}]*)\+\+/gu, "$1plusplus")
       .replace(/(?<![\p{L}\p{N}])(\p{L}[\p{L}\p{N}]*)#/gu, "$1sharp")

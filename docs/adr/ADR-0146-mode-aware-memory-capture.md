@@ -477,7 +477,9 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   0.4, plus 0.3 for a first-person subject, plus 0.15 when the model's statement covers at least half of the
   span. A thin fact without a subject stays below the D4 promotion gate.
 - **Relation.** The model labels `new`, `same`, `update` or `contradiction`; checks confirm it. A
-  reversal, a changed number or a changed polarity replaces the older fact on its own. A new value
+  reversal, a changed number or a changed polarity replaces the older fact on its own. A number may
+  be written as a word: a closed set (two to twenty and the tens to ninety, English and German) is
+  read as its digits; "one", "ein" and "eine" are not, being a pronoun and articles too (#4791). A new value
   in the same slot, or a stated change ("ab jetzt", "from now on"), replaces it only with the
   model's label. A clear correction ("Das war falsch", "I meant") is a stated change, also as a bare remark in the sentence just before the fact; a return to
   an earlier value ("wieder", "again") is one only for a labelled fact whose frame it repeats, never

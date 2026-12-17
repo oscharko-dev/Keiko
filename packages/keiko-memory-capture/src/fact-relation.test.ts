@@ -25,6 +25,12 @@ describe("compareFacts", () => {
     ["I prefer tabs over spaces", "I prefer spaces over tabs", "reversed"],
     ["Bevorzugt Tabellen statt Listen", "Bevorzugt Listen statt Tabellen", "reversed"],
     ["PostgreSQL 14", "PostgreSQL 16", "number-changed"],
+    ["I have three cats", "I have four cats", "number-changed"],
+    ["Ich habe drei Katzen", "Ich habe vier Katzen", "number-changed"],
+    ["Ich habe fünf Katzen", "Ich habe zwölf Katzen", "number-changed"],
+    ["I have three cats", "I have 4 cats", "number-changed"],
+    ["I have 3 cats", "I have Forty cats", "number-changed"],
+    ["I have three cats", "I have 3 cats", "same"],
     ["Nutzt Node 24 und Vim", "Nutzt Node 26 und Vim", "number-changed"],
     ["Mag Tabellen", "Mag keine Tabellen", "polarity-changed"],
     ["I like tables", "I don't like tables", "polarity-changed"],
@@ -106,6 +112,27 @@ describe("decideFactRelation", () => {
       factId: "old",
       basis: "polarity-changed",
     });
+  });
+
+  it.each([
+    ["I have three cats", "I have four cats"],
+    ["Ich habe drei Katzen", "Ich habe 4 Katzen"],
+  ])("replaces a number written as a word: %s, then %s", (old, next) => {
+    expect(decide(next, next, "new", old, false)).toEqual({
+      kind: "supersede",
+      factId: "old",
+      basis: "number-changed",
+    });
+  });
+
+  it.each([
+    ["I have three cats", "I have four dogs"],
+    ["I like the red one", "I like three"],
+    ["I have one cat", "I have two cats"],
+    ["Ich habe ein Auto", "Ich habe zwei Katzen"],
+    ["Ich habe eine Katze", "Ich habe einen Hund"],
+  ])("keeps both facts: %s, then %s", (old, next) => {
+    expect(decide(next, next, "new", old, false)).toEqual({ kind: "new" });
   });
 
   it("needs the model's label for a changed word, and the same subject", () => {
