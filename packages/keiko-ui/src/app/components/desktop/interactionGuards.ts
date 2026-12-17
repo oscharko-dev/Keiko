@@ -82,7 +82,6 @@ export function isInteractiveSurfaceTarget(target: EventTarget | null): boolean 
         ".mc-dialog-backdrop",
         ".cmdk-overlay",
         ".window",
-        ".empty-workspace-blob",
         ".conn-badge",
       ].join(","),
     ) !== null

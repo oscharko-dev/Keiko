@@ -24,7 +24,8 @@ to `dev`, not on pull requests (ADR-0131, amended 2026-11-21); a pull request is
 `SonarJS rules on the changed files` step and by the SonarCloud analysis of its changed files inside
 `ci` (ADR-0131, amended 2026-12-05); the local pre-push scan supplements them and can be skipped. CodeRabbit is supplemental: its provider status
 is not required because quota can omit current-head review. When it emits an inline finding, the
-defect must be repaired and GitHub's required conversation-resolution rule blocks merge until the
+defect must be repaired, or the finding refuted with evidence that CodeRabbit accepts on the current
+head, and GitHub's required conversation-resolution rule blocks merge until the
 thread is resolved. Ignore, pause, bulk-resolution, dismissal, threshold relaxation, and admin
 bypass are not repair paths.
 

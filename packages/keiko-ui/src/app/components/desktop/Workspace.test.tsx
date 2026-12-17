@@ -4,6 +4,7 @@ import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-l
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { otherConnectionEndpoint, Workspace, workspaceDropPointToWindowOrigin } from "./Workspace";
+import { SCENE_BACKDROP_CLASS } from "./KeikoAvatarScene";
 import type { UseWorkspaceResult, WorkspaceApi } from "./hooks/useWorkspace.types";
 import type { AppWindow, Connection } from "./windows/types";
 import {
@@ -119,13 +120,35 @@ describe("M1 — empty startup layout", () => {
         onNewChat={() => undefined}
       />,
     );
-    expect(await screen.findByText("Empty workspace")).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "Start a new chat" })).toHaveClass(
-      "empty-workspace-blob",
-    );
+    const button = await screen.findByRole("button", { name: "Start a new chat" });
+    expect(button.closest("[data-avatar-scene='workspace']")).not.toBeNull();
   });
 
-  it("starts a new chat from the empty-state blob and offers no window launcher", async () => {
+  it("fades the dot grid behind the empty-state scene only while the workspace is empty", async () => {
+    const { container, rerender } = render(
+      <Workspace
+        ws={workspace({ wins: [] })}
+        wsRef={createRef<HTMLDivElement>()}
+        onNewChat={() => undefined}
+      />,
+    );
+    await screen.findByRole("button", { name: "Start a new chat" });
+    const grid = container.querySelector(".ws-grid");
+    expect(grid).toHaveClass(SCENE_BACKDROP_CLASS);
+    expect((grid as HTMLElement).style.getPropertyValue("--scene-fade-rx")).not.toBe("");
+
+    rerender(
+      <Workspace
+        ws={workspace({ wins: [appWindow({ id: "agents-1", type: "agents" })] })}
+        wsRef={createRef<HTMLDivElement>()}
+        onNewChat={() => undefined}
+      />,
+    );
+    expect(container.querySelector(".ws-grid")).not.toHaveClass(SCENE_BACKDROP_CLASS);
+    expect((grid as HTMLElement).style.getPropertyValue("--scene-fade-rx")).toBe("");
+  });
+
+  it("starts a new chat from the empty-state scene and offers no window launcher", async () => {
     const onNewChat = vi.fn();
     const user = userEvent.setup();
     render(
@@ -150,7 +173,7 @@ describe("M1 — empty startup layout", () => {
         onNewChat={() => undefined}
       />,
     );
-    expect(screen.queryByText("Empty workspace")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Start a new chat" })).toBeNull();
   });
 
   it("keeps minimized windows mounted but hidden so background work can continue", async () => {
@@ -175,7 +198,7 @@ describe("M1 — empty startup layout", () => {
     const activeWindow = container.querySelector('[data-window-id="agents-2"]');
     expect(activeWindow).not.toHaveAttribute("hidden");
     expect(activeWindow?.getAttribute("style")).not.toContain("display: none");
-    expect(screen.queryByText("Empty workspace")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Start a new chat" })).toBeNull();
   });
 });
 

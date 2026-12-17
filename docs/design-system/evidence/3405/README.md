@@ -1347,3 +1347,10 @@ Linux captures stay.
 The optional message catalogs gained the Chat texts that name why memory is off. No updater text
 changed. All nine Chromium cases passed on macOS arm64 with Node 26.13.1, and the three records
 bind the new sources. The macOS captures were not kept; the committed Linux captures stay.
+
+## Avatar empty states — 2026-12-17 (1.5.17)
+
+The workspace empty state now shows Keiko's avatar without text, so the two workspace caption
+strings left the message catalogs. No updater text changed. All nine Chromium cases passed on Linux
+x64 with Node 26.15.0, and the three records bind the new sources. The captures were not kept; the
+committed Linux captures stay.

@@ -1,6 +1,6 @@
 import { editorM11PairingFragment } from "./support/editor-m11-app-session.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -217,6 +217,51 @@ test("starts without replaying an unowned former chat window @smoke", async ({ p
     "former-chat-window",
   );
 });
+
+test("keeps the empty workspace's keyboard focus ring inside its clip on a narrow, tall window @smoke", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.goto("/");
+  const action = page.getByRole("button", { name: "Start a new chat", exact: true });
+  await expect(action).toBeVisible();
+  await focusByKeyboard(page, action);
+  const geometry = await action.evaluate((button) => {
+    const style = getComputedStyle(button);
+    const reach = Number.parseFloat(style.outlineWidth) + Number.parseFloat(style.outlineOffset);
+    const box = button.getBoundingClientRect();
+    let clip: Element | null = button.parentElement;
+    while (clip !== null && getComputedStyle(clip).overflowX === "visible") {
+      clip = clip.parentElement;
+    }
+    const bounds = (clip ?? document.documentElement).getBoundingClientRect();
+    return {
+      focusVisible: button.matches(":focus-visible"),
+      outlineStyle: style.outlineStyle,
+      ring: {
+        left: box.left - reach,
+        right: box.right + reach,
+        top: box.top - reach,
+        bottom: box.bottom + reach,
+      },
+      clip: { left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom },
+    };
+  });
+  expect(geometry.focusVisible).toBe(true);
+  expect(geometry.outlineStyle).toBe("solid");
+  expect(geometry.ring.left).toBeGreaterThanOrEqual(geometry.clip.left);
+  expect(geometry.ring.right).toBeLessThanOrEqual(geometry.clip.right);
+  expect(geometry.ring.top).toBeGreaterThanOrEqual(geometry.clip.top);
+  expect(geometry.ring.bottom).toBeLessThanOrEqual(geometry.clip.bottom);
+});
+
+async function focusByKeyboard(page: Page, target: Locator): Promise<void> {
+  for (let step = 0; step < 40; step += 1) {
+    await page.keyboard.press("Tab");
+    if (await target.evaluate((element) => element === document.activeElement)) return;
+  }
+  throw new Error("keyboard focus never reached the target within 40 Tab presses");
+}
 
 test("restores the saved chat and its content after reloading @smoke", async ({
   page,
