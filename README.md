@@ -133,6 +133,12 @@ client, see the [standalone connector guide](https://github.com/oscharko-dev/Kei
 
 ## What's new
 
+### What's new in 1.5.18
+
+- **Opening Keiko on a slow first start.** When the browser takes longer than half a minute to start for the first time, Keiko still opens signed in. Before, the window opened without a session and a second `keiko start` was needed.
+- **Git reads on a slow repository.** A Git status, history, branch, diff or summary read now ends after one minute in total, however many Git commands it runs. Before, each command had its own 30-second limit, so one read could take several minutes. The Files window starts a fresh status read once a stalled one is given up.
+- **Dependency updates.** `ws` 8.23.2 closes two denial-of-service advisories in the WebSocket dependency; `sigstore`, `corepack`, `vite` and other dependencies move to their reviewed versions.
+
 ### What's new in 1.5.17
 
 - **Opening Keiko on managed Windows computers.** Keiko 1.5.16 could not be opened where the browser policy blocks `file://` pages. Keiko now opens in the browser without such a page.
