@@ -933,7 +933,6 @@
     "packages/keiko-memory-capture/src/fact-admission.test.ts": 0.8,
     "packages/keiko-memory-capture/src/fact-relation.test.ts": 0.1,
     "packages/keiko-memory-capture/src/fact-text.test.ts": 0.1,
-    "packages/keiko-memory-capture/src/intent-ambient.test.ts": 0.3,
     "packages/keiko-memory-capture/src/intent-explicit.property.test.ts": 0.4,
     "packages/keiko-memory-capture/src/intent-explicit.test.ts": 0.9,
     "packages/keiko-memory-capture/src/memory-capture.property.test.ts": 125.7,

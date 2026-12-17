@@ -103,7 +103,7 @@ export interface CapturePolicyOptions {
 // Discriminated outcome union. Every kind carries the minimum payload the next layer needs.
 // `kind:"candidate"` always carries `requiresApproval` so the BFF route can immediately decide
 // whether to display a confirmation prompt without re-reading the proposal's sensitivity.
-export type CaptureStatementKind = "forget" | "update" | "correction" | "remember" | "ambient";
+export type CaptureStatementKind = "forget" | "update" | "correction" | "remember";
 
 export type CaptureOutcome =
   | {

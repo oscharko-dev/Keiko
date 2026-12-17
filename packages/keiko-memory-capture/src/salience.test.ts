@@ -341,147 +341,22 @@ describe("extractSalientMemories", () => {
     expect(preference?.proposal.payload).toBeUndefined();
   });
 
+  // When a fact holds until is the model's to state (#4205 step 2); no date words of any language
+  // end or drop a learned fact (#4205 L3). A date the person names stays in their words.
   it.each([
-    [
-      "Ich nutze Slack bis März 2027.",
-      "ich nutze Slack",
-      "Ich nutze Slack",
-      new Date(2027, 2, 31, 23, 59, 59, 999).getTime(),
-    ],
-    [
-      "I use Slack until March 2027.",
-      "uses Slack",
-      "I use Slack",
-      new Date(2027, 2, 31, 23, 59, 59, 999).getTime(),
-    ],
-  ])("closes validity at a stated end: %s", async (text, body, evidence, validUntil) => {
-    const [learned] = candidates(await learn(text, [fact(body, evidence)]));
-    expect(learned?.proposal.validity).toEqual({ validFrom: FIXED_NOW, validUntil });
-  });
-
-  it.each([
-    ["I use Slack until March 14, 2027.", "I use Slack", new Date(2027, 2, 14, 23, 59, 59, 999)],
-    [
-      "Ich nutze Slack bis zum 14. März 2027.",
-      "Ich nutze Slack",
-      new Date(2027, 2, 14, 23, 59, 59, 999),
-    ],
-    ["Ich nutze Slack bis 29.02.", "Ich nutze Slack", new Date(2028, 1, 29, 23, 59, 59, 999)],
-  ] as const)("retains the exact calendar day in %s", async (text, evidence, end) => {
-    const [learned] = candidates(await learn(text, [fact(evidence, evidence)]));
-    expect(learned?.proposal.validity).toEqual({ validFrom: FIXED_NOW, validUntil: end.getTime() });
-  });
-
-  it.each([
-    ["I use Slack until March 14, 2020.", "I use Slack"],
-    ["Ich nutze Slack bis zum 14. März 2020.", "Ich nutze Slack"],
-  ])("drops a fact with an explicit expired named day in %s", async (text, evidence) => {
-    expect(candidates(await learn(text, [fact(evidence, evidence)]))).toEqual([]);
-  });
-
-  it.each([
-    [2020, undefined],
-    [2029, new Date(2029, 1, 14, 23, 59, 59, 999).getTime()],
+    ["Ich arbeite bei Acme bis 31.12.2027.", "Ich arbeite bei Acme bis 31.12.2027"],
+    ["Ich arbeite bei Acme bis 31.12.2025.", "Ich arbeite bei Acme bis 31.12.2025"],
+    ["Ich nutze Slack bis zum 14. März 2020.", "Ich nutze Slack bis zum 14. März 2020"],
   ])(
-    "reads the explicit year %s after an abbreviated German deadline",
-    async (year, validUntil) => {
-      const evidence = "Ich nutze Slack";
-      const [learned] = candidates(
-        await learn(`${evidence} bis zum 14. Feb. ${String(year)}. Danach reise ich ab.`, [
-          fact(evidence, evidence),
-        ]),
-      );
-      if (validUntil === undefined) expect(learned).toBeUndefined();
-      else expect(learned?.proposal.validity.validUntil).toBe(validUntil);
+    "learns the stated date in %s as the person's words, never as validity",
+    async (text, body) => {
+      const quote = "Ich arbeite bei Acme";
+      const evidence = text.startsWith(quote) ? quote : body;
+      const [learned] = candidates(await learn(text, [fact(evidence, evidence)]));
+      expect(learned?.proposal.body).toBe(body);
+      expect(learned?.proposal.validity).toEqual({ validFrom: FIXED_NOW });
     },
   );
-
-  it.each(["März", "Feb."])(
-    "keeps the complete German %s deadline in a learned preference",
-    async (month) => {
-      const preference = `Ich bevorzuge Tabellen bis zum 14. ${month} 2029`;
-      const [learned] = candidates(
-        await learn(`${preference}. Morgen ist die Abgabe.`, [fact(preference, preference)]),
-      );
-      expect(learned?.proposal.body).toBe(preference);
-      expect(learned?.proposal.validity.validUntil).toBe(
-        new Date(2029, month === "März" ? 2 : 1, 14, 23, 59, 59, 999).getTime(),
-      );
-    },
-  );
-
-  // Which of two facts in one sentence a date bounds is the model's to say (#4205 step 2): until
-  // then neither takes it, so neither is dropped or ended early on a guess (#4205 L2).
-  it.each([2020, 2029])(
-    "gives a deadline in %s to neither of two facts in one sentence",
-    async (year) => {
-      const first = "I use Slack";
-      const second = "I use Python daily";
-      const text = `${first} until March 14, ${String(year)}, and ${second}.`;
-      const results = candidates(await learn(text, [fact(first, first), fact(second, second)]));
-      expect(results.map(({ proposal }) => proposal.validity.validUntil)).toEqual([
-        undefined,
-        undefined,
-      ]);
-      expect(results).toHaveLength(2);
-    },
-  );
-
-  it.each(["I use Python and Slack", "I document the design and use of tools"])(
-    "keeps a shared date on the coordinated objects in %s",
-    async (claim) => {
-      const [learned] = candidates(
-        await learn(`${claim} until March 14, 2029.`, [fact(claim, claim)]),
-      );
-      expect(learned?.proposal.validity.validUntil).toBe(
-        new Date(2029, 2, 14, 23, 59, 59, 999).getTime(),
-      );
-    },
-  );
-
-  it("keeps an abbreviated English deadline in a whole preference", async () => {
-    const claim = "I prefer tables until Feb. 14, 2029";
-    const [learned] = candidates(
-      await learn(`${claim}. Tomorrow is the deadline.`, [fact(claim, claim)]),
-    );
-    expect(learned?.proposal.body).toBe(claim);
-    expect(learned?.proposal.validity.validUntil).toBe(
-      new Date(2029, 1, 14, 23, 59, 59, 999).getTime(),
-    );
-  });
-
-  // Which of two facts in one sentence the date bounds is the model's to say (#4205 step 2), so it
-  // bounds none (#4205 L2). The first quote opens its clause before a stated date and stays as it is;
-  // the second does not open it and learns the person's whole clause.
-  it("keeps a date off both facts of one sentence", async () => {
-    const first = "Ich nutze Python täglich";
-    const second = "ich nutze Slack";
-    const said = `${first} und ${second} bis zum 14. März 2029`;
-    const results = candidates(await learn(`${said}.`, [fact(first, first), fact(second, second)]));
-    expect(results.map(({ proposal }) => [proposal.body, proposal.validity.validUntil])).toEqual([
-      [first, undefined],
-      [said, undefined],
-    ]);
-  });
-
-  it("closes validity at a dotted German date stated after the copied span", async () => {
-    const [learned] = candidates(
-      await learn("Ich arbeite bei Acme bis 31.12.2027.", [
-        fact("Ich arbeite bei Acme", "Ich arbeite bei Acme"),
-      ]),
-    );
-    expect(learned?.proposal.validity).toEqual({
-      validFrom: FIXED_NOW,
-      validUntil: new Date(2027, 11, 31, 23, 59, 59, 999).getTime(),
-    });
-  });
-
-  it("stores nothing for a fact that a dotted German date already ended", async () => {
-    const outcome = await learn("Ich arbeite bei Acme bis 31.12.2025.", [
-      fact("Ich arbeite bei Acme", "Ich arbeite bei Acme"),
-    ]);
-    expect(candidates(outcome)).toEqual([]);
-  });
 
   it.each([
     ["a credential", "Mein Passwort ist hunter22 und bleibt so.", "Mein Passwort ist hunter22"],

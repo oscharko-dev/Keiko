@@ -182,7 +182,7 @@ export async function rejectedActionFromOutcome(
     return forgetPreviousStatement(deps, statement);
   }
   logRefusedStatement(outcome, statement.correlationId);
-  return outcome.statement === undefined || outcome.statement === "ambient"
+  return outcome.statement === undefined
     ? { kind: "rejected", reason: outcome.reason }
     : statementRefused(outcome.reason);
 }

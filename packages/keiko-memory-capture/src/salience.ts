@@ -25,8 +25,8 @@ import {
 } from "./fact-relation.js";
 import { applyPolicy, type PolicyDecision } from "./policy.js";
 import { inferScopeFromContext } from "./scope-inference.js";
+import { sentenceHolding, sentencesOf } from "./sentences.js";
 import { looksLikePersonalIdentifier } from "./secret-patterns.js";
-import { statedDateDots, statedDateEnd } from "./intent-explicit.js";
 import {
   DECISION_STATUSES,
   hasExactKeys,
@@ -579,8 +579,6 @@ interface LearningTurn {
   readonly sentences: readonly string[];
   // How many items the model's answer holds.
   readonly itemCount: number;
-  // The words each item of the model's answer quotes, in answer order.
-  readonly quotes: readonly string[];
 }
 
 interface AdmittedFact {
@@ -590,7 +588,6 @@ interface AdmittedFact {
   // The person's verbatim words the fact rests on, as admission settled them.
   readonly evidence: string;
   readonly sentence: string;
-  readonly validUntil: number | null;
   readonly subject: "self" | "team";
   readonly confidence: number;
   // A decision's reason in the person's own words, as the verified model answer quotes it, and the
@@ -704,16 +701,6 @@ function isOthersChoice(item: RawSalienceItem, type: MemoryType): boolean {
   return about !== "self" && about !== "team";
 }
 
-// A date the sentence states bounds the fact only when no other item of the answer quotes the same
-// sentence. With several facts in one sentence, which one the date bounds is the model's to say
-// (#4205 step 2): none takes it, so no fact is dropped or ended early on a guess (#4205 L2).
-function soleItemOfSentence(sentence: string, index: number, turn: LearningTurn): boolean {
-  return !turn.quotes.some(
-    (quote, other) =>
-      other !== index && quote.trim().length > 0 && isQuotedFrom(quote.trim(), [sentence]),
-  );
-}
-
 function admitItem(item: RawSalienceItem, index: number, turn: LearningTurn): AdmittedFact | null {
   const type = admittedType(item, turn);
   if (type === null) return null;
@@ -724,13 +711,6 @@ function admitItem(item: RawSalienceItem, index: number, turn: LearningTurn): Ad
   const admission = admitProposedFact(item, turn.input.userText);
   if (!admission.admitted) {
     turn.drop(admission.reason);
-    return null;
-  }
-  const validUntil = soleItemOfSentence(admission.sentence, index, turn)
-    ? statedDateEnd(admission.sentence, turn.input.sourceTimestampMs ?? turn.context.nowMs)
-    : null;
-  if (validUntil !== null && validUntil <= turn.context.nowMs) {
-    turn.drop("past-statement");
     return null;
   }
   // The model's statement only proves the fact; the person's own words are what is learned.
@@ -752,7 +732,6 @@ function admitItem(item: RawSalienceItem, index: number, turn: LearningTurn): Ad
     body,
     evidence: admission.evidence,
     sentence: admission.sentence,
-    validUntil,
     subject: admission.subject,
     confidence: admission.confidence,
     reason: check.reason,
@@ -792,7 +771,7 @@ function learnedCandidate(
     fact.reason === null ? [fact.evidence] : [fact.evidence, fact.reason],
     turn.policy,
   );
-  const { validUntil, payload } = fact;
+  const { payload } = fact;
   const proposal = buildProposal(
     {
       context: turn.context,
@@ -806,7 +785,6 @@ function learnedCandidate(
       ...(turn.input.sourceMessageIds === undefined
         ? {}
         : { sourceMessageIds: turn.input.sourceMessageIds }),
-      ...(validUntil === null ? {} : { validUntil }),
     },
     fact.confidence,
   );
@@ -824,29 +802,9 @@ function learnedCandidate(
   };
 }
 
-// The person said a known fact again. When they now name another end date, the fact is replaced by
-// one that ends then, through the same governed replacement as any other change; a repeat without a
-// new end date only confirms it. A fact the learner may not replace stays as it is (#4212).
-function confirmationOf(
-  fact: AdmittedFact,
-  factId: string,
-  turn: LearningTurn,
-): SalienceOutcome | null {
-  const known = turn.known.find((candidate) => candidate.id === factId);
-  const { validUntil } = fact;
-  const newEnd =
-    validUntil !== null &&
-    known !== undefined &&
-    known.fixed !== true &&
-    known.validUntil !== validUntil;
-  if (newEnd) {
-    const relation = {
-      kind: "supersede",
-      memoryId: factId as MemoryId,
-      basis: "validity-changed",
-    } as const;
-    return learnedCandidate(fact, relation, turn);
-  }
+// The person said a known fact again: it is confirmed. When the fact holds until is the model's to
+// state (#4205 step 2); no date words of any language end or replace it (#4205 L3).
+function confirmationOf(fact: AdmittedFact, factId: string): SalienceOutcome {
   return { kind: "confirmation", memoryId: factId as MemoryId, relationLabel: fact.item.relation };
 }
 
@@ -902,33 +860,6 @@ function knownDecisionNamed(
     isChangeableOwnDecision(known) &&
     isQuotedFrom(decision.option, [known.body]);
   return named ? { known, decision } : undefined;
-}
-
-// The end date the decision's own words state, as admission derives it, at the message's own time;
-// null when the words state none or do not stand as the person's statement. Only the clause that
-// names the option and holds the reason speaks for the decision, and inside it only the part between
-// two marks (comma, colon, dash, bracket) that names the option: a date in any other part, or in a
-// sentence that names no option, may belong to something else, and the reason is then added in
-// place. Marks are positions, not words. No side effect: a reason whose words cannot carry a new end
-// date is still judged on its own.
-function statedDecisionEnd(
-  item: RawSalienceItem,
-  claim: { readonly option: string; readonly reason: string },
-  turn: LearningTurn,
-): number | null {
-  const admission = admitProposedFact(item, turn.input.userText);
-  if (!admission.admitted) return null;
-  const clause = admission.sentence;
-  if (!isQuotedFrom(claim.option, [clause]) || !isQuotedFrom(claim.reason, [clause])) return null;
-  const at = turn.input.sourceTimestampMs ?? turn.context.nowMs;
-  const parts = clause.split(/[,:;()\u2013\u2014]/u).map((part) => ({
-    names: isQuotedFrom(claim.option, [part]),
-    end: statedDateEnd(part, at),
-  }));
-  // A date stated beside the option's own part leaves which one is meant open: none is taken.
-  if (parts.some((part) => !part.names && part.end !== null)) return null;
-  const ends = parts.flatMap((part) => (part.end === null ? [] : [part.end]));
-  return ends.length === 1 ? (ends[0] ?? null) : null;
 }
 
 // A decision Keiko learned in the person's own scope and may change.
@@ -991,7 +922,7 @@ function wordsOf(text: string): ReadonlySet<string> {
 function isReasonAloneInTurn(sentence: string, reason: string, turn: LearningTurn): boolean {
   return (
     turn.itemCount === 1 &&
-    turn.sentences.filter((s) => s.length > 0).length === 1 &&
+    turn.sentences.length === 1 &&
     clausesOf(sentence).length === 1 &&
     isReasonAlone(sentence, reason)
   );
@@ -1018,7 +949,7 @@ function reasonDrop(
   turn: LearningTurn,
 ): SalienceDropReason | null {
   const { evidence } = item;
-  const sentence = turn.sentences.find((candidate) => isQuotedFrom(evidence, [candidate]));
+  const sentence = sentenceHolding(turn.input.userText, evidence)?.text;
   if (sentence === undefined || !isQuotedFrom(reason, [evidence])) return "decision-unanchored";
   // What punctuation alone shows the model may not overrule: copied material and a question.
   const marked = markedSpanDrop(turn.input.userText, evidence, sentence);
@@ -1086,8 +1017,6 @@ function reasonedDecision(later: LaterReason, turn: LearningTurn): SalienceOutco
     turn.drop("denied-content");
     return null;
   }
-  const end = statedDecisionEnd(item, { option: chosenOption(item), reason }, turn);
-  if (end !== null && end !== known.validUntil) return datedDecision(later, payload, turn);
   return reasonOutcome(later, payload, evidence, turn);
 }
 
@@ -1112,28 +1041,6 @@ function reasonOutcome(
       : { sourceMessageIds: turn.input.sourceMessageIds }),
     relationLabel: item.relation,
   };
-}
-
-// A reason given together with a new end date for the decision itself: the decision, in its stored
-// words, is replaced through the governed validity change by one that carries both, so neither is
-// lost. Only a new end date from the decision's own clause takes this path (statedDecisionEnd).
-function datedDecision(
-  later: LaterReason,
-  payload: MemoryStructuredPayload,
-  turn: LearningTurn,
-): SalienceOutcome | null {
-  const fact = admitItem(later.item, later.index, turn);
-  if (fact === null) return null;
-  const relation = {
-    kind: "supersede",
-    memoryId: later.known.id as MemoryId,
-    basis: "validity-changed",
-  } as const;
-  return learnedCandidate(
-    { ...fact, body: later.known.body, reason: later.reason, payload },
-    relation,
-    turn,
-  );
 }
 
 // ─── Decisions settled across the whole answer (#4697) ──────────────────────
@@ -1263,6 +1170,7 @@ interface ReasonClaim {
   readonly index: number;
   readonly bound: boolean;
   readonly option: string;
+  // Where the sentence that holds the claim starts in the message; -1 when none holds it.
   readonly sentence: number;
   readonly reason: string | null;
 }
@@ -1293,7 +1201,7 @@ function rivals(claim: ReasonClaim, other: ReasonClaim): boolean {
 // apart. A new one keeps its choice without a reason; a later reason adds nothing.
 function sharedReasonItems(
   items: readonly RawSalienceItem[],
-  sentences: readonly string[],
+  userText: string,
   bound: ReadonlySet<number>,
   disowned: ReadonlySet<number>,
 ): ReadonlySet<number> {
@@ -1305,7 +1213,7 @@ function sharedReasonItems(
             index,
             bound: bound.has(index),
             option: normalized(item.decision.option),
-            sentence: sentences.findIndex((sentence) => isQuotedFrom(item.evidence, [sentence])),
+            sentence: sentenceHolding(userText, item.evidence)?.from ?? -1,
             reason: item.decision.reason === null ? null : normalized(item.decision.reason.text),
           },
         ],
@@ -1329,7 +1237,7 @@ function planDecisions(answer: SalienceAnswer, turn: LearningTurn): DecisionPlan
       !bound.has(index) && knownDecisionNamed(item, turn) !== undefined ? [index] : [],
     ),
   );
-  const shared = sharedReasonItems(items, turn.sentences, bound, disowned);
+  const shared = sharedReasonItems(items, turn.input.userText, bound, disowned);
   const blockedBy = (evidence: string, except: number): boolean => {
     const ranges = sourceRanges(turn.input.userText, evidence);
     return rejected.some(
@@ -1381,11 +1289,11 @@ function admittedOutcome(
     label: comparable ? item.relation : "new",
     ...(comparable ? { related } : {}),
     known: turn.known.filter((known) => comparableFact(fact, known)),
-    remark: sentenceBefore(turn.sentences, fact.evidence),
+    remark: sentenceBefore(turn.input.userText, fact.evidence),
     sentence: fact.sentence,
     state: item.state,
   });
-  if (decision.kind === "confirm") return confirmationOf(fact, decision.factId, turn);
+  if (decision.kind === "confirm") return confirmationOf(fact, decision.factId);
   if (decision.kind === "supersede") {
     const relation = {
       kind: "supersede",
@@ -1453,11 +1361,6 @@ function emitExtractionDiagnostics(
   }
 }
 
-// A sentence ends at a line break or at a stop before a capital letter. A stop before a lower-case
-// word ("z.B. bei Zahlen") does not end it.
-const LINE_BREAK_RE = /\n+/u;
-const STOP_BEFORE_CAPITAL_RE = /(?<=[.!?])\s+(?=\p{Lu})/gu;
-
 function withoutClosingStop(sentence: string): string {
   let end = sentence.length;
   while (end > 0 && (sentence.charAt(end - 1) === "." || sentence.charAt(end - 1) === "!")) {
@@ -1466,28 +1369,11 @@ function withoutClosingStop(sentence: string): string {
   return sentence.slice(0, end).trimEnd();
 }
 
-// The person's sentence just before the one the evidence starts in, if any.
-function sentenceBefore(sentences: readonly string[], evidence: string): string | undefined {
-  const start = evidence.trim();
-  const index = sentences.findIndex((sentence) => sentence.length > 0 && sentence.includes(start));
-  return index > 0 ? sentences[index - 1] : undefined;
-}
-
-// The person's sentences, verbatim: a line break or a stop before a capital ends one, unless the stop
-// belongs to a stated date. No list of abbreviations of any language decides it (#4205 L2).
-function sentencesOf(userText: string): readonly string[] {
-  const sentences: string[] = [];
-  for (const line of userText.split(LINE_BREAK_RE)) {
-    const dateDots = statedDateDots(line);
-    let start = 0;
-    for (const match of line.matchAll(STOP_BEFORE_CAPITAL_RE)) {
-      if (dateDots.has(match.index - 1)) continue;
-      sentences.push(line.slice(start, match.index).trim());
-      start = match.index + match[0].length;
-    }
-    sentences.push(line.slice(start).trim());
-  }
-  return sentences;
+// The person's sentence just before the one that holds the evidence, if any.
+function sentenceBefore(userText: string, evidence: string): string | undefined {
+  const holding = sentenceHolding(userText, evidence);
+  if (holding === undefined) return undefined;
+  return sentencesOf(userText.normalize("NFC").slice(0, holding.from)).at(-1);
 }
 
 // The facts the model compares with: the most similar ones, and always the decision Keiko learned
@@ -1555,7 +1441,6 @@ export async function extractSalientMemories(
     plan: NO_DECISION_PLAN,
     sentences: sentencesOf(input.userText),
     itemCount: items.length,
-    quotes: items.map((item) => item.evidence),
   };
   const turn: LearningTurn = { ...base, plan: planDecisions(answer, base) };
   const outcomes = collectOutcomes(items, turn);

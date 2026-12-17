@@ -132,14 +132,36 @@ describe("admitProposedFact", () => {
 
   // The stated end is validity's, so the fact's words stay the quote and a repeat with an end date
   // is the same fact; a quote that does not open its clause is widened as any other.
-  it("keeps a quote that opens its clause when a stated date follows it", () => {
-    expect(admit("Ich nutze Slack bis zum 14. März 2027.", "Ich nutze Slack")).toMatchObject({
+  // A stated date is part of the person's clause like any other words (#4205 L3).
+  it("widens a quote to its clause with the date the person stated", () => {
+    expect(admit("Ich nutze Slack bis 31.12.2027.", "Ich nutze Slack")).toMatchObject({
       admitted: true,
-      claim: "Ich nutze Slack",
+      claim: "Ich nutze Slack bis 31.12.2027",
     });
     expect(
-      admit("Ab heute nutze ich Slack bis zum 14. März 2027.", "nutze ich Slack"),
+      admit(
+        "Ab heute nutze ich Slack bis zum 14. März 2027.",
+        "nutze ich Slack bis zum 14. März 2027",
+      ),
     ).toMatchObject({ admitted: true, claim: "Ab heute nutze ich Slack bis zum 14. März 2027" });
+  });
+
+  it("drops a quote across a question or exclamation mark after a short number", () => {
+    expect(admit("Ich bin 25! Ich hasse Vim.", "Ich bin 25! Ich hasse Vim")).toEqual({
+      admitted: false,
+      reason: "not-clause-boundary",
+    });
+  });
+
+  // A quote may hold a day's stop; widening never joins two statements at a short number's stop.
+  it("never widens a quote across the stop after a short number", () => {
+    expect(
+      admit("Ich nutze PostgreSQL 16. Ich trinke gern Tee.", "Ich trinke gern Tee"),
+    ).toMatchObject({ admitted: true, claim: "Ich trinke gern Tee" });
+    expect(admit("Ich nutze PostgreSQL 16. Ich trinke gern Tee.", "PostgreSQL 16")).toMatchObject({
+      admitted: true,
+      claim: "Ich nutze PostgreSQL 16",
+    });
   });
 
   it.each([

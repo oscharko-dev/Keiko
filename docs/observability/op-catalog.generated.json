@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0ab2b0e39b26338c54c5987f86391a2cd043c5f3e12056ea4461db5f7afbb2be",
+    "catalogDigest": "cb3e7d8c7119a61e564e8cdfb0f3df5cc0ec603168381669c52ca1adfaacdfb3",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -50366,8 +50366,8 @@
           }
         },
         "proofIds": ["memory.learn.dropped.line"],
-        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:144",
-        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:168"]
+        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:142",
+        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:166"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -50412,11 +50412,6 @@
             "dataClass": "count",
             "required": true
           },
-          "statedPreferenceCount": {
-            "type": "integer",
-            "dataClass": "count",
-            "required": false
-          },
           "schemaPath": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -50456,7 +50451,7 @@
         },
         "proofIds": ["memory.learn.extraction.line"],
         "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:31",
-        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:80"]
+        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:78"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -50658,8 +50653,8 @@
           }
         },
         "proofIds": ["memory.learn.relation.line"],
-        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:208",
-        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:246"]
+        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:206",
+        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:244"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -50701,8 +50696,8 @@
           }
         },
         "proofIds": ["memory.learn.settled.line"],
-        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:87",
-        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:108"]
+        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:85",
+        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:106"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -126934,12 +126929,6 @@
                   "required": true
                 },
                 {
-                  "name": "statedPreferenceCount",
-                  "type": "integer",
-                  "dataClass": "count",
-                  "required": false
-                },
-                {
                   "name": "subjectOtherCount",
                   "type": "integer",
                   "dataClass": "count",
@@ -144028,7 +144017,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:476",
+      "site": "packages/keiko-server/src/memory-salience.ts:473",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148462,7 +148451,7 @@
     {
       "op": "memory.learn.dropped",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:146",
+      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:144",
       "package": "keiko-server"
     },
     {
@@ -148481,7 +148470,7 @@
     {
       "op": "memory.learn.pass",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:1389",
+      "site": "packages/keiko-server/src/memory-salience.ts:1399",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148500,13 +148489,13 @@
     {
       "op": "memory.learn.relation",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:210",
+      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:208",
       "package": "keiko-server"
     },
     {
       "op": "memory.learn.settled",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:89",
+      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:87",
       "package": "keiko-server"
     },
     {

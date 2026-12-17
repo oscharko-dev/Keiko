@@ -194,9 +194,8 @@ request about what to say, and the named memory is forgotten. A directly remembe
 preference with a stated end remains current through the local end of that day. An already elapsed
 preference is refused. A new turn that restates a yearless preference after its previous interval
 ended can start a new interval. Replaying the same explicit turn preserves its original interval.
-Deferred learning resolves calendar expressions on the source turn's day and checks eligibility on
-the processing day. Independent statements in a sentence keep their own deadlines. Dates in explicitly
-remembered historical events remain part of the event.
+Dates in explicitly remembered historical events remain part of the event. Learning reads no date
+words since #4205 L3: a date the person states stays in the learned fact's words.
 
 Only a clear statement acts this way, because it changes memory with no question. "Merke dir" and
 "Remember" count, "Speichere" and "Notiere" only with "dass" or a colon, and "Lösche" only with "die
@@ -296,10 +295,12 @@ relevance at consolidation.)
   stored it. A span from inside a sentence starts with a capital letter, a trailing comma or dash is
   dropped; a leading pronoun stays as the person wrote it (#4205 L2). Provenance keeps the exact
   span of the person's message it rests on (`evidenceSpan`, sealed at rest like the body) and the
-  person's turns it came from (`sourceMessageIds`). A stated end in the future closes validity; it
-  is parsed from the words, never taken from the model. A stated end that has passed means the fact is over, so nothing is stored.
-  A named calendar day such as “until March 14, 2027” or “bis zum 14. März 2027” ends on that local
-  day. A day given without a year uses its next calendar occurrence, including February 29.
+  person's turns it came from (`sourceMessageIds`). A learned fact keeps a date the person states
+  in its words only; learning sets no validity from it and drops no fact for a date that has passed
+  (#4205 L3), because when a fact holds until is the model's to state (#4205 step 2). Only an
+  explicit "Merke dir … bis …" sets an end from the words (`intent-explicit.ts`, until step 7): a
+  named calendar day such as “until March 14, 2027” or “bis zum 14. März 2027” ends on that local
+  day, and a day given without a year uses its next calendar occurrence, including February 29.
 - **Decisions (#4697, 2026-12-13).** The model classifies a choice and capture only verifies the
   classification; no word or pattern list decides whether a choice was negated, taken back,
   hypothetical or one-off, or whose reason it is, because such rules never converged across review
@@ -380,15 +381,9 @@ relevance at consolidation.)
     any other learned decision, shown to the model or not, or a sentence that repeats another
     learned decision's words, tells nothing. Because the
     reason's message becomes a source of the decision, forgetting that message forgets the decision
-    too, as for any memory resting on it. A reason given together with a new end date replaces the
-    decision, in its stored words, through the governed validity change by one that carries both.
-    The end date is the one admission derives from the clause that names the option and holds the
-    reason, and only from the part of it between two marks (comma, colon, dash, bracket) that names
-    the option: a date in another clause or part, a sentence that names no option, or the end the
-    decision already has only adds the reason in place. When the
-    person later only gives the decision another end date in the same conversation, the replacement
-    keeps the reason and the messages it rests on, unless the person forgot or rejected that reason;
-    in another conversation it carries neither. Every such replacement keeps the person's pin, and
+    too, as for any memory resting on it. A date in the reason's sentence never changes the decision's
+    validity: when a decision holds until is the model's to state (#4205 step 2), and until then
+    the reason is added in place (#4205 L3). Every replacement of a learned decision keeps the person's pin, and
     replaces only the live fact the turn saw: one the person archived, forgot or edited while the
     turn was learned, or whose validity ended meanwhile, stores nothing (`refused`), immediately
     before the write. The write itself applies the same rule under its own status and revision
@@ -426,23 +421,24 @@ relevance at consolidation.)
   admission, the veto of a rejected choice, reasons and repeats. Only one full stop that ends the
   model's quote may be missing from the message; any other difference drops the item
   (`evidence-not-verbatim`), and so does a quote over two sentences (`not-clause-boundary`). A
-  sentence ends at a line break, or at a stop followed by a space and no lower-case letter, never
-  inside a stated date or a number; no list of abbreviations of any language decides it. The stored
+  sentence ends at a line break, at a full-width stop, or at a stop followed by a space and neither a
+  lower-case letter nor a digit (`sentences.ts`); no list of abbreviations, months or other words of
+  any language decides it (#4205 L3). Marks cannot tell a day ("14. März") from a version or an age
+  ("PostgreSQL 16.", "I am 25."), so a stop after a number of one or two digits ends a sentence too,
+  and only a quote the model took across it reads it as a day. The stored
   words are the person's whole clause around the quote, found by marks alone (comma, semicolon,
   colon, brackets, quotation marks, dashes), so a cut quote ("Ich mag Tabellen" out of "Ich mag
-  Tabellen nicht") never stores words that say something else inside that clause. Two exceptions
-  keep the quote as it stands: a quote that opens its clause and is followed only by a stated end
-  date ("Ich arbeite bei Acme" out of "Ich arbeite bei Acme bis Dezember 2027"), whose end validity
-  carries, so a repeat with an end date stays the same fact; and a clause longer than the evidence
-  bound. Neither the evidence nor the model's statement may hold a personal identifier of the secret
+  Tabellen nicht") never stores words that say something else inside that clause. A clause longer
+  than the evidence bound keeps the quote as it stands. A date the person states is part of the
+  clause like any other words ("Ich arbeite bei Acme bis 31.12.2027"); learning sets no validity
+  from it. Neither the evidence nor the model's statement may hold a personal identifier of the secret
   floor (`personal-identifier`). What is stored is always the person's wording, never the model's
   statement or state; resolving a pronoun into the model's wording returns with the normalized body
   of #4205 step 2. A choice becomes a decision only under the model's `self` or `team` label; under
   any other label it is dropped (`not-self`). Every other fact the person tells, also about other
   people, is learned as they said it; `team` stores it in the project scope. The person's previous
   user message of the same Chat, when written with memory on, is context for every turn, never a
-  source. A date a sentence states bounds a fact only when no other item of the answer quotes that
-  sentence; which of several facts it bounds is the model's to say (step 2). The closed vocabulary
+  source. When a fact holds until is the model's to state (step 2). The closed vocabulary
   `FACT_DROP_REASONS` stays complete for the Activity Log and older reports. Every item also carries
   a typed `state` (#4792): what is true now when the person told of something they did or reached;
   the relation rules below read it.

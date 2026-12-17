@@ -9,9 +9,9 @@
 // No word of any language decides admission: past tense, "we", relatives, questions, requests,
 // hypotheticals, irony, uncertainty and whose fact it is are the model's judgement.
 
-import { statedDateDots, statedDateEnd } from "./intent-explicit.js";
 import { looksLikePersonalIdentifier } from "./secret-patterns.js";
 import { EVIDENCE_MAX_CHARS, verbatimEvidenceDropReason } from "./evidence.js";
+import { endsSentenceAt, sentenceAround, spansSentences } from "./sentences.js";
 
 // The closed vocabulary of drop reasons. It stays complete so the Activity Log, the learning
 // journal and older reports keep one vocabulary; since #4205 L2 admission itself emits only the
@@ -74,35 +74,6 @@ export type FactAdmission =
 // received before #4205 L2, so retrieval's staleness threshold treats learned facts as before.
 export const ADMITTED_FACT_CONFIDENCE = 0.85;
 
-const STOP_RE = /[.!?…]/u;
-const LOWER_CASE_RE = /\p{Ll}/u;
-
-// A line break ends a sentence. A stop ends one when the text ends or a space follows that does not
-// go on in lower case ("z.B. bei Zahlen" goes on), and never inside a stated date ("31.12.2027",
-// "14. März") or a number ("3.5"). Marks and letter case only; no word of any language.
-function endsSentenceAt(text: string, at: number, dateDots: ReadonlySet<number>): boolean {
-  const char = text.charAt(at);
-  if (char === "\n") return true;
-  if (!STOP_RE.test(char) || dateDots.has(at)) return false;
-  const rest = text.slice(at + 1, at + 3);
-  if (rest.length === 0) return true;
-  if (!/^\s/u.test(rest)) return false;
-  return !LOWER_CASE_RE.test(rest.trimStart().charAt(0));
-}
-
-// The sentence around [start, end): from the stop before start to the stop at or after end.
-function sentenceAround(text: string, start: number, end: number): { from: number; to: number } {
-  const dateDots = statedDateDots(text);
-  let from = start;
-  while (from > 0 && !endsSentenceAt(text, from - 1, dateDots)) from -= 1;
-  let to = end;
-  if (!(end > start && endsSentenceAt(text, end - 1, dateDots))) {
-    while (to < text.length && !endsSentenceAt(text, to, dateDots)) to += 1;
-    to = Math.min(text.length, to + 1);
-  }
-  return { from, to };
-}
-
 // Marks that end a clause: punctuation that separates clauses, brackets and quotation marks. A
 // hyphen or an apostrophe sits inside a word and ends nothing.
 const CLAUSE_MARKS = new Set([
@@ -125,8 +96,8 @@ const CLAUSE_MARKS = new Set([
   "—",
 ]);
 
-function endsClauseAt(text: string, at: number, dateDots: ReadonlySet<number>): boolean {
-  return CLAUSE_MARKS.has(text.charAt(at)) || endsSentenceAt(text, at, dateDots);
+function endsClauseAt(text: string, at: number): boolean {
+  return CLAUSE_MARKS.has(text.charAt(at)) || endsSentenceAt(text, at);
 }
 
 function withoutOuterSpace(text: string, from: number, to: number): { from: number; to: number } {
@@ -142,12 +113,11 @@ function withoutOuterSpace(text: string, from: number, to: number): { from: numb
 // out of "I never use Vim", "I don" out of "I don't use Vim") is widened to the person's whole
 // clause, so the stored words never say something else than the person did inside that clause.
 function clauseAround(text: string, start: number, end: number): { from: number; to: number } {
-  const dateDots = statedDateDots(text);
   let from = start;
-  while (from > 0 && !endsClauseAt(text, from - 1, dateDots)) from -= 1;
+  while (from > 0 && !endsClauseAt(text, from - 1)) from -= 1;
   let to = end;
-  if (end === start || !endsClauseAt(text, end - 1, dateDots)) {
-    while (to < text.length && !endsClauseAt(text, to, dateDots)) to += 1;
+  if (end === start || !endsClauseAt(text, end - 1)) {
+    while (to < text.length && !endsClauseAt(text, to)) to += 1;
   }
   return withoutOuterSpace(text, from, to);
 }
@@ -160,31 +130,7 @@ function boundedClause(
   end: number,
 ): { readonly from: number; readonly to: number } {
   const clause = clauseAround(text, start, end);
-  if (clause.to - clause.from > EVIDENCE_MAX_CHARS) return { from: start, to: end };
-  return endsInStatedDate(text, clause, start, end) ? withoutOuterSpace(text, start, end) : clause;
-}
-
-// "Ich arbeite bei Acme" out of "Ich arbeite bei Acme bis Dezember 2027" is the fact and its stated
-// end, which validity carries; the fact's words stay the quote, so a repeat with an end date is the
-// same fact. The date reading is the one exception of intent-explicit.ts until #4205 step 2 has the
-// model state dates; a clause the quote does not open is widened as any other.
-function endsInStatedDate(
-  text: string,
-  clause: { readonly from: number; readonly to: number },
-  start: number,
-  end: number,
-): boolean {
-  if (text.slice(clause.from, start).trim().length > 0 || end >= clause.to) return false;
-  return statedDateEnd(text.slice(end, clause.to), 0) !== null;
-}
-
-// A quote over two sentences is two facts or none; the model quotes one clause per fact.
-function spansSentences(text: string, start: number, end: number): boolean {
-  const dateDots = statedDateDots(text);
-  for (let at = start; at < end - 1; at += 1) {
-    if (endsSentenceAt(text, at, dateDots)) return true;
-  }
-  return false;
+  return clause.to - clause.from > EVIDENCE_MAX_CHARS ? { from: start, to: end } : clause;
 }
 
 // A span may end at a comma or dash; the stored fact does not: "Ich mag Tabellen," → "Ich mag Tabellen".

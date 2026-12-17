@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { statedDateDots, statedValidUntil } from "./intent-explicit.js";
+import { statedValidUntil } from "./intent-explicit.js";
 
 const NOW = Date.UTC(2026, 10, 5);
 // A stated day ends where the person lives: Keiko runs on their own machine.
@@ -23,10 +23,7 @@ describe("statedValidUntil", () => {
     expect(statedValidUntil(sentence, NOW)).toBe(expected);
   });
 
-  it("keeps genuine sentence stops outside recognized calendar punctuation", () => {
-    const text = "Fertig.bis Ende Feb. 2029. Bis zum 14. Februar. Danach folgt 2028.";
-    const preserved = [...statedDateDots(text)];
-    expect(preserved).toEqual([text.indexOf("Feb.") + 3, text.indexOf("14.") + 2]);
+  it("reads an abbreviated month with its year", () => {
     expect(statedValidUntil("bis Ende Feb. 2029", NOW)).toBe(endOfMonth(2029, 1));
     expect(statedValidUntil("bis Ende Feb. 2020", NOW)).toBeNull();
   });

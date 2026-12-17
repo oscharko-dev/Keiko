@@ -966,7 +966,7 @@ describe("explicit remember statement in chat", () => {
       turnRequest("Merke dir: Ich bevorzuge Tabellen"),
       ctx,
     );
-    const [learned] = await collectMemoryActions(deps, turnRequest("My name is Ada Lovelace"), ctx);
+    const told = await collectMemoryActions(deps, turnRequest("My name is Ada Lovelace"), ctx);
     const [longMessage] = await collectMemoryActions(
       deps,
       turnRequest(`Bitte fasse das zusammen: ${"x".repeat(5000)}`),
@@ -974,8 +974,8 @@ describe("explicit remember statement in chat", () => {
     );
 
     expect(stated).toEqual(expect.objectContaining({ kind: "candidate", explicitStatement: true }));
-    expect(learned?.kind).toBe("candidate");
-    expect(learned).not.toHaveProperty("explicitStatement");
+    // A name told in passing is the learning model's to understand, never a phrase rule (#4205 L3).
+    expect(told).toEqual([]);
     expect(longMessage).toEqual({ kind: "rejected", reason: "exceeds-length-limit" });
   });
 

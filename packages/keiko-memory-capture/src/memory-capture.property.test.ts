@@ -35,6 +35,7 @@ import {
   type Random,
 } from "../../../tests/support/property-testing.js";
 import { MEMORY_BODY_MAX_CHARS_DEFAULT } from "./_constants.js";
+import { sentencesOf } from "./sentences.js";
 import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
 import { extractCandidatesFromUserText } from "./capture.js";
 import { admitProposedFact } from "./fact-admission.js";
@@ -550,6 +551,7 @@ const TEXT_RULES: readonly (readonly [string, (text: string) => unknown])[] = [
         text,
       ),
   ],
+  ["sentencesOf", sentencesOf],
 ];
 
 // With the u flag a surrogate class matches only a half character, never a whole pair.

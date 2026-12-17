@@ -1453,7 +1453,7 @@ describe("third review round on #4699: strict rules, not single cases", () => {
     expect(candidates(out)).toEqual([]);
   });
 
-  it("G23 only the clause that names the option and holds the reason sets a new end date", async () => {
+  it("G23 a later reason only adds the reason; a date in its sentence never re-dates the decision", async () => {
     const cork = "I chose cork for my floor";
     const known = [dec("d-1", cork, { latestInConversation: true })];
     const later = async (text: string, reason: string): Promise<readonly SalienceOutcome[]> => {
@@ -1487,17 +1487,17 @@ describe("third review round on #4699: strict rules, not single cases", () => {
         expect.objectContaining({ memoryId: "d-1", basis: "details-added" }),
       ]);
     }
-    // Positive control: the option's own clause states the end date.
+    // When a decision holds until is the model's to state (#4205 step 2), also in its own clause.
     const own = await later(
       "I keep cork until 2099-03-01 because cork is quieter.",
       "cork is quieter",
     );
     expect(supersedes(own)).toEqual([
-      expect.objectContaining({ memoryId: "d-1", basis: "validity-changed" }),
+      expect.objectContaining({ memoryId: "d-1", basis: "details-added" }),
     ]);
   });
 
-  it("G26 a German date beside the option's own part does not re-date the decision", async () => {
+  it("G26 a German date in a later reason never re-dates the decision", async () => {
     const floor = "Ich nehme Kork für den Boden";
     const known = [dec("d-1", floor, { latestInConversation: true })];
     const later = async (text: string): Promise<readonly Mutation[]> => {
@@ -1517,9 +1517,30 @@ describe("third review round on #4699: strict rules, not single cases", () => {
         expect.objectContaining({ memoryId: "d-1", basis: "details-added" }),
       ]);
     }
-    // Positive control: the option's own part states the date.
+    // Also in the option's own part: the date is the model's to state (#4205 step 2).
     expect(await later("Ich behalte Kork bis 2099-03-01, weil Kork leiser ist.")).toEqual([
-      expect.objectContaining({ memoryId: "d-1", basis: "validity-changed" }),
+      expect.objectContaining({ memoryId: "d-1", basis: "details-added" }),
+    ]);
+  });
+
+  // #4205 L3 review: the sentence a reason is anchored in is the one admission reads, read outward
+  // from the quote, so a day's stop inside it ("14. März") never leaves the reason unanchored.
+  it("G27 anchors a later reason in a sentence that holds a day", async () => {
+    const floor = "Ich nehme Kork für den Boden";
+    const known = [dec("d-1", floor, { latestInConversation: true })];
+    const said = `${floor} bis zum 14. März 2099, weil Kork leiser ist`;
+    const item = fact(floor, said, {
+      type: "decision",
+      relation: "update",
+      related: await numberOf(`${said}.`, known, floor),
+      ...chose("Kork", "Kork leiser ist"),
+    });
+    expect(supersedes(await learn(`${said}.`, [item], { knownFacts: known }))).toEqual([
+      expect.objectContaining({
+        memoryId: "d-1",
+        basis: "details-added",
+        reason: "Kork leiser ist",
+      }),
     ]);
   });
 

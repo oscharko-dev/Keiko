@@ -40,8 +40,9 @@ chat path (`chat-handlers.ts`, `grounded-qa.ts`), which only calls them
 
 If memory is on for the chat, the server reads every message for explicit statements
 (`captureMemoryActions` in `chat-handlers.ts`, `extractCandidatesFromUserText` in
-`keiko-memory-capture/src/capture.ts`). It tries five extractors in this order: forget, update,
-correction, remember and a narrow identity statement ("my name is …").
+`keiko-memory-capture/src/capture.ts`). It tries four extractors in this order: forget, update,
+correction and remember. A name or any other fact told in passing is the learning model's to
+understand (#4205 L3).
 
 A clear private "Merke dir" / "remember" can take effect in every mode while memory is enabled
 (`intent-explicit.ts`, `memory-explicit-statements.ts`). In Chat, "remember" defaults to the `user`
@@ -82,15 +83,19 @@ verbatim evidence, a subject (`self` or `team`), a type and a relation to the fa
   floor. What is stored is the person's whole clause around the quote, found by marks alone. Whether
   words are a question, a quotation, a hypothesis or about someone else is the model's judgement; a
   choice becomes a decision only under the model's `self` or `team` label. Drops carry a closed
-  reason (`FACT_DROP_REASONS`).
+  reason (`FACT_DROP_REASONS`). Where a sentence ends is read from marks, digits and letter case
+  alone (`sentences.ts`); a stop after a number of one or two digits ends a sentence, and only a
+  quote the model took across it reads it as a day ("bis zum 14. März"). A date the person states
+  stays in their words and never sets a learned fact's validity; when a fact holds until is the
+  model's to state (#4205 step 2).
 - `fact-relation.ts` decides whether a fact is `new`, confirms a stored fact, or supersedes one.
   A model label alone never replaces a fact; the code must confirm the change. Only a learned fact
   in the `user` scope gives way to a newer learned fact. A fact the person stated outright, and
   every fact in another scope (a learned `project` fact too), is fixed: a learned fact that would
   replace it is stored as a `new` fact beside it (`memory-salience.ts`, `fixed`).
 
-The remaining word rules (sentence rules, relation and same-fact rules) are removed in the next
-deletion steps of #4205; the model, not a fixed rule, is to decide what is worth remembering.
+The remaining word rules (relation and same-fact rules, negation, stopwords and the capture-safety
+lists) are removed in the next deletion steps of #4205; the model, not a fixed rule, is to decide what is worth remembering.
 
 ### 4. Content gates and acceptance
 

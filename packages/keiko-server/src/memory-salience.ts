@@ -42,6 +42,7 @@ import {
   type SalienceOutcome,
 } from "@oscharko-dev/keiko-memory-capture";
 import {
+  MemoryStorageError,
   MemoryStoragePreconditionError,
   type MemoryVaultStore,
 } from "@oscharko-dev/keiko-memory-vault";
@@ -914,6 +915,21 @@ function reasonOfRecord(record: MemoryRecord | undefined): string | undefined {
   return record?.payload?.kind === "key-value" ? storedReasonOf(record.payload) : undefined;
 }
 
+// A write whose record the learner saw is gone or changed settles alone: the turn's other facts are
+// still learned. A reason added in place reports a decision deleted inside the write window as
+// not-found, which is the same gone record (#4205 L3). A confirmation's failure stays the turn's.
+function settlesAlone(
+  error: unknown,
+  outcome: Exclude<SalienceOutcome, { readonly kind: "confirmation" }>,
+): boolean {
+  if (error instanceof MemoryStoragePreconditionError) return true;
+  return (
+    outcome.kind === "details-added" &&
+    error instanceof MemoryStorageError &&
+    error.code === "not-found"
+  );
+}
+
 // Another turn changed the memory this outcome would replace, so the vault refused the whole
 // replacement. That outcome is reported, refused and audited; the turn's other outcomes still settle.
 async function settleCandidate(
@@ -930,9 +946,7 @@ async function settleCandidate(
       recordRelation(outcome, "unconfirmed-dropped", trace);
       return { action: null, disposition: "none" };
     }
-    if (!(error instanceof MemoryStoragePreconditionError) || outcome.kind === "confirmation") {
-      throw error;
-    }
+    if (outcome.kind === "confirmation" || !settlesAlone(error, outcome)) throw error;
     emitSalienceFailureDiagnostic(
       deps,
       trace.correlationId,
