@@ -227,8 +227,12 @@ function countsSomething(text: string, start: number, word: string): boolean {
     text.slice(start + word.length, start + word.length + 80),
   )?.[1];
   if (counted === undefined || isFrameWord(counted)) return false;
-  const before = /(\p{L}+)\s+$/u.exec(text.slice(Math.max(0, start - 80), start))?.[1];
-  return before === undefined || /^(?:\p{Ll}|I$|Ich$|Wir$|We$)/u.test(before);
+  const before = text
+    .slice(Math.max(0, start - 80), start)
+    .trimEnd()
+    .split(/\s/u)
+    .at(-1);
+  return !before || /^(?:\p{Ll}|(?:I|Ich|We|Wir)$)/u.test(before);
 }
 
 function withDigits(text: string): string {
