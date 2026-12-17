@@ -88,6 +88,6 @@ describe("local Git reads of a sync", () => {
 
 describe("local Git reads of the Git routes", () => {
   it("get the same time by default", () => {
-    expect(optionsWithDefaults(undefined).timeoutMs).toBe(SYNC_BUDGET_MS);
+    expect(optionsWithDefaults(undefined, undefined).timeoutMs).toBe(SYNC_BUDGET_MS);
   });
 });
