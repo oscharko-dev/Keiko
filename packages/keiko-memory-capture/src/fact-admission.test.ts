@@ -6,6 +6,7 @@ import {
   reasonNamesOtherPerson,
   type FactAdmission,
   type FactDropReason,
+  originalSpan,
 } from "./fact-admission.js";
 import { isBareRuleAnnouncement } from "./fact-admission-guards.js";
 
@@ -1316,69 +1317,112 @@ describe("statements about others the person perceived", () => {
   );
 });
 
-// A model may close its quote like a sentence where the person went on (#4787).
+// A model may end its quote with a full stop where the person went on (#4787). Capture resolves the
+// quote once and admission judges only the person's own words.
 describe("a quote the model closed itself", () => {
   const SAID = "Ich bevorzuge Tabellen und ich brauche Hilfe beim Bericht";
   const QUOTE = "Ich bevorzuge Tabellen";
 
-  it.each([".", "!", "?", "\u2026", "...", '."', ".\u201c", "\u201d", "\u2019", "\u00bb", ". "])(
-    "admits the person's own words when the quote ends in %j",
-    (marks) => {
-      expect(admit(SAID, `${QUOTE}${marks}`)).toEqual({ ...admit(SAID, QUOTE), admitted: true });
-    },
-  );
+  function admitOwn(text: string, quote: string, body = quote): FactAdmission {
+    return admit(text, originalSpan(text, quote), body);
+  }
+
+  function dropOwn(text: string, quote: string, body = quote): FactDropReason | null {
+    const admission = admitOwn(text, quote, body);
+    return admission.admitted ? null : admission.reason;
+  }
+
+  it("stands for the person's own words", () => {
+    expect(originalSpan(SAID, `${QUOTE}.`)).toBe(QUOTE);
+    expect(admitOwn(SAID, `${QUOTE}.`, QUOTE)).toEqual({ ...admit(SAID, QUOTE), admitted: true });
+  });
+
+  it("is never resolved by admission itself, so no caller can judge other words", () => {
+    expect(reasonOf(SAID, `${QUOTE}.`, QUOTE)).toBe("evidence-not-verbatim");
+  });
 
   it("admits the sentence of a person who went on without a comma", () => {
     const text =
       "I started a new job at Example Corp last week and I need help with my onboarding plan";
-    expect(admit(text, "I started a new job at Example Corp last week.")).toMatchObject({
+    expect(admitOwn(text, "I started a new job at Example Corp last week.")).toMatchObject({
       admitted: true,
       evidence: "I started a new job at Example Corp last week",
     });
   });
 
   it.each([
+    ["a question mark", "Ich bevorzuge Tabellen?"],
+    ["an exclamation mark", "Ich bevorzuge Tabellen!"],
+    ["an ellipsis", "Ich bevorzuge Tabellen\u2026"],
+    ["several stops", "Ich bevorzuge Tabellen..."],
+    ["a quotation mark", "Ich bevorzuge Tabellen.\u201c"],
+    ["a comma", "Ich bevorzuge Tabellen,"],
     ["an altered word", "Ich bevorzuge Listen."],
     ["an added word", "Ich bevorzuge nur Tabellen."],
     ["a changed case", "Ich bevorzuge tabellen."],
     ["a mark added inside", "Ich bevorzuge. Tabellen."],
-    ["a comma at the end", "Ich bevorzuge Tabellen,"],
-  ])("still drops %s", (_, evidence) => {
-    expect(reasonOf(SAID, evidence, QUOTE)).toBe("evidence-not-verbatim");
+  ])("forgives no other difference: %s", (_, quote) => {
+    expect(originalSpan(SAID, quote)).toBe(quote);
+    expect(dropOwn(SAID, quote, QUOTE)).toBe("evidence-not-verbatim");
   });
 
-  it.each([".", "...", '."', "\u2026 "])(
-    "takes no words from a quote of marks alone: %j",
-    (evidence) => {
-      const text = "Ich bevorzuge Tabellen. Ich brauche Hilfe beim Bericht.";
-      expect(reasonOf(text, evidence, "Hat einen Hund")).toBe("no-evidence");
-    },
-  );
-
-  it("keeps the marks the person wrote", () => {
-    expect(admit('Ich mag "Tabellen" und Listen', 'Ich mag "Tabellen".')).toMatchObject({
-      admitted: true,
-      evidence: 'Ich mag "Tabellen"',
-    });
+  it.each([".", "...", "\u2026 "])("takes no words from marks alone: %j", (quote) => {
+    const text = "Ich bevorzuge Tabellen. Ich brauche Hilfe beim Bericht.";
+    expect(dropOwn(text, quote, "Hat einen Hund")).toBe("no-evidence");
   });
 
-  it("answers a quote far too long to be admitted without searching for it", () => {
-    expect(reasonOf(SAID, "x".repeat(60_000), QUOTE)).toBe("evidence-too-long");
-    expect(reasonOf(SAID, `${"x ".repeat(30_000)}...`, QUOTE)).toBe("evidence-too-long");
+  it("keeps the person's own stop and spacing", () => {
+    expect(originalSpan("Ich mag  Tee. Und du?", "Ich mag Tee.")).toBe("Ich mag  Tee.");
+    expect(originalSpan("Ich mag  Tee, schwarz", "Ich mag Tee.")).toBe("Ich mag  Tee");
   });
 
-  it("still drops a mark removed inside the quote", () => {
-    expect(reasonOf("Ich mag Tee, Kaffee und Kakao", "Ich mag Tee Kaffee.", "Tee")).toBe(
-      "evidence-not-verbatim",
-    );
+  it("finds a quote too long to be admitted, so a rejection of it still holds", () => {
+    const long = `Ich nehme Kork ${"und ich rede weiter ".repeat(40)}bis morgen`;
+    expect(originalSpan(`${long} und noch mehr`, `${long}.`)).toBe(long);
+    expect(dropOwn(`${long} und noch mehr`, `${long}.`, "Nimmt Kork")).toBe("evidence-too-long");
+  });
+
+  it("answers a quote of one endless word", () => {
+    expect(dropOwn(SAID, `${"x".repeat(60_000)} y.`, QUOTE)).toBe("evidence-too-long");
   });
 
   it.each([
-    ["Ich mag Tabellen nicht", "Ich mag Tabellen.", "not-clause-boundary"],
-    ["Ich mag Teekannen", "Ich mag Tee.", "not-clause-boundary"],
+    ["I use Vim when I am on the server", "I use Vim."],
+    ["I use Vim when I am on the server.", "I use Vim"],
+    ["I use Vim, if I am on the server", "I use Vim."],
+    ["Ich nutze Vim, wenn ich auf dem Server bin", "Ich nutze Vim."],
+    ["Ich nutze Vim, falls ich auf dem Server bin", "Ich nutze Vim."],
+  ])("keeps the condition that follows: %s", (text, quote) => {
+    const statement = text.replace(/\.$/u, "");
+    expect(admitOwn(text, quote)).toMatchObject({ admitted: true, evidence: statement });
+  });
+
+  it("ends a condition at its next mark", () => {
+    const text = "Ich nutze Vim, wenn ich auf dem Server bin, und ich brauche Hilfe.";
+    expect(admitOwn(text, "Ich nutze Vim.")).toMatchObject({
+      evidence: "Ich nutze Vim, wenn ich auf dem Server bin",
+    });
+  });
+
+  it("drops a condition too long to be kept whole", () => {
+    const text = `Ich nutze Vim, wenn ich ${"sehr ".repeat(90)}müde bin`;
+    expect(dropOwn(text, "Ich nutze Vim.")).toBe("evidence-too-long");
+  });
+
+  it.each([
+    ["I use Vim if I am on the server", "I use Vim."],
+    ["I use Vim only on the server", "I use Vim."],
+    ["Ich nutze Vim wenn ich auf dem Server bin", "Ich nutze Vim."],
+    ["Ich mag Tabellen nicht", "Ich mag Tabellen."],
+    ["Ich mag Teekannen", "Ich mag Tee."],
+  ])("never cuts off what follows: %s", (text, quote) => {
+    expect(admitOwn(text, quote)).not.toMatchObject({ evidence: originalSpan(text, quote) });
+  });
+
+  it.each([
     ["Ich mag Tabellen, oder?", "Ich mag Tabellen.", "question"],
     ['Er schrieb: "Ich mag Tabellen" in die Mail', "Ich mag Tabellen.", "quoted"],
-  ] as const)("judges where the person's words end: %s", (text, evidence, reason) => {
-    expect(reasonOf(text, evidence)).toBe(reason);
+  ] as const)("judges the sentence the words stand in: %s", (text, quote, reason) => {
+    expect(dropOwn(text, quote)).toBe(reason);
   });
 });

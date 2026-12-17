@@ -37,7 +37,7 @@ import {
 import { MEMORY_BODY_MAX_CHARS_DEFAULT } from "./_constants.js";
 import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
 import { extractCandidatesFromUserText } from "./capture.js";
-import { admitProposedFact } from "./fact-admission.js";
+import { admitProposedFact, originalSpan } from "./fact-admission.js";
 import { factReplacedByStatement, statesSameFact } from "./fact-relation.js";
 import {
   explicitStatementKind,
@@ -500,12 +500,12 @@ describe("memory capture properties", () => {
     },
   );
 
-  // #4787: marks that only close the model's quote change nothing about what is admitted.
+  // #4787: the full stop that only ends the model's quote changes nothing about what is admitted.
   it(
     "gives the same admission for a quote the model closed itself",
     { timeout: PROPERTY_TIMEOUT_MS },
     async () => {
-      const name = "closing marks of a quote";
+      const name = "closing stop of a quote";
       const { runs } = propertySettings({ name, runs: 400 });
       let admitted = 0;
       await checkProperty({
@@ -517,12 +517,12 @@ describe("memory capture properties", () => {
           return {
             text: `${sentence} und danach geht es weiter`,
             proposed: item(random, sentence),
-            marks: random.pick([".", "!", "...", "\u2026", ".\u201c", '."', " ."]),
           };
         },
-        property: ({ text, proposed, marks }) => {
+        property: ({ text, proposed }) => {
           const plain = admitProposedFact(proposed, text);
-          const closed = { ...proposed, evidence: `${proposed.evidence}${marks}` };
+          const evidence = originalSpan(text, `${proposed.evidence}.`);
+          const closed = { ...proposed, evidence };
           expect(admitProposedFact(closed, text)).toEqual(plain);
           if (plain.admitted) admitted += 1;
         },

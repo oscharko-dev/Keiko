@@ -533,10 +533,16 @@ const ENGLISH_OTHER_PRONOUN_RE = anyWordPattern(["he", "she", "him", "her", "the
 // The claim ends where its reason, condition or time begins: in "Ich nutze Tabellen, weil sie
 // übersichtlich sind" the "sie" is the tables. "Ich mag, dass sie pünktlich ist" keeps its object.
 // Each alternative starts only at the first of a run of spaces, so a long run stays linear.
+const CONDITION_WORDS = "wenn|falls|sobald|when|if|while";
 const CLAIM_END_RES: readonly RegExp[] = [
   /(?<![\s,])[,\s]\s*(?:weil|denn|obwohl|because|although|since)(?![\p{L}\p{N}])/iu,
-  /(?<!\s),\s*(?:da|wenn|falls|sobald|as|when|if|while)(?![\p{L}\p{N}])/iu,
+  new RegExp(String.raw`(?<!\s),\s*(?:da|as|${CONDITION_WORDS})(?![\p{L}\p{N}])`, "iu"),
 ];
+// A condition right after the span: "I use Vim" in "I use Vim when I am on the server".
+const CONDITION_FOLLOWS_RE = new RegExp(
+  String.raw`^\s*(?:,\s*)?(?:${CONDITION_WORDS})(?![\p{L}\p{N}])`,
+  "iu",
+);
 // A reason that is someone else's wish, word or taste: "weil Anna es so will", "because they asked".
 // Each language has its own words: English "will" is the future, German "will" a wish.
 const GERMAN_REASON_RE =
@@ -1561,44 +1567,54 @@ function quotesMaskedIdentifier(evidence: string, text: string): boolean {
 
 // Where the model's quote stands in the person's words (#4697, #4787). Quotes are compared after NFC
 // and whitespace normalisation, so a model that writes one space where the person typed two still
-// quotes them. A model may also close its quote like a sentence where the person went on, so marks
-// that only close the quote may be missing from the person's words. Nothing else may differ, the
-// span returned is always the person's own, and where it ends is still judged by admission.
+// quotes them. A model may also end its quote with a full stop where the person went on: that one
+// stop may be missing from the person's words, and nothing else may differ. The span returned is
+// always the person's own, and where it ends is still judged by admission.
 const MAX_SPAN_WORDS = 200;
-const MAX_CLOSING_MARKS = 8;
-const QUOTE_CLOSING_MARK_RE = /[\s.!?\u2026"'\u201c\u201d\u2018\u2019\u00ab\u00bb]/u;
-
-function escapedPattern(word: string): string {
-  return word.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
-}
-
-function spanIn(text: string, quoted: string): string | undefined {
-  if (quoted.length === 0) return undefined;
-  if (text.includes(quoted)) return quoted;
-  const words = quoted.split(/\s+/u);
-  if (words.length > MAX_SPAN_WORDS) return undefined;
-  return new RegExp(words.map(escapedPattern).join(String.raw`\s+`), "u").exec(text)?.[0];
-}
 
 function hasWords(text: string): boolean {
   return /[\p{L}\p{N}]/u.test(text);
 }
 
+function afterWhitespace(text: string, at: number): number {
+  let next = at;
+  while (next < text.length && /\s/u.test(text.charAt(next))) next += 1;
+  return next;
+}
+
+// Where the words, one after the other from this place on, end in the text.
+function endOfWords(text: string, start: number, words: readonly string[]): number | undefined {
+  let at = start;
+  for (const [index, word] of words.entries()) {
+    const next = index === 0 ? at : afterWhitespace(text, at);
+    if ((index > 0 && next === at) || !text.startsWith(word, next)) return undefined;
+    at = next + word.length;
+  }
+  return at;
+}
+
+function placeOf(text: string, quoted: string): readonly [number, number] | undefined {
+  const exact = text.indexOf(quoted);
+  if (exact !== -1) return [exact, exact + quoted.length];
+  const words = quoted.split(/\s+/u);
+  const first = words[0] ?? "";
+  if (words.length > MAX_SPAN_WORDS) return undefined;
+  for (let at = text.indexOf(first); at !== -1; at = text.indexOf(first, at + 1)) {
+    const end = endOfWords(text, at, words);
+    if (end !== undefined) return [at, end];
+  }
+  return undefined;
+}
+
+/** The person's own words a model quote stands for; a quote they did not say comes back unchanged. */
 export function originalSpan(userText: string, evidence: string): string {
   const text = userText.normalize("NFC");
   const quoted = evidence.normalize("NFC").trim();
-  // Too long to be admitted, so the message is never searched for it.
-  if (quoted.length > EVIDENCE_MAX_CHARS + MAX_CLOSING_MARKS) return evidence;
-  const exact = spanIn(text, quoted);
-  if (exact !== undefined) return exact;
-  // Mark by mark, so a mark the person wrote stays; a longer run of marks is no sentence's end.
-  let open = quoted;
-  for (let marks = 0; marks < MAX_CLOSING_MARKS; marks += 1) {
-    if (!QUOTE_CLOSING_MARK_RE.test(open.slice(-1))) break;
-    open = open.slice(0, -1).trimEnd();
-    if (hasWords(open) && text.includes(open)) return open;
-  }
-  return (hasWords(open) ? spanIn(text, open) : undefined) ?? evidence;
+  if (!hasWords(quoted)) return evidence;
+  const place =
+    placeOf(text, quoted) ??
+    (quoted.endsWith(".") ? placeOf(text, quoted.slice(0, -1)) : undefined);
+  return place === undefined ? evidence : text.slice(...place);
 }
 
 function spanDropReason(evidence: string, text: string): FactDropReason | null {
@@ -1700,7 +1716,7 @@ export function admitProposedFact(
 ): FactAdmission {
   // A decomposed "würde" must read like the composed one to every check below.
   const userText = spokenText.normalize("NFC");
-  const evidence = originalSpan(userText, fact.evidence).normalize("NFC").trim();
+  const evidence = fact.evidence.normalize("NFC").trim();
   const spanReason = spanDropReason(evidence, userText);
   if (spanReason !== null) return dropped(spanReason);
   const span = clauseSpan(userText, evidence);
@@ -1740,18 +1756,31 @@ interface ClauseSpan {
 
 // Models often copy a clause without its first words: "decided as a team to release …" out of
 // "We decided as a team to release …". The words are the person's either way, so the span opens at
-// the start of its clause and every check reads that whole clause, never the fragment. Its end is
-// not moved: a span that stops before "nicht" stays dropped.
+// the start of its clause and every check reads that whole clause, never the fragment. Its end moves
+// only over a condition the model left out, so "I use Vim when I am on the server" is never stored
+// as "I use Vim" (#4787); a span that stops before "nicht" stays dropped.
 function clauseSpan(text: string, evidence: string): ClauseSpan | FactDropReason {
   const copied = text.indexOf(evidence);
-  const end = copied + evidence.length;
-  const { from, to } = sentenceAround(text, copied, end);
-  if (!endsAtClause(text, end)) return "not-clause-boundary";
+  const copiedEnd = copied + evidence.length;
+  const { from, to } = sentenceAround(text, copied, copiedEnd);
+  if (!endsAtClause(text, copiedEnd)) return "not-clause-boundary";
+  const end = endWithCondition(text, copiedEnd, to);
+  if (end - copied > EVIDENCE_MAX_CHARS) return "evidence-too-long";
   const opened = clauseStart(text, { copied, end, sentenceFrom: from });
   if (opened === null) return "evidence-too-long";
   // A span copied with its "dass" opens at the subject, so the lead is read with what comes before.
   const start = opened + (SUBORDINATE_OPENING_RE.exec(text.slice(opened, end))?.[0].length ?? 0);
   return { start, from, to, words: text.slice(start, end) };
+}
+
+// Where the span ends once the condition right after it is part of it: at that condition's next mark,
+// or where the sentence ends.
+function endWithCondition(text: string, end: number, sentenceEnd: number): number {
+  const lead = CONDITION_FOLLOWS_RE.exec(text.slice(end, sentenceEnd))?.[0];
+  if (lead === undefined) return end;
+  let at = end + lead.length;
+  while (at < sentenceEnd && !/^[,;:–—](?:\s|$)/u.test(text.slice(at, at + 2))) at += 1;
+  return end + text.slice(end, at).replace(/[\s.!?…]+$/u, "").length;
 }
 
 interface CopiedSpan {

@@ -15,6 +15,7 @@ import {
   parseSalienceItems,
   SALIENCE_SYSTEM_PROMPT,
 } from "./salience.js";
+import { DECISION_STATUSES } from "./decision-structure.js";
 import type {
   CaptureContext,
   SalienceDeps,
@@ -1320,6 +1321,79 @@ describe("a reason for a decision Keiko learned before", () => {
     const copied = fact(stored, stored, { type: "fact" });
     expect(candidates(await learn(said, [copied]))).toHaveLength(1);
     expect(candidates(await learn(said, [copied, rejected]))).toEqual([]);
+  });
+
+  // The same words proposed twice, as a supposition and as a fact: nothing is stored (#4787).
+  it.each(DECISION_STATUSES.filter((status) => status !== "chosen"))(
+    "stores no fact the model also marked as %s, with both quotes closed by the model",
+    async (status) => {
+      const said = "I use Postgres for the project and I need help with the setup";
+      const quote = "I use Postgres for the project.";
+      const copied = fact("Uses Postgres for the project", quote, { type: "fact" });
+      const marked = fact("Uses Postgres for the project", quote, {
+        type: "decision",
+        decision: { status, option: "Postgres", reason: null },
+      });
+      expect(candidates(await learn(said, [copied]))).toHaveLength(1);
+      expect(candidates(await learn(said, [marked, copied]))).toEqual([]);
+      expect(candidates(await learn(said, [copied, marked]))).toEqual([]);
+    },
+  );
+
+  it.each([
+    "I use Vim when I am on the server",
+    "I use Vim if I am on the server",
+    "Ich nutze Vim wenn ich auf dem Server bin",
+  ])("never stores a statement without the condition that follows it: %s", async (said) => {
+    const quote = `${said.split(" ").slice(0, 3).join(" ")}.`;
+    const learned = bodies(await learn(said, [fact("Uses Vim", quote, { type: "fact" })]));
+    expect(learned.every((body) => body === said)).toBe(true);
+  });
+
+  it("learns nothing from a long rejected passage the model closed itself", async () => {
+    const passage = `${stored} ${"und ich rede weiter ".repeat(40)}bis morgen`;
+    const rejected = fact(stored, `${passage}.`, {
+      type: "decision",
+      decision: { status: "retracted", option: "Kork", reason: null },
+    });
+    const copied = fact(stored, `${stored}.`, { type: "fact" });
+    const said = `${passage} und dann sehen wir`;
+    expect(candidates(await learn(said, [copied]))).toHaveLength(1);
+    expect(candidates(await learn(said, [copied, rejected]))).toEqual([]);
+  });
+
+  it("learns nothing from a malformed choice whose quote the model closed itself", async () => {
+    const said = "Ich nehme Kork für den Boden und ich melde mich morgen";
+    const malformed = fact(stored, `${stored}.`, { type: "decision", decision: { status: "?" } });
+    const copied = fact(stored, stored, { type: "fact" });
+    expect(candidates(await learn(said, [copied, malformed]))).toEqual([]);
+  });
+
+  it.each([
+    ["option", chose("Kork.", "Kork leiser ist")],
+    ["reason", chose("Kork", "Kork leiser ist.")],
+  ])("learns a decision whose %s the model closed itself", async (_part, choice) => {
+    const said = "Ich nehme Kork für den Boden, weil Kork leiser ist und ich nachts arbeite";
+    const item = fact(stored, said, { type: "decision", ...choice });
+    const exact = fact(stored, said, { type: "decision", ...chose("Kork", "Kork leiser ist") });
+    const learned = candidates(await learn(said, [item]));
+    expect(learned).toHaveLength(1);
+    expect(learned).toEqual(candidates(await learn(said, [exact])));
+  });
+
+  it("adds a later reason whose option and reason the model closed itself", async () => {
+    const context = { knownFacts: knownDecision, sourceMessageIds: ["m-2"] };
+    const said = "Weil Kork leiser ist und ich nachts arbeite";
+    const closed = reasonItem(chose("Kork.", "Kork leiser ist."));
+    const [added] = await learn(said, [closed], context);
+    expect(added).toMatchObject({ kind: "details-added", memoryId: "d-1" });
+    expect(await learn(said, [reasonItem()], context)).toEqual([added]);
+  });
+
+  it("never reads a closed option as part of a longer name", async () => {
+    const said = "Ich nehme C++ für das Projekt";
+    const item = fact(said, said, { type: "decision", ...chose("C.", null) });
+    expect(candidates(await learn(said, [item]))).toEqual([]);
   });
 
   // #4787: the quote ends like a sentence where the person went on.

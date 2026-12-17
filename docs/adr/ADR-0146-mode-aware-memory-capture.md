@@ -393,6 +393,10 @@ doubt Keiko learns too little rather than too much, because nobody approves what
     counts the labels (`subjectSelfCount`, `subjectTeamCount`, `subjectOtherCount`,
     `subjectUnclearCount`) so a lab sees a mislabel.
 - **Admission.** The span appears verbatim in the person's message and ends at a clause boundary.
+  Capture resolves each quote of an answer once, as it enters (`originalSpan`, #4787): evidence,
+  option and reason then hold the person's own words for admission, the veto of a rejected choice,
+  reasons and repeats. Only one full stop that ends the model's quote may be missing from the
+  message; any other difference drops the item.
   A bare announcement such as "Ich habe eine neue Regel für meine Berichte" or "I have a new rule
   for my reports" states no rule content and is dropped as `not-entailed`. A concrete rule,
   restriction or exception in the admitted span is kept under the existing checks. Dropping the
@@ -435,8 +439,9 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   otherwise store the opposite: a retraction ("…, aber nicht mehr seit Mai", "…; stimmt gar nicht",
   "…, nein, …"), a restriction ("…, außer montags", "…, aber nur wenn …") or a change ahead ("…, but
   I'm quitting tomorrow") drops the fact, while "…, nicht Numbers" and "…, aber auch VS Code" take
-  nothing back. A trailing reason or condition stays part of the claim as before, so "Ich bevorzuge
-  Tabellen, wenn du mir Zahlen zeigst" stands; a condition the span leaves out is not stored with it.
+  nothing back. A trailing reason or condition stays part of the claim, so "Ich bevorzuge
+  Tabellen, wenn du mir Zahlen zeigst" stands; a condition right after the span that the model left
+  out is stored with it, so "I use Vim when I am on the server" never becomes "I use Vim" (#4787).
   A clause after "dass" holds what its main clause says of it: a main clause without the person's
   own subject in which someone else wants or says it ("Mein Chef will, dass ich …") makes the claim
   theirs, and a span copied with its "dass" opens at the subject.

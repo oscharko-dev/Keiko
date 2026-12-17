@@ -423,15 +423,48 @@ interface SalienceAnswer {
 
 // Every quote of the answer is resolved to the person's own words as it enters, so learning a fact,
 // verifying a decision and blocking a rejected choice all read the same span (#4787).
-function parseSalienceAnswer(raw: string, userText: string): SalienceAnswer {
+function parseSalienceAnswer(
+  raw: string,
+  userText: string,
+  learned: readonly string[],
+): SalienceAnswer {
   const unreadChoices: string[] = [];
   const items = parseSalienceItems(raw, (evidence) =>
     unreadChoices.push(originalSpan(userText, evidence)),
   );
+  return { items: items.map((item) => inOwnWords(item, userText, learned)), unreadChoices };
+}
+
+function inOwnWords(
+  item: RawSalienceItem,
+  userText: string,
+  learned: readonly string[],
+): RawSalienceItem {
+  const evidence = originalSpan(userText, item.evidence);
+  const { decision } = item;
+  if (decision === null || decision === "invalid") return { ...item, evidence };
+  const { option, reason } = decision;
   return {
-    items: items.map((item) => ({ ...item, evidence: originalSpan(userText, item.evidence) })),
-    unreadChoices,
+    ...item,
+    evidence,
+    decision: {
+      ...decision,
+      // An option stands in the decision's words: this message's, or those of a learned decision.
+      option: quotedWords(option, [evidence, ...learned]),
+      reason:
+        reason === null
+          ? null
+          : { ...reason, text: quotedWords(reason.text, [evidence, userText]) },
+    },
   };
+}
+
+function quotedWords(quote: string, sources: readonly string[]): string {
+  for (const source of sources) {
+    const words = originalSpan(source, quote);
+    if (isQuotedFrom(words, [source])) return words;
+  }
+  return quote;
 }
 
 // A choice that names a fact the model was not shown is no structured answer: every choice of that
@@ -1604,7 +1637,11 @@ export async function extractSalientMemories(
   }
   const shown = shownFacts(input);
   const raw = await callSalienceModel(input, shown, deps);
-  const parsed = parseSalienceAnswer(raw, input.userText);
+  const parsed = parseSalienceAnswer(
+    raw,
+    input.userText,
+    shown.map((fact) => fact.body),
+  );
   const answer = { ...parsed, items: withResolvedReferences(parsed.items, shown) };
   const { items } = answer;
   const droppedByReason = new Map<SalienceDropReason, number>();
