@@ -54,7 +54,6 @@ import {
 import { type Cfg } from "./modals/PermControl";
 import { useChatSession } from "./hooks/useChatSession";
 import { useTheme } from "./hooks/useTheme";
-import { useMemoryAllowed } from "./hooks/useMemoryAllowed";
 import { useWorkspace } from "./hooks/useWorkspace";
 import { NEW_WORKBENCH_CFG_KEY } from "./hooks/codingWorkbenchSlots";
 import type { RailOpenCount } from "./LeftRail";
@@ -1900,10 +1899,16 @@ export function focusedModalOpener(): HTMLElement | null {
     : null;
 }
 
+// The memory switch is read after the first page; MemoriaViva stays hidden until it reports.
+const MemoryAllowedProbe = dynamic(
+  () => import("./MemoryAllowedProbe").then((mod) => mod.MemoryAllowedProbe),
+  { ssr: false },
+);
+
 function AppShellInner(): ReactNode {
   const t = useTranslate();
   const { theme, toggle: toggleTheme } = useTheme();
-  const memoryAllowed = useMemoryAllowed();
+  const [memoryAllowed, setMemoryAllowed] = useState(false);
   const session = useChatSession({ autoCreate: false });
   const currentChatSessionRef = useRef(session);
   currentChatSessionRef.current = session;
@@ -3415,6 +3420,7 @@ function AppShellInner(): ReactNode {
                         onCascade={ws.api.cascade}
                       />
                       <div className="mid">
+                        <MemoryAllowedProbe onChange={setMemoryAllowed} />
                         {needsGatewaySetup ? null : (
                           <LeftRail
                             memoryAllowed={memoryAllowed}

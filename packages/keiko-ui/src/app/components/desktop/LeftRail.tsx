@@ -14,20 +14,24 @@ import type { Theme } from "./hooks/useTheme";
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const NewChatIcon = Icons.newChat;
 const FilesIcon = Icons.files;
-const BrainIcon = Icons.brain;
-const CheckIcon = Icons.check;
-const SparkIcon = Icons.spark;
 const CodingWorkbenchIcon = Icons.codingWorkbench;
-const GitIcon = Icons.git;
-const EditorIcon = Icons.editor;
-const LocalKnowledgeIcon = Icons.localKnowledge;
-const LayersIcon = Icons.layers;
 const MoonIcon = Icons.moon;
 const SunIcon = Icons.sun;
 const SettingsIcon = Icons.settings;
 
+type RailToolId =
+  | "chatHistory"
+  | "codingHistory"
+  | "memoria"
+  | "quality"
+  | "promptEnhancer"
+  | "governedGit"
+  | "editor"
+  | "localKnowledge"
+  | "figma";
+
 interface RailTool {
-  readonly id: "chatHistory" | "codingHistory";
+  readonly id: RailToolId;
   readonly icon: IconName;
 }
 
@@ -35,6 +39,22 @@ const PRIMARY: readonly RailTool[] = [
   { id: "chatHistory", icon: "archive" },
   { id: "codingHistory", icon: "codingHistory" },
 ];
+
+// Epic #270 Quality Intelligence and Epic #1307 Prompt Enhancer open as singleton Workspace
+// windows, not page routes. MemoriaViva is listed only while memory is in force.
+const SECONDARY: readonly RailTool[] = [
+  { id: "memoria", icon: "brain" },
+  { id: "quality", icon: "check" },
+  { id: "promptEnhancer", icon: "spark" },
+  { id: "governedGit", icon: "git" },
+  { id: "editor", icon: "editor" },
+  { id: "localKnowledge", icon: "localKnowledge" },
+  { id: "figma", icon: "layers" },
+];
+
+function railLabel(id: RailToolId, t: ReturnType<typeof useTranslate>): string {
+  return id === "governedGit" ? "Git" : t(`rail.${id}`);
+}
 
 function RailButton({
   tool,
@@ -187,30 +207,6 @@ function RailLaunchers({
 }
 
 // Shown only while memory is in force: nothing in the interface switches it on (useMemoryAllowed).
-function MemoriaRailButton({
-  active,
-  onTool,
-}: {
-  readonly active: boolean;
-  readonly onTool: (id: string) => void;
-}): ReactNode {
-  const t = useTranslate();
-  return (
-    <button
-      type="button"
-      className="rail-btn"
-      data-active={active ? "true" : "false"}
-      data-side="left"
-      aria-label={t("rail.memoria")}
-      aria-pressed={active}
-      data-tip={t("rail.memoria")}
-      onClick={() => onTool("memoria")}
-    >
-      <BrainIcon size={19} />
-    </button>
-  );
-}
-
 function LeftRailImpl({
   memoryAllowed,
   openTools,
@@ -252,7 +248,7 @@ function LeftRailImpl({
           <RailButton
             key={tool.id}
             tool={tool}
-            label={t(`rail.${tool.id}`)}
+            label={railLabel(tool.id, t)}
             active={openTools.has(tool.id)}
             onClick={() => onTool(tool.id)}
           />
@@ -260,83 +256,17 @@ function LeftRailImpl({
       </div>
       <span className="spacer" />
       <div className="rail-group">
-        {memoryAllowed ? (
-          <MemoriaRailButton active={openTools.has("memoria")} onTool={onTool} />
-        ) : null}
-        {/* Epic #270 — Quality Intelligence opens as a singleton Workspace window (not a page route). */}
-        <button
-          type="button"
-          className="rail-btn"
-          data-side="left"
-          data-active={openTools.has("quality") ? "true" : "false"}
-          aria-label={t("rail.quality")}
-          aria-pressed={openTools.has("quality")}
-          data-tip={t("rail.quality")}
-          onClick={() => onTool("quality")}
-        >
-          <CheckIcon size={19} />
-        </button>
-        {/* Epic #1307, Issue #1314 — Prompt Enhancer opens as a singleton Workspace tool window. */}
-        <button
-          type="button"
-          className="rail-btn"
-          data-side="left"
-          data-active={openTools.has("promptEnhancer") ? "true" : "false"}
-          aria-label={t("rail.promptEnhancer")}
-          aria-pressed={openTools.has("promptEnhancer")}
-          data-tip={t("rail.promptEnhancer")}
-          onClick={() => onTool("promptEnhancer")}
-        >
-          <SparkIcon size={19} />
-        </button>
-        <button
-          type="button"
-          className="rail-btn"
-          data-side="left"
-          data-active={openTools.has("governedGit") ? "true" : "false"}
-          aria-label="Git"
-          aria-pressed={openTools.has("governedGit")}
-          data-tip="Git"
-          onClick={() => onTool("governedGit")}
-        >
-          <GitIcon size={19} />
-        </button>
-        <button
-          type="button"
-          className="rail-btn"
-          data-side="left"
-          data-active={openTools.has("editor") ? "true" : "false"}
-          aria-label={t("rail.editor")}
-          aria-pressed={openTools.has("editor")}
-          data-tip={t("rail.editor")}
-          onClick={() => onTool("editor")}
-        >
-          <EditorIcon size={19} />
-        </button>
-        <button
-          type="button"
-          className="rail-btn"
-          data-side="left"
-          data-active={openTools.has("localKnowledge") ? "true" : "false"}
-          aria-label={t("rail.localKnowledge")}
-          aria-pressed={openTools.has("localKnowledge")}
-          data-tip={t("rail.localKnowledge")}
-          onClick={() => onTool("localKnowledge")}
-        >
-          <LocalKnowledgeIcon size={19} />
-        </button>
-        <button
-          type="button"
-          className="rail-btn"
-          data-side="left"
-          data-active={openTools.has("figma") ? "true" : "false"}
-          aria-label={t("rail.figma")}
-          aria-pressed={openTools.has("figma")}
-          data-tip={t("rail.figma")}
-          onClick={() => onTool("figma")}
-        >
-          <LayersIcon size={19} />
-        </button>
+        {(memoryAllowed ? SECONDARY : SECONDARY.filter((tool) => tool.id !== "memoria")).map(
+          (tool) => (
+            <RailButton
+              key={tool.id}
+              tool={tool}
+              label={railLabel(tool.id, t)}
+              active={openTools.has(tool.id)}
+              onClick={() => onTool(tool.id)}
+            />
+          ),
+        )}
       </div>
       <div className="rail-div" />
       {/* SH-01: aria-pressed reflects current state (true = light theme is active);
