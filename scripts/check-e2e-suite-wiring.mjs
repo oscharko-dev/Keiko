@@ -206,6 +206,7 @@ function conditionExpression(condition, event, pullRequestState) {
     })
     .replace(/\balways\(\)|\bsuccess\(\)|!cancelled\(\)/gu, "true")
     .replace(TREE_REUSE_GUARD, (_match, operator) => String(operator === "!="))
+    .replace(BROWSER_ENGINE_SCOPE_GUARD, (_match, operator) => String(operator === "!="))
     .replace(UNKNOWN_REFERENCE, (value) => {
       return value === "true" || value === "false" ? value : "unknown";
     })
@@ -227,6 +228,16 @@ function conditionExpression(condition, event, pullRequestState) {
 //     the baseline records is therefore preserved on the same bytes rather than skipped.
 // A comparison written the other way round (`== 'true'`) is genuinely restrictive and stays false.
 const TREE_REUSE_GUARD = /needs\.verified-tree\.outputs\.tree-verified\s*(==|!=)\s*(['"])true\2/gu;
+
+// #4810's Firefox/WebKit scope guard. It reads
+// `needs.change-scope.outputs.browser-engines-relevant != 'false'`. The classifier
+// (scripts/lib/browser-engine-relevant-change.mjs) is fail-open: it publishes `false` only when
+// every changed path is provably unable to reach a browser engine, and `true` on any unknown path,
+// a missing base revision or its own error. The suite therefore still runs on every pull request
+// that can change what it measures, so the guard keeps its class. The written-the-other-way form
+// (`== 'false'`) is genuinely restrictive and stays false.
+const BROWSER_ENGINE_SCOPE_GUARD =
+  /needs\.change-scope\.outputs\.browser-engines-relevant\s*(==|!=)\s*(['"])false\2/gu;
 
 const EVENT_COMPARISON = /github\.event_name\s*(==|!=)\s*(['"])([^'"]+)\2/gu;
 const BASE_REF_COMPARISON = /github\.base_ref\s*(==|!=)\s*(['"])([^'"]+)\2/gu;

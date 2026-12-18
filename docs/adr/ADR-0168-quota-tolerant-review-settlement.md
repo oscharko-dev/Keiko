@@ -28,7 +28,8 @@ An actual inline review conversation is different from an absent provider result
 evidence attached to the pull request. GitHub already protects `dev` with required conversation
 resolution, and live PR #2878 proves that both Apps create native review threads. The safe boundary
 is therefore conditional settlement: absence does not authorize or deny merge, while every emitted
-inline finding blocks until genuinely repaired and resolved.
+inline finding blocks until it is genuinely repaired, or refuted with evidence that its reviewer
+accepts on the current head, and resolved.
 
 ## Decision
 
@@ -55,8 +56,8 @@ mutation retriggers required CI without adding merge evidence.
 
 CodeRabbit has no required provider status. If quota prevents a review, no absent result deadlocks
 the pull request. If CodeRabbit opens a finding, its request-changes review and GitHub's required
-conversation-resolution rule blocks native auto-merge. Every inline finding must be repaired and
-every conversation resolved; review-body or summary-only output is advisory because GitHub gives it
+conversation-resolution rule blocks native auto-merge. Every inline finding must be repaired, or refuted
+with evidence that CodeRabbit accepts on the current head, and every conversation resolved; review-body or summary-only output is advisory because GitHub gives it
 no resolvable conversation. Request-changes state is informative because `dev` has no required
 approving-review rule. GitHub cannot infer a repair from a resolved bit, so manual or bulk
 resolution, ignore, dismissal, and bypass remain prohibited rather than accepted settlement.

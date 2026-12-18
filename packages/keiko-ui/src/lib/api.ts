@@ -268,6 +268,14 @@ function validateBffResponse<T>(
 // long-running mutations (git operations, index builds) are legitimate — and a
 // caller-supplied signal is COMBINED with the deadline, never replaced by it.
 const DEFAULT_READ_TIMEOUT_MS = 15_000;
+// The server owns the limit of a Git read: it ends a whole Git read after 60 s, however many Git
+// commands it runs (#4795). This bound only covers a server that never answers, so it lies far
+// above anything the server still lets finish.
+const GIT_READ_TIMEOUT_MS = 600_000;
+
+function defaultReadTimeoutMs(path: string): number {
+  return path.startsWith("/api/git/") ? GIT_READ_TIMEOUT_MS : DEFAULT_READ_TIMEOUT_MS;
+}
 
 // `AbortSignal.any` is the newest API this file would otherwise require: Chrome/Edge 116,
 // Firefox 124, Safari 17.4 — well above the browsers Keiko declares support for. Rather than raise
@@ -349,7 +357,7 @@ async function fetchJson<T>(
     path,
     {
       ...init,
-      signal: withReadDeadline(init, isStateChanging, readTimeoutMs),
+      signal: withReadDeadline(init, isStateChanging, readTimeoutMs ?? defaultReadTimeoutMs(path)),
       headers: fetchJsonHeaders(init, isStateChanging, correlationId),
     },
     { joinable: mayJoinInflightRead({ shareInflight, correlationId, signal: init?.signal }) },

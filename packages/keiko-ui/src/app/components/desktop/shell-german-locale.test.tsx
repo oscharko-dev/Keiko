@@ -77,6 +77,7 @@ describe("left rail launch buttons under the German locale", () => {
     await loadLocaleMessages("de");
     germanShell(
       <LeftRail
+        memoryAllowed
         openTools={new Set<string>()}
         onTool={vi.fn()}
         onNewChat={vi.fn()}

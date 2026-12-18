@@ -13,6 +13,9 @@ latest published `1.x` package line only.
 | Earlier `1.x` releases         | No        |
 | `0.x` releases                 | No        |
 
+The [trust overview](docs/trust/README.md) explains, with evidence, what Keiko sends where, what
+administrators can control and how releases are verified.
+
 ## Reporting a Vulnerability
 
 Report suspected vulnerabilities privately through GitHub Security Advisories:
@@ -43,13 +46,16 @@ The current security and audit boundary model is documented in
 and [ADR-0030](docs/adr/ADR-0030-workspace-security-evidence.md). Later trust-boundary-bearing
 subsystems are governed by [ADR-0128](docs/adr/ADR-0128-atlassian-connector-authority-and-security-design.md)
 (Atlassian connector authority and encrypted credential custody),
-[ADR-0141](docs/adr/ADR-0141-authority-envelope-and-coding-task-runtime.md) (coding-task
-Authority Envelope), [ADR-0154](docs/adr/ADR-0154-canonical-twin-voice-pipeline-and-media-only-realtime-authority.md)
+[ADR-0129](docs/adr/ADR-0129-product-wide-authority-and-autonomy-model.md) (autonomy modes and
+Authority Envelope), [ADR-0141](docs/adr/ADR-0141-authenticated-local-app-session-channel.md)
+(authenticated local app session), [ADR-0043](docs/adr/ADR-0043-enforced-execution-isolation.md)
+(operating-system confinement of Coding runs),
+[ADR-0154](docs/adr/ADR-0154-canonical-twin-voice-pipeline.md)
 (media-only Realtime WebRTC posture for voice capture), and
 [ADR-0163](docs/adr/ADR-0163-self-contained-release-qualified-coding-runtime.md)
 (self-contained release-qualified coding runtime). Those documents are the source
 of truth for the loopback-only UI, Model Gateway-only model access, workspace
-containment, allowlisted command execution, patch/evidence protections, and
+containment, Coding run confinement, command policy, patch/evidence protections, and
 workspace durable-state restrictions.
 
 ## Secret-Scanning Triage for Maintainers

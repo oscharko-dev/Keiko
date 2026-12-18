@@ -72,7 +72,10 @@ describe("createCodingAppSessionChannel", () => {
 
   it("cannot pair without a pairing authority (fail closed)", () => {
     const channel = createCodingAppSessionChannel({ registry: createSessionRegistry() });
-    expect(channel.pair(fakePairingRequestBody())).toEqual({ paired: false });
+    expect(channel.pair(fakePairingRequestBody())).toEqual({
+      paired: false,
+      reason: "authority-unavailable",
+    });
     expect(channel.ensureLocalSession(undefined)).toEqual({
       status: "unavailable",
       reason: "proof-missing",
@@ -111,7 +114,10 @@ describe("createCodingAppSessionChannel", () => {
       registry: createSessionRegistry(),
       pairingPort: createFakeSessionPairingPort({ shouldApprove: () => false }),
     });
-    expect(channel.pair(fakePairingRequestBody())).toEqual({ paired: false });
+    expect(channel.pair(fakePairingRequestBody())).toEqual({
+      paired: false,
+      reason: "claim-mismatch",
+    });
     expect(channel.sessionCount()).toBe(0);
   });
 
@@ -122,6 +128,7 @@ describe("createCodingAppSessionChannel", () => {
     });
     expect(channel.pair({ requestId: "bad id!", issuedAtMs: -1, claim: "" })).toEqual({
       paired: false,
+      reason: "malformed",
     });
   });
 

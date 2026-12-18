@@ -466,14 +466,21 @@ describe("dev-start npm process wrapper", () => {
   });
 
   // #2478 (Qodo #2514 finding 1): a percent-encoded pairing fragment must never pass through
-  // cmd.exe, whose %...% expansion corrupts the URL and leaves the opened window unpaired.
-  it("opens Windows URLs through an encoded PowerShell command, never cmd start", () => {
+  // cmd.exe, whose %...% expansion corrupts the URL and leaves the opened window unpaired. ADR-0141:
+  // nor may it appear in the opener's arguments; the fixed program reads it from standard input.
+  it("opens Windows URLs through a fixed PowerShell program fed on stdin, never cmd start", () => {
     const url = "http://localhost:1983/#keiko-app-session=%7B%22requestId%22%3A%22r%22%7D";
     const win = resolveExternalOpener(url, "win32");
     expect(win.command).toBe("powershell.exe");
-    expect(win.args).not.toContain(url);
+    expect(win.stdin).toBe(`${url}\n`);
     const encoded = win.args.at(-1) ?? "";
-    expect(Buffer.from(encoded, "base64").toString("utf16le")).toBe(`Start-Process '${url}'`);
+    const program = Buffer.from(encoded, "base64").toString("utf16le");
+    expect(`${win.args.join(" ")} ${program}`).not.toContain("keiko-app-session");
+    expect(program.split("\n")).toEqual([
+      "$keikoUrl = [Console]::In.ReadLine()",
+      "if ([string]::IsNullOrEmpty($keikoUrl)) { exit 3 }",
+      "Start-Process -FilePath $keikoUrl",
+    ]);
     expect(resolveExternalOpener(url, "darwin")).toEqual({ command: "open", args: [url] });
     expect(resolveExternalOpener(url, "linux")).toEqual({ command: "xdg-open", args: [url] });
   });
@@ -608,7 +615,7 @@ describe("dev-start app-session pairing launcher", () => {
         requested: true,
         open,
         buildUrl: () => Promise.resolve("http://localhost:1983/#keiko-app-session=x"),
-        handoff: (url) => devBrowserHandoffPage(url, join(handoffRoot, "browser-handoff")),
+        handoff: (url) => devBrowserHandoffPage(url, join(handoffRoot, "browser-handoff"), "linux"),
       });
       // The opener gets the one-shot page, never the fragment-bearing pairing URL.
       const opened = String(open.mock.calls[0]?.[0]);
@@ -619,6 +626,16 @@ describe("dev-start app-session pairing launcher", () => {
       expect(readFileSync(fileURLToPath(opened), "utf8")).toContain(
         "http://localhost:1983/#keiko-app-session=x",
       );
+      // Windows: the opener reads the loopback URL from its standard input; no page is written.
+      const windowsDirectory = join(handoffRoot, "windows-handoff");
+      await expect(
+        devBrowserHandoffPage(
+          "http://localhost:1983/#keiko-app-session=x",
+          windowsDirectory,
+          "win32",
+        ),
+      ).resolves.toBe("http://localhost:1983/#keiko-app-session=x");
+      expect(existsSync(windowsDirectory)).toBe(false);
     } finally {
       rmSync(handoffRoot, { recursive: true, force: true });
     }

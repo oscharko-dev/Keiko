@@ -29,22 +29,6 @@ import {
 } from "@oscharko-dev/keiko-security";
 import { SDK_VERSION } from "@oscharko-dev/keiko-sdk";
 
-// The Windows opener cases run on a Linux or macOS host: the handoff page is written for real, but
-// Windows' DACL tool needs the host's System32, so it is a recorded seam here.
-const protectHandoffDirectory = vi.hoisted(() => vi.fn((): undefined => undefined));
-vi.mock("@oscharko-dev/keiko-security", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@oscharko-dev/keiko-security")>();
-  return {
-    ...actual,
-    writeBrowserHandoffPage: vi.fn(
-      (...[directory, url, options]: Parameters<typeof actual.writeBrowserHandoffPage>) =>
-        actual.writeBrowserHandoffPage(directory, url, {
-          ...options,
-          protectDirectory: protectHandoffDirectory,
-        }),
-    ),
-  };
-});
 import { resolveExternalOpener, runLifecycleCli, safeKillProcess } from "./lifecycle.js";
 import {
   INSTALL_LAYOUT_CORRELATION_ID_ENV,
@@ -1098,15 +1082,19 @@ describe("runLifecycleCli", () => {
       /\\system32\\windowspowershell\\v1\.0\\powershell\.exe$/u,
     );
     expect(win.args).not.toContain(url);
+    // ADR-0141: the URL reaches the opener only on its standard input.
+    expect(win.stdin).toBe(`${url}\n`);
     // #4358: the opener announces its first statement and bounds `Start-Process` to 5 s from there;
     // the caller waits for the 60 s host start allowance plus that limit. The whole program is
-    // pinned: nothing but these four statements may reach PowerShell.
+    // pinned: nothing but these statements may reach PowerShell, and none of them names the URL.
     expect(Buffer.from(win.args.at(-1) ?? "", "base64").toString("utf16le")).toBe(
       [
         "[Console]::Out.Write('KEIKO_PROGRAM_STARTED' + [char]10); [Console]::Out.Flush()",
         "$keikoWatchdog = [Threading.CancellationTokenSource]::new(5000)",
         "$null = $keikoWatchdog.Token.Register([Action][Delegate]::CreateDelegate([Action], [Diagnostics.Process]::GetCurrentProcess(), 'Kill'))",
-        `Start-Process '${url}'`,
+        "$keikoUrl = [Console]::In.ReadLine()",
+        "if ([string]::IsNullOrEmpty($keikoUrl)) { exit 3 }",
+        "Start-Process -FilePath $keikoUrl",
       ].join("\n"),
     );
     expect(win.args.slice(0, 3)).toEqual(["-NoProfile", "-NonInteractive", "-EncodedCommand"]);
@@ -1860,8 +1848,8 @@ describe("runLifecycleCli", () => {
       expect(c.err()).toContain("failed to open http://127.0.0.1:1983");
       const windowsFailures = events.filter((event) => event.op === op);
       expect(windowsFailures).toHaveLength(1);
-      // The page was written into a directory that got the owner-private DACL first.
-      expect(protectHandoffDirectory).toHaveBeenCalled();
+      // ADR-0141: Windows writes no `file:` handoff page, which a managed browser may refuse.
+      expect(existsSync(join(root, ".keiko", "browser-handoff"))).toBe(false);
       expect(windowsFailures[0]).toMatchObject({ category, op, errorKind, extra: { failureKind } });
       expect(windowsFailures[0]?.correlationId).toMatch(/^[0-9a-f-]{36}$/u);
       expect(events.find((event) => event.op === "cli.lifecycle.browser-handoff")).toMatchObject({

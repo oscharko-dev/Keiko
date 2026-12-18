@@ -125,7 +125,16 @@ const SALIENCE_RESPONSE_FORMAT: ResponseFormat = {
         items: {
           type: "object",
           additionalProperties: false,
-          required: ["body", "evidence", "about", "type", "relation", "related", "decision"],
+          required: [
+            "body",
+            "evidence",
+            "about",
+            "type",
+            "relation",
+            "related",
+            "state",
+            "decision",
+          ],
           properties: {
             body: { type: "string", minLength: 1 },
             evidence: { type: "string", minLength: 1 },
@@ -133,6 +142,8 @@ const SALIENCE_RESPONSE_FORMAT: ResponseFormat = {
             type: { type: "string", enum: SALIENCE_FACT_TYPES },
             relation: { type: "string", enum: ["new", "same", "update", "contradiction"] },
             related: { type: ["integer", "null"] },
+            // What is true now after something the person did or reached (#4792).
+            state: { type: ["string", "null"] },
             // How the person stands to a choice; capture verifies it before a decision is learned.
             decision: {
               anyOf: [

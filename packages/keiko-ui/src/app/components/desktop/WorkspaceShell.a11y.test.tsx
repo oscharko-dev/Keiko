@@ -90,6 +90,7 @@ describe("Workspace shell accessibility", () => {
         />
         <div className="mid">
           <LeftRail
+            memoryAllowed
             openTools={new Set(["project", "inspector"])}
             onTool={vi.fn()}
             onNewChat={vi.fn()}
@@ -152,6 +153,7 @@ describe("Workspace shell accessibility", () => {
           />
           <div className="mid">
             <LeftRail
+              memoryAllowed
               openTools={new Set(["project", "inspector"])}
               onTool={vi.fn()}
               onNewChat={vi.fn()}
@@ -213,9 +215,8 @@ describe("Workspace shell accessibility", () => {
   // the announcement so axe evaluates the region in the state assistive tech
   // actually reads it in.
   it("passes jest-axe while the clipboard status pill is announcing an outcome", async () => {
-    // A non-empty `wins` keeps the workspace out of its empty-state layout,
-    // which lazily loads EmptyWorkspaceBlob (a next/dynamic component, same
-    // family as the mocked WorkspaceShader) — irrelevant to this assertion.
+    // A non-empty `wins` keeps the workspace out of its empty-state layout
+    // (the avatar scene) — irrelevant to this assertion.
     const reviewWindow = appWindow({ id: "review-1", type: "review", cfg: { runId: "run-123" } });
     const copySelectedWindows = vi.fn(() => ({ captured: 1, skipped: 0, overflow: 0 }));
     const { container } = render(
@@ -261,6 +262,7 @@ describe("Workspace shell accessibility", () => {
         />
         <div className="mid">
           <LeftRail
+            memoryAllowed
             openTools={new Set(["chatHistory"])}
             onTool={onTool}
             onNewChat={onNewChat}

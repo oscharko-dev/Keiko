@@ -14,6 +14,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { WorkspaceUndoStackApi } from "@oscharko-dev/keiko-contracts";
 import {
   buildAppShellCommands,
+  withoutMemoria,
   chatWindowIdOf,
   chromeWindowsSignatureOf,
   deepLinkToolFor,
@@ -396,6 +397,21 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
   // uiux-fix F008 C222 — settings, quality and relationships are registered tool windows
   // with LeftRail buttons but were missing from TOOL_TYPES, making them unreachable from the
   // command palette. Pin the visible singleton tools here.
+  it("offers no MemoriaViva command while memory is off", () => {
+    const commands = buildAppShellCommands(
+      fakeApi(),
+      vi.fn(),
+      vi.fn(),
+      "dark",
+      vi.fn(),
+      fakeUndoStack(),
+      enTranslate,
+    );
+    const ids = withoutMemoria(commands).map((command) => command.id);
+    expect(ids).not.toContain("open-memoria");
+    expect(ids).toContain("open-settings");
+  });
+
   it("includes Open commands for MemoriaViva, settings, connector management, local knowledge, Figma Snapshot, quality and relationships", () => {
     const commands = buildAppShellCommands(
       fakeApi(),

@@ -503,49 +503,40 @@ export function eventDetail(
 // turn (`invalid-intent`: a file the first prompt referenced, or a slash command, was not accepted)
 // names what to check. A run whose folder contains Keiko's own installation (`workspace-unqualified`,
 // #4335) names the folder as the thing to change.
+//
+// Every code below has the sentence `codingWorkbench.event.failure.<code>`. The `runtime-supervisor-*`
+// codes (#4068) name the step at which the Windows runtime supervisor refused a launch.
+const NAMED_RUN_FAILURES = [
+  "envelope-duration-exhausted",
+  "native-memory-bound",
+  "native-process-bound",
+  "native-resource-monitor-unavailable",
+  "output-exhausted-repeated",
+  "output-limit-reached",
+  "provider-unavailable",
+  "model-turn-failed",
+  "verification-not-evidenced",
+  "edits-blocked",
+  "edit-retries-exhausted",
+  "invalid-intent",
+  "workspace-unqualified",
+  "runtime-supervisor-grants-acl",
+  "runtime-supervisor-grants-directory",
+  "runtime-supervisor-grants-capability",
+  "runtime-supervisor-gateway-connect",
+  "runtime-supervisor-gateway-admit",
+  "runtime-supervisor-no-desktop",
+  "runtime-supervisor-image-path",
+  "runtime-supervisor-refused",
+  "runtime-path-lookup-denied",
+] as const satisfies readonly CodingWorkbenchRuntimeFailureCode[];
 const RUN_FAILURE_MESSAGES: ReadonlyMap<string, CodingWorkbenchMessageKey> = new Map<
   CodingWorkbenchRuntimeFailureCode,
   CodingWorkbenchMessageKey
 >([
   ["runtime-failed", "codingWorkbench.event.failure.runtime"],
   ["recovery-required", "codingWorkbench.recovery.summary"],
-  ["envelope-duration-exhausted", "codingWorkbench.event.failure.envelope-duration-exhausted"],
-  ["native-memory-bound", "codingWorkbench.event.failure.native-memory-bound"],
-  ["native-process-bound", "codingWorkbench.event.failure.native-process-bound"],
-  [
-    "native-resource-monitor-unavailable",
-    "codingWorkbench.event.failure.native-resource-monitor-unavailable",
-  ],
-  ["output-exhausted-repeated", "codingWorkbench.event.failure.output-exhausted-repeated"],
-  ["output-limit-reached", "codingWorkbench.event.failure.output-limit-reached"],
-  ["provider-unavailable", "codingWorkbench.event.failure.provider-unavailable"],
-  ["model-turn-failed", "codingWorkbench.event.failure.model-turn-failed"],
-  ["verification-not-evidenced", "codingWorkbench.event.failure.verification-not-evidenced"],
-  ["edits-blocked", "codingWorkbench.event.failure.edits-blocked"],
-  ["edit-retries-exhausted", "codingWorkbench.event.failure.edit-retries-exhausted"],
-  ["invalid-intent", "codingWorkbench.event.failure.invalid-intent"],
-  ["workspace-unqualified", "codingWorkbench.event.failure.workspace-unqualified"],
-  // #4068: a launch the Windows runtime supervisor refused names the refusing step and the way out.
-  ["runtime-supervisor-grants-acl", "codingWorkbench.event.failure.runtime-supervisor-grants-acl"],
-  [
-    "runtime-supervisor-grants-directory",
-    "codingWorkbench.event.failure.runtime-supervisor-grants-directory",
-  ],
-  [
-    "runtime-supervisor-grants-capability",
-    "codingWorkbench.event.failure.runtime-supervisor-grants-capability",
-  ],
-  [
-    "runtime-supervisor-gateway-connect",
-    "codingWorkbench.event.failure.runtime-supervisor-gateway-connect",
-  ],
-  [
-    "runtime-supervisor-gateway-admit",
-    "codingWorkbench.event.failure.runtime-supervisor-gateway-admit",
-  ],
-  ["runtime-supervisor-no-desktop", "codingWorkbench.event.failure.runtime-supervisor-no-desktop"],
-  ["runtime-supervisor-image-path", "codingWorkbench.event.failure.runtime-supervisor-image-path"],
-  ["runtime-supervisor-refused", "codingWorkbench.event.failure.runtime-supervisor-refused"],
+  ...NAMED_RUN_FAILURES.map((code) => [code, `codingWorkbench.event.failure.${code}`] as const),
 ]);
 
 // F9 (#3873): a run that settles `cancelled` was stopped, which is not a failure, so its terminal
@@ -1076,11 +1067,13 @@ const RETRY_REFUSED_ALERT_OF_CODE: Readonly<Record<string, StartRefusedAlert>> =
   MCP_SERVER_NAME_RESERVED: "RetryBindingChanged",
 };
 
-// The runtime supervisor's refusals and a refused intent already have a sentence of their own, keyed
-// by the code in lower case with dashes.
-const START_REFUSAL_EVENT_CODE = /^(INVALID_INTENT|RUNTIME_SUPERVISOR_[A-Z_]+)$/u;
+// The runtime supervisor's refusals, a denied path lookup and a refused intent already have a
+// sentence of their own, keyed by the code in lower case with dashes.
+const START_REFUSAL_EVENT_CODE =
+  /^(INVALID_INTENT|RUNTIME_PATH_LOOKUP_DENIED|RUNTIME_SUPERVISOR_[A-Z_]+)$/u;
 type StartRefusalEventKey =
   | "codingWorkbench.event.failure.invalid-intent"
+  | "codingWorkbench.event.failure.runtime-path-lookup-denied"
   | `codingWorkbench.event.failure.runtime-supervisor-${
       | "grants-acl"
       | "grants-directory"

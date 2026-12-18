@@ -83,6 +83,15 @@ in `osv-scanner.yml` is a nightly schedule re-reading a live vulnerability datab
 deterministic for a given tree, so not eligible. Wall-clock lanes are excluded for the reason
 ADR-0156 already gives: a measurement is not retried until it passes.
 
+**Amendment (#4804, 2026-12-17).** Two additions, both under D1-D3 unchanged. First, the pinned
+signatures gain `runner-not-acquired`, GitHub's wording when it cancels a queued job because no hosted
+runner was ever assigned (observed on macOS arm64 during the 1.5.17 release); such a job also executes
+zero steps, so it falls inside the structural set D1 requires. Second, `classifyRunJobs` exposes the
+same job classification and attempt bound to a caller that owns its own action scope.
+`release-advance.yml` uses it to re-run a failed first `release.yml` publish attempt once
+(ADR-0177 D9). `release.yml` stays outside `RERUN_ELIGIBLE_WORKFLOW_PATHS`: this observer never acts
+on it, and the release decision keeps its own owner-request and exactly-once rules.
+
 **D5 — Every decision is a redacted record, and dry-run is the default.** The observer writes counts,
 the run id, the workflow file path, the matched signature ids and a fixed reason phrase to its job
 summary — never annotation text, log bodies, branch, commit, actor or title (AGENTS.md §7). The

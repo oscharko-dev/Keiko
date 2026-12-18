@@ -147,6 +147,8 @@ export type CodingWorkbenchRuntimeFailureCode =
   // `runtime-supervisor-image-path` (#4495): Keiko's folder path is too long for the runtime to be
   // started from it. `runtime-supervisor-refused`: the supervisor refused at a step with no sentence
   // of its own. Each carries no path, identifier or Windows error text.
+  // `runtime-path-lookup-denied` (#4774): the confined runtime started, but Windows refused its first
+  // path lookup, so it ended before it was ready. It names the symptom, not the missing permission.
   | "runtime-supervisor-grants-acl"
   | "runtime-supervisor-grants-directory"
   | "runtime-supervisor-grants-capability"
@@ -154,7 +156,8 @@ export type CodingWorkbenchRuntimeFailureCode =
   | "runtime-supervisor-gateway-admit"
   | "runtime-supervisor-no-desktop"
   | "runtime-supervisor-image-path"
-  | "runtime-supervisor-refused";
+  | "runtime-supervisor-refused"
+  | "runtime-path-lookup-denied";
 
 /**
  * #4068: refusals of a start the Windows broker cannot confine. A confined Windows run reads only
@@ -340,4 +343,5 @@ export const CODING_WORKBENCH_RUNTIME_FAILURE_CODES: readonly CodingWorkbenchRun
     "runtime-supervisor-no-desktop",
     "runtime-supervisor-image-path",
     "runtime-supervisor-refused",
+    "runtime-path-lookup-denied",
   ] as const);

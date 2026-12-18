@@ -941,7 +941,7 @@
     "packages/keiko-memory-capture/src/salience.test.ts": 0.9,
     "packages/keiko-memory-capture/src/scope-inference.test.ts": 0,
     "packages/keiko-memory-capture/src/secret-patterns.test.ts": 0.1,
-    "packages/keiko-memory-capture/src/stated-validity.test.ts": 0.1,
+    "packages/keiko-memory-capture/src/intent-explicit-stated-end.test.ts": 0.1,
     "packages/keiko-memory-capture/src/version.test.ts": 0,
     "packages/keiko-memory-consolidation/src/conflicts.test.ts": 0.1,
     "packages/keiko-memory-consolidation/src/consolidate.test.ts": 2.9,

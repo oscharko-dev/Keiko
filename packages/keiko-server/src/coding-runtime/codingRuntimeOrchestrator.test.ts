@@ -7676,6 +7676,8 @@ describe("CodingRuntimeOrchestrator", () => {
     ["runtime-supervisor-no-desktop", "runtime-supervisor-no-desktop"],
     ["runtime-supervisor-image-path", "runtime-supervisor-image-path"],
     ["runtime-supervisor-refused", "runtime-supervisor-refused"],
+    // #4774: Windows denied the started runtime its first path lookup.
+    ["runtime-path-lookup-denied", "runtime-path-lookup-denied"],
   ] as const)(
     "settles a manager start refusal %s as %s on the run and its settled line (#4335)",
     async (managerCode, runCode) => {

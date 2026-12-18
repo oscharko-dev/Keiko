@@ -755,12 +755,26 @@ function readSharedFilesTree(
   return request;
 }
 
+// The server ends a whole Git read after 60 s (GIT_HTTP_READ_DEADLINE_MS, #4795). Files gives up a
+// little later, so a read the server never answers leaves the shared slot and the next refresh
+// starts a fresh one instead of joining the stalled request.
+const FILES_GIT_STATUS_DEADLINE_MS = 75_000;
+
 function readSharedGitStatus(root: string): Promise<GitRepositoryStatusResponse> {
   const existing = gitStatusRequests.get(root);
   if (existing !== undefined) return existing;
-  const request = fetchGitStatus(root, { includeIgnored: true }).finally(() => {
-    gitStatusRequests.delete(root);
-  });
+  const deadline = new AbortController();
+  const timer = setTimeout(() => {
+    // Free the slot at once: a request that ignores the abort must not be joined again.
+    if (gitStatusRequests.get(root) === request) gitStatusRequests.delete(root);
+    deadline.abort(new DOMException("Git status read deadline", "TimeoutError"));
+  }, FILES_GIT_STATUS_DEADLINE_MS);
+  const request = fetchGitStatus(root, { includeIgnored: true, signal: deadline.signal }).finally(
+    () => {
+      clearTimeout(timer);
+      if (gitStatusRequests.get(root) === request) gitStatusRequests.delete(root);
+    },
+  );
   gitStatusRequests.set(root, request);
   return request;
 }

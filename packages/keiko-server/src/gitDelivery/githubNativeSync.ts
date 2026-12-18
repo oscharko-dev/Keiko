@@ -162,7 +162,6 @@ async function localRead(
 ): Promise<string | undefined> {
   const result = await read([...GIT_BASE_ARGS, "-C", options.cwd, ...args], {
     ...options,
-    timeoutMs: Math.min(options.timeoutMs, 5000),
     maxBytes: 16_384,
     expectedExitCodes: [0, 1],
   });

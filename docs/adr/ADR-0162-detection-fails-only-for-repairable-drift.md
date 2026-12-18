@@ -64,7 +64,8 @@ binding that is not a SHA-256) deliberately do not register, so a broken checker
 as ordinary age. An evaluator that forgets the wrapper stays fatal, which is the fail-closed
 direction.
 
-**D4 — The pull-request gate and the regeneration wrapper are untouched.** The gate never evaluated
+**D4 — The integrity gate and the regeneration wrapper are untouched.** The gate (since #4808 at the
+release tarball stage, no longer on pull requests) never evaluated
 source freshness (ADR-0139 D10) and still does not. The wrapper still runs the full enforcing
 contract with every finding fatal: it validates a document it has just produced against the tree it
 measured, so exact-tree equality is a property that run can hold — and must, or a producer could

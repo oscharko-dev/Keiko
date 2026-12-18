@@ -323,7 +323,11 @@ the product does not overstate them:
   plaintext records).
 - The **keyfile** key tier stores the key next to the ciphertext; an attacker who can read the state
   directory has both halves. For regulated deployments prefer the environment-variable tier (injected
-  from a secrets manager) or the OS keychain tier. See the per-store key-resolution sections in
+  from a secrets manager) or the OS keychain tier. On macOS prefer the keychain tier: a Coding run's
+  shell can read the start environment of every process of the same account, so an
+  environment-variable key can be read from a run
+  ([macOS coding boundary limits](coding-runtime/macos-native-boundary.md#limits)). See the
+  per-store key-resolution sections in
   [ADR-0035](adr/ADR-0035-memory-vault-encryption-at-rest.md),
   [ADR-0046](adr/ADR-0046-local-credential-vault.md), and
   [ADR-0047](adr/ADR-0047-local-knowledge-content-encryption.md).

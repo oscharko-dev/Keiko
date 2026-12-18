@@ -214,8 +214,9 @@ const REQUIRED_CI_COMMANDS = [
   "npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage",
   "npm run test:e2e:editor-debugging-2348",
   // Performance e2e evidence + freshness/budget gate (Step 07, GEN-TEST-E2E-001).
+  // #4808: the editor D12 evidence is judged by `check:perf-evidence` (target `all`) after
+  // integration; the per-target pull-request step was retired with the other evidence pins.
   "npm run test:e2e:workspace-perf",
-  "npm run check:perf-evidence:editor",
   "npm run check:perf-evidence",
   // Grounding/retrieval release gates (Step 05, RB-4/RB-5).
   "npm run check:retrieval-quality",
@@ -323,9 +324,10 @@ describe("CI test/gate wiring guard", () => {
   });
 
   it("refreshes workspace evidence without replacing the immutable D12 comparison", () => {
+    const uiStart = ci.indexOf("\n  ui:\n");
     const evidenceStep = ci.slice(
-      ci.indexOf("      - name: Build internal packages so contracts dist resolves for UI tsc"),
-      ci.indexOf("      - name: Security audit UI dependencies"),
+      uiStart,
+      ci.indexOf("      - name: Security audit UI dependencies", uiStart),
     );
     const performanceStep = ci.slice(
       ci.indexOf("      - name: Refresh workspace performance evidence"),
@@ -334,18 +336,18 @@ describe("CI test/gate wiring guard", () => {
     expect(performanceStep).toContain("npm run test:e2e:workspace-perf");
     expect(performanceStep).not.toContain("npm run test:e2e:editor-perf");
     expect(performanceStep).not.toContain("rm -f docs/release/1209-perf-evidence.json");
-    // ADR-0139 D7: the immutable editor evidence is validated on pull requests and merge groups;
-    // the workspace refresh and freshness gate stay on push/dispatch (post-merge) only.
-    expect(evidenceStep).toContain(
-      "if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}",
-    );
-    expect(evidenceStep).toContain("npm run check:tool-catalog-performance");
-    expect(evidenceStep).toContain("npm run check:perf-evidence:editor");
-    expect(evidenceStep).toContain("npm run check:perf-evidence:workspace");
-    expect(evidenceStep).toContain("npm run check:perf-evidence:coding-runtime");
-    expect(ci.indexOf("Validate tool-catalog performance evidence")).toBeLessThan(
-      ci.indexOf("Install Playwright browser"),
-    );
+    // #4808 (owner decision 2026-12-17): no committed-evidence pin runs before the functional UI
+    // checks any more; the release tarball stage (prepack) blocks on all four.
+    for (const pin of [
+      "npm run check:tool-catalog-performance",
+      "npm run check:perf-evidence:coding-runtime",
+      "npm run check:perf-evidence:editor",
+      "npm run check:perf-evidence:workspace",
+    ]) {
+      expect(evidenceStep).not.toContain(pin);
+    }
+    expect(performanceStep).toContain("npm run check:perf-evidence\n");
+    expect(ci).not.toContain("Validate tool-catalog performance evidence");
     expect(performanceStep).toContain("Upload redacted performance evidence");
     expect(performanceStep).toContain("if-no-files-found: warn");
     expect(performanceStep).not.toContain("always()");
@@ -573,7 +575,13 @@ describe("CI test/gate wiring guard", () => {
     const end = ci.indexOf("\n  firefox-smoke:", start);
     const crossPlatform = ci.slice(start, end);
     expect(crossPlatform).toContain("fromJSON(needs.change-scope.outputs.cross-platform-os)");
+    // #4810: the Linux leg is gone; macOS and Windows keep their own typecheck, Linux's is Core
+    // quality's single one.
     expect(crossPlatform).toContain("Typecheck the complete package graph");
+    const coreTypecheck = parse(ci).jobs["core-quality"].steps.filter(
+      (step) => step.run === "npm run typecheck",
+    );
+    expect(coreTypecheck).toHaveLength(1);
     expect(crossPlatform).toContain("- name: Build");
     expect(crossPlatform).toContain("Installable-package smoke with native optional dependencies");
     expect(crossPlatform).toContain("Verify productive native sources on macOS");
@@ -635,7 +643,10 @@ describe("CI test/gate wiring guard", () => {
     expect(capture).toBeGreaterThan(verification);
     expect(upload).toBeGreaterThan(capture);
     expect(steps[verification].if).toContain("steps.packaged-assets.outcome == 'success'");
-    expect(steps[verification].if).toContain("github.event_name == 'pull_request'");
+    // #4810: this is the single freshness gate, on every event; only the capture is PR-only.
+    expect(steps[verification].if).not.toContain("github.event_name");
+    expect(steps[verification]).not.toHaveProperty("continue-on-error");
+    expect(steps[capture].if).toContain("github.event_name == 'pull_request'");
     expect(steps[capture].if).toContain(
       "steps.updater-ui-evidence-drift.outputs.capture == 'true'",
     );
@@ -647,16 +658,16 @@ describe("CI test/gate wiring guard", () => {
         "if-no-files-found": "error",
       },
     });
-    const coreGate = jobs["core-quality"].steps.find((step) =>
-      step.run?.includes("npm run check:update-ui-evidence"),
+    const fail = steps.findIndex((step) => step.name === "Fail on drifted updater UI evidence");
+    expect(fail).toBeGreaterThan(upload);
+    expect(steps[fail].if).toBe(
+      "${{ !cancelled() && steps.updater-ui-evidence-drift.outputs.capture == 'true' }}",
     );
-    const uiGate = jobs.ui.steps.find((step) =>
-      step.run?.includes("npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage"),
+    expect(steps[fail].run).toMatch(/^\s*exit 1$/mu);
+    const freshnessRuns = Object.values(jobs).flatMap((job) =>
+      (job.steps ?? []).filter((step) => step.run?.includes("npm run check:update-ui-evidence")),
     );
-    for (const gate of [coreGate, uiGate]) {
-      expect(gate?.run).toMatch(/^npm run check:update-ui-evidence$/mu);
-      expect(gate).not.toHaveProperty("continue-on-error");
-    }
+    expect(freshnessRuns).toEqual([steps[verification]]);
   });
 
   it("keeps the replacement quality gates in required ci", () => {
@@ -757,7 +768,7 @@ describe("native host regression coverage", () => {
       "packages/keiko-server/src/knowledge-chat-turn.test.ts",
       "packages/keiko-server/src/editor/verificationRuntimeTarget.test.ts",
       "packages/keiko-memory-capture/src/salience.test.ts",
-      "packages/keiko-memory-capture/src/stated-validity.test.ts",
+      "packages/keiko-memory-capture/src/intent-explicit-stated-end.test.ts",
       "packages/keiko-git/src/git-executable.test.ts",
       "packages/keiko-sandbox/src/native-build-toolchain.test.ts",
       "scripts/__tests__/host-executable.test.mjs",

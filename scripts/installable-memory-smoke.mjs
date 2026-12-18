@@ -22,6 +22,7 @@ import {
   prepareSmokeUiLaunch,
   unpairedRefusalProblem,
 } from "./lib/smoke-browser-pairing.mjs";
+import { isMainModule } from "./lib/is-main-module.mjs";
 
 const NPM_INSTALL_TIMEOUT_MS = 90_000;
 const HEALTH_TIMEOUT_MS = 30_000;
@@ -85,8 +86,17 @@ function getPort(server) {
   return address.port;
 }
 
+// Same opt-in as scripts/installable-package-smoke.mjs: with KEIKO_SMOKE_PACK_IGNORE_SCRIPTS=1 the
+// already-built payload is packed without re-running the whole prepack chain (#4810), which CI
+// judges step by step, once, in the same job.
+export function packArguments(env = process.env) {
+  return env.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS === "1"
+    ? ["pack", "--silent", "--ignore-scripts"]
+    : ["pack", "--silent"];
+}
+
 function packRoot() {
-  const result = run("npm", ["pack", "--silent"], { cwd: repoRoot });
+  const result = run("npm", packArguments(), { cwd: repoRoot });
   if (result.status !== 0) {
     fail(`npm pack exited ${String(result.status)}: ${result.stderr}`);
   }
@@ -731,9 +741,11 @@ async function main() {
   }
 }
 
-try {
-  await main();
-} catch (error) {
-  console.error(`installable-memory-smoke failed: ${errorText(error)}`);
-  process.exitCode = 1;
+if (isMainModule(import.meta.url)) {
+  try {
+    await main();
+  } catch (error) {
+    console.error(`installable-memory-smoke failed: ${errorText(error)}`);
+    process.exitCode = 1;
+  }
 }

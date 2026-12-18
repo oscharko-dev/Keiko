@@ -78,6 +78,12 @@ export const INFRA_ANNOTATION_SIGNATURES = Object.freeze([
     id: "runner-internal-error",
     pattern: /^github actions has encountered an internal error when running your job\.?$/u,
   }),
+  // #4804, from the 2026-12-17 release of 1.5.17 (job 154513801004): GitHub found no hosted macOS
+  // arm64 runner and cancelled the queued job after 15 minutes without executing any step.
+  Object.freeze({
+    id: "runner-not-acquired",
+    pattern: /^the job was not acquired by runner of type hosted even after multiple attempts\.?$/u,
+  }),
 ]);
 
 // A job in one of these states did not fail. Everything else - `failure`, `cancelled`, `timed_out`,
@@ -227,6 +233,21 @@ export function classifyRun(observation) {
   if (run === undefined) return decisionFor(GENUINE, "run payload is missing or malformed");
   const rejection = laneRejection(run);
   if (rejection !== undefined) return decisionFor(rejection.classification, rejection.reason, run);
+  return classifyJobs(run, observation);
+}
+
+/**
+ * The job classification of classifyRun() for a caller that owns its own action scope instead of
+ * RERUN_ELIGIBLE_WORKFLOW_PATHS: release-advance.yml re-runs a release.yml publish whose first
+ * attempt never executed a step (ADR-0177 D9, #4804). The attempt bound and every job rule are the
+ * same; only the lane allowlist, which keys this observer's own trigger, is not consulted.
+ */
+export function classifyRunJobs(observation) {
+  const run = normalizedRun(observation);
+  if (run === undefined) return decisionFor(GENUINE, "run payload is missing or malformed");
+  if (run.runAttempt >= 2) {
+    return decisionFor(ALREADY_ATTEMPTED, "the run already carries a second attempt", run);
+  }
   return classifyJobs(run, observation);
 }
 

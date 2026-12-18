@@ -411,6 +411,62 @@ describe("runMemoryCli reembed", () => {
     expect(cap.out()).toContain("embedded: 1");
   });
 
+  // #4205 L1: capture stores email addresses and telephone numbers, and the embedding egress rule
+  // keeps such a body from a provider outside the tenant. A withheld memory is neither a failure
+  // nor a use of the --limit budget, and it never blocks the --force swap.
+  function withholdingEmbedder(): ReturnType<typeof fakeEmbedder> & {
+    readonly withholds: (text: string) => boolean;
+  } {
+    return Object.assign(fakeEmbedder(), {
+      withholds: (text: string): boolean => text.includes("@example.com"),
+    });
+  }
+
+  it("reports a withheld memory without failing or using the --limit budget", async () => {
+    const vault = makeVault();
+    insert(vault, { id: "a", status: "accepted", body: "reach me at alice@example.com" });
+    insert(vault, { id: "b", status: "accepted", body: "reach me at bob@example.com" });
+    insert(vault, { id: "c", status: "accepted" });
+    const cap = capture();
+    const code = await runMemoryCli(
+      ["reembed", "--limit", "1"],
+      cap.io,
+      {},
+      { vault, embedText: withholdingEmbedder() },
+    );
+    expect(code).toBe(0);
+    expect(cap.out()).toContain("embedded: 1");
+    expect(cap.out()).toContain("failed:   0");
+    expect(cap.out()).toContain("withheld: 2");
+    expect(cap.out()).not.toContain("remaining");
+    expect(vault.getEmbedding(mid("c"))).toBeDefined();
+    expect(vault.getEmbedding(mid("a"))).toBeUndefined();
+  });
+
+  it("swaps the vector space under --force and leaves a withheld memory without a vector", async () => {
+    const vault = makeVault();
+    insert(vault, { id: "a", status: "accepted", body: "reach me at alice@example.com" });
+    insert(vault, { id: "c", status: "accepted" });
+    vault.upsertEmbedding(mid("a"), {
+      provider: "openai",
+      modelId: "text-embedding-3-large",
+      metric: "cosine",
+      vector: Float32Array.from([1, 0, 0, 0, 0, 0, 0, 0]),
+    });
+    const cap = capture();
+    const code = await runMemoryCli(
+      ["reembed", "--force"],
+      cap.io,
+      {},
+      { vault, embedText: withholdingEmbedder() },
+    );
+    expect(code).toBe(0);
+    expect(cap.out()).toContain("embedded: 1");
+    expect(cap.out()).toContain("withheld: 1");
+    expect(vault.getEmbedding(mid("c"))).toBeDefined();
+    expect(vault.getEmbedding(mid("a"))).toBeUndefined();
+  });
+
   it("reports and exits 0 when no embedding model is configured", async () => {
     const vault = makeVault();
     insert(vault, { id: "a", status: "accepted" });

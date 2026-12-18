@@ -11,6 +11,7 @@ import {
   RERUN_ELIGIBLE_WORKFLOW_PATHS,
   classifyJob,
   classifyRun,
+  classifyRunJobs,
   collectObservation,
   executeInfraFailureCli,
   ghApi,
@@ -321,6 +322,51 @@ describe("pinned annotation signatures", () => {
 
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids).toContain("runner-internal-error");
+  });
+});
+
+// #4804: GitHub's wording when it never assigned a hosted runner (job 154513801004 of the 1.5.17
+// release run 50111895016, 2026-12-17), and the classification a lane-owning caller receives.
+describe("a job GitHub never assigned a runner", () => {
+  const NOT_ACQUIRED = {
+    annotation_level: "failure",
+    message: "The job was not acquired by Runner of type hosted even after multiple attempts",
+  };
+  const run = { id: 50_111_895_016, run_attempt: 1, path: ".github/workflows/release.yml" };
+  const unacquired = { id: 1, conclusion: "cancelled", steps: [] };
+  const passed = { id: 2, conclusion: "success", steps: [{ conclusion: "success" }] };
+
+  function observation(overrides = {}) {
+    return {
+      run,
+      jobs: [unacquired, passed],
+      jobsTotal: 2,
+      annotations: { 1: [NOT_ACQUIRED] },
+      ...overrides,
+    };
+  }
+
+  it("matches the pinned not-acquired signature only on a zero-step job", () => {
+    expect(matchedInfraSignature([NOT_ACQUIRED])).toBe("runner-not-acquired");
+    expect(classifyJob(unacquired, [NOT_ACQUIRED]).classification).toBe(CLASSIFICATION.infra);
+    expect(
+      classifyJob({ ...unacquired, steps: [{ conclusion: "success" }] }, [NOT_ACQUIRED])
+        .classification,
+    ).toBe(CLASSIFICATION.genuine);
+  });
+
+  it("classifies a lane outside the allowlist for its owning caller, never through classifyRun", () => {
+    expect(classifyRunJobs(observation()).decision).toBe("rerun");
+    expect(classifyRun(observation()).classification).toBe(CLASSIFICATION.excludedLane);
+  });
+
+  it("keeps every other rule for the owning caller", () => {
+    expect(classifyRunJobs(observation({ run: { ...run, run_attempt: 2 } })).classification).toBe(
+      CLASSIFICATION.alreadyAttempted,
+    );
+    expect(classifyRunJobs(observation({ annotations: {} })).decision).toBe("no-action");
+    expect(classifyRunJobs(observation({ jobsTotal: 3 })).decision).toBe("no-action");
+    expect(classifyRunJobs(observation({ run: undefined })).decision).toBe("no-action");
   });
 });
 

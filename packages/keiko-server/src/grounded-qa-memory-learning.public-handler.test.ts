@@ -70,7 +70,7 @@ function systemOf(request: GatewayCallRequest): string {
 }
 
 function isSalienceCall(request: GatewayCallRequest): boolean {
-  return systemOf(request).startsWith("You extract few durable facts about the person");
+  return systemOf(request).startsWith("You extract the durable facts about the person");
 }
 
 function scriptedModel(calls: GatewayCallRequest[]): ModelPort {
