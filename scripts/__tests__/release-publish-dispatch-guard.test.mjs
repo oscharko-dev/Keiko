@@ -115,7 +115,7 @@ describe("release dispatch guard (#3505, ADR-0177 D9)", () => {
 
   it("keeps release credentials scoped to the npm-publish environment", () => {
     expect(publish.environment).toBe("npm-publish");
-    expect(request.environment).toBe("release-tagging");
+    expect(request.environment).toStrictEqual({ name: "release-tagging", deployment: false });
     expect(JSON.stringify(request)).not.toMatch(/KEIKO_PORTABLE_RELEASE_SIGNING_KEY/u);
   });
 });

@@ -112,7 +112,9 @@ stable-tag deployment policy or the approval the signing contract describes, and
 to any credential provisioned there. The Linux production job therefore selects
 `portable-release-rehearsal` on `dev` and `portable-release-signing` on a tag. GitHub creates the
 rehearsal environment on its first reference, without protection rules or secrets. Independently of
-the environment, a step may read a secret only behind a reviewed stable-tag condition.
+the environment, a step may read a secret only behind a reviewed stable-tag condition. The job sets
+`deployment` to `github.ref != 'refs/heads/dev'`, so only the stable-tag build records a GitHub
+Deployment; a rehearsal publishes nothing and must not appear in the Deployments panel.
 
 ### D7 — Every job works on the commit that triggered the run
 

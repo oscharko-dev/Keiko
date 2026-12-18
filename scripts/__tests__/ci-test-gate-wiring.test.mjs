@@ -785,7 +785,9 @@ describe("native host regression coverage", () => {
 describe("secret-scanning queue credential custody", () => {
   it("reads alerts only through the dev-bound environment secret and keeps the job token narrow", () => {
     expect(secretScanningQueueWorkflow).toMatch(/^permissions: \{\}$/mu);
-    expect(secretScanningQueueWorkflow).toMatch(/^ {4}environment: secret-scanning-read$/mu);
+    expect(secretScanningQueueWorkflow).toMatch(
+      /^ {4}environment: \{ name: secret-scanning-read, deployment: false \}$/mu,
+    );
     expect(secretScanningQueueWorkflow).toMatch(
       /^ {4}permissions:\n {6}contents: read\n {6}issues: write\n {4}steps:$/mu,
     );
