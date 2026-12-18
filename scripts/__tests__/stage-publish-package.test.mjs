@@ -558,6 +558,32 @@ describe("staged publish package", () => {
     );
   });
 
+  it("names a runtime dependency that the lockfile places only under its workspace", () => {
+    const root = fixture();
+    const lockfilePath = join(root, "package-lock.json");
+    const lockfile = JSON.parse(readFileSync(lockfilePath, "utf8"));
+    lockfile.packages["packages/keiko-server/node_modules/smol-toml"] =
+      lockfile.packages["node_modules/smol-toml"];
+    delete lockfile.packages["node_modules/smol-toml"];
+    writeJson(lockfilePath, lockfile);
+
+    expect(() => createStagedPublishPackage({ repoRoot: root })).toThrow(
+      /smol-toml resolves only at packages\/keiko-server\/node_modules\/smol-toml in package-lock\.json, but the published package installs it at its root/u,
+    );
+  });
+
+  it("keeps the generic error for a runtime dependency missing from the lockfile", () => {
+    const root = fixture();
+    const lockfilePath = join(root, "package-lock.json");
+    const lockfile = JSON.parse(readFileSync(lockfilePath, "utf8"));
+    delete lockfile.packages["node_modules/smol-toml"];
+    writeJson(lockfilePath, lockfile);
+
+    expect(() => createStagedPublishPackage({ repoRoot: root })).toThrow(
+      /smol-toml has no resolved runtime version in package-lock\.json/u,
+    );
+  });
+
   it("rejects a required range that conflicts with the promoted optional version", () => {
     const root = fixture();
     updateJson(join(root, "package.json"), (manifest) => {

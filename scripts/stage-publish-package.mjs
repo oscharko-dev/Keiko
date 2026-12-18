@@ -418,6 +418,18 @@ function lockedDependencyVersion(lockfile, origin, dependencyName) {
   const key = resolveLockfileEdge(packages, origin, dependencyName);
   const version = packages.get(key)?.version;
   if (typeof version === "string" && version.length > 0) return version;
+  // The published package installs every promoted dependency at its own root, and the release smoke
+  // proves that shape from the root's lockfile edges, so a copy placed only under a workspace is
+  // refused here rather than resolved differently on each path.
+  const nested = [...packages.keys()].find((path) =>
+    path.endsWith(`/node_modules/${dependencyName}`),
+  );
+  if (origin === "" && nested !== undefined) {
+    throw new Error(
+      `${dependencyName} resolves only at ${nested} in package-lock.json, but the published ` +
+        "package installs it at its root; regenerate package-lock.json so npm hoists it",
+    );
+  }
   throw new Error(`${dependencyName} has no resolved runtime version in package-lock.json`);
 }
 
