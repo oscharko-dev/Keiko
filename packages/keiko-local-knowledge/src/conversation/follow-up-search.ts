@@ -41,13 +41,11 @@ export function followUpSearchInstruction(remaining: number): string {
 export const FOLLOW_UP_SEARCH_SPENT_INSTRUCTION =
   "No further search is possible. Answer now from the citations above; do not reply with a SEARCH line.";
 
-const SEARCH_LINE = /^search\s*:\s*(.+)$/iu;
 const EMPHASIS = new Set(["*", "_", "`"]);
 const WRAPPING_QUOTES = new Set(['"', "'", "`", "„", "“", "”", "«", "»"]);
 
 const SEARCH_SHAPED = /^search\s*:/iu;
-// Every ECMAScript line terminator: `.` stops at each of them, so a reply holding one would make
-// SEARCH_LINE rescan the whitespace before it from every split (quadratic) before failing.
+// Every ECMAScript line terminator: a request is one line, so a reply holding one is no request.
 const LINE_TERMINATOR = /[\n\r\u2028\u2029]/u;
 
 // Strips runs of `marks` from both ends in one pass over the text. A model reply is hostile input,
@@ -75,9 +73,13 @@ export function isFollowUpSearchShaped(text: string): boolean {
 export function parseFollowUpSearchRequest(text: string): string | undefined {
   const line = searchLine(text);
   if (LINE_TERMINATOR.test(line)) return undefined;
-  const match = SEARCH_LINE.exec(line.replace(/^(search\s*:)[*_]+/iu, "$1"))?.[1];
-  const words = match === undefined ? undefined : trimMarks(match, WRAPPING_QUOTES).trim();
-  if (words === undefined || words.length < 2) return undefined;
+  const unmarked = line.replace(/^(search\s*:)[*_]+/iu, "$1");
+  const prefix = SEARCH_SHAPED.exec(unmarked)?.[0];
+  if (prefix === undefined) return undefined;
+  // The words after the prefix, sliced rather than captured: a capture after `\s*` would let the
+  // regex engine split a long whitespace run every way before it fails.
+  const words = trimMarks(unmarked.slice(prefix.length).trimStart(), WRAPPING_QUOTES).trim();
+  if (words.length < 2) return undefined;
   return words.length > FOLLOW_UP_SEARCH_QUERY_MAX_CHARS ? undefined : words;
 }
 

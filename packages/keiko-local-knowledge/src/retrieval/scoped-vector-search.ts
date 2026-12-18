@@ -1380,12 +1380,16 @@ interface LexicalCapsuleCollection {
   readonly policyDenied: boolean;
 }
 
+interface CapsuleLexicalScope {
+  readonly sourceFilter: readonly KnowledgeSourceId[] | undefined;
+  readonly chunkFilter: readonly string[] | undefined;
+}
+
 function mergeExactLexicalCandidates(
   byKey: Map<string, LexicalCandidate>,
   store: KnowledgeStore,
   capsule: KnowledgeCapsule,
-  sourceFilter: readonly KnowledgeSourceId[] | undefined,
-  chunkFilter: readonly string[] | undefined,
+  scope: CapsuleLexicalScope,
   profile: QueryProfile,
   limit: number,
   coverageOf: CoverageOf,
@@ -1393,8 +1397,8 @@ function mergeExactLexicalCandidates(
   for (const candidate of readExactLexicalCandidatesForCapsule(
     store,
     capsule.id,
-    sourceFilter,
-    chunkFilter,
+    scope.sourceFilter,
+    scope.chunkFilter,
     uniqueStrings([...profile.exactTerms, ...profile.exactPhrases]),
     limit,
     coverageOf,
@@ -1456,11 +1460,6 @@ function readMatchedCandidates(
   );
 }
 
-interface CapsuleLexicalScope {
-  readonly sourceFilter: readonly KnowledgeSourceId[] | undefined;
-  readonly chunkFilter: readonly string[] | undefined;
-}
-
 // The keyword and exact-term candidates of one capsule, each with its specificity-weighted
 // coverage of the question, best first.
 function readCapsuleCandidates(
@@ -1473,16 +1472,7 @@ function readCapsuleCandidates(
 ): readonly LexicalCandidate[] {
   const { sourceFilter, chunkFilter } = scope;
   const byKey = readMatchedCandidates(store, capsule.id, sourceFilter, chunkFilter, limit, match);
-  mergeExactLexicalCandidates(
-    byKey,
-    store,
-    capsule,
-    sourceFilter,
-    chunkFilter,
-    profile,
-    limit,
-    match.coverageOf,
-  );
+  mergeExactLexicalCandidates(byKey, store, capsule, scope, profile, limit, match.coverageOf);
   return [...byKey.values()].sort(lexicalCandidateAsc).slice(0, limit);
 }
 

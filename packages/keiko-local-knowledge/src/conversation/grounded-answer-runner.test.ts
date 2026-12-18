@@ -615,7 +615,7 @@ describe("runGroundedAnswer — prompt-only follow-up search (#4799)", () => {
     expect(generator.calls[1]?.followUpSearchInstruction).toContain("No further search");
     const first = generator.calls[0]?.references.map((entry) => entry.chunkId) ?? [];
     const answered = generator.calls[1]?.references.map((entry) => entry.chunkId) ?? [];
-    expect(answered.length).toBe(first.length + 1);
+    expect(answered).toHaveLength(first.length + 1);
     expect(answered.slice(1)).toEqual(first);
     expect(result.references.map((entry) => entry.chunkId)).toEqual(answered);
     expect(result.citations[0]?.reference.chunkId).toBe(answered[0]);
