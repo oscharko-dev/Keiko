@@ -24,7 +24,7 @@
 .cmpSectionTitle {
   margin: 0;
   color: var(--text-primary);
-  font-size: var(--text-body);
+  font-size: var(--text-body-lg);
   font-weight: var(--weight-semibold);
 }
 
@@ -53,10 +53,10 @@
 
 .cmpModelGroup {
   padding: var(--space-2) var(--space-4) var(--space-1);
-  color: var(--text-faint);
-  font: var(--weight-semibold) var(--text-caption) / 1.4 var(--font-mono);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-normal);
 }
 
 .cmpModelRow {
@@ -92,7 +92,7 @@
   overflow: hidden;
   color: var(--text-primary);
   font-size: var(--text-body-sm);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -114,11 +114,6 @@
 
 .cmpModelStatus > svg {
   flex: none;
-}
-
-.cmpModelStatus[data-tone="ok"],
-.cmpModelStatus[data-tone="danger"] {
-  color: var(--text-primary);
 }
 
 .cmpModelStatus[data-tone="ok"] > svg {
@@ -186,7 +181,7 @@
 /* Read-only in this release: plain text, never a field shape a person would try to edit. */
 .cmpRoleValue {
   overflow: hidden;
-  color: var(--text-primary);
+  color: var(--text-secondary);
   font-size: var(--text-body-sm);
   text-align: right;
   text-overflow: ellipsis;

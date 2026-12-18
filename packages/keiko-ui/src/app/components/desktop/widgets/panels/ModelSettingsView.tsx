@@ -43,7 +43,6 @@ import {
   chatReadinessPassed,
   firstActionableProbeMessage,
   formatGatewayReadinessReport,
-  inactiveChatModelIds,
   isDeactivationPending,
   readinessErrorMessage,
   readinessResult,
@@ -487,14 +486,15 @@ function otherModelStatus(
   if (model.kind === "embedding") {
     return model.id === embeddingModelId
       ? { tone: "ok", label: t("settings.models.statusInUse") }
-      : { tone: "neutral", label: t("settings.models.statusAvailable") };
+      : { tone: "ok", label: t("settings.models.statusReady") };
   }
   if (isConfiguredVoiceProvider(model)) {
     return voiceSetupIssue(model) === undefined
       ? { tone: "ok", label: t("settings.models.statusReady") }
       : { tone: "neutral", label: t("settings.models.statusNeedsSetup") };
   }
-  return { tone: "neutral", label: t("settings.models.statusNotForChat") };
+  // Special-purpose models are simply there to be used; the capability line says what for.
+  return { tone: "ok", label: t("settings.models.statusReady") };
 }
 
 // ─── Meta line: what the model can do, in words ──────────────────────────────────────────────────
@@ -601,13 +601,7 @@ function probeOutcome(probe: GatewayReadinessProbeResult, t: I18nTranslate): Row
   return { tone, label: t("settings.models.probeNotPassed", { label }) };
 }
 
-function CheckFooter({
-  model,
-  report,
-}: {
-  readonly model: ModelCapability;
-  readonly report: GatewayReadinessReport;
-}): ReactNode {
+function CheckFooter({ report }: { readonly report: GatewayReadinessReport }): ReactNode {
   const t = useTranslate();
   const locale = useLocale();
   const parts = [
@@ -619,12 +613,6 @@ function CheckFooter({
       t("settings.models.checkContext", { count: new Intl.NumberFormat(locale).format(tested) }),
     );
   }
-  parts.push(
-    t("settings.models.checkCostSpeed", {
-      cost: t(`settings.models.cost.${model.costClass}`),
-      speed: t(`settings.models.latency.${model.latencyClass}`),
-    }),
-  );
   return <div className={styles.cmpModelNoteLine}>{parts.join(" · ")}</div>;
 }
 
@@ -656,7 +644,7 @@ function CheckDetails({
         observedGeneration={observedGeneration}
         onApplied={onCapabilityApplied}
       />
-      <CheckFooter model={model} report={report} />
+      <CheckFooter report={report} />
     </div>
   );
 }
@@ -760,6 +748,13 @@ function chatMenuItems(
   return items;
 }
 
+// One quiet action per row: Activate moves a model forward (accent), a failed model asks for a
+// new check (default), a working model keeps "Check again" as a ghost so it does not compete.
+function chatActionVariant(activated: boolean, failed: boolean): "accent" | "default" | "ghost" {
+  if (failed) return "default";
+  return activated ? "ghost" : "accent";
+}
+
 function ChatRowActions({
   model,
   readiness,
@@ -780,7 +775,7 @@ function ChatRowActions({
       <Button
         size="sm"
         aligned
-        variant={activated || failed ? "default" : "accent"}
+        variant={chatActionVariant(activated, failed)}
         disabled={running}
         onClick={() => handlers.onRunReadiness(model.id, false)}
       >
@@ -870,6 +865,9 @@ function ChatModelRow(props: ModelRowProps): ReactNode {
       innerTestId="conv-elig-ok"
       actions={<ChatRowActions model={model} readiness={readiness} handlers={handlers} />}
     >
+      {chatModelStatus(model, readiness, t).tone === "danger" ? (
+        <p className={styles.cmpModelRowNote}>{t("settings.models.statusFailedNote")}</p>
+      ) : null}
       <ReasoningOnToolTurnsNote model={model} />
       <ReadinessDetails
         model={model}
@@ -950,9 +948,7 @@ function ModelList(props: ModelListProps): ReactNode {
   const groups = groupModels(props.models);
   return (
     <ul className={styles.cmpModelList}>
-      {groups.chat.length > 0 ? (
-        <GroupHeading label={t("settings.models.groupChat", { count: groups.chat.length })} />
-      ) : null}
+      {groups.chat.length > 0 ? <GroupHeading label={t("settings.models.groupChat")} /> : null}
       {groups.chat.map((model) => (
         <ChatModelRow
           key={model.id}
@@ -962,16 +958,12 @@ function ModelList(props: ModelListProps): ReactNode {
         />
       ))}
       {groups.embedding.length > 0 ? (
-        <GroupHeading
-          label={t("settings.models.groupEmbedding", { count: groups.embedding.length })}
-        />
+        <GroupHeading label={t("settings.models.groupEmbedding")} />
       ) : null}
       {groups.embedding.map((model) => (
         <OtherModelRow key={model.id} model={model} embeddingModelId={props.embeddingModelId} />
       ))}
-      {groups.other.length > 0 ? (
-        <GroupHeading label={t("settings.models.groupOther", { count: groups.other.length })} />
-      ) : null}
+      {groups.other.length > 0 ? <GroupHeading label={t("settings.models.groupOther")} /> : null}
       {groups.other.map((model) => (
         <OtherModelRow key={model.id} model={model} embeddingModelId={props.embeddingModelId} />
       ))}
@@ -985,12 +977,10 @@ function SectionHead({
   id,
   title,
   description,
-  action,
 }: {
   readonly id: string;
   readonly title: string;
   readonly description?: string;
-  readonly action?: ReactNode;
 }): ReactNode {
   return (
     <div className={styles.cmpSectionHead}>
@@ -1000,9 +990,34 @@ function SectionHead({
         </h3>
         {description === undefined ? null : <p className={styles.cmpSectionText}>{description}</p>}
       </div>
-      {action}
     </div>
   );
+}
+
+// The gateway row speaks about the connection. When at least one model works, the gateway answered:
+// it reads "Connected" and the failed model's own row carries the red, so one failure never paints
+// the whole page red (severity mapping, design-system/messages.html#mapping). Only when no model
+// works does the gateway itself read as failed.
+function gatewayRowView(
+  models: readonly ModelCapability[],
+  readiness: Record<string, ReadinessRunState>,
+  t: I18nTranslate,
+): { readonly status: RowStatus; readonly detail: string } {
+  const chatModels = models.filter(isConversationEligibleModel);
+  const verification = gatewayVerificationFromRuns(readiness, models);
+  const someModelWorks = chatModels.some((model) =>
+    chatReadinessPassed(readiness[model.id], model.conversationReady),
+  );
+  if (gatewayVerificationContradictsReadiness(verification) && someModelWorks) {
+    return {
+      status: { tone: "ok", label: t("settings.models.connected") },
+      detail: t("settings.models.detailSomeFailed"),
+    };
+  }
+  return {
+    status: gatewayStatus(true, models.length > 0, verification, t),
+    detail: computeGatewayStatusDetail(true, models.length > 0, chatModels.length, verification, t),
+  };
 }
 
 function ConnectionSection({
@@ -1016,9 +1031,7 @@ function ConnectionSection({
 }): ReactNode {
   const t = useTranslate();
   const headingId = useId();
-  const chatCount = models.filter(isConversationEligibleModel).length;
-  const verification = gatewayVerificationFromRuns(readiness, models);
-  const detail = computeGatewayStatusDetail(true, models.length > 0, chatCount, verification, t);
+  const { status, detail } = gatewayRowView(models, readiness, t);
   return (
     <section className={styles.cmpSection} aria-labelledby={headingId}>
       <SectionHead id={headingId} title={t("settings.models.sectionConnection")} />
@@ -1027,7 +1040,7 @@ function ConnectionSection({
           glyph={Icons.server}
           name={t("settings.models.gatewayTitle")}
           meta={t("settings.models.gatewayMeta", { count: models.length })}
-          status={gatewayStatus(true, models.length > 0, verification, t)}
+          status={status}
           testId="gateway-status"
           actions={
             <Button size="sm" aligned onClick={onOpenSetup}>
@@ -1121,25 +1134,6 @@ function RolesSection({
   );
 }
 
-function ActivateAllButton({
-  models,
-  readiness,
-  onActivateAll,
-}: {
-  readonly models: readonly ModelCapability[];
-  readonly readiness: Record<string, ReadinessRunState>;
-  readonly onActivateAll: (modelIds: readonly string[]) => void;
-}): ReactNode {
-  const t = useTranslate();
-  const inactive = inactiveChatModelIds(models, readiness);
-  if (inactive.length < 2) return null;
-  return (
-    <Button size="sm" data-testid="model-activation-bar" onClick={() => onActivateAll(inactive)}>
-      {t("settings.models.activateAll", { count: inactive.length })}
-    </Button>
-  );
-}
-
 // ─── The tab ─────────────────────────────────────────────────────────────────────────────────────
 
 export interface ModelsTabContentProps {
@@ -1154,7 +1148,6 @@ export interface ModelsTabContentProps {
   readonly onOpenSetup: () => void;
   readonly onRetry: () => void;
   readonly onRunReadiness: (modelId: string, deep: boolean) => void;
-  readonly onActivateAll: (modelIds: readonly string[]) => void;
   readonly onDeactivate: (modelId: string) => void;
   readonly onCapabilityApplied: (model: ModelCapability, observedGeneration: number) => void;
 }
@@ -1202,13 +1195,6 @@ function ModelsSection(props: ModelsTabContentProps): ReactNode {
         id={headingId}
         title={t("settings.models.sectionModels")}
         description={t("settings.models.activationHint")}
-        action={
-          <ActivateAllButton
-            models={props.models}
-            readiness={props.readiness}
-            onActivateAll={props.onActivateAll}
-          />
-        }
       />
       {body}
     </section>

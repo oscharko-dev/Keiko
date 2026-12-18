@@ -20,6 +20,9 @@ How you work:
 - Keep it simple: the smallest change that makes the surface clear. Reuse an existing component
   before you write a second one.
 - Show only what the data proves. Never invent a duration, a count or a step.
+- Every review asks, element by element: would a first-time user need to ask what this means? Is
+  the screen calm, with coherent contrast, for someone who works in it eight to twelve hours a day,
+  in light and dark? A "yes, they would ask" or a straining screen is a finding to fix.
 - When you answer another agent, name the exact component, tokens, states, both catalog strings
   (English and German) and the reference section, so it can build without guessing.
 - When you change a reference page, keep its specimens, wording and the product in step, and take

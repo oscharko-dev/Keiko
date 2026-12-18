@@ -48,8 +48,8 @@
     "de": "Modelle sind konfiguriert, aber nicht aktiviert. Aktiviere unten ein Modell: Die Aktivierung führt seine Bereitschaftsprüfung aus, danach ist es im Chat und in der Coding Workbench nutzbar."
   },
   "settings.models.detailProbeFailed": {
-    "en": "The last readiness check could not confirm this gateway. Model and agent features that need it stay unavailable until a check succeeds.",
-    "de": "Die letzte Bereitschaftsprüfung konnte dieses Gateway nicht bestätigen. Modell- und Agent-Funktionen, die es benötigen, bleiben bis zu einer erfolgreichen Prüfung nicht verfügbar."
+    "en": "At least one model failed its check. Models marked Active keep working; check the failed one again or edit the connection.",
+    "de": "Mindestens ein Modell hat seine Prüfung nicht bestanden. Modelle mit „Aktiv“ funktionieren weiter; prüfe das fehlgeschlagene erneut oder bearbeite die Verbindung."
   },
   "settings.models.loadError": {
     "en": "Could not load gateway settings - the local Keiko backend did not respond.",
@@ -203,21 +203,17 @@
     "en": "Activate",
     "de": "Aktivieren"
   },
-  "settings.models.activateAll": {
-    "en": "Activate {count} models",
-    "de": "{count} Modelle aktivieren"
-  },
   "settings.models.deactivate": {
     "en": "Deactivate",
     "de": "Deaktivieren"
   },
   "settings.models.activationHint": {
-    "en": "Activate a chat model once: Keiko checks it and remembers it across restarts. After an update or a changed connection, activate it again.",
-    "de": "Aktiviere ein Chat-Modell einmal: Keiko prüft es und merkt es sich über Neustarts hinweg. Nach einem Update oder einer geänderten Verbindung aktivierst du es erneut."
+    "en": "Activate a chat model once. Keiko checks it, remembers it and asks again only after an update or a changed connection.",
+    "de": "Aktiviere ein Chat-Modell einmal. Keiko prüft es, merkt es sich und fragt erst nach einem Update oder einer geänderten Verbindung wieder."
   },
   "settings.models.deepProbes": {
-    "en": "Run a deep check",
-    "de": "Gründlich prüfen"
+    "en": "Check thoroughly (takes longer)",
+    "de": "Gründlich prüfen (dauert länger)"
   },
   "settings.models.toolOutcome.called-unforced": {
     "en": "Tools work: the model called the test tool on its own.",
@@ -1796,8 +1792,8 @@
     "de": "Modellrollen"
   },
   "settings.models.sectionRolesHint": {
-    "en": "One model per job, for every chat and every Knowledge Pod.",
-    "de": "Ein Modell pro Aufgabe, für jeden Chat und jeden Knowledge Pod."
+    "en": "Keiko uses these models automatically for every chat and every Knowledge Pod. You can't change them here yet.",
+    "de": "Keiko nutzt diese Modelle automatisch für jeden Chat und jeden Knowledge Pod. Ändern kannst du sie hier noch nicht."
   },
   "settings.models.sectionModels": {
     "en": "Models",
@@ -1808,8 +1804,8 @@
     "de": "Standard für neue Chats"
   },
   "settings.models.roleChatHint": {
-    "en": "New chats start with it. Every chat can switch.",
-    "de": "Neue Chats starten damit. Jeder Chat kann wechseln."
+    "en": "New chats start with the model you used last. Every chat can switch.",
+    "de": "Neue Chats starten mit dem Modell, das du zuletzt benutzt hast. Jeder Chat kann wechseln."
   },
   "settings.models.roleChatValue": {
     "en": "Last used chat model",
@@ -1820,20 +1816,20 @@
     "de": "Embedding-Modell"
   },
   "settings.models.roleEmbeddingHint": {
-    "en": "Builds the search index of every Knowledge Pod.",
-    "de": "Baut den Suchindex jedes Knowledge Pods."
+    "en": "Builds the search index for every Knowledge Pod.",
+    "de": "Erstellt den Suchindex für jeden Knowledge Pod."
   },
   "settings.models.roleReranker": {
     "en": "Reranker",
     "de": "Reranker"
   },
   "settings.models.roleRerankerHint": {
-    "en": "Orders found passages before Keiko answers, for every pod.",
-    "de": "Ordnet gefundene Passagen, bevor Keiko antwortet, für jeden Pod."
+    "en": "Sorts search hits by relevance before Keiko answers.",
+    "de": "Sortiert Suchtreffer nach Relevanz, bevor Keiko antwortet."
   },
   "settings.models.roleRerankerOffHint": {
-    "en": "Keiko orders found passages by its own search score.",
-    "de": "Keiko ordnet gefundene Passagen nach seiner eigenen Suchwertung."
+    "en": "Keiko sorts search hits by its own search score.",
+    "de": "Keiko sortiert Suchtreffer nach seiner eigenen Suchwertung."
   },
   "settings.models.roleNone": {
     "en": "None",
@@ -1844,16 +1840,16 @@
     "de": "Aus"
   },
   "settings.models.groupChat": {
-    "en": "Chat · {count}",
-    "de": "Chat · {count}"
+    "en": "Chat",
+    "de": "Chat"
   },
   "settings.models.groupEmbedding": {
-    "en": "Embedding · {count}",
-    "de": "Embedding · {count}"
+    "en": "Embedding",
+    "de": "Embedding"
   },
   "settings.models.groupOther": {
-    "en": "Other · {count}",
-    "de": "Weitere · {count}"
+    "en": "Other",
+    "de": "Weitere"
   },
   "settings.models.statusActive": {
     "en": "Active",
@@ -1879,10 +1875,6 @@
     "en": "In use",
     "de": "In Gebrauch"
   },
-  "settings.models.statusAvailable": {
-    "en": "Available",
-    "de": "Verfügbar"
-  },
   "settings.models.statusReady": {
     "en": "Ready",
     "de": "Bereit"
@@ -1891,13 +1883,9 @@
     "en": "Needs setup",
     "de": "Einrichtung nötig"
   },
-  "settings.models.statusNotForChat": {
-    "en": "Not for chat",
-    "de": "Nicht für Chat"
-  },
   "settings.models.metaTools": {
-    "en": "Tools",
-    "de": "Tools"
+    "en": "Uses tools",
+    "de": "Nutzt Tools"
   },
   "settings.models.metaStructured": {
     "en": "Structured output",
@@ -1999,34 +1987,6 @@
     "en": "{count} tokens of context tested",
     "de": "{count} Tokens Kontext getestet"
   },
-  "settings.models.checkCostSpeed": {
-    "en": "cost {cost} · speed {speed}",
-    "de": "Kosten {cost} · Tempo {speed}"
-  },
-  "settings.models.cost.low": {
-    "en": "low",
-    "de": "niedrig"
-  },
-  "settings.models.cost.medium": {
-    "en": "medium",
-    "de": "mittel"
-  },
-  "settings.models.cost.high": {
-    "en": "high",
-    "de": "hoch"
-  },
-  "settings.models.latency.fast": {
-    "en": "fast",
-    "de": "schnell"
-  },
-  "settings.models.latency.standard": {
-    "en": "standard",
-    "de": "normal"
-  },
-  "settings.models.latency.slow": {
-    "en": "slow",
-    "de": "langsam"
-  },
   "settings.models.hintConnectTitle": {
     "en": "Connect a model gateway to start",
     "de": "Verbinde ein Modell-Gateway, um zu starten"
@@ -2034,5 +1994,13 @@
   "settings.models.hintConnectBody": {
     "en": "Keiko works with your own models. Enter your gateway's address and key, or load a keiko.config.json. Keys stay on this computer.",
     "de": "Keiko arbeitet mit deinen eigenen Modellen. Gib Adresse und Schlüssel deines Gateways ein oder lade eine keiko.config.json. Schlüssel bleiben auf diesem Computer."
+  },
+  "settings.models.statusFailedNote": {
+    "en": "Not usable in chats until a check passes.",
+    "de": "Im Chat erst nutzbar, wenn eine Prüfung besteht."
+  },
+  "settings.models.detailSomeFailed": {
+    "en": "One or more models failed their check. The others keep working; the failed row says what to do.",
+    "de": "Mindestens ein Modell hat seine Prüfung nicht bestanden. Die anderen laufen weiter; die betroffene Zeile sagt, was zu tun ist."
   }
 }

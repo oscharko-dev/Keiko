@@ -18,7 +18,9 @@ describe("settings tab translations", () => {
 
   it("interpolates named values in settings messages", () => {
     const { result } = renderHook(useSettingsTranslate);
-    expect(result.current("settings.models.activateAll", { count: 3 })).toBe("Activate 3 models");
+    expect(result.current("settings.models.moreActions", { model: "m-1" })).toBe(
+      "More actions for m-1",
+    );
   });
 
   // #4351: every closed outcome of the tool-calling check has one sentence per language, derived from

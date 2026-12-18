@@ -167,14 +167,17 @@
       }
       .sm-group {
         padding: 9px 14px 7px;
-        font: 600 11px var(--font-mono);
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
-        color: var(--fg-faint);
+        font: 500 12px var(--font-sans);
+        color: var(--fg-muted);
         background: var(--card);
       }
       .sm-group:first-child {
         border-radius: var(--radius-control) var(--radius-control) 0 0;
+      }
+      .sm-val {
+        justify-self: end;
+        font-size: 13px;
+        color: var(--fg-muted);
       }
       .sm-pick {
         position: relative;
@@ -408,7 +411,8 @@
                 <div>
                   <div class="sm-sec-t" data-copy="sec.roles">Model roles</div>
                   <div class="sm-sec-d" data-copy="sec.roles.d">
-                    One model per job, for every chat, Knowledge Pod and memory.
+                    Keiko uses these models automatically for every chat and every Knowledge Pod.
+                    You can't change them here yet.
                   </div>
                 </div>
               </div>
@@ -420,13 +424,10 @@
                   <div>
                     <div class="sm-name" data-copy="role.chat">Default for new chats</div>
                     <div class="sm-meta" data-copy="role.chat.d">
-                      New chats start with it. Every chat can switch.
+                      New chats start with the model you used last. Every chat can switch.
                     </div>
                   </div>
-                  <span class="sm-pick"
-                    ><span data-copy="role.chat.v">Last used</span><small>qwen3-32b</small
-                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
-                  ></span>
+                  <span class="sm-val" data-copy="role.chat.v">Last used chat model</span>
                 </div>
                 <div class="sm-row sm-row--role">
                   <span class="sm-ico"
@@ -435,16 +436,10 @@
                   <div>
                     <div class="sm-name" data-copy="role.emb">Embedding model</div>
                     <div class="sm-meta" data-copy="role.emb.d">
-                      Builds the search index of all 4 Knowledge Pods. Changing it re-indexes them.
+                      Builds the search index for every Knowledge Pod.
                     </div>
                   </div>
-                  <span class="sm-pick"
-                    >qwen3-embedding-8b<span
-                      class="chev ico"
-                      data-licon="chevron"
-                      data-size="14"
-                    ></span
-                  ></span>
+                  <span class="sm-val">qwen3-embedding-8b</span>
                 </div>
                 <div class="sm-row sm-row--role">
                   <span class="sm-ico"
@@ -453,16 +448,10 @@
                   <div>
                     <div class="sm-name" data-copy="role.rr">Reranker</div>
                     <div class="sm-meta" data-copy="role.rr.d">
-                      Orders found passages before Keiko answers. Applies to all pods at once.
+                      Sorts search hits by relevance before Keiko answers.
                     </div>
                   </div>
-                  <span class="sm-pick"
-                    >qwen3-reranker-8b<span
-                      class="chev ico"
-                      data-licon="chevron"
-                      data-size="14"
-                    ></span
-                  ></span>
+                  <span class="sm-val">qwen3-reranker-8b</span>
                 </div>
               </div>
             </div>
@@ -472,13 +461,13 @@
                 <div>
                   <div class="sm-sec-t" data-copy="sec.models">Models</div>
                   <div class="sm-sec-d" data-copy="sec.models.d">
-                    Activate a chat model once; Keiko checks it and remembers it across restarts.
+                    Activate a chat model once. Keiko checks it, remembers it and asks again only
+                    after an update or a changed connection.
                   </div>
                 </div>
-                <button class="c-btn c-btn--sm" data-copy="act.activateN">Activate 2 models</button>
               </div>
               <div class="sm-list sm-rel">
-                <div class="sm-group" data-copy="grp.chat">Chat · 3</div>
+                <div class="sm-group" data-copy="grp.chat">Chat</div>
                 <div class="sm-row">
                   <span class="sm-ico"
                     ><span class="ico" data-licon="llm" data-size="16"></span
@@ -486,7 +475,7 @@
                   <div>
                     <div class="sm-name">qwen3-32b</div>
                     <div class="sm-meta" data-copy="m1.meta">
-                      Tools · Structured output · 131k context
+                      Uses tools · Structured output · 131k context
                     </div>
                   </div>
                   <span class="sm-st sm-st--ok"
@@ -494,7 +483,8 @@
                     ><span data-copy="st.active">Active</span></span
                   >
                   <div class="sm-act">
-                    <button class="c-btn c-btn--sm" data-copy="act.check">Check again</button
+                    <button class="c-btn c-btn--sm c-btn--ghost" data-copy="act.check">
+                      Check again</button
                     ><button class="c-iconbtn" aria-label="More actions for qwen3-32b">
                       <span class="ico" data-licon="ellipsis" data-size="16"></span>
                     </button>
@@ -507,7 +497,7 @@
                   <div>
                     <div class="sm-name">gpt-oss-120b</div>
                     <div class="sm-meta" data-copy="m2.meta">
-                      Tools · Structured output · 131k context
+                      Uses tools · Structured output · 131k context
                     </div>
                   </div>
                   <span class="sm-st"
@@ -544,7 +534,7 @@
                     </button>
                   </div>
                 </div>
-                <div class="sm-group" data-copy="grp.emb">Embedding · 1</div>
+                <div class="sm-group" data-copy="grp.emb">Embedding</div>
                 <div class="sm-row">
                   <span class="sm-ico"
                     ><span class="ico" data-licon="embedding" data-size="16"></span
@@ -561,7 +551,7 @@
                   >
                   <div class="sm-act"></div>
                 </div>
-                <div class="sm-group" data-copy="grp.other">Other · 1</div>
+                <div class="sm-group" data-copy="grp.other">Other</div>
                 <div class="sm-row">
                   <span class="sm-ico"
                     ><span class="ico" data-licon="eye" data-size="16"></span
@@ -572,9 +562,9 @@
                       Reads text from scanned pages and images
                     </div>
                   </div>
-                  <span class="sm-st"
-                    ><span class="ico" data-licon="info" data-size="15"></span
-                    ><span data-copy="st.notchat">Not for chat</span></span
+                  <span class="sm-st sm-st--ok"
+                    ><span class="ico" data-licon="success" data-size="15"></span
+                    ><span data-copy="st.notchat">Ready</span></span
                   >
                   <div class="sm-act"></div>
                 </div>
@@ -673,7 +663,7 @@
                 <div>
                   <div class="sm-name">qwen3-32b</div>
                   <div class="sm-meta" data-copy="m1.meta">
-                    Tools · Structured output · 131k context
+                    Uses tools · Structured output · 131k context
                   </div>
                 </div>
                 <span class="sm-st sm-st--ok"
@@ -694,7 +684,7 @@
               <div class="c-menu sm-menu" role="menu">
                 <button class="c-menu-item" role="menuitem">
                   <span class="ico" data-licon="activity" data-size="15"></span
-                  ><span data-copy="menu.deep">Run a deep check</span></button
+                  ><span data-copy="menu.deep">Check thoroughly (takes longer)</span></button
                 ><button class="c-menu-item" role="menuitem">
                   <span class="ico" data-licon="copy" data-size="15"></span
                   ><span data-copy="menu.copy">Copy check report</span>
@@ -733,8 +723,7 @@
                 </div>
                 <div class="sm-detail-f">
                   <span data-copy="chk.foot"
-                    >Checked today at 13:02 · 131,072 tokens of context tested · cost medium · speed
-                    standard</span
+                    >Checked today at 13:02 · 131,072 tokens of context tested</span
                   >
                 </div>
               </div>
@@ -887,7 +876,7 @@
                 <div>
                   <div class="sm-name" data-copy="role.rr">Reranker</div>
                   <div class="sm-meta" data-copy="role.rr.none">
-                    Keiko orders found passages by its own search score.
+                    Keiko sorts search hits by its own search score.
                   </div>
                 </div>
                 <span class="sm-pick"
@@ -1028,6 +1017,10 @@
             <li>Accent soft for the one action that moves a model forward (Activate).</li>
             <li>Row actions beyond one live in the row menu, never as a second button.</li>
             <li>Labels say the step: Activate, Check again, Try again, Edit connection.</li>
+            <li>
+              No bulk action and no counts in headings: each row carries its own Activate, so the
+              page never shows a number a person has to ask about.
+            </li>
           </ul>
         </div>
         <p class="sm-cap">
@@ -1057,25 +1050,23 @@
             "act.editConn": "Verbindung bearbeiten",
             "sec.roles": "Modellrollen",
             "sec.roles.d":
-              "Ein Modell pro Aufgabe, für jeden Chat, jeden Knowledge Pod und das Gedächtnis.",
+              "Keiko nutzt diese Modelle automatisch für jeden Chat und jeden Knowledge Pod. Ändern kannst du sie hier noch nicht.",
             "role.chat": "Standard für neue Chats",
-            "role.chat.d": "Neue Chats starten damit. Jeder Chat kann wechseln.",
-            "role.chat.v": "Zuletzt verwendet",
+            "role.chat.d":
+              "Neue Chats starten mit dem Modell, das du zuletzt benutzt hast. Jeder Chat kann wechseln.",
+            "role.chat.v": "Zuletzt verwendetes Chat-Modell",
             "role.emb": "Embedding-Modell",
-            "role.emb.d":
-              "Baut den Suchindex aller 4 Knowledge Pods. Ein Wechsel indiziert sie neu.",
+            "role.emb.d": "Erstellt den Suchindex für jeden Knowledge Pod.",
             "role.rr": "Reranker",
-            "role.rr.d":
-              "Ordnet gefundene Passagen, bevor Keiko antwortet. Gilt sofort für alle Pods.",
+            "role.rr.d": "Sortiert Suchtreffer nach Relevanz, bevor Keiko antwortet.",
             "sec.models": "Modelle",
             "sec.models.d":
-              "Aktiviere ein Chat-Modell einmal; Keiko prüft es und merkt es sich über Neustarts hinweg.",
-            "act.activateN": "2 Modelle aktivieren",
-            "grp.chat": "Chat · 3",
-            "grp.emb": "Embedding · 1",
-            "grp.other": "Weitere · 1",
-            "m1.meta": "Tools · Strukturierte Ausgabe · 131k Kontext",
-            "m2.meta": "Tools · Strukturierte Ausgabe · 131k Kontext",
+              "Aktiviere ein Chat-Modell einmal. Keiko prüft es, merkt es sich und fragt erst nach einem Update oder einer geänderten Verbindung wieder.",
+            "grp.chat": "Chat",
+            "grp.emb": "Embedding",
+            "grp.other": "Weitere",
+            "m1.meta": "Nutzt Tools · Strukturierte Ausgabe · 131k Kontext",
+            "m2.meta": "Nutzt Tools · Strukturierte Ausgabe · 131k Kontext",
             "m3.meta": "Strukturierte Ausgabe · 131k Kontext · nur Chat, keine Tools",
             "m4.meta": "Rolle Embedding-Modell · 4.096 Dimensionen",
             "m5.meta": "Liest Text aus gescannten Seiten und Bildern",
@@ -1084,13 +1075,13 @@
             "st.active": "Aktiv",
             "st.inactive": "Nicht aktiv",
             "st.inuse": "In Gebrauch",
-            "st.notchat": "Nicht für Chat",
+            "st.notchat": "Bereit",
             "st.failed": "Prüfung fehlgeschlagen",
             "st.checking": "Wird geprüft …",
             "act.check": "Erneut prüfen",
             "act.activate": "Aktivieren",
             "act.retry": "Erneut versuchen",
-            "menu.deep": "Gründlich prüfen",
+            "menu.deep": "Gründlich prüfen (dauert länger)",
             "menu.copy": "Prüfbericht kopieren",
             "menu.deact": "Deaktivieren",
             "chk.chat": "Antwortet im Chat",
@@ -1098,12 +1089,11 @@
             "chk.json": "Strukturierte Ausgabe",
             "chk.img": "Bilder · nicht geprüft",
             "chk.pdf": "PDFs · nicht geprüft",
-            "chk.foot":
-              "Heute um 13:02 geprüft · 131.072 Tokens Kontext getestet · Kosten mittel · Tempo normal",
+            "chk.foot": "Heute um 13:02 geprüft · 131.072 Tokens Kontext getestet",
             "role.emb.run":
               "2 von 4 Pods werden mit bge-m3 neu indiziert. Bis alle fertig sind, antworten die Pods aus ihrem alten Index.",
             "act.pods": "Knowledge Pods öffnen",
-            "role.rr.none": "Keiko ordnet gefundene Passagen nach seiner eigenen Suchwertung.",
+            "role.rr.none": "Keiko sortiert Suchtreffer nach seiner eigenen Suchwertung.",
             "role.rr.off": "Aus",
             "hint.reidx.tt": "Indiziere 1 Knowledge Pod neu, um ihn wieder zu fragen",
             "hint.reidx.tx":

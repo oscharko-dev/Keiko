@@ -415,7 +415,7 @@ describe("SettingsPanel conversation eligibility badge (Issue #144 AC #3)", () =
     primeFetches([ocrVisionCapability("test-ocr-1")]);
     render(<SettingsPanel />);
     await waitFor(() => {
-      expect(screen.getByTestId("conv-elig-no")).toHaveTextContent(/^Not for chat$/);
+      expect(screen.getByTestId("conv-elig-no")).toHaveTextContent(/^Ready$/);
     });
     expect(modelRow("test-ocr-1")).toHaveTextContent(/reads text from scanned pages/i);
     expect(modelStatus("test-ocr-1")).not.toHaveAttribute("data-tone", "danger");
@@ -427,10 +427,10 @@ describe("SettingsPanel conversation eligibility badge (Issue #144 AC #3)", () =
     await waitFor(() => {
       expect(screen.getByTestId("embedding-elig-ok")).toBeInTheDocument();
     });
-    expect(screen.getByTestId("embedding-elig-ok")).toHaveTextContent(/^Available$/);
+    expect(screen.getByTestId("embedding-elig-ok")).toHaveTextContent(/^Ready$/);
     expect(modelStatus("test-embed-1")).not.toHaveAttribute("data-tone", "danger");
     expect(screen.queryByTestId("conv-elig-ok")).toBeNull();
-    expect(container.textContent ?? "").not.toContain("Chat ·");
+    expect(screen.queryByText(/^Chat$/)).toBeNull();
   });
 
   it("renders a positive 'Voice provider' badge for a configured voice provider (Issue #1557 AC4)", async () => {
@@ -502,7 +502,7 @@ describe("SettingsPanel chat-count uses the eligibility helper (Issue #144 AC #1
     ]);
     const { container } = render(<SettingsPanel />);
     await waitFor(() => {
-      expect(container.textContent ?? "").toContain("Chat · 2");
+      expect(screen.getAllByTestId("conv-elig-ok")).toHaveLength(2);
     });
     expect(container.textContent ?? "").toContain("5 models");
     expect(screen.getAllByTestId("conv-elig-ok")).toHaveLength(2);
@@ -892,7 +892,9 @@ describe("SettingsPanel gateway readiness checks", () => {
     });
     expect(screen.getAllByRole("button", { name: READINESS_ACTION })).toHaveLength(1);
     expect(screen.getAllByTestId(/^model-menu-/)).toHaveLength(1);
-    expect(await findRowMenuItem("Run a deep check", "test-chat-1")).toBeInTheDocument();
+    expect(
+      await findRowMenuItem("Check thoroughly (takes longer)", "test-chat-1"),
+    ).toBeInTheDocument();
     expect(screen.queryByTestId("model-menu-test-embed-1")).toBeNull();
   });
 
@@ -1032,7 +1034,10 @@ describe("SettingsPanel gateway readiness checks", () => {
     expect(screen.queryByTestId("capability-disagreements")).toBeNull();
   });
 
-  it("keeps the worst gateway verdict when a partial probe coexists with a failed model", async () => {
+  // Relocated 2026-12-18 (owner: red only for real errors): the worst verdict is never hidden. It sits
+  // on the failed model's own row, and the gateway row says that a model failed instead of claiming
+  // all is well; the gateway itself reads "Connected" because another model just answered through it.
+  it("keeps the worst verdict visible when a partial probe coexists with a failed model", async () => {
     primeFetches([
       chatCapability("test-chat-partial"),
       { ...chatCapability("test-chat-failed"), conversationReady: false },
@@ -1050,7 +1055,24 @@ describe("SettingsPanel gateway readiness checks", () => {
     fireEvent.click(buttons[0] as HTMLButtonElement);
 
     expectPassedChatCheck(await screen.findByLabelText("Verified capabilities"));
-    expect(gatewayStatus()).toHaveTextContent(/^Check failed$/);
+    expect(modelStatus("test-chat-failed")).toHaveAttribute("data-tone", "danger");
+    expect(modelRow("test-chat-failed")).toHaveTextContent(
+      /not usable in chats until a check passes/i,
+    );
+    expect(gatewayStatus()).toHaveTextContent(/^Connected$/);
+    expect(gatewayStatus().closest("li")).toHaveTextContent(
+      /one or more models failed their check/i,
+    );
+    expect(screen.queryByText(/Keiko can use the configured gateway models/i)).toBeNull();
+  });
+
+  it("reads the gateway as failed when no model works", async () => {
+    primeFetches([{ ...chatCapability("test-chat-failed"), conversationReady: false }]);
+    render(<SettingsPanel />);
+    await waitFor(() => {
+      expect(gatewayStatus()).toHaveTextContent(/^Check failed$/);
+    });
+    expect(gatewayStatus()).toHaveAttribute("data-tone", "danger");
   });
 
   it("preserves a failed local verdict while its retry is still running", async () => {
@@ -1091,7 +1113,7 @@ describe("SettingsPanel gateway readiness checks", () => {
     });
 
     render(<SettingsPanel />);
-    fireEvent.click(await findRowMenuItem("Run a deep check"));
+    fireEvent.click(await findRowMenuItem("Check thoroughly (takes longer)"));
 
     expect(await screen.findByTestId("capability-disagreements")).toHaveTextContent(
       /Context window: configured 4,096; verified 32,000/i,
@@ -1118,7 +1140,7 @@ describe("SettingsPanel gateway readiness checks", () => {
     });
 
     render(<SettingsPanel />);
-    fireEvent.click(await findRowMenuItem("Run a deep check"));
+    fireEvent.click(await findRowMenuItem("Check thoroughly (takes longer)"));
 
     expectPassedChatCheck(await screen.findByLabelText("Verified capabilities"));
     expect(screen.queryByTestId("capability-disagreements")).toBeNull();
@@ -1382,7 +1404,7 @@ describe("SettingsPanel gateway readiness checks", () => {
     );
 
     render(<SettingsPanel />);
-    fireEvent.click(await findRowMenuItem("Run a deep check"));
+    fireEvent.click(await findRowMenuItem("Check thoroughly (takes longer)"));
 
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent(/configure a gateway/i);
@@ -1691,7 +1713,7 @@ describe("SettingsPanel manual model activation", () => {
     runGatewayReadinessMock.mockResolvedValue(readyReport());
     render(<SettingsPanel />);
     expect(
-      await screen.findByText(/Activate a chat model once: Keiko checks it and remembers it/i),
+      await screen.findByText(/Activate a chat model once\. Keiko checks it, remembers it/i),
     ).toBeInTheDocument();
     // One inactive model needs no bulk action: its own row button is the activation.
     expect(screen.queryByTestId("model-activation-bar")).toBeNull();
@@ -1702,39 +1724,20 @@ describe("SettingsPanel manual model activation", () => {
     expect(runGatewayReadinessMock).toHaveBeenCalledWith("test-chat-1", undefined);
     expect(await screen.findByRole("button", { name: "Check again" })).toBeInTheDocument();
     expect(screen.getByTestId("conv-elig-ok")).toHaveTextContent(/^Active$/);
-    expect(screen.queryByRole("button", { name: /^Activate \d+ models$/ })).toBeNull();
   });
 
-  it("activates every inactive chat model one after another", async () => {
+  // Owner decision 2026-12-18: no bulk "activate N models" action. Each model row carries its own
+  // Activate, so the page never shows a count a person has to ask about.
+  it("activates models one row at a time, with no bulk action", async () => {
     primeFetches([
       chatCapability("first-chat"),
-      { ...chatCapability("second-chat"), conversationReady: true },
-      chatCapability("third-chat"),
-      embeddingCapability(),
+      chatCapability("second-chat"),
+      { ...chatCapability("failed-chat"), conversationReady: false },
     ]);
-    const pending: ((report: GatewayReadinessReport) => void)[] = [];
-    runGatewayReadinessMock.mockImplementation(
-      () =>
-        new Promise<GatewayReadinessReport>((resolve) => {
-          pending.push(resolve);
-        }),
-    );
     render(<SettingsPanel />);
-    fireEvent.click(await screen.findByRole("button", { name: /^Activate \d+ models$/ }));
-    await waitFor(() => {
-      expect(runGatewayReadinessMock).toHaveBeenCalledTimes(1);
-    });
-    expect(runGatewayReadinessMock).toHaveBeenLastCalledWith("first-chat", undefined);
-    pending.shift()?.({ ...readyReport(), modelId: "first-chat" });
-    await waitFor(() => {
-      expect(runGatewayReadinessMock).toHaveBeenCalledTimes(2);
-    });
-    expect(runGatewayReadinessMock).toHaveBeenLastCalledWith("third-chat", undefined);
-    pending.shift()?.({ ...readyReport(), modelId: "third-chat" });
-    await waitFor(() => {
-      expect(screen.queryByRole("button", { name: /^Activate \d+ models$/ })).toBeNull();
-    });
-    expect(runGatewayReadinessMock).toHaveBeenCalledTimes(2);
+    expect(await screen.findAllByRole("button", { name: "Activate" })).toHaveLength(2);
+    expect(screen.queryByTestId("model-activation-bar")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Activate .+ models?$/ })).toBeNull();
   });
 
   it("deactivates an activated model and offers Activate again", async () => {
@@ -1851,7 +1854,7 @@ describe("SettingsPanel model roles and calm states", () => {
       expect(screen.getByTestId("model-role-embedding")).toHaveTextContent(/^None$/);
     });
     expect(screen.getByTestId("model-role-reranker")).toHaveTextContent(/^Off$/);
-    expect(screen.getByText(/orders found passages by its own search score/i)).toBeInTheDocument();
+    expect(screen.getByText(/sorts search hits by its own search score/i)).toBeInTheDocument();
   });
 
   it("never paints a check that did not finish as a failure", async () => {

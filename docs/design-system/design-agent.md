@@ -38,5 +38,15 @@ take that role; Claude Code loads it as the project subagent
    mapping in [`messages.html#mapping`](../../design-system/messages.html#mapping). Red only for a
    failure, data loss or a security risk; a setup or usage state is a calm hint with a next step;
    only the error level tints its surface.
-9. **Evidence.** A UI pull request carries screenshots (light and dark, at least one German) and is
-   reviewed by an independent UI/UX reviewer before merge.
+9. **Self-explaining.** A person who opens the surface for the first time understands every label,
+   number, status and button without asking. A count says what it counts in its own words; a
+   button names its step; no two controls do the same thing. If a reviewer or the owner has to
+   ask "what is this?", the surface is wrong, not the reader: remove or rename it.
+10. **Calm for a long day.** People work in Keiko for eight to twelve hours. Coherent contrast in
+    light and dark (body text comfortably readable, never glaring), one quiet accent per surface,
+    few competing colours and weights, no flashing or attention-grabbing decoration. Nothing on
+    screen asks for attention unless the person has to act.
+11. **Evidence.** A UI pull request carries screenshots (light and dark, at least one German) and is
+    reviewed by an independent UI/UX reviewer before merge. That review answers two questions for
+    every element on the screenshots: would a first-time user need to ask what it means (rule 9),
+    and does it stay calm and easy on the eyes over a long session (rule 10)?

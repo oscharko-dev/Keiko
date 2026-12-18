@@ -8,7 +8,6 @@ import type {
   GatewayReadinessReport,
   ModelCapability,
 } from "@/lib/types";
-import { isConversationEligibleModel } from "@/lib/types";
 import { isCompleteRealtimeVoiceCapability } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import { isInconclusiveReadinessProbe } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { translate, type I18nTranslate as GlobalI18nTranslate } from "@/lib/i18n";
@@ -204,18 +203,4 @@ export function firstActionableProbeMessage(report: GatewayReadinessReport): str
       !(probe.name === "tool_calling" && probe.toolCallingOutcome !== undefined),
   );
   return issue?.warning ?? issue?.evidence;
-}
-
-export function inactiveChatModelIds(
-  models: readonly ModelCapability[],
-  readiness: Record<string, ReadinessRunState>,
-): readonly string[] {
-  return models
-    .filter(
-      (model) =>
-        isConversationEligibleModel(model) &&
-        readiness[model.id]?.status !== "running" &&
-        !chatReadinessPassed(readiness[model.id], model.conversationReady),
-    )
-    .map((model) => model.id);
 }

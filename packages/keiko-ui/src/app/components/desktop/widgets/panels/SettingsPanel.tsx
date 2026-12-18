@@ -845,24 +845,6 @@ export function SettingsPanel({
     await runModelReadinessCheck(modelId, deep, configGeneration, setReadinessLedger, t);
   }
 
-  // One model after another: an activation that persists a tool-calling proof advances the server
-  // generation, and a check started under the superseded generation would be discarded as stale.
-  // Each check starts only after the previous one settled, as a tail call rather than a loop.
-  async function activateFrom(
-    modelIds: readonly string[],
-    index: number,
-    generation: number,
-  ): Promise<void> {
-    const modelId = modelIds[index];
-    if (modelId === undefined || configGenerationRef.current !== generation) return;
-    await runModelReadinessCheck(modelId, false, generation, setReadinessLedger, t);
-    await activateFrom(modelIds, index + 1, generation);
-  }
-
-  async function handleActivateAll(modelIds: readonly string[]): Promise<void> {
-    await activateFrom(modelIds, 0, configGenerationRef.current);
-  }
-
   // Deactivation sends nothing to the provider. The remembered activation of this generation is
   // dropped with it, so the row reads "not activated" again and the Chat picker refreshes.
   async function handleDeactivate(modelId: string): Promise<void> {
@@ -936,9 +918,6 @@ export function SettingsPanel({
             onRetry={() => setReloadTick((tick) => tick + 1)}
             onRunReadiness={(modelId, deep) => {
               void handleRunReadiness(modelId, deep);
-            }}
-            onActivateAll={(modelIds) => {
-              void handleActivateAll(modelIds);
             }}
             onDeactivate={(modelId) => {
               void handleDeactivate(modelId);
