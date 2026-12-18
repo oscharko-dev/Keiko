@@ -507,6 +507,16 @@ describe("SettingsPanel chat-count uses the eligibility helper (Issue #144 AC #1
     expect(container.textContent ?? "").toContain("5 models");
     expect(screen.getAllByTestId("conv-elig-ok")).toHaveLength(2);
   });
+
+  it("names a single model in the singular", async () => {
+    primeFetches([chatCapability("test-chat-1")]);
+    const { container } = render(<SettingsPanel />);
+    await waitFor(() => {
+      expect(screen.getAllByTestId("conv-elig-ok")).toHaveLength(1);
+    });
+    expect(container.textContent ?? "").toContain("· 1 model ·");
+    expect(container.textContent ?? "").not.toContain("1 models");
+  });
 });
 
 describe("SettingsPanel Updates entry point (Issue #1696)", () => {

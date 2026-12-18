@@ -1779,6 +1779,10 @@
     "en": "The organization only allows access from approved IP addresses, and this computer's address is not on its list. Ask the organization's GitHub administrator to allow this computer's address, then verify again.",
     "de": "Die Organisation erlaubt den Zugriff nur von freigegebenen IP-Adressen, und die Adresse dieses Rechners steht nicht auf der Liste. Bitte den GitHub-Administrator der Organisation, die Adresse dieses Rechners freizugeben, und prüfe die Verbindung erneut."
   },
+  "settings.models.gatewayMetaOne": {
+    "en": "Self-hosted · 1 model · credentials stay on this computer",
+    "de": "Selbst gehostet · 1 Modell · Zugangsdaten bleiben auf diesem Computer"
+  },
   "settings.models.gatewayMeta": {
     "en": "Self-hosted · {count} models · credentials stay on this computer",
     "de": "Selbst gehostet · {count} Modelle · Zugangsdaten bleiben auf diesem Computer"

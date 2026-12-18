@@ -5,6 +5,7 @@
   display: grid;
   gap: var(--space-6);
   min-width: 0;
+  container: model-settings / inline-size;
 }
 
 .cmpSection {
@@ -218,14 +219,28 @@
   flex: 1;
 }
 
-@media (max-width: 720px) {
-  .cmpModelRow,
+/* The layout follows the Settings window, not the screen: a narrow window (its default size) keeps
+   the name readable and moves status and action onto a second line of the same row. */
+@container model-settings (max-width: 40rem) {
+  .cmpModelRow {
+    grid-template-columns: var(--space-7) minmax(0, 1fr) auto;
+    row-gap: var(--space-2);
+  }
+
+  .cmpModelRow > :nth-child(2) {
+    grid-column: 2 / -1;
+  }
+
+  .cmpModelRow > :nth-child(3) {
+    grid-column: 2;
+  }
+
   .cmpRoleRow {
     grid-template-columns: var(--space-7) minmax(0, 1fr);
   }
 
-  .cmpModelRow > :nth-child(n + 3) {
+  .cmpRoleRow > :nth-child(3) {
     grid-column: 2;
-    justify-content: flex-start;
+    text-align: left;
   }
 }

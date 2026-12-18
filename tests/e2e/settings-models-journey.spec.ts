@@ -80,6 +80,26 @@ test("Settings > Models: every control reaches the server and shows its result @
   await deactivateOnServer(request);
   const settings = await openModelSettings(page);
 
+  // The Settings window opens at its default size: every row name stays readable in full.
+  await expect(chatRow(settings)).toBeVisible();
+  // The default window is narrower than the 40rem breakpoint, so the narrow layout is the one
+  // this checks; if the default size ever grows, this line says so instead of passing quietly.
+  const listWidth = await settings
+    .locator("[data-model-row]")
+    .first()
+    .evaluate((row) => row.parentElement?.getBoundingClientRect().width ?? 0);
+  expect(listWidth).toBeGreaterThan(0);
+  expect(listWidth).toBeLessThan(640);
+  const clipped = await settings
+    .locator("[data-row-name]")
+    .evaluateAll((names) =>
+      names
+        .filter((name) => name.scrollWidth > name.clientWidth + 1)
+        .map((name) => name.textContent),
+    );
+  expect(await settings.locator("[data-row-name]").count()).toBeGreaterThan(3);
+  expect(clipped).toEqual([]);
+
   // Connection: the gateway is reachable and Edit connection opens the setup dialog.
   await expect(settings.getByTestId("gateway-status")).toBeVisible();
   await settings.getByRole("button", { name: "Edit connection" }).click();

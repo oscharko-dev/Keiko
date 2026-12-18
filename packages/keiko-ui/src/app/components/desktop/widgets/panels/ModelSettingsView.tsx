@@ -838,7 +838,9 @@ function RowFrame({
           <Glyph size={16} />
         </span>
         <div className={styles.cmpModelText}>
-          <div className={styles.cmpModelName}>{name}</div>
+          <div className={styles.cmpModelName} data-row-name="">
+            {name}
+          </div>
           <div className={styles.cmpModelMeta}>{meta}</div>
         </div>
         <StatusLabel status={status} testId={testId} innerTestId={innerTestId} />
@@ -1042,7 +1044,11 @@ function ConnectionSection({
         <RowFrame
           glyph={Icons.server}
           name={t("settings.models.gatewayTitle")}
-          meta={t("settings.models.gatewayMeta", { count: models.length })}
+          meta={
+            models.length === 1
+              ? t("settings.models.gatewayMetaOne")
+              : t("settings.models.gatewayMeta", { count: models.length })
+          }
           status={status}
           testId="gateway-status"
           actions={
@@ -1078,7 +1084,9 @@ function RoleRow({
           <Glyph size={16} />
         </span>
         <div className={styles.cmpModelText}>
-          <div className={styles.cmpModelName}>{name}</div>
+          <div className={styles.cmpModelName} data-row-name="">
+            {name}
+          </div>
           <div className={styles.cmpModelMeta}>{meta}</div>
         </div>
         <span className={styles.cmpRoleValue} data-testid={testId}>
