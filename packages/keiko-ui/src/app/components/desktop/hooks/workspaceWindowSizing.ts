@@ -3,16 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { WIN_TYPES } from "../windows/WindowsRegistry";
 import type { AppWindow, SnapPrev } from "../windows/types";
-import { fitInitialWindowSize } from "./workspaceActions";
 import type { ViewportWorld } from "./useWorkspace.types";
+import { viewportOf } from "./workspaceArrangement";
 import { clampWorkspaceWindowOrigin } from "../windowRecovery";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
-
-export interface AutomaticWindowSizing {
-  readonly geometries: RefObject<Map<string, SnapPrev>>;
-  readonly remember: (window: AppWindow) => void;
-  readonly retire: () => void;
-}
 
 function geometryOf(window: AppWindow): SnapPrev {
   const { x, y, w, h } = window;
@@ -26,65 +20,6 @@ function sameGeometry(window: AppWindow, previous: SnapPrev): boolean {
     window.w === previous.w &&
     window.h === previous.h
   );
-}
-
-function retainsAutomaticGeometry(window: AppWindow, previous: SnapPrev): boolean {
-  return !window.max && window.minimized !== true && sameGeometry(window, previous);
-}
-
-/** Only this session's new local frames remain automatic until a human changes their geometry. */
-export function useAutomaticWindowSizing(
-  windows: readonly AppWindow[] | null,
-): AutomaticWindowSizing {
-  const geometries = useRef(new Map<string, SnapPrev>());
-  const remember = useCallback((window: AppWindow): void => {
-    geometries.current.set(window.id, geometryOf(window));
-  }, []);
-  const retire = useCallback((): void => {
-    if (geometries.current.size === 0) return;
-    geometries.current.clear();
-    reportClientDiagnostic("Workspace automatic sizing retired for restored layout.", {
-      composerActivity: "workspace-window-sizing-retired",
-    });
-  }, []);
-  useEffect(() => {
-    const current = new Map(windows?.map((window) => [window.id, window]));
-    for (const [id, previous] of geometries.current) {
-      const window = current.get(id);
-      if (window === undefined || !retainsAutomaticGeometry(window, previous))
-        geometries.current.delete(id);
-    }
-  }, [windows]);
-  return useMemo(() => ({ geometries, remember, retire }), [remember, retire]);
-}
-
-/** Saved, synchronized and manually sized frames retain the ordinary canvas recovery contract. */
-export function fitAutomaticWindow(
-  window: AppWindow,
-  viewport: ViewportWorld,
-  geometries: Map<string, SnapPrev>,
-): AppWindow | undefined {
-  const previous = geometries.get(window.id);
-  if (previous === undefined) return undefined;
-  if (!retainsAutomaticGeometry(window, previous)) {
-    geometries.delete(window.id);
-    return undefined;
-  }
-  const size = fitInitialWindowSize({ ...window, min: WIN_TYPES[window.type].min }, viewport);
-  const fitted = {
-    ...window,
-    ...size,
-    x: viewport.x + Math.max(16, Math.min(window.x - viewport.x, viewport.w - size.w - 16)),
-    y: viewport.y + Math.max(16, Math.min(window.y - viewport.y, viewport.h - size.h - 16)),
-  };
-  if (sameGeometry(fitted, previous)) return window;
-  if (fitted.w === window.w && fitted.h === window.h) {
-    reportClientDiagnostic("Workspace window position fitted to available space.", {
-      composerActivity: "workspace-viewport-fitted",
-    });
-  }
-  geometries.set(window.id, geometryOf(fitted));
-  return fitted;
 }
 
 /** A display-only frame for a stored window, valid while the stored frame is unchanged. */
@@ -199,18 +134,6 @@ function isHiddenWindow(window: AppWindow): boolean {
   return window.max || window.minimized === true;
 }
 
-function worldViewport(
-  size: { readonly w: number; readonly h: number },
-  view: { readonly x: number; readonly y: number; readonly zoom: number },
-): ViewportWorld {
-  return {
-    x: -view.x / view.zoom,
-    y: -view.y / view.zoom,
-    w: size.w / view.zoom,
-    h: size.h / view.zoom,
-  };
-}
-
 function mergeFits(
   current: ReadonlyMap<string, DisplayFit>,
   ids: readonly string[],
@@ -260,11 +183,11 @@ function useStrandedWindowReport(): (count: number) => void {
 }
 
 /**
- * Display fits are computed only at three moments: layout restore, workspace resize (every
- * window), and when a window reappears (un-minimized or un-maximized, that window only). Pan and
- * zoom never recompute them, so a window the person deliberately panned below the fold stays put.
- * A resize, such as moving the browser to another monitor, never changes the stored layout: a
- * window it strands is only shown within reach until the workspace is large enough again (#4587).
+ * Display fits are computed when a layout is restored and when a window reappears (un-minimized or
+ * un-maximized, that window only). Pan and zoom never recompute them, so a window the person
+ * deliberately panned below the fold stays put. A workspace resize scales the arrangement as a
+ * whole (workspaceArrangement.ts) and corrects no window on its own, which would push it over its
+ * neighbours (#4756); it only refreshes the fits that are already shown.
  */
 export function useDisplayFittedWindows(
   wsRef: RefObject<HTMLElement | null>,
@@ -273,17 +196,20 @@ export function useDisplayFittedWindows(
 ): readonly AppWindow[] | null {
   const [fits, setFits] = useState<ReadonlyMap<string, DisplayFit>>(new Map());
   const size = useObservedSize(wsRef);
-  const latest = useRef({ windows, view, size });
-  latest.current = { windows, view, size };
+  const latest = useRef({ windows, view, size, fits });
+  latest.current = { windows, view, size, fits };
   const hidden = useRef(new Map<string, boolean>());
+  const restoreFitted = useRef(false);
   const reportStranded = useStrandedWindowReport();
   const restored = windows !== null;
   useEffect(() => {
-    const { windows: current, view: v } = latest.current;
+    const { windows: current, view: v, fits: shown } = latest.current;
     if (current === null || size.w <= 0 || size.h <= 0) return;
-    const vp = worldViewport(size, v);
-    reportStranded(countStrandedWindows(current, vp));
-    setFits(computeDisplayFits(current, vp, v.zoom, RECOVER_STRANDED));
+    const vp = viewportOf(size, v);
+    const subject = restoreFitted.current ? current.filter((w) => shown.has(w.id)) : current;
+    restoreFitted.current = true;
+    reportStranded(countStrandedWindows(subject, vp));
+    setFits(computeDisplayFits(subject, vp, v.zoom, RECOVER_STRANDED));
   }, [size, restored, reportStranded]);
   useEffect(() => {
     if (windows === null) return;
@@ -292,7 +218,7 @@ export function useDisplayFittedWindows(
     const reappeared = windows.filter((w) => previous.get(w.id) === true && !isHiddenWindow(w));
     const { size: s, view: v } = latest.current;
     if (reappeared.length === 0 || s.w <= 0 || s.h <= 0) return;
-    const next = computeDisplayFits(reappeared, worldViewport(s, v), v.zoom, RECOVER_STRANDED);
+    const next = computeDisplayFits(reappeared, viewportOf(s, v), v.zoom, RECOVER_STRANDED);
     setFits((current) =>
       mergeFits(
         current,
