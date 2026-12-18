@@ -1164,6 +1164,9 @@ async function settleFailedFlush(
   for (const entry of group) {
     if (hasEveryVector(batch.vectors, entry)) {
       results.push(documentResultFrom(batch.vectors, entry.documentId));
+      // The gateway answered for this document, which resets the breaker when the group settles.
+      outage.counted = 0;
+      outage.failedCalls = 0;
     } else if (fatal.length > 0 || transientOnly || cancellationRequested(state)) {
       const shared = fatal.length === 0;
       const errors = shared ? batch.errors : fatal;
