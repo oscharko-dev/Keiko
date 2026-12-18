@@ -5613,6 +5613,83 @@
         "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4795#7812644072",
         "rationale": "On 2026-12-17 the repository owner ordered 1.5.18 as the dependency bundle together with the non-memory findings of #4795, the slow cold start pairing fix #4801, the slow first Git start #4805 and the release recovery #4804. Later the same day the owner added the PDF indexing fix #4834 and ordered that the interface no longer offer a way to switch memory on. The entry is approved under the owner's standing release mandate of the same day; the owner did not read it line by line. The WMI client proof of #4795 stays open for a real Windows run. The release pull request merges only after the required checks pass on its exact head with no open review conversation; the protected dev checks and the exact-commit release workflow govern publication."
       }
+    },
+    {
+      "packageName": "@oscharko-dev/keiko",
+      "distTag": "latest",
+      "registry": "https://registry.npmjs.org/",
+      "publishGates": [
+        "version-consistency",
+        "publish-manifests",
+        "release-impact",
+        "workspace-supply-chain",
+        "package-surface",
+        "qi-supply-chain",
+        "install-smoke"
+      ],
+      "portableRuntimeArtifactContract": {
+        "programEpic": 1944,
+        "parentEpic": 1942,
+        "issue": 1948,
+        "stagingOnly": true,
+        "signingScope": "evaluation",
+        "targets": ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"]
+      },
+      "id": "2026-12-18-keiko-1.5.19-first-start-and-hidden-surfaces",
+      "packageVersion": "1.5.19",
+      "releaseTag": "v1.5.19",
+      "supportedFrom": [
+        "0.2.0",
+        "1.5.0",
+        "1.5.1",
+        "1.5.2",
+        "1.5.3",
+        "1.5.4",
+        "1.5.5",
+        "1.5.6",
+        "1.5.7",
+        "1.5.8",
+        "1.5.9",
+        "1.5.10",
+        "1.5.11",
+        "1.5.12",
+        "1.5.13",
+        "1.5.14",
+        "1.5.15",
+        "1.5.16",
+        "1.5.17",
+        "1.5.18"
+      ],
+      "releaseNoteCategory": "fixes",
+      "releaseNotePriority": "normal",
+      "userVisibleChange": "behavioral",
+      "userVisibleSummary": "Keiko no longer preselects a folder that holds its own .keiko and never works inside its own data folders. A first start without a model or repository shows calm setup hints. MemoriaViva, the Prompt Enhancer, Quality Intelligence and Figma Snapshot are hidden, and Keiko uses no memory while MemoriaViva is hidden.",
+      "internalOnly": false,
+      "observableImpact": true,
+      "defaultPatchNotes": true,
+      "affectedStateStores": [],
+      "stateImpact": [],
+      "userActionRequired": false,
+      "remediation": "no-action-required",
+      "oneClickEligible": true,
+      "releaseNoteBullets": [
+        "First start: Keiko no longer preselects a folder that contains its own .keiko, such as the npm folder or a project where you ran keiko start. You choose the project yourself, and that folder stays usable. Keiko's own data folders are never used as a workspace. #4847",
+        "First start: without a model or a repository, Chat and the Coding Workbench show calm setup hints with a direct action instead of errors. Real failures still show as errors. #4848",
+        "Memory: MemoriaViva is hidden, and Keiko uses no memory on any path while it is hidden, also if you had switched memory on before. Your stored memories stay untouched. #4846",
+        "Interface: the Prompt Enhancer, Quality Intelligence and Figma Snapshot are hidden until each is offered again. Their windows in a saved layout are not restored. #4846",
+        "Sidebar: the Files and outline launchers sit together, with a badge for open windows.",
+        "README: the Windows caveat is gone, and the README, the security boundaries and the Trust overview describe how OpenCode is bounded.",
+        "Releases: a publish reuses the pull request's macOS qualifications of the identical tree, and the Windows install smokes run in parallel. #4804 #4855",
+        "Dependencies: @types/node, rolldown and @testing-library/user-event move to their reviewed versions. #4845"
+      ],
+      "review": {
+        "status": "reviewed",
+        "reviewer": "release-owner",
+        "reviewedAt": "2026-12-18",
+        "humanApproved": true,
+        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4850#7841781707",
+        "rationale": "On 2026-12-18 the repository owner ordered 1.5.19 as one release pull request: the Dependabot updates of #4845, deployments recorded only for real publishes, the README and security boundaries, the publish reuse of the pull request's macOS qualifications (#4804), the parallel Windows smokes (#4855), the paired-baseline runbook rule (#4852), the hidden surfaces including MemoriaViva with memory switched off on the server (#4846), first start (#4847, #4848), the instrument register (#4858) and the release lab Tier 1 (#4857). Every series was audited independently before its push. The owner froze the scope the same day. The entry is approved under the owner's standing release mandate; the owner did not read it line by line. The release pull request merges only after the required checks pass on its exact head with no open review conversation."
+      }
     }
   ]
 }
