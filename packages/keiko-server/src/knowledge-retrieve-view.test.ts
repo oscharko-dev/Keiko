@@ -5,7 +5,11 @@ import { describe, expect, it } from "vitest";
 
 import type { SearchOutcome } from "@oscharko-dev/keiko-local-knowledge";
 
-import { searchUnavailable, validatedExcerpt } from "./knowledge-retrieve-view.js";
+import {
+  searchUnavailable,
+  snapshotReferences,
+  validatedExcerpt,
+} from "./knowledge-retrieve-view.js";
 
 const SECRET = "Zq7Lm2Vx9Rt4Kp8Wn3Hd6Ys1";
 const redact = (value: string): string => value.replaceAll(SECRET, "[REDACTED]");
@@ -80,5 +84,23 @@ describe("searchUnavailable", () => {
     expect(searchUnavailable({ outcomes: [outcome(0, "no-vectors")], denseConfigured: true })).toBe(
       false,
     );
+  });
+});
+
+// Audit of #4831: the search runs over the pods' current index, so it can find a passage of a
+// document the turn's snapshot does not hold; such a passage never reaches the model.
+describe("snapshotReferences", () => {
+  it("keeps only passages of documents in the turn's snapshot", () => {
+    const passage = (documentId: string): SearchOutcome["references"][number] =>
+      ({ citation: { documentId } }) as unknown as SearchOutcome["references"][number];
+    const kept = snapshotReferences(
+      [{ documentId: "doc-a" }, { documentId: "doc-b" }],
+      [passage("doc-a"), passage("doc-outside"), passage("doc-b")],
+    );
+    expect(kept.map((reference) => String(reference.citation.documentId))).toEqual([
+      "doc-a",
+      "doc-b",
+    ]);
+    expect(snapshotReferences([], [passage("doc-a")])).toEqual([]);
   });
 });

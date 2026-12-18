@@ -22,8 +22,10 @@ function openedTurn(
   const turn = createKnowledgeRetrievalTurn();
   const readout = knowledgeCitationReadout(turn);
   readout.open(base);
-  for (const name of passages)
+  for (const name of passages) {
     citationNumberFor(turn, { passageId: name, reference: reference(name) });
+    turn.delivered.add(name);
+  }
   return readout;
 }
 
@@ -44,6 +46,19 @@ describe("citableReferencesFor", () => {
     expect(citable[1]).toBeUndefined();
     expect(citable[2]).toBeUndefined();
     expect(citable[3]?.chunkId).toBe("s1");
+  });
+
+  // Audit of #4831: a number reserved for a result that never reached the model named its passage.
+  it("attaches no passage under a number whose result never reached the model", () => {
+    const turn = createKnowledgeRetrievalTurn();
+    const readout = knowledgeCitationReadout(turn);
+    readout.open(1);
+    citationNumberFor(turn, { passageId: "s1", reference: reference("s1") });
+    citationNumberFor(turn, { passageId: "s2", reference: reference("s2") });
+    turn.delivered.add("s2");
+    const citable = citableReferencesFor([reference("p1")], readout);
+    expect(citable[1]).toBeUndefined();
+    expect(citable[2]?.chunkId).toBe("s2");
   });
 
   it("attaches no passage when a prompt numbered past the passages' base", () => {

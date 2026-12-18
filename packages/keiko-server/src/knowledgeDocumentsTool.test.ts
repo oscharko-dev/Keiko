@@ -1987,6 +1987,23 @@ describe("in-turn follow-up search over the attached Pods (#4799)", () => {
     expect(refused.nextStep).toMatch(/used up/u);
   });
 
+  // Audit of #4831: side-by-side searches of one round each passed the budget check before any
+  // of them counted.
+  it("holds the budget for searches that run side by side", async () => {
+    const f = await fixture();
+    const turn = createKnowledgeRetrievalTurn();
+    turn.searches = KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX - 1;
+
+    const results = await Promise.all([
+      retrieve(f, "Schadenmeldungen telefonisch erfasst", turn),
+      retrieve(f, "Bearbeitung innerhalb von Minuten abgeschlossen", turn),
+    ]);
+
+    expect(results.filter((result) => result.outcome === "succeeded")).toHaveLength(1);
+    expect(results.filter((result) => result.reason === "retrieval-budget-spent")).toHaveLength(1);
+    expect(turn.inFlight).toBe(0);
+  });
+
   it("says so in a closed signal when the documents hold nothing for the question", async () => {
     const f = await fixture();
 

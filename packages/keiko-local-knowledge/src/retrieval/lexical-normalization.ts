@@ -283,13 +283,32 @@ function ftsTokens(text: string): readonly string[] {
 // The share of a query's term groups that a passage contains, in [0, 1] (#4798). A group counts
 // when any of its alternatives is one of the passage's own index terms or one of the tokens the
 // keyword index makes of the passage's text, the same terms keyword search matched. With weights
-// (see `lexicalGroupWeight`), a passage covers the weighted share of the groups it holds when that
-// is more than its share of groups, so a rare identifier is never outvoted by common words. A query
-// without term groups gives 1.
+// (see `LexicalCoverageWeights`), a passage covers the largest of three shares: its share of the
+// groups, its weighted share of the question, and how close the groups it holds come to singling
+// out one passage of the scope. A query without term groups gives 1.
+//
+// The third share is what keeps a specific reference from being outvoted by a long question
+// (#4831 measurement): a passage whose held terms are together as rare as a term only one passage
+// of the scope holds is identified by them, so its keyword evidence is complete however many other
+// words the question has. Under the usual independence assumption the inverse document
+// frequencies of the held terms add up, so one identifier and a combination of moderately rare
+// words reach that bar alike; a passage sharing one common word of the question stays far below.
+// That share is scaled by how much of the question the scope's words can express at all: what the
+// question says in words no passage holds no passage explains, so a lone word shared with a
+// question phrased unlike the pod stays a small part of it.
+export interface LexicalCoverageWeights {
+  /** Each term group's weight, in the order of the groups; see `lexicalGroupWeight`. */
+  readonly groups: readonly number[];
+  /** The weight of a term only one passage of the scope holds: `lexicalGroupWeight(1, rows)`. */
+  readonly identifying: number;
+  /** The summed weight of the groups no passage of the scope holds. */
+  readonly absent: number;
+}
+
 export function lexicalGroupCoverage(
   text: string,
   groups: readonly LexicalQueryTermGroup[],
-  weights?: readonly number[],
+  weights?: LexicalCoverageWeights,
 ): number {
   if (groups.length === 0) return 1;
   const terms = new Set([...indexTermsForText(text), ...ftsTokens(text)]);
@@ -297,16 +316,18 @@ export function lexicalGroupCoverage(
   let matchedWeight = 0;
   let totalWeight = 0;
   groups.forEach((group, index) => {
-    const weight = weights?.[index] ?? 1;
+    const weight = weights?.groups[index] ?? 1;
     totalWeight += weight;
     if (!group.terms.some((term) => terms.has(term))) return;
     matchedGroups += 1;
     matchedWeight += weight;
   });
   const share = matchedGroups / groups.length;
-  // Specificity only ever raises coverage: one equal vote per group stays its floor, so a passage
-  // holding most of the question's words keeps the share the reviewed ranking gives it (#4798).
-  return totalWeight > 0 ? Math.max(share, matchedWeight / totalWeight) : share;
+  if (weights === undefined || totalWeight <= 0) return share;
+  const expressible = Math.max(0, 1 - weights.absent / totalWeight);
+  const identified =
+    weights.identifying > 0 ? Math.min(1, matchedWeight / weights.identifying) * expressible : 0;
+  return Math.max(share, matchedWeight / totalWeight, identified);
 }
 
 /**

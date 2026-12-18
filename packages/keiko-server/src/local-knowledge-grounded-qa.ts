@@ -2991,11 +2991,13 @@ function logScopedCitationReconciliation(
 function lexicalRankingMetadata(diagnostics: ScopedGroundedResult["retrievalDiagnostics"]): {
   readonly lexicalCandidateCount?: number;
   readonly lexicalPartialCoverageCount?: number;
+  readonly lexicalCoverageWeightsDegraded?: boolean;
 } {
   if (diagnostics === undefined) return {};
   return {
     lexicalCandidateCount: diagnostics.lexicalCandidateCount,
     lexicalPartialCoverageCount: diagnostics.lexicalPartialCoverageCount,
+    lexicalCoverageWeightsDegraded: diagnostics.lexicalCoverageWeightsDegraded,
   };
 }
 

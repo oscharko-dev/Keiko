@@ -14,6 +14,8 @@ export interface CitablePassage {
 
 export interface KnowledgeRetrievalTurn {
   searches: number;
+  /** Searches admitted and still running; they count against the budget until they settle. */
+  inFlight: number;
   emptyStreak: number;
   readonly seen: Set<string>;
   /**
@@ -24,10 +26,23 @@ export interface KnowledgeRetrievalTurn {
   citationBase: number | undefined;
   /** Returned passages in marker order: marker `citationBase + position + 1`. */
   readonly citable: CitablePassage[];
+  /**
+   * The passages whose result reached the model. A number is reserved when a result is built, so
+   * side-by-side searches never share one, but only a delivered passage is cited under it.
+   */
+  readonly delivered: Set<string>;
 }
 
 export function createKnowledgeRetrievalTurn(): KnowledgeRetrievalTurn {
-  return { searches: 0, emptyStreak: 0, seen: new Set(), citationBase: undefined, citable: [] };
+  return {
+    searches: 0,
+    inFlight: 0,
+    emptyStreak: 0,
+    seen: new Set(),
+    citationBase: undefined,
+    citable: [],
+    delivered: new Set(),
+  };
 }
 
 /**
@@ -53,8 +68,8 @@ export interface KnowledgeCitationReadout {
   readonly open: (count: number) => void;
   /** The count passages are numbered after; undefined until a prompt opened the turn. */
   readonly base: () => number | undefined;
-  /** Every passage returned so far, in marker order. */
-  readonly references: () => readonly RetrievalReference[];
+  /** Every numbered passage in marker order; undefined where its result never reached the model. */
+  readonly references: () => readonly (RetrievalReference | undefined)[];
 }
 
 export function knowledgeCitationReadout(turn: KnowledgeRetrievalTurn): KnowledgeCitationReadout {
@@ -63,14 +78,17 @@ export function knowledgeCitationReadout(turn: KnowledgeRetrievalTurn): Knowledg
       turn.citationBase ??= count;
     },
     base: (): number | undefined => turn.citationBase,
-    references: (): readonly RetrievalReference[] => turn.citable.map((entry) => entry.reference),
+    references: (): readonly (RetrievalReference | undefined)[] =>
+      turn.citable.map((entry) =>
+        turn.delivered.has(entry.passageId) ? entry.reference : undefined,
+      ),
   };
 }
 
 /**
  * The references an answer's markers resolve against: the prompt's own references under their
  * numbers, then every follow-up passage under the number it was given. Numbers between the two name
- * nothing. A prompt that numbered past the passages' base keeps its own references only: which of
+ * nothing, as does the number of a passage the model never received. A prompt that numbered past the passages' base keeps its own references only: which of
  * the two a marker there names is ambiguous, so no passage attaches (fail closed).
  */
 export function citableReferencesFor(
@@ -82,7 +100,8 @@ export function citableReferencesFor(
   if (base === undefined || added.length === 0 || sent.length > base) return sent;
   const citable: RetrievalReference[] = [...sent];
   added.forEach((reference, position) => {
-    citable[base + position] = reference;
+    // A number whose passage never reached the model names nothing.
+    if (reference !== undefined) citable[base + position] = reference;
   });
   return citable;
 }

@@ -42,13 +42,24 @@ export const FOLLOW_UP_SEARCH_SPENT_INSTRUCTION =
   "No further search is possible. Answer now from the citations above; do not reply with a SEARCH line.";
 
 const SEARCH_LINE = /^search\s*:\s*(.+)$/iu;
-const EMPHASIS = /^[*_`]+|[*_`]+$/gu;
-const WRAPPING_QUOTES = /^["'`„“”«»]+|["'`„“”«»]+$/gu;
+const EMPHASIS = new Set(["*", "_", "`"]);
+const WRAPPING_QUOTES = new Set(['"', "'", "`", "„", "“", "”", "«", "»"]);
 
 const SEARCH_SHAPED = /^search\s*:/iu;
 
+// Strips runs of `marks` from both ends in one pass over the text. A model reply is hostile input,
+// so this never backtracks: an end-anchored regex over a long run of marks takes quadratic time.
+function trimMarks(text: string, marks: ReadonlySet<string>): string {
+  const chars = Array.from(text);
+  let start = 0;
+  let end = chars.length;
+  while (start < end && marks.has(chars[start] ?? "")) start += 1;
+  while (end > start && marks.has(chars[end - 1] ?? "")) end -= 1;
+  return chars.slice(start, end).join("");
+}
+
 function searchLine(text: string): string {
-  return text.trim().replace(EMPHASIS, "").trim();
+  return trimMarks(text.trim(), EMPHASIS).trim();
 }
 
 /** A reply that is one line asking for a search, whatever its words: it is never an answer. */
@@ -61,9 +72,8 @@ export function isFollowUpSearchShaped(text: string): boolean {
 export function parseFollowUpSearchRequest(text: string): string | undefined {
   const line = searchLine(text);
   if (line.includes("\n")) return undefined;
-  const words = SEARCH_LINE.exec(line.replace(/^(search\s*:)[*_]+/iu, "$1"))?.[1]
-    ?.replace(WRAPPING_QUOTES, "")
-    .trim();
+  const match = SEARCH_LINE.exec(line.replace(/^(search\s*:)[*_]+/iu, "$1"))?.[1];
+  const words = match === undefined ? undefined : trimMarks(match, WRAPPING_QUOTES).trim();
   if (words === undefined || words.length < 2) return undefined;
   return words.length > FOLLOW_UP_SEARCH_QUERY_MAX_CHARS ? undefined : words;
 }

@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0e269aaf255f05bedf580a340615d46193d1f7e47de9497b08ccdf8d7ae4c34f",
+    "catalogDigest": "ff7f69ea314d359533ddadc172ad58ca47f013672ab35a874477df937a6961cd",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -53536,8 +53536,8 @@
         "failureClasses": ["knowledge-citation-reconciliation"],
         "proofIds": ["search.answer.assessed.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/grounded-citation-log.ts:417",
-        "emitterSites": ["packages/keiko-server/src/grounded-citation-log.ts:484"]
+        "registrationSite": "packages/keiko-server/src/grounded-citation-log.ts:422",
+        "emitterSites": ["packages/keiko-server/src/grounded-citation-log.ts:489"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -53639,6 +53639,11 @@
           "lexicalPartialCoverageCount": {
             "type": "integer",
             "dataClass": "count",
+            "required": false
+          },
+          "lexicalCoverageWeightsDegraded": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
             "required": false
           },
           "followUpSearchAddedReferenceCount": {
@@ -53747,8 +53752,8 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/grounded-citation-log.ts:44",
         "emitterSites": [
-          "packages/keiko-server/src/grounded-citation-log.ts:279",
-          "packages/keiko-server/src/grounded-citation-log.ts:320"
+          "packages/keiko-server/src/grounded-citation-log.ts:284",
+          "packages/keiko-server/src/grounded-citation-log.ts:325"
         ]
       },
       {
@@ -53798,8 +53803,8 @@
         "failureClasses": ["knowledge-citation-reconciliation"],
         "proofIds": ["search.citations.support-settled.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/grounded-citation-log.ts:352",
-        "emitterSites": ["packages/keiko-server/src/grounded-citation-log.ts:395"]
+        "registrationSite": "packages/keiko-server/src/grounded-citation-log.ts:357",
+        "emitterSites": ["packages/keiko-server/src/grounded-citation-log.ts:400"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -124246,6 +124251,12 @@
                   "required": false
                 },
                 {
+                  "name": "lexicalCoverageWeightsDegraded",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "lexicalPartialCoverageCount",
                   "type": "integer",
                   "dataClass": "count",
@@ -148737,7 +148748,7 @@
     {
       "op": "search.answer.assessed",
       "category": "search",
-      "site": "packages/keiko-server/src/grounded-citation-log.ts:420",
+      "site": "packages/keiko-server/src/grounded-citation-log.ts:425",
       "package": "keiko-server"
     },
     {
@@ -148749,7 +148760,7 @@
     {
       "op": "search.citations.support-settled",
       "category": "search",
-      "site": "packages/keiko-server/src/grounded-citation-log.ts:355",
+      "site": "packages/keiko-server/src/grounded-citation-log.ts:360",
       "package": "keiko-server"
     },
     {

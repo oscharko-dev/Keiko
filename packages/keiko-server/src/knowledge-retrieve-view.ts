@@ -313,7 +313,8 @@ function queryOf(args: CatalogJsonObject): string | undefined {
 }
 
 function admitSearch(turn: KnowledgeRetrievalTurn): KnowledgeToolRead | undefined {
-  if (turn.searches >= KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX)
+  // Searches of one round run side by side: the running ones hold their place in the budget.
+  if (turn.searches + turn.inFlight >= KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX)
     return {
       data: { ...knowledgeToolFailure("retrieval-budget-spent").data, nextStep: NEXT_STEP.spent },
     };
@@ -332,6 +333,29 @@ export async function retrieveView(
   const turn = environment.context.knowledgeRetrievalTurn ?? createKnowledgeRetrievalTurn();
   const refused = admitSearch(turn);
   if (refused !== undefined) return refused;
+  turn.inFlight += 1;
+  try {
+    return await settledRetrieve(environment, turn, query);
+  } finally {
+    turn.inFlight -= 1;
+  }
+}
+
+// Passages only from documents of the turn's snapshot: a search runs over the pods' current index,
+// which can hold a document the person's selection or the turn's snapshot does not.
+export function snapshotReferences(
+  documents: readonly { readonly documentId: unknown }[],
+  references: readonly Reference[],
+): readonly Reference[] {
+  const inSnapshot = new Set(documents.map((document) => String(document.documentId)));
+  return references.filter((reference) => inSnapshot.has(String(reference.citation.documentId)));
+}
+
+async function settledRetrieve(
+  environment: KnowledgeToolEnvironment,
+  turn: KnowledgeRetrievalTurn,
+  query: string,
+): Promise<KnowledgeToolRead> {
   // The model's words may carry turn context; they reach the embedding model only redacted.
   const search = await searchGroups(environment, {
     store: environment.store,
@@ -342,13 +366,16 @@ export async function retrieveView(
   if (refusedForReindex(outcomes)) return knowledgeToolFailure("pods-need-reindex");
   // A failed search is not a search without evidence: it neither counts nor ends the searching.
   if (searchUnavailable(search)) return knowledgeToolFailure("retrieval-unavailable");
-  const references = fuseGroups(outcomes);
+  const references = snapshotReferences(environment.snapshot.documents, fuseGroups(outcomes));
   const projections: Projections = new Map();
   const items = references.map((reference) =>
     passageData(environment, reference, turn, projections),
   );
   const fresh = items.filter((item) => item.isNew === true).length;
-  const remaining = KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX - (turn.searches + 1);
+  const remaining = Math.max(
+    0,
+    KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX - (turn.searches + turn.inFlight),
+  );
   return {
     data: {
       outcome: "succeeded",
@@ -366,7 +393,10 @@ export async function retrieveView(
     confirmModelOperation: (): void => {
       turn.searches += 1;
       turn.emptyStreak = fresh === 0 ? turn.emptyStreak + 1 : 0;
-      for (const reference of references) turn.seen.add(passageId(reference));
+      for (const reference of references) {
+        turn.seen.add(passageId(reference));
+        turn.delivered.add(passageId(reference));
+      }
     },
     retrieveObservation: { newPassageCount: fresh, remainingSearchCount: remaining },
   };

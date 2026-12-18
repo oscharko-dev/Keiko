@@ -7,7 +7,7 @@
 //   * dim mismatch on adapter response → noEvidenceReason: "incompatible-embedding-identity"
 //   * citation fields (pageNumber / sectionPath / characterStart / characterEnd) carry through
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   CapsuleSetId,
@@ -2569,6 +2569,164 @@ describe("searchVectorsForScope — citation fields", () => {
     // Every word of the question is in the pod: only the identifier tells the passages apart.
     const ranks = await ranked("release checklist deployment review approval for QX7731");
     expect(ranks[0]).toBe("doc-identifier");
+  });
+
+  // Mac measurement of #4831: an identifier inside a whole question lost to passages holding a
+  // quarter of the pod's topical words, because its share of the question scaled its keyword
+  // evidence down to a third while dense search did not find it at all.
+  it("keeps a passage that an identifier singles out on top when other passages share the question's topical words", async () => {
+    const { store } = getFixture();
+    const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
+    const target = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-identifier-topical",
+      sourceId: "src-identifier-topical",
+      documentId: "doc-identifier",
+      text: "QX7731 signed off by finance",
+      chunkingOptions: flat,
+    });
+    const others: { readonly id: string; readonly topical: boolean }[] = [];
+    for (let index = 0; index < 80; index += 1) {
+      const topical = index < 20;
+      const seeded = await seedCapsuleWithVectors(store, {
+        capsuleId: "cap-identifier-topical",
+        sourceId: "src-identifier-topical",
+        documentId: `doc-other-${String(index)}`,
+        text: topical
+          ? `release checklist deployment review approval note ${String(index)}`
+          : `quarterly cafeteria menu and parking schedule ${String(index)}`,
+        skipCapsule: true,
+        skipSource: true,
+        unitId: `unit-other-${String(index)}`,
+        contentHash: (index % 10).toString().repeat(62) + String(index).padStart(2, "0"),
+        chunkingOptions: flat,
+      });
+      const chunk = seeded.chunkIds[0];
+      if (chunk === undefined) throw new Error("expected a seeded chunk");
+      others.push({ id: chunk, topical });
+    }
+    const targetChunk = target.chunkIds[0];
+    if (targetChunk === undefined) throw new Error("expected a seeded chunk");
+    // Dense search ranks every other passage above the identifier passage.
+    setChunkVector(store, target.capsuleId, targetChunk, vectorBlob(-1, 0));
+    for (const other of others) {
+      setChunkVector(
+        store,
+        target.capsuleId,
+        other.id,
+        other.topical ? vectorBlob(0.9, Math.sqrt(0.19)) : vectorBlob(0.5, Math.sqrt(0.75)),
+      );
+    }
+    const adapter = scriptedAdapter({
+      responder: (request): OpenAIEmbeddingOutcome =>
+        fixedQueryVectorOutcome(request, new Float32Array(vectorBlob(1, 0).buffer)),
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: [target.capsuleId] },
+      "which release checklist deployment review approval belongs to QX7731",
+      { topK: 10 },
+    );
+    const ranks = outcome.references.map((reference) => String(reference.citation.documentId));
+    expect(ranks.slice(0, 3)).toContain("doc-identifier");
+  });
+
+  // Audit of #4831: the keyword lane stopped reading pods once the first pods filled its budget, so
+  // a later pod's passage covering the whole question never reached the ranking.
+  it("reads every pod of the scope before it keeps the best keyword candidates", async () => {
+    const { store } = getFixture();
+    const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
+    const first = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-budget-first",
+      sourceId: "src-budget-first",
+      documentId: "doc-first-0",
+      text: "alpha note 0",
+      chunkingOptions: flat,
+    });
+    const firstChunks = [...first.chunkIds];
+    for (let index = 1; index < 20; index += 1) {
+      const seeded = await seedCapsuleWithVectors(store, {
+        capsuleId: "cap-budget-first",
+        sourceId: "src-budget-first",
+        documentId: `doc-first-${String(index)}`,
+        text: `alpha note ${String(index)}`,
+        skipCapsule: true,
+        skipSource: true,
+        unitId: `unit-first-${String(index)}`,
+        contentHash: (index % 10).toString().repeat(62) + String(index).padStart(2, "0"),
+        chunkingOptions: flat,
+      });
+      firstChunks.push(...seeded.chunkIds);
+    }
+    const second = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-budget-second",
+      sourceId: "src-budget-second",
+      documentId: "doc-whole-question",
+      text: "alpha bravo charlie delta echo foxtrot golf hotel together",
+      chunkingOptions: flat,
+    });
+    for (const chunk of firstChunks) {
+      setChunkVector(store, first.capsuleId, chunk, vectorBlob(0.9, Math.sqrt(0.19)));
+    }
+    const secondChunk = second.chunkIds[0];
+    if (secondChunk === undefined) throw new Error("expected a seeded chunk");
+    setChunkVector(store, second.capsuleId, secondChunk, vectorBlob(0, 1));
+    const adapter = scriptedAdapter({
+      responder: (request): OpenAIEmbeddingOutcome =>
+        fixedQueryVectorOutcome(request, new Float32Array(vectorBlob(1, 0).buffer)),
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: [first.capsuleId, second.capsuleId] },
+      "alpha bravo charlie delta echo foxtrot golf hotel",
+      { topK: 1 },
+    );
+    expect(outcome.references[0]?.citation.documentId).toBe("doc-whole-question");
+  });
+
+  // Audit of #4831: a refused statistics query silently dropped the whole keyword lane.
+  it("keeps the keyword lane and reports equal votes when the scope's term statistics cannot be read", async () => {
+    const { store } = getFixture();
+    const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
+    const seeded = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-weights-degraded",
+      sourceId: "src-weights-degraded",
+      documentId: "doc-partial",
+      text: "alpha appears here once",
+      chunkingOptions: flat,
+    });
+    const chunk = seeded.chunkIds[0];
+    if (chunk === undefined) throw new Error("expected a seeded chunk");
+    setChunkVector(store, seeded.capsuleId, chunk, vectorBlob(0, 1));
+    const adapter = scriptedAdapter({
+      responder: (request): OpenAIEmbeddingOutcome =>
+        fixedQueryVectorOutcome(request, new Float32Array(vectorBlob(1, 0).buffer)),
+    });
+    const db = store._internal.db;
+    const prepare = db.prepare.bind(db);
+    const spy = vi.spyOn(db, "prepare").mockImplementation((sql: string) => {
+      if (sql.startsWith("SELECT COUNT(*) AS n FROM chunk_lexical_fts")) {
+        throw new Error("statistics query refused");
+      }
+      return prepare(sql);
+    });
+    try {
+      const outcome = await searchVectorsForScope(
+        store,
+        adapter,
+        { capsuleIds: [seeded.capsuleId] },
+        "alpha bravo charlie delta echo foxtrot golf hotel",
+        { topK: 1 },
+      );
+      expect(outcome.diagnostics.lexicalIndex).toBe("available");
+      expect(outcome.diagnostics.lexicalCandidateCount).toBeGreaterThan(0);
+      expect(outcome.diagnostics.lexicalCoverageWeightsDegraded).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   // #4781: exact-term hits are ordered by how much of the question they cover, not by length.
