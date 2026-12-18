@@ -9,6 +9,7 @@ import { codingAppSessionAcknowledgement } from "@oscharko-dev/keiko-contracts/r
 import { deriveContextProfileFromCapability } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 import type { ModelCapability } from "@oscharko-dev/keiko-contracts";
 import { workspaceApiFixture } from "../../../../test-utils/workspace-api-fixture";
+import { INTERFACE_HIDDEN_WINDOW_TYPES } from "./interfaceOffer";
 import { WindowFrame } from "./WindowFrame";
 import { registerWindowRender, WIN_TYPES } from "./WindowsRegistry";
 import type { AppWindow } from "./types";
@@ -48,6 +49,7 @@ function captureHarness(): CaptureHarness {
       URLSearchParams,
       codingAppSessionAcknowledgement,
       deriveContextProfileFromCapability,
+      INTERFACE_HIDDEN_WINDOW_TYPES,
     },
   ) as CaptureHarness;
 }
