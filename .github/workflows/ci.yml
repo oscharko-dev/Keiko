@@ -1736,7 +1736,7 @@ jobs:
           exit 1
 
   cross-platform-smoke:
-    name: Cross-platform smoke (${{ matrix.os }})
+    name: Cross-platform smoke (${{ matrix.os }}${{ matrix.leg != 'full' && format(', {0}', matrix.leg) || '' }})
     # Roughly half of a run's weighted runner minutes (macOS bills 10x, Windows 2x). A change that
     # touches no code, manifest, lockfile, workflow or test cannot alter how the product builds and
     # installs on another operating system.
@@ -1753,6 +1753,16 @@ jobs:
         # the Windows leg for PRs that the trusted base-revision classifier has positively identified
         # as non-Windows-relevant. Every non-PR event receives the full fail-open matrix.
         os: ${{ fromJSON(needs.change-scope.outputs.cross-platform-os) }}
+        # Windows runs its two installable-package smokes (about 14 min each) as their own legs
+        # beside the full proof, so the slowest leg no longer runs them back to back (#4855). Every
+        # step runs exactly once per OS: the `full` leg owns everything except the smoke that an
+        # install leg owns on Windows. macOS keeps a single leg.
+        leg: [full, install, install-optional]
+        exclude:
+          - os: macos-latest
+            leg: install
+          - os: macos-latest
+            leg: install-optional
     runs-on: ${{ matrix.os }}
     # Healthy Windows legs took 27-43 min (2026-12-03/04) and a slow hosted runner runs every step
     # about 1.7x longer, so 45 min ended healthy work. Only Windows adds time for a cold toolchain install.
@@ -1783,10 +1793,12 @@ jobs:
       # macOS and Windows install their own optional native packages, so this typecheck is a
       # different proof than Core quality's Linux one and stays (#4810).
       - name: Typecheck the complete package graph
+        if: matrix.leg == 'full'
         run: npm run typecheck
       - name: Provision the approved USearch native runtime
         run: npm run provision:usearch
       - name: Verify local paths, timezone and runtime selection on this OS
+        if: matrix.leg == 'full'
         env:
           TZ: Europe/Berlin
         run: >-
@@ -1820,6 +1832,7 @@ jobs:
         timeout-minutes: 10
         run: npm run provision:smoke
       - name: Installable-package smoke (Issue #169 AC2 / #284 AC4 cross-platform)
+        if: (matrix.leg == 'install' && runner.os == 'Windows') || (matrix.leg == 'full' && runner.os != 'Windows')
         env:
           # Pack the dist already built by the steps above instead of re-running the Linux-oriented
           # `prepack` publish gate (arch-check / package-surface / supply-chain shell out to npx/npm
@@ -1828,43 +1841,44 @@ jobs:
           KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
         run: npm run smoke:install
       - name: Installable-package smoke with native optional dependencies
+        if: (matrix.leg == 'install-optional' && runner.os == 'Windows') || (matrix.leg == 'full' && runner.os != 'Windows')
         env:
           KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
         run: npm run smoke:install:optional
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.leg == 'full'
         with:
           dotnet-version: "8.0.x"
       - name: Verify the Windows portable handoff protocol fixture
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.leg == 'full'
         # KHP v3 uses Windows path semantics. Run the full plan suite on a genuine Windows host so
         # its native-consumer golden bytes cannot remain covered only by a skipped cross-host case.
         run: node node_modules/vitest/vitest.mjs run packages/keiko-server/src/update-portable-handoff-plan.test.ts packages/keiko-server/src/update-portable-handoff-receipts.test.ts
       - name: Verify Git executable Windows reparse containment
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.leg == 'full'
         # Direct execution is deliberate: Vitest exits zero when every selected test is skipped.
         # This smoke asserts the real host is Win32, creates a genuine directory junction, and calls
         # the production resolver, so the required Windows lane cannot pass without executing it.
         run: node scripts/__tests__/windows-git-reparse-smoke.mjs
       - name: Verify Windows workbench checkout binding
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.leg == 'full'
         # Git prints forward slashes on Windows. Exercise the production binding and restore
         # paths against real Git so a Linux-only test run cannot hide a broken Windows checkout.
         run: node node_modules/vitest/vitest.mjs run packages/keiko-server/src/task-workspace/local-checkout.test.ts
       - name: Verify the npm proxy userconfig custody on Windows
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.leg == 'full'
         # #4673: the install's proxy credential sits in an owner-private folder. Run Keiko's real DACL
         # and descriptor inspection, and have the bundled npm read the protected file, on a genuine
         # Windows host; the suite is skipped everywhere else.
         run: node node_modules/vitest/vitest.mjs run packages/keiko-verification/src/registryEgressUserconfig.windows.real.test.ts
       - name: Verify the browser opener's stdin handoff on Windows
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.leg == 'full'
         # ADR-0141: the pairing URL reaches the inbox PowerShell opener on standard input, never in
         # its arguments, and Windows writes no `file:` handoff page that a managed browser may refuse.
         # The real host runs the production program with `Start-Process` echoed instead of started.
         run: node node_modules/vitest/vitest.mjs run packages/keiko-security/src/windows-url-opener.windows.real.test.ts
       - name: Verify Windows path and watch pins
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.leg == 'full'
         # Each of these pins proves a Windows-only form (letter case, host separators, a watched
         # root that moves). On Linux and macOS the same code takes a branch where the pin is
         # trivially true, so only this lane can see the regression (#4068). Cases that create a
@@ -1878,7 +1892,7 @@ jobs:
           packages/keiko-server/src/editor/watch/workspaceWatchService.test.ts
           --testNamePattern '^(?!.*link)'
       - name: Verify recursive search suites on Windows
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.leg == 'full'
         # The walker, search, index, containment and Files suites under native separators, letter
         # case and reparse points (#4432). Each argument is a path filter, so a new suite of these
         # areas joins by its name. Directory aliases are junctions; file links use the runner's
@@ -1896,32 +1910,32 @@ jobs:
           packages/keiko-server/src/files
           packages/keiko-server/src/grounded-metadata-intake.test.ts
       - name: Smoke the Windows command spawn wrapper
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.leg == 'full'
         # #3350: on modern Node a `.cmd`/`.bat` target spawned with shell:false raises EINVAL, so
         # every agent `npm`/`npx` call would fail. This exercises the real cmd.exe wrapper against
         # an adversarial argument matrix on genuine Windows.
         timeout-minutes: 10
         run: node scripts/__tests__/windows-cmd-spawn-smoke.mjs
       - name: Install the pinned Windows runtime toolchain
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.leg == 'full'
         timeout-minutes: 30
         run: pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1
       - name: Verify productive native sources on Windows
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.leg == 'full'
         run: npm run check:native:windows
       - name: Smoke the Windows setup bootstrap
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.leg == 'full'
         # #2992: build the real Keiko-owned native setup bootstrap and exercise fresh install,
         # existing-install revalidation, launch failure, tamper rejection, and adversarial arguments.
         timeout-minutes: 20
         run: node scripts/__tests__/windows-setup-bootstrap-smoke.mjs
       - name: Restore the stock container access of the hosted Windows image
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.leg == 'full'
         shell: pwsh
         timeout-minutes: 5
         run: ./scripts/restore-hosted-windows-container-access.ps1
       - name: Qualify the selected Windows OpenCode through the shipping supervisor
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.leg == 'full'
         shell: pwsh
         timeout-minutes: 8
         # The installed, lockfile-pinned package is checked against its compiled approval.
