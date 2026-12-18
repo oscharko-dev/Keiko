@@ -34,6 +34,17 @@ function flagValue(argv, index, flag) {
   return value;
 }
 
+// On Windows `npx` is a .cmd file that only runs through cmd.exe, which would read these characters
+// as its own syntax; the grep is refused rather than quoted.
+const CMD_METACHARACTERS = /[&|<>^"%!\r\n]/u;
+
+function shellSafeGrep(value) {
+  if (CMD_METACHARACTERS.test(value)) {
+    throw new Error('--grep must not contain & | < > ^ " % ! or a line break');
+  }
+  return value;
+}
+
 export function splitArgs(argv) {
   const prepare = [];
   const run = { out: join(repoRoot, ".keiko-lab", "release"), grep: "@smoke" };
@@ -41,7 +52,7 @@ export function splitArgs(argv) {
     const argument = argv[index];
     if (argument === "--grep" || argument === "--out") {
       const value = flagValue(argv, index, argument);
-      if (argument === "--grep") run.grep = value;
+      if (argument === "--grep") run.grep = shellSafeGrep(value);
       else run.out = resolve(value);
       index += 1;
     } else {
@@ -158,6 +169,8 @@ function runPlaywright(run, jsonPath) {
     {
       cwd: repoRoot,
       stdio: "inherit",
+      // SECURITY-SHELL-OK: win32 only, to run npx.cmd; argv is fixed apart from --grep, which
+      // shellSafeGrep refuses when it holds a cmd.exe metacharacter.
       shell: process.platform === "win32",
       env: {
         ...process.env,

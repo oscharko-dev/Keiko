@@ -57,6 +57,10 @@ function validateSource(options) {
     if (options.source === undefined || !existsSync(options.source)) {
       throw new Error("--from tarball needs an existing .tgz path");
     }
+    // On Windows npm.cmd runs through cmd.exe, which would read these characters as its syntax.
+    if (/[&|<>^"%!\r\n]/u.test(options.source)) {
+      throw new Error("--from tarball path must not contain a cmd.exe metacharacter");
+    }
     return;
   }
   if (options.from === "npm") {
@@ -79,6 +83,8 @@ function run(command, args, cwd) {
   const result = spawnSync(command, args, {
     cwd,
     encoding: "utf8",
+    // SECURITY-SHELL-OK: win32 only, to run npm.cmd; the package name is a constant and a version
+    // or tarball path (no cmd.exe metacharacter) is validated before any command runs.
     shell: process.platform === "win32",
     timeout: INSTALL_TIMEOUT_MS,
   });
