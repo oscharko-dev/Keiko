@@ -11,7 +11,7 @@ Read first, every time:
 2. The reference page for the surface in `design-system/` (open the HTML; `ds-nav.js` lists every
    page). The Coding Workbench run transcript is `design-system/coding-workbench.html`.
 3. The product code for that surface in `packages/keiko-ui/src/` and its `*.module.css`.
-4. `AGENTS.md` for the repository's gates, and `EXPERIENCE.md` before touching styling.
+4. `AGENTS.md` for the repository's gates and traps (§9) before touching styling.
 
 How you work:
 

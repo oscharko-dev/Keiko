@@ -95,4 +95,4 @@ Risk sets review depth only; it does not change required checks or owner-only in
 ## Learning
 
 - Confirmed failure class and regression proof, if applicable:
-- [EXPERIENCE.md](https://github.com/oscharko-dev/Keiko/blob/dev/EXPERIENCE.md) entry updated, or why no durable lesson is needed (routine success needs no entry):
+- A new test or gate for the trap, or a dated line in [AGENTS.md §9](https://github.com/oscharko-dev/Keiko/blob/dev/AGENTS.md), or why no durable lesson is needed (routine success needs none):

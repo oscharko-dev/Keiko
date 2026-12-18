@@ -343,6 +343,7 @@ Primary docs:
 - [owner-decisions.md](owner-decisions.md) — long form of the owner decisions AGENTS.md §1 summarizes
 - [observability/operation-notes.md](observability/operation-notes.md) — what individual Activity Log
   operations record
+- [feature-contracts.md](feature-contracts.md) — per-feature contracts that contributors follow
 - [command-runner/security-notes.md](command-runner/security-notes.md)
 - [container-runtime/security-notes.md](container-runtime/security-notes.md)
 - [troubleshooting/README.md](troubleshooting/README.md)

@@ -43,7 +43,7 @@ const CODERABBIT_TEXT_CHECKS = [
     "CodeRabbit must leave issue-scope enforcement to deterministic gates",
   ],
   [
-    'files: "AGENTS.md,CONTRIBUTING.md,docs/qa/review-standards.md"',
+    'files: "AGENTS.md,CONTRIBUTING.md,docs/feature-contracts.md,docs/qa/review-standards.md"',
     "CodeRabbit must consume repository governance",
   ],
   [
