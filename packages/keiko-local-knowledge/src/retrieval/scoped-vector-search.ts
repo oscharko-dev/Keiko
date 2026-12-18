@@ -46,6 +46,7 @@ import { shapeEmbeddingQuery } from "./embedding-query-shaping.js";
 import {
   isExactTerm,
   lexicalGroupCoverage,
+  lexicalGroupWeight,
   lexicalQueryTermGroups,
   type LexicalQueryTermGroup,
 } from "./lexical-normalization.js";
@@ -1037,24 +1038,30 @@ function chunkParams(chunkFilter: readonly string[] | undefined): Record<string,
   return { chunk_filter_json: JSON.stringify(chunkFilter) };
 }
 
+// The lexical rows of one capsule scope; with `matchQuery`, only those the keyword index matches.
 function countLexicalRowsForCapsuleScope(
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
   sourceFilter: readonly KnowledgeSourceId[] | undefined,
   chunkFilter: readonly string[] | undefined,
+  matchQuery?: string,
 ): number {
+  const matched = matchQuery !== undefined;
   const row = store._internal.db
     .prepare(
       [
         "SELECT COUNT(*) AS n",
-        "FROM chunk_lexical_index AS li",
-        `WHERE li.capsule_id = :capsule_id${sourceFilterClause(
+        matched
+          ? "FROM chunk_lexical_fts JOIN chunk_lexical_index AS li ON li.rowid = chunk_lexical_fts.rowid"
+          : "FROM chunk_lexical_index AS li",
+        `WHERE ${matched ? "chunk_lexical_fts MATCH :match AND " : ""}li.capsule_id = :capsule_id${sourceFilterClause(
           sourceFilter,
           "li.",
         )}${chunkFilterClause(chunkFilter, "li.")}`,
       ].join(" "),
     )
     .get({
+      ...(matched ? { match: matchQuery } : {}),
       capsule_id: String(capsuleId),
       ...sourceParams(sourceFilter),
       ...chunkParams(chunkFilter),
@@ -1119,6 +1126,34 @@ function buildFtsOrFallbackQuery(profile: QueryProfile): string | undefined {
 
 // How much of the query a passage's text covers; see `lexicalGroupCoverage`.
 type CoverageOf = (text: string) => number;
+
+// Each term group's specificity in the searched scope (#4797): coverage weighs a rare identifier
+// above words most passages share, so a passage holding the one specific term of a long question
+// is not ranked as if it held one word in many. A group query the index refuses fails the lexical
+// pass like the keyword query itself would.
+function coverageForScope(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  sourceFilter: readonly KnowledgeSourceId[] | undefined,
+  chunkFilter: readonly string[] | undefined,
+  profile: QueryProfile,
+  rowCount: number,
+): CoverageOf {
+  const groups = profile.lexicalRecallTerms;
+  const weights = groups.map((group) => {
+    const query = ftsGroupQuery(group);
+    if (query.length === 0) return 1;
+    const held = countLexicalRowsForCapsuleScope(
+      store,
+      capsuleId,
+      sourceFilter,
+      chunkFilter,
+      query,
+    );
+    return lexicalGroupWeight(held, rowCount);
+  });
+  return (text) => lexicalGroupCoverage(text, groups, weights);
+}
 
 function readFtsCandidatesForCapsule(
   store: KnowledgeStore,
@@ -1320,6 +1355,7 @@ function mergeExactLexicalCandidates(
   chunkFilter: readonly string[] | undefined,
   profile: QueryProfile,
   limit: number,
+  coverageOf: CoverageOf,
 ): void {
   for (const candidate of readExactLexicalCandidatesForCapsule(
     store,
@@ -1328,7 +1364,7 @@ function mergeExactLexicalCandidates(
     chunkFilter,
     uniqueStrings([...profile.exactTerms, ...profile.exactPhrases]),
     limit,
-    (text) => lexicalGroupCoverage(text, profile.lexicalRecallTerms),
+    coverageOf,
   )) {
     const key = `${String(candidate.capsuleId)}|${candidate.chunkId}`;
     const existing = byKey.get(key);
@@ -1354,9 +1390,83 @@ interface LexicalMatch {
 
 // A strict AND match contains every term group by construction, so it covers the whole query
 // even where the index tokenizer and the query analysis split an identifier differently.
-function lexicalMatchCoverage(match: LexicalMatch, profile: QueryProfile): CoverageOf {
+function lexicalMatchCoverage(match: LexicalMatch, coverageOf: CoverageOf): CoverageOf {
   if (match.requiresAllGroups) return () => 1;
-  return (text) => lexicalGroupCoverage(text, profile.lexicalRecallTerms);
+  return coverageOf;
+}
+
+function readMatchedCandidates(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  sourceFilter: readonly KnowledgeSourceId[] | undefined,
+  chunkFilter: readonly string[] | undefined,
+  limit: number,
+  match: LexicalMatch,
+  coverageOf: CoverageOf,
+): Map<string, LexicalCandidate> {
+  if (match.query === undefined) return new Map();
+  const candidates = readFtsCandidatesForCapsule(
+    store,
+    capsuleId,
+    sourceFilter,
+    chunkFilter,
+    match.query,
+    limit,
+    lexicalMatchCoverage(match, coverageOf),
+  );
+  return new Map(
+    candidates.map((candidate) => [
+      `${String(candidate.capsuleId)}|${candidate.chunkId}`,
+      candidate,
+    ]),
+  );
+}
+
+interface CapsuleLexicalScope {
+  readonly sourceFilter: readonly KnowledgeSourceId[] | undefined;
+  readonly chunkFilter: readonly string[] | undefined;
+  readonly indexedRowCount: number;
+}
+
+// The keyword and exact-term candidates of one capsule, each with its specificity-weighted
+// coverage of the question, best first.
+function readCapsuleCandidates(
+  store: KnowledgeStore,
+  capsule: KnowledgeCapsule,
+  scope: CapsuleLexicalScope,
+  profile: QueryProfile,
+  limit: number,
+  match: LexicalMatch,
+): readonly LexicalCandidate[] {
+  const { sourceFilter, chunkFilter } = scope;
+  const coverageOf = coverageForScope(
+    store,
+    capsule.id,
+    sourceFilter,
+    chunkFilter,
+    profile,
+    scope.indexedRowCount,
+  );
+  const byKey = readMatchedCandidates(
+    store,
+    capsule.id,
+    sourceFilter,
+    chunkFilter,
+    limit,
+    match,
+    coverageOf,
+  );
+  mergeExactLexicalCandidates(
+    byKey,
+    store,
+    capsule,
+    sourceFilter,
+    chunkFilter,
+    profile,
+    limit,
+    coverageOf,
+  );
+  return [...byKey.values()].sort(lexicalCandidateAsc).slice(0, limit);
 }
 
 function collectLexicalCandidatesForCapsule(
@@ -1381,23 +1491,15 @@ function collectLexicalCandidatesForCapsule(
     // surface those rows rather than trusting stale on-disk state.
     return { candidates: [], indexedRowCount, policyDenied: true };
   }
-  const byKey = new Map<string, LexicalCandidate>();
-  if (match.query !== undefined) {
-    for (const candidate of readFtsCandidatesForCapsule(
-      store,
-      capsule.id,
-      sourceFilter,
-      chunkFilter,
-      match.query,
-      limit,
-      lexicalMatchCoverage(match, profile),
-    )) {
-      byKey.set(`${String(candidate.capsuleId)}|${candidate.chunkId}`, candidate);
-    }
-  }
-  mergeExactLexicalCandidates(byKey, store, capsule, sourceFilter, chunkFilter, profile, limit);
   return {
-    candidates: [...byKey.values()].sort(lexicalCandidateAsc).slice(0, limit),
+    candidates: readCapsuleCandidates(
+      store,
+      capsule,
+      { sourceFilter, chunkFilter, indexedRowCount },
+      profile,
+      limit,
+      match,
+    ),
     indexedRowCount,
     policyDenied: false,
   };

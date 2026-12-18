@@ -282,19 +282,42 @@ function ftsTokens(text: string): readonly string[] {
 
 // The share of a query's term groups that a passage contains, in [0, 1] (#4798). A group counts
 // when any of its alternatives is one of the passage's own index terms or one of the tokens the
-// keyword index makes of the passage's text, the same terms keyword search matched. A query
-// without term groups gives 1: nothing is missing.
+// keyword index makes of the passage's text, the same terms keyword search matched. With weights
+// (see `lexicalGroupWeight`), a passage holding the question's specific terms covers their weighted
+// share when that is more than its share of groups, so a rare identifier is never outvoted by common
+// words; it never lowers the share of groups. A query without term groups gives 1.
 export function lexicalGroupCoverage(
   text: string,
   groups: readonly LexicalQueryTermGroup[],
+  weights?: readonly number[],
 ): number {
   if (groups.length === 0) return 1;
   const terms = new Set([...indexTermsForText(text), ...ftsTokens(text)]);
-  let matched = 0;
-  for (const group of groups) {
-    if (group.terms.some((term) => terms.has(term))) matched += 1;
-  }
-  return matched / groups.length;
+  let matchedGroups = 0;
+  let matchedWeight = 0;
+  let totalWeight = 0;
+  groups.forEach((group, index) => {
+    const weight = weights?.[index] ?? 1;
+    totalWeight += weight;
+    if (!group.terms.some((term) => terms.has(term))) return;
+    matchedGroups += 1;
+    matchedWeight += weight;
+  });
+  const share = matchedGroups / groups.length;
+  // Specificity only ever raises a passage's coverage: one equal vote per group stays its floor.
+  return totalWeight > 0 ? Math.max(share, matchedWeight / totalWeight) : share;
+}
+
+/**
+ * How much one term group says about a passage in a scope of `rowCount` passages, `matchCount` of
+ * which hold it: the BM25 inverse document frequency. A word every passage shares weighs almost
+ * nothing, an identifier only one passage holds weighs more, and a word no passage holds weighs
+ * most: every passage is still missing it.
+ */
+export function lexicalGroupWeight(matchCount: number, rowCount: number): number {
+  const rows = Math.max(0, rowCount);
+  const held = Math.min(Math.max(0, matchCount), rows);
+  return Math.log(1 + (rows - held + 0.5) / (held + 0.5));
 }
 
 export function lexicalQueryTerms(terms: readonly string[]): readonly string[] {

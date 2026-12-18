@@ -6,6 +6,7 @@ import {
   lexicalExactTerms,
   lexicalExactText,
   lexicalGroupCoverage,
+  lexicalGroupWeight,
   lexicalIndexedText,
   lexicalQueryTermGroups,
   lexicalQueryTerms,
@@ -115,5 +116,35 @@ describe("lexicalGroupCoverage", () => {
     expect(lexicalGroupCoverage("Set rollout.config before deploying.", groups)).toBe(0.5);
     expect(lexicalGroupCoverage("Set rollout config before deploying.", groups)).toBe(0.5);
     expect(lexicalGroupCoverage("Nothing related here.", groups)).toBe(0);
+  });
+
+  it("weighs a group by how few passages of the scope hold it", () => {
+    const rows = 1000;
+    expect(lexicalGroupWeight(1, rows)).toBeGreaterThan(lexicalGroupWeight(10, rows));
+    expect(lexicalGroupWeight(10, rows)).toBeGreaterThan(lexicalGroupWeight(rows, rows));
+    expect(lexicalGroupWeight(0, rows)).toBeGreaterThan(lexicalGroupWeight(1, rows));
+    expect(lexicalGroupWeight(rows, rows)).toBeGreaterThan(0);
+    // Out-of-range counts are clamped, never negative or NaN.
+    expect(lexicalGroupWeight(rows + 5, rows)).toBe(lexicalGroupWeight(rows, rows));
+    expect(lexicalGroupWeight(-3, rows)).toBe(lexicalGroupWeight(0, rows));
+    expect(Number.isFinite(lexicalGroupWeight(0, 0))).toBe(true);
+    for (let held = 1; held < rows; held += 37) {
+      expect(lexicalGroupWeight(held, rows)).toBeGreaterThan(lexicalGroupWeight(held + 1, rows));
+    }
+  });
+
+  it("lets a rare identifier carry most of a question's coverage", () => {
+    const groups = lexicalQueryTermGroups(["release", "checklist", "QX7731"]);
+    const weights = [
+      lexicalGroupWeight(900, 1000),
+      lexicalGroupWeight(800, 1000),
+      lexicalGroupWeight(1, 1000),
+    ];
+    expect(lexicalGroupCoverage("QX7731 signed off", groups, weights)).toBeGreaterThan(0.8);
+    // Common words keep their share of the question: specificity never lowers coverage.
+    expect(lexicalGroupCoverage("release checklist only", groups, weights)).toBeCloseTo(2 / 3);
+    expect(lexicalGroupCoverage("QX7731 signed off", groups)).toBeCloseTo(1 / 3);
+    expect(lexicalGroupCoverage("anything", groups, [0, 0, 0])).toBe(0);
+    expect(lexicalGroupCoverage("QX7731 signed off", groups, [0, 0, 0])).toBeCloseTo(1 / 3);
   });
 });

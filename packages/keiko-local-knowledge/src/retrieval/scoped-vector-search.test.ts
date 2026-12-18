@@ -2514,6 +2514,61 @@ describe("searchVectorsForScope — citation fields", () => {
     expect(outcome.references[0]?.citation.documentId).toBe("doc-semantic-target");
   });
 
+  // #4797 measurement: an exact identifier inside a whole question must keep its passage near the
+  // top. A group's share of the question is its specificity in the pod, not one equal vote: words
+  // every passage shares say little, the identifier only one passage holds says most.
+  it("keeps the passage holding a rare identifier on top when the question also has common words", async () => {
+    const { store } = getFixture();
+    const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
+    const target = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-identifier",
+      sourceId: "src-identifier",
+      documentId: "doc-identifier",
+      text: "QX7731 signed off by finance",
+      chunkingOptions: flat,
+    });
+    const commonIds: string[] = [];
+    for (let index = 0; index < 30; index += 1) {
+      const common = await seedCapsuleWithVectors(store, {
+        capsuleId: "cap-identifier",
+        sourceId: "src-identifier",
+        documentId: `doc-common-${String(index)}`,
+        text: `release checklist deployment review approval team note ${String(index)}`,
+        skipCapsule: true,
+        skipSource: true,
+        unitId: `unit-common-${String(index)}`,
+        contentHash: (index % 10).toString().repeat(63) + String(Math.floor(index / 10)),
+        chunkingOptions: flat,
+      });
+      const chunk = common.chunkIds[0];
+      if (chunk === undefined) throw new Error("expected a seeded chunk");
+      commonIds.push(chunk);
+    }
+    const targetChunk = target.chunkIds[0];
+    if (targetChunk === undefined) throw new Error("expected a seeded chunk");
+    // Every common passage is closer to the question than the identifier passage.
+    setChunkVector(store, target.capsuleId, targetChunk, vectorBlob(0, 1));
+    for (const chunk of commonIds) {
+      setChunkVector(store, target.capsuleId, chunk, vectorBlob(0.8, 0.6));
+    }
+    const adapter = scriptedAdapter({
+      responder: (request): OpenAIEmbeddingOutcome =>
+        fixedQueryVectorOutcome(request, new Float32Array(vectorBlob(1, 0).buffer)),
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: [target.capsuleId] },
+      "which release checklist deployment review approval covers QX7731",
+      { topK: 10 },
+    );
+
+    expect(outcome.references.map((reference) => reference.citation.documentId)).toContain(
+      "doc-identifier",
+    );
+  });
+
   // #4781: exact-term hits are ordered by how much of the question they cover, not by length.
   it("orders exact-term passages by the share of the question they contain, not by their length", async () => {
     const { store } = getFixture();
