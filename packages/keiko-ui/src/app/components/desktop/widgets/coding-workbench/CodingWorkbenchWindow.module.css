@@ -2249,7 +2249,7 @@ details[open] > .cmpCmdSummary {
   min-width: 0;
 }
 
-.changesResizer {
+.cmpChangesResizer {
   position: relative;
   flex: 0 0 var(--space-4);
   align-self: stretch;
@@ -2264,7 +2264,7 @@ details[open] > .cmpCmdSummary {
   touch-action: none;
 }
 
-.changesResizer::before {
+.cmpChangesResizer::before {
   position: absolute;
   top: var(--space-2);
   bottom: var(--space-2);
@@ -2276,13 +2276,13 @@ details[open] > .cmpCmdSummary {
   transition: background var(--dur-fast) var(--ease-out);
 }
 
-.changesResizer:hover::before,
-.changesResizer:focus-visible::before {
+.cmpChangesResizer:hover::before,
+.cmpChangesResizer:focus-visible::before {
   width: 2px;
   background: var(--border-accent);
 }
 
-.changesResizer:focus-visible {
+.cmpChangesResizer:focus-visible {
   outline: var(--focus-w) solid var(--focus-ring);
   outline-offset: calc(-1 * var(--focus-w));
 }
@@ -2461,7 +2461,7 @@ details[open] > .cmpCmdSummary {
     max-width: none;
   }
 
-  .changesResizer {
+  .cmpChangesResizer {
     display: none;
   }
 
@@ -2524,7 +2524,7 @@ details[open] > .cmpCmdSummary {
     scroll-behavior: auto;
   }
 
-  .changesResizer::before {
+  .cmpChangesResizer::before {
     transition: none;
   }
 }
@@ -2562,12 +2562,12 @@ details[open] > .cmpCmdSummary {
     background: ButtonFace;
   }
 
-  .changesResizer::before {
+  .cmpChangesResizer::before {
     background: CanvasText;
   }
 
-  .changesResizer:hover::before,
-  .changesResizer:focus-visible::before {
+  .cmpChangesResizer:hover::before,
+  .cmpChangesResizer:focus-visible::before {
     background: Highlight;
   }
 }

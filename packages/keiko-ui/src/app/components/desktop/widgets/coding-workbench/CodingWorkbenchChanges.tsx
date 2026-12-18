@@ -232,7 +232,7 @@ function ChangesLayout({
       <ChangedFileList changes={changes} t={t} id={filesId} />
       <PaneResizer
         orientation="vertical"
-        className={styles.changesResizer}
+        className={styles.cmpChangesResizer}
         label={t("codingWorkbench.changes.resize")}
         value={split.share}
         min={CHANGES_SPLIT_MIN}
