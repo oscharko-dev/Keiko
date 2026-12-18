@@ -22,6 +22,7 @@ import { sanitizeEditorRootSessionsJson } from "@/lib/editor-root-sessions";
 import { isSecretShapedString } from "./isSecretShapedString";
 import { chatCreationModelChoiceOf } from "./chatCreationModelChoice";
 import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
+import { isWindowTypeOffered } from "../windows/interfaceOffer";
 import { WIN_META } from "../windows/descriptor-meta";
 import { CHAT_TITLE_IS_DEFAULT_CFG_KEY } from "../windows/connectionUtils";
 import type { AppWindow, Connection } from "../windows/types";
@@ -921,6 +922,8 @@ function sanitizeWindow(win: unknown): AppWindow | null {
   if (!isRecord(win) || !hasWindowType(win["type"])) return null;
   const type = win["type"];
   if (WIN_META[type].persistence === "transient") return null;
+  // A restored or synced layout never brings back a window the interface does not offer (#4846).
+  if (!isWindowTypeOffered(type)) return null;
   if (
     !isPersistableWindowId(win["id"]) ||
     !isFiniteNumber(win["x"]) ||

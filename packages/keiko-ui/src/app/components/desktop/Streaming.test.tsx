@@ -1190,7 +1190,8 @@ describe("useChatSession sendStatus lifecycle (Issue #152)", () => {
         uiLanguage: "en",
         githubReviewPublication: undefined,
         memory: {
-          enabled: true,
+          // MemoriaViva is hidden in this release, so a turn asks for no memory (#4846).
+          enabled: false,
           budgetTokens: 1200,
           mode: "governed-assist",
           context: {

@@ -260,7 +260,8 @@ async function createGatewayBreakerFixture(): Promise<GatewayBreakerFixture> {
     deps = buildUiHandlerDeps({
       configPath: undefined,
       evidenceDir: join(root, "evidence"),
-      uiDbPath: join(root, "ui.db"),
+      // Keiko's data folder sits beside the project, never around it (#4847).
+      uiDbPath: join(root, "data", "ui.db"),
       env: {},
     });
     configureBreakerGateway(deps);
@@ -407,6 +408,9 @@ describe("desktop chat production gateway reuse", () => {
       const launchFolder = join(fixture.root, "program");
       mkdirSync(launchFolder);
       if (declared !== undefined) vi.stubEnv("KEIKO_LAUNCH_FROM_PROGRAM_FOLDER", declared);
+      // Only the program-folder declaration varies here: Keiko's runtime state lives elsewhere, as
+      // a launch folder holding `<cwd>/.keiko` is refused by the data-folder rule (#4847).
+      vi.stubEnv("KEIKO_STATE_DIR", join(fixture.root, "state"));
       const cwd = vi.spyOn(process, "cwd").mockReturnValue(launchFolder);
       try {
         fixture.deps.store.deleteProject(fixture.projectPath);

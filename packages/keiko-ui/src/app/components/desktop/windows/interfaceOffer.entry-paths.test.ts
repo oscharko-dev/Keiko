@@ -1,0 +1,120 @@
+// Owner decision 2026-12-18 (#4846): the interface does not offer the Prompt Enhancer, Quality
+// Intelligence or Figma Snapshot. The features stay; every way in through the interface is closed.
+// The left rail and the command palette are proven in LeftRail.test.tsx and
+// AppShell.commands.test.ts; this file proves the workspace paths every other caller goes through.
+
+import type { Dispatch, SetStateAction } from "react";
+import { describe, expect, it } from "vitest";
+import { makeMutations } from "../hooks/workspaceActions";
+import { duplicateWorkspaceClipboardWindows } from "../hooks/workspaceClipboard";
+import { MAX_WORKSPACE_WINDOWS, sanitizePersistedWorkspace } from "../hooks/workspace-persistence";
+import { COMMAND_TOOL_TYPES } from "../workspaceCommands";
+import {
+  INTERFACE_HIDDEN_WINDOW_TYPES,
+  isFigmaSetupOffered,
+  isMemoryInterfaceOffered,
+  isWindowTypeOffered,
+} from "./interfaceOffer";
+import type { AppWindow } from "./types";
+import type { WindowType } from "./WindowsRegistry";
+
+const HIDDEN: readonly WindowType[] = [
+  "memoria",
+  "promptEnhancer",
+  "quality",
+  "qiRun",
+  "figma",
+  "figmaView",
+  "figmaJson",
+  "figmaImage",
+];
+
+function workspace(): {
+  readonly api: ReturnType<typeof makeMutations>;
+  readonly wins: () => readonly AppWindow[];
+} {
+  let wins: AppWindow[] | null = [];
+  const setWins: Dispatch<SetStateAction<AppWindow[] | null>> = (fn) => {
+    wins = typeof fn === "function" ? fn(wins) : fn;
+  };
+  const api = makeMutations({
+    windowCapacity: () => MAX_WORKSPACE_WINDOWS,
+    setWins,
+    zc: { current: 0 },
+    winsRef: {
+      get current(): AppWindow[] {
+        return wins ?? [];
+      },
+    },
+    worldVP: () => ({ x: 0, y: 0, w: 1200, h: 900 }),
+  });
+  return { api, wins: () => wins ?? [] };
+}
+
+function persistedWindow(type: WindowType, id: string = type): AppWindow {
+  return { id, type, x: 10, y: 10, w: 400, h: 300, z: 1, cfg: {}, max: false };
+}
+
+describe("interface offer — hidden surfaces (#4846)", () => {
+  it("hides exactly the MemoriaViva, Prompt Enhancer, Quality Intelligence and Figma Snapshot window types", () => {
+    expect([...INTERFACE_HIDDEN_WINDOW_TYPES].sort()).toEqual([...HIDDEN].sort());
+    expect(isFigmaSetupOffered()).toBe(false);
+    expect(isMemoryInterfaceOffered()).toBe(false);
+    expect(isWindowTypeOffered("chat")).toBe(true);
+  });
+
+  it.each(HIDDEN)("opens no %s window through the workspace add path", (type) => {
+    const { api, wins } = workspace();
+    expect(api.add(type, type === "qiRun" ? { runId: "run-1" } : undefined)).toBeNull();
+    expect(wins()).toHaveLength(0);
+  });
+
+  it.each(HIDDEN)("opens no %s window through the tool toggle path", (type) => {
+    const { api, wins } = workspace();
+    expect(api.toggleTool(type)).toBe("blocked");
+    api.setToolOpen(type, true);
+    expect(wins()).toHaveLength(0);
+  });
+
+  it("still opens an offered tool through the same paths (positive control)", () => {
+    const { api, wins } = workspace();
+    expect(api.toggleTool("governedGit")).toBe("open");
+    expect(api.add("chat")).not.toBeNull();
+    expect(wins().map((win) => win.type)).toEqual(["governedGit", "chat"]);
+  });
+
+  it("drops hidden windows and their connections from a restored or synced layout", () => {
+    const files = persistedWindow("files");
+    const restored = sanitizePersistedWorkspace(
+      [files, ...HIDDEN.map((type) => persistedWindow(type))],
+      [{ id: "files-quality", a: "files", b: "quality" }],
+    );
+    expect(restored.wins.map((win) => win.type)).toEqual(["files"]);
+    expect(restored.conns).toEqual([]);
+  });
+
+  it("pastes no hidden window from the workspace clipboard", () => {
+    const paste = (type: WindowType): readonly string[] | undefined =>
+      duplicateWorkspaceClipboardWindows({
+        windowCapacity: MAX_WORKSPACE_WINDOWS,
+        wins: [],
+        payload: JSON.stringify({
+          kind: "keiko.workspace.windows",
+          version: 1,
+          windows: [{ type, x: 0, y: 0, w: 320, h: 360, cfg: {} }],
+        }),
+        viewport: { x: 0, y: 0, w: 800, h: 600 },
+        zStart: 1,
+        nowMs: 1_000,
+        pasteOffsetPx: 32,
+      })?.wins.map((win) => win.type);
+    expect(paste("figmaView")).toBeUndefined();
+    expect(paste("figmaJson")).toBeUndefined();
+    expect(paste("files")).toEqual(["files"]);
+  });
+
+  it("lists no hidden window type as a palette tool", () => {
+    for (const type of HIDDEN) expect(COMMAND_TOOL_TYPES).not.toContain(type);
+    expect(COMMAND_TOOL_TYPES).toContain("governedGit");
+  });
+});

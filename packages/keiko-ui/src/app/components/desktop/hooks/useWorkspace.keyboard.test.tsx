@@ -7,6 +7,14 @@ import type { AppWindow, Connection } from "../windows/types";
 import { connectedScopeFingerprint } from "./workspaceScopeIdentity";
 import { registerChatWindowRuntime } from "../windows/chatWindowActivity";
 
+// These tests exercise a surface the interface hides (#4846). The feature stays in the product, so
+// it is tested as if offered; interfaceOffer.entry-paths.test.ts proves the hide itself.
+vi.mock("../windows/interfaceOffer", () => ({
+  INTERFACE_HIDDEN_WINDOW_TYPES: new Set(),
+  isWindowTypeOffered: (): boolean => true,
+  isFigmaSetupOffered: (): boolean => true,
+}));
+
 const reportClientDiagnosticMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/client-diagnostics", () => ({
   reportClientDiagnostic: reportClientDiagnosticMock,

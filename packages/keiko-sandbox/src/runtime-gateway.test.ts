@@ -407,6 +407,39 @@ describe("long-lived gateway network confinement", () => {
     expect(rules).not.toContain("/dev/ptmx");
   });
 
+  // `keiko start` in a project keeps Keiko's state in `<project>/.keiko` (#4847). The workspace's
+  // re-allow must not reopen it: the kernel's last matching rule wins, so the denial comes again
+  // after that allow, and the private state kept inside it is admitted once more.
+  it("keeps a denied root inside the workspace closed after the workspace's re-allow", () => {
+    const deny = '(deny file-read* file-write* (subpath "/work/project/.keiko"))';
+    const reallow =
+      '(allow file-read* file-write* (subpath "/work/project") (subpath "/work/project/.keiko/opencode/run"))';
+    const reopen = '(allow file-read* file-write* (subpath "/work/project/.keiko/opencode/run"))';
+    const rules = nativeWorkspaceSeatbeltRules({
+      workspaceRoot: "/work/project",
+      workspaceAccess: "read-write",
+      privateStateRoot: "/work/project/.keiko/opencode/run",
+      runtimeReadRoot: "/immutable/runtime",
+      deniedReadRoots: ["/home/person/.ssh", "/work/project/.keiko"],
+    });
+    const lastDeny = rules.lastIndexOf(deny);
+    expect(rules.indexOf(reallow)).toBeGreaterThan(-1);
+    expect(lastDeny).toBeGreaterThan(rules.indexOf(reallow));
+    expect(rules.indexOf(reopen, lastDeny)).toBeGreaterThan(lastDeny);
+    // A denied root outside the workspace, and one holding the workspace, are not denied twice.
+    expect(rules.split('(subpath "/home/person/.ssh")')).toHaveLength(2);
+    const managed = nativeWorkspaceSeatbeltRules({
+      workspaceRoot: "/state/.keiko/ui/task-workspaces/ws",
+      workspaceAccess: "read-write",
+      privateStateRoot: "/state/.keiko/opencode/run",
+      runtimeReadRoot: "/immutable/runtime",
+      deniedReadRoots: ["/state/.keiko"],
+    });
+    expect(managed.split('(deny file-read* file-write* (subpath "/state/.keiko"))')).toHaveLength(
+      2,
+    );
+  });
+
   it("binds the operator-named certificate files into the policy digest and the native profile's last rule", () => {
     const filesystem = {
       workspaceRoot: "/accepted/workspace",
@@ -2470,6 +2503,54 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
           readCredential: false,
           resolveRepository: true,
           readRepositoryFile: false,
+        });
+      } finally {
+        tree.cleanup();
+      }
+    },
+  );
+
+  // #4847: `keiko start` in a project keeps Keiko's state in `<project>/.keiko`, with the run's
+  // private state inside it. The workspace's re-allow must not reopen that folder in the kernel.
+  it.skipIf(!canProveOnThisHost)(
+    "keeps a project's own .keiko unreadable to the run while the run's private state inside it works",
+    () => {
+      const tree = createNativeProofTree();
+      try {
+        const dataRoot = join(tree.workspaceRoot, ".keiko");
+        const privateStateRoot = join(dataRoot, "opencode", "run-1");
+        mkdirSync(privateStateRoot, { recursive: true, mode: 0o700 });
+        mkdirSync(join(dataRoot, "ui"));
+        writeFileSync(join(dataRoot, "ui", "keiko.db"), "synthetic-database");
+        writeFileSync(join(dataRoot, "gateway-credentials.json"), "synthetic-credential");
+        const project = { ...tree, privateStateRoot };
+        const probe = factScript({
+          readStateFile: readFact(join(dataRoot, "gateway-credentials.json")),
+          readUiData: readFact(join(dataRoot, "ui", "keiko.db")),
+          listState: `fs.readdirSync(${JSON.stringify(dataRoot)})`,
+          writeState: `fs.writeFileSync(${JSON.stringify(join(dataRoot, "planted.txt"))}, 'x')`,
+          readWorkspace: readFact(join(tree.workspaceRoot, "src", "app.js")),
+          writeWorkspace: `fs.writeFileSync(${JSON.stringify(join(tree.workspaceRoot, "note.txt"))}, 'x')`,
+          writePrivateState: `fs.writeFileSync(${JSON.stringify(join(privateStateRoot, "note.txt"))}, 'x')`,
+        });
+        const result = runNative(
+          project,
+          nativeConfinement(project, "loopback-only", 1983, {
+            privateStateRoot,
+            deniedReadRoots: [dataRoot],
+          }),
+          probe,
+        );
+        expect(JSON.parse(result.stdout)).toEqual({
+          readStateFile: false,
+          readUiData: false,
+          // The folder is an ancestor of the private state, so path resolution may list its entry
+          // names (never their contents), as for Keiko's own state directory.
+          listState: true,
+          writeState: false,
+          readWorkspace: true,
+          writeWorkspace: true,
+          writePrivateState: true,
         });
       } finally {
         tree.cleanup();

@@ -12,6 +12,7 @@ import type {
   CodingWorkbenchVerificationGap,
 } from "@oscharko-dev/keiko-contracts";
 import { SELECTION_MISMATCH_ERROR_CODE } from "@/lib/coding-workbench-runtime-mutations";
+import { modelSetupStep, type ModelSetupStep, type SetupCondition } from "@/lib/setup-condition";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
 import type { WorkbenchModelReadiness } from "./codingWorkbenchModelReadiness";
@@ -260,6 +261,7 @@ export function runStatusAnnouncement(
   researchGrant: CodingWorkbenchRuntimeResearchGrant | null = null,
   phase: CodingWorkbenchRunPhase | null = null,
   awaits: CodingWorkbenchAwaitedDecision = NO_AWAITED_DECISION,
+  setupStep: ModelSetupStep | null = null,
 ): string {
   const snapshot = state.run.value;
   const recovery =
@@ -272,7 +274,7 @@ export function runStatusAnnouncement(
     phaseAnnouncement(phase, t),
     recovery,
     researchAnnouncement(researchGrant, t),
-    readinessAttentionFacts(state, t),
+    readinessAttentionFacts(state, t, setupStep),
   ]);
 }
 
@@ -334,12 +336,35 @@ export function readinessFacts(
 export function readinessAttentionFacts(
   state: CodingWorkbenchRuntimeState,
   t: CodingWorkbenchTranslate,
+  setupStep: ModelSetupStep | null = null,
 ): string {
+  const quiet = setupQuietKeys(state, setupStep);
   return joinedAnnouncements(
     readinessKeys(state)
-      .filter((key) => ATTENTION_ANNOUNCEMENT_KEYS.has(key))
+      .filter((key) => ATTENTION_ANNOUNCEMENT_KEYS.has(key) && !quiet.has(key))
       .map((key) => t(key)),
   );
+}
+
+/** True when an unavailable runtime names a reason the person can act on (a real platform fact). */
+function runtimeReasonActionable(state: CodingWorkbenchRuntimeState): boolean {
+  return runtimeUnavailableMessageKey(state.runtime.value?.runtimeUnavailableReason) !== undefined;
+}
+
+// #4848: while the model still needs setting up, the setup hint says so calmly; the status line
+// does not add "Model source unavailable.", nor "Runtime unavailable." for a runtime that names no
+// reason of its own. A runtime reason with its own remedy is a real fact and stays.
+function setupQuietKeys(
+  state: CodingWorkbenchRuntimeState,
+  setupStep: ModelSetupStep | null,
+): ReadonlySet<CodingWorkbenchMessageKey> {
+  if (setupStep === null) return new Set();
+  const quiet = new Set<CodingWorkbenchMessageKey>([
+    "codingWorkbench.announcement.modelSource.unavailable",
+  ]);
+  if (!runtimeReasonActionable(state))
+    quiet.add("codingWorkbench.announcement.runtime.unavailable");
+  return quiet;
 }
 
 // Release-audit F-08/RG-12: an unpaired window's run start is guaranteed to fail authority
@@ -917,32 +942,47 @@ function standingConditionAlert(
   t: CodingWorkbenchTranslate,
   setupVisible: boolean,
   modelReadiness: WorkbenchModelReadiness | null,
+  setup: SetupCondition | null,
 ): string | null {
+  // #4848: a model that still needs setting up is the setup hint's to say, never an alert.
+  const modelSetup = modelSetupStep(setup) !== null;
   // The source's own unavailability reason and next step. It reaches a SIGHTED operator only here:
   // the header chip renders "<label> — unavailable" with no reason, and the only other renderer of
   // `sourceUnavailableReasonText` is the source panel, which nothing mounts — so before this branch
   // the remedy existed for the sr-only live region alone (#3381 review). Ungated by `setupVisible`,
   // unlike the runtime note below: the bootstrap setup card states the runtime posture itself but
   // says nothing about the model source, so there is nothing to duplicate.
-  const sourceReason = sourceVerificationPending(state.source.value)
-    ? null
-    : (modelReadinessText(modelReadiness, t) ?? sourceUnavailableReasonText(state.source.value, t));
+  const sourceReason =
+    sourceVerificationPending(state.source.value) || modelSetup
+      ? null
+      : (modelReadinessText(modelReadiness, t) ??
+        sourceUnavailableReasonText(state.source.value, t));
   if (sourceReason !== null) return sourceReason;
+  return runtimeStandingAlert(state, t, setupVisible, modelSetup);
+}
+
+function runtimeStandingAlert(
+  state: CodingWorkbenchRuntimeState,
+  t: CodingWorkbenchTranslate,
+  setupVisible: boolean,
+  modelSetup: boolean,
+): string | null {
   // Last: the unqualified runtime, and only while the bootstrap setup section is off screen — it
   // states the same condition itself, and duplicating it would announce it twice to assistive
   // technology. This wording is its own: the setup copy invites binding a workspace, which is
   // already done here.
   if (
-    !setupVisible &&
-    state.runtime.status === "ready" &&
-    state.runtime.value?.runtimeAvailable === false
+    setupVisible ||
+    state.runtime.status !== "ready" ||
+    state.runtime.value?.runtimeAvailable !== false
   ) {
-    return t(
-      runtimeUnavailableMessageKey(state.runtime.value.runtimeUnavailableReason) ??
-        "codingWorkbench.alert.runtimeUnqualified",
-    );
+    return null;
   }
-  return null;
+  const key = runtimeUnavailableMessageKey(state.runtime.value.runtimeUnavailableReason);
+  // #4848: a runtime that names no reason of its own while the model is still being set up is not
+  // reported as a failure; the hint names the step that comes first.
+  if (key === undefined && modelSetup) return null;
+  return t(key ?? "codingWorkbench.alert.runtimeUnqualified");
 }
 
 // Present the server's first failed prerequisite, without guessing an OS or package lane (#4412).
@@ -1154,6 +1194,7 @@ export function visibleAlert(
   authorityError: string | null = null,
   modelReadiness: WorkbenchModelReadiness | null = null,
   checkoutBranchChangedTo: string | null = null,
+  setup: SetupCondition | null = null,
 ): string | null {
   const mutationError = shownMutationError(state);
   if (mutationError)
@@ -1161,7 +1202,7 @@ export function visibleAlert(
   const refreshAlert = refreshFailureAlert(state, t);
   if (refreshAlert !== null) return refreshAlert;
   if (!setupVisible && authorityError !== null) return authorityError;
-  return standingConditionAlert(state, t, setupVisible, modelReadiness);
+  return standingConditionAlert(state, t, setupVisible, modelReadiness, setup);
 }
 
 export function startBlockedReason(
@@ -1170,11 +1211,14 @@ export function startBlockedReason(
   setupVisible: boolean,
   authorityError: string | null = null,
   modelReadiness: WorkbenchModelReadiness | null = null,
+  setup: SetupCondition | null = null,
 ): string | null {
   if (state.canStart) return null;
   if (state.mutation.status === "pending") return t("codingWorkbench.composer.blocked.busy");
-  const alert = visibleAlert(state, t, setupVisible, authorityError, modelReadiness);
+  const alert = visibleAlert(state, t, setupVisible, authorityError, modelReadiness, null, setup);
   if (alert !== null) return alert;
+  const step = modelSetupStep(setup);
+  if (step !== null) return t(`codingWorkbench.setupHint.${step}.body`);
   if (state.pairing === "unknown") return t("codingWorkbench.composer.blocked.pairing");
   if (state.pairing === "unpaired") return t("codingWorkbench.composer.blocked.unpaired");
   return readinessStartBlocker(state, t);

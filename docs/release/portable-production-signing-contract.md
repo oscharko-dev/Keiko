@@ -20,9 +20,10 @@ Optional native signing is available only to native jobs attached to the protect
 `portable-release-signing`. Environment protection and workflow validation are independent controls;
 both must pass.
 
-Configure the environment to allow only selected tags matching `v*` and require the repository's
-stable-release reviewers. Before a signing job references the environment or requests OIDC, the
-workflow must also prove all of the following:
+Configure the environment with a deployment tag policy that allows only tags matching `v*`. It has
+no required-reviewer rule: human control is the owner's release request, which the release workflow
+verifies before any stable tag exists. Before a signing job references the environment or requests
+OIDC, the workflow must also prove all of the following:
 
 1. The event is a `push` of a tag; `workflow_dispatch` must never select the signing environment,
    receive its secrets, or request an Azure OIDC token.
@@ -410,7 +411,8 @@ durable signer-identity rotation, but it still requires replacement verification
 
 On suspected compromise:
 
-1. disable the `portable-release-signing` environment and its deployment approvals;
+1. close the `portable-release-signing` environment: keep its custom deployment policy and delete
+   the `v*` rule, so no ref may use it;
 2. disable/delete the Azure federated credential and revoke the affected Azure profile or Apple
    certificate/API key;
 3. clear affected environment secrets and stop all in-flight release runs;

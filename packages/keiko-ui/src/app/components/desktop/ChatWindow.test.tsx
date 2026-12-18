@@ -3424,6 +3424,7 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
 
   // Walk of 1.5.3: after every start the gateway is configured and no model is activated. The notice
   // names the way out (Settings > Models), and a model whose check failed keeps the general sentence.
+  // #4848: that notice is a calm setup hint, never an alert.
   it.each([
     {
       locale: "en",
@@ -3459,7 +3460,10 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
             </ChatSessionProvider>
           </I18nProvider>,
         );
-        expect(await screen.findByText(notice)).toHaveAttribute("role", "alert");
+        // #4848: a setup step, said in the calm setup hint (a polite status), never the alert.
+        const sentence = await screen.findByText(notice);
+        expect(sentence.closest("[role='status']")).not.toBeNull();
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       } finally {
         window.localStorage.removeItem(I18N_STORAGE_KEY);
       }

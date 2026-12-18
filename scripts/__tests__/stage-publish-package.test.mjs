@@ -19,6 +19,7 @@ import {
   assertWorkspacePack,
   physicalBundleManifest,
   createStagedPublishPackage,
+  findRelativeReadmeTargets,
   stagedVendorDirectory,
   workspacePackInvocation,
 } from "../stage-publish-package.mjs";
@@ -417,6 +418,46 @@ describe("staged publish package", () => {
   });
 
   it.each([
+    ['<img src="img/avatar.png" alt="" />', "img/avatar.png"],
+    ["[guide](docs/guide.md)", "docs/guide.md"],
+    ["![logo](./logo.png)", "./logo.png"],
+    ["[plain](http://example.com/a)", "http://example.com/a"],
+    ["[guide]: docs/guide.md", "docs/guide.md"],
+    ["<img SRC=img/a.png>", "img/a.png"],
+    ['<img srcset="img/a@2x.png 2x" alt="" />', "img/a@2x.png"],
+  ])("refuses a README whose target npmjs.com cannot render: %s", (markdown, target) => {
+    const root = fixture();
+    writeFileSync(join(root, "README.md"), `${markdown}\n`, "utf8");
+
+    expect(() => createStagedPublishPackage({ repoRoot: root })).toThrow(
+      `cannot render: ${target}`,
+    );
+  });
+
+  it("stages a README whose targets are all absolute or in-page", () => {
+    const root = fixture();
+    writeFileSync(
+      join(root, "README.md"),
+      [
+        '<img src="https://raw.githubusercontent.com/o/r/dev/a.png" alt="" />',
+        "[docs](https://github.com/o/r/blob/dev/docs/a.md) [top](#top)",
+        "[mail](mailto:security@example.com)",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const staged = createStagedPublishPackage({ repoRoot: root });
+    roots.push(staged.packageDir);
+    expect(existsSync(join(staged.packageDir, "README.md"))).toBe(true);
+  });
+
+  it("finds no relative target in the repository README that npm publishes", () => {
+    const readme = readFileSync(join(import.meta.dirname, "..", "..", "README.md"), "utf8");
+    expect(findRelativeReadmeTargets(readme)).toEqual([]);
+  });
+
+  it.each([
     ["dependencies", null],
     ["optionalDependencies", []],
     ["peerDependencies", "react"],
@@ -514,6 +555,32 @@ describe("staged publish package", () => {
 
     expect(() => createStagedPublishPackage({ repoRoot: root })).toThrow(
       /resolves ws@2\.0\.0 from 1\.0\.0, which conflicts with the promoted 1\.0\.0/u,
+    );
+  });
+
+  it("names a runtime dependency that the lockfile places only under its workspace", () => {
+    const root = fixture();
+    const lockfilePath = join(root, "package-lock.json");
+    const lockfile = JSON.parse(readFileSync(lockfilePath, "utf8"));
+    lockfile.packages["packages/keiko-server/node_modules/smol-toml"] =
+      lockfile.packages["node_modules/smol-toml"];
+    delete lockfile.packages["node_modules/smol-toml"];
+    writeJson(lockfilePath, lockfile);
+
+    expect(() => createStagedPublishPackage({ repoRoot: root })).toThrow(
+      /smol-toml resolves only at packages\/keiko-server\/node_modules\/smol-toml in package-lock\.json, but the published package installs it at its root/u,
+    );
+  });
+
+  it("keeps the generic error for a runtime dependency missing from the lockfile", () => {
+    const root = fixture();
+    const lockfilePath = join(root, "package-lock.json");
+    const lockfile = JSON.parse(readFileSync(lockfilePath, "utf8"));
+    delete lockfile.packages["node_modules/smol-toml"];
+    writeJson(lockfilePath, lockfile);
+
+    expect(() => createStagedPublishPackage({ repoRoot: root })).toThrow(
+      /smol-toml has no resolved runtime version in package-lock\.json/u,
     );
   });
 

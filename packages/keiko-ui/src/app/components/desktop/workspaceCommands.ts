@@ -2,6 +2,7 @@
 
 import type { IconName } from "./Icons";
 import type { WindowType } from "./windows/WindowsRegistry";
+import { isWindowTypeOffered } from "./windows/interfaceOffer";
 import type { EditorPaletteCommand } from "./widgets/cards/editorCommands";
 
 export interface Command {
@@ -21,32 +22,36 @@ export const WINDOW_LAUNCHER_TYPES: readonly WindowType[] = [
   "editor",
 ];
 
-export const COMMAND_TOOL_TYPES: readonly WindowType[] = [
-  "chatHistory",
-  "codingHistory",
-  "memoria",
-  "settings",
-  "workspaceTrust",
-  "automations",
-  "mobile",
-  "inspector",
-  "activity",
-  "notifications",
-  "resources",
-  "localKnowledge",
-  "integ",
-  "governedGit",
-  // Issue #2476 — Code task reachability. The Coding Workbench is a `singleton: true, tool: true`
-  // window, so it belongs on the command list (the idempotent `toggleTool` seam the Left Rail
-  // already uses), NOT the card list (which mints a new-window config flow) and NOT `TYPE_ORDER`
-  // (the launcher-grid order the palette does not source its commands from — the known wrong-list trap).
-  "coding",
-  "editor",
-  "figma",
-  "quality",
-  "promptEnhancer",
-  "relationships",
-];
+// The palette offers only what the interface offers (interfaceOffer.ts, #4846); the list itself
+// stays complete so re-enabling a hidden type is one change in that module.
+export const COMMAND_TOOL_TYPES: readonly WindowType[] = (
+  [
+    "chatHistory",
+    "codingHistory",
+    "memoria",
+    "settings",
+    "workspaceTrust",
+    "automations",
+    "mobile",
+    "inspector",
+    "activity",
+    "notifications",
+    "resources",
+    "localKnowledge",
+    "integ",
+    "governedGit",
+    // Issue #2476 — Code task reachability. The Coding Workbench is a `singleton: true, tool: true`
+    // window, so it belongs on the command list (the idempotent `toggleTool` seam the Left Rail
+    // already uses), NOT the card list (which mints a new-window config flow) and NOT `TYPE_ORDER`
+    // (the launcher-grid order the palette does not source its commands from — the known wrong-list trap).
+    "coding",
+    "editor",
+    "figma",
+    "quality",
+    "promptEnhancer",
+    "relationships",
+  ] as const satisfies readonly WindowType[]
+).filter(isWindowTypeOffered);
 
 export interface PaletteCommand {
   readonly id: string;

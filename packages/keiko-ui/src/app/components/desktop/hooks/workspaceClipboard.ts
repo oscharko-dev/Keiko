@@ -1,6 +1,7 @@
 "use client";
 
 import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
+import { isWindowTypeOffered } from "../windows/interfaceOffer";
 import type { AppWindow, WindowCfgValue } from "../windows/types";
 import { clampWorkspaceGroupOrigin } from "../windowRecovery";
 import type { ViewportWorld } from "./useWorkspace.types";
@@ -60,7 +61,7 @@ function hasWindowType(value: unknown): value is WindowType {
 
 function isWorkspaceClipboardTypeEligible(type: WindowType): boolean {
   if (WIN_TYPES[type].singleton === true) return false;
-  return type !== "qiRun";
+  return type !== "qiRun" && isWindowTypeOffered(type);
 }
 
 function contentFreeCfgRecord(value: unknown): Record<string, WindowCfgValue> | null {

@@ -31,6 +31,7 @@ import {
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchRunStatus.module.css";
 import { useSecondClock } from "./useSecondClock";
+import { useWorkbenchModelSetupStep } from "./workbenchSetupStep";
 
 interface RunElapsed {
   readonly milliseconds: number;
@@ -291,6 +292,34 @@ export interface CodingWorkbenchRunStatusProps {
  * outside the region, so a screen reader announced "Running" for the whole outage. The other
  * phases change with every tool call and would make the region chatter.
  */
+// The live run status sentence, which is also the line's visible text. While the model still needs
+// setting up it leaves that to the setup hint (#4848).
+function RunStatusSummary({
+  state,
+  researchGrant,
+  phase,
+  awaits,
+}: {
+  readonly state: CodingWorkbenchRuntimeState;
+  readonly researchGrant: CodingWorkbenchRunStatusProps["researchGrant"];
+  readonly phase: CodingWorkbenchRunPhase | null;
+  readonly awaits: { readonly review: boolean; readonly answer: boolean };
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const setupStep = useWorkbenchModelSetupStep();
+  return (
+    <span
+      className={styles.cmpRunStatusSummary}
+      role="status"
+      data-testid="coding-runtime-announcement"
+      aria-live="polite"
+      aria-atomic="true"
+    >
+      {runStatusAnnouncement(state, t, researchGrant, phase, awaits, setupStep)}
+    </span>
+  );
+}
+
 export function CodingWorkbenchRunStatus({
   state,
   researchGrant,
@@ -315,15 +344,12 @@ export function CodingWorkbenchRunStatus({
     >
       <p className={styles.cmpRunStatusLine}>
         <span className={styles.cmpRunStatusIndicator} aria-hidden="true" />
-        <span
-          className={styles.cmpRunStatusSummary}
-          role="status"
-          data-testid="coding-runtime-announcement"
-          aria-live="polite"
-          aria-atomic="true"
-        >
-          {runStatusAnnouncement(state, t, researchGrant, phase, awaits)}
-        </span>
+        <RunStatusSummary
+          state={state}
+          researchGrant={researchGrant}
+          phase={phase}
+          awaits={awaits}
+        />
         <ElapsedTime elapsed={starting ? null : elapsed} t={t} />
         <ActiveAgent state={state} t={t} />
         <RunPhase phase={phase} state={state} t={t} />
@@ -352,6 +378,7 @@ export function CodingWorkbenchRunAnnouncement({
   researchGrant,
 }: Omit<CodingWorkbenchRunStatusProps, "phase">): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const setupStep = useWorkbenchModelSetupStep();
   return (
     <p
       className="sr-only"
@@ -360,7 +387,7 @@ export function CodingWorkbenchRunAnnouncement({
       aria-live="polite"
       aria-atomic="true"
     >
-      {runStatusAnnouncement(state, t, researchGrant)}
+      {runStatusAnnouncement(state, t, researchGrant, null, undefined, setupStep)}
     </p>
   );
 }

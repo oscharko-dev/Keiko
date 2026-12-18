@@ -1,6 +1,21 @@
 import { request, type FullConfig } from "@playwright/test";
 import { chmod, rm, writeFile } from "node:fs/promises";
 import { FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET } from "./file-history-2531.js";
+import { artifactUnderTest } from "./artifact-under-test.js";
+
+/**
+ * The cookie path that proves the browser holds a paired session. #4673 (first released in 1.5.16)
+ * moved the workspace routes behind pairing; a release before it pairs the chat routes only. The
+ * older path applies only when the lab runs an installed release older than 1.5.16 (a negative
+ * control, #4857); every current build must still issue the workspace cookie.
+ */
+function pairedSessionCookiePath(): string {
+  const version = artifactUnderTest()?.productVersion;
+  if (version === undefined) return "/api/workspace";
+  const [major = 0, minor = 0, patch = 0] = version.split(/[.-]/u).map(Number);
+  const beforePairedWorkspace = major * 1e6 + minor * 1e3 + patch < 1_005_016;
+  return beforePairedWorkspace ? "/api/chats" : "/api/workspace";
+}
 
 export default async function preparePairedBrowserState(
   config: FullConfig,
@@ -23,11 +38,11 @@ export default async function preparePairedBrowserState(
       }),
     });
     const state = await context.storageState();
+    const sessionPath = pairedSessionCookiePath();
     if (
       !response.ok() ||
       !state.cookies.some(
-        (cookie) =>
-          cookie.path === "/api/workspace" && cookie.httpOnly && cookie.sameSite === "Strict",
+        (cookie) => cookie.path === sessionPath && cookie.httpOnly && cookie.sameSite === "Strict",
       )
     ) {
       const paths = state.cookies.map((cookie) => cookie.path).join(",");

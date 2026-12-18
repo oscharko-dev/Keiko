@@ -95,7 +95,17 @@ describe("release dispatch guard (#3505, ADR-0177 D9)", () => {
       TRIGGERING_ACTOR: "${{ github.triggering_actor }}",
     });
     expect(authorize.environment).toBeUndefined();
-    expect(authorize.permissions).toStrictEqual({ actions: "read", contents: "read" });
+    // checks: read serves only the #4804 tree-proof lookup, which can skip a qualification but never
+    // authorize a publish; the publisher re-derives that proof itself.
+    expect(authorize.permissions).toStrictEqual({
+      actions: "read",
+      checks: "read",
+      contents: "read",
+    });
+    const treeProof = authorize.steps.find((entry) => entry.id === "tree-proof");
+    expect(treeProof.run).toBe("node scripts/release-tree-proof.mjs");
+    expect(treeProof["continue-on-error"]).toBe(true);
+    expect(authorize.steps.indexOf(treeProof)).toBeGreaterThan(authorize.steps.indexOf(step));
     expect(JSON.stringify(authorize)).not.toMatch(/secrets\./u);
   });
 
@@ -107,15 +117,23 @@ describe("release dispatch guard (#3505, ADR-0177 D9)", () => {
       "native-boundary",
       "qualify-npm-runtime",
     ]);
+    // #4804: a macOS qualification may be skipped only when authorize named it proven by the pull
+    // request on this tree; the publisher then re-derives that proof before it accepts the skip.
     expect(normalized(publish.if)).toBe(
-      "${{ !cancelled() && needs.authorize.result == 'success' && needs.stage-npm-root.result == 'success' && needs.qualify-customer-shape.result == 'success' && needs.native-boundary.result == 'success' && needs.qualify-npm-runtime.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}",
+      "${{ !cancelled() && needs.authorize.result == 'success' && needs.stage-npm-root.result == 'success' && (needs.qualify-customer-shape.result == 'success' || (needs.qualify-customer-shape.result == 'skipped' && needs.authorize.outputs.customer-shape == 'proven')) && (needs.native-boundary.result == 'success' || (needs.native-boundary.result == 'skipped' && needs.authorize.outputs.native-boundary == 'proven')) && needs.qualify-npm-runtime.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}",
     );
+    for (const [job, output] of [
+      [release.jobs["qualify-customer-shape"], "customer-shape"],
+      [release.jobs["native-boundary"], "native-boundary"],
+    ]) {
+      expect(normalized(job.if)).toContain(`needs.authorize.outputs.${output} != 'proven'`);
+    }
     expect(impliedSuccessTraps(release)).toStrictEqual([]);
   });
 
   it("keeps release credentials scoped to the npm-publish environment", () => {
     expect(publish.environment).toBe("npm-publish");
-    expect(request.environment).toBe("release-tagging");
+    expect(request.environment).toStrictEqual({ name: "release-tagging", deployment: false });
     expect(JSON.stringify(request)).not.toMatch(/KEIKO_PORTABLE_RELEASE_SIGNING_KEY/u);
   });
 });

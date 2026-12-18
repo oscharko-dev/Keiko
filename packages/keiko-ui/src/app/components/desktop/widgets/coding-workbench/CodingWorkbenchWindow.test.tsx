@@ -138,6 +138,15 @@ const chatCatalogMock = vi.hoisted(() => ({
 // PR #3625 review: whether the latest catalog refresh settled, so a test can tell an empty list
 // published mid-refresh from one a successful refresh settled on.
 const catalogRefreshMock = vi.hoisted(() => ({ settled: false }));
+
+// MemoriaViva is hidden from the interface (#4846); memory requests are tested as if it were
+// offered, and the hidden case is proven explicitly.
+const interfaceOffer = vi.hoisted(() => ({ memory: true }));
+vi.mock("../../windows/interfaceOffer", async (original) => ({
+  ...(await original<typeof import("../../windows/interfaceOffer")>()),
+  isMemoryInterfaceOffered: (): boolean => interfaceOffer.memory,
+}));
+
 vi.mock("@/lib/chat-draft-api", () => ({
   readChatDraft: vi.fn(),
   writeChatDraft: vi.fn(),
@@ -633,6 +642,7 @@ function trustStatus(
 // results (#3381 review). A suite that needs a different default overrides it in its own
 // `beforeEach`, which runs after this one.
 beforeEach(() => {
+  interfaceOffer.memory = true;
   taskSessionHookMock.mockReturnValue(defaultTaskSession());
   chatCatalogMock.activeProject = undefined;
   chatCatalogMock.projects = [];
@@ -1541,6 +1551,24 @@ describe("CodingWorkbenchWindow", () => {
     await user.click(screen.getByRole("button", { name: "Start coding run" }));
     expect(liveActions.start).toHaveBeenCalledWith("Investigate the failing test", {
       projectMemoryEnabled: true,
+      expectedWorkspaceRoot: "/repo",
+      expectedWorkspaceBranch: "main",
+    });
+  });
+
+  it("starts a new run with memory off while the interface does not offer MemoriaViva (#4846)", async () => {
+    interfaceOffer.memory = false;
+    const user = userEvent.setup();
+    const liveActions = renderWorkbench(
+      liveState(),
+      actions(),
+      undefined,
+      activeWorkspaceWithBinding("/repo", "/repo", { taskBranch: "main" }),
+    );
+    await user.type(screen.getByLabelText("Task instructions"), "Investigate the failing test");
+    await user.click(screen.getByRole("button", { name: "Start coding run" }));
+    expect(liveActions.start).toHaveBeenCalledWith("Investigate the failing test", {
+      projectMemoryEnabled: false,
       expectedWorkspaceRoot: "/repo",
       expectedWorkspaceBranch: "main",
     });
@@ -8028,6 +8056,134 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
     });
   });
 
+  // #4848: a first start is not broken; the person has not set Keiko up yet. The Workbench says what
+  // to do next in one calm hint (a polite status with direct actions), never a red alert, and the
+  // status line and model chip say no "unavailable". A check that ran and failed keeps the alert.
+  describe("a first start that only needs setting up", () => {
+    const FRESH: ModelCapability = { ...MODEL_A, conversationReady: undefined };
+    const unavailableSource = (reason: string): ReturnType<typeof liveState>["source"] => ({
+      status: "ready",
+      value: {
+        runtimePreference: "managed-gateway",
+        modelSource: "keiko-model-gateway",
+        runtimeSource: "keiko-sidecar",
+        available: false,
+        unavailableReason: reason,
+        verification: "unverified",
+      },
+      error: null,
+    });
+    // The runtime names no reason of its own: it waits for the model like everything else.
+    const waitingRuntime = (): ReturnType<typeof liveState>["runtime"] => ({
+      status: "ready",
+      error: null,
+      value: {
+        schemaVersion: "1",
+        requestedMode: "governed-assist",
+        deploymentCeiling: "supervised-coding",
+        effectiveMode: "governed-assist",
+        runtimeAvailable: false,
+        selectableAgents: ["build"],
+        runtimeUnavailableReason: "runtime-unqualified",
+      },
+    });
+    const renderFirstStart = (
+      reason: string,
+      options: { readonly root?: string; readonly onOpenSettings?: () => void } = {},
+    ): void => {
+      runtimeHookMock.mockReturnValue({
+        state: liveState({
+          canStart: false,
+          selectedModelId: null,
+          source: unavailableSource(reason),
+          runtime: waitingRuntime(),
+          run: { status: "ready", value: null, error: null },
+        }),
+        actions: actions(),
+      });
+      render(
+        <CodingWorkbenchWindow
+          selectedRoot={options.root}
+          onOpenSettings={options.onOpenSettings}
+        />,
+      );
+    };
+
+    it.each([
+      {
+        reason: "no-tool-calling",
+        catalog: [FRESH],
+        title: "Activate a model to get started",
+        action: "Activate a model",
+        chip: "Activate a model",
+      },
+      {
+        reason: "missing-config",
+        catalog: [],
+        title: "Set up a model to get started",
+        action: "Set up a model",
+        chip: "Choose a model",
+      },
+    ])("says calmly what comes next for $reason", async (scenario) => {
+      publishCatalog(scenario.catalog);
+      const onOpenSettings = vi.fn();
+      renderFirstStart(scenario.reason, { root: "/repo", onOpenSettings });
+
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      const hint = screen.getByTestId("coding-workbench-setup-hint");
+      expect(within(hint).getByRole("status")).toHaveTextContent(scenario.title);
+      const announcement = screen.getByTestId("coding-runtime-announcement");
+      expect(announcement).toHaveTextContent(/^No active coding run\.$/u);
+      expect(announcement).not.toHaveTextContent(/unavailable/iu);
+      expect(screen.getByRole("combobox", { name: /Coding model/u })).toHaveTextContent(
+        scenario.chip,
+      );
+      await userEvent.setup().click(within(hint).getByRole("button", { name: scenario.action }));
+      expect(onOpenSettings).toHaveBeenCalledOnce();
+      expect(await axe(document.body)).toHaveNoViolations();
+    });
+
+    it("offers the repository picker beside the model step when no repository is bound", async () => {
+      publishCatalog([FRESH]);
+      renderFirstStart("no-tool-calling", { onOpenSettings: vi.fn() });
+
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      const hint = screen.getByTestId("coding-workbench-setup-hint");
+      const buttons = within(hint).getAllByRole("button");
+      expect(buttons.map((button) => button.textContent)).toEqual([
+        "Activate a model",
+        "Choose a repository",
+      ]);
+      expect(await axe(document.body)).toHaveNoViolations();
+      await userEvent
+        .setup()
+        .click(within(hint).getByRole("button", { name: "Choose a repository" }));
+      // The action opens the window's own repository picker.
+      expect(screen.getByRole("combobox", { name: "Choose coding repository" })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+    });
+
+    it("keeps the red alert when an activated model failed the tool-calling check", () => {
+      publishCatalog([MODEL_A]);
+      renderFirstStart("no-tool-calling", { root: "/repo" });
+
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        /automatic tool-calling check did not confirm/u,
+      );
+      expect(screen.queryByTestId("coding-workbench-setup-hint")).not.toBeInTheDocument();
+    });
+
+    it("keeps the red alert for a deployment policy that disables the source", () => {
+      publishCatalog([FRESH]);
+      renderFirstStart("deployment-policy-disabled", { root: "/repo" });
+
+      expect(screen.getByRole("alert")).toHaveTextContent(/deployment policy disables/u);
+      expect(screen.queryByTestId("coding-workbench-setup-hint")).not.toBeInTheDocument();
+    });
+  });
+
   // U-12 (#4491): after every start a configured model is simply not activated in this server
   // process (ADR-0171 D2). The Workbench says so and offers the person's own activation in place;
   // it is the same route and readiness check Settings > Models runs. A failed check is a different
@@ -8080,11 +8236,15 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       vi.unstubAllGlobals();
     });
 
-    it("says it is not activated yet and offers the activation, with no Settings detour", async () => {
+    // #4848: not activated yet is a setup step, said in the calm setup hint (a polite status),
+    // never in the red alert.
+    it("says calmly it is not activated yet and offers the activation, with no Settings detour", async () => {
       renderNotReady(NOT_ACTIVATED);
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "model-a is not activated yet in this session.",
-      );
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      const hint = screen.getByTestId("coding-workbench-setup-hint");
+      const status = within(hint).getByRole("status");
+      expect(status).toHaveTextContent("Activate a model to get started");
+      expect(status).toHaveTextContent("model-a is not activated yet in this session.");
       expect(screen.getByRole("button", { name: "Activate model-a" })).toBeEnabled();
       expect(screen.queryByRole("button", { name: /Settings > Models/u })).not.toBeInTheDocument();
       expect(await axe(document.body)).toHaveNoViolations();
@@ -8092,19 +8252,18 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
 
     // U-29: at a 1024x768 window the session columns painted over the button. jsdom has no layout, so
     // pin the structure; the frame-styles test pins the flow CSS of the shared parent.
-    it("renders the alert and the activation as in-flow siblings ahead of the session columns", () => {
+    it("renders the setup hint with its activation in flow, ahead of the session columns", () => {
       renderNotReady(NOT_ACTIVATED);
-      const alert = screen.getByRole("alert");
+      const hint = screen.getByTestId("coding-workbench-setup-hint");
       const activation = screen.getByTestId("coding-workbench-model-activation");
-      const body = alert.parentElement;
+      expect(hint.contains(activation)).toBe(true);
+      const body = hint.parentElement;
       expect(body).not.toBeNull();
-      expect(activation.parentElement).toBe(body);
       const children = Array.from(body?.children ?? []);
-      expect(children.indexOf(alert)).toBeLessThan(children.indexOf(activation));
       const columns = children[children.length - 1];
-      expect(children.indexOf(activation)).toBeLessThan(children.length - 1);
-      expect(columns?.contains(activation)).toBe(false);
-      expect(columns?.contains(alert)).toBe(false);
+      expect(children.indexOf(hint)).toBeLessThan(children.length - 1);
+      expect(columns?.contains(hint)).toBe(false);
+      expect(hint.getAttribute("style")).toBeNull();
       expect(activation.getAttribute("style")).toBeNull();
     });
 
@@ -8281,7 +8440,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       });
       render(<CodingWorkbenchWindow selectedRoot="/repo" />);
 
-      expect(screen.getByRole("alert")).toHaveTextContent(
+      expect(screen.getByTestId("coding-workbench-setup-hint")).toHaveTextContent(
         "model-a is not activated yet in this session.",
       );
       await userEvent.setup().click(screen.getByRole("button", { name: "Activate model-a" }));

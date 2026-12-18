@@ -1158,7 +1158,8 @@ async function updateContentSelector(locator: Locator): Promise<string> {
 }
 
 async function runAxe(page: Page, selector: string): Promise<readonly AxeViolation[]> {
-  await page.addScriptTag({ content: AXE_SOURCE });
+  // Through the DevTools protocol, so the product's Content-Security-Policy stays enforced (#4857).
+  await page.evaluate(AXE_SOURCE);
   return page.evaluate(
     async ({ rootSelector, tags }) => {
       const root = document.querySelector(rootSelector);

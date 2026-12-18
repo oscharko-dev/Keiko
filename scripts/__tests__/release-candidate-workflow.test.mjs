@@ -61,7 +61,7 @@ describe("release candidate workflow", () => {
     expect(tag.if).toBe(
       "${{ !cancelled() && (needs.plan.outputs.action == 'create' || needs.plan.outputs.action == 'move') }}",
     );
-    expect(tag.environment).toBe("release-tagging");
+    expect(tag.environment).toStrictEqual({ name: "release-tagging", deployment: false });
     expect(tag.permissions).toStrictEqual({ actions: "read", contents: "read" });
 
     const token = stepIndex(
@@ -129,7 +129,7 @@ describe("release workflow commit binding", () => {
 describe("release button", () => {
   it("writes the tag only for an owner's dev dispatch, through the release-tagging App", () => {
     const { request } = release.jobs;
-    expect(request.environment).toBe("release-tagging");
+    expect(request.environment).toStrictEqual({ name: "release-tagging", deployment: false });
     expect(request.permissions).toStrictEqual({ actions: "read", contents: "read" });
     const mint = stepIndex(
       request,

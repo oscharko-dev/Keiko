@@ -667,7 +667,7 @@ describe("CodingWorkbenchSetup", () => {
     {
       code: "UNSAFE_PATH",
       failureClass: "blocked",
-      text: "The repository path is outside the folders this installation may bind.",
+      text: "Keiko cannot work in this folder: it lies outside the allowed folders or holds Keiko's own program or data.",
     },
     {
       code: "LOCK_CONTENTION",
