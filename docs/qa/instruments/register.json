@@ -1,0 +1,253 @@
+{
+  "schemaVersion": 1,
+  "instruments": [
+    {
+      "id": "memory-benchmark-longmemeval",
+      "title": "MemoriaViva LongMemEval benchmark (keiko-lab)",
+      "kind": "benchmark",
+      "repository": "oscharko-dev/keiko-lab",
+      "entryPoints": [
+        "keiko-lab LongMemEval runner on the sealed split keiko-memoriaviva-split-v1"
+      ],
+      "versionSource": "keiko-lab commit, split id, Keiko commit, answer model and judge model identity",
+      "releaseCritical": false,
+      "judgedByModel": true,
+      "status": "provisional",
+      "statusReason": "Repeatability measured once on the dev split; no known-bad reference build, no judge agreement study, and model identity is not yet pinned in every result. Memory measurements are paused until #4844 is verified.",
+      "trackingIssue": 4858,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": "Two identical runs (same Keiko commit, lab commit, models and 242-question dev split): 17 % of the questions changed their verdict while the totals differed by less than one point.",
+        "minimalDetectableEffect": "About 6 percentage points on the 242-question dev split (two binomial standard errors); a smaller difference between two runs is noise.",
+        "stability": null,
+        "agreement": null,
+        "evidence": "docs/qa/instruments/msa/2026-12-18-stage-1.md"
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "memory-benchmark-locomo",
+      "title": "MemoriaViva LoCoMo benchmark (keiko-lab)",
+      "kind": "benchmark",
+      "repository": "oscharko-dev/keiko-lab",
+      "entryPoints": ["keiko-lab LoCoMo runner on the split keiko-memoriaviva-split-v1"],
+      "versionSource": "keiko-lab commit, split id, Keiko commit, answer model and judge model identity",
+      "releaseCritical": false,
+      "judgedByModel": true,
+      "status": "provisional",
+      "statusReason": "No repeatability study, no known-bad reference and no judge agreement study yet. Memory measurements are paused until #4844 is verified.",
+      "trackingIssue": 4858,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "test-stability-nightly",
+      "title": "Nightly test-stability shuffle run",
+      "kind": "stability",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [".github/workflows/test-stability.yml", "scripts/report-unstable-tests.mjs"],
+      "versionSource": "Commit of scripts/report-unstable-tests.mjs and .github/workflows/test-stability.yml",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "blocked",
+      "statusReason": "Red on 23 of its last 25 nights, mostly from the same three tests, so its alarm carries no information until #4815 repairs them. A test that fails 5 % of runs is named on a given night only 14 % of the time.",
+      "trackingIssue": 4815,
+      "reference": {
+        "knownGood": "A suite whose tests pass on every seed: unit test 'runs one shuffled seed per repeat and passes a stable suite into the summary'.",
+        "knownBad": "A test whose verdict changes between seeds: unit test 'reports a test whose verdict changes between seeds as exit 1'.",
+        "evidence": "scripts/__tests__/report-unstable-tests.test.mjs"
+      },
+      "msa": {
+        "repeatability": "Detection power from the production classify rule (3 runs a night): a test failing 1 %, 5 % or 20 % of runs is named on one night with 3.0 %, 14.2 % or 48.0 %, and within 30 nights with 59.5 %, 99.0 % or 100 %.",
+        "minimalDetectableEffect": "A test failing about 5 % of runs is found within a week with 66 %; one failing below 2 % of runs usually stays unnamed for a month.",
+        "stability": null,
+        "agreement": null,
+        "evidence": "docs/qa/instruments/msa/2026-12-18-stage-1.md"
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "perf-coding-runtime",
+      "title": "Coding-runtime performance evidence",
+      "kind": "performance-evidence",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/coding-runtime-performance-gate.mjs",
+        "scripts/coding-runtime-performance-budget.json",
+        "docs/release/2952-coding-runtime-calibration.json"
+      ],
+      "versionSource": "measurementHarnessSha256 and calibrationSha256 recorded in the evidence document",
+      "releaseCritical": true,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "Two of four p95 budgets (readinessMs, boundedThroughputMs) sit inside the measurement's own spread: about 27 % of re-measurements of the unchanged build would exceed them (#4860). No known-bad reference build.",
+      "trackingIssue": 4860,
+      "reference": {
+        "knownGood": "The calibration build itself (docs/release/2952-coding-runtime-calibration.json).",
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": "Bootstrap of the 30 committed calibration samples with the production nearest-rank p95: the unchanged build exceeds its budget in 0 % (coldStartMs), 26.7 % (readinessMs), 0 % (sseFirstByteMs) and 26.5 % (boundedThroughputMs) of resamples. Within-run spread only, so a lower bound.",
+        "minimalDetectableEffect": "coldStartMs: about 340 ms of headroom over the calibration p95. readinessMs and boundedThroughputMs: the budget is narrower than one run's spread, so no regression size is reliably detectable.",
+        "stability": null,
+        "agreement": null,
+        "evidence": "docs/qa/instruments/msa/2026-12-18-stage-1.md"
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "perf-tool-catalog",
+      "title": "Tool-catalog performance evidence",
+      "kind": "performance-evidence",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/check-tool-catalog-performance.mjs",
+        "docs/release/3415-tool-catalog-calibration.json"
+      ],
+      "versionSource": "Calibration and evidence documentSha256 and the measurement toolchain digest",
+      "releaseCritical": true,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "No measurement system analysis yet.",
+      "trackingIssue": 4858,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "perf-editor-d12",
+      "title": "Editor D12 performance evidence",
+      "kind": "performance-evidence",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": ["scripts/check-perf-evidence.mjs", "docs/release/1209-perf-evidence.json"],
+      "versionSource": "Pinned baseline anchor and measurement toolchain digest in the evidence document",
+      "releaseCritical": true,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "No measurement system analysis yet.",
+      "trackingIssue": 4858,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "perf-workspace",
+      "title": "Workspace browser performance evidence",
+      "kind": "performance-evidence",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/check-perf-evidence.mjs",
+        "docs/release/1580-workspace-perf-evidence.json"
+      ],
+      "versionSource": "Measurement toolchain digest in the evidence document",
+      "releaseCritical": true,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "No measurement system analysis yet.",
+      "trackingIssue": 4858,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "mutation-security",
+      "title": "Security mutation testing (Stryker)",
+      "kind": "mutation",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        ".github/workflows/mutation-security.yml",
+        "stryker.security.conf.json",
+        "stryker.debug-launch.security.conf.json"
+      ],
+      "versionSource": "Stryker configuration files and the pinned Stryker versions in the root lockfile",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "blocked",
+      "statusReason": "Last green run 2026-07-14; every scheduled run since 2026-10-18 fails about three minutes in, before mutation work starts (#4814).",
+      "trackingIssue": 4814,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    }
+  ]
+}
