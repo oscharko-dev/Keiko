@@ -120,8 +120,11 @@ describe("insideProgramFolder", () => {
 // them at once; a root-relative path keeps the deny list alone.
 describe("pathIsDenied on a program-folder launch", () => {
   it("refuses the program folder as a root and leaves every other folder alone", () => {
-    const { program, sibling } = folders();
+    const { program, sibling, root } = folders();
     vi.spyOn(process, "cwd").mockReturnValue(program);
+    // Keiko's runtime state lives elsewhere here, so only the program-folder rule is exercised: a
+    // launch folder holding the default `<cwd>/.keiko` state is refused by the data-folder rule.
+    vi.stubEnv("KEIKO_STATE_DIR", join(root, "state"));
     expect(pathIsDenied(program)).toBe(false);
 
     vi.stubEnv(PROGRAM_FOLDER_LAUNCH_ENV, "1");

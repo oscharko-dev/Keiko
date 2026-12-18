@@ -1033,6 +1033,36 @@ describe("production OpenCode backend composition", () => {
     },
   );
 
+  // #4847: a project started with `keiko start` may hold Keiko's UI data and memory in its own
+  // `.keiko`; the kernel profile denies every existing data folder, not only the state root.
+  itWithPosixNativeRoots("denies Keiko's UI data and memory folders to a native run", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-native-data-folders-")));
+    mkdirSync(join(root, "toolchain", "bin"), { recursive: true });
+    const uiData = join(root, "ui-data");
+    const memory = join(root, "memory");
+    mkdirSync(uiData);
+    mkdirSync(memory);
+    vi.stubEnv("PATH", join(root, "toolchain", "bin"));
+    vi.stubEnv("KEIKO_UI_DATA_DIR", uiData);
+    vi.stubEnv("KEIKO_MEMORY_DIR", memory);
+    try {
+      const portable = releaseQualifiedLinuxRuntime(root);
+      const request = runInput(root);
+      const gatewayFactory = vi.spyOn(gatewayBackend, "createDevLaneRuntimeProcessBackend");
+      createProductionOpenCodeBackend({
+        ...backendInput(root, portable),
+        gatewayReadiness: createOpenCodeGatewayReadinessRegistry("native"),
+      }).createRun(request);
+      const denied =
+        gatewayFactory.mock.calls[0]?.[0].gatewayConfinement?.filesystem?.deniedReadRoots;
+      expect(denied).toEqual(expect.arrayContaining([realpathSync(root), uiData, memory]));
+      expect(new Set(denied).size).toBe(denied?.length);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
   it("keeps a selected configured server that holds a managed name: recall steps aside, a Pod refuses", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-managed-name-")));
     try {

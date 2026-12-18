@@ -494,3 +494,24 @@ connection is alive; slowness alone never ends a Chat turn, a Coding run or a to
   redaction holds a paragraph back, and the turn's stream carries those counts per model step as
   `model-progress` frames (counts only, at most twice a second), so one long paragraph or a tool
   round that publishes only at its end still shows the model's speed.
+
+## Keiko never works in its own folders (2026-12-18)
+
+No surface (Coding Workbench, Chat, Files, Git, tools, defaults, restore) uses Keiko's own program
+folder, an installation payload, its runtime state directory (`KEIKO_STATE_DIR`, else `<launch
+folder>/.keiko`), its UI data folder (`KEIKO_UI_DATA_DIR`, else `~/.keiko`) or a configured
+`KEIKO_MEMORY_DIR` as a workspace root or write target, nor any folder that lies inside one or holds
+one. The one exception is a folder that holds Keiko's data only inside a `.keiko` folder (the
+default of `keiko start` in a project or in a package of a larger repository): the folder stays
+usable, and `.keiko` stays closed to every read, write and tool through the sensitive-path deny
+list, and to every native command on macOS through the kernel profile, which denies every existing
+data folder. Windows and Linux have no kernel layer for native commands and rely on the deny list.
+One predicate (`installationDenialCause`, closed reason `keiko-data-folder`) decides it for every
+path (#4847, ADR-0121 D9).
+
+- A launch folder that holds Keiko's data is not seeded as a default project: Keiko starts without
+  one, and the Coding Workbench asks the person to choose a repository, which may be that folder.
+- A new repository may still be cloned beside Keiko's data (for example into a folder of the home
+  folder); only a clone parent inside a data folder is refused.
+- A first start without a model or repository shows calm setup hints with direct actions; red stays
+  for real failures (#4848).

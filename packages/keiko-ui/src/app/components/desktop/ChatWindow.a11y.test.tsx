@@ -19,7 +19,7 @@ import type { Chat, ChatMessage, ProjectWithAvailability } from "@/lib/types";
 import { fetchFilesSearch, updateChat } from "@/lib/api";
 import { fetchCapsules, fetchCapsuleSets } from "@/lib/local-knowledge-api";
 import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
-import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
+import type { KnowledgeCapsuleId, ModelCapability } from "@oscharko-dev/keiko-contracts";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -422,3 +422,103 @@ describe.each([
     });
   },
 );
+
+// #4848: a first start without an activated model is a setup step, not a failure. Chat says what to
+// do next in the calm setup hint (a polite status with a direct action), never in the red alert; a
+// catalog that proves a failure keeps the alert.
+describe("ChatWindow first-run setup hint", () => {
+  function setupCapability(id: string, conversationReady?: boolean): ModelCapability {
+    return {
+      id,
+      kind: "chat",
+      contextWindow: 0,
+      maxOutputTokens: 0,
+      toolCalling: true,
+      structuredOutput: true,
+      streaming: true,
+      supportsImageInput: false,
+      supportsDocumentInput: false,
+      workflowEligible: false,
+      costClass: "medium",
+      latencyClass: "standard",
+      throughputHint: "test fixture",
+      preferredUseCases: ["Chat"],
+      knownLimitations: ["test fixture"],
+      ...(conversationReady === undefined ? {} : { conversationReady }),
+    };
+  }
+
+  function noModelSession(capabilities: readonly ModelCapability[]): ChatSessionApi {
+    return makeSession({
+      activeChat: makeChat(),
+      configuredModelsAvailable: capabilities.length > 0,
+      modelCatalogStatus: "ready",
+      noEligibleModels: true,
+      selectedModel: undefined,
+      modelCatalogRead: { capabilities, source: "foreground", correlationId: "corr-catalog" },
+    });
+  }
+
+  it.each([
+    {
+      name: "configured models nobody activated",
+      capabilities: [setupCapability("inactive-chat")],
+      title: "Activate a model to start chatting",
+      body: "No model is ready yet. Open Settings > Models and activate a model, then you can chat.",
+      action: "Activate a model",
+    },
+    {
+      name: "no configured model",
+      capabilities: [],
+      title: "Set up a model to start chatting",
+      body: "Keiko needs a model from your gateway before you can chat. Add one in Settings > Models.",
+      action: "Set up a model",
+    },
+  ])("shows a calm hint for $name and opens Settings > Models", async (scenario) => {
+    const onOpenModelSettings = vi.fn();
+    const { container } = renderWindow(noModelSession(scenario.capabilities), {
+      onOpenModelSettings,
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    const hint = screen.getByTestId("chat-setup-hint");
+    const status = within(hint).getByRole("status");
+    expect(status).toHaveAttribute("aria-live", "polite");
+    expect(status).toHaveTextContent(scenario.title);
+    expect(status).toHaveTextContent(scenario.body);
+    // The blocked send keeps pointing at the sentence that says why.
+    expect(status).toHaveAttribute("id", "cmp-no-model-alert");
+    await userEvent.setup().click(within(hint).getByRole("button", { name: scenario.action }));
+    expect(onOpenModelSettings).toHaveBeenCalledOnce();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("says the German hint in the du form", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      render(
+        <I18nProvider>
+          <ChatSessionProvider value={noModelSession([setupCapability("inactive-chat")])}>
+            <ChatWindow onOpenModelSettings={vi.fn()} />
+          </ChatSessionProvider>
+        </I18nProvider>,
+      );
+      expect(await screen.findByText("Aktiviere ein Modell, um zu chatten")).toBeVisible();
+      expect(screen.getByTestId("chat-setup-hint")).toHaveTextContent(
+        "Es ist noch kein Modell bereit. Öffne Einstellungen > Modelle und aktiviere ein Modell, dann kannst du chatten.",
+      );
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
+
+  it("keeps the red alert when every configured model failed its check", async () => {
+    const { container } = renderWindow(noModelSession([setupCapability("failed-chat", false)]), {
+      onOpenModelSettings: vi.fn(),
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "No conversation model is currently available. Check gateway and model status in Settings.",
+    );
+    expect(screen.queryByTestId("chat-setup-hint")).not.toBeInTheDocument();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+});

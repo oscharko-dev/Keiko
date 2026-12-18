@@ -326,7 +326,8 @@ async function restartRetiredLocalRun(
   options: RetiredLocalRunOptions,
   activityLog: UiHandlerDeps["activityLog"],
 ): Promise<{ root: string; unrelated: string; restarted: UiHandlerDeps }> {
-  const uiDbPath = join(state, "keiko-ui.db");
+  // Keiko's data folder sits beside the repositories, never around them (#4847).
+  const uiDbPath = join(state, "data", "keiko-ui.db");
   const root = join(state, "protected");
   const unrelated = join(state, "unrelated");
   const workspaceId = await seedRetiredLocalRun(
@@ -814,7 +815,7 @@ interface ExclusiveRetryFixture {
 async function prepareExclusiveRetryFixture(uiDbPath: string): Promise<ExclusiveRetryFixture> {
   const root = join(uiDbPath, "protected");
   const unrelated = join(uiDbPath, "unrelated");
-  await seedRetiredLocalRun(join(uiDbPath, "keiko-ui.db"), [root, unrelated], true, {
+  await seedRetiredLocalRun(join(uiDbPath, "data", "keiko-ui.db"), [root, unrelated], true, {
     retryAdmission: true,
   });
   const entered = deferred<undefined>();
@@ -829,7 +830,7 @@ async function prepareExclusiveRetryFixture(uiDbPath: string): Promise<Exclusive
   const restarted = compose(
     { PATH: process.env.PATH ?? "", [PARALLEL_SESSION_LIMIT_ENV]: "3" },
     false,
-    join(uiDbPath, "keiko-ui.db"),
+    join(uiDbPath, "data", "keiko-ui.db"),
   );
   const prior = requireRunOperations(restarted, RETIRED_LOCAL_RUN);
   await expect(
@@ -1406,7 +1407,7 @@ describe("parallel Coding Workbench slots", () => {
 
   it("uses the managed workspace write guard during the detached startup pass", async () => {
     const state = tmp("startup-workspace-hold-");
-    const uiDbPath = join(state, "keiko-ui.db");
+    const uiDbPath = join(state, "data", "keiko-ui.db");
     const env = { PATH: process.env.PATH ?? "", [PARALLEL_SESSION_LIMIT_ENV]: "5" };
     const initial = compose(env, false, uiDbPath);
     const workspaceId = await seedManagedRemovalSelection(initial, join(state, "repository"));

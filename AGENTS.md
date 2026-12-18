@@ -136,6 +136,12 @@ before you change that area.
 - **Parallel sessions (2026-12-12):** up to `KEIKO_PARALLEL_SESSION_LIMIT` (default 5) Chats and
   Coding Workbenches are open at once. Each Coding run owns its workspace binding and runtime
   authority. Reaching the limit shows a notice (ADR-0137, ADR-0187).
+- **Keiko never works in its own folders (2026-12-18):** its program, payload, runtime state, UI data
+  and memory folders, every folder inside them and every folder around them are never a workspace
+  root or write target; a project that keeps Keiko's data only in a `.keiko` folder stays usable,
+  while that `.keiko` stays closed to every tool, and on macOS to every command. One predicate
+  decides it for every path, and a first start shows setup hints, not errors (#4847, #4848,
+  ADR-0121 D9).
 - **Knowledge Pods (2026-11-04):** local storage, no sharing roadmap or placeholders; the create
   dialog asks only for a name.
 - **Memory is off until a person allows it (2026-12-17):** without a stored **Allow memory** decision

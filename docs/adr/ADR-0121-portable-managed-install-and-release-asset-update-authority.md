@@ -1213,9 +1213,9 @@ supervisor confines each run as the signed-in user._ A new version arrives as a 
 
 **No default project.** An in-place launch, a managed portable launch and the npm folder package run
 Keiko inside its own program folder, and they declare it with `KEIKO_LAUNCH_FROM_PROGRAM_FOLDER=1`.
-The program folder is the launch directory: the payload's `app` folder for the portable payload
-(the desktop installation and the standalone folder package) and the package folder itself for the
-npm folder package. It holds the program files and, in the npm form, the administrator's
+The program folder is the launch directory: the payload's `app` folder for the portable payload (the
+desktop installation and the standalone folder package) and the package folder itself for the npm
+folder package. It holds the program files and, in the npm form, the administrator's
 `keiko.config.json` with the plaintext gateway token; in the standalone form that file lies beside
 the start files, one level above the payload, and is protected by its name. The launch directory is
 never a person's working folder. The server seeds no default project from it
@@ -1226,25 +1226,35 @@ Files, Git, the folder dialog, project registration and a Chat's connected folde
 spelling of the same folder (a link, a Windows short name). A project at that path is therefore
 listed `readable: false`: no window starts in it (#4371), Files does not offer it as a root, and the
 Coding Workbench does not list it at all, neither to work in nor to remove (the row only holds a
-folderless Chat), exactly as the Git window leaves it out (#4666). This also covers an installation that registered its
-program folder as a project before this rule existed, and a folder outside the program folder that
-the launcher names explicitly is seeded as before. The program files of a previous installation
-are refused the same way: the gate also recognises an installation's payload by its layout
-(`system/Keiko/{app,runtime,.portable,Keiko.app}` and the npm folder's
+folderless Chat), exactly as the Git window leaves it out (#4666). This also covers an installation
+that registered its program folder as a project before this rule existed, and a folder outside the
+program folder that the launcher names explicitly is seeded as before. The program files of a
+previous installation are refused the same way: the gate also recognises an installation's payload
+by its layout (`system/Keiko/{app,runtime,.portable,Keiko.app}` and the npm folder's
 `node_modules/@oscharko-dev/keiko`; case is ignored only for Windows-shaped paths, and a path that
 exists is also judged by its resolved name), so a row an older version left in the shared state
-folder is listed `readable: false` like the running installation's own row (the UI resolves a
-Chat's project in that list, so a folderless Chat keeps working), is not registrable, and the Git
-window does not offer it as a repository. The CLI never registers its launch folder itself: only
-the server's seed does, through this same predicate. A Chat needs no folder: a person who has chosen
+folder is listed `readable: false` like the running installation's own row (the UI resolves a Chat's
+project in that list, so a folderless Chat keeps working), is not registrable, and the Git window
+does not offer it as a repository. The CLI never registers its launch folder itself: only the
+server's seed does, through this same predicate. A Chat needs no folder: a person who has chosen
 none still gets one, kept under the launch directory, which only holds it; refusing that Chat would
 leave New chat dead on every fresh installation. The Coding Workbench, Files and Git start empty
 until the person chooses a folder. This is the refused-launch-directory behaviour of #4371 applied
 to the program folder. A coding run is refused in a folder that contains Keiko's own coding runtime
-(`workspace-unqualified`, #4335), which covers the npm folder package's folder; beyond that, the
-folder a run works in is chosen by the local human, never by a model, so the rule draws no further
-boundary against a person's own explicit choice. A direct `keiko ui` or a developer checkout
-declares nothing and is unaffected. Independently, the always-on
+(`workspace-unqualified`, #4335), which covers the npm folder package's folder. Keiko's own data
+folders draw the last boundary (owner decision 2026-12-18, #4847): the runtime state directory
+(`KEIKO_STATE_DIR`, else `<launch folder>/.keiko`), the UI data folder (`KEIKO_UI_DATA_DIR`, else
+`~/.keiko`) and a configured `KEIKO_MEMORY_DIR` are never a root, nor is any folder that lies inside
+one or holds one (`keiko-data-folder`). The one exception is a folder that holds Keiko's data only
+inside a `.keiko` folder, the default state of `keiko start` in a project (the UI database may sit
+there too): it stays a usable project, while `.keiko` stays on the always-on deny list and, for
+native commands on macOS, denied by the kernel profile (every existing data folder) even inside the
+admitted workspace; Windows and Linux rely on the deny list. The same `installationDenialCause`
+decides the read surface, registration, the seed, the starting project and the Coding Workbench's
+local binding, so a direct `keiko ui`, the documented npm folder, a start from the home folder or a
+developer checkout, whose launch folder holds `.keiko`, starts without a default project, and a row
+an older Keiko registered for a refused folder is listed `readable: false`. A person who starts
+Keiko in a project chooses it once in the Coding Workbench. Independently, the always-on
 sensitive-path denial names `keiko.config.json` and the sealed `*.vault` stores as credentials
 (kernel-enforced for native commands like the other credential names) and the folder forms' data
 folder `.keiko-standalone` beside `.keiko` (ADR-0005 D3), so a folder a person does choose, even

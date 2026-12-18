@@ -23,6 +23,7 @@ export type WorkspaceRootDenialReason =
   | "denied-locus"
   | "program-folder-launch"
   | "installation-payload"
+  | "keiko-data-folder"
   | "installation-name-unresolvable"
   | "ordinary-root-unavailable"
   | "ordinary-root-identity"
@@ -60,6 +61,7 @@ const WORKSPACE_ROOT_DENIED_OPERATION = defineActivityLogOperation({
         "denied-locus",
         "program-folder-launch",
         "installation-payload",
+        "keiko-data-folder",
         "installation-name-unresolvable",
         "ordinary-root-unavailable",
         "ordinary-root-identity",

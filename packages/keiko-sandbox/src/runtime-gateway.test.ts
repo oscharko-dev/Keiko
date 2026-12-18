@@ -407,6 +407,39 @@ describe("long-lived gateway network confinement", () => {
     expect(rules).not.toContain("/dev/ptmx");
   });
 
+  // `keiko start` in a project keeps Keiko's state in `<project>/.keiko` (#4847). The workspace's
+  // re-allow must not reopen it: the kernel's last matching rule wins, so the denial comes again
+  // after that allow, and the private state kept inside it is admitted once more.
+  it("keeps a denied root inside the workspace closed after the workspace's re-allow", () => {
+    const deny = '(deny file-read* file-write* (subpath "/work/project/.keiko"))';
+    const reallow =
+      '(allow file-read* file-write* (subpath "/work/project") (subpath "/work/project/.keiko/opencode/run"))';
+    const reopen = '(allow file-read* file-write* (subpath "/work/project/.keiko/opencode/run"))';
+    const rules = nativeWorkspaceSeatbeltRules({
+      workspaceRoot: "/work/project",
+      workspaceAccess: "read-write",
+      privateStateRoot: "/work/project/.keiko/opencode/run",
+      runtimeReadRoot: "/immutable/runtime",
+      deniedReadRoots: ["/home/person/.ssh", "/work/project/.keiko"],
+    });
+    const lastDeny = rules.lastIndexOf(deny);
+    expect(rules.indexOf(reallow)).toBeGreaterThan(-1);
+    expect(lastDeny).toBeGreaterThan(rules.indexOf(reallow));
+    expect(rules.indexOf(reopen, lastDeny)).toBeGreaterThan(lastDeny);
+    // A denied root outside the workspace, and one holding the workspace, are not denied twice.
+    expect(rules.split('(subpath "/home/person/.ssh")')).toHaveLength(2);
+    const managed = nativeWorkspaceSeatbeltRules({
+      workspaceRoot: "/state/.keiko/ui/task-workspaces/ws",
+      workspaceAccess: "read-write",
+      privateStateRoot: "/state/.keiko/opencode/run",
+      runtimeReadRoot: "/immutable/runtime",
+      deniedReadRoots: ["/state/.keiko"],
+    });
+    expect(managed.split('(deny file-read* file-write* (subpath "/state/.keiko"))')).toHaveLength(
+      2,
+    );
+  });
+
   it("binds the operator-named certificate files into the policy digest and the native profile's last rule", () => {
     const filesystem = {
       workspaceRoot: "/accepted/workspace",

@@ -942,7 +942,11 @@ export interface UpdateChatMessagePatch {
  * a name the operating system could not give (a parent that became inaccessible).
  */
 export type ProjectReadDenial =
-  "deny-list" | "program-folder" | "installation-payload" | "unresolvable-name";
+  | "deny-list"
+  | "program-folder"
+  | "installation-payload"
+  | "keiko-data-folder"
+  | "unresolvable-name";
 
 export interface ProjectWithAvailability extends Project {
   readonly available: boolean;

@@ -31,7 +31,11 @@ import {
   type WorkspaceSelectionOutcome,
 } from "./activity-log.js";
 import { buildBinding } from "./binding.js";
-import { isCanonicalLocalRoot, isRegisteredLocalRoot } from "./canonical-root.js";
+import {
+  isCanonicalLocalRoot,
+  isRegisteredLocalRoot,
+  keikoOwnRootRefused,
+} from "./canonical-root.js";
 import { TaskWorkspaceError } from "./errors.js";
 import { deriveRepositoryId } from "./naming.js";
 import type { WorkspaceInstanceStore } from "./store.js";
@@ -153,7 +157,13 @@ function isCanonicalFolder(root: string): boolean {
   }
 }
 
-function requireFolderRoot(store: UiStore, root: string): string {
+function requireFolderRoot(store: UiStore, root: string, correlationId?: string): string {
+  // Keiko's own folders are refused by name, not as an unregistered folder (#4847).
+  if (keikoOwnRootRefused(root, correlationId))
+    throw new TaskWorkspaceError(
+      "UNSAFE_PATH",
+      "Keiko keeps its own program or data in this folder. Choose another folder.",
+    );
   if (!isRegisteredLocalRoot(store, root)) {
     throw new TaskWorkspaceError("MISSING_REPOSITORY", "Select a registered folder.");
   }
@@ -225,7 +235,7 @@ export function selectFolderWorkspace(
   let identity = digest(request.root);
   let fromState: TaskWorkspaceLifecycleState | undefined;
   try {
-    identity = requireFolderRoot(store, request.root);
+    identity = requireFolderRoot(store, request.root, request.correlationId);
     requireUnchangedWorkspaceIdentity(request.expectedWorkspaceId, folderWorkspaceId(identity));
     fromState = instances.getById(folderWorkspaceId(identity))?.lifecycleState;
     const active = activateFolder(request, identity, instances, pointerStore, getActive);

@@ -354,6 +354,25 @@ function strictlyInside(root: string, candidate: string): boolean {
 }
 
 /**
+ * A denied root inside the workspace (the `.keiko` state of a project Keiko was started in, #4847)
+ * would be reopened by the workspace's re-allow, because the last matching rule wins. It is denied
+ * again after that allow, and an own root that lies inside it (the private state kept in Keiko's
+ * state directory) is admitted again, so only the denied subtree closes. The ancestor literals
+ * later still show the denied folder's own entry names, never its contents.
+ */
+function nestedDeniedRootRules(own: readonly string[], denied: readonly string[]): string {
+  const nested = denied.filter((root) => own.some((owner) => strictlyInside(owner, root)));
+  if (nested.length === 0) return "";
+  const reopened = own.filter((owner) => nested.some((root) => !outsideRoot(root, owner)));
+  return (
+    `(deny file-read* file-write* ${pathFilters("subpath", nested)})` +
+    (reopened.length === 0
+      ? ""
+      : `(allow file-read* file-write* ${pathFilters("subpath", reopened)})`)
+  );
+}
+
+/**
  * Compose native service containment with the existing gateway network/exec owner. This limits
  * the process to the admitted root union. Sensitive/model access within that union still requires
  * the native permission hook; the runtime itself must read its own state and Git metadata.
@@ -437,6 +456,7 @@ export function nativeWorkspaceSeatbeltRules(filesystem: RuntimeGatewayFilesyste
     // root; the workspace is re-allowed after the denial like the private state (#3897 lab:
     // OpenCode 2.0.10 could not even realpath its workspace in the customer shape).
     `(allow file-read* file-write* ${pathFilters("subpath", own)})` +
+    nestedDeniedRootRules(own, denied) +
     hostEscapeSeatbeltRules(own) +
     // A denied root may be an ancestor of the workspace and of the private state (Keiko's own
     // state directory holds both). Path resolution stats every ancestor, Git refuses a snapshot

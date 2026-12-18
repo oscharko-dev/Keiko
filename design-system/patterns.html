@@ -512,6 +512,127 @@
             </div>
           </div>
         </div>
+        <div class="sec-head" id="setup-hints" style="margin-top: 32px">
+          <h3>Setup hints: a first start is not a failure</h3>
+          <p>
+            On a first start, after an update or after a changed connection, nothing is broken: the
+            person has not set Keiko up yet. Chat and the Coding Workbench then show one calm setup
+            hint instead of an alert: a neutral card with one accent mark, a friendly title, one
+            sentence that names the next step, and the direct action. The avatar scene stays. One
+            component serves both surfaces: <span class="cls">SetupHint</span> in
+            <span class="cls">components/desktop/</span>, styled by its own
+            <span class="cls">cmpSetupHint*</span> classes on product tokens only.
+          </p>
+          <p>
+            One rule decides it, for both surfaces: <span class="cls">classifySetup</span> in
+            <span class="cls">lib/setup-condition.ts</span>. Nothing configured (missing gateway,
+            provider, credentials or chat model) is the step <em>Set up a model</em>. Configured
+            models that nobody activated yet, and the capability reasons that only mean something
+            after a check (no tool calling, not coding-capable, tool calling unverified, not ready),
+            are the step <em>Activate a model</em> while no model is activated and one waits for its
+            check. A Workbench without a repository adds <em>Choose a repository</em>, which opens
+            the window's own picker. A check that ran and failed, a deployment policy, a context
+            window that is too small, a runtime with a reason of its own, an unread catalog and any
+            reason the rule does not know stay a failure and keep the red alert.
+          </p>
+          <p>
+            The title and sentence are a polite status (<span class="cls">role="status"</span>),
+            never an alert; the actions sit beside it and are reached by keyboard. While a model
+            step is open, the Workbench status line says no "unavailable" (the readiness details
+            keep every technical fact), the model chip reads <em>Choose a model</em> or
+            <em>Activate a model</em>, and a model nobody activated keeps its in-place
+            <em>Activate</em> button as the hint's action.
+          </p>
+        </div>
+        <div class="card" style="padding: 24px; display: grid; gap: 16px">
+          <div
+            role="presentation"
+            style="
+              display: grid;
+              grid-template-columns: auto 1fr;
+              gap: 8px 12px;
+              align-items: start;
+              border: 1px solid var(--line);
+              border-radius: 12px;
+              padding: 12px 16px;
+              background: var(--inset);
+            "
+          >
+            <span
+              aria-hidden="true"
+              style="
+                display: grid;
+                width: 28px;
+                height: 28px;
+                place-items: center;
+                border: 1px solid var(--accent-line);
+                border-radius: 999px;
+                color: var(--accent-text);
+              "
+              >&#x2B21;</span
+            >
+            <div>
+              <p style="margin: 0; color: var(--fg); font-weight: 600">
+                Activate a model to get started
+              </p>
+              <p style="margin: 4px 0 0; color: var(--fg-muted)">
+                Your models are set up. Activate one in Settings &gt; Models, then Keiko can start.
+              </p>
+            </div>
+            <div style="grid-column: 2; display: flex; gap: 8px; flex-wrap: wrap">
+              <span
+                style="
+                  border-radius: 8px;
+                  padding: 6px 12px;
+                  background: var(--accent);
+                  color: var(--bg);
+                  font-weight: 600;
+                "
+                >Activate a model</span
+              >
+              <span
+                style="
+                  border: 1px solid var(--line);
+                  border-radius: 8px;
+                  padding: 6px 12px;
+                  color: var(--fg);
+                  font-weight: 600;
+                "
+                >Choose a repository</span
+              >
+            </div>
+          </div>
+          <table class="matrix" style="width: 100%">
+            <thead>
+              <tr>
+                <th>Step</th>
+                <th>English</th>
+                <th>German</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>choose-model</td>
+                <td>Set up a model to get started · Set up a model</td>
+                <td>Richte ein Modell ein, um loszulegen · Modell einrichten</td>
+              </tr>
+              <tr>
+                <td>activate-model</td>
+                <td>Activate a model to get started · Activate a model</td>
+                <td>Aktiviere ein Modell, um loszulegen · Modell aktivieren</td>
+              </tr>
+              <tr>
+                <td>choose-repository</td>
+                <td>Choose where Keiko works · Choose a repository</td>
+                <td>Wähle, wo Keiko arbeitet · Repository wählen</td>
+              </tr>
+            </tbody>
+          </table>
+          <p style="margin: 0; color: var(--fg-muted)">
+            Chat says the same steps with "to start chatting" ("um zu chatten"). A repository alone
+            needs no hint: the Workbench's setup card already is that step.
+          </p>
+        </div>
       </section>
       <section class="sec" id="viewer">
         <div class="sec-head">
