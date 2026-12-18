@@ -1249,7 +1249,7 @@ one or holds one (`keiko-data-folder`). The one exception is a folder that holds
 inside a `.keiko` folder, the default state of `keiko start` in a project (the UI database may sit
 there too): it stays a usable project, while `.keiko` stays on the always-on deny list and, for
 native commands on macOS, denied by the kernel profile (every existing data folder) even inside the
-admitted workspace; Windows and Linux rely on the deny list. The same `installationDenialCause`
+admitted workspace. The same `installationDenialCause`
 decides the read surface, registration, the seed, the starting project and the Coding Workbench's
 local binding, so a direct `keiko ui`, the documented npm folder, a start from the home folder or a
 developer checkout, whose launch folder holds `.keiko`, starts without a default project, and a row

@@ -508,9 +508,9 @@ folder>/.keiko`), its UI data folder (`KEIKO_UI_DATA_DIR`, else `~/.keiko`) or a
 `KEIKO_MEMORY_DIR` as a workspace root or write target, nor any folder that lies inside one or holds
 one. The one exception is a folder that holds Keiko's data only inside a `.keiko` folder (the
 default of `keiko start` in a project or in a package of a larger repository): the folder stays
-usable, and `.keiko` stays closed to every read, write and tool through the sensitive-path deny
-list, and to every native command on macOS through the kernel profile, which denies every existing
-data folder. Windows and Linux have no kernel layer for native commands and rely on the deny list.
+usable, and `.keiko` stays closed to Keiko's tools through the sensitive-path deny list on every
+OS, and to native commands through the macOS sandbox profile, which denies every existing data
+folder.
 One predicate (`installationDenialCause`, closed reason `keiko-data-folder`) decides it for every
 path (#4847, ADR-0121 D9).
 

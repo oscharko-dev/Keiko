@@ -139,7 +139,8 @@ before you change that area.
 - **Keiko never works in its own folders (2026-12-18):** its program, payload, runtime state, UI data
   and memory folders, every folder inside them and every folder around them are never a workspace
   root or write target; a project that keeps Keiko's data only in a `.keiko` folder stays usable,
-  while that `.keiko` stays closed to every tool, and on macOS to every command. One predicate
+  while that `.keiko` stays closed to Keiko's tools through the deny list on every OS and to
+  native commands through the macOS sandbox. One predicate
   decides it for every path, and a first start shows setup hints, not errors (#4847, #4848,
   ADR-0121 D9).
 - **Knowledge Pods (2026-11-04):** local storage, no sharing roadmap or placeholders; the create
