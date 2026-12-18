@@ -55,6 +55,7 @@
         ],
         ["git-window.html", "Git Window", "commit staging diff"],
         ["coding-workbench.html", "Coding Workbench", "terminal diff files run test"],
+        ["coding-workbench-frame.html", "Workbench Frame", "coding review composer transcript"],
         ["settings-models.html", "Settings &middot; Models", "providers gateway"],
         ["knowledge-pods.html", "Knowledge Pods", "pods documents collection jira github"],
       ],
