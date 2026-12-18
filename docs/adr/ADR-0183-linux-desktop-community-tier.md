@@ -69,9 +69,9 @@ helper on Linux (D4). An installed Linux archive that asks for an update gets th
 the npm package; it never looks up a release that cannot carry its archive. The updater on Windows
 and macOS already accepts a release with exactly the three archives.
 
-Resuming Linux delivery means adding `linux-x64` back to the release list, restoring the Linux jobs
-of `portable-assets.yml` from the #4851 change, and requalifying the archive. The dormant Linux
-signing and qualification scripts are removed in a follow-up together with the code only they use.
+#4854 removed the Linux signing and qualification scripts and the rehearsal signing policy that only
+they used. Resuming Linux delivery would add `linux-x64` back to the release list, restore the Linux
+jobs and that tooling, and requalify the archive.
 
 Before the amendment, D2 kept the archive in the release matrix with all of its gates.
 

@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { prepareLinuxQualifiedPayload } from "../linux-portable-signing.mjs";
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import {
@@ -24,7 +23,6 @@ import { fixtureStepNodeRuntime } from "./support/step-node-fixture.mjs";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { qualificationReceiptFor as linuxQualificationReceiptFor } from "../qualify-linux-runtime-release.mjs";
 import { qualificationReceiptFor as macosQualificationReceiptFor } from "../qualify-macos-runtime-release.mjs";
 
 import {
@@ -958,63 +956,19 @@ function rebindAssemblerSidecar(sidecar, sidecarRoot, executablePath) {
 // #3455, so it kept the assembler tests green over a consumer that rejected every stable Linux
 // bundle. Deriving makes the next shape change fail here instead of in a release.
 function writeAssemblerQualificationFixture(candidate, target, resourceRoot) {
-  if (target.nodePlatform !== "darwin" && target.nodePlatform !== "linux") return;
+  if (target.nodePlatform !== "darwin") return;
   // Mirrors the consumer: assemble reads this receipt only for a production-lane artifact, and
   // the producers refuse an activation manifest that is not verified-production.
   if (candidate.security.verificationPolicy !== "production") return;
-  writeQualificationRuntimeComponents(candidate, target, resourceRoot);
   const input = {
     activationPath: join(resourceRoot, ".portable", "runtime-activation.json"),
     resourceRoot,
     sourceCommitSha: candidate.release.commitSha,
   };
-  const receipt =
-    target.nodePlatform === "linux"
-      ? linuxQualificationReceiptFor(input)
-      : macosQualificationReceiptFor({ ...input, target: target.platformTarget });
+  const receipt = macosQualificationReceiptFor({ ...input, target: target.platformTarget });
   const qualificationBytes = `${JSON.stringify(receipt, null, 2)}\n`;
   writeFileSync(join(resourceRoot, ".portable", "runtime-qualification.json"), qualificationBytes);
   candidate.runtimeQualification.sha256 = digestFor(qualificationBytes);
-}
-
-// The Linux receipt digests the primary launcher, the Node runtime and the USearch addon straight
-// off the tree (RUNTIME_COMPONENTS + usearchComponent), so the fixture has to ship them as real
-// files. fileDigest refuses a symlink, a hard link or an empty file.
-function writeQualificationRuntimeComponents(candidate, target, resourceRoot) {
-  if (target.nodePlatform !== "linux") return;
-  for (const relativePath of ["Keiko", "runtime/node/bin/node"]) {
-    const path = join(resourceRoot, ...relativePath.split("/"));
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, `fixture ${relativePath} for ${target.platformTarget}\n`);
-  }
-  const [addon] = writeUsearchAddonFixture(target, resourceRoot);
-  // writeUsearchAddonFixture records the APPROVED upstream digest, which is what the staging
-  // provenance tests need. The qualification receipt digests the bytes actually on disk, so the
-  // shipped digest has to describe the fixture file. source.binarySha256 keeps the approval.
-  const addonPath = join(resourceRoot, ...addon.executablePath.split("/"));
-  addon.shippedSha256 = digestFor(readFileSync(addonPath));
-  addon.unsignedSha256 = addon.shippedSha256;
-  addon.sizeBytes = statSync(addonPath).size;
-  // The addon joins a production-lane candidate, so its signing state follows the candidate the
-  // way syncNativeHelperVerification does it for the native helpers, and the reviewed binding is
-  // re-synced before the activation manifest is regenerated from it.
-  addon.signing.signatureKind = target.signatureKind;
-  addon.signing.verificationStatus = candidate.security.verificationStatus;
-  addon.signing.signatureVerified = candidate.security.signatureVerified;
-  addon.signing.notarizationRequired = candidate.security.notarizationRequired;
-  addon.signing.notarizationVerified = candidate.security.notarizationVerified;
-  candidate.nativeAddons = [addon];
-  syncReviewedBinding(candidate);
-  candidate.runtimeActivation.sha256 = refreshAssemblerActivationFixture(candidate, resourceRoot);
-}
-
-// nativeAddons is part of the activation manifest, so adding the addon moves the activation bytes
-// and their digest with it.
-function refreshAssemblerActivationFixture(candidate, resourceRoot) {
-  const activationPath = join(resourceRoot, ".portable", "runtime-activation.json");
-  const activationBytes = `${JSON.stringify(runtimeActivationManifest(candidate), null, 2)}\n`;
-  writeFileSync(activationPath, activationBytes);
-  return digestFor(activationBytes);
 }
 
 // A stable-tag build stages every target as a release-trust candidate; markProduction then signs Linux
@@ -4044,12 +3998,6 @@ describe.skipIf(REPO_VERSION_IS_PRERELEASE)("stage-portable-runtime", () => {
       expect(
         sbom.components.find((entry) => entry.name === "keiko-runtime-supervisor").hashes,
       ).toContainEqual({ alg: "SHA-256", content: helper.shippedSha256 });
-      prepareLinuxQualifiedPayload({ "stage-root": root });
-      const prepared = JSON.parse(
-        readFileSync(join(root, "manifest", "portable-manifest.json"), "utf8"),
-      );
-      expect(prepared.runtimeActivation.trustAnchor).toBe("sigstore-qualification-receipt");
-      expect(prepared.releaseImpact.catalog).toEqual(stage.manifest.releaseImpact.catalog);
     },
     STAGE_COMMAND_TIMEOUT_MS,
   );

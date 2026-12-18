@@ -91,8 +91,9 @@ judge neither. (Until #4851 the Linux release jobs carried these checks.)
 
 ### D4 — A rehearsal signs under its own identity
 
-Retired with the Linux archive (#4851): no release job signs a Linux receipt any more. The text below
-records the design while it was in force; the dormant tooling it names is removed in a follow-up.
+Retired with the Linux archive (#4851): no release job signs a Linux receipt any more, and #4854
+removed the signing script, the rehearsal policy, its verifier and the fence test. The text below
+records the design while it was in force.
 
 The Linux receipt's Sigstore certificate names the workflow ref that signed it, so a rehearsal signs
 as `…/portable-assets.yml@refs/heads/dev`. `scripts/linux-portable-signing.mjs` verifies that
@@ -118,12 +119,13 @@ verifies as a release.
 Every deployment protection rule must pass before a job that references an environment gets a
 runner. A rehearsal entering `portable-release-signing` would stall once that environment receives a
 stable-tag deployment policy or the approval the signing contract describes, and it would run next
-to any credential provisioned there. The Linux production job therefore selects
-`portable-release-rehearsal` on `dev` and `portable-release-signing` on a tag. GitHub creates the
-rehearsal environment on its first reference, without protection rules or secrets. Independently of
-the environment, a step may read a secret only behind a reviewed stable-tag condition. The job sets
-`deployment` to `github.ref != 'refs/heads/dev'`, so only the stable-tag build records a GitHub
-Deployment; a rehearsal publishes nothing and must not appear in the Deployments panel.
+to any credential provisioned there. Since #4851 the `release-inputs` job enters
+`portable-release-signing` on a stable tag push only; it does not run on `dev`, and `assemble`
+accepts its skip only there, so the rehearsal enters no environment. (Until #4851 the Linux
+production job selected `portable-release-rehearsal` on `dev` and `portable-release-signing` on a
+tag.) Independently of the environment, a step may read a secret only behind a reviewed stable-tag
+condition. Only the stable-tag build records a GitHub Deployment; a rehearsal publishes nothing
+and must not appear in the Deployments panel.
 
 ### D7 — Every job works on the commit that triggered the run
 
@@ -257,10 +259,11 @@ publishes; it only has to be verifiable by it.
 ## Consequences
 
 - A release-only defect surfaces on the `dev` push that introduces it, not in a tagged release.
-- Each releasable SHA costs one full four-platform tag build. It no longer also consumes a complete
-  dev rehearsal. Already-published versions retain one cancellable dev rehearsal per latest SHA.
-- Each rehearsal writes public Sigstore transparency-log entries for the Linux receipt and the GitHub
-  Attestations. They name the repository, `refs/heads/dev`, and the commit, which the public
+- Each releasable SHA costs one full tag build of every released platform. It no longer also
+  consumes a complete dev rehearsal. Already-published versions retain one cancellable dev rehearsal
+  per latest SHA.
+- Each rehearsal writes public Sigstore transparency-log entries for the GitHub Attestations (until
+  #4851 also for the Linux receipt). They name the repository, `refs/heads/dev`, and the commit, which the public
   repository already discloses, and they cannot be removed.
 - `portable-release-signing` can take a `v*` deployment policy and a required approval without
   affecting `dev`.
@@ -283,8 +286,7 @@ publishes; it only has to be verifiable by it.
 `scripts/__tests__/release-portable-assets-workflow.test.mjs` pins the trigger and concurrency, the
 single-owner gating, the tag-only authority, the signing-lane mapping, the environment split, the
 checkout binding, secret gating, the derived release tag, and the resolver's refusal of a rehearsal
-run and bundle. `scripts/__tests__/linux-qualification-rehearsal-fence.test.mjs` pins the consumers
-of the rehearsal policy. For D8 and D9, `release-candidate.test.mjs` proves every tag decision
+run and bundle. For D8 and D9, `release-candidate.test.mjs` proves every tag decision
 in-process, including the request and the held tag, and `release-automation.test.mjs` proves every
 start and authorization decision; `release-candidate-workflow.test.mjs` pins triggers, grants, the
 secrets and the step order of the candidate, the button and the event-driven start;

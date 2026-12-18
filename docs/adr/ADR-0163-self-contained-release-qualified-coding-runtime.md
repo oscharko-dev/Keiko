@@ -213,9 +213,9 @@ addon. The activation projection carries the reviewed native-addon identity and 
 the receipt additionally binds the actual launcher's and Node.js executable's staged bytes. A
 Sigstore bundle created through GitHub OIDC anchors the receipt to the protected `portable-assets`
 workflow identity and source commit. Production discovery accepts that identity only at a stable
-tag (`portable-assets.yml@refs/tags/v<major>.<minor>.<patch>`); the `dev` release rehearsal of
-ADR-0177 signs as `portable-assets.yml@refs/heads/dev`, which only the rehearsal verifier of
-`scripts/linux-portable-signing.mjs` accepts. Immediately before admitting the runtime, production
+tag (`portable-assets.yml@refs/tags/v<major>.<minor>.<patch>`). Since #4851 no release signs a Linux
+receipt, and #4854 removed the signing and rehearsal tooling; discovery still verifies archives that
+earlier releases shipped. Immediately before admitting the runtime, production
 discovery reopens each fixed, contained, regular single-link file and compares its SHA-256 digest
 with that offline-verified receipt. No network result, mutable key file, caller Boolean, unsigned
 receipt, legacy Linux receipt, or post-qualification byte replacement can authorize activation.
