@@ -210,6 +210,14 @@ export function isUnconfirmedMemoryUpdate(record: MemoryRecord): boolean {
   return !record.pinned && record.staleReason === UNCONFIRMED_MEMORY_UPDATE_REASON;
 }
 
+// The reason a value the person corrected keeps: it was wrong, never true, so it stays as history
+// in the memory window but never reaches an answer as an earlier value of the fact.
+export const CORRECTED_MEMORY_REASON = "The person corrected this memory.";
+
+export function isCorrectedMemoryValue(record: MemoryRecord): boolean {
+  return record.staleReason === CORRECTED_MEMORY_REASON;
+}
+
 /**
  * The words a memory is found by: the statement it keeps and, for a learned fact, the person's own
  * words that prove it (#4205 build step 1). A learned fact stores the model's statement, so a

@@ -15501,6 +15501,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": false
+            },
+            {
+              "name": "wordEvidence",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],

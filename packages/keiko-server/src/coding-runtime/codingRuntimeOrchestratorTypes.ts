@@ -173,6 +173,12 @@ export interface CodingRuntimeProjectMemoryContext extends MemoryWorkflowContext
    * text cannot be rebuilt without it, nothing is delivered. Absent, nothing could be checked.
    */
   readonly admit?: (() => CodingRuntimeProjectMemoryContext) | undefined;
+  /**
+   * A recall's word evidence (#4841): `read` when the person's message history was large enough
+   * for a shared word to count, `too-small` when only a semantic match could recall (cold start),
+   * `unavailable` when the counts could not be read, so no word counted either.
+   */
+  readonly wordEvidence?: "read" | "too-small" | "unavailable" | undefined;
 }
 
 export interface CodingRuntimeProjectMemoryPort {

@@ -1466,7 +1466,10 @@ or `unbind`, a refused bind names one closed `reason` (`unsupported-runtime`, `p
 names or documents.
 
 `coding-runtime.memory-recall` records the run's MemoriaViva recall server: `bind`, each answered
-`recall` with the `count` of memories it returned (never their ids or text), and `unbind`. A refused
+`recall` with the `count` of memories it returned (never their ids or text) and `wordEvidence`
+(`read` when the person's message history was large enough for a shared word to count, `too-small`
+when it was not, `unavailable` when the counts could not be read, with a diagnostic under the same
+correlation id), and `unbind`. A refused recall carries no `wordEvidence`. A refused
 recall names `disabled`, `unavailable` or `invalid-question`; `name-taken` means a configured server
 the run selected already holds `keiko-memory`, so recall stepped aside for that run and the person's
 server stayed. Knowledge and GitHub Pods refuse the start instead (`mcp-server-name-reserved`), before

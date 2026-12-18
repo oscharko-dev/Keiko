@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import type { MemoryEdge, MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
 
 import { RetrievalError } from "./errors.js";
-import { sharedInformativeWordCount } from "./relevance.js";
+import { MIN_BACKGROUND_DOCUMENTS, sharedInformativeWordCount } from "./relevance.js";
 import { retrieveMemoryContext } from "./retrieve.js";
-import type { MemoryQueryPort, MemoryRetrievalRequest } from "./types.js";
+import type { MemoryQueryPort, MemoryRetrievalRequest, MemoryWordBackground } from "./types.js";
 import {
   buildEdge,
   buildRecord,
@@ -403,5 +403,97 @@ describe("the strict floor where a function word is a minority of the store", ()
       record("jazz", "Paul likes jazz."),
     ];
     expect(included(strict("Which colour is the moon?"), records)).toEqual([]);
+  });
+});
+
+// #4841: how the person writes, read from counts of their own messages, decides which question
+// words name no topic; with too few messages a shared word alone is no evidence.
+describe("the strict floor over the person's message background", () => {
+  // Counts as a word index of the person's messages gives them: one set of written words each.
+  function background(messages: readonly string[]): MemoryWordBackground {
+    const documents = messages.map(
+      (message) => new Set(message.toLocaleLowerCase("und").split(/[^\p{L}\p{N}]+/u)),
+    );
+    return {
+      documentCount: documents.length,
+      documentsStating: (word) => documents.filter((document) => document.has(word)).length,
+    };
+  }
+  const records = [
+    record("tables", "Ich bevorzuge Tabellen, wenn du mir Zahlen zeigst."),
+    record("tea", "Ich trinke Tee."),
+    record("bike", "Er fährt Rad."),
+    record("home", "Sie wohnt in Bonn."),
+  ];
+  const writesMir = [
+    ...Array.from({ length: 12 }, (_, index) => `Kannst du mir Datei ${String(index)} zeigen?`),
+    ...Array.from({ length: 48 }, (_, index) => `Ich prüfe den Build ${String(index)}.`),
+  ];
+
+  it("keeps a word the person writes in more than one of ten messages from naming a topic", () => {
+    const request = strict("Fasse mir die Quartalsergebnisse zusammen.", {
+      wordBackground: background(writesMir),
+    });
+    expect(included(request, records)).toEqual([]);
+  });
+
+  it("still recalls on a word the person rarely writes", () => {
+    const request = strict("Wie soll ich Tabellen zeigen?", {
+      wordBackground: background(writesMir),
+    });
+    expect(included(request, records)).toEqual(["tables"]);
+  });
+
+  it("reads a word with an accent the way the person wrote it", () => {
+    const writesFuer = Array.from(
+      { length: 60 },
+      (_, index) => `Ein Test für Fall ${String(index)}.`,
+    );
+    const request = strict("Was gilt für Bonn?", { wordBackground: background(writesFuer) });
+    expect(included(request, [record("bonn", "Ich fahre für eine Woche nach Bonn.")])).toEqual([
+      "bonn",
+    ]);
+    expect(
+      included(strict("Was gilt für Hamburg?", { wordBackground: background(writesFuer) }), [
+        record("bonn", "Ich fahre für eine Woche nach Bonn."),
+      ]),
+    ).toEqual([]);
+  });
+
+  it.each([0, 1, MIN_BACKGROUND_DOCUMENTS - 1])(
+    "recalls nothing on shared words alone from %i messages (cold start)",
+    (count) => {
+      const messages = Array.from({ length: count }, (_, index) => `Nachricht ${String(index)}`);
+      const request = strict("Wie soll ich Tabellen zeigen?", {
+        wordBackground: background(messages),
+      });
+      expect(included(request, records)).toEqual([]);
+    },
+  );
+
+  it("recalls on shared words once the background holds enough messages", () => {
+    const messages = Array.from(
+      { length: MIN_BACKGROUND_DOCUMENTS },
+      (_, index) => `Ich schreibe Nachricht ${String(index)}`,
+    );
+    const request = strict("Wie soll ich Tabellen zeigen?", {
+      wordBackground: background(messages),
+    });
+    expect(included(request, records)).toEqual(["tables"]);
+  });
+
+  it("still recalls on the semantic match at a cold start", () => {
+    const request = strict("Wie soll ich Tabellen zeigen?", {
+      wordBackground: background([]),
+      semanticById: new Map([[memoryId("tables"), 0.8]]),
+    });
+    expect(included(request, records)).toEqual(["tables"]);
+  });
+
+  it("treats a count that is not a whole number as a cold start", () => {
+    const request = strict("Wie soll ich Tabellen zeigen?", {
+      wordBackground: { documentCount: Number.NaN, documentsStating: () => 0 },
+    });
+    expect(included(request, records)).toEqual([]);
   });
 });

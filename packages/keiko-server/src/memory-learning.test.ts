@@ -1448,6 +1448,20 @@ describe("memory learning passes", () => {
     expect(learned(deps, chat, ["proposed"])).toEqual([]);
   });
 
+  // The routine-fact refusal a Chat turn used to give at once (#4205 L3 moved learning here).
+  it("learns no routine fact while the operator ceiling restricts Memory, even in Full access", async () => {
+    const deps = makeDeps(FULL_ACCESS_CEILING);
+    const restricted: UiHandlerDeps = {
+      ...deps,
+      memoryDeploymentCeiling: "governed-assist",
+      memoryDeploymentCeilingConfigured: true,
+    };
+    const chat = makeChat(restricted);
+    writeTurn(restricted, chat, "I write Atlas in Rust.", true, "autonomous-delivery");
+    await memoryLearningRuntime(restricted).runPass("inactivity", undefined);
+    expect(learned(restricted, chat, ["accepted", "proposed"])).toEqual([]);
+  });
+
   it("keeps the previous fact when the operator restricts learning its replacement", async () => {
     const deps = makeDeps(FULL_ACCESS_CEILING);
     const chat = makeChat(deps);

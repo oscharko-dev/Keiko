@@ -31,6 +31,7 @@ export {
   type MemoryQueryPort,
   type MemoryValidityView,
   type MemoryRetrievalRequest,
+  type MemoryWordBackground,
   type MemoryRetrievalResult,
   type OmittedMemory,
   type OmittedReason,
@@ -47,6 +48,8 @@ export {
 
 // ─── Ranking primitives + orchestration ──────────────────────────────────────
 export {
+  MIN_BACKGROUND_DOCUMENTS,
+  wordBackgroundState,
   commonWordsOf,
   poolWordsOf,
   tokenize,

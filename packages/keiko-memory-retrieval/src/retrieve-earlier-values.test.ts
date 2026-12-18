@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import type { MemoryEdge, MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
+import {
+  CORRECTED_MEMORY_REASON,
+  type MemoryEdge,
+  type MemoryRecord,
+} from "@oscharko-dev/keiko-contracts/memory";
 
 import { retrieveMemoryContext } from "./retrieve.js";
 import type { MemoryQueryPort, MemoryRetrievalRequest } from "./types.js";
@@ -90,6 +94,18 @@ describe("earlier values of a recalled memory (#4223)", () => {
     expect(result.contextBlock.memories[0]?.earlierValues).toEqual([lists.body, tablesOld.body]);
     expect(result.contextBlock.text).toContain("earlier value, since replaced:");
     expect(result.included.map((included) => included.memoryId)).toEqual([memoryId("tables-now")]);
+  });
+
+  // A value the person corrected was wrong, never true: it stays history in the memory window but is
+  // never given to the model as an earlier value, while a true value before it still is.
+  it("never carries a value the person corrected, and still the true value before it", () => {
+    const wrong = { ...lists, staleReason: CORRECTED_MEMORY_REASON };
+    const result = retrieveMemoryContext(
+      request(),
+      vaultPort([tablesOld, wrong, tablesNow], returnEdges),
+    );
+    expect(result.contextBlock.memories[0]?.earlierValues).toEqual([tablesOld.body]);
+    expect(result.contextBlock.text).not.toContain(lists.body);
   });
 
   it("carries at most the two nearest values of a long lineage", () => {

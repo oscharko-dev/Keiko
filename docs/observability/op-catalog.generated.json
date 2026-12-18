@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0a3dbb147bd607a1d659ea127c54a4a4e6776f4c3c7441a9a19739f43e8a32ee",
+    "catalogDigest": "b1020107762c221bac07878d84710eec942e9eede64f05f80575c3ade122bd07",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -14688,6 +14688,12 @@
             "dataClass": "count",
             "required": false
           },
+          "wordEvidence": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["read", "too-small", "unavailable"]
+          },
           "outcome": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -14708,7 +14714,7 @@
         "failureClasses": ["coding-runtime-memory-recall"],
         "proofIds": ["coding-runtime.memory-recall.body-free"],
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:100",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:138"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:146"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -50044,8 +50050,8 @@
         "failureClasses": ["memory-edit-conflict"],
         "proofIds": ["memory.edit.settled.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/memory-handlers.ts:165",
-        "emitterSites": ["packages/keiko-server/src/memory-handlers.ts:195"]
+        "registrationSite": "packages/keiko-server/src/memory-handlers.ts:166",
+        "emitterSites": ["packages/keiko-server/src/memory-handlers.ts:196"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -50977,8 +50983,8 @@
         "failureClasses": ["memory-vault-selection"],
         "proofIds": ["memory.vault.records.selected.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/memory-handlers.ts:116",
-        "emitterSites": ["packages/keiko-server/src/memory-handlers.ts:157"]
+        "registrationSite": "packages/keiko-server/src/memory-handlers.ts:117",
+        "emitterSites": ["packages/keiko-server/src/memory-handlers.ts:158"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -59542,7 +59548,7 @@
         "proofIds": ["store.opened.identity"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/store/db.ts:166",
-        "emitterSites": ["packages/keiko-server/src/store/db.ts:1152"]
+        "emitterSites": ["packages/keiko-server/src/store/db.ts:1153"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -92925,6 +92931,12 @@
                 },
                 {
                   "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "wordEvidence",
                   "type": "string",
                   "dataClass": "closed-enum",
                   "required": false
@@ -144044,7 +144056,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-handlers.ts:236",
+      "site": "packages/keiko-server/src/memory-handlers.ts:237",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145316,7 +145328,7 @@
     {
       "op": "coding-runtime.composition.retired-setting",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:8041",
+      "site": "packages/keiko-server/src/deps.ts:8054",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145585,14 +145597,21 @@
     {
       "op": "coding-runtime.memory-recall",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:368",
+      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:385",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.memory-recall",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:503",
+      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:531",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "coding-runtime.memory-recall",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/deps.ts:6798",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146977,7 +146996,7 @@
     {
       "op": "gateway.activation.restore",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:8676",
+      "site": "packages/keiko-server/src/deps.ts:8689",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148443,7 +148462,7 @@
     {
       "op": "memory.edit.settled",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-handlers.ts:168",
+      "site": "packages/keiko-server/src/memory-handlers.ts:169",
       "package": "keiko-server"
     },
     {
@@ -148607,7 +148626,7 @@
     {
       "op": "memory.vault.records.selected",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-handlers.ts:119",
+      "site": "packages/keiko-server/src/memory-handlers.ts:120",
       "package": "keiko-server"
     },
     {

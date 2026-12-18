@@ -23,6 +23,7 @@
 // this with a spy port that records every listByScope call.
 
 import {
+  isCorrectedMemoryValue,
   memoryWordsText,
   scopeCoordinateKey,
   type MemoryEdge,
@@ -35,6 +36,7 @@ import { assembleContextBlock, type AssembleContextOptions } from "./context.js"
 import { DEFAULT_MMR_LAMBDA, reorderByMmr, type MmrSameFact } from "./diversity.js";
 import { RetrievalError } from "./errors.js";
 import {
+  backgroundWordsOf,
   hasInformativeWord,
   poolWordsOf,
   sharedInformativeWordCountInText,
@@ -551,7 +553,8 @@ function supersedingSources(
 }
 
 // History of the same fact only: a superseded record of the memory's own scope and of a type the
-// request admits. Another scope belongs to another owner and is never shown.
+// request admits. Another scope belongs to another owner and is never shown. A value the person
+// corrected was never true, so it is no earlier value (the walk still reaches the ones before it).
 function isEarlierValue(
   record: MemoryRecord | undefined,
   home: string,
@@ -601,11 +604,14 @@ function earlierValuesOf(
       .filter((candidate) => isEarlierValue(candidate, home, request))
       .sort(newestFirst);
     values.push(
-      ...next.slice(0, EARLIER_VALUES_MAX - values.length).map((value) => ({
-        memoryId: value.id,
-        body: value.body,
-        sourceSha256: memorySourceSha256(value),
-      })),
+      ...next
+        .filter((value) => !isCorrectedMemoryValue(value))
+        .slice(0, EARLIER_VALUES_MAX - values.length)
+        .map((value) => ({
+          memoryId: value.id,
+          body: value.body,
+          sourceSha256: memorySourceSha256(value),
+        })),
     );
     frontier = next;
     edges =
@@ -644,7 +650,7 @@ function floorText(record: MemoryRecord, request: MemoryRetrievalRequest): strin
 
 function sharedWords(input: StrictFloorInput, memoryId: MemoryId): number {
   const record = input.candidates.get(memoryId);
-  if (record === undefined) return 0;
+  if (record === undefined || !wordsAreEvidence(input.request)) return 0;
   const { queryText } = input.request;
   const texts = [floorText(record, input.request), ...(input.superseded.get(memoryId) ?? [])];
   return Math.max(
@@ -677,7 +683,18 @@ function poolWords(
   candidates: readonly MemoryRecord[],
   request: MemoryRetrievalRequest,
 ): PoolWords {
-  return poolWordsOf(candidates.map((record) => floorText(record, request)));
+  const pool = poolWordsOf(candidates.map((record) => floorText(record, request)));
+  const background = backgroundWordsOf(request.queryText, request.wordBackground);
+  if (background.kind !== "read") return pool;
+  // A question word the person's messages state too often names no topic, however few memories
+  // share it (#4841).
+  return { ...pool, isCommon: (word) => pool.isCommon(word) || background.isCommon(word) };
+}
+
+// With too few of the person's messages to tell how they write, a shared word alone is no evidence
+// under the strict floor: recall fails toward nothing, never toward an unrelated memory (#4841).
+function wordsAreEvidence(request: MemoryRetrievalRequest): boolean {
+  return backgroundWordsOf(undefined, request.wordBackground).kind !== "too-small";
 }
 
 /** The words of the memories a recall would weigh, and which memories those are. */

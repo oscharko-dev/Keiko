@@ -39,6 +39,8 @@ const HOST = "127.0.0.1";
 // changes what the browser shows and reddens the smoke.
 const REPLY_MARKER = "KEIKO_E2E_STREAM_OK";
 const JOURNAL_CAPTURE_MARKER = "KEIKO_E2E_JOURNAL_CAPTURE";
+// A sentence the model labels a preference, as it would "I prefer linen aprons".
+const JOURNAL_PREFERENCE_MARKER = "KEIKO_E2E_JOURNAL_PREFERENCE";
 // Which of the two the server sends follows KEIKO_CONTENT_REDACTION; either is a grounded request.
 const GROUNDED_PROMPT_MARKERS = [GROUNDED_SYSTEM_PROMPT, GROUNDED_SYSTEM_PROMPT_PRESERVING].map(
   (prompt) => JSON.stringify(prompt).slice(1, -1),
@@ -237,7 +239,10 @@ function completionContent(rawRequest) {
   }
   const { messages = [] } = JSON.parse(rawRequest);
   return isSalienceRequest(messages)
-    ? salienceReply(messages, [JOURNAL_CAPTURE_MARKER])
+    ? salienceReply(messages, [
+        JOURNAL_CAPTURE_MARKER,
+        { marker: JOURNAL_PREFERENCE_MARKER, type: "preference" },
+      ])
     : profileDispatchWitness(messages);
 }
 

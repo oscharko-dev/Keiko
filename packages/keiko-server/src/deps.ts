@@ -238,7 +238,7 @@ import {
   type ServerDiagnosticSummary,
 } from "./diagnostics-log.js";
 import { evidenceRetentionObserver } from "./evidence-retention-log.js";
-import { newCorrelationId, UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import { correlationIdOrUnknown, newCorrelationId, UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { activityAwareWorkspaceLifecycle } from "./workspace-activity-purge.js";
 import { installWorkspaceWriteGuards } from "./workspace-write-guard.js";
 import {
@@ -6789,6 +6789,19 @@ function createUiCodingRuntimeProjectMemory(
     vault: memoryVault,
     evidenceStore: args.evidenceStore,
     redactString: args.redactString,
+    wordBackground: () => args.bundle.uiStore.messageWordCounts(),
+    reportWordBackgroundFailure: (error, runId) => {
+      emitServerDiagnostic(
+        args.options.diagnostics,
+        serverDiagnosticFromError({
+          correlationId: correlationIdOrUnknown(runId),
+          operation: "coding-runtime.memory-recall",
+          source: "server.deps.codingMemoryWordBackground",
+          error,
+          redact: () => "The message word counts could not be read; recall used no word evidence.",
+        }),
+      );
+    },
     isEnabled: () =>
       memoryEffectivelyEnabled({
         memoryOperatorSwitch: args.memoryOperatorSwitch,

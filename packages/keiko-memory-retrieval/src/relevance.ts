@@ -1,6 +1,7 @@
 // Lexical-relevance primitive. Deterministic Jaccard over the informative words of (body + tags).
-// The only document-frequency state is the caller's `commonWords`, read from the memories weighed
-// together, so the score stays pure and reproducible for the same store (#4205 L5): no list of any
+// Document frequency comes only from the caller: `commonWords`, read from the memories weighed
+// together, and for Coding recall the counts of the person's own messages (`backgroundWordsOf`), so
+// the score stays pure and reproducible for the same inputs (#4205 L5, #4841): no list of any
 // language decides which words carry no topic.
 
 import {
@@ -10,6 +11,8 @@ import {
   tokenizeMemoryText,
   type MemoryRecord,
 } from "@oscharko-dev/keiko-contracts/memory";
+
+import type { MemoryWordBackground } from "./types.js";
 
 export const tokenize = tokenizeMemoryText;
 
@@ -137,4 +140,65 @@ export function poolWordsOf(texts: readonly string[]): PoolWords {
 /** The words that most of `texts` state. */
 export function commonWordsOf(texts: readonly string[]): CommonWords {
   return poolWordsOf(texts).isCommon;
+}
+
+// Below this many messages the counts say nothing about a word, so a word alone is no evidence:
+// lexical recall fails toward recalling nothing rather than toward an unrelated memory.
+export const MIN_BACKGROUND_DOCUMENTS = 50;
+// A word in more than one of every ten of the person's messages is how they write, not a topic:
+// "the", "this", "ist" and "use" are, a tool or a project name is not. A document-frequency
+// threshold over the person's own words, the same for every language (#4205 L5, #4841).
+const BACKGROUND_COMMON_SHARE = 10;
+
+/** What the person's own messages say about the words of a question. */
+export type BackgroundWords =
+  | { readonly kind: "none" }
+  | { readonly kind: "too-small" }
+  | { readonly kind: "read"; readonly isCommon: CommonWords };
+
+/**
+ * The words of `queryText` the person's messages state too often to name a topic. Only the
+ * question's own words are read: a shared word is always one of them.
+ */
+export function backgroundWordsOf(
+  queryText: string | undefined,
+  background: MemoryWordBackground | undefined,
+): BackgroundWords {
+  if (background === undefined) return { kind: "none" };
+  const { documentCount } = background;
+  if (!Number.isSafeInteger(documentCount) || documentCount < MIN_BACKGROUND_DOCUMENTS) {
+    return { kind: "too-small" };
+  }
+  const common = new Set<string>();
+  for (const [word, written] of writtenWordsOf(queryText ?? "")) {
+    if (word.length < MIN_INFORMATIVE_CHARS) continue;
+    const stating = Math.max(...[...written].map((form) => background.documentsStating(form)));
+    if (stating >= COMMON_WORD_MIN_COUNT && stating * BACKGROUND_COMMON_SHARE > documentCount) {
+      common.add(word);
+    }
+  }
+  return { kind: "read", isCommon: (word) => common.has(word) };
+}
+
+/** Whether `background` holds enough of the person's messages for a shared word to count. */
+export function wordBackgroundState(background: MemoryWordBackground): "read" | "too-small" {
+  return backgroundWordsOf(undefined, background).kind === "read" ? "read" : "too-small";
+}
+
+const WRITTEN_WORD_SEPARATOR = /[^\p{L}\p{N}]+/u;
+
+// Each word of `text` the way retrieval compares it, with the forms the person wrote it in: case
+// folded, accents kept, as a word index of their messages holds them ("für", not "fur").
+function writtenWordsOf(text: string): ReadonlyMap<string, ReadonlySet<string>> {
+  const words = new Map<string, Set<string>>();
+  for (const piece of text.normalize("NFC").split(WRITTEN_WORD_SEPARATOR)) {
+    if (piece === "") continue;
+    const form = piece.toLocaleLowerCase("und");
+    for (const word of tokenize(piece)) {
+      const forms = words.get(word) ?? new Set<string>();
+      forms.add(form);
+      words.set(word, forms);
+    }
+  }
+  return words;
 }

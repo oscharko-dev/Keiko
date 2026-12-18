@@ -177,7 +177,7 @@ Every record has a status. The allowed moves are in `MEMORY_STATUS_TRANSITIONS`.
 A newer fact that replaces an older one inserts the new record, marks the old one `superseded`,
 closes its validity window and adds a `supersedes` edge, all in one transaction
 (`memory-learned-facts.ts`). Unattended learning can replace a learned `user`-scope fact (step 3).
-The window's **Correct** action also writes a successor and keeps the selected record as history.
+The window's **Correct** action also writes a successor and keeps the selected record as history. A corrected value was never true, so it is never given to a model as an earlier value of the fact (`CORRECTED_MEMORY_REASON`); a value it replaced in turn still is.
 Deleting the successor writes tombstones for its earlier wordings as well.
 
 Forgetting deletes the record from the vault. What remains there is a tombstone: a keyed hash of
@@ -230,6 +230,15 @@ in their original scopes until a person deletes them.
   the memories weighed together (`commonWordsOf`; no stopword list of any language, see
   [the standing profile](memoria-viva-standing-profile.md) for what that gives up). Without a query
   signal nothing is recalled.
+- **Coding recall.** A Coding run's recall has no semantic score yet (#4859), so it also reads how
+  the person writes: a question word stated by at least 3 and more than one in ten of the person's
+  own Chat messages names no topic. The counts come from the local Chat word index
+  (`messageWordCounts`), which also holds the text of the documents attached to those messages;
+  they are read once per recall and only while Memory is on, and only counts leave the database.
+  A word is counted as the person wrote it (case folded, accents kept). With fewer than 50 of the
+  person's messages (`MIN_BACKGROUND_DOCUMENTS`), or when the counts cannot be read, a shared word
+  alone is no evidence and recall finds nothing on words. The recall's Activity Log line names which
+  case applied (`wordEvidence`: `read`, `too-small` or `unavailable`).
 - **Ranking.** The signals (semantic similarity, relevance, pin, correction, recency, confidence,
   importance, reinforcement, graph) are fused by reciprocal rank fusion, then the admitted
   memories are ranked again among themselves (`ranking.ts`). `memory-retrieval-signals.ts` builds

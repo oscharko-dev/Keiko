@@ -14117,6 +14117,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      wordEvidence: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["read", "too-small", "unavailable"],
+      },
       outcome: {
         type: "string",
         dataClass: "closed-enum",
