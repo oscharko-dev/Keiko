@@ -1250,6 +1250,49 @@ describe("native npm runtime qualification", () => {
     ]);
   });
 
+  // #4804: the release skips a macOS qualification the pull request proved on the same tree. The
+  // publisher accepts that skip only for a job its own fresh derivation names as proven.
+  it("accepts a skipped macOS qualification only when the publisher proved it from the pull request", () => {
+    const { run, jobs, stage, receipts } = nativeArtifactFixture();
+    const boundary =
+      "Prove the macOS native boundary / macOS native boundary from the model's shell";
+    const customer = "Qualify staged Coding Workbench on customer shape";
+    const input = (change, treeProvenJobs) => ({
+      run,
+      jobs: jobs.flatMap((job) => ([boundary, customer].includes(job.name) ? change(job) : [job])),
+      stage,
+      artifactId: stage.id,
+      artifacts: [stage, ...receipts],
+      archiveLimit: 10_000,
+      receiptLimit: 10_000,
+      ...(treeProvenJobs === undefined ? {} : { treeProvenJobs }),
+    });
+    const skipped = (job) => [{ ...job, conclusion: "skipped" }];
+    const caller = (conclusion) => (job) =>
+      job.name === boundary
+        ? [{ ...job, name: "Prove the macOS native boundary", conclusion }]
+        : skipped(job);
+    const both = new Set([boundary, customer]);
+    const refused = "the tagged release qualification did not succeed";
+    for (const change of [skipped, caller("skipped")]) {
+      expect(qualifiedNpmArtifactSet(input(change, both)).receipts).toHaveLength(3);
+      for (const proofs of [undefined, new Set([customer]), [boundary, customer]]) {
+        expect(() => qualifiedNpmArtifactSet(input(change, proofs))).toThrow(refused);
+      }
+    }
+    const withoutBoundaryCaller = (job) => (job.name === boundary ? [] : skipped(job));
+    const withoutCustomer = (job) => (job.name === customer ? [] : skipped(job));
+    for (const change of [caller("failure"), caller("cancelled"), withoutBoundaryCaller]) {
+      expect(() => qualifiedNpmArtifactSet(input(change, both))).toThrow(refused);
+    }
+    expect(() => qualifiedNpmArtifactSet(input(withoutCustomer, both))).toThrow(refused);
+    for (const conclusion of ["failure", "cancelled", "timed_out"]) {
+      expect(() => qualifiedNpmArtifactSet(input((job) => [{ ...job, conclusion }], both))).toThrow(
+        refused,
+      );
+    }
+  });
+
   it("uses one credential-free staged tarball for tagged native qualification and publishing", () => {
     const release = parse(workflow);
     const stage = release.jobs["stage-npm-root"];

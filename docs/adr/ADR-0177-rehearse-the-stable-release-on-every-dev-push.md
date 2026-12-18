@@ -211,6 +211,9 @@ publishes; it only has to be verifiable by it.
   incomplete evidence all still need a new press. A re-run keeps the copied `authorize` job; if
   `authorize` itself never got a runner, it runs as `github-actions[bot]` and accepts only a commit an
   owner requested with the button, as for any dispatch by the automation.
+- **Proven macOS qualifications are reused.** The customer-shape journey and the macOS native
+  boundary that the pull request passed on the tag's tree are not executed again; ADR-0178 D7
+  defines the binding and its fail-closed fallback (#4804).
 - **A partial re-run publishes the staged tarball.** "Re-run failed jobs" copies every job that already
   succeeded into the new attempt with its original start and completion times, while the artifacts of
   that execution keep the earlier attempt in their names. The publisher therefore binds the staged
