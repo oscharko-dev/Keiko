@@ -1412,11 +1412,23 @@ function decisionCounts(outcomes: readonly SalienceOutcome[]): {
 }
 
 // ─── Public entry point ──────────────────────────────────────────────────────
+const WORDED_TEXT_RE = /[\p{L}\p{N}]/u;
+
+/**
+ * Whether a message holds a letter or digit in any script. A message without one ("?!", "👍") can
+ * yield no fact: every fact must quote the person's own words (#4844).
+ */
+export function statesWords(text: string): boolean {
+  return WORDED_TEXT_RE.test(text);
+}
+
 export async function extractSalientMemories(
   input: SalienceInput,
   deps: SalienceDeps,
 ): Promise<readonly SalienceOutcome[]> {
-  if (input.userText.trim().length === 0) {
+  // A turn without a letter or digit in any script ("?!", "👍", "...") has no words a fact could
+  // quote, so it costs no model call (#4844). Whether a worded turn holds a fact is the model's to read.
+  if (!statesWords(input.userText)) {
     return [];
   }
   const shown = shownFacts(input);

@@ -48725,6 +48725,16 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      backlogTurnCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      oldestBacklogAgeMs: {
+        type: "integer",
+        dataClass: "duration",
+        required: false,
+      },
       durationMs: {
         type: "integer",
         dataClass: "duration",

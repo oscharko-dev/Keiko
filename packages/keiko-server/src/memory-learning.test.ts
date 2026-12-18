@@ -223,6 +223,12 @@ function makeChat(deps: UiHandlerDeps): ChatFixture {
 
 let clock = 1_700_000_000_000;
 
+// Writes a committed turn and returns the time its user message carries.
+function writeTurnAt(deps: UiHandlerDeps, chat: ChatFixture, text: string): number {
+  writeTurn(deps, chat, text);
+  return clock;
+}
+
 // A committed turn, as the Chat writes it: the person's message, the answer, and the mark the turn
 // leaves when memory was on.
 function writeTurn(
@@ -997,6 +1003,72 @@ describe("memory learning passes", () => {
     expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
   });
 
+  it("records the backlog a pass found: every waiting turn and the oldest one's age", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const deps = makeDeps({ modelPortFactory: () => fakeLearner().port });
+    const chat = makeChat(deps);
+    const oldest = writeTurnAt(deps, chat, "I write Atlas in Rust.");
+    writeTurn(deps, chat, "I live in Berlin.");
+    writeTurn(deps, chat, "I use Vim.");
+    // The pass reads the oldest waiting turn 9 s after it was written.
+    const now = vi.spyOn(Date, "now").mockReturnValue(oldest + 9_000);
+    try {
+      await expect(memoryLearningRuntime(deps).runPass("inactivity", undefined)).resolves.toBe(
+        "completed",
+      );
+    } finally {
+      now.mockRestore();
+    }
+    const settled = sink.events.find((event) => event.op === "memory.learn.pass.settled");
+    expect(settled?.extra).toMatchObject({
+      backlogTurnCount: 3,
+      learnedTurnCount: 3,
+      oldestBacklogAgeMs: 9_000,
+    });
+  });
+
+  it("records no negative backlog age when the message's time lies ahead of the pass", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const deps = makeDeps({ modelPortFactory: () => fakeLearner().port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    // The system clock moved back after the message was written.
+    const now = vi.spyOn(Date, "now").mockReturnValue(clock - 60_000);
+    try {
+      await expect(memoryLearningRuntime(deps).runPass("inactivity", undefined)).resolves.toBe(
+        "completed",
+      );
+    } finally {
+      now.mockRestore();
+    }
+    const settled = sink.events.find((event) => event.op === "memory.learn.pass.settled");
+    expect(settled?.extra).toMatchObject({ backlogTurnCount: 1, oldestBacklogAgeMs: 0 });
+  });
+
+  it("skips a turn without words: no model call, the position moves on", async () => {
+    const learner = fakeLearner();
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "👍");
+    await expect(memoryLearningRuntime(deps).runPass("inactivity", undefined)).resolves.toBe(
+      "completed",
+    );
+    expect(learner.calls()).toBe(0);
+    expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
+  });
+
+  it("skips a turn without words even while no model is available", async () => {
+    const deps = makeDeps({ modelPortFactory: () => undefined });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "?!");
+    await expect(memoryLearningRuntime(deps).runPass("inactivity", undefined)).resolves.toBe(
+      "completed",
+    );
+    expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
+  });
+
   it("records a pass's start and end under its own id, linked to what triggered it", async () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
@@ -1022,6 +1094,7 @@ describe("memory learning passes", () => {
       turnCount: 1,
       learnedTurnCount: 1,
       pendingChatCount: 0,
+      backlogTurnCount: 1,
     });
     expect(settled.correlationId).toBe(started.correlationId);
     expect(started.parentCorrelationId).toBe("request-correlation");

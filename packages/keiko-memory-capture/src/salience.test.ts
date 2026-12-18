@@ -1247,3 +1247,18 @@ describe("a reason for a decision Keiko learned before", () => {
     expect(supersessions(outcomes)).toEqual([]);
   });
 });
+
+// #4844: a turn that states nothing costs no model call; a worded one always reaches the model.
+describe("extractSalientMemories without words", () => {
+  it.each(["", "   ", "?!", "👍", "...", "—"])("calls no model for %j", async (text) => {
+    const { deps, calls } = harness(reply());
+    expect(await extractSalientMemories(input(text), deps)).toEqual([]);
+    expect(calls).toHaveLength(0);
+  });
+
+  it.each(["Wo esse ich?", "東京に住んでいます", "42"])("asks the model for %j", async (text) => {
+    const { deps, calls } = harness(reply());
+    await extractSalientMemories(input(text), deps);
+    expect(calls).toHaveLength(1);
+  });
+});

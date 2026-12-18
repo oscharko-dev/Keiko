@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "6ed48f9f214b57d435ffa67251107c5eb1d5ed2aba949da88e1a6d80f2508859",
+    "catalogDigest": "31274a7dcead25436b52a3d2ce9164697ef83233999f6ca507b2b0ce35417c34",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -50533,6 +50533,16 @@
             "dataClass": "count",
             "required": true
           },
+          "backlogTurnCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "oldestBacklogAgeMs": {
+            "type": "integer",
+            "dataClass": "duration",
+            "required": false
+          },
           "durationMs": {
             "type": "integer",
             "dataClass": "duration",
@@ -50546,7 +50556,7 @@
         },
         "proofIds": ["memory.learn.pass.settled.line"],
         "registrationSite": "packages/keiko-server/src/memory-learning-log.ts:63",
-        "emitterSites": ["packages/keiko-server/src/memory-learning-log.ts:151"]
+        "emitterSites": ["packages/keiko-server/src/memory-learning-log.ts:160"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -50585,7 +50595,7 @@
         },
         "proofIds": ["memory.learn.pass.started.line"],
         "registrationSite": "packages/keiko-server/src/memory-learning-log.ts:51",
-        "emitterSites": ["packages/keiko-server/src/memory-learning-log.ts:111"]
+        "emitterSites": ["packages/keiko-server/src/memory-learning-log.ts:116"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -127086,6 +127096,12 @@
                   "required": true
                 },
                 {
+                  "name": "backlogTurnCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
                   "name": "cancelLatencyMs",
                   "type": "integer",
                   "dataClass": "duration",
@@ -127126,6 +127142,12 @@
                   "type": "integer",
                   "dataClass": "count",
                   "required": true
+                },
+                {
+                  "name": "oldestBacklogAgeMs",
+                  "type": "integer",
+                  "dataClass": "duration",
+                  "required": false
                 },
                 {
                   "name": "outcome",
@@ -144018,7 +144040,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:473",
+      "site": "packages/keiko-server/src/memory-salience.ts:494",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148464,14 +148486,14 @@
     {
       "op": "memory.learn.pass",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-learning.ts:851",
+      "site": "packages/keiko-server/src/memory-learning.ts:867",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "memory.learn.pass",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:1378",
+      "site": "packages/keiko-server/src/memory-salience.ts:1399",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148555,7 +148577,7 @@
     {
       "op": "memory.salience",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:394",
+      "site": "packages/keiko-server/src/memory-salience.ts:415",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

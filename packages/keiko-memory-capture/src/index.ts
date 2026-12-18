@@ -29,7 +29,7 @@ export {
   isMemoryForgetReference,
   isRememberRequest,
 } from "./intent-explicit.js";
-export { extractSalientMemories, SALIENCE_FACT_TYPES } from "./salience.js";
+export { extractSalientMemories, SALIENCE_FACT_TYPES, statesWords } from "./salience.js";
 export {
   DECISION_STATUSES,
   REASON_MOODS,

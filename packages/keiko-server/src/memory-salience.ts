@@ -32,6 +32,7 @@ import {
   REASON_POLARITIES,
   REASON_SPEAKERS,
   SALIENCE_FACT_TYPES,
+  statesWords,
   type CaptureContext,
   type FactChangeBasis,
   type KnownFact,
@@ -319,6 +320,7 @@ function buildCallModel(
     return null;
   }
   const seed = salienceSeedFor(deps, modelId);
+  const reasoningEffort = salienceReasoningEffortFor(deps, modelId);
   return async (messages): Promise<string> => {
     const response = await model.call(
       {
@@ -328,6 +330,7 @@ function buildCallModel(
         ...(responseFormat !== undefined ? { responseFormat } : {}),
         // A model that samples deterministically classifies the same words the same way (#4697).
         ...(seed !== undefined ? { seed, temperature: 0 } : {}),
+        ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
         // A slow or briefly unavailable gateway is waited for, never given up on: the call keeps
         // the coding route's timeout floors and its outage window, and only a newer turn's abort
         // ends it (owner decision: keep waiting, never abort on its own).
@@ -359,6 +362,24 @@ function salienceResponseFormatFor(
   if (config === undefined) return undefined;
   const capability = findConfiguredCapability(config, modelId);
   return capability?.supportsResponseFormat === true ? SALIENCE_RESPONSE_FORMAT : undefined;
+}
+
+// Learning reads one turn at a time in the background, so its cost per turn decides whether it keeps
+// up with a conversation (#4844: 90 % of a reasoning model's learner tokens were reasoning). The call
+// asks for low effort wherever the model's capability offers it, and leaves the provider's default
+// everywhere else: an effort the model does not list is never sent.
+const SALIENCE_REASONING_EFFORT = "low";
+
+function salienceReasoningEffortFor(
+  deps: UiHandlerDeps,
+  modelId: string,
+): typeof SALIENCE_REASONING_EFFORT | undefined {
+  const config = currentGatewayConfig(deps);
+  if (config === undefined) return undefined;
+  const efforts = findConfiguredCapability(config, modelId)?.reasoningEfforts;
+  return efforts?.includes(SALIENCE_REASONING_EFFORT) === true
+    ? SALIENCE_REASONING_EFFORT
+    : undefined;
 }
 
 function salienceSeedFor(deps: UiHandlerDeps, modelId: string): number | undefined {
@@ -1390,7 +1411,13 @@ export async function learnStoredTurn(
   signal: AbortSignal,
 ): Promise<StoredTurnLearning> {
   const vault = activeSalienceVault(deps, turn.request);
-  if (vault === undefined || isExplicitMemoryStatement(turn.request.content)) {
+  // A turn without words has nothing a fact could quote: it is skipped before any model port is
+  // asked for, so an unavailable model never parks it (#4844).
+  if (
+    vault === undefined ||
+    !statesWords(turn.request.content) ||
+    isExplicitMemoryStatement(turn.request.content)
+  ) {
     return { outcome: "skipped", actionCount: 0 };
   }
   try {

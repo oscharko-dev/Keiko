@@ -781,6 +781,41 @@ describe("captureSalientFromTurn", () => {
     expect(countMemories(vault, ctx)).toBe(3);
   });
 
+  // #4844: learning keeps up with a conversation only if its per-turn call stays cheap.
+  it.each([
+    [["minimal", "low", "medium"], "low"],
+    [["medium", "high"], undefined],
+    [undefined, undefined],
+  ] as const)(
+    "asks for low reasoning effort only where the model offers it (%j)",
+    async (reasoningEfforts, expected) => {
+      const seen: GatewayRequest[] = [];
+      const base = salienceConfig("gpt-test", false);
+      const capability = base.capabilities?.[0];
+      if (capability === undefined) throw new Error("expected a capability");
+      const deps = makeDeps({
+        memoryVault: makeVault(),
+        configPresent: true,
+        config: {
+          ...base,
+          capabilities: [
+            reasoningEfforts === undefined ? capability : { ...capability, reasoningEfforts },
+          ],
+        },
+        modelPortFactory: () => capturingModel(seen, () => ATLAS_FACTS),
+      });
+      await captureSalientFromTurn(
+        deps,
+        { content: USER_TEXT, memory: { enabled: true } },
+        context(),
+        "gpt-test",
+        "ok",
+      );
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.reasoningEffort).toBe(expected);
+    },
+  );
+
   it("uses the configured salience model alias and deterministic seed when supported", async () => {
     const vault = makeVault();
     const seen: GatewayRequest[] = [];

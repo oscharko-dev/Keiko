@@ -49394,6 +49394,12 @@
               "required": true
             },
             {
+              "name": "backlogTurnCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "cancelLatencyMs",
               "type": "integer",
               "dataClass": "duration",
@@ -49434,6 +49440,12 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "oldestBacklogAgeMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
             },
             {
               "name": "outcome",

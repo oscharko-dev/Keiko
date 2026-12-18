@@ -98,12 +98,22 @@ turns that could have been learned before the next message. A cancelled pass cos
 model call; the turn is learned again. The default is therefore 15 s. Longer pauses only pay off
 beyond two minutes, where most turns wait for the next pause or for a change of Chat.
 
+## Cost per turn
+
+Each turn is one learner call today; several turns per call come with the schema v2 extraction
+(#4205 step 2, #4844). The call asks for `reasoningEffort: "low"` wherever the model's capability
+lists that effort and leaves the provider's default otherwise (`salienceReasoningEffortFor`). A turn
+without a letter or digit in any script ("?!", "👍") costs no call. Every worded turn, a question
+too, reaches the model: whether it states a fact is the model's to read, not a rule's.
+
 ## Evidence
 
 `memory.learn.pass.started` and `memory.learn.pass.settled` carry the pass id as correlation and the
 triggering request (or `UNKNOWN_CORRELATION_ID` for a timer) as parent. The settled line records the
 closed trigger and outcome, Chat, turn, learned, skipped, memory-off, forgotten and failed counts,
-the capture action count, the Chats still pending, the duration and, for a cancelled pass, the
-cancellation latency. The learning model call carries the pass id as its parent correlation, and the
+the capture action count, the Chats still pending, the backlog it found (`backlogTurnCount`, the
+turns waiting in the Chats it read, at most one page each, and `oldestBacklogAgeMs`, how long the
+oldest of them had waited; #4844), the duration and, for a cancelled pass, the cancellation
+latency. The learning model call carries the pass id as its parent correlation, and the
 existing `memory.learn.extraction`, `memory.learn.dropped` and `memory.learn.relation` lines carry
 the turn's correlation. No words of the person or of a fact enter the Activity Log.
