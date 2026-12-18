@@ -10,7 +10,9 @@ rules:
     ignore:
       # The four coverage jobs added by Issue #2704 (coverage-packages, coverage-ui,
       # coverage-scripts, coverage-sonar) restore caches. None of them publishes, signs, or attests
-      # anything - all four hold contents: read and nothing else. Every ci.yml job that DOES hold
+      # anything - all four hold contents: read, and coverage-sonar additionally actions: read
+      # (#4796) to download the proving run's coverage artifacts; a read-only token cannot sign,
+      # publish or write anything. Every ci.yml job that DOES hold
       # signing-relevant permissions (currently build-scan-sbom-smoke and ui, both
       # attestations: write / id-token: write for artifact attestations) uses no cache at all and
       # keeps package-manager-cache: false, same as release.yml and portable-assets.yml - so there
@@ -33,12 +35,12 @@ rules:
       # before removal: `zizmor` reports zero cache-poisoning findings for the pre-#2704 ci.yml with
       # no ignore list at all.
       # USearch runtime: coverage-packages, coverage-ui, coverage-scripts
-      - ci.yml:717
-      - ci.yml:823
-      - ci.yml:899
+      - ci.yml:687
+      - ci.yml:793
+      - ci.yml:869
       # coverage-sonar: npm download cache (the one job that saves it), Sonar Scanner CLI archive
-      - ci.yml:1030
-      - ci.yml:1181
+      - ci.yml:1025
+      - ci.yml:1205
   dangerous-triggers:
     ignore:
       # ADR-0161: the infrastructure-signature observer must see runs that have already completed, and
@@ -60,5 +62,6 @@ rules:
       # its own definition came from (never the triggering run's head), runs only committed repository
       # code, reads no value of the triggering run, skips every pull-request run in its job condition,
       # and holds no secret. Its only write grant is `actions: write`, which dispatches release.yml on a
-      # tag; that run's authorize job refuses every commit no allowlisted release owner requested.
-      - release-advance.yml:18
+      # tag, or re-runs once a first publish attempt whose failed jobs never executed a step (ADR-0161
+      # classifier, #4804); that run's authorize job refuses every commit no allowlisted owner requested.
+      - release-advance.yml:20

@@ -162,6 +162,32 @@ describe("GET /api/git/summary", () => {
     expect((result.body as { lastSync?: unknown }).lastSync).toBeDefined();
   });
 
+  it("answers unavailable, not an empty remote list, when the remote read was cut (#4795)", async () => {
+    const runner = vi
+      .fn<GitProcessRunner>()
+      .mockResolvedValueOnce(ok(`${root}\n`))
+      .mockResolvedValueOnce(ok(porcelain(["# branch.head main", "# branch.ab +0 -0"])))
+      .mockResolvedValueOnce({
+        exitCode: null,
+        signal: "SIGTERM",
+        stdout: "",
+        stderr: "",
+        truncated: true,
+        timedOut: true,
+        aborted: false,
+      })
+      .mockResolvedValue(ok(""));
+
+    const result = await handleGitSummary(
+      ctx(`/api/git/summary?root=${encodeURIComponent(root)}`),
+      deps(runner, (value) => value),
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ available: false });
+    expect((result.body as { remotes?: unknown }).remotes ?? []).toEqual([]);
+  });
+
   it("deduplicates repeated summary reads for the same deps and root within the TTL", async () => {
     const runner = vi
       .fn<GitProcessRunner>()

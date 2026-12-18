@@ -473,7 +473,7 @@ const ROUTE_APP_SESSION: AppSession = {
 
 function pairedRouteAppSessionChannel(): CodingAppSessionChannel {
   return {
-    pair: () => ({ paired: false }),
+    pair: () => ({ paired: false, reason: "authority-unavailable" }),
     ensureLocalSession: (cookieToken) =>
       cookieToken === ROUTE_APP_SESSION_COOKIE_TOKEN
         ? { status: "active", maxAgeSeconds: 3600 }

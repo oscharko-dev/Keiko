@@ -9953,6 +9953,82 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "coding-app-session.pairing.denied",
+    category: "http",
+    owner: "keiko-server",
+    emitter: "coding-app-session.codingAppSessionRoutes.writePairingDenial",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      count: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      windowClosed: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: true,
+      },
+      malformedCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      clockInvalidCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      staleCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      futureSkewCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      replayedCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      capacityCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      claimMismatchCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      authorityUnavailableCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+    },
+    causal: "correlation",
+    lifecycle: "failure",
+    analyzerProjection: "failure-cluster",
+    failureClasses: ["coding-app-session-pairing"],
+    proofIds: ["coding-app-session.pairing.denied.window"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "coding-app-session.pairing.failure-reported",
     category: "http",
     owner: "keiko-server",
@@ -25634,7 +25710,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["no-embedding-capable-model", "provider-absent"],
+        values: [
+          "no-embedding-capable-model",
+          "provider-absent",
+          "egress-refused-secret",
+          "egress-refused-outside-tenant",
+        ],
       },
       providerCount: {
         type: "integer",
@@ -34972,6 +35053,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: true,
       },
+      readDeadlineSpent: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       credentialHelperSource: {
         type: "string",
         dataClass: "closed-enum",
@@ -35047,6 +35133,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "boolean",
         dataClass: "closed-enum",
         required: true,
+      },
+      readDeadlineSpent: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
       },
       credentialHelperSource: {
         type: "string",

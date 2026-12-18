@@ -112,6 +112,8 @@ const GIT_PROCESS_OUTCOME_FIELD_CONTRACTS = {
   truncated: { type: "boolean", dataClass: "closed-enum", required: true },
   timedOut: { type: "boolean", dataClass: "closed-enum", required: true },
   aborted: { type: "boolean", dataClass: "closed-enum", required: true },
+  // The read's whole deadline was spent before this command; it never started (#4795).
+  readDeadlineSpent: { type: "boolean", dataClass: "closed-enum", required: false },
   credentialHelperSource: {
     type: "string",
     dataClass: "closed-enum",
@@ -291,7 +293,7 @@ function gitTermination(result: GitProcessResult): "not-started" | "exit" | "sig
   // A refused invocation never launched a child: keiko-git synthesises exit 128 so existing
   // consumers keep the shape they always had, but reporting that as `endedBy: "exit"` would state
   // that a process ran and exited, which is the opposite of what happened.
-  if (result.refusal !== undefined) return "not-started";
+  if (result.refusal !== undefined || result.readDeadlineSpent === true) return "not-started";
   if (result.exitCode !== null) return "exit";
   return result.signal === null ? "unknown" : "signal";
 }
@@ -309,6 +311,7 @@ interface GitOutcomeFields {
   readonly truncated: boolean;
   readonly timedOut: boolean;
   readonly aborted: boolean;
+  readonly readDeadlineSpent?: true;
   readonly credentialHelperSource?: NonNullable<GitProcessResult["credentialHelperSource"]>;
 }
 
@@ -324,6 +327,7 @@ function gitOutcomeFields(subcommand: string, result: GitProcessResult): GitOutc
     truncated: result.truncated,
     timedOut: result.timedOut === true,
     aborted: result.aborted === true,
+    ...(result.readDeadlineSpent === true ? { readDeadlineSpent: true } : {}),
     ...(result.credentialHelperSource === undefined
       ? {}
       : {

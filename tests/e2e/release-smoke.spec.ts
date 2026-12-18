@@ -9,6 +9,7 @@ import {
   EDITOR_M7_SETTING_REGISTRY,
 } from "@oscharko-dev/keiko-contracts/runtime/editor-m7";
 import { resolveEditorM11Settings } from "@oscharko-dev/keiko-contracts/runtime/editor-m11-settings";
+import { allowMemory } from "./support/memory-enablement.js";
 import { expectViewportModal } from "./support/modal.js";
 import { clickWindowChromeButton } from "./support/window-chrome.js";
 import { enterEmptyEditorBuffer, replaceEditorBuffer } from "./support/editor-chord.js";
@@ -1115,6 +1116,8 @@ test("memory and local-knowledge navigation surfaces load without client errors 
 }) => {
   const assertNoPageErrors = collectPageErrors(page);
 
+  // The interface leads to memory only while it is allowed (owner decision, 2026-12-17).
+  await allowMemory(page.request);
   await page.goto("/");
   await page.getByRole("button", { name: "MemoriaViva" }).click();
   const memoriaWindow = page.getByRole("region", { name: "MemoriaViva" });

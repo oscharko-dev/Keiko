@@ -560,19 +560,117 @@ describe("FilesWidget", () => {
     expect(fetchFilesTree).toHaveBeenCalledTimes(1);
     expect(fetchFilesTree).toHaveBeenCalledWith("/repo", "", expect.any(String));
     expect(fetchGitStatus).toHaveBeenCalledTimes(1);
-    expect(fetchGitStatus).toHaveBeenCalledWith("/repo", { includeIgnored: true });
+    expect(fetchGitStatus).toHaveBeenCalledWith("/repo", {
+      includeIgnored: true,
+      signal: expect.any(AbortSignal),
+    });
 
     window.dispatchEvent(new Event("focus"));
 
     await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(2));
-    expect(fetchGitStatus).toHaveBeenLastCalledWith("/repo", { includeIgnored: true });
+    expect(fetchGitStatus).toHaveBeenLastCalledWith("/repo", {
+      includeIgnored: true,
+      signal: expect.any(AbortSignal),
+    });
 
     notifyWorkspaceFileMutated("/other-repo");
     expect(fetchGitStatus).toHaveBeenCalledTimes(2);
     notifyWorkspaceFileMutated("/repo");
 
     await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(3));
-    expect(fetchGitStatus).toHaveBeenLastCalledWith("/repo", { includeIgnored: true });
+    expect(fetchGitStatus).toHaveBeenLastCalledWith("/repo", {
+      includeIgnored: true,
+      signal: expect.any(AbortSignal),
+    });
+  });
+
+  it("gives up a Git status read the server never answers so the next refresh starts a fresh one (#4795)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      const signals: AbortSignal[] = [];
+      vi.mocked(fetchGitStatus).mockImplementation(
+        (_root, options) =>
+          new Promise((_resolve, reject) => {
+            const signal = options?.signal;
+            if (signal === undefined) return;
+            signals.push(signal);
+            signal.addEventListener("abort", () => {
+              reject(signal.reason as Error);
+            });
+          }),
+      );
+      vi.mocked(fetchFilesTree).mockResolvedValue({
+        root: "/repo",
+        path: "",
+        truncated: false,
+        entries: [],
+      });
+
+      render(<FilesWidget root="/repo" />);
+      await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(1));
+
+      window.dispatchEvent(new Event("focus"));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(fetchGitStatus).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(75_000);
+      });
+      expect(signals[0]?.aborted).toBe(true);
+
+      window.dispatchEvent(new Event("focus"));
+      await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(2));
+      expect(signals[1]?.aborted).toBe(false);
+      // Settle the second read too, so no stalled request stays shared with later tests.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(75_000);
+      });
+      expect(signals[1]?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts a fresh Git status read after the deadline even when the stalled one ignores the abort (#4795)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      vi.mocked(fetchGitStatus).mockImplementationOnce(() => new Promise(() => undefined));
+      vi.mocked(fetchGitStatus).mockResolvedValue({
+        schemaVersion: "1",
+        root: "/repo",
+        state: "unavailable",
+        available: false,
+        reason: "not-a-repository",
+        detached: false,
+        clean: true,
+        stagedCount: 0,
+        unstagedCount: 0,
+        untrackedCount: 0,
+        conflictedCount: 0,
+        changes: [],
+        truncated: false,
+        maxChanges: 500,
+      });
+      vi.mocked(fetchFilesTree).mockResolvedValue({
+        root: "/repo",
+        path: "",
+        truncated: false,
+        entries: [],
+      });
+
+      render(<FilesWidget root="/repo" />);
+      await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(75_000);
+      });
+
+      window.dispatchEvent(new Event("focus"));
+      await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(2));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("refreshes every matching Git indicator while leaving unrelated repositories alone", async () => {
@@ -615,7 +713,10 @@ describe("FilesWidget", () => {
     expect(await screen.findAllByText("Git feature/fresh clean")).toHaveLength(2);
     expect(screen.getByText("Git unrelated clean")).toBeInTheDocument();
     expect(fetchGitStatus).toHaveBeenCalledTimes(3);
-    expect(fetchGitStatus).toHaveBeenLastCalledWith("/repo", { includeIgnored: true });
+    expect(fetchGitStatus).toHaveBeenLastCalledWith("/repo", {
+      includeIgnored: true,
+      signal: expect.any(AbortSignal),
+    });
   });
 
   it("refreshes only the watch event's parent directory while preserving explorer state", async () => {
@@ -812,7 +913,10 @@ describe("FilesWidget", () => {
     await userEvent.click(await screen.findByRole("treeitem", { name: "SpringAI Showcase" }));
 
     expect(await screen.findByText(/Git main 1 changed file/i)).toBeInTheDocument();
-    expect(fetchGitStatus).toHaveBeenCalledWith(nestedRoot, { includeIgnored: true });
+    expect(fetchGitStatus).toHaveBeenCalledWith(nestedRoot, {
+      includeIgnored: true,
+      signal: expect.any(AbortSignal),
+    });
     expect(screen.getByText("M")).toBeInTheDocument();
 
     await userEvent.click(

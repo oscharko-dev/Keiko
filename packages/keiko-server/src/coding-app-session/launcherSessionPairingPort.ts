@@ -14,22 +14,26 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
   CODING_APP_SESSION_LAUNCHER_SECRET_ENV,
   CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS,
+  CODING_APP_SESSION_PAIRING_MAX_AGE_MS,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import {
   LOCAL_APP_SESSION_PRINCIPAL_LABEL,
-  SESSION_PAIRING_DENIED,
   isWellFormedSessionPairingAttestation,
   type SessionPairingAttestation,
   type SessionPairingDecision,
   type SessionPairingPort,
+  sessionPairingDenied,
 } from "./sessionPairingPort.js";
 
 /** Environment variable through which the trusted launcher provisions the process-scoped secret. */
 export const SESSION_PAIRING_LAUNCHER_SECRET_ENV = CODING_APP_SESSION_LAUNCHER_SECRET_ENV;
 
 const MIN_LAUNCHER_SECRET_CHARS = CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS;
-const DEFAULT_CLAIM_FRESHNESS_MS = 30_000;
+// The launcher mints before the browser starts, so an attestation may arrive as late as a slow cold
+// browser start (#4801). A claim from the future is only clock skew and keeps its tighter bound.
+const DEFAULT_CLAIM_FRESHNESS_MS = CODING_APP_SESSION_PAIRING_MAX_AGE_MS;
+const MAX_CLAIM_FUTURE_SKEW_MS = 30_000;
 const MAX_TRACKED_REQUEST_IDS = 4_096;
 
 export interface LauncherSessionPairingPortDeps {
@@ -37,7 +41,7 @@ export interface LauncherSessionPairingPortDeps {
   readonly secret: string;
   /** Injectable clock (tests); production uses the wall clock. */
   readonly now?: () => number;
-  /** Accepted attestation age before it is stale. */
+  /** Accepted attestation age before it is stale; a future claim gets at most 30 s of skew. */
   readonly claimFreshnessMs?: number;
 }
 
@@ -82,9 +86,15 @@ function sha256(input: string): Buffer {
   return createHash("sha256").update(input, "utf8").digest();
 }
 
-function isFresh(issuedAtMs: number, nowMs: number, freshnessMs: number): boolean {
+/** `undefined` when the claim is inside the window; otherwise which side of it the claim missed. */
+function freshnessDenial(
+  issuedAtMs: number,
+  nowMs: number,
+  freshnessMs: number,
+): "stale" | "future-skew" | undefined {
   const age = nowMs - issuedAtMs;
-  return age >= -freshnessMs && age <= freshnessMs;
+  if (age > freshnessMs) return "stale";
+  return age < -Math.min(freshnessMs, MAX_CLAIM_FUTURE_SKEW_MS) ? "future-skew" : undefined;
 }
 
 /**
@@ -98,14 +108,15 @@ export function createLauncherSessionPairingPort(
   const freshnessMs = deps.claimFreshnessMs ?? DEFAULT_CLAIM_FRESHNESS_MS;
   const secret = deps.secret;
   // KEIKO-0460: the anti-replay set previously grew unbounded and — once past the cap —
-  // permanently rejected every future attestation. Since `isFresh` already denies any attestation
-  // whose issuedAtMs is more than `freshnessMs` from wall in either direction, an id can only be
-  // replayed inside that window. Pair each id with its own expiry (`issuedAtMs + freshnessMs`)
-  // and evict entries whose window has elapsed before the cap gate — no anti-replay strength is
-  // given up only while observed time cannot rewind into a window whose entries were evicted.
+  // permanently rejected every future attestation. Since `freshnessDenial` already denies any
+  // attestation whose issuedAtMs is more than `freshnessMs` before wall (or more than the future
+  // skew after it), an id can only be replayed inside that window. Pair each id with its own
+  // expiry (`issuedAtMs + freshnessMs`) and evict entries whose window has elapsed before the cap
+  // gate — no anti-replay strength is given up only while observed time cannot rewind into a
+  // window whose entries were evicted.
   const consumedRequestIds = new Map<string, number>();
   let latestObservedMs = Number.NEGATIVE_INFINITY;
-  // Strict `<` matches `isFresh`'s inclusive `age <= freshnessMs` — at the exact boundary the
+  // Strict `<` matches `freshnessDenial`'s inclusive `age <= freshnessMs` — at the exact boundary the
   // original attestation is still admissible, so we must NOT evict its entry yet. #3099 P2
   // follow-up to KEIKO-0460.
   const prune = (nowMs: number): void => {
@@ -115,21 +126,25 @@ export function createLauncherSessionPairingPort(
   };
   return {
     attest: (attestation: SessionPairingAttestation): SessionPairingDecision => {
-      if (!isWellFormedSessionPairingAttestation(attestation)) return SESSION_PAIRING_DENIED;
+      if (!isWellFormedSessionPairingAttestation(attestation))
+        return sessionPairingDenied("malformed");
       const nowMs = now();
       // A backward or invalid clock cannot restore authority to a pruned, consumed claim.
       // Refuse until wall time catches up; retain existing sessions and all freshness bounds.
-      if (!Number.isFinite(nowMs) || nowMs < latestObservedMs) return SESSION_PAIRING_DENIED;
+      if (!Number.isFinite(nowMs) || nowMs < latestObservedMs)
+        return sessionPairingDenied("clock-invalid");
       latestObservedMs = nowMs;
       // #3099 R3 KfQ Major: prune at the top of every attest so stale entries clear even when
       // subsequent traffic is a stream of stale-only replays that never reaches the admit path
       // — otherwise a burst of stale attestations could hoard the ~4k slots and lock a future
       // fresh attestation out on availability grounds.
       prune(nowMs);
-      if (!isFresh(attestation.issuedAtMs, nowMs, freshnessMs)) return SESSION_PAIRING_DENIED;
-      if (consumedRequestIds.has(attestation.requestId)) return SESSION_PAIRING_DENIED;
-      if (consumedRequestIds.size >= MAX_TRACKED_REQUEST_IDS) return SESSION_PAIRING_DENIED;
-      if (!claimMatches(secret, attestation)) return SESSION_PAIRING_DENIED;
+      const outsideWindow = freshnessDenial(attestation.issuedAtMs, nowMs, freshnessMs);
+      if (outsideWindow !== undefined) return sessionPairingDenied(outsideWindow);
+      if (consumedRequestIds.has(attestation.requestId)) return sessionPairingDenied("replayed");
+      if (consumedRequestIds.size >= MAX_TRACKED_REQUEST_IDS)
+        return sessionPairingDenied("capacity");
+      if (!claimMatches(secret, attestation)) return sessionPairingDenied("claim-mismatch");
       consumedRequestIds.set(attestation.requestId, attestation.issuedAtMs + freshnessMs);
       return { outcome: "approved", principalLabel: LOCAL_APP_SESSION_PRINCIPAL_LABEL };
     },

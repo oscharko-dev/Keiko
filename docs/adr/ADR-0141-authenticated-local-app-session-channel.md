@@ -670,8 +670,10 @@ desktop shell redeems it against the pair endpoint on boot and immediately strip
 address bar and history entry, whether or not it was well-formed. Accepted residual risk, named
 precisely: during the browser hand-off the fragment URL is transiently visible in local process
 arguments (`open`/`xdg-open`), so a same-user process racing the browser could redeem the
-attestation first. The exposure is bounded by single-use redemption, the ±30 s freshness window,
-and — decisively — the honest re-pair state: a stolen redemption leaves the legitimate window
+attestation first. The exposure is bounded by single-use redemption, the freshness window
+(`CODING_APP_SESSION_PAIRING_MAX_AGE_MS`, 120 s after minting, sized for a slow cold browser start
+because the launcher mints before the browser starts, #4801; at most 30 s for a claim from a clock
+ahead of the server; the handoff page lives at least as long), and — decisively — the honest re-pair state: a stolen redemption leaves the legitimate window
 visibly unpaired instead of silently compromised. Relatedly, and made explicit here: the
 launcher secret never enters an exec environment. Process environments are same-user-readable on
 common platforms (`/proc/<pid>/environ`, `ps -E`), and on macOS `sysctl(KERN_PROCARGS2)` answers
@@ -724,7 +726,7 @@ against a canary, with an unconfined positive control). Accepted residual risk, 
 Windows the URL is in the browser's own command line while that process starts, where a process of
 the same user running outside an AppContainer (a language server, a Git hook, a verification step
 without the step supervisor) could read it, exactly as it could read an owner-private page. Such a
-process obtains at most the one attestation, single-use and fresh for 30 s, and a stolen redemption
+process obtains at most the one attestation, single-use and fresh for 120 s, and a stolen redemption
 leaves the person's window visibly unpaired. The opener itself still starts the inbox PowerShell
 host as since #4358; script-host restrictions of hardened hosts are measured in the hardened-browser
 lab. `security.browser-handoff.delivery` records the decision (`handoff-page` or `opener-stdin`).

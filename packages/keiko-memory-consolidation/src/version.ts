@@ -1,1 +1,1 @@
-export const KEIKO_MEMORY_CONSOLIDATION_VERSION = "1.5.17" as const;
+export const KEIKO_MEMORY_CONSOLIDATION_VERSION = "1.5.18" as const;

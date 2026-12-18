@@ -37,7 +37,7 @@ Existing linked decisions and executable gates remain the source to check before
   proof, turning CI red. Style components with **component-scoped classes** (e.g. `.cmp-*`), not
   by extending global CSS. See [`docs/design-system/`](docs/design-system/).
 - **Editor perf evidence does not need an in-flight regeneration — except for toolchain edits.**
-  The pull-request gate validates evidence integrity + budgets only (ADR-0139 D10), and since
+  The release-stage gate (prepack, #4808) validates evidence integrity + budgets only (ADR-0139 D10), and since
   ADR-0156 D2 it asks the toolchain-freshness question only of a diff that actually touches
   `D12_MEASUREMENT_TOOLCHAIN_PATHS`. Regenerate in-flight (`npm run perf:evidence:regen`) when
   your diff touches a path listed in that set — changing the ruler requires re-measuring with it.
@@ -116,12 +116,13 @@ Existing linked decisions and executable gates remain the source to check before
   - Retirement trigger: revisit if the owned-source collector stops deriving its inventory from
     current runtime imports, or qualification gains an explicit immutable source-snapshot input.
 
-- **Root `package.json` is a SHA-pinned source of the #1300 design-evidence proofs.** Adding an npm
-  script, even an alias for repository tooling, changes its digest and turns the keiko-ui coverage
-  suite red (`globals.css.test.ts`, "pins the complete shared producer, fixture and stylesheet input
-  set"), and the proofs may only be regenerated on the Linux reference environment. Give a lab or
-  tool a `node scripts/...` entry point and register it in `knip.json` instead; the continuity and
-  memory labs run that way. Seen on PR #4230 (2026-11-03).
+- **The #1300 design proofs bind manifests through projections, not raw bytes (#4809).** Before
+  2026-12-17 the root `package.json` and the whole `package-lock.json` were SHA-pinned inputs, so an
+  npm script alias or an unrelated dependency bump turned `globals.css.test.ts` red and forced a
+  rerun on the Linux reference environment (24 of 50 `dev` commits after 2026-11-27 touched the
+  proofs). Now only the render closure of the lockfile and the UI manifest without Keiko's own
+  versions are bound (`scripts/lib/design-evidence-sources.mjs`). A bump inside that closure still
+  requires the rerun. Seen on PR #4230 (2026-11-03).
 - **A parser that flattens structure makes every consumer guess.** Before #4235 a blank line meant
   something different per format: Word, HTML and PowerPoint put neighbouring paragraphs on adjacent
   lines, PDF lost its headings and page-crossing sentences, and a table row could hold a blank line.

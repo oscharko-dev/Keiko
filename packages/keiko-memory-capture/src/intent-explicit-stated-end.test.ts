@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { statedDateDots, statedValidUntil } from "./stated-validity.js";
+import { statedDateDots, statedValidUntil } from "./intent-explicit.js";
 
 const NOW = Date.UTC(2026, 10, 5);
 // A stated day ends where the person lives: Keiko runs on their own machine.

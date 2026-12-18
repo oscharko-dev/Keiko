@@ -68,6 +68,11 @@ export interface GitProcessResult {
    * exact test for "Keiko itself refused this", never a stderr match.
    */
   readonly refusal?: GitRefusalClass | undefined;
+  /**
+   * Set when the caller's whole-read deadline was already spent before this invocation: the
+   * command never started and the result is the deadline's own (`timedOut`, no output) (#4795).
+   */
+  readonly readDeadlineSpent?: boolean | undefined;
   /** A connected checkout neutralized this many configured filter drivers (body-free count). */
   readonly skippedFilterDrivers?: number | undefined;
 }

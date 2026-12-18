@@ -12,20 +12,8 @@ describe("classifySensitivity", () => {
     expect(classifySensitivity("I prefer two-space indentation")).toBe("public");
   });
 
-  it("returns confidential when the body contains an email address", () => {
-    expect(classifySensitivity("contact alice@example.com for review")).toBe("confidential");
-  });
-
-  it("takes an address only where its local part starts at a word boundary", () => {
-    expect(classifySensitivity("write to a-b@example.com")).toBe("confidential");
-    expect(classifySensitivity("write to .x@example.com")).toBe("confidential");
-    expect(classifySensitivity("an @example.com handle")).toBe("public");
-    expect(classifySensitivity("a stray -@example.com")).toBe("public");
-    expect(classifySensitivity("alice@example")).toBe("public");
-  });
-
-  // "1.1.1." and "z.B.z.B." once cost quadratic time: the address pattern read the rest of the
-  // text from every position before it found no "@".
+  // "1.1.1." and "z.B.z.B." once cost quadratic time in an address pattern that is gone (#4205
+  // decision 34); the secret floor's identifier scan must stay linear on the same runs.
   it.each(["1.", "z.B.", "a.", "x.x@"])(
     "classifies a long run of %j in linear time",
     { timeout: 60_000 },
@@ -41,29 +29,6 @@ describe("classifySensitivity", () => {
     },
   );
 
-  it("returns confidential when the body contains a phone-shape number", () => {
-    expect(classifySensitivity("call +1-555-123-4567")).toBe("confidential");
-  });
-
-  it("returns confidential when the body carries an explicit 'confidential' marker", () => {
-    expect(classifySensitivity("this note is confidential: ship before Q3")).toBe("confidential");
-  });
-
-  it("returns confidential when the body carries 'internal' or 'private' markers", () => {
-    expect(classifySensitivity("internal only: switch to graviton instances")).toBe("confidential");
-    expect(classifySensitivity("private: do not share")).toBe("confidential");
-  });
-
-  it("returns confidential for German governance markers", () => {
-    expect(classifySensitivity("vertraulich: Release erst morgen")).toBe("confidential");
-    expect(classifySensitivity("nur intern: API Gateway bleibt selbst gehostet")).toBe(
-      "confidential",
-    );
-    expect(classifySensitivity("privat: nicht teilen")).toBe("confidential");
-    expect(classifySensitivity("geheim: Feature-Flag bleibt aus")).toBe("confidential");
-    expect(classifySensitivity("nicht speichern: nur temporär merken")).toBe("confidential");
-  });
-
   it("returns confidential for German IBAN, Steuer-ID, and phone shapes", () => {
     expect(classifySensitivity("Meine IBAN ist DE89 3704 0044 0532 0130 00")).toBe("confidential");
     expect(classifySensitivity("Steuer-ID: 12 345 678 901")).toBe("confidential");
@@ -72,7 +37,9 @@ describe("classifySensitivity", () => {
   });
 
   // #4206 audit: with no review step left a confidential body is refused, and a calendar date had
-  // the shape of a local telephone number, so a fact with an end date was never learned.
+  // the shape of a local telephone number, so a fact with an end date was never learned. Capture
+  // keeps only the secret floor's German telephone shape (looksLikeEuDePii); it must not read a date
+  // as one either.
   it("reads a calendar date as a date, not as a telephone number", () => {
     expect(classifySensitivity("Ich arbeite bei Acme bis 31.12.2027.")).toBe("public");
     expect(classifySensitivity("seit 01.03.2024 bei Acme")).toBe("public");
@@ -82,22 +49,6 @@ describe("classifySensitivity", () => {
     expect(classifySensitivity("Ruf mich am 31.12.2027 unter +49 30 1234567 an")).toBe(
       "confidential",
     );
-  });
-
-  // A dotted telephone number has date-shaped groups; only a standalone date may be blanked.
-  it("keeps a dotted telephone number confidential", () => {
-    expect(classifySensitivity("Meine Nummer ist 01.23.45.67.89")).toBe("confidential");
-    expect(classifySensitivity("Durchwahl 030.12.05.2020")).toBe("confidential");
-    expect(classifySensitivity("call 12.34.5678")).toBe("confidential");
-  });
-
-  // #4206 audit: blanking every date-shaped token removed the tail of a telephone number whose
-  // subscriber part looks like a date, and the remaining prefix no longer read as a number.
-  it("keeps a telephone number with a date-shaped tail confidential", () => {
-    expect(classifySensitivity("Tel 0171 12.12.12")).toBe("confidential");
-    expect(classifySensitivity("Ruf 089 10.11.12 an")).toBe("confidential");
-    expect(classifySensitivity("Meine Nummer ist +49 30 12.05.2020")).toBe("confidential");
-    expect(classifySensitivity("Ab 31.12.2027 030 1234 5678")).toBe("confidential");
   });
 
   it("keeps a date next to an ordinary number or another date public", () => {
@@ -122,8 +73,21 @@ describe("classifySensitivity", () => {
     expect(classifySensitivity("I prefer dark mode", "confidential")).toBe("confidential");
   });
 
-  it("never promotes the default upward — markers always win", () => {
-    expect(classifySensitivity("contact bob@example.com", "public")).toBe("confidential");
+  it("never promotes the default upward — a secret-floor identifier always wins", () => {
+    expect(classifySensitivity("Meine IBAN ist DE89 3704 0044 0532 0130 00", "public")).toBe(
+      "confidential",
+    );
+  });
+
+  // Owner decisions 33 and 34 (#4205, 2026-12-17): marker words, email addresses and phone shapes
+  // are no content filter of memory any more; only the secret floor's identifiers are.
+  it("keeps marker words, email addresses and plain phone shapes public", () => {
+    expect(classifySensitivity("this note is confidential: ship before Q3")).toBe("public");
+    expect(classifySensitivity("internal only: switch to graviton instances")).toBe("public");
+    expect(classifySensitivity("vertraulich: Release erst morgen")).toBe("public");
+    expect(classifySensitivity("nicht speichern: nur temporär merken")).toBe("public");
+    expect(classifySensitivity("contact alice@example.com for review")).toBe("public");
+    expect(classifySensitivity("call 12.34.5678")).toBe("public");
   });
 });
 
@@ -135,7 +99,7 @@ describe("applyPolicy", () => {
   });
 
   it("confidential body requires approval", () => {
-    const decision = applyPolicy("internal: deploy at midnight");
+    const decision = applyPolicy("Meine IBAN ist DE89 3704 0044 0532 0130 00");
     expect(decision.sensitivity).toBe("confidential");
     expect(decision.requiresApproval).toBe(true);
   });

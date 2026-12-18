@@ -12,6 +12,10 @@
 // hand-rolled test double that never sets the field).
 
 import type { UiHandlerDeps } from "../deps.js";
+import {
+  CODING_APP_SESSION_PAIR_DENIAL_REASONS,
+  type CodingAppSessionPairDenialReason,
+} from "./sessionChannel.js";
 import { SESSION_PROOF_REFUSAL_REASONS } from "./sessionRegistry.js";
 
 /**
@@ -27,13 +31,18 @@ export const LOCAL_SESSION_DENIAL_REASONS = [
 export type LocalSessionDenialReason = (typeof LOCAL_SESSION_DENIAL_REASONS)[number];
 export type LocalSessionDenialHistogram = Readonly<Record<LocalSessionDenialReason, number>>;
 
-/** What one window of local-session denials reports: the total, its closed reasons, its state. */
-export interface LocalSessionDenialSummary {
+/** What one window of denials reports: the total, its closed reasons, its state. */
+export interface DenialWindowSummary<Reason extends string> {
   readonly count: number;
-  readonly histogram: LocalSessionDenialHistogram;
+  readonly histogram: Readonly<Record<Reason, number>>;
   /** `false` for the threshold alert raised mid-window, `true` for the window's final summary. */
   readonly windowClosed: boolean;
 }
+
+/** What one window of local-session denials reports. */
+export type LocalSessionDenialSummary = DenialWindowSummary<LocalSessionDenialReason>;
+/** What one window of pairing denials reports (#4801). */
+export type PairingDenialSummary = DenialWindowSummary<CodingAppSessionPairDenialReason>;
 
 interface DenialWindow {
   windowStartMs: number;
@@ -66,31 +75,29 @@ function recordDenial(
   }
 }
 
-function emptyHistogram(): Record<LocalSessionDenialReason, number> {
-  return Object.fromEntries(LOCAL_SESSION_DENIAL_REASONS.map((reason) => [reason, 0])) as Record<
-    LocalSessionDenialReason,
-    number
-  >;
+function emptyHistogram<Reason extends string>(reasons: readonly Reason[]): Record<Reason, number> {
+  return Object.fromEntries(reasons.map((reason) => [reason, 0])) as Record<Reason, number>;
 }
 
 /**
- * The local-session window keeps its reason histogram and reports it twice at most per window: once
- * when the alert threshold is crossed and once when the window closes. The closing summary is what
- * makes an isolated refusal visible: below the threshold it used to leave no line at all. Closing
+ * A denial window for local-session repairs and for pairings keeps its reason histogram and reports
+ * it twice at most per window: once when the alert threshold is crossed and once when the window
+ * closes. The closing summary is what makes an isolated refusal visible: below the threshold it used
+ * to leave no line at all. Closing
  * happens on the window's own (unref'd) timer and, deterministically, when the next denial arrives
  * after the window ended, so a window is never reported twice and never lost.
  */
-class LocalSessionDenialWindow {
+class ReasonDenialWindow<Reason extends string> {
   private window: DenialWindow = freshWindow();
-  private histogram = emptyHistogram();
-  private emit: ((summary: LocalSessionDenialSummary) => void) | undefined;
+  private histogram: Record<Reason, number>;
+  private emit: ((summary: DenialWindowSummary<Reason>) => void) | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
-  record(
-    now: number,
-    reason: LocalSessionDenialReason,
-    emit: (summary: LocalSessionDenialSummary) => void,
-  ): void {
+  constructor(private readonly reasons: readonly Reason[]) {
+    this.histogram = emptyHistogram(reasons);
+  }
+
+  record(now: number, reason: Reason, emit: (summary: DenialWindowSummary<Reason>) => void): void {
     if (this.emit !== undefined && now - this.window.windowStartMs >= DENIAL_WINDOW_MS)
       this.close();
     this.emit = emit;
@@ -106,7 +113,7 @@ class LocalSessionDenialWindow {
     });
   }
 
-  private summary(windowClosed: boolean): LocalSessionDenialSummary {
+  private summary(windowClosed: boolean): DenialWindowSummary<Reason> {
     return { count: this.window.count, histogram: { ...this.histogram }, windowClosed };
   }
 
@@ -128,7 +135,7 @@ class LocalSessionDenialWindow {
     this.timer = undefined;
     this.emit = undefined;
     this.window = freshWindow();
-    this.histogram = emptyHistogram();
+    this.histogram = emptyHistogram(this.reasons);
   }
 }
 
@@ -140,10 +147,23 @@ class LocalSessionDenialWindow {
 export class CodingAppSessionDenialWindows {
   private readonly pairing: DenialWindow = freshWindow();
   private readonly rotate: DenialWindow = freshWindow();
-  private readonly localSession = new LocalSessionDenialWindow();
+  private readonly localSession = new ReasonDenialWindow(LOCAL_SESSION_DENIAL_REASONS);
+  private readonly pairingReasons = new ReasonDenialWindow(CODING_APP_SESSION_PAIR_DENIAL_REASONS);
 
   recordPairingDenial(now: number, onThresholdReached: (count: number) => void): void {
     recordDenial(this.pairing, now, onThresholdReached);
+  }
+
+  /**
+   * The closed reason of a denied pairing, summarized per window like a local-session repair, so an
+   * unpaired window (a link that arrived too late, a replay) can be read from the log (#4801).
+   */
+  recordPairingDenialReason(
+    now: number,
+    reason: CodingAppSessionPairDenialReason,
+    emit: (summary: PairingDenialSummary) => void,
+  ): void {
+    this.pairingReasons.record(now, reason, emit);
   }
 
   recordRotateDenial(now: number, onThresholdReached: (count: number) => void): void {
@@ -160,13 +180,14 @@ export class CodingAppSessionDenialWindows {
 
   /**
    * Disposal hook (deps.ts `createUiHandlerDispose`): nothing outlives the graph. The pending
-   * local-session window is reported first, so a refusal counted in the last minute before
+   * local-session and pairing windows are reported first, so a refusal counted in the last minute before
    * shutdown reaches the log instead of vanishing with the process.
    */
   reset(): void {
     Object.assign(this.pairing, freshWindow());
     Object.assign(this.rotate, freshWindow());
     this.localSession.flush();
+    this.pairingReasons.flush();
   }
 }
 

@@ -74,6 +74,8 @@ const REMEDIATION_GUIDANCE: Readonly<Record<string, string>> = {
   DISCOVERY_FAILED: "The manual pages could not be read for indexing.",
   CHUNKING_FAILED: "A page could not be chunked for indexing.",
   PERSISTENCE_FAILED: "The index could not be written to local storage.",
+  INDEXING_INTERNAL_ERROR:
+    "Indexing stopped on an internal error; retry indexing, and export a support report if it fails again.",
 };
 
 // Deny reasons that mean a page OF THE APPROVED MANUAL did not make it into the index, as opposed to

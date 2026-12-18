@@ -36,6 +36,11 @@ import {
 } from "./sessionCookie.js";
 import { CodingAppSessionDenialWindows, DENIAL_ALERT_THRESHOLD } from "./denialWindows.js";
 import { createSessionRegistry } from "./sessionRegistry.js";
+import {
+  createLauncherSessionPairingPort,
+  mintLauncherPairingAttestation,
+} from "./launcherSessionPairingPort.js";
+import { CODING_APP_SESSION_PAIRING_MAX_AGE_MS } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { type ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import { validateCodingSafeActivityAnswerPage } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 import {
@@ -298,6 +303,65 @@ describe("app-session lifecycle lines (F65)", () => {
     });
     return { ...ctx(), correlationId: "pair-correlation", req: req as unknown as IncomingMessage };
   }
+
+  it("counts a link that arrived after its window and a replay under their closed reasons (#4801)", async () => {
+    vi.useFakeTimers();
+    try {
+      const secret = "synthetic-launcher-secret-of-at-least-32-chars";
+      const mintedAtMs = 5_000_000;
+      let nowMs = mintedAtMs + CODING_APP_SESSION_PAIRING_MAX_AGE_MS + 1;
+      const channel = createCodingAppSessionChannel({
+        registry: createSessionRegistry(),
+        pairingPort: createLauncherSessionPairingPort({ secret, now: () => nowMs }),
+        contentSource: createStaticContentSource(CANARY),
+      });
+      const { deps: logDeps, events } = logged(channel);
+      const late = mintLauncherPairingAttestation({
+        secret,
+        requestId: "req_late_cold_start",
+        issuedAtMs: mintedAtMs,
+      });
+      await handleCodingAppSessionPair(pairingRequest(late), logDeps);
+      const fresh = mintLauncherPairingAttestation({
+        secret,
+        requestId: "req_fresh",
+        issuedAtMs: nowMs,
+      });
+      await handleCodingAppSessionPair(pairingRequest(fresh), logDeps);
+      nowMs += 1;
+      await handleCodingAppSessionPair(pairingRequest(fresh), logDeps);
+      // One paired line; the two denials wait for their window's summary.
+      expect(events.map((event) => event.op)).toEqual(["coding-app-session.paired"]);
+      vi.advanceTimersByTime(60_000);
+      expect(events).toHaveLength(2);
+      expect(events[1]).toMatchObject({
+        op: "coding-app-session.pairing.denied",
+        level: "info",
+        correlationId: "pair-correlation",
+        extra: {
+          count: 2,
+          windowClosed: true,
+          staleCount: 1,
+          replayedCount: 1,
+          malformedCount: 0,
+          clockInvalidCount: 0,
+          futureSkewCount: 0,
+          capacityCount: 0,
+          claimMismatchCount: 0,
+          authorityUnavailableCount: 0,
+        },
+      });
+      expectActivityLogProof(
+        "coding-app-session.pairing.denied.window",
+        formatActivityLogProofLine(events[1] ?? {}),
+      );
+      const persisted = JSON.stringify(events);
+      for (const value of ["req_late_cold_start", "req_fresh", late.claim, fresh.claim])
+        expect(persisted).not.toContain(value);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("logs a pairing that issued a session, correlated and body-free", async () => {
     const channel = createCodingAppSessionChannel({
@@ -671,6 +735,34 @@ describe("app-session lifecycle lines (F65)", () => {
     expect(diagnostics.record).toHaveBeenCalledOnce();
     now.mockRestore();
     windows.reset();
+  });
+
+  it("keeps a failing sink from escaping the pairing-denial window timer (#4801)", async () => {
+    vi.useFakeTimers();
+    try {
+      const { channel } = pairedChannel();
+      const diagnostics = { record: vi.fn() };
+      const logDeps = {
+        codingAppSessionChannel: channel,
+        activityLog: {
+          write: (): void => {
+            throw new Error("sink unavailable");
+          },
+        },
+        diagnostics,
+        codingAppSessionDenialWindows: new CodingAppSessionDenialWindows(),
+      } as unknown as UiHandlerDeps;
+      await handleCodingAppSessionPair(pairingRequest({ requestId: "forged" }), logDeps);
+      expect(() => vi.advanceTimersByTime(60_000)).not.toThrow();
+      expect(diagnostics.record).toHaveBeenCalledOnce();
+      expect(diagnostics.record.mock.calls[0]?.[0]).toMatchObject({
+        operation: "coding-app-session.pairing.denied",
+        source: "coding-app-session-routes",
+      });
+      expect(JSON.stringify(diagnostics.record.mock.calls)).not.toContain("sink unavailable");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("writes no line of its own for a denied pairing; denials stay aggregated (KEIKO-0838)", async () => {

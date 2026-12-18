@@ -2,8 +2,8 @@ import { detectPromptInjectionSignals } from "@oscharko-dev/keiko-security";
 
 import type { RejectionReason } from "./errors.js";
 import { classifyDeniedCategory } from "./classify-denied-category.js";
-import { foldWordCase } from "./fact-text.js";
-import { classifySensitivity } from "./policy.js";
+import { foldWordCase } from "./words.js";
+import { classifyEgressSensitivity } from "./egress-sensitivity.js";
 import { scanForSecrets } from "./secret-patterns.js";
 import type { CapturePolicyOptions } from "./types.js";
 
@@ -22,7 +22,7 @@ export function memoryTextEgressRejectionReason(
   if (policy.defaultSensitivity === "restricted") {
     return "restricted-sensitivity";
   }
-  const sensitivity = classifySensitivity(trimmed, policy.defaultSensitivity);
+  const sensitivity = classifyEgressSensitivity(trimmed, policy.defaultSensitivity);
   return sensitivity === "public" ? null : "sensitive-memory-requires-approval";
 }
 

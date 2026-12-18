@@ -483,14 +483,14 @@ export async function handleSetActiveTaskWorkspace(
   );
 }
 
-function setAdmittedActiveWorkspace(
+async function setAdmittedActiveWorkspace(
   deps: UiHandlerDeps,
   lifecycle: WorkspaceLifecycleService,
   request: SetActiveWorkspaceRequest,
 ): Promise<ActiveWorkspaceView> {
   const { workspaceId, acquireLock, correlationId } = request;
   assertRepositoryRegistered(deps, workspaceId);
-  const checkoutRelease = reserveStoredLocalSelection(
+  const checkoutRelease = await reserveStoredLocalSelection(
     deps,
     workspaceId,
     acquireLock,
@@ -504,12 +504,12 @@ function setAdmittedActiveWorkspace(
   );
 }
 
-function reserveStoredLocalSelection(
+async function reserveStoredLocalSelection(
   deps: UiHandlerDeps,
   workspaceId: string,
   acquireLock: boolean,
   correlationId: string | undefined,
-): (() => void) | undefined {
+): Promise<(() => void) | undefined> {
   const instance = deps.workspaceProvisioning?.getInstance(workspaceId);
   if (instance?.executionLocation !== "local") return undefined;
   if (acquireLock)
@@ -720,7 +720,7 @@ async function readInPlaceSelection(
   const checkoutRelease =
     branch === undefined
       ? undefined
-      : reserveLocalWorkspaceSelection(
+      : await reserveLocalWorkspaceSelection(
           deps,
           { root: resolved.realRoot, branch },
           ctx.correlationId,

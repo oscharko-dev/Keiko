@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type { TaskWorkspaceLifecycleState } from "@oscharko-dev/keiko-contracts";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
+import { promisify } from "node:util";
 
 import { gitEnv, GIT_BASE_ARGS, resolveGitExecutable } from "@oscharko-dev/keiko-git";
 import { isGitZeroObjectId } from "@oscharko-dev/keiko-tools/internal/git-mutation";
@@ -55,7 +56,11 @@ import type {
 export type LocalCheckoutEvidenceDeps = WorkspaceSelectionEvidenceDeps;
 
 const LOCAL_PREFIX = LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX;
-const GIT_TIMEOUT_MS = 5_000;
+// The first Git start on a busy machine can take many seconds, so a bound only ends a process that
+// hangs. `proveGitAnswers` waits for that first start without blocking the server; the synchronous
+// reads of the selection that follow it keep their own, shorter bound.
+const GIT_START_TIMEOUT_MS = 60_000;
+const GIT_TIMEOUT_MS = 30_000;
 const GIT_OBJECT_TIMEOUT_MS = 60_000;
 const GIT_OBJECT_BUFFER_BYTES = 128 * 1024 * 1024;
 const GIT_OBJECT_ID = /^[a-f0-9]{40,64}$/u;
@@ -91,22 +96,69 @@ function trustedGitArgs(root: string, args: readonly string[]): string[] {
   ];
 }
 
+const execGit = promisify(execFile);
+
+/** Its name reaches the Activity Log's cause chain, so a slow Git differs from a failed one. */
+class GitTimeoutError extends Error {
+  public override readonly name = "GitTimeoutError";
+}
+
+// Node reports an expired bound as `killed` on an asynchronous call and as ETIMEDOUT on a
+// synchronous one.
+function gitTimedOut(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  return (
+    ("killed" in error && error.killed === true) || ("code" in error && error.code === "ETIMEDOUT")
+  );
+}
+
+function gitTimeout(cause: unknown): GitTimeoutError {
+  return new GitTimeoutError("Git did not answer in time.", { cause });
+}
+
+/**
+ * Starts Git once on the checkout without blocking the server. Only a Git that never answers is
+ * refused here: any other failure is classified by the selection, which reads the checkout again.
+ */
+async function proveGitAnswers(root: string): Promise<void> {
+  const env = gitEnv();
+  const executable = trustedGitExecutable(root, env);
+  try {
+    await execGit(executable, trustedGitArgs(root, ["rev-parse", "--show-toplevel"]), {
+      env,
+      timeout: GIT_START_TIMEOUT_MS,
+      killSignal: "SIGKILL",
+      windowsHide: true,
+    });
+  } catch (cause) {
+    if (!gitTimedOut(cause)) return;
+    throw new TaskWorkspaceError("REPOSITORY_UNREACHABLE", "Git did not answer in time.", [], {
+      cause: gitTimeout(cause),
+    });
+  }
+}
+
 function gitOutput(
   root: string,
   args: readonly string[],
   options: { readonly input?: string; readonly timeout?: number; readonly maxBuffer?: number } = {},
 ): string {
   const env = gitEnv();
-  return execFileSync(trustedGitExecutable(root, env), trustedGitArgs(root, args), {
-    encoding: "utf8",
-    env,
-    timeout: options.timeout ?? GIT_TIMEOUT_MS,
-    maxBuffer: options.maxBuffer ?? 4_096,
-    stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "ignore"],
-    // Without it every Git call opens a console window on Windows when the server has no console.
-    windowsHide: true,
-    ...(options.input === undefined ? {} : { input: options.input }),
-  }).trim();
+  const executable = trustedGitExecutable(root, env);
+  try {
+    return execFileSync(executable, trustedGitArgs(root, args), {
+      encoding: "utf8",
+      env,
+      timeout: options.timeout ?? GIT_TIMEOUT_MS,
+      maxBuffer: options.maxBuffer ?? 4_096,
+      stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "ignore"],
+      // Without it every Git call opens a console window on Windows when the server has no console.
+      windowsHide: true,
+      ...(options.input === undefined ? {} : { input: options.input }),
+    }).trim();
+  } catch (error) {
+    throw gitTimedOut(error) ? gitTimeout(error) : error;
+  }
 }
 
 // Never terminate a mutating switch because it exceeded a read command's buffer or deadline:
@@ -947,6 +999,7 @@ export function withLocalCheckout(
       admitLocalTaskBranch(instances, workspaceId),
     adoptTaskBranch: (request): BoundWorkspaceView =>
       adoptLocalTaskBranch(request, instances, pointerStore, getBoundWorkspace),
+    prepareLocalSelection: proveGitAnswers,
     verifyLocalSelection: (request, workspaceId): void => {
       verifyLocalSelection(store, request, workspaceId);
     },

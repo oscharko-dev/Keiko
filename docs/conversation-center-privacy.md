@@ -181,12 +181,14 @@ Keiko-hosted relay, no telemetry beacon, no analytics ping.
 When MemoriaViva is enabled, Keiko may make additional calls to the configured
 model gateway for memory-specific processing:
 
-- **Semantic retrieval ranking.** If an embedding model is configured and the
-  turn text passes the memory capture safety check, Keiko may embed the current
-  user draft to rank already-stored local memories. If the text looks like a
-  credential, provider endpoint, raw log, configured customer identifier, or
-  non-public memory candidate, Keiko skips this embedding call and falls back to
-  deterministic local retrieval signals.
+- **Memory embeddings.** If an embedding model is configured, Keiko may embed
+  stored memories and the current user draft to rank already-stored local
+  memories. Every such call passes one egress rule first: text that looks like a
+  credential, provider endpoint, raw log, configured customer identifier or
+  configured denied category is never sent; text with an email address or a
+  telephone number is sent only to an embedding provider inside your network
+  (loopback, a private address, a `.local` or `.internal` host). Keiko skips a
+  refused call and falls back to deterministic local retrieval signals.
 - **Salience learning.** After a Chat turn, Keiko may ask the selected chat
   model to extract durable facts the person stated. An operator can route this
   call to another configured model with `KEIKO_MEMORY_SALIENCE_MODEL_ID`. This runs in a learning pass

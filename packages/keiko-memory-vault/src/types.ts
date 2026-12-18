@@ -306,6 +306,9 @@ export interface MemoryVaultStore {
   // prior vector space is preserved. Needed because upsertEmbeddingRow rejects a new
   // (provider, modelId, dimensions, metric) tuple while any old-tuple row remains — the
   // delete phase must complete before the first insert. Not intended for any other caller.
+  // A pair whose `input` is null is staged on purpose without a vector (#4205 L1: the
+  // embedding egress rule withholds its text from the provider): it counts as staged for the
+  // drift checks, and the swap leaves that memory without an embedding.
   //
   // PR-review follow-up (Codex thread 3769903807): the optional `expectedSnapshot` map lets
   // the caller detect concurrent UPDATES to already-staged rows (not just concurrent INSERTs
@@ -326,7 +329,7 @@ export interface MemoryVaultStore {
   // otherwise the newly-accepted memory would remain unembedded despite --force reporting
   // success.
   readonly replaceAllEmbeddings: (
-    pairs: readonly { readonly memoryId: MemoryId; readonly input: MemoryEmbeddingInput }[],
+    pairs: readonly { readonly memoryId: MemoryId; readonly input: MemoryEmbeddingInput | null }[],
     expectedSnapshot?: ReadonlyMap<MemoryId, number>,
     expectedMemoryVersions?: ReadonlyMap<MemoryId, number>,
     expectedAcceptedIds?: ReadonlySet<MemoryId>,

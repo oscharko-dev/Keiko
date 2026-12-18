@@ -37,7 +37,8 @@ import {
 import { MEMORY_BODY_MAX_CHARS_DEFAULT } from "./_constants.js";
 import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
 import { extractCandidatesFromUserText } from "./capture.js";
-import { admitProposedFact, originalSpan } from "./fact-admission.js";
+import { admitProposedFact } from "./fact-admission.js";
+import { originalSpan } from "./evidence.js";
 import { factReplacedByStatement, statesSameFact } from "./fact-relation.js";
 import {
   explicitStatementKind,

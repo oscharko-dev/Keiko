@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CODING_APP_SESSION_PAIRING_MAX_AGE_MS } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   expectActivityLogProof,
@@ -186,6 +187,26 @@ describe("browser handoff page", () => {
     stop();
     expect(existsSync(page)).toBe(false);
     expect(existsSync(fresh)).toBe(true);
+  });
+
+  it("sweeps a page only once its pairing can no longer be redeemed (#4801)", () => {
+    expect(BROWSER_HANDOFF_PAGE_TTL_MS).toBe(CODING_APP_SESSION_PAIRING_MAX_AGE_MS);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const page = fileURLToPath(writeBrowserHandoffPage(directory, PAIRING_URL));
+      const writtenAtMs = statSync(page).mtimeMs;
+      vi.advanceTimersByTime(61_000);
+      sweepBrowserHandoffPages(directory, writtenAtMs + 61_000, nullSecurityLogSink());
+      expect(existsSync(page)).toBe(true);
+      sweepBrowserHandoffPages(
+        directory,
+        writtenAtMs + CODING_APP_SESSION_PAIRING_MAX_AGE_MS,
+        nullSecurityLogSink(),
+      );
+      expect(existsSync(page)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("sweeps on its interval, not only when it starts", () => {

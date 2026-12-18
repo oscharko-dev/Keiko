@@ -4,21 +4,7 @@ on:
   push:
     branches:
       - dev
-      - feat/dev
-      - feat/epic-open-code-engine-in-keiko-2473
-      - feat/keiko-editor
-      - feat/keiko-agent-native-editor-foundation-and-runtime
-      - feat/prompt-enhancer-1307
-      - feat/keiko-establish-governed-end-to-end-git-delivery
-      - feat/keiko-voice-digital-twin
-      - feat/keiko-isolated-task-workspaces
-      - feat/keiko-colleague-like-voice-dialogue-mode
-      - feat/keiko-repository-centered-desktop-workflow
-      - feat/epic-built-in-editor-2285-M11
-      - feat/epic-memoria-viva-2538
-      - epic/coding-workbench-opencode-codex
       - epic/updater-reliability
-      - feat/4491-windows-m1
       - "release/**"
   pull_request:
     # Metadata is merge-relevant evidence: the review-suppression gate reads the PR title/body, and
@@ -28,21 +14,7 @@ on:
     types: [opened, reopened, synchronize, ready_for_review, edited]
     branches:
       - dev
-      - feat/dev
-      - feat/epic-open-code-engine-in-keiko-2473
-      - feat/keiko-editor
-      - feat/keiko-agent-native-editor-foundation-and-runtime
-      - feat/prompt-enhancer-1307
-      - feat/keiko-establish-governed-end-to-end-git-delivery
-      - feat/keiko-voice-digital-twin
-      - feat/keiko-isolated-task-workspaces
-      - feat/keiko-colleague-like-voice-dialogue-mode
-      - feat/keiko-repository-centered-desktop-workflow
-      - feat/epic-built-in-editor-2285-M11
-      - feat/epic-memoria-viva-2538
-      - epic/coding-workbench-opencode-codex
       - epic/updater-reliability
-      - feat/4491-windows-m1
       - "release/**"
   # ADR-0139 D7: every required workflow also validates merge-queue groups so a human can
   # enable GitHub's merge queue without agents re-racing a moving dev branch.
@@ -86,38 +58,10 @@ jobs:
         run: |
           case "${GITHUB_REF}:${GITHUB_BASE_REF}" in
             refs/heads/dev: \
-            | refs/heads/feat/dev: \
-            | refs/heads/feat/epic-open-code-engine-in-keiko-2473: \
-            | refs/heads/feat/keiko-editor: \
-            | refs/heads/feat/keiko-agent-native-editor-foundation-and-runtime: \
-            | refs/heads/feat/prompt-enhancer-1307: \
-            | refs/heads/feat/keiko-establish-governed-end-to-end-git-delivery: \
-            | refs/heads/feat/keiko-voice-digital-twin: \
-            | refs/heads/feat/keiko-isolated-task-workspaces: \
-            | refs/heads/feat/keiko-colleague-like-voice-dialogue-mode: \
-            | refs/heads/feat/keiko-repository-centered-desktop-workflow: \
-            | refs/heads/feat/epic-built-in-editor-2285-M11: \
-            | refs/heads/feat/epic-memoria-viva-2538: \
-            | refs/heads/epic/coding-workbench-opencode-codex: \
             | refs/heads/epic/updater-reliability: \
-            | refs/heads/feat/4491-windows-m1: \
             | refs/heads/release/*: \
             | *:dev \
-            | *:feat/dev \
-            | *:feat/epic-open-code-engine-in-keiko-2473 \
-            | *:feat/keiko-editor \
-            | *:feat/keiko-agent-native-editor-foundation-and-runtime \
-            | *:feat/prompt-enhancer-1307 \
-            | *:feat/keiko-establish-governed-end-to-end-git-delivery \
-            | *:feat/keiko-voice-digital-twin \
-            | *:feat/keiko-isolated-task-workspaces \
-            | *:feat/keiko-colleague-like-voice-dialogue-mode \
-            | *:feat/keiko-repository-centered-desktop-workflow \
-            | *:feat/epic-built-in-editor-2285-M11 \
-            | *:feat/epic-memoria-viva-2538 \
-            | *:epic/coding-workbench-opencode-codex \
             | *:epic/updater-reliability \
-            | *:feat/4491-windows-m1 \
             | *:release/*)
               echo "Protected or integration branch gate satisfied."
               ;;
@@ -141,6 +85,7 @@ jobs:
       documentation-only: ${{ steps.classify.outputs.documentation-only }}
       windows-relevant: ${{ steps.classify.outputs.windows-relevant }}
       cross-platform-os: ${{ steps.classify.outputs.cross-platform-os }}
+      browser-engines-relevant: ${{ steps.classify.outputs.browser-engines-relevant }}
     steps:
       # The classifier decides whether the cross-platform matrix runs, so a pull request must not be
       # able to edit its own classifier and suppress the native install checks (CWE-807). The code
@@ -164,6 +109,10 @@ jobs:
             node scripts/check-documentation-only-change.mjs
             missing_windows_relevant=false
             missing_cross_platform_os=false
+            missing_browser_engines_relevant=false
+            if ! grep -q '^browser-engines-relevant=' "${GITHUB_OUTPUT}"; then
+              missing_browser_engines_relevant=true
+            fi
             if ! grep -q '^windows-relevant=' "${GITHUB_OUTPUT}"; then
               missing_windows_relevant=true
             fi
@@ -175,7 +124,10 @@ jobs:
                 echo "windows-relevant=true"
               fi
               if [[ "${missing_cross_platform_os}" == "true" ]]; then
-                echo 'cross-platform-os=["ubuntu-latest","macos-latest","windows-latest"]'
+                echo 'cross-platform-os=["macos-latest","windows-latest"]'
+              fi
+              if [[ "${missing_browser_engines_relevant}" == "true" ]]; then
+                echo "browser-engines-relevant=true"
               fi
             } >> "${GITHUB_OUTPUT}"
           else
@@ -183,7 +135,8 @@ jobs:
             {
               echo "documentation-only=false"
               echo "windows-relevant=true"
-              echo 'cross-platform-os=["ubuntu-latest","macos-latest","windows-latest"]'
+              echo 'cross-platform-os=["macos-latest","windows-latest"]'
+              echo "browser-engines-relevant=true"
             } >> "${GITHUB_OUTPUT}"
           fi
 
@@ -214,6 +167,7 @@ jobs:
       evidence-run-id: ${{ steps.resolve.outputs.evidence-run-id }}
       evidence-head-sha: ${{ steps.resolve.outputs.evidence-head-sha }}
       evidence-tree-sha: ${{ steps.resolve.outputs.evidence-tree-sha }}
+      coverage-reusable: ${{ steps.coverage.outputs.coverage-reusable }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -226,8 +180,8 @@ jobs:
         run: node scripts/check-runtime-toolchain.mjs --exact
       # The review-bot suppression gate reads only the title and body of this event, so it runs
       # here, before the resolver: a title- or body-only edit that reuses the earlier evidence of
-      # its candidate merge tree (ADR-0178 D6) still has its metadata checked (Core quality runs
-      # the same gate in a full matrix).
+      # its candidate merge tree (ADR-0178 D6) still has its metadata checked. This is the gate's
+      # only execution (#4810).
       - name: Reject review-bot suppression in the pull-request metadata
         if: ${{ github.event_name == 'pull_request' }}
         run: node scripts/check-review-bot-suppression.mjs
@@ -267,6 +221,22 @@ jobs:
           KEIKO_TOKEN: ${{ github.token }}
           KEIKO_WORKFLOW_FILE: ci.yml
         run: node scripts/resolve-verified-tree-evidence.mjs
+      # ADR-0178 D1 (#4796): a proven tree on `dev` merges the proving run's coverage instead of
+      # re-running the ten coverage suites, but only while every artifact is still there. Any other
+      # answer, an unreadable one included, leaves `coverage-reusable` false and the suites run.
+      - id: coverage
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.resolve.outputs.tree-verified == 'true' }}
+        # A failed step leaves the output empty, which already means "run the suites"; it must not
+        # turn this job, and with it a proven merge, red.
+        continue-on-error: true
+        env:
+          KEIKO_EVENT_NAME: ${{ github.event_name }}
+          KEIKO_EVIDENCE_RUN_ID: ${{ steps.resolve.outputs.evidence-run-id }}
+          KEIKO_REF: ${{ github.ref }}
+          KEIKO_REPOSITORY: ${{ github.repository }}
+          KEIKO_TOKEN: ${{ github.token }}
+          KEIKO_TREE_VERIFIED: ${{ steps.resolve.outputs.tree-verified }}
+        run: node scripts/resolve-reusable-coverage.mjs
 
   # Zero-tolerance semantic-clone gate. Fallow compares only files changed since the immutable
   # event base, so this closes the renamed-variable clone class without charging every pull request
@@ -460,9 +430,9 @@ jobs:
       # satisfies its own workspace's range, so the duplicate-install half of the same invariant is
       # owned by check:dependency-hygiene above, not by this step.
       - run: npm run check:eslint-lane
-      # Binds the #2296 closeout document to the resolved graph and the pinned workflow
-      # actions, so a recorded dependency disposition cannot quietly stop describing this
-      # checkout the way epic #2291's prose matrix did.
+      # Binds the #2296 closeout document to the pinned workflow actions, so a recorded Action
+      # pin cannot quietly stop describing this checkout the way epic #2291's prose matrix did
+      # (#4811 retired the dependency-row half).
       - run: npm run check:dependency-currency
       # Makes each OSV waiver's "not shipped" claim executable: an ID-wide suppression must never
       # hide the same advisory once it reaches a dependency Keiko distributes.
@@ -470,7 +440,8 @@ jobs:
       - run: npm run check:knip
       - run: npm run check:browser-baseline
       - run: npm run check:external-quality-config
-      - run: npm run check:review-bot-suppression
+      # Review-bot suppression is judged once, by verified-tree, on the pull-request event that
+      # carries the metadata (#4810); on any other event the check has nothing to read.
       - run: npm run check:release-required-workflows
       - run: npm run check:portable-approvals
       - run: npm run check:git-client-evidence
@@ -565,6 +536,23 @@ jobs:
         # dependency-review policy and check:workspace-supply-chain reject — so it is fetched here
         # and verified against a pinned SHA-256, the same way the Sonar Scanner CLI is obtained.
         run: npm run provision:usearch
+      # Moved from the retired Linux cross-platform leg (#4810); macOS and Windows keep their own.
+      - name: Verify local paths, timezone and runtime selection (Linux)
+        env:
+          TZ: Europe/Berlin
+        run: >-
+          node node_modules/vitest/vitest.mjs run
+          packages/keiko-server/src/knowledge-chat-turn.test.ts
+          packages/keiko-server/src/editor/verificationRuntimeTarget.test.ts
+          packages/keiko-memory-capture/src/salience.test.ts
+          packages/keiko-memory-capture/src/stated-validity.test.ts
+          packages/keiko-git/src/git-executable.test.ts
+          packages/keiko-sandbox/src/native-build-toolchain.test.ts
+          scripts/__tests__/host-executable.test.mjs
+          scripts/__tests__/github-native-https.test.mjs
+          scripts/__tests__/host-npm-invocation.test.mjs
+          scripts/__tests__/check-activity-log.test.mjs
+          scripts/__tests__/qualify-npm-folder-package.test.mjs
       - name: Activity Log implementation gate
         # The one documented local command, run unchanged (after the USearch runtime, which a
         # scenario may drive). Over the full registered inventory it composes registry/inventory
@@ -586,27 +574,9 @@ jobs:
         # the same build dependency the retrieval gates above rely on. Drives the deterministic lane
         # allocator over a fixed offline corpus and enforces context-quality invariants.
         run: npm run check:context-quality
-      - name: Keiko Editor static-export bundle gate
-        run: |
-          npm run build:ui
-          npm run check:editor-bundle-size -- --require-static-export
-          npm run check:editor-release-evidence
-          npm run check:update-ui-evidence
-      - name: Prepare trusted Corepack from the locked dependency tree
-        shell: bash
-        run: node scripts/prepare-trusted-corepack.mjs >> "$GITHUB_PATH"
-      - name: Package surface and installable smoke
-        timeout-minutes: 45
-        run: |
-          npm run build
-          npm run prepare:bin
-          # Seeds the offline smoke registry BEFORE the prune below deletes the native optional
-          # packages; a seed taken afterwards would serve stubs where the host binding belongs.
-          npm run provision:smoke
-          npm run prune:package-build-artifacts
-          npm run prune:package-native-optionals
-          npm run check:package-surface
-          KEIKO_SMOKE_PACK_IGNORE_SCRIPTS=1 npm run smoke:install
+      # The packaged payload (Editor bundle, updater UI evidence, package surface, installable
+      # smokes and the prepack-only release gates) is judged once, in `build-scan-sbom-smoke`, on
+      # the payload that job builds (#4810).
 
   # A change to the SonarJS rule engine (its packages, the quality profile or the gate itself) can
   # turn untouched code into findings, so such a pull request is checked over every source file
@@ -661,7 +631,7 @@ jobs:
     # The coverage chain feeds the SonarCloud analysis, which files under the branch the scanner
     # names: a proven tree's pull-request analysis never advances `dev`'s branch history. So this
     # chain runs on every push to `dev` even when the tree is proven (ADR-0178 D1, 2026-09-25).
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -785,7 +755,7 @@ jobs:
     name: Coverage suite (keiko-ui)
     needs: verified-tree
     # Runs on every push to `dev` even for a proven tree: see coverage-packages (ADR-0178 D1).
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -856,7 +826,7 @@ jobs:
     name: Coverage shard (scripts ${{ matrix.shard }}/3)
     needs: verified-tree
     # Runs on every push to `dev` even for a proven tree: see coverage-packages (ADR-0178 D1).
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -951,6 +921,9 @@ jobs:
     # of reused pull-request evidence had left `dev`'s overview, new-code period and version events
     # at the last full run. The `ci` aggregate treats its `success` as an always-on gate that ran
     # and fails closed on any other state, so a red `dev` analysis turns the run red.
+    # Since #4796 (ADR-0178 D1, 2026-12-17) it merges the proving pull-request run's coverage on a
+    # proven `dev` tree while `Verified tree` finds every coverage artifact still there; otherwise
+    # the coverage suites run here as before.
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}
     needs:
       - verified-tree
@@ -980,15 +953,37 @@ jobs:
     # final permitted attempt.
     timeout-minutes: 150
     permissions:
+      # `actions: read` only downloads the proving run's coverage on a proven `dev` tree (#4796).
+      actions: read
       contents: read
     steps:
       - name: Require every coverage suite to have executed
         env:
+          COVERAGE_REUSED: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true' }}
+          EVIDENCE_RUN_ID: ${{ needs.verified-tree.outputs.evidence-run-id }}
           PACKAGES_RESULT: ${{ needs.coverage-packages.result }}
           SCRIPTS_RESULT: ${{ needs.coverage-scripts.result }}
           UI_RESULT: ${{ needs.coverage-ui.result }}
+          VERIFIED_TREE_RESULT: ${{ needs.verified-tree.result }}
         run: |
           set -euo pipefail
+          # ADR-0178 D1 (#4796): on a proven `dev` tree the suites EXECUTED in the proving
+          # pull-request run, whose blobs are merged below; here they must all be skipped, and
+          # nothing else is accepted in their place.
+          if [ "${COVERAGE_REUSED}" = "true" ]; then
+            if [ "${VERIFIED_TREE_RESULT}" != "success" ] || ! [[ "${EVIDENCE_RUN_ID}" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Coverage reuse was claimed without a successful tree proof and run id."
+              exit 1
+            fi
+            for entry in "packages:${PACKAGES_RESULT}" "keiko-ui:${UI_RESULT}" "scripts:${SCRIPTS_RESULT}"; do
+              if [ "${entry#*:}" != "skipped" ]; then
+                echo "Coverage suite '${entry%%:*}' is ${entry#*:} although run ${EVIDENCE_RUN_ID} is reused."
+                exit 1
+              fi
+            done
+            echo "Every coverage suite executed in run ${EVIDENCE_RUN_ID} on the identical tree."
+            exit 0
+          fi
           unexecuted=0
           for entry in "packages:${PACKAGES_RESULT}" "keiko-ui:${UI_RESULT}" "scripts:${SCRIPTS_RESULT}"; do
             if [ "${entry#*:}" != "success" ]; then
@@ -1036,7 +1031,7 @@ jobs:
       # structural rather than a convention: a per-file floor read off one shard's partial summary
       # would silently under-report, so no gate below ever sees a shard-local view.
       - name: Download package coverage shard evidence
-        if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
+        if: ${{ (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           # The reporter default directory the shard script writes to, so that script followed by
@@ -1046,19 +1041,48 @@ jobs:
           path: .vitest-reports
           pattern: coverage-blob-packages-*
           merge-multiple: true
+      - name: Download package coverage shard evidence from the proving run
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.verified-tree.outputs.evidence-run-id }}
+          path: .vitest-reports
+          pattern: coverage-blob-packages-*
+          merge-multiple: true
       - name: Download keiko-ui coverage evidence
-        if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
+        if: ${{ (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coverage-report-ui
           path: packages/keiko-ui/coverage
+      - name: Download keiko-ui coverage evidence from the proving run
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.verified-tree.outputs.evidence-run-id }}
+          name: coverage-report-ui
+          path: packages/keiko-ui/coverage
       - name: Download script coverage shard evidence
-        if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
+        if: ${{ (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           # A SEPARATE directory from the package blobs: `test:coverage:packages:merge` reads
           # `.vitest-reports` wholesale, so script blobs landing there would be merged under the
           # packages configuration. `test:coverage:scripts:merge` reads exactly this directory.
+          path: .vitest-reports-scripts
+          pattern: coverage-blob-scripts-*
+          merge-multiple: true
+      - name: Download script coverage shard evidence from the proving run
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.verified-tree.outputs.evidence-run-id }}
           path: .vitest-reports-scripts
           pattern: coverage-blob-scripts-*
           merge-multiple: true
@@ -1529,7 +1553,7 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && needs.verified-tree.outputs.tree-verified != 'true' }}
     needs: verified-tree
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -1560,6 +1584,8 @@ jobs:
       - name: Check Editor release evidence
         id: editor-release-evidence
         run: npm run check:editor-release-evidence
+      - name: Keiko Editor static-export bundle gate
+        run: npm run check:editor-bundle-size -- --require-static-export
       - name: Record the current Editor bundle inventory after an evidence failure
         id: editor-release-evidence-artifact
         if: ${{ failure() && steps.editor-release-evidence.outcome == 'failure' }}
@@ -1588,15 +1614,37 @@ jobs:
         # is already bounded inside the script; this bounds anything outside it.
         timeout-minutes: 10
         run: npm run provision:smoke
+      # The prepack chain, step by step, each gate once (#4810). Every other prepack gate already
+      # runs once on this tree: the toolchain and the build above, the Editor release evidence
+      # above, the workspace supply chain below, version consistency and the Quality Intelligence
+      # supply chain in Core quality, and arch:check, arch:check:negative and release impact
+      # inside Core quality's Activity Log gate. The offline registry above is seeded BEFORE the
+      # prune deletes the native optional packages; a seed taken afterwards would serve stubs where
+      # the host binding belongs.
+      - name: Prune the publish payload
+        run: |
+          npm run prune:package-build-artifacts
+          npm run prune:package-native-optionals
+      - name: Verify package surface
+        run: npm run check:package-surface
+      - name: Prepack release gates not run elsewhere on this tree
+        run: |
+          npm run check:shell-spawn-guardrails
+          npm run check:security-regression-matrix
+          npm run check:publish-manifests
+          npm run check:portable-manifest
       - name: Installable-package smoke (Issue #169 AC2)
+        # Packs the payload judged above without re-running the prepack chain.
+        env:
+          KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
         run: npm run smoke:install
       - name: Installable-package smoke with optional dependencies
-        # The preceding required smoke already ran the complete prepack gate on this checkout.
-        # Repack its unchanged built payload; retain all optional-dependency install assertions.
         env:
           KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
         run: npm run smoke:install:optional
       - name: Installable memory smoke (Issue #216)
+        env:
+          KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
         run: npm run smoke:install:memory
       - name: Smoke - offline evaluate exits 0
         run: KEIKO_EVIDENCE_DIR="$(mktemp -d)" node dist/cli/index.js evaluate --suite all
@@ -1631,6 +1679,15 @@ jobs:
           code=$?
           if [ "$code" -ne 2 ]; then echo "expected exit 2, got $code"; exit 1; fi
           echo "unknown-command exit code correct: $code"
+      - name: Smoke - keiko ui serves /api/health
+        run: |
+          set -euo pipefail
+          node dist/cli/index.js ui --port 4399 &
+          ui_pid=$!
+          trap 'kill "$ui_pid" 2>/dev/null || true' EXIT
+          body=$(curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4399/api/health)
+          echo "health: $body"
+          echo "$body" | grep -q '"status":"ok"'
       - name: Upload SBOM
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -1643,13 +1700,13 @@ jobs:
           name: workspace-sboms-cyclonedx
           path: sbom/
           retention-days: 90
-      # Keep the canonical generated records available on a PR even when another check stops
-      # the normal updater E2E step before it can run. Core quality and UI still require the
-      # committed records to match the checked-out sources and run their existing gates. Run this
-      # producer after the packaged smoke, so its independent rebuild cannot change that payload.
+      # The single updater UI evidence gate (#4810). On drift a pull request also captures the
+      # canonical records from its own candidate, so the author can commit them, and the job still
+      # fails below. Run this producer after the packaged smoke, so its independent rebuild cannot
+      # change that payload.
       - name: Check tracked updater UI evidence for candidate capture
         id: updater-ui-evidence-drift
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.packaged-assets.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.packaged-assets.outcome == 'success' }}
         shell: bash
         run: |
           if npm run check:update-ui-evidence; then
@@ -1659,7 +1716,7 @@ jobs:
           fi
       - name: Generate the updater UI evidence from the PR candidate
         id: updater-ui-evidence-capture
-        if: ${{ !cancelled() && steps.updater-ui-evidence-drift.outputs.capture == 'true' }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.updater-ui-evidence-drift.outputs.capture == 'true' }}
         timeout-minutes: 10
         run: |
           npm ci --ignore-scripts
@@ -1672,6 +1729,11 @@ jobs:
           path: test-results/e2e-evidence/design-system/evidence/3405
           if-no-files-found: error
           retention-days: 7
+      - name: Fail on drifted updater UI evidence
+        if: ${{ !cancelled() && steps.updater-ui-evidence-drift.outputs.capture == 'true' }}
+        run: |
+          echo "The tracked updater UI evidence does not match this tree; commit the captured records (docs/design-system/evidence/3405/README.md)."
+          exit 1
 
   cross-platform-smoke:
     name: Cross-platform smoke (${{ matrix.os }})
@@ -1718,9 +1780,8 @@ jobs:
       - name: Verify productive native sources on macOS
         if: runner.os == 'macOS'
         run: npm run check:native:macos
-      - name: Setup Linux sandbox isolation
-        if: runner.os == 'Linux'
-        uses: ./.github/actions/setup-sandbox-isolation
+      # macOS and Windows install their own optional native packages, so this typecheck is a
+      # different proof than Core quality's Linux one and stays (#4810).
       - name: Typecheck the complete package graph
         run: npm run typecheck
       - name: Provision the approved USearch native runtime
@@ -1733,7 +1794,7 @@ jobs:
           packages/keiko-server/src/knowledge-chat-turn.test.ts
           packages/keiko-server/src/editor/verificationRuntimeTarget.test.ts
           packages/keiko-memory-capture/src/salience.test.ts
-          packages/keiko-memory-capture/src/stated-validity.test.ts
+          packages/keiko-memory-capture/src/intent-explicit-stated-end.test.ts
           packages/keiko-git/src/git-executable.test.ts
           packages/keiko-sandbox/src/native-build-toolchain.test.ts
           scripts/__tests__/host-executable.test.mjs
@@ -1869,7 +1930,12 @@ jobs:
 
   firefox-smoke:
     name: Firefox smoke (shard ${{ matrix.shard }}/2)
-    needs: verified-tree
+    # #4810 (owner decision 2026-12-17): only a change a browser executes or renders can behave
+    # differently here than in the required Chromium smoke. The trusted base-revision classifier
+    # decides, and any missing or unknown verdict runs the smoke. The job itself always runs and
+    # concludes, so its name keeps its place in the aggregate and in proven-tree reuse (ADR-0178):
+    # an identical tree gets the identical verdict on dev.
+    needs: [change-scope, verified-tree]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && needs.verified-tree.outputs.tree-verified != 'true' }}
     timeout-minutes: 60
     runs-on: ubuntu-latest
@@ -1880,6 +1946,15 @@ jobs:
       matrix:
         shard: [1, 2]
     steps:
+      - name: Report whether a browser engine can see this change
+        env:
+          BROWSER_ENGINES_RELEVANT: ${{ needs.change-scope.outputs.browser-engines-relevant }}
+        run: |
+          if [ "${BROWSER_ENGINES_RELEVANT:-}" = "false" ]; then
+            echo "No changed path is executed or rendered by a browser engine; the smoke is not needed."
+          else
+            echo "Running the smoke (browser-engines-relevant=${BROWSER_ENGINES_RELEVANT:-unknown})."
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -1895,18 +1970,24 @@ jobs:
           KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/check-ci-merge-candidate.mjs
       - name: Verify governed Node.js and npm toolchain
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Install workspaces (single root lockfile after #167)
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         run: npm ci --ignore-scripts
       - name: Setup Linux sandbox isolation
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         uses: ./.github/actions/setup-sandbox-isolation
       - name: Build internal packages so contracts dist resolves for UI tsc
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         run: npm run build:packages
       - name: Install Playwright Firefox
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         run: ./node_modules/.bin/playwright install --with-deps firefox
       # Distribute the complete original selection across isolated runners. Each shard retains
       # the existing single worker and 20-minute boundary; no journey or assertion is omitted.
       - name: Release smoke E2E (Firefox)
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         timeout-minutes: 20
         run: npm run test:e2e:smoke:firefox -- --shard=${{ matrix.shard }}/2
       - name: Upload Firefox smoke traces on failure
@@ -1925,7 +2006,12 @@ jobs:
   # OS/media integration claim.
   webkit-smoke:
     name: WebKit smoke (shard ${{ matrix.shard }}/2)
-    needs: verified-tree
+    # #4810 (owner decision 2026-12-17): only a change a browser executes or renders can behave
+    # differently here than in the required Chromium smoke. The trusted base-revision classifier
+    # decides, and any missing or unknown verdict runs the smoke. The job itself always runs and
+    # concludes, so its name keeps its place in the aggregate and in proven-tree reuse (ADR-0178):
+    # an identical tree gets the identical verdict on dev.
+    needs: [change-scope, verified-tree]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && needs.verified-tree.outputs.tree-verified != 'true' }}
     timeout-minutes: 60
     runs-on: ubuntu-latest
@@ -1936,6 +2022,15 @@ jobs:
       matrix:
         shard: [1, 2]
     steps:
+      - name: Report whether a browser engine can see this change
+        env:
+          BROWSER_ENGINES_RELEVANT: ${{ needs.change-scope.outputs.browser-engines-relevant }}
+        run: |
+          if [ "${BROWSER_ENGINES_RELEVANT:-}" = "false" ]; then
+            echo "No changed path is executed or rendered by a browser engine; the smoke is not needed."
+          else
+            echo "Running the smoke (browser-engines-relevant=${BROWSER_ENGINES_RELEVANT:-unknown})."
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -1951,18 +2046,24 @@ jobs:
           KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/check-ci-merge-candidate.mjs
       - name: Verify governed Node.js and npm toolchain
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Install workspaces (single root lockfile after #167)
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         run: npm ci --ignore-scripts
       - name: Setup Linux sandbox isolation
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         uses: ./.github/actions/setup-sandbox-isolation
       - name: Build internal packages so contracts dist resolves for UI tsc
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         run: npm run build:packages
       - name: Install Playwright WebKit
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         run: ./node_modules/.bin/playwright install --with-deps webkit
       # Distribute the complete original selection across isolated runners. Each shard retains
       # the existing single worker and 20-minute boundary; no journey or assertion is omitted.
       - name: Release smoke E2E (WebKit Safari proxy)
+        if: ${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}
         timeout-minutes: 20
         run: npm run test:e2e:smoke:webkit -- --shard=${{ matrix.shard }}/2
       - name: Upload WebKit smoke traces on failure
@@ -2021,35 +2122,18 @@ jobs:
         uses: ./.github/actions/setup-sandbox-isolation
       - name: Build internal packages so contracts dist resolves for UI tsc
         run: npm run build:packages
-      # Provenance checks are deterministic and do not need browsers. Keep them before audits,
-      # lint, UI compilation, and every E2E so stale evidence fails in minutes rather than after
-      # the complete Chromium/Firefox/WebKit sequence.
-      - name: Validate tool-catalog performance evidence
-        run: npm run check:tool-catalog-performance
-      - name: Validate immutable editor D12 performance evidence
-        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
-        env:
-          KEIKO_PERF_EVIDENCE_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-        run: npm run check:perf-evidence:editor
-      - name: Validate workspace performance evidence freshness
-        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
-        env:
-          KEIKO_PERF_EVIDENCE_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-        run: npm run check:perf-evidence:workspace
-      - name: Validate coding runtime performance evidence
-        if: >-
-          hashFiles('docs/release/2952-coding-runtime-calibration.json',
-          'docs/release/2952-coding-runtime-perf-evidence.json',
-          'scripts/coding-runtime-performance-budget.json') != ''
-        env:
-          KEIKO_PERF_EVIDENCE_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-        run: npm run check:perf-evidence:coding-runtime
+      # Committed performance evidence no longer blocks pull requests (#4808, owner decision
+      # 2026-12-17). The pins compare committed documents with a file-granular toolchain digest and
+      # measure nothing on a hosted runner; on pull requests they were the most frequent red `ui`
+      # step and forced reference-machine re-measurements mid-review. A push to dev usually reuses
+      # this job's pull-request evidence (ADR-0178), so the pins are not judged there either: the
+      # nightly lane reports drift, and `prepack` blocks the release on it when the release tarball
+      # is staged. A dev push that cannot reuse it still runs `npm run check:perf-evidence` below.
       - name: Security audit UI dependencies (moderate and above)
         # Same shipped-graph scope as the audit in the build job; the UI's dev toolchain (eslint,
         # next lint plugins) is not part of the static export this job builds.
         run: node scripts/run-npm-audit-with-retry.mjs --audit-level=moderate --omit=dev --workspace=@oscharko-dev/keiko-ui
-      - name: Lint UI
-        run: npm run lint --workspace @oscharko-dev/keiko-ui
+      # The UI lint runs once, inside Core quality's `npm run lint` (#4810).
       - name: Typecheck UI
         run: npm run typecheck --workspace @oscharko-dev/keiko-ui
       - name: Verify UI source compatibility with TypeScript 7
@@ -2086,9 +2170,7 @@ jobs:
       - name: Governed updater real-BFF outage E2E (#3405)
         if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
         timeout-minutes: 10
-        run: |
-          npm run check:update-ui-evidence
-          npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage
+        run: npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage
       # The Playwright config records a trace for every failed test (`trace: "retain-on-failure"`),
       # and until now the runner threw it away: a browser smoke failure left only the truncated call
       # log in the check annotation, so the same failure had to be re-run to be understood. AGENTS.md
@@ -2131,28 +2213,8 @@ jobs:
             docs/release/1580-workspace-perf-evidence.json
           if-no-files-found: warn
           retention-days: 30
-      - name: Build package and UI assets
-        if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
-        run: |
-          npm run build
-          npm run prepare:bin
-          npm run build:ui
-          npm run check:editor-release-evidence
-          npm run prune:package-build-artifacts
-          npm run prune:package-native-optionals
-      - name: Verify package surface
-        if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
-        run: npm run check:package-surface
-      - name: Smoke - keiko ui serves /api/health
-        if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
-        run: |
-          set -euo pipefail
-          node dist/cli/index.js ui --port 4399 &
-          ui_pid=$!
-          trap 'kill "$ui_pid" 2>/dev/null || true' EXIT
-          body=$(curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4399/api/health)
-          echo "health: $body"
-          echo "$body" | grep -q '"status":"ok"'
+      # The packaged payload and its /api/health smoke are judged once, in
+      # `build-scan-sbom-smoke` (#4810).
       - name: Upload UI SBOM
         if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
