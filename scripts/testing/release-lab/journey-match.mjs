@@ -29,7 +29,7 @@ function escapeRegExp(text) {
 }
 
 /** An anchored pattern for the concrete titles a source title produces. */
-export function concreteTitlePattern(sourceTitle) {
+function concreteTitlePattern(sourceTitle) {
   const parts = sourceTitle.split(/\$\{[^}]*\}/u).map(escapeRegExp);
   return new RegExp(`^${parts.join(".+")}$`, "u");
 }
