@@ -251,6 +251,9 @@ function knownFactOf(
   return {
     id: record.id,
     body: record.body,
+    ...(record.provenance.evidenceSpan === undefined
+      ? {}
+      : { evidence: record.provenance.evidenceSpan }),
     // Only what Keiko learned, in the person's own scope, gives way to what it learns next.
     fixed: record.provenance.evidenceSpan === undefined || record.scope.kind !== "user",
     scopeKind: record.scope.kind,

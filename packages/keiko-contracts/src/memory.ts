@@ -66,6 +66,7 @@ export {
   STANDING_FACT_RETENTION_POLICY_KEY,
   evaluateMemorySuppression,
   isMemoryStatusRecallable,
+  memoryWordsText,
   personMemoryTags,
 } from "./memory-records.js";
 

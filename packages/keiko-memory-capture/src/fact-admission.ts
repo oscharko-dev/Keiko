@@ -59,10 +59,8 @@ export type FactAdmission =
       readonly admitted: true;
       // The person's sentence or sentences the evidence stands in, verbatim.
       readonly sentence: string;
-      // The person's verbatim words the fact rests on.
+      // The person's verbatim words the fact rests on: the whole clause the quote stands in.
       readonly evidence: string;
-      // The person's own words for the fact: what is stored.
-      readonly claim: string;
       // "team" is the person's team or project as a whole; its fact belongs to the project. Every
       // other fact the person tells, about themself or about someone in their life, is theirs.
       readonly subject: "self" | "team";
@@ -133,28 +131,6 @@ function boundedClause(
   return clause.to - clause.from > EVIDENCE_MAX_CHARS ? { from: start, to: end } : clause;
 }
 
-// A span may end at a comma or dash; the stored fact does not: "Ich mag Tabellen," → "Ich mag Tabellen".
-const TRAILING_MARKS = new Set([",", ";", ":", "-", "–", "—"]);
-
-function withoutTrailingMarks(claim: string): string {
-  let end = claim.length;
-  while (
-    end > 0 &&
-    (TRAILING_MARKS.has(claim.charAt(end - 1)) || /\s/u.test(claim.charAt(end - 1)))
-  ) {
-    end -= 1;
-  }
-  return claim.slice(0, end);
-}
-
-// Words taken from inside a sentence open the stored fact: "…, ich bin Oliver" → "Ich bin Oliver".
-function sentenceCase(claim: string): string {
-  const first = claim.charAt(0);
-  return first === first.toLowerCase() && first !== first.toUpperCase()
-    ? first.toUpperCase() + claim.slice(1)
-    : claim;
-}
-
 function dropped(reason: FactDropReason): FactAdmission {
   return { admitted: false, reason };
 }
@@ -173,15 +149,10 @@ export function admitProposedFact(fact: ProposedFact, spokenText: string): FactA
     return dropped("personal-identifier");
   }
   const sentence = sentenceAround(userText, clause.from, clause.to);
-  // Words that open their sentence keep their case ("iPhone …"); words from inside it open the fact.
-  const opensSentence = userText.slice(sentence.from, clause.from).trim().length === 0;
   return {
     admitted: true,
     sentence: userText.slice(sentence.from, sentence.to).trim(),
     evidence,
-    claim: opensSentence
-      ? withoutTrailingMarks(evidence)
-      : sentenceCase(withoutTrailingMarks(evidence)),
     subject: fact.about.trim().toLowerCase() === "team" ? "team" : "self",
     confidence: ADMITTED_FACT_CONFIDENCE,
   };

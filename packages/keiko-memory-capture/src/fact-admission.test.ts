@@ -126,24 +126,22 @@ describe("admitProposedFact", () => {
       "Tabellen",
       "Ich mag z.B. bei Zahlen Tabellen",
     ],
-  ])("widens a quote cut before %s to its clause", (_, text, quoted, claim) => {
-    expect(admit(text, quoted)).toMatchObject({ admitted: true, claim });
+  ])("widens a quote cut before %s to its clause", (_, text, quoted, evidence) => {
+    expect(admit(text, quoted)).toMatchObject({ admitted: true, evidence });
   });
 
-  // The stated end is validity's, so the fact's words stay the quote and a repeat with an end date
-  // is the same fact; a quote that does not open its clause is widened as any other.
   // A stated date is part of the person's clause like any other words (#4205 L3).
   it("widens a quote to its clause with the date the person stated", () => {
     expect(admit("Ich nutze Slack bis 31.12.2027.", "Ich nutze Slack")).toMatchObject({
       admitted: true,
-      claim: "Ich nutze Slack bis 31.12.2027",
+      evidence: "Ich nutze Slack bis 31.12.2027",
     });
     expect(
       admit(
         "Ab heute nutze ich Slack bis zum 14. März 2027.",
         "nutze ich Slack bis zum 14. März 2027",
       ),
-    ).toMatchObject({ admitted: true, claim: "Ab heute nutze ich Slack bis zum 14. März 2027" });
+    ).toMatchObject({ admitted: true, evidence: "Ab heute nutze ich Slack bis zum 14. März 2027" });
   });
 
   it("drops a quote across a question or exclamation mark after a short number", () => {
@@ -157,10 +155,10 @@ describe("admitProposedFact", () => {
   it("never widens a quote across the stop after a short number", () => {
     expect(
       admit("Ich nutze PostgreSQL 16. Ich trinke gern Tee.", "Ich trinke gern Tee"),
-    ).toMatchObject({ admitted: true, claim: "Ich trinke gern Tee" });
+    ).toMatchObject({ admitted: true, evidence: "Ich trinke gern Tee" });
     expect(admit("Ich nutze PostgreSQL 16. Ich trinke gern Tee.", "PostgreSQL 16")).toMatchObject({
       admitted: true,
-      claim: "Ich nutze PostgreSQL 16",
+      evidence: "Ich nutze PostgreSQL 16",
     });
   });
 
@@ -183,24 +181,24 @@ describe("admitProposedFact", () => {
       "a bracket",
       "Ich nutze Vim (meistens auf dem Server).",
       "meistens",
-      "Meistens auf dem Server",
+      "meistens auf dem Server",
     ],
     [
       "a mark the quote ends on",
       "Ich mag Tabellen, wirklich.",
       "Ich mag Tabellen,",
-      "Ich mag Tabellen",
+      "Ich mag Tabellen,",
     ],
-  ])("stops the clause at %s", (_, text, quoted, claim) => {
-    expect(admit(text, quoted)).toMatchObject({ admitted: true, claim });
+  ])("stops the clause at %s", (_, text, quoted, evidence) => {
+    expect(admit(text, quoted)).toMatchObject({ admitted: true, evidence });
   });
 
-  it("keeps a sentence's own opening and opens a clause from inside it with a capital", () => {
+  it("keeps the person's clause as they wrote it, case and all", () => {
     expect(admit("iPhone ist mein Telefon.", "iPhone ist mein Telefon")).toMatchObject({
-      claim: "iPhone ist mein Telefon",
+      evidence: "iPhone ist mein Telefon",
     });
     expect(admit("Danke, ich bin Oliver.", "ich bin Oliver")).toMatchObject({
-      claim: "Ich bin Oliver",
+      evidence: "ich bin Oliver",
       sentence: "Danke, ich bin Oliver.",
     });
   });
@@ -214,7 +212,7 @@ describe("admitProposedFact", () => {
   it("keeps the verbatim quote alone when its clause exceeds the evidence bound", () => {
     const text = `Ich nutze ${"sehr ".repeat(90)}gern Vim.`;
     const admission = admitProposedFact({ body: "x", evidence: "Ich nutze", about: "self" }, text);
-    expect(admission).toMatchObject({ admitted: true, evidence: "Ich nutze", claim: "Ich nutze" });
+    expect(admission).toMatchObject({ admitted: true, evidence: "Ich nutze" });
   });
 
   it("drops a widened clause that holds an identifier", () => {

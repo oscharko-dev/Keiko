@@ -1661,9 +1661,42 @@ describe("two-memories lab conversations under the extraction contract", () => {
       expect(supersedes(out)).toEqual([
         expect.objectContaining({ memoryId: "d-1", basis: "details-added", reason }),
       ]);
-      // The feed's timing is something the person told; it is learned as they said it, in their
-      // whole clause, since no list of words cuts it at "because" (#4205 L2).
-      expect(candidates(out).map((c) => c.proposal.body)).toEqual([text.slice(0, -1)]);
+      // The feed's timing is something the person told; it is learned as the model states it, with
+      // their whole clause as evidence, since no list of words cuts it at "because" (#4205 L2).
+      expect(candidates(out).map((c) => c.proposal.body)).toEqual([reason]);
+      expect(candidates(out).map((c) => c.proposal.provenance.evidenceSpan)).toEqual([
+        text.slice(0, -1),
+      ]);
+    },
+  );
+
+  // Schema v2 (#4205 build step 1): a learned decision's body is the model's statement, so the
+  // option the person names is found in the person's words it rests on.
+  it.each(["same", "update"] as const)(
+    "L02 adds a later reason to a decision stored as the model's statement, related as %s",
+    async (relation) => {
+      const window = "I decided to set the batch window to 02:20";
+      const known = [
+        dec("d-1", "Batch window set to 02:20", { latestInConversation: true, evidence: window }),
+      ];
+      const text = "I keep the batch window because the nightly settlement feed finishes by 01:30.";
+      const reason = "the nightly settlement feed finishes by 01:30";
+      const related = await numberOf(text, known, "Batch window set to 02:20");
+      const out = await learn(
+        text,
+        [
+          fact("Keeps the batch window", text.slice(0, -1), {
+            type: "decision",
+            relation,
+            related,
+            ...chose("batch window", reason),
+          }),
+        ],
+        { knownFacts: known },
+      );
+      expect(supersedes(out)).toEqual([
+        expect.objectContaining({ memoryId: "d-1", basis: "details-added", reason }),
+      ]);
     },
   );
 

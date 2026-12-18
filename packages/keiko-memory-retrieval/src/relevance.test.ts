@@ -5,9 +5,12 @@ import {
   hasInformativeWord,
   poolWordsOf,
   lexicalRelevance,
+  sharedInformativeWordCount,
   sharedInformativeWordCountInText,
   tokenize,
 } from "./relevance.js";
+import { memoryWordsText } from "@oscharko-dev/keiko-contracts/memory";
+
 import { buildRecord } from "./_support.js";
 
 describe("tokenize", () => {
@@ -387,5 +390,28 @@ describe("lexicalRelevance with the store's common words", () => {
     expect(hasInformativeWord("Ich?", common)).toBe(false);
     expect(hasInformativeWord("Is it?")).toBe(false);
     expect(hasInformativeWord("Tee?", common)).toBe(true);
+  });
+});
+
+// Schema v2 (#4205 build step 1): a learned fact stores the model's statement, and the person's
+// words that prove it keep it findable for a question in those words (#4212).
+describe("memoryWordsText", () => {
+  const learned = buildRecord({
+    body: "Prefers plain text.",
+    evidenceSpan: "I actually like plain text",
+  });
+
+  it("reads the statement and the person's words that prove it", () => {
+    expect(memoryWordsText(learned)).toBe("Prefers plain text.\nI actually like plain text");
+    expect(sharedInformativeWordCount("How do I like my answers?", learned)).toBeGreaterThan(0);
+    expect(lexicalRelevance("like answers", learned)).toBeGreaterThan(0);
+  });
+
+  it("reads the statement once when there is no other evidence", () => {
+    expect(memoryWordsText(buildRecord({ body: "Uses Vim" }))).toBe("Uses Vim");
+    expect(memoryWordsText(buildRecord({ body: "Uses Vim", evidenceSpan: " Uses Vim " }))).toBe(
+      "Uses Vim",
+    );
+    expect(memoryWordsText(buildRecord({ body: "Uses Vim", evidenceSpan: "  " }))).toBe("Uses Vim");
   });
 });

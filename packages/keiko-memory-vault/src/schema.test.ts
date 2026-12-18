@@ -269,6 +269,7 @@ describe("runMigrations", () => {
       "idx_memories_scope",
       "idx_memories_scope_body_hash",
       "idx_memories_scope_created",
+      "idx_memories_scope_evidence_hash",
       "idx_memories_scope_status",
       "idx_memories_scope_type",
       "idx_memories_updated_at",
@@ -278,6 +279,7 @@ describe("runMigrations", () => {
       "idx_tombstones_memory_id",
       "idx_tombstones_scope",
       "idx_tombstones_scope_body_hash",
+      "idx_tombstones_scope_evidence_hash",
       "idx_tombstones_scope_forgotten",
       "idx_tombstones_scope_forgotten_vector",
     ]);

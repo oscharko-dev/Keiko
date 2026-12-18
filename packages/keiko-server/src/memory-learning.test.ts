@@ -934,8 +934,9 @@ describe("memory learning passes", () => {
       new RegExp(`^Turn 1[^\\n]*\\n${USER_SAID}${evidence}\\.\\n`, "u"),
     );
     expect(prompts.at(-1)).not.toContain("Orion");
-    // The person's own words are stored (#4205 L2); nothing of the memory-off turn reaches them.
-    expect(bodies(deps, chat)).toEqual([evidence]);
+    // The model's statement resolves "Sie" from the previous memory-on message only; nothing of the
+    // memory-off turn reaches it.
+    expect(bodies(deps, chat)).toEqual([body]);
     expect(JSON.stringify(bodies(deps, chat))).not.toContain("Orion");
   });
 

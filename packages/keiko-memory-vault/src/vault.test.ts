@@ -2129,6 +2129,68 @@ describe("activity-log seam: memory-vault.store.opened retains the key-resolutio
   });
 });
 
+// v19 (#4205 build step 1): a learned fact's body is the model's statement, so its forget and its
+// rejection also refuse the person's same words, whatever the model states the next time.
+describe("a learned fact's evidence fingerprint (v19)", () => {
+  const scope = { kind: "user", userId: "u-1" as UserId } as const;
+
+  function learned(id: string, status: MemoryRecord["status"] = "accepted"): MemoryRecord {
+    const base = makeMemory({ id: id as MemoryId });
+    return {
+      ...base,
+      body: "Prefers tables for numbers",
+      status,
+      provenance: {
+        ...base.provenance,
+        sourceKind: "system-default",
+        evidenceSpan: "ich bevorzuge Tabellen für Zahlen",
+      },
+    };
+  }
+
+  it("refuses the person's same words after a learned fact is forgotten", () => {
+    const vault = openVault(freshDir());
+    vault.insertMemory(learned("m1"));
+    vault.deleteMemory("m1" as MemoryId, {
+      tombstone: true,
+      forgetterSurface: "test",
+      nowMs: 1_700_000_001_000,
+    });
+    expect(vault.listTombstonesByScope(scope)[0]?.evidenceHash).toMatch(
+      /^hmac-sha256:v2:[0-9a-f]{64}$/u,
+    );
+    expect(vault.hasForgetTombstoneForBody(scope, "Ich bevorzuge Tabellen für Zahlen.")).toBe(true);
+    expect(vault.hasForgetTombstoneForBody(scope, "Prefers tables for numbers")).toBe(true);
+    expect(vault.hasForgetTombstoneForBody(scope, "Ich bevorzuge Listen")).toBe(false);
+    vault.close();
+  });
+
+  it("finds a rejected learned fact by the person's words only when asked to", () => {
+    const vault = openVault(freshDir());
+    vault.insertMemory(learned("m1", "rejected"));
+    const words = "Ich bevorzuge Tabellen für Zahlen";
+    expect(vault.listMemoryMetadataByBody(scope, words, { status: ["rejected"] })).toEqual([]);
+    expect(
+      vault
+        .listMemoryMetadataByBody(scope, words, { status: ["rejected"], alsoEvidence: true })
+        .map(({ id }) => id),
+    ).toEqual(["m1"]);
+    vault.close();
+  });
+
+  it("keeps no evidence fingerprint for a fact without the person's words", () => {
+    const vault = openVault(freshDir());
+    vault.insertMemory(makeMemory({ id: "m1" as MemoryId, body: "prefers dark mode" }));
+    vault.deleteMemory("m1" as MemoryId, {
+      tombstone: true,
+      forgetterSurface: "test",
+      nowMs: 1_700_000_001_000,
+    });
+    expect(vault.listTombstonesByScope(scope)[0]?.evidenceHash).toBeUndefined();
+    vault.close();
+  });
+});
+
 describe("exact body lookup by the keyed fingerprint index (v17)", () => {
   const scope = { kind: "user", userId: "u-1" as UserId } as const;
   const otherScope = { kind: "user", userId: "u-2" as UserId } as const;
@@ -2192,6 +2254,10 @@ describe("exact body lookup by the keyed fingerprint index (v17)", () => {
     const raw = new DatabaseSync(join(dir, MEMORY_DB_FILENAME));
     raw.exec("DROP INDEX idx_memories_scope_body_hash");
     raw.exec("DROP INDEX idx_memories_body_hash_pending");
+    raw.exec("DROP INDEX idx_memories_scope_evidence_hash");
+    raw.exec("DROP INDEX idx_tombstones_scope_evidence_hash");
+    raw.exec("ALTER TABLE memories DROP COLUMN evidence_hash");
+    raw.exec("ALTER TABLE memory_tombstones DROP COLUMN evidence_hash");
     raw.exec("ALTER TABLE memories DROP COLUMN source_surface");
     raw.exec("ALTER TABLE memories DROP COLUMN body_hash");
     raw.exec("PRAGMA user_version = 16");

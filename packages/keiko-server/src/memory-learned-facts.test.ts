@@ -419,14 +419,14 @@ describe("a changed fact replaces the older one", () => {
     ["German, normalized", "Ich bevorzuge Tabellen", "Ab jetzt lieber Listen", "Bevorzugt Listen"],
     ["English", "I prefer tables", "From now on I prefer lists", "I prefer lists"],
   ])(
-    "replaces on a stated change in %s with the person's words",
+    "replaces on a stated change in %s with the model's statement",
     async (_language, older, said, body) => {
       const vault = makeVault();
       const ctx = context();
       await say(vault, ctx, older, [stated(older)]);
       await say(vault, ctx, said, [{ body, evidence: said, relation: "update", related: 1 }]);
 
-      expect(liveBodies(vault, ctx)).toEqual([said]);
+      expect(liveBodies(vault, ctx)).toEqual([body]);
       expect(recordsWith(vault, ctx, "superseded").map((record) => record.body)).toEqual([older]);
     },
   );
@@ -607,7 +607,7 @@ describe("what the person repeats and what the answer repeats", () => {
   });
 });
 
-describe("nothing the person did not write is stored", () => {
+describe("what a learned fact rests on", () => {
   const SAID = "Heute war viel los. Ich arbeite gerne morgens.";
 
   it.each([
@@ -634,15 +634,18 @@ describe("nothing the person did not write is stored", () => {
     expect(liveBodies(vault, ctx)).toEqual(["Ich arbeite gerne morgens"]);
   });
 
-  it("stores only the person's words when the model adds words to its statement", async () => {
+  // Schema v2 (#4205 build step 1): whether the statement says what the person said is the model's
+  // to understand; the person's words it rests on are kept beside it as its proof.
+  it("stores the model's statement with the person's words as its evidence", async () => {
     const vault = makeVault();
     const ctx = context();
     await say(vault, ctx, SAID, [
-      { body: "Ich arbeite gerne morgens in Berlin", evidence: "Ich arbeite gerne morgens" },
+      { body: "Arbeitet gerne morgens", evidence: "Ich arbeite gerne morgens" },
     ]);
 
-    expect(liveBodies(vault, ctx)).toEqual(["Ich arbeite gerne morgens"]);
-    expect(JSON.stringify(recordsWith(vault, ctx, "accepted"))).not.toContain("Berlin");
+    const [record] = recordsWith(vault, ctx, "accepted");
+    expect(record?.body).toBe("Arbeitet gerne morgens");
+    expect(record?.provenance.evidenceSpan).toBe("Ich arbeite gerne morgens");
   });
 
   it("keeps a genuine fact inside a longer sentence as one body with its exact words", async () => {
@@ -653,7 +656,7 @@ describe("nothing the person did not write is stored", () => {
     ]);
 
     const [record] = recordsWith(vault, ctx, "accepted");
-    expect(record?.body).toBe("Ich arbeite gerne morgens.");
+    expect(record?.body).toBe("Ich arbeite gerne morgens");
     expect(record?.provenance.evidenceSpan).toBe("Ich arbeite gerne morgens.");
     expect(record?.body).not.toContain("Heute");
   });
@@ -678,8 +681,8 @@ describe("nothing the person did not write is stored", () => {
 });
 
 describe("what a fact keeps from the person's words", () => {
-  // Lab regression (#4212): storing the model's paraphrase lost the words a later question uses,
-  // so the answer received no memory and answer accuracy fell below the baseline.
+  // Lab regression (#4212): a paraphrase alone lost the words a later question uses, so the answer
+  // received no memory. The person's words stay findable as the statement's evidence.
   it.each([
     [
       "If I preferred tables, I would have told you. I actually like plain text.",
@@ -694,19 +697,19 @@ describe("what a fact keeps from the person's words", () => {
       "Wie sollst du mir Zahlen zeigen?",
     ],
   ])(
-    "stores the person's words, never the model's paraphrase: %s",
+    "finds the model's statement for a question in the person's words: %s",
     async (said, body, evidence, question) => {
       const vault = makeVault();
       const ctx = context();
       await say(vault, ctx, said, [{ body, evidence, type: "preference" }]);
 
-      expect(liveBodies(vault, ctx)).toEqual([evidence]);
+      expect(liveBodies(vault, ctx)).toEqual([body]);
       const request = {
         content: question,
         memory: { enabled: true, budgetTokens: 900, context: {} },
       } as unknown as SendDesktopChatRequest;
       const retrieved = await buildMemoryResult(request, makeDeps(vault, []), ctx);
-      expect(suppliedMemoryText(retrieved)).toContain(evidence);
+      expect(suppliedMemoryText(retrieved)).toContain(body);
     },
   );
 
@@ -745,7 +748,7 @@ describe("what stays out of the way of a learned fact", () => {
     const clause = "ich führe meine Zahlen immer im Wiki";
     await say(vault, ctx, `Frau Ostrander rechnet alles in Excel, ${clause}.`, [stated(clause)]);
 
-    expect(liveBodies(vault, ctx)).toEqual(["Ich führe meine Zahlen immer im Wiki"]);
+    expect(liveBodies(vault, ctx)).toEqual([clause]);
   });
 
   it("keeps a fact in the person's own scope, whatever scope the model names", async () => {
@@ -968,7 +971,7 @@ describe("what a pronoun and a team's decision become", () => {
     },
   );
 
-  it("shows the previous message as context and stores the person's own words", async () => {
+  it("shows the previous message as context and stores the statement that resolves it", async () => {
     const vault = makeVault();
     const base = context();
     const body = "Meine Berichte beginnen immer mit einer Zusammenfassung";
@@ -987,7 +990,7 @@ describe("what a pronoun and a team's decision become", () => {
     };
     await captureSalientFromTurn(deps, request, ctx, "gpt-test", "ok");
 
-    expect(liveBodies(vault, ctx)).toEqual([evidence]);
+    expect(liveBodies(vault, ctx)).toEqual([body]);
   });
 
   it("adds a reason given in the next message to the decision it explains (#4697)", async () => {

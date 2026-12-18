@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "b6724304c8ac39b0dc2934803caa7bdb572bf083e00da2dc66d4d1edb991f3f5",
+    "catalogDigest": "0a3dbb147bd607a1d659ea127c54a4a4e6776f4c3c7441a9a19739f43e8a32ee",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -49624,8 +49624,8 @@
         "failureClasses": ["memory-vault-encryption-checkpoint"],
         "proofIds": ["memory-vault.store.encryption-checkpoint-degraded.state"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-memory-vault/src/schema.ts:77",
-        "emitterSites": ["packages/keiko-memory-vault/src/schema.ts:535"]
+        "registrationSite": "packages/keiko-memory-vault/src/schema.ts:81",
+        "emitterSites": ["packages/keiko-memory-vault/src/schema.ts:549"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -142957,7 +142957,7 @@
     {
       "op": "memory-vault.store.encryption-checkpoint-degraded",
       "category": "diagnostic",
-      "site": "packages/keiko-memory-vault/src/schema.ts:80",
+      "site": "packages/keiko-memory-vault/src/schema.ts:84",
       "package": "keiko-memory-vault"
     },
     {
@@ -144051,7 +144051,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:514",
+      "site": "packages/keiko-server/src/memory-salience.ts:517",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148504,7 +148504,7 @@
     {
       "op": "memory.learn.pass",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:1503",
+      "site": "packages/keiko-server/src/memory-salience.ts:1506",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148588,7 +148588,7 @@
     {
       "op": "memory.salience",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:435",
+      "site": "packages/keiko-server/src/memory-salience.ts:438",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

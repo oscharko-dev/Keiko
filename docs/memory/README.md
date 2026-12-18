@@ -80,13 +80,14 @@ verbatim evidence, a subject (`self` or `team`), a type and a relation to the fa
 
 - `fact-admission.ts` checks structure only (#4205 L2): the evidence is the person's verbatim
   words within one sentence and of bounded length, and holds no personal identifier of the secret
-  floor. What is stored is the person's whole clause around the quote, found by marks alone. Whether
-  words are a question, a quotation, a hypothesis or about someone else is the model's judgement; a
-  choice becomes a decision only under the model's `self` or `team` label. Drops carry a closed
+  floor. What is stored is the model's statement of the fact; the person's whole clause around the
+  quote, found by marks alone, is kept as its evidence, and retrieval finds the fact by both
+  (`memoryWordsText`). Whether words are a question, a quotation, a hypothesis or about someone
+  else is the model's judgement; a choice becomes a decision only under the model's `self` or `team` label. Drops carry a closed
   reason (`FACT_DROP_REASONS`). Where a sentence ends is read from marks, digits and letter case
   alone (`sentences.ts`); a stop after a number of one or two digits ends a sentence, and only a
-  quote the model took across it reads it as a day ("bis zum 14. März"). A date the person states
-  stays in their words and never sets a learned fact's validity; when a fact holds until is the
+  quote the model took across it reads it as a day ("bis zum 14. März"). A date stays in the
+  model's statement and never sets a learned fact's validity; when a fact holds until is the
   model's to state (#4205 step 2).
 - `fact-relation.ts` decides whether a fact is `new`, confirms a stored fact, or supersedes one.
   The model's checked label decides: the same words in the same order confirm, `update` and
@@ -180,8 +181,10 @@ The window's **Correct** action also writes a successor and keeps the selected r
 Deleting the successor writes tombstones for its earlier wordings as well.
 
 Forgetting deletes the record from the vault. What remains there is a tombstone: a keyed hash of
-the body and, when the record had one, the record's existing embedding, sealed (`tombstones.ts`,
-`forgetter-surfaces.ts`). A tombstone left by unattended maintenance or retention
+the body, for a learned fact also of the person's words it rested on, and, when the record had one,
+the record's existing embedding, sealed (`tombstones.ts`, `forgetter-surfaces.ts`). The person's
+same words are therefore not learned again however the model states them (`memory-suppression.ts`);
+a rejected learned fact is matched the same way. When one clause of the person carried several facts, refusing one also keeps the others from being learned again from that same clause. A tombstone left by unattended maintenance or retention
 does not refuse the person's own later statement.
 
 Forgetting acts on the vault. The chat history is a separate store: the person's own message and the

@@ -23,6 +23,7 @@
 // this with a spy port that records every listByScope call.
 
 import {
+  memoryWordsText,
   scopeCoordinateKey,
   type MemoryEdge,
   type MemoryId,
@@ -633,11 +634,12 @@ interface StrictFloorInput {
   readonly commonWords: CommonWords;
 }
 
-// The text of a memory the strict floor reads: a Coding memory's source parts, else its body.
+// The text of a memory the strict floor reads: a Coding memory's source parts, else its statement
+// and the person's words that prove it.
 function floorText(record: MemoryRecord, request: MemoryRetrievalRequest): string {
   return request.strictRelevanceProfile === "coding"
     ? memorySourceParts(record).join("\n")
-    : record.body;
+    : memoryWordsText(record);
 }
 
 function sharedWords(input: StrictFloorInput, memoryId: MemoryId): number {

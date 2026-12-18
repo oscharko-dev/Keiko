@@ -291,14 +291,20 @@ doubt Keiko learns too little rather than too much, because nobody approves what
 much", the deletion steps L1–L5 remove the language rules described below, and the model judges
 relevance at consolidation.)
 
-- **Form.** A learned memory is the person's own words for one fact: the admitted span, never the
-  model's statement, which only shows which fact the span carries. A paraphrase loses the words a
-  later question uses, and a measured lab run fell below the answer-accuracy baseline when Keiko
-  stored it. A span from inside a sentence starts with a capital letter, a trailing comma or dash is
-  dropped; a leading pronoun stays as the person wrote it (#4205 L2). Provenance keeps the exact
-  span of the person's message it rests on (`evidenceSpan`, sealed at rest like the body) and the
-  person's turns it came from (`sourceMessageIds`). A learned fact keeps a date the person states
-  in its words only; learning sets no validity from it and drops no fact for a date that has passed
+- **Form.** A learned memory is the model's statement of one fact, as one line in the person's
+  language, with what a leading pronoun stands for named (#4205 build step 1, the learner's output schema v2). The
+  person's whole clause around the model's verbatim quote is its proof: provenance keeps it
+  (`evidenceSpan`, sealed at rest like the body) with the person's turns it came from
+  (`sourceMessageIds`). Whether the statement says what the person said is the model's to
+  understand; code checks only that the evidence is the person's own words. Retrieval reads the
+  statement and its evidence together (`memoryWordsText`), because a paraphrase alone loses the
+  words a later question uses: a measured lab run fell below the answer-accuracy baseline when Keiko
+  stored a paraphrase alone. Forgetting, rejecting and "Vergiss
+  das" by name read the evidence too (vault schema v19 keys a forget tombstone and a rejected
+  record on both), so a refused fact stays refused however the model states it next time; a
+  refusal of one fact of a clause that carried several also refuses learning the others from that
+  same clause again, failing toward keeping out. Two statements over one clause are never one fact by their evidence: each stays its own, except that a fact stored before learned bodies became the model's statement holds the person's words as its body and is confirmed by them. How far a statement may drift from its evidence is the model's; no code compares their words, so the stored statement is the model's reading of the person's words, not a verified copy of them. A learned fact keeps a date the model states
+  in its statement only; learning sets no validity from it and drops no fact for a date that has passed
   (#4205 L3), because when a fact holds until is the model's to state (#4205 step 2). Only an
   explicit "Merke dir … bis …" sets an end from the words (`intent-explicit.ts`, until step 7): a
   named calendar day such as “until March 14, 2027” or “bis zum 14. März 2027” ends on that local

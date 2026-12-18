@@ -33,6 +33,9 @@ export type FactChangeBasis = (typeof FACT_CHANGE_BASES)[number];
 export interface KnownFact {
   readonly id: string;
   readonly body: string;
+  // The person's words the fact rests on, when Keiko learned it: its body is the model's statement
+  // (#4205 build step 1), so what the person named is checked against both.
+  readonly evidence?: string;
   // A fact a learned one may confirm and never replace: what the person stated clearly, and anything
   // outside their private scope.
   readonly fixed?: boolean;
@@ -59,8 +62,10 @@ export type FactRelationDecision =
   | { readonly kind: "supersede"; readonly factId: string; readonly basis: FactChangeBasis };
 
 export interface FactRelationInput {
-  // The person's words the fact is stored as.
+  // The model's statement the fact is stored as.
   readonly body: string;
+  // The person's words it rests on.
+  readonly evidence?: string;
   readonly label: FactRelationLabel;
   // The known fact the model named, when it named one it was shown.
   readonly related?: KnownFact;
@@ -91,10 +96,20 @@ export function statesSameFact(a: string, b: string): boolean {
   );
 }
 
+// The same statement, or the same words of the person's: a fact Keiko stored before its body was
+// the model's statement holds the person's words as its body (#4205 build step 1).
+function repeats(body: string, evidence: string | undefined, fact: KnownFact): boolean {
+  if (statesSameFact(body, fact.body)) return true;
+  // A fact stored before the model's statement became the body holds the person's words as its body.
+  // Two statements resting on one clause are not compared by their evidence: one clause can carry
+  // several facts ("I use Vim and Postgres"), and each stays its own.
+  return evidence !== undefined && statesSameFact(evidence, fact.body);
+}
+
 function relationOf(input: FactRelationInput): FactRelationDecision {
-  const { body, label, related, known } = input;
-  // Words the person already stated, in the same order, are that fact again whatever the label.
-  const repeated = known.find((fact) => statesSameFact(body, fact.body));
+  const { body, evidence, label, related, known } = input;
+  // Words already stated, in the same order, are that fact again whatever the label.
+  const repeated = known.find((fact) => repeats(body, evidence, fact));
   if (repeated !== undefined) return { kind: "confirm", factId: repeated.id };
   // "same" over other words is never trusted: a confirmation would lose the newer value, so it is
   // stored beside the known fact (fail toward keeping what the person said).

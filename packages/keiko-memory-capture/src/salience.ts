@@ -631,6 +631,11 @@ function isOthersChoice(item: RawSalienceItem, type: MemoryType): boolean {
   return about !== "self" && about !== "team";
 }
 
+// The model's statement as one line: one form of every character, single spaces.
+function statedBody(body: string): string {
+  return body.normalize("NFC").replace(/\s+/gu, " ").trim();
+}
+
 function admitItem(item: RawSalienceItem, index: number, turn: LearningTurn): AdmittedFact | null {
   const type = admittedType(item, turn);
   if (type === null) return null;
@@ -643,8 +648,9 @@ function admitItem(item: RawSalienceItem, index: number, turn: LearningTurn): Ad
     turn.drop(admission.reason);
     return null;
   }
-  // The model's statement only proves the fact; the person's own words are what is learned.
-  const body = admission.claim.trim();
+  // The model's statement of the fact is what is learned; the person's verbatim words stay as its
+  // evidence and prove it (#4205 build step 1, schema v2).
+  const body = statedBody(item.body);
   const check = settledCheck(
     type,
     item,
@@ -696,9 +702,10 @@ function learnedCandidate(
   const scopeKind = fact.subject === "team" ? "project" : "user";
   const scope = inferScopeFromContext(turn.context, { scopeKind });
   if (scope === null) return null;
-  // A decision's reason is stored with it, so it is classified with the words it rests on.
+  // Everything the record keeps is classified: the model's statement, the person's words it rests
+  // on and a decision's reason.
   const decision = policyFor(
-    fact.reason === null ? [fact.evidence] : [fact.evidence, fact.reason],
+    fact.reason === null ? [fact.body, fact.evidence] : [fact.body, fact.evidence, fact.reason],
     turn.policy,
   );
   const { payload } = fact;
@@ -753,7 +760,7 @@ function reasonForKnownDecision(
   if (named === undefined) return undefined;
   const { known, decision } = named;
   const check = verifyDecision(decision, {
-    evidence: known.body,
+    evidence: knownText(known),
     messages: [turn.input.userText],
   });
   if (check.kind === "dropped") {
@@ -788,8 +795,17 @@ function knownDecisionNamed(
     item.about === "self" &&
     mapType(item.type) === "decision" &&
     isChangeableOwnDecision(known) &&
-    isQuotedFrom(decision.option, [known.body]);
+    isQuotedFrom(decision.option, [knownText(known)]);
   return named ? { known, decision } : undefined;
+}
+
+// What a known fact says and, when Keiko learned it, the person's words it rests on: an option the
+// person names is found in either (#4205 build step 1).
+function knownText(known: KnownFact): string {
+  const evidence = known.evidence?.trim() ?? "";
+  return evidence.length === 0 || evidence === known.body.trim()
+    ? known.body
+    : `${known.body}\n${evidence}`;
 }
 
 // A decision Keiko learned in the person's own scope and may change.
@@ -818,14 +834,17 @@ function isDistinguished(
     (other) => other.id !== known.id && isChangeableOwnDecision(other),
   );
   const shared = others.some(
-    (other) => isQuotedFrom(option, [other.body]) || isQuotedFrom(other.body, [sentence]),
+    (other) =>
+      isQuotedFrom(option, [knownText(other)]) ||
+      isQuotedFrom(other.body, [sentence]) ||
+      (other.evidence !== undefined && isQuotedFrom(other.evidence, [sentence])),
   );
   if (shared) return false;
   if (isQuotedFrom(option, [sentence])) return oneClauseHolds(sentence, option, reason);
   // Words that name no option bind only when they hold no word that sets another decision apart.
   return (
     known.latestInConversation === true &&
-    !others.some((other) => namesApart(sentence, other.body, known.body)) &&
+    !others.some((other) => namesApart(sentence, knownText(other), knownText(known))) &&
     isReasonAloneInTurn(sentence, reason, turn)
   );
 }
@@ -942,7 +961,7 @@ function reasonedDecision(later: LaterReason, turn: LearningTurn): SalienceOutco
   const evidence = item.evidence.trim();
   const payload = checkedDecisionPayload(known.body, reason, turn.policy);
   // A reason the Vault would not keep, or one that needs a person's review, changes nothing.
-  const policy = policyFor([evidence, reason], turn.policy);
+  const policy = policyFor([known.body, evidence, reason], turn.policy);
   if (payload === undefined || policy.requiresApproval) {
     turn.drop("denied-content");
     return null;
@@ -1215,6 +1234,7 @@ function admittedOutcome(
   const comparable = related !== undefined && comparableFact(fact, related);
   const decision = decideFactRelation({
     body: fact.body,
+    evidence: fact.evidence,
     label: comparable && !restatesKnownChoice(item, related) ? item.relation : "new",
     ...(comparable ? { related } : {}),
     known: turn.known.filter((known) => comparableFact(fact, known)),
@@ -1239,7 +1259,7 @@ function admittedOutcome(
 function restatesKnownChoice(item: RawSalienceItem, known: KnownFact | undefined): boolean {
   const { decision } = item;
   if (known === undefined || decision === null || decision === "invalid") return false;
-  return isQuotedFrom(decision.option, [known.body]);
+  return isQuotedFrom(decision.option, [knownText(known)]);
 }
 
 // Repeats are told apart by the person's words they rest on, before any pronoun is resolved.

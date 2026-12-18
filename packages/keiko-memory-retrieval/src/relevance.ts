@@ -4,6 +4,7 @@
 // language decides which words carry no topic.
 
 import {
+  memoryWordsText,
   personMemoryTags,
   sameMemoryWord,
   tokenizeMemoryText,
@@ -64,7 +65,7 @@ export function lexicalRelevance(
 
 function recordTokens(record: MemoryRecord, commonWords: CommonWords): ReadonlySet<string> {
   const tokens = new Set<string>();
-  for (const t of informativeWords(record.body, commonWords)) tokens.add(t);
+  for (const t of informativeWords(memoryWordsText(record), commonWords)) tokens.add(t);
   // Keiko's own tags are not the person's words about the fact.
   for (const tag of personMemoryTags(record.tags)) {
     for (const t of informativeWords(tag, commonWords)) tokens.add(t);
@@ -73,7 +74,7 @@ function recordTokens(record: MemoryRecord, commonWords: CommonWords): ReadonlyS
 }
 
 /**
- * Number of the question's informative words that the record's body states, counting a short
+ * Number of the question's informative words that the record's statement or evidence states, counting a short
  * inflection as the same word ("Tabelle" and "Tabellen"). Tags are not read: they are labels the
  * system set, not words the person said.
  */
@@ -82,7 +83,7 @@ export function sharedInformativeWordCount(
   record: MemoryRecord,
   commonWords: CommonWords = NO_COMMON_WORDS,
 ): number {
-  return sharedInformativeWordCountInText(queryText, record.body, commonWords);
+  return sharedInformativeWordCountInText(queryText, memoryWordsText(record), commonWords);
 }
 
 /**

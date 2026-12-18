@@ -198,11 +198,11 @@ describe("salienceTurnAnswer and learnFromSalienceTurnAnswer", () => {
       salienceTurnAnswer(split, 1),
       deps(),
     );
-    expect(bodies(first.outcomes)).toEqual(["I live in Berlin"]);
-    expect(bodies(second.outcomes)).toEqual(["I use Vim"]);
+    expect(bodies(first.outcomes)).toEqual(["Lives in Berlin"]);
+    expect(bodies(second.outcomes)).toEqual(["Uses Vim"]);
     expect([...first.learned.keys()]).toEqual([1]);
     expect([...second.learned.keys()]).toEqual([3]);
-    expect(first.learned.get(1)).toEqual({ kind: "stored", body: "I live in Berlin" });
+    expect(first.learned.get(1)).toEqual({ kind: "stored", body: "Lives in Berlin" });
   });
 
   it("relates an item to the fact an earlier turn's item became", () => {

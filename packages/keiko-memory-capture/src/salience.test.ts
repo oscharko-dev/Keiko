@@ -106,6 +106,10 @@ function bodies(outcomes: readonly SalienceOutcome[]): readonly string[] {
   return candidates(outcomes).map((outcome) => outcome.proposal.body);
 }
 
+function evidences(outcomes: readonly SalienceOutcome[]): readonly (string | undefined)[] {
+  return candidates(outcomes).map((outcome) => outcome.proposal.provenance.evidenceSpan);
+}
+
 async function learn(
   userText: string,
   items: readonly object[],
@@ -151,7 +155,8 @@ describe("SALIENCE_SYSTEM_PROMPT", () => {
 });
 
 describe("extractSalientMemories", () => {
-  it("stores a fact inside a longer sentence in the person's own words, never the model's paraphrase", async () => {
+  // Schema v2 (#4205 build step 1): the model's statement is stored, the person's words prove it.
+  it("stores the model's statement of a fact inside a longer sentence, with the person's words as evidence", async () => {
     const text =
       "Hallo Keiko, ich bevorzuge Tabellen für Zahlen. Kannst du mir das Quartal zeigen?";
     const outcomes = await extractSalientMemories(
@@ -160,7 +165,7 @@ describe("extractSalientMemories", () => {
         .deps,
     );
     const [learned] = candidates(outcomes);
-    expect(learned?.proposal.body).toBe("Ich bevorzuge Tabellen für Zahlen");
+    expect(learned?.proposal.body).toBe("Bevorzugt Tabellen für Zahlen");
     expect(learned?.proposal.provenance.evidenceSpan).toBe("ich bevorzuge Tabellen für Zahlen");
     expect(learned?.proposal.provenance.sourceMessageIds).toEqual(["message-1"]);
     expect(learned?.proposal.body).not.toContain("Quartal");
@@ -200,12 +205,13 @@ describe("extractSalientMemories", () => {
   });
 
   // #4787: closing marks and runs of whitespace are forgiven together, and the person's words stay.
-  it("learns the person's words when the model closed the quote itself", async () => {
+  it("learns a fact when the model closed the quote itself", async () => {
     const outcomes = await learn("Ich arbeite gern  mit Tabellen und brauche Hilfe", [
       fact("Arbeitet gern mit Tabellen", "Ich arbeite gern mit Tabellen."),
     ]);
-    // The person's whole clause is learned: no list of words cuts it at "und" (#4205 L2).
-    expect(bodies(outcomes)).toEqual(["Ich arbeite gern  mit Tabellen und brauche Hilfe"]);
+    expect(bodies(outcomes)).toEqual(["Arbeitet gern mit Tabellen"]);
+    // The person's whole clause is its evidence: no list of words cuts it at "und" (#4205 L2).
+    expect(evidences(outcomes)).toEqual(["Ich arbeite gern  mit Tabellen und brauche Hilfe"]);
   });
 
   it("never treats an assistant claim as a fact about the person", async () => {
@@ -244,20 +250,14 @@ describe("extractSalientMemories", () => {
     );
   });
 
-  it("keeps the polarity of what the person said", async () => {
-    // What is stored are the person's words, so the model's dropped "keine" never reaches the store.
-    expect(
-      bodies(
-        await learn("Ich mag keine Tabellen.", [fact("Mag Tabellen", "Ich mag keine Tabellen")]),
-      ),
-    ).toEqual(["Ich mag keine Tabellen"]);
-    expect(
-      bodies(
-        await learn("Ich mag keine Tabellen.", [
-          fact("Mag keine Tabellen", "Ich mag keine Tabellen"),
-        ]),
-      ),
-    ).toEqual(["Ich mag keine Tabellen"]);
+  it("keeps the polarity of what the person said in the evidence of the fact", async () => {
+    // Whether the statement says what the person said is the model's to understand; the stored
+    // evidence is the person's whole clause, so a quote cut before "keine" never hides it.
+    for (const quote of ["Ich mag keine Tabellen", "Ich mag"]) {
+      const outcomes = await learn("Ich mag keine Tabellen.", [fact("Mag keine Tabellen", quote)]);
+      expect(bodies(outcomes)).toEqual(["Mag keine Tabellen"]);
+      expect(evidences(outcomes)).toEqual(["Ich mag keine Tabellen"]);
+    }
   });
 
   it("takes confidence from the checks, not from the model", async () => {
@@ -297,7 +297,7 @@ describe("extractSalientMemories", () => {
     expect(learned?.proposal.payload).toEqual({
       kind: "key-value",
       entries: [
-        { key: "decision", value: "Ich habe mich für eine lokale Warteschlange entschieden" },
+        { key: "decision", value: "Entscheidung: lokale Warteschlange" },
         { key: "reason", value: "sie offline läuft" },
       ],
     });
@@ -329,11 +329,10 @@ describe("extractSalientMemories", () => {
         }),
       ]),
     );
-    // The decision is the person's whole clause: no list of words cuts it at "because" (#4205 L2).
     expect(decision?.proposal.payload).toEqual({
       kind: "key-value",
       entries: [
-        { key: "decision", value: "I decided on a local queue because it works offline" },
+        { key: "decision", value: "Decided on a local queue" },
         { key: "reason", value: "it works offline" },
       ],
     });
@@ -346,21 +345,18 @@ describe("extractSalientMemories", () => {
   });
 
   // When a fact holds until is the model's to state (#4205 step 2); no date words of any language
-  // end or drop a learned fact (#4205 L3). A date the person names stays in their words.
+  // end or drop a learned fact (#4205 L3). A date the model states stays in its statement.
   it.each([
     ["Ich arbeite bei Acme bis 31.12.2027.", "Ich arbeite bei Acme bis 31.12.2027"],
     ["Ich arbeite bei Acme bis 31.12.2025.", "Ich arbeite bei Acme bis 31.12.2025"],
     ["Ich nutze Slack bis zum 14. März 2020.", "Ich nutze Slack bis zum 14. März 2020"],
-  ])(
-    "learns the stated date in %s as the person's words, never as validity",
-    async (text, body) => {
-      const quote = "Ich arbeite bei Acme";
-      const evidence = text.startsWith(quote) ? quote : body;
-      const [learned] = candidates(await learn(text, [fact(evidence, evidence)]));
-      expect(learned?.proposal.body).toBe(body);
-      expect(learned?.proposal.validity).toEqual({ validFrom: FIXED_NOW });
-    },
-  );
+  ])("learns the stated date in %s in the statement, never as validity", async (text, body) => {
+    const quote = "Ich arbeite bei Acme";
+    const evidence = text.startsWith(quote) ? quote : body;
+    const [learned] = candidates(await learn(text, [fact(body, evidence)]));
+    expect(learned?.proposal.body).toBe(body);
+    expect(learned?.proposal.validity).toEqual({ validFrom: FIXED_NOW });
+  });
 
   it.each([
     ["a credential", "Mein Passwort ist hunter22 und bleibt so.", "Mein Passwort ist hunter22"],
@@ -529,7 +525,7 @@ describe("extractSalientMemories", () => {
       input("Ich bevorzuge Tabellen."),
       harness(fenced).deps,
     );
-    expect(bodies(outcomes)).toEqual(["Ich bevorzuge Tabellen"]);
+    expect(bodies(outcomes)).toEqual(["Bevorzugt Tabellen"]);
   });
 
   it("returns [] for empty text without calling the model", async () => {
@@ -543,12 +539,11 @@ describe("extractSalientMemories", () => {
       fact("Bevorzugt Tabellen", "Ich bevorzuge Tabellen"),
       fact("Bevorzugt Tabellen.", "Ich bevorzuge Tabellen"),
     ]);
-    expect(bodies(outcomes)).toEqual(["Ich bevorzuge Tabellen"]);
+    expect(bodies(outcomes)).toEqual(["Bevorzugt Tabellen"]);
   });
 
-  // The person's words are stored; resolving "Sie" into the model's body needed a word rule and
-  // returns with the normalized body of #4205 step 2.
-  it("stores the person's words once when the model repeats the fact", async () => {
+  // The model's statement names what "Sie" stands for; the repeat over the same words is one fact.
+  it("stores the model's first statement once when it repeats the fact", async () => {
     const said = "Sie beginnen immer mit einer Zusammenfassung.";
     const evidence = said.slice(0, -1);
     const outcomes = await learn(
@@ -559,27 +554,30 @@ describe("extractSalientMemories", () => {
       ],
       { previousUserText: "Ich habe eine neue Regel fuer meine Berichte." },
     );
-    expect(bodies(outcomes)).toEqual([evidence]);
+    expect(bodies(outcomes)).toEqual(["Meine Berichte beginnen immer mit einer Zusammenfassung"]);
+    expect(evidences(outcomes)).toEqual([evidence]);
   });
 
-  it("stores a span ending at a comma without the comma", async () => {
+  it("stores the model's statement as one line", async () => {
     const outcomes = await learn("Ich mag Tabellen, Listen eher nicht.", [
-      fact("Mag Tabellen", "Ich mag Tabellen,"),
+      fact("  Mag\n  Tabellen ", "Ich mag Tabellen,"),
     ]);
-    expect(bodies(outcomes)).toEqual(["Ich mag Tabellen"]);
+    expect(bodies(outcomes)).toEqual(["Mag Tabellen"]);
   });
 
-  it("drops a fact whose own words exceed the body limit, not one whose statement is long", async () => {
+  it("drops a fact whose statement exceeds the body limit", async () => {
     const said = "Ich bevorzuge Tabellen.";
-    const long = `Bevorzugt Tabellen ${"sehr ".repeat(40)}`;
-    const { deps, diagnostics } = harness(reply(fact(long, "Ich bevorzuge Tabellen")));
+    const { deps, diagnostics } = harness(
+      reply(fact("Bevorzugt Tabellen", "Ich bevorzuge Tabellen")),
+    );
     const kept = await extractSalientMemories(input(said, { policy: { maxBodyChars: 30 } }), deps);
-    expect(bodies(kept)).toEqual(["Ich bevorzuge Tabellen"]);
+    expect(bodies(kept)).toEqual(["Bevorzugt Tabellen"]);
     expect(diagnostics).not.toContainEqual(
       expect.objectContaining({ kind: "dropped-model-items" }),
     );
 
-    const tooLong = harness(reply(fact("Bevorzugt Tabellen", "Ich bevorzuge Tabellen")));
+    const long = `Bevorzugt Tabellen ${"sehr ".repeat(40)}`;
+    const tooLong = harness(reply(fact(long, "Ich bevorzuge Tabellen")));
     const dropped = await extractSalientMemories(
       input(said, { policy: { maxBodyChars: 10 } }),
       tooLong.deps,
@@ -611,7 +609,7 @@ describe("extractSalientMemories", () => {
     const known = (body: string): SalienceInput["knownFacts"] => [{ id: "old", body }];
 
     it.each(["update", "contradiction"])(
-      "replaces the fact the model labels as %s, with the person's own words",
+      "replaces the fact the model labels as %s, with the model's statement",
       async (relation) => {
         const [learned] = await learn(
           "Ich nutze PostgreSQL 16.",
@@ -622,7 +620,7 @@ describe("extractSalientMemories", () => {
           kind: "candidate",
           relation: { kind: "supersede", memoryId: "old", basis: "labelled-change" },
         });
-        expect(learned === undefined ? [] : bodies([learned])).toEqual(["Ich nutze PostgreSQL 16"]);
+        expect(learned === undefined ? [] : bodies([learned])).toEqual(["Nutzt PostgreSQL 16"]);
       },
     );
 
@@ -683,9 +681,33 @@ describe("extractSalientMemories", () => {
       const [learned] = await learn(
         "Ich bevorzuge Tabellen.",
         [fact("Bevorzugt Tabellen", "Ich bevorzuge Tabellen")],
-        { knownFacts: known("ich bevorzuge Tabellen.") },
+        { knownFacts: known("bevorzugt Tabellen.") },
       );
       expect(learned).toEqual({ kind: "confirmation", memoryId: "old", relationLabel: "new" });
+    });
+
+    // Schema v2 (#4205 build step 1): the same fact again, whether it was stored as the person's
+    // words before the model's statement became the body or as the same statement.
+    it.each([
+      ["stored as the person's words", { id: "old", body: "Ich nutze Vim" }],
+      ["stored as the same statement", { id: "old", body: "Nutzt Vim", evidence: "Ich nutze Vim" }],
+    ])("confirms a fact %s when the person says the same words", async (_case, stored) => {
+      const [learned] = await learn("Ich nutze Vim.", [fact("Nutzt Vim", "Ich nutze Vim")], {
+        knownFacts: [stored],
+      });
+      expect(learned).toMatchObject({ kind: "confirmation", memoryId: "old" });
+    });
+
+    it("keeps a second fact of one clause beside the first, never as its confirmation", async () => {
+      const outcomes = await learn(
+        "Ich nutze Vim und Postgres.",
+        [fact("Nutzt Postgres", "Ich nutze Vim und Postgres")],
+        {
+          knownFacts: [{ id: "vim", body: "Nutzt Vim", evidence: "Ich nutze Vim und Postgres" }],
+        },
+      );
+      expect(outcomes).toMatchObject([{ kind: "candidate", relation: { kind: "new" } }]);
+      expect(bodies(outcomes)).toEqual(["Nutzt Postgres"]);
     });
 
     it("learns a new fact beside what is stored when the model names none", async () => {
@@ -766,7 +788,7 @@ describe("a team's fact and a pronoun from the previous message", () => {
     expect(learned).toMatchObject({ kind: "confirmation", memoryId: "team-fact" });
   });
 
-  it("learns the whole clause when the model copies it without its first words", async () => {
+  it("keeps the whole clause as evidence when the model copies it without its first words", async () => {
     const said =
       "We decided as a team to release only on Tuesdays, because support is fully staffed then.";
     const outcomes = await learn(said, [
@@ -787,7 +809,7 @@ describe("a team's fact and a pronoun from the previous message", () => {
     ]);
     const [learned, ...rest] = candidates(outcomes);
     expect(rest).toEqual([]);
-    expect(learned?.proposal.body).toBe("We decided as a team to release only on Tuesdays");
+    expect(learned?.proposal.body).toBe("The team releases only on Tuesdays");
     expect(learned?.proposal.provenance.evidenceSpan).toBe(
       "We decided as a team to release only on Tuesdays",
     );
@@ -809,7 +831,7 @@ describe("a team's fact and a pronoun from the previous message", () => {
     expect(candidates(outcomes)).toEqual([]);
   });
 
-  it("shows the learner the previous message and stores the person's own words", async () => {
+  it("shows the learner the previous message and stores the statement that resolves it", async () => {
     const said = "Sie beginnen immer mit einer Zusammenfassung.";
     const body = "Meine Berichte beginnen immer mit einer Zusammenfassung";
     const run = harness(reply(fact(body, said.slice(0, -1), { type: "procedural" })));
@@ -817,7 +839,8 @@ describe("a team's fact and a pronoun from the previous message", () => {
       input(said, { previousUserText: "Ich habe eine neue Regel fuer meine Berichte." }),
       run.deps,
     );
-    expect(bodies(outcomes)).toEqual([said.slice(0, -1)]);
+    expect(bodies(outcomes)).toEqual([body]);
+    expect(evidences(outcomes)).toEqual([said.slice(0, -1)]);
     const userMessage = run.calls[0]?.find((message) => message.role === "user");
     expect(userMessage?.content).toContain("Ich habe eine neue Regel fuer meine Berichte.");
   });
@@ -1072,20 +1095,20 @@ describe("a reason for a decision Keiko learned before", () => {
     },
   );
 
-  // Within one clause the person's whole words are stored, so a condition that follows the quote
-  // stays with it. Whether words after a mark or a line break still belong to the statement is the
+  // Within one clause the person's whole words are kept as evidence, so a condition that follows the
+  // quote stays with the proof of the fact. Whether words after a mark or a line break still belong to the statement is the
   // model's to say: no list of words decides it any more (#4205 L2).
   it.each([
     "I use Vim when I am on the server",
     "I use Vim if I am on the server",
     "Ich nutze Vim wenn ich auf dem Server bin",
-  ])("never stores a statement without the condition that follows it: %s", async (said) => {
+  ])("never keeps evidence without the condition that follows it: %s", async (said) => {
     const quote = `${said
       .split(/[\s;,]+/u)
       .slice(0, 3)
       .join(" ")}.`;
-    const learned = bodies(await learn(said, [fact("Uses Vim", quote, { type: "fact" })]));
-    expect(learned.every((body) => body === said)).toBe(true);
+    const learned = evidences(await learn(said, [fact("Uses Vim", quote, { type: "fact" })]));
+    expect(learned).toEqual([said]);
   });
 
   it("learns nothing from a long rejected passage the model closed itself", async () => {
