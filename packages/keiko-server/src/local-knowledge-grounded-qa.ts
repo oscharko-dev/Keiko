@@ -745,8 +745,25 @@ function numericEvidenceFor(
   limits: ReturnType<typeof currentGroundingLimits>,
 ): NumericEntailmentEvidence {
   const rendered = renderConnectorEvidence(reference, store, redactExcerpt, limits);
-  const block = `[${String(marker)}] ${rendered.label}\n\`\`\`text\n${rendered.excerpt}\n\`\`\``;
-  return { marker, excerptText: block };
+  return evidenceBlock(marker, rendered.label, rendered.excerpt);
+}
+
+// A follow-up passage under its marker with the excerpt the retrieval tool delivered, not a
+// re-rendering at the prompt's excerpt bound: the answer model and the judge hold the same text.
+function deliveredNumericEvidence(
+  marker: number,
+  reference: RetrievalReference,
+  excerpt: string,
+  redactExcerpt: (value: string) => string,
+): NumericEntailmentEvidence {
+  const label = renderCitationLabel(reference.citation, (value) =>
+    redactExcerpt(stripUnsafeFormatChars(value)),
+  );
+  return evidenceBlock(marker, label, stripUnsafeFormatChars(excerpt));
+}
+
+function evidenceBlock(marker: number, label: string, excerpt: string): NumericEntailmentEvidence {
+  return { marker, excerptText: `[${String(marker)}] ${label}\n\`\`\`text\n${excerpt}\n\`\`\`` };
 }
 
 interface RenderedConnectorEvidence {
@@ -1022,9 +1039,11 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
    * claim citing one of those is judged too instead of passing without evidence.
    */
   public numericEntailmentEvidence(): readonly NumericEntailmentEvidence[] {
-    const followUp = followUpCitations(this.sentReferences.length, this.citableReferences()).map(
-      ({ marker, reference }) =>
-        numericEvidenceFor(marker, reference, this.store, this.redactExcerpt, this.limits),
+    const followUp = followUpCitations(
+      this.sentReferences.length,
+      this.context.deps.chatToolTurn?.knowledgeCitations,
+    ).map(({ marker, reference, excerpt }) =>
+      deliveredNumericEvidence(marker, reference, excerpt, this.redactExcerpt),
     );
     return [...this.renderedNumericEvidence, ...followUp];
   }

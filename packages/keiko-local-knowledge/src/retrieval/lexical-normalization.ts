@@ -272,6 +272,13 @@ export function lexicalQueryTermGroups(terms: readonly string[]): readonly Lexic
 // `rollout.config` is one index term but two tokens there, and keyword search matches both.
 const FTS_SEPARATOR = /[^\p{L}\p{N}]+/u;
 
+// Two terms keyword search treats as one also count as one here. The `unicode61` tokenizer folds
+// case one code point at a time, so it makes Greek final sigma `ς` and `σ` the same letter, which
+// JavaScript's context-sensitive lower-casing keeps apart (`ΜΑΙΟΣ` becomes `μαιος`).
+function ftsCaseFold(term: string): string {
+  return term.replaceAll("ς", "σ");
+}
+
 function ftsTokens(text: string): readonly string[] {
   return text
     .normalize("NFC")
@@ -311,14 +318,14 @@ export function lexicalGroupCoverage(
   weights?: LexicalCoverageWeights,
 ): number {
   if (groups.length === 0) return 1;
-  const terms = new Set([...indexTermsForText(text), ...ftsTokens(text)]);
+  const terms = new Set([...indexTermsForText(text), ...ftsTokens(text)].map(ftsCaseFold));
   let matchedGroups = 0;
   let matchedWeight = 0;
   let totalWeight = 0;
   groups.forEach((group, index) => {
     const weight = weights?.groups[index] ?? 1;
     totalWeight += weight;
-    if (!group.terms.some((term) => terms.has(term))) return;
+    if (!group.terms.some((term) => terms.has(ftsCaseFold(term)))) return;
     matchedGroups += 1;
     matchedWeight += weight;
   });

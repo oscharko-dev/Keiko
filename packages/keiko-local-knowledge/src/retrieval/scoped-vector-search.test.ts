@@ -2833,6 +2833,118 @@ describe("searchVectorsForScope — citation fields", () => {
     expect(outcome.references[0]?.citation.documentId).toBe("doc-exact-leg");
   });
 
+  // CodeRabbit on #4831: when one leg's OR fallback recovered a passage another leg had matched
+  // strictly, the higher-coverage fallback copy won the deduplication and, the passage being a
+  // dense hit too, added nothing, so the exact identifier match lost its keyword credit.
+  it("keeps a strict leg's keyword credit when another leg recovers the same passage via OR", async () => {
+    const { store } = getFixture();
+    const identifier = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-strict-copy",
+      sourceId: "src-strict-copy",
+      documentId: "doc-identifier",
+      safeDisplayName: "identifier.md",
+      text: "ABC123 rollout",
+      chunkingOptions: { maxTokens: 400, minTokens: 0, overlapTokens: 0 },
+    });
+    const leader = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-strict-copy",
+      sourceId: "src-strict-copy",
+      documentId: "doc-leader",
+      safeDisplayName: "leader.md",
+      text: "unrelated filler content about a completely different topic",
+      skipCapsule: true,
+      skipSource: true,
+      unitId: "unit-leader",
+      contentHash: "4".repeat(64),
+      chunkingOptions: { maxTokens: 400, minTokens: 0, overlapTokens: 0 },
+    });
+    const identifierChunk = identifier.chunkIds[0];
+    const leaderChunk = leader.chunkIds[0];
+    if (identifierChunk === undefined || leaderChunk === undefined) {
+      throw new Error("expected seeded chunks");
+    }
+    // The identifier passage is the second dense hit, behind an unrelated leader.
+    setChunkVector(store, leader.capsuleId, leaderChunk, vectorBlob(1, 0));
+    setChunkVector(
+      store,
+      identifier.capsuleId,
+      identifierChunk,
+      vectorBlob(0.9, Math.sqrt(1 - 0.9 * 0.9)),
+    );
+    const adapter = scriptedAdapter({
+      responder: (req): OpenAIEmbeddingOutcome =>
+        fixedQueryVectorOutcome(req, new Float32Array(vectorBlob(1, 0).buffer)),
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: [identifier.capsuleId] },
+      "ABC123 zebra yellow unicorn; rollout owner schedule",
+      { topK: 1 },
+    );
+
+    expect(outcome.diagnostics.queryVariantCount).toBeGreaterThan(1);
+    expect(outcome.references[0]?.citation.documentId).toBe("doc-identifier");
+  });
+
+  // CodeRabbit on #4831: an identifier past the keyword group limit was found by the exact-term
+  // reader but measured against the limited groups, so it counted as no coverage and fusion dropped
+  // the verified match.
+  it("credits a verified identifier match past the keyword group limit", async () => {
+    const { store } = getFixture();
+    const identifier = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-many-ids",
+      sourceId: "src-many-ids",
+      documentId: "doc-abc013",
+      safeDisplayName: "abc013.md",
+      text: "Ticket ABC013 tracks the migration.",
+      chunkingOptions: { maxTokens: 400, minTokens: 0, overlapTokens: 0 },
+    });
+    const leader = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-many-ids",
+      sourceId: "src-many-ids",
+      documentId: "doc-filler",
+      safeDisplayName: "filler.md",
+      text: "unrelated filler content about a completely different topic",
+      skipCapsule: true,
+      skipSource: true,
+      unitId: "unit-filler",
+      contentHash: "5".repeat(64),
+      chunkingOptions: { maxTokens: 400, minTokens: 0, overlapTokens: 0 },
+    });
+    const identifierChunk = identifier.chunkIds[0];
+    const leaderChunk = leader.chunkIds[0];
+    if (identifierChunk === undefined || leaderChunk === undefined) {
+      throw new Error("expected seeded chunks");
+    }
+    setChunkVector(store, leader.capsuleId, leaderChunk, vectorBlob(1, 0));
+    setChunkVector(
+      store,
+      identifier.capsuleId,
+      identifierChunk,
+      vectorBlob(0.9, Math.sqrt(1 - 0.9 * 0.9)),
+    );
+    const adapter = scriptedAdapter({
+      responder: (req): OpenAIEmbeddingOutcome =>
+        fixedQueryVectorOutcome(req, new Float32Array(vectorBlob(1, 0).buffer)),
+    });
+    const ids = Array.from(
+      { length: 13 },
+      (_, index) => `ABC${String(index + 1).padStart(3, "0")}`,
+    );
+
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: [identifier.capsuleId] },
+      ids.join(" "),
+      { topK: 1 },
+    );
+
+    expect(outcome.references[0]?.citation.documentId).toBe("doc-abc013");
+  });
+
   it("keeps hostile lexical input scoped and redacted in diagnostics", async () => {
     const { store } = getFixture();
     const seeded = await seedCapsuleWithVectors(store, {
@@ -3518,6 +3630,26 @@ describe("searchVectorsForScope — one central embedding model (#4821)", () => 
       },
       "zebra rollout owner",
       { topK: 5, centralEmbeddingModel: CENTRAL },
+    );
+
+    expect(outcome.references).toEqual([]);
+    expect(outcome.noEvidenceReason).not.toBe("incompatible-embedding-identity");
+  });
+
+  // CodeRabbit on #4831: an explicitly empty chunk scope reaches no pod, so a refused pod in it
+  // must not name re-indexing either.
+  it("does not name re-indexing for a refused pod an empty chunk scope leaves out", async () => {
+    const { store } = getFixture();
+    await seedPair(store);
+
+    const outcome = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      {
+        capsuleIds: ["cap-central" as KnowledgeCapsuleId, "cap-foreign" as KnowledgeCapsuleId],
+      },
+      "zebra rollout owner",
+      { topK: 5, centralEmbeddingModel: CENTRAL, chunkFilter: [] },
     );
 
     expect(outcome.references).toEqual([]);

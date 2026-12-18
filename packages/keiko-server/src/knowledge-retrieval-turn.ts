@@ -27,10 +27,17 @@ export interface KnowledgeRetrievalTurn {
   /** Returned passages in marker order: marker `citationBase + position + 1`. */
   readonly citable: CitablePassage[];
   /**
-   * The passages whose result reached the model. A number is reserved when a result is built, so
-   * side-by-side searches never share one, but only a delivered passage is cited under it.
+   * The passages whose text reached the model, each with the excerpt it received. A number is
+   * reserved when a result is built, so side-by-side searches never share one, but only a delivered
+   * passage is cited under it, and a claim citing it is judged against that same excerpt.
    */
-  readonly delivered: Set<string>;
+  readonly delivered: Map<string, string>;
+}
+
+/** A follow-up passage the model received: its reference and the excerpt text it was given. */
+export interface DeliveredPassage {
+  readonly reference: RetrievalReference;
+  readonly excerpt: string;
 }
 
 export function createKnowledgeRetrievalTurn(): KnowledgeRetrievalTurn {
@@ -41,7 +48,7 @@ export function createKnowledgeRetrievalTurn(): KnowledgeRetrievalTurn {
     seen: new Set(),
     citationBase: undefined,
     citable: [],
-    delivered: new Set(),
+    delivered: new Map(),
   };
 }
 
@@ -68,8 +75,8 @@ export interface KnowledgeCitationReadout {
   readonly open: (count: number) => void;
   /** The count passages are numbered after; undefined until a prompt opened the turn. */
   readonly base: () => number | undefined;
-  /** Every numbered passage in marker order; undefined where its result never reached the model. */
-  readonly references: () => readonly (RetrievalReference | undefined)[];
+  /** Every numbered passage in marker order; undefined where its text never reached the model. */
+  readonly passages: () => readonly (DeliveredPassage | undefined)[];
 }
 
 export function knowledgeCitationReadout(turn: KnowledgeRetrievalTurn): KnowledgeCitationReadout {
@@ -78,10 +85,11 @@ export function knowledgeCitationReadout(turn: KnowledgeRetrievalTurn): Knowledg
       turn.citationBase ??= count;
     },
     base: (): number | undefined => turn.citationBase,
-    references: (): readonly (RetrievalReference | undefined)[] =>
-      turn.citable.map((entry) =>
-        turn.delivered.has(entry.passageId) ? entry.reference : undefined,
-      ),
+    passages: (): readonly (DeliveredPassage | undefined)[] =>
+      turn.citable.map((entry) => {
+        const excerpt = turn.delivered.get(entry.passageId);
+        return excerpt === undefined ? undefined : { reference: entry.reference, excerpt };
+      }),
   };
 }
 
@@ -95,30 +103,43 @@ export function citableReferencesFor(
   sent: readonly RetrievalReference[],
   citations: KnowledgeCitationReadout | undefined,
 ): readonly RetrievalReference[] {
-  const base = citations?.base();
-  const added = citations?.references() ?? [];
-  if (base === undefined || added.length === 0 || sent.length > base) return sent;
+  const added = attachedPassages(sent.length, citations);
+  if (added.length === 0) return sent;
   const citable: RetrievalReference[] = [...sent];
-  added.forEach((reference, position) => {
-    // A number whose passage never reached the model names nothing.
-    if (reference !== undefined) citable[base + position] = reference;
-  });
+  for (const { marker, reference } of added) citable[marker - 1] = reference;
   return citable;
+}
+
+// The follow-up passages that attach under their marker: none without an opened turn, or when a
+// prompt numbered past the passages' base (which of the two a marker names is ambiguous); a number
+// whose passage never reached the model names nothing.
+function attachedPassages(
+  sentCount: number,
+  citations: KnowledgeCitationReadout | undefined,
+): readonly FollowUpCitation[] {
+  const base = citations?.base();
+  if (citations === undefined || base === undefined || sentCount > base) return [];
+  const out: FollowUpCitation[] = [];
+  citations.passages().forEach((passage, position) => {
+    if (passage !== undefined) out.push({ marker: base + position + 1, ...passage });
+  });
+  return out;
+}
+
+/** A follow-up passage under the marker the model saw, with the excerpt it received. */
+export interface FollowUpCitation extends DeliveredPassage {
+  readonly marker: number;
 }
 
 /**
  * The markers past the prompt's own references that name a follow-up passage, each with its
- * passage, so the numeric entailment stage can judge a claim that cites one of them (a marker
- * without evidence would otherwise pass unjudged).
+ * passage and the excerpt the model received, so the numeric entailment stage judges a claim that
+ * cites one of them against the same text the answer was written from (a marker without evidence
+ * would otherwise pass unjudged).
  */
 export function followUpCitations(
   sentCount: number,
-  citable: readonly (RetrievalReference | undefined)[],
-): readonly { readonly marker: number; readonly reference: RetrievalReference }[] {
-  const out: { readonly marker: number; readonly reference: RetrievalReference }[] = [];
-  for (let index = sentCount; index < citable.length; index += 1) {
-    const reference = citable[index];
-    if (reference !== undefined) out.push({ marker: index + 1, reference });
-  }
-  return out;
+  citations: KnowledgeCitationReadout | undefined,
+): readonly FollowUpCitation[] {
+  return attachedPassages(sentCount, citations);
 }

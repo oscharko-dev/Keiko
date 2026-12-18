@@ -1165,7 +1165,7 @@ function coverageForScope(
   chunkFilter: readonly string[] | undefined,
   profile: QueryProfile,
 ): CoverageOf {
-  const groups = profile.lexicalRecallTerms;
+  const groups = coverageGroups(profile);
   let weights: LexicalCoverageWeights | undefined;
   const scopeRows = (matchQuery?: string): number =>
     countLexicalRowsForScope(store, capsules, scope, chunkFilter, matchQuery);
@@ -1186,6 +1186,18 @@ function coverageForScope(
     weights ??= weigh();
     return lexicalGroupCoverage(text, groups, weights);
   };
+}
+
+// The question's term groups a passage's coverage is measured against: the keyword search's own
+// groups, plus every identifier the keyword group limit left out. The exact-term reader still
+// finds a passage by such an identifier, and that verified match must not count as no coverage.
+function coverageGroups(profile: QueryProfile): readonly LexicalQueryTermGroup[] {
+  const groups = profile.lexicalRecallTerms;
+  const known = new Set(groups.map((group) => group.terms.join("\u0000")));
+  const dropped = lexicalQueryTermGroups(profile.exactTerms).filter(
+    (group) => !known.has(group.terms.join("\u0000")),
+  );
+  return dropped.length === 0 ? groups : [...groups, ...dropped];
 }
 
 function readFtsCandidatesForCapsule(
@@ -1636,11 +1648,8 @@ function lexicalCandidateAsc(a: LexicalCandidate, b: LexicalCandidate): number {
   if (coverage !== 0) return coverage;
   const priority = b.lexicalPriority - a.lexicalPriority;
   if (priority !== 0) return priority;
-  // A strict-match candidate always outranks a same-priority fallback candidate for the same
-  // chunk — this only ever activates when merging multiple chained-question legs (a single
-  // query variant's candidates all share one `viaOrFallback` value), and it's what keeps
-  // `dedupeLexicalCandidates` picking the non-fallback copy when one leg strict-matched a chunk
-  // that another leg only recovered via the OR fallback.
+  // Of two candidates with equal coverage and priority, a strict match ranks before a fallback
+  // one. Which copy of one chunk several legs found keeps its credit is `preferredCopy`'s rule.
   if (a.viaOrFallback !== b.viaOrFallback) return a.viaOrFallback ? 1 : -1;
   if (a.bm25Score !== b.bm25Score) return a.bm25Score - b.bm25Score;
   return a.chunkId.localeCompare(b.chunkId);
@@ -1782,11 +1791,20 @@ function dedupeLexicalCandidates(
   for (const candidate of candidates) {
     const key = `${String(candidate.capsuleId)}|${candidate.chunkId}`;
     const existing = byKey.get(key);
-    if (existing === undefined || lexicalCandidateAsc(candidate, existing) < 0) {
+    if (existing === undefined || preferredCopy(candidate, existing) < 0) {
       byKey.set(key, candidate);
     }
   }
   return [...byKey.values()];
+}
+
+// Which copy of one passage that several question legs found keeps its lexical credit: a copy a
+// strict pass matched always beats one only the OR fallback recovered, whatever their coverage,
+// because a fallback copy adds nothing to a passage the dense lane also found. Copies of the same
+// kind keep the ranking order.
+function preferredCopy(a: LexicalCandidate, b: LexicalCandidate): number {
+  if (a.viaOrFallback !== b.viaOrFallback) return a.viaOrFallback ? 1 : -1;
+  return lexicalCandidateAsc(a, b);
 }
 
 function uniqueQueries(queries: readonly string[]): readonly string[] {
@@ -2614,12 +2632,10 @@ export async function searchVectorsForScope(
   }
 
   const state = emptyState();
-  const capsules = admitCentralEmbeddingPods(
-    state,
-    scopeCapsules,
-    options.centralEmbeddingModel,
-    scope.sourceFilter,
-  );
+  const capsules = admitCentralEmbeddingPods(state, scopeCapsules, options.centralEmbeddingModel, {
+    sourceFilter: scope.sourceFilter,
+    chunkFilter: options.chunkFilter,
+  });
   const profile = profileQuery(query, options.strategy);
   // No admitted pod, no model call: the refused pods are not searched at all.
   const searchQueries =
@@ -2689,7 +2705,7 @@ function admitCentralEmbeddingPods(
   state: SearchState,
   capsules: readonly KnowledgeCapsule[],
   central: CentralEmbeddingModel | undefined,
-  sourceFilter: readonly KnowledgeSourceId[] | undefined,
+  scope: ReachableScope,
 ): readonly KnowledgeCapsule[] {
   state.admittedPodCount = capsules.length;
   if (central === undefined) return capsules;
@@ -2699,15 +2715,25 @@ function admitCentralEmbeddingPods(
       admitted.push(capsule);
       continue;
     }
-    // A refused pod is never searched. It names re-indexing only when the source filter leaves it
-    // something to search: re-indexing a pod the search cannot reach would not answer it.
-    if (sourceFilterForCapsule(sourceFilter, capsule)?.length === 0) continue;
+    // A refused pod is never searched. It names re-indexing only when the source and chunk filters
+    // leave it something to search: re-indexing a pod the search cannot reach would not answer it.
+    if (scopeExcludesCapsule(scope, capsule)) continue;
     state.foreignEmbeddingPodCount += 1;
     state.anyIdentityIncompatible = true;
     markLaneStatus(laneStateFor(state, capsule), "identity-incompatible");
   }
   state.admittedPodCount = admitted.length;
   return admitted;
+}
+
+interface ReachableScope {
+  readonly sourceFilter: readonly KnowledgeSourceId[] | undefined;
+  readonly chunkFilter: readonly string[] | undefined;
+}
+
+function scopeExcludesCapsule(scope: ReachableScope, capsule: KnowledgeCapsule): boolean {
+  if (scope.chunkFilter?.length === 0) return true;
+  return sourceFilterForCapsule(scope.sourceFilter, capsule)?.length === 0;
 }
 
 function sourceFilterForCapsule(

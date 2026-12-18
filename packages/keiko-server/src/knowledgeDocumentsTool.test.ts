@@ -1898,7 +1898,9 @@ describe("in-turn follow-up search over the attached Pods (#4799)", () => {
     const cites = items(first).map((item) => item.cite);
     expect(cites).toEqual(items(first).map((_, position) => `[${String(4 + position)}]`));
     expect(items(repeat).map((item) => item.cite)).toEqual(cites);
-    expect(readout.references()).toHaveLength(items(first).length);
+    expect(readout.passages().map((passage) => passage?.excerpt)).toEqual(
+      items(first).map((item) => item.text),
+    );
     expect(first.nextStep).toMatch(/cite each with its cite marker/u);
   });
 

@@ -1152,7 +1152,7 @@ async function settleFailedFlush(
   batch: EmbedBatchResult,
   flush: EmbeddingFlushInfo,
 ): Promise<readonly EmbedDocumentResult[]> {
-  const transientOnly = batch.errors.every((error) => error.transient === true);
+  const transientOnly = sharedCallUnanswered(state, batch);
   const results: EmbedDocumentResult[] = [];
   let fatal: readonly IndexingJobError[] = [];
   let sharedCallCounted = false;
@@ -1183,6 +1183,15 @@ async function settleFailedFlush(
     }
   }
   return results;
+}
+
+// Whether the shared call failed only transiently. A deterministic rejection is an answer: the
+// gateway is alive, so the streak an earlier outage left ends here, for this group's retries and for
+// the run, before any document is retried alone.
+function sharedCallUnanswered(state: RunState, batch: EmbedBatchResult): boolean {
+  const transientOnly = batch.errors.every((error) => error.transient === true);
+  if (!transientOnly) state.consecutiveTransientEmbedFailures = 0;
+  return transientOnly;
 }
 
 // One document's own call after a failed shared one, unless the breaker's limit of failed calls

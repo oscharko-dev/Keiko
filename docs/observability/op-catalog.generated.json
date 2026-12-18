@@ -142675,7 +142675,7 @@
     {
       "op": "embedding.preflight.cache-hit",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3023",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3032",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142687,7 +142687,7 @@
     {
       "op": "embedding.preflight.completed",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3004",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3013",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142699,13 +142699,13 @@
     {
       "op": "embedding.preflight.failed",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:2995",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3004",
       "package": "keiko-local-knowledge"
     },
     {
       "op": "embedding.preflight.failed",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3131",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3140",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142717,7 +142717,7 @@
     {
       "op": "embedding.preflight.identity-adopted",
       "category": "embedding",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3069",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3078",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142729,7 +142729,7 @@
     {
       "op": "embedding.preflight.identity-refreshed",
       "category": "embedding",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3081",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3090",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142741,7 +142741,7 @@
     {
       "op": "embedding.preflight.identity-rejected",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3040",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3049",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142753,7 +142753,7 @@
     {
       "op": "embedding.preflight.started",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:2989",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:2998",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142771,13 +142771,13 @@
     {
       "op": "indexing.chunking.failed",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:1713",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:1722",
       "package": "keiko-local-knowledge"
     },
     {
       "op": "indexing.chunking.failed",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:2048",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:2057",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142795,7 +142795,7 @@
     {
       "op": "indexing.discovery.limit-reached",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3213",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3222",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142807,7 +142807,7 @@
     {
       "op": "indexing.discovery.scope-error",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:2533",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:2542",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142819,7 +142819,7 @@
     {
       "op": "indexing.document.chunked",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:1590",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:1599",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142831,7 +142831,7 @@
     {
       "op": "indexing.document.embedded",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:1784",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:1793",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142855,13 +142855,13 @@
     {
       "op": "indexing.document.extracted",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:1586",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:1595",
       "package": "keiko-local-knowledge"
     },
     {
       "op": "indexing.document.extracted",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:2270",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:2279",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142873,7 +142873,7 @@
     {
       "op": "indexing.document.extraction-failed",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:1384",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:1393",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142885,7 +142885,7 @@
     {
       "op": "indexing.document.extraction-started",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:2518",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:2527",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142897,7 +142897,7 @@
     {
       "op": "indexing.document.failed",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:1755",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:1764",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142915,19 +142915,19 @@
     {
       "op": "indexing.document.skipped",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:1356",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:1365",
       "package": "keiko-local-knowledge"
     },
     {
       "op": "indexing.document.skipped",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:1406",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:1415",
       "package": "keiko-local-knowledge"
     },
     {
       "op": "indexing.document.skipped",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:2274",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:2283",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142939,7 +142939,7 @@
     {
       "op": "indexing.job.finished",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3585",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3594",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142951,7 +142951,7 @@
     {
       "op": "indexing.job.received",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3354",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3363",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142963,7 +142963,7 @@
     {
       "op": "indexing.job.started",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3289",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:3298",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142975,7 +142975,7 @@
     {
       "op": "indexing.source.completed",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:2646",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:2655",
       "package": "keiko-local-knowledge"
     },
     {
@@ -142987,7 +142987,7 @@
     {
       "op": "indexing.source.started",
       "category": "unknown",
-      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:2627",
+      "site": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts:2636",
       "package": "keiko-local-knowledge"
     },
     {
@@ -148882,7 +148882,7 @@
     {
       "op": "retrieval-activity.tryBuild",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/local-knowledge-grounded-qa.ts:2671",
+      "site": "packages/keiko-server/src/local-knowledge-grounded-qa.ts:2690",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

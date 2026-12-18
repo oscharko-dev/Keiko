@@ -351,6 +351,23 @@ export function snapshotReferences(
   return references.filter((reference) => inSnapshot.has(String(reference.citation.documentId)));
 }
 
+/**
+ * Records the passages of a result that reached the model. Only a passage whose text the model
+ * received becomes citable, and under that text: a withheld copy in a later result never delivers
+ * a number that an earlier, unsent result reserved.
+ */
+export function recordDeliveredPassages(
+  turn: KnowledgeRetrievalTurn,
+  items: readonly CatalogJsonObject[],
+): void {
+  for (const item of items) {
+    const { passageId: id, text } = item;
+    if (typeof id === "string" && typeof text === "string" && !turn.delivered.has(id)) {
+      turn.delivered.set(id, text);
+    }
+  }
+}
+
 async function settledRetrieve(
   environment: KnowledgeToolEnvironment,
   turn: KnowledgeRetrievalTurn,
@@ -393,10 +410,8 @@ async function settledRetrieve(
     confirmModelOperation: (): void => {
       turn.searches += 1;
       turn.emptyStreak = fresh === 0 ? turn.emptyStreak + 1 : 0;
-      for (const reference of references) {
-        turn.seen.add(passageId(reference));
-        turn.delivered.add(passageId(reference));
-      }
+      for (const reference of references) turn.seen.add(passageId(reference));
+      recordDeliveredPassages(turn, items);
     },
     retrieveObservation: { newPassageCount: fresh, remainingSearchCount: remaining },
   };

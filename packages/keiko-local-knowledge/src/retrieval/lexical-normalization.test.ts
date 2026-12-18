@@ -118,6 +118,16 @@ describe("lexicalGroupCoverage", () => {
     expect(lexicalGroupCoverage("Nothing related here.", groups)).toBe(0);
   });
 
+  // CodeRabbit on #4831: the keyword index folds Greek final sigma, so `μαιοσ` matched `ΜΑΙΟΣ`
+  // there while coverage compared `μαιοσ` with JavaScript's `μαιος` and counted nothing.
+  it("counts a word the keyword index matched across Greek final sigma", () => {
+    for (const spelling of ["μαιος", "μαιοσ", "ΜΑΙΟΣ"]) {
+      const groups = lexicalQueryTermGroups(lexicalTextTokens(spelling));
+      expect(lexicalGroupCoverage("Ο ΜΑΙΟΣ ήρθε.", groups)).toBe(1);
+      expect(lexicalGroupCoverage("ο μαιοσ ήρθε", groups)).toBe(1);
+    }
+  });
+
   it("weighs a group by how few passages of the scope hold it", () => {
     const rows = 1000;
     expect(lexicalGroupWeight(1, rows)).toBeGreaterThan(lexicalGroupWeight(10, rows));

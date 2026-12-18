@@ -11,6 +11,7 @@ import {
   followUpCitations,
   knowledgeCitationReadout,
 } from "./knowledge-retrieval-turn.js";
+import { recordDeliveredPassages } from "./knowledge-retrieve-view.js";
 
 function reference(name: string): RetrievalReference {
   return { chunkId: name } as unknown as RetrievalReference;
@@ -25,7 +26,7 @@ function openedTurn(
   readout.open(base);
   for (const name of passages) {
     citationNumberFor(turn, { passageId: name, reference: reference(name) });
-    turn.delivered.add(name);
+    turn.delivered.set(name, `text of ${name}`);
   }
   return readout;
 }
@@ -56,7 +57,7 @@ describe("citableReferencesFor", () => {
     readout.open(1);
     citationNumberFor(turn, { passageId: "s1", reference: reference("s1") });
     citationNumberFor(turn, { passageId: "s2", reference: reference("s2") });
-    turn.delivered.add("s2");
+    turn.delivered.set("s2", "text of s2");
     const citable = citableReferencesFor([reference("p1")], readout);
     expect(citable[1]).toBeUndefined();
     expect(citable[2]?.chunkId).toBe("s2");
@@ -93,22 +94,36 @@ describe("citableReferencesFor", () => {
 // CodeRabbit on #4831: a numeric claim citing a follow-up passage had no evidence for the
 // entailment stage, so it passed unjudged.
 describe("followUpCitations", () => {
-  it("names every follow-up passage under its own marker and nothing for the prompt's", () => {
+  it("names every follow-up passage under its own marker with the excerpt the model received", () => {
     const sent = [reference("p1"), reference("p2")];
-    const citable = citableReferencesFor(sent, openedTurn(4, ["s1", "s2"]));
     expect(
-      followUpCitations(sent.length, citable).map((entry) => [
+      followUpCitations(sent.length, openedTurn(4, ["s1", "s2"])).map((entry) => [
         entry.marker,
         entry.reference.chunkId,
+        entry.excerpt,
       ]),
     ).toEqual([
-      [5, "s1"],
-      [6, "s2"],
+      [5, "s1", "text of s1"],
+      [6, "s2", "text of s2"],
     ]);
   });
 
-  it("is empty when no follow-up passage reached the model", () => {
-    const sent = [reference("p1")];
-    expect(followUpCitations(sent.length, citableReferencesFor(sent, undefined))).toEqual([]);
+  it("is empty when no follow-up passage reached the model or the prompt numbered past them", () => {
+    expect(followUpCitations(1, undefined)).toEqual([]);
+    expect(followUpCitations(3, openedTurn(2, ["s1"]))).toEqual([]);
+  });
+});
+
+// CodeRabbit on #4831: a passage was marked delivered although only a withheld copy reached the
+// model, so its number, reserved by an earlier unsent result, named it.
+describe("recordDeliveredPassages", () => {
+  it("delivers only a passage whose text reached the model, keeping its first excerpt", () => {
+    const turn = createKnowledgeRetrievalTurn();
+    recordDeliveredPassages(turn, [
+      { passageId: "withheld", sourceUnavailable: true },
+      { passageId: "s1", text: "first" },
+    ]);
+    recordDeliveredPassages(turn, [{ passageId: "s1", text: "second" }]);
+    expect([...turn.delivered]).toEqual([["s1", "first"]]);
   });
 });

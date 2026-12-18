@@ -395,6 +395,31 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     );
   });
 
+  // CodeRabbit on #4831: a shared call the gateway answered with a deterministic rejection left the
+  // inherited outage streak standing, so one timed-out retry alone tripped the breaker.
+  it("resets the inherited outage streak when the gateway answers a shared call", async () => {
+    const recorded = recordingAdapter((inputs) => {
+      if (inputs.some((input) => input.includes(POISON)))
+        return { ok: false, kind: "invalid-response" };
+      if (inputs.some((input) => input.includes("Outage"))) return { ok: false, kind: "timeout" };
+      return undefined;
+    });
+    const files: Record<string, string> = {
+      "b-slow.txt": "Outage while alone.",
+      "c-poison.txt": `${POISON} abstract.`,
+    };
+    // Four shared calls that time out raise the run's streak to four, one below the limit.
+    for (let index = 0; index < 8; index += 1)
+      files[`a-${String(index)}.txt`] = `Outage ${String(index)}.`;
+    const run = await indexFiles(files, recorded.adapter, { batchSize: 2 });
+    // The answered shared call, the slow document alone (timed out), the poisoned one alone.
+    expect(recorded.calls.slice(-3)).toEqual([2, 1, 1]);
+    const terminal = run.events.at(-1);
+    expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).not.toBe(
+      EMBEDDING_GATEWAY_UNAVAILABLE_CODE,
+    );
+  });
+
   // Audit of #4831: a document cancelled while it was embedded alone after a failed shared call
   // lost its stored vectors and kept no pre-run state.
   it("gives a document cancelled during its retry alone its stored vectors back", async () => {
