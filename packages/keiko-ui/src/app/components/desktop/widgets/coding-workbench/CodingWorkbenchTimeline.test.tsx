@@ -470,11 +470,15 @@ describe("CodingWorkbenchTimeline", () => {
     expect(noIsolation.querySelector('[data-state="isolation-unavailable"]')).toHaveTextContent(
       "Cannot run here",
     );
+    // #4878: the cause names the protection macOS and Windows bring, not a container alone.
     expect(noIsolation).toHaveTextContent(
-      "or, on Windows, inside its own verified isolation, and neither is available here",
+      "only in a protected area, and none is available on this computer",
     );
+    expect(noIsolation).toHaveTextContent("the protection built into macOS and Windows");
     expect(noIsolation).toHaveTextContent("The change is kept");
-    expect(noIsolation).toHaveTextContent("run the check again, or check the change yourself");
+    expect(noIsolation).toHaveTextContent(
+      "Check it yourself, or start Docker and run the check again",
+    );
 
     // #4522: a refused or failed dependency installation ran no check; never "Failed".
     const noDependencies = card("dependencies-unavailable");
@@ -1132,7 +1136,7 @@ describe("CodingWorkbenchTimeline", () => {
       expect(text("succeeded")).toContain("bestanden");
       expect(text("isolation-unavailable")).toContain("Hier nicht möglich");
       expect(text("isolation-unavailable")).toContain(
-        "unter Windows in seiner eigenen geprüften Isolation aus, und beides ist hier nicht verfügbar",
+        "Schutz, der in macOS und Windows eingebaut ist",
       );
       expect(text("isolation-unavailable")).toContain("Deine Änderung bleibt erhalten");
       expect(text("dependencies-unavailable")).toContain("Abhängigkeiten fehlen");

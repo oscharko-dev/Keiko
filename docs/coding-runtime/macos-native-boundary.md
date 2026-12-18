@@ -25,6 +25,14 @@ Suites, abbreviated below:
 - **A**: `packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.acceptance.test.ts`,
   the acceptance task as the same standard account, in the repository-relay job of
   `.github/workflows/coding-workbench-customer-shape.yml`.
+- **C**: `packages/keiko-tools/src/exec.darwin-custody.test.ts`, a governed check step on the real
+  kernel.
+
+Governed checks (type check, tests, lint, build) run on this Mac without a container runtime under
+Seatbelt with the step's sandbox member, and a step settles only once the member proves that no
+process it started remains (ADR-0043 D22, #4878). Proof: C, "ends a detached descendant before the
+step settles", against an unconfined twin as positive control; F, the two journeys whose
+verification must pass on this runner.
 
 ## Statements
 

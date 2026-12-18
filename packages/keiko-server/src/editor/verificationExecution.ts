@@ -45,7 +45,11 @@ import {
   serverDiagnosticFromError,
   type ServerDiagnosticSink,
 } from "../diagnostics-log.js";
-import { logCommandTermination, processServerLogSink } from "../process-log-sink.js";
+import {
+  logCommandDescendantsSwept,
+  logCommandTermination,
+  processServerLogSink,
+} from "../process-log-sink.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { createWorkspaceMutexRegistry, fileWriteKeys } from "../task-workspace/mutex.js";
 
@@ -467,6 +471,21 @@ export interface ExecuteVerificationResult {
 // for direct unit coverage: forcing this seam through a REAL timeout/abort in a test would make the
 // assertion host-dependent — on a host with no enforcing sandbox backend the run denies BEFORE
 // spawning (see this file's own host-adaptive test) and onTerminated never fires at all.
+/** The descendant-sweep evidence of one verification run's macOS steps (#4878). */
+export function verificationSweepHandler(
+  activityLog: ServerLogSink,
+  correlationId: string | undefined,
+): NonNullable<VerificationDeps["onDescendantsSwept"]> {
+  return (sweep, durationMs): void => {
+    logCommandDescendantsSwept(
+      activityLog,
+      correlationId ?? UNKNOWN_CORRELATION_ID,
+      sweep,
+      durationMs,
+    );
+  };
+}
+
 export function verificationTerminationHandler(
   activityLog: ServerLogSink,
   correlationId: string | undefined,
@@ -526,6 +545,10 @@ function verificationRuntimeTargetResolver(
         ...(windowsStepSupervisor === undefined ? {} : { windowsStepSupervisor }),
         ...(sandboxAvailability === undefined ? {} : { sandboxAvailability }),
         onTerminated: verificationTerminationHandler(
+          args.activityLog ?? processServerLogSink(),
+          args.correlationId,
+        ),
+        onDescendantsSwept: verificationSweepHandler(
           args.activityLog ?? processServerLogSink(),
           args.correlationId,
         ),
@@ -744,6 +767,8 @@ function verificationDeps(
     // Deps-level termination-evidence port (PR #3354 review, 3887021650): a verification step's
     // timeout/abort leaves its verified Windows tree-kill disposition in the log.
     onTerminated: verificationTerminationHandler(activityLog, args.correlationId),
+    // #4878: every macOS step's proof that it left no process behind.
+    onDescendantsSwept: verificationSweepHandler(activityLog, args.correlationId),
     securityLogSink: activityLog,
     onTargetedProjectFailure: targetedProjectFailureHandler(args),
     onDependencyBootstrapFailure: verificationDependencyFailureHandler(

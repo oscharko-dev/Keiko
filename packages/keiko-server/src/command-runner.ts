@@ -57,7 +57,11 @@ import {
   type WorkspaceRootIdentity,
 } from "./workspace-root-identity.js";
 import { evidenceRetentionObserver } from "./evidence-retention-log.js";
-import { logCommandTermination, processServerLogSink } from "./process-log-sink.js";
+import {
+  logCommandDescendantsSwept,
+  logCommandTermination,
+  processServerLogSink,
+} from "./process-log-sink.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type { WorkspaceRootAccess } from "./task-workspace/workspace-root-access.js";
 // ONE definition of "may this worktree run its repository's scripts" (ADR-0147 D3). The verification
@@ -778,7 +782,12 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
             logCommandTermination(this.activityLog, correlationId, evidence);
           },
         },
-        deps,
+        {
+          ...deps,
+          onDescendantsSwept: (sweep, durationMs): void => {
+            logCommandDescendantsSwept(this.activityLog, correlationId, sweep, durationMs);
+          },
+        },
       );
       outcome = outcomeFromResult(result);
     } catch (error) {

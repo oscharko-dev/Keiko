@@ -9,8 +9,8 @@
 // to be another user's counts as foreign: it cannot be a member of a run, because Seatbelt refuses
 // to execute a setuid program inside a sandbox, so every process of a run keeps the user's uid. Any
 // other refusal leaves the process unidentified. Perl (`/usr/bin/perl`, part of macOS) makes the
-// calls, as it does for the run's sandbox member; the process layer (devLaneRuntimeProcessBackend.ts)
-// runs it.
+// calls, as it does for the run's sandbox member; the process layers run it (keiko-server
+// devLaneRuntimeProcessBackend.ts, keiko-tools darwin-step-custody.ts).
 //
 // The listing and the reads are not one snapshot: a listed process can end and its PID pass to a
 // process forked later before the read, so the row then names the newcomer, not the process listed
