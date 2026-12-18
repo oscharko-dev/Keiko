@@ -151,9 +151,9 @@
     "keiko-nav.css": "a84751a5e33b29484e57914c3d13bb9c165e9ea8bf2c2a5192bbb2e6db8be71b"
   },
   "run": {
-    "startedAt": "2026-12-18T15:05:34.709Z",
-    "generatedAt": "2026-12-18T15:05:37.604Z",
-    "repoHeadSha": "c0c3b78d75d9e77ffc1b863d1c02438b395a25bb"
+    "startedAt": "2026-12-18T18:13:49.600Z",
+    "generatedAt": "2026-12-18T18:13:52.639Z",
+    "repoHeadSha": "87173312e8f86477d253f0b375c2f7b9306210ac"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "groupR": {
