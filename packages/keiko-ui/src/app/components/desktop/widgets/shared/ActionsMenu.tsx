@@ -17,6 +17,8 @@ import { Icons } from "../../Icons";
 import { Button, type ButtonSize } from "./Button";
 import styles from "./ActionsMenu.module.css";
 
+const DotsIcon = Icons.dots;
+
 export interface ActionsMenuItem {
   readonly key: string;
   readonly label: string;
@@ -189,7 +191,7 @@ export function ActionsMenu({
         data-testid={testId}
         onClick={() => setOpen((value) => !value)}
       >
-        <Icons.dots size={16} />
+        <DotsIcon size={16} />
       </Button>
       {list}
     </div>

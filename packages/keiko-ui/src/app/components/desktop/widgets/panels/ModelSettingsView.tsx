@@ -1152,6 +1152,8 @@ export interface ModelsTabContentProps {
   readonly onCapabilityApplied: (model: ModelCapability, observedGeneration: number) => void;
 }
 
+const ErrorIcon = Icons.error;
+
 function LoadError({
   message,
   onRetry,
@@ -1162,7 +1164,7 @@ function LoadError({
   const t = useTranslate();
   return (
     <div className={styles.cmpLoadError} role="alert">
-      <Icons.error size={16} aria-hidden="true" />
+      <ErrorIcon size={16} aria-hidden="true" />
       <span>{message}</span>
       <Button size="sm" onClick={onRetry}>
         {t("settings.models.retry")}
@@ -1171,7 +1173,7 @@ function LoadError({
   );
 }
 
-function ModelsSection(props: ModelsTabContentProps): ReactNode {
+function ModelsSection(props: Omit<ModelsTabContentProps, "onRetry">): ReactNode {
   const t = useTranslate();
   const headingId = useId();
   const body =
