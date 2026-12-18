@@ -50,7 +50,7 @@ export function readinessResult(
   return readiness?.status === "done" || readiness?.status === "error" ? readiness : undefined;
 }
 
-export function serverReadinessFallback(
+function serverReadinessFallback(
   readiness: ReadinessRunState | undefined,
   conversationReady: boolean | undefined,
 ): boolean | undefined {
@@ -104,7 +104,7 @@ export function readinessErrorMessage(error: unknown, t: I18nTranslate): string 
   return t("settings.models.readinessError");
 }
 
-export function capabilityLine(report: GatewayReadinessReport): string {
+function capabilityLine(report: GatewayReadinessReport): string {
   const capabilities = report.verifiedCapabilities;
   const values = [
     ["streaming", capabilities.streaming],
@@ -121,13 +121,13 @@ export function capabilityLine(report: GatewayReadinessReport): string {
   return rendered.join(", ");
 }
 
-export function probeLine(probe: GatewayReadinessProbeResult): string {
+function probeLine(probe: GatewayReadinessProbeResult): string {
   const warning = probe.warning === undefined ? "" : ` Warning: ${probe.warning}`;
   const model = probe.modelId === undefined ? "" : ` Probe model: ${probe.modelId}.`;
   return `- ${probe.name}: ${probe.status} (${probe.latencyMs.toString()} ms) ${probe.evidence}${model}${warning}`;
 }
 
-export function retrievalEmbeddingLines(
+function retrievalEmbeddingLines(
   report: GatewayReadinessReport,
   t: GlobalI18nTranslate,
 ): readonly string[] {
@@ -149,7 +149,7 @@ export function retrievalEmbeddingLines(
   ];
 }
 
-export const englishReadinessTranslate: GlobalI18nTranslate = (key, values): string =>
+const englishReadinessTranslate: GlobalI18nTranslate = (key, values): string =>
   translate("en", key, values);
 
 export function formatGatewayReadinessReport(
@@ -170,10 +170,6 @@ export function formatGatewayReadinessReport(
     "Raw JSON:",
     JSON.stringify(report, null, 2),
   ].join("\n");
-}
-
-export function probePassed(report: GatewayReadinessReport, name: string): boolean {
-  return report.probes.some((probe) => probe.name === name && probe.status === "passed");
 }
 
 // The tool-calling check ends in one closed outcome (#4351); each has one plain sentence in the

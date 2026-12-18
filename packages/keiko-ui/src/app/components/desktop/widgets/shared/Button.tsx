@@ -10,7 +10,7 @@ import styles from "./Button.module.css";
 // control-height tokens, so a list of rows can never mix two button heights (Settings → Models,
 // design-system/settings-models.html#buttons).
 
-export type ButtonVariant = "default" | "primary" | "accent" | "ghost" | "danger";
+type ButtonVariant = "default" | "primary" | "accent" | "ghost" | "danger";
 export type ButtonSize = "sm" | "md";
 
 export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type"> {

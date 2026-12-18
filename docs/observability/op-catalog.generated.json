@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "09e52ef453dd555e70d4c30189e1164b29c6ba79d2ed968f2f70855d773f8f12",
+    "catalogDigest": "6b40b76b5ab56b086ec3d8cb2a6b3d7eac41d6303d05c051b1d0417bf570fb66",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -62528,7 +62528,8 @@
               "portable-registration-invalid",
               "portable-volume-not-local",
               "portable-volume-unverified",
-              "portable-non-stable"
+              "portable-non-stable",
+              "portable-target-unpublished"
             ]
           },
           "target": {
@@ -62550,7 +62551,7 @@
         "proofIds": ["update.install-mode.detected.body-free"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/update-preflight-activity.ts:277",
-        "emitterSites": ["packages/keiko-server/src/update-preflight-activity.ts:359"]
+        "emitterSites": ["packages/keiko-server/src/update-preflight-activity.ts:360"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -62762,8 +62763,8 @@
         "failureClasses": ["update-runtime"],
         "proofIds": ["update.registry.checked.failure"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/update-preflight-activity.ts:376",
-        "emitterSites": ["packages/keiko-server/src/update-preflight-activity.ts:445"]
+        "registrationSite": "packages/keiko-server/src/update-preflight-activity.ts:377",
+        "emitterSites": ["packages/keiko-server/src/update-preflight-activity.ts:446"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -149547,7 +149548,7 @@
     {
       "op": "update.registry.checked",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-preflight-activity.ts:379",
+      "site": "packages/keiko-server/src/update-preflight-activity.ts:380",
       "package": "keiko-server"
     },
     {
