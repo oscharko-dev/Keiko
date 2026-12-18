@@ -1477,3 +1477,9 @@ The epic branch took over #4713, #4776 and #4778 from `dev`, and opening or clos
 loads with the lazy help module. The nine Chromium cases passed in the Linux gates image with
 Node 26.13.1. The three records were renewed from a clean clone of commit `0e1dc6bb2`. The committed
 captures were kept.
+
+## Window help merged with the window arrangement fix — 2026-12-18 (#4656)
+
+The epic branch took over the 1.5.17 and 1.5.18 release preparation and #4758 from `dev`. The nine
+Chromium cases passed in the Linux gates image with Node 26.13.1. The three records were renewed
+from a clean clone of commit `de28bd6f0`. The committed captures were kept.

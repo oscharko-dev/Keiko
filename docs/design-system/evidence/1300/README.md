@@ -953,3 +953,9 @@ The epic branch took over #4713, #4776 and #4778 from `dev`, and opening or clos
 loads with the lazy help module. All four original producers passed in the Linux gates image
 (Node 26.13.1) on a clean checkout of commit `0e1dc6bb2`. The checked-in PNGs retain their original
 capture provenance.
+
+## Window help merged with the window arrangement fix — 2026-12-18 (#4656)
+
+The epic branch took over the 1.5.17 and 1.5.18 release preparation and #4758 from `dev`. All four
+original producers passed in the Linux gates image (Node 26.13.1) on a clean checkout of commit
+`de28bd6f0`. The checked-in PNGs retain their original capture provenance.
