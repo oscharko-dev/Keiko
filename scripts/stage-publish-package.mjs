@@ -76,6 +76,30 @@ export function stagedVendorDirectory(workspaceName) {
   return directory;
 }
 
+// npmjs.com renders the packed README.md without the repository around it, so a relative image or
+// link target shows as broken there although GitHub resolves it. The root README is the one source
+// for both pages; publishing refuses it while any target is relative.
+const ABSOLUTE_README_TARGET = /^(?:https:\/\/|mailto:|#)/u;
+const MARKDOWN_TARGET = /\]\(\s*<?([^)\s>]+)/gu;
+const REFERENCE_TARGET = /^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)/gmu;
+const HTML_TARGET = /\b(?:src|srcset|href)\s*=\s*["']?([^"'\s>]+)/giu;
+
+export function findRelativeReadmeTargets(markdown) {
+  const targets = [MARKDOWN_TARGET, REFERENCE_TARGET, HTML_TARGET]
+    .flatMap((pattern) => [...markdown.matchAll(pattern)])
+    .map((match) => match[1] ?? "");
+  return [...new Set(targets.filter((target) => !ABSOLUTE_README_TARGET.test(target)))];
+}
+
+function assertPublishableReadme(path) {
+  const relativeTargets = findRelativeReadmeTargets(readFileSync(path, "utf8"));
+  if (relativeTargets.length > 0) {
+    throw new Error(
+      `README.md has relative targets that npmjs.com cannot render: ${relativeTargets.join(", ")}`,
+    );
+  }
+}
+
 function copyRootSurface(repoRoot, stageRoot, rootManifest) {
   for (const relativePath of rootManifest.files ?? []) {
     if (relativePath === "vendor") continue;
@@ -85,6 +109,7 @@ function copyRootSurface(repoRoot, stageRoot, rootManifest) {
     }
     const destination = join(stageRoot, relativePath);
     mkdirSync(dirname(destination), { recursive: true });
+    if (relativePath === "README.md") assertPublishableReadme(source);
     cpSync(source, destination, { recursive: true });
   }
 }
@@ -393,6 +418,18 @@ function lockedDependencyVersion(lockfile, origin, dependencyName) {
   const key = resolveLockfileEdge(packages, origin, dependencyName);
   const version = packages.get(key)?.version;
   if (typeof version === "string" && version.length > 0) return version;
+  // The published package installs every promoted dependency at its own root, and the release smoke
+  // proves that shape from the root's lockfile edges, so a copy placed only under a workspace is
+  // refused here rather than resolved differently on each path.
+  const nested = [...packages.keys()].find((path) =>
+    path.endsWith(`/node_modules/${dependencyName}`),
+  );
+  if (origin === "" && nested !== undefined) {
+    throw new Error(
+      `${dependencyName} resolves only at ${nested} in package-lock.json, but the published ` +
+        "package installs it at its root; regenerate package-lock.json so npm hoists it",
+    );
+  }
   throw new Error(`${dependencyName} has no resolved runtime version in package-lock.json`);
 }
 

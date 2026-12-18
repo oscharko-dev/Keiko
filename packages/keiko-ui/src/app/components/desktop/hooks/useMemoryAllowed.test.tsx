@@ -5,14 +5,34 @@ import * as memoryApi from "@/lib/memory-api";
 import { notifyMemoryVaultViewChange } from "@/lib/memory-vault-view-changes";
 import { useMemoryAllowed } from "./useMemoryAllowed";
 
+// MemoriaViva is hidden from the interface (#4846); the switch itself is tested as if offered, and
+// the hidden case is proven explicitly below.
+const interfaceOffer = vi.hoisted(() => ({ memory: true }));
+vi.mock("../windows/interfaceOffer", () => ({
+  isMemoryInterfaceOffered: (): boolean => interfaceOffer.memory,
+}));
+
 const ON = { operator: "on", person: true, effective: true, decidedBy: "none" } as const;
 const OFF = { operator: "on", person: false, effective: false, decidedBy: "person" } as const;
 
 afterEach(() => {
   vi.restoreAllMocks();
+  interfaceOffer.memory = true;
 });
 
 describe("useMemoryAllowed", () => {
+  it("stays false and reads nothing while the interface does not offer MemoriaViva", async () => {
+    interfaceOffer.memory = false;
+    const read = vi.spyOn(memoryApi, "fetchMemoryEnablement").mockResolvedValue(ON);
+    const { result } = renderHook(() => useMemoryAllowed());
+    act(() => notifyMemoryVaultViewChange({ kind: "invalidated", ids: [] }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(result.current).toBe(false);
+  });
+
   it("is false until the server says memory is in force, and follows a later change", async () => {
     const read = vi.spyOn(memoryApi, "fetchMemoryEnablement").mockResolvedValue(ON);
     const { result } = renderHook(() => useMemoryAllowed());

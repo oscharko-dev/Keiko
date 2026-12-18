@@ -551,7 +551,9 @@ membership, order and caps:
 
 The operator's `KEIKO_MEMORY` setting and the person's persisted **Allow memory** switch govern
 recall and learning in private and project scopes (#4214). The operator resolves at startup. An
-absent value permits the person's choice, while an invalid value fails closed. An unreadable
+absent value permits the person's choice only while the release offers MemoriaViva; since 1.5.19 it
+follows `isMemoriaVivaOffered()` and switches memory off while MemoriaViva is hidden (#4846). An
+invalid value fails closed. An unreadable
 personal setting fails closed. A person who never decided counts as off on every surface, so Coding
 Workbench starts without memory until **Allow memory** is switched on (owner decision, 2026-12-17).
 Since 1.5.18 the interface can switch memory off but not on, and shows its MemoriaViva entry points

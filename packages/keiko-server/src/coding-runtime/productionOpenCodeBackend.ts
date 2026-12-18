@@ -37,7 +37,8 @@ import { createCodingJiraRunNames } from "./codingJiraWriteReview.js";
 import type { NativeWebSearch } from "./nativeWebSearch.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { keikoDataFolders } from "../keiko-data-folders.js";
 import { nativeBuildCacheAdmitted } from "./nativeBuildSettings.js";
 import { homedir, totalmem } from "node:os";
 import { NativeRuntimeStartupMemoryAdmission } from "./nativeRuntimeStartupMemoryAdmission.js";
@@ -2135,10 +2136,19 @@ function appSandboxSupervisor(
  * Credential stores the native agent must never read, whatever it runs (ADR-0129 D3 hard denial):
  * the well-known secret locations and the user's other agent state under the home
  * (`nativeHomeDeniedReadRoots`, the same list that keeps a toolchain root from reopening them),
- * plus Keiko's own state directory (gateway credentials, vault, the Activity Log).
+ * plus Keiko's own state directory (gateway credentials, vault, the Activity Log) and its other data
+ * folders (the UI data with its database and memory, a configured memory folder). A data folder
+ * inside the workspace, such as a project's own `.keiko`, is denied again after the workspace's
+ * re-allow (#4847); a folder that does not exist yet has nothing to read.
  */
 function nativeDeniedReadRoots(runtimeStateRoot: string): readonly string[] {
-  return [...nativeHomeDeniedReadRoots(homedir()), realpathSync(runtimeStateRoot)];
+  const data = keikoDataFolders()
+    .filter((folder) => existsSync(folder))
+    .map((folder) => realpathSync(folder));
+  return [
+    ...nativeHomeDeniedReadRoots(homedir()),
+    ...new Set([realpathSync(runtimeStateRoot), ...data]),
+  ];
 }
 
 /**

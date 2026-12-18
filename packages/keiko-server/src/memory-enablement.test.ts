@@ -8,6 +8,7 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import { mockRequest, mockResponse } from "./_support.js";
+import { isMemoriaVivaOffered } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { buildUiHandlerDeps } from "./deps.js";
 import {
   handleGetMemoryEnablement,
@@ -17,6 +18,7 @@ import {
   memoryEnablement,
   memoryLearningState,
   memoryTurnEnabled,
+  memoryEffectivelyEnabled,
   resolveMemoryOperatorSwitch,
 } from "./memory-enablement.js";
 import {
@@ -73,9 +75,11 @@ function writeOrdinaryHistory(deps: ReturnType<typeof buildUiHandlerDeps>): void
   });
 }
 
+// The tests below prove the person's and the operator's decisions with MemoriaViva offered; the
+// release default without an operator value is proved on its own.
 function start(
   dir: string,
-  value?: string,
+  value: string | undefined = "on",
 ): {
   readonly deps: ReturnType<typeof buildUiHandlerDeps>;
   readonly log: ReturnType<typeof createBufferedServerLogSink>;
@@ -107,7 +111,7 @@ function codingProjectMemory(
 
 describe("memory enablement", () => {
   it.each([
-    [undefined, "on"],
+    [undefined, "off"],
     [" ON ", "on"],
     [" OFF ", "off"],
     ["", "invalid"],
@@ -157,6 +161,36 @@ describe("memory enablement", () => {
       expect(memoryLearningState(on.deps)).toBe("on");
     } finally {
       for (const { deps } of [off, invalid, on]) deps.store.close();
+    }
+  });
+
+  // Owner decision 2026-12-18 (#4846): while the release does not offer MemoriaViva, no path recalls
+  // or learns memory without an operator value, also for a person who had allowed it earlier.
+  it("keeps memory off on every path while the release does not offer MemoriaViva", async () => {
+    expect(isMemoriaVivaOffered()).toBe(false);
+    const dir = stateDirectory();
+    const deps = buildUiHandlerDeps({
+      env: { KEIKO_STATE_DIR: dir, KEIKO_OS_KEYCHAIN: "off" },
+      uiDbPath: join(dir, "ui.sqlite"),
+      evidenceDir: join(dir, "evidence"),
+      configPath: undefined,
+      activityLog: createBufferedServerLogSink(),
+    });
+    try {
+      withMemoryAllowed(deps.store);
+      const coding = codingProjectMemory(deps);
+      expect(handleGetMemoryEnablement(enablementRequest(), deps).body).toMatchObject({
+        operator: "off",
+        person: true,
+        effective: false,
+        decidedBy: "operator",
+      });
+      expect(memoryEffectivelyEnabled(deps)).toBe(false);
+      expect(memoryTurnEnabled(deps, { enabled: true })).toBe(false);
+      expect(coding.isEnabled?.()).toBe(false);
+      expect(memoryLearningState(deps)).toBe("off");
+    } finally {
+      await deps.dispose?.();
     }
   });
 

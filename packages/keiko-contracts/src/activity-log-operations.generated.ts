@@ -61709,6 +61709,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "denied-locus",
           "program-folder-launch",
           "installation-payload",
+          "keiko-data-folder",
           "installation-name-unresolvable",
           "ordinary-root-unavailable",
           "ordinary-root-identity",

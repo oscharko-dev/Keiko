@@ -1,0 +1,556 @@
+{
+  "schemaVersion": 1,
+  "labVersion": "1",
+  "note": "All-round release lab (#4857) journey catalogue. Coverage is counted in user goals. A journey without cases is a named gap. userFindings lists the public issue numbers whose regression case belongs to the journey.",
+  "journeys": [
+    {
+      "id": "J01",
+      "goal": "Start Keiko and connect the browser in one click",
+      "surface": "start",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "release-smoke.spec.ts",
+          "title": "connects through the native handoff in one click without a code dialog @smoke"
+        },
+        {
+          "spec": "paired-browser.spec.ts",
+          "title": "loads the workspace after launcher pairing @smoke"
+        }
+      ],
+      "userFindings": []
+    },
+    {
+      "id": "J02",
+      "goal": "A fresh install shows friendly first-run hints, never red errors",
+      "surface": "start",
+      "status": "gap",
+      "cases": [],
+      "userFindings": []
+    },
+    {
+      "id": "J03",
+      "goal": "Connect a model gateway and activate a model in the interface",
+      "surface": "model",
+      "status": "gap",
+      "cases": [],
+      "userFindings": []
+    },
+    {
+      "id": "J04",
+      "goal": "An activated model is restored after a restart; Deactivate discards it",
+      "surface": "model",
+      "status": "gap",
+      "cases": [],
+      "userFindings": []
+    },
+    {
+      "id": "J05",
+      "goal": "Send a chat message and get a streamed, persisted reply",
+      "surface": "chat",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "chat-send.smoke.spec.ts",
+          "title": "sends a chat message and streams a persisted assistant reply @smoke"
+        }
+      ],
+      "userFindings": []
+    },
+    {
+      "id": "J06",
+      "goal": "Stop a running answer and send again",
+      "surface": "chat",
+      "status": "gap",
+      "cases": [],
+      "userFindings": []
+    },
+    {
+      "id": "J07",
+      "goal": "Attach every document format; images need an image model; SVG goes as text",
+      "surface": "chat",
+      "status": "partial",
+      "cases": [
+        {
+          "spec": "chat-send.smoke.spec.ts",
+          "title": "scrolls and searches twelve models while offering attachments to text-only models @smoke"
+        },
+        {
+          "spec": "pdfjs-legacy-runtime.smoke.spec.ts",
+          "title": "@smoke PDF.js legacy main and worker parse a real PDF without new host APIs"
+        }
+      ],
+      "userFindings": [],
+      "gap": "Only text and PDF paths are exercised; docx, xlsx, pptx, images and SVG are not."
+    },
+    {
+      "id": "J08",
+      "goal": "The answer comes in the language of the question",
+      "surface": "chat",
+      "status": "gap",
+      "cases": [],
+      "userFindings": []
+    },
+    {
+      "id": "J09",
+      "goal": "Code, SQL and pasted prompts survive the composer unchanged",
+      "surface": "chat",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "chat-send.smoke.spec.ts",
+          "title": "preserves typed SQL, globs, arithmetic and inline code in the persisted prompt @smoke"
+        },
+        {
+          "spec": "chat-send.smoke.spec.ts",
+          "title": "preserves literal pasted prompts through the gateway and shows keyboard focus @smoke"
+        },
+        {
+          "spec": "chat-send.smoke.spec.ts",
+          "title": "detects pasted code, preserves the sent code block and compacts the conversation @smoke"
+        }
+      ],
+      "userFindings": []
+    },
+    {
+      "id": "J10",
+      "goal": "Private skills: create, apply, export and reimport",
+      "surface": "chat",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "chat-send.smoke.spec.ts",
+          "title": "creates, reviews, exports and reimports a private skill without automatic activation @smoke"
+        },
+        {
+          "spec": "chat-send.smoke.spec.ts",
+          "title": "applies a selected private skill once across compaction and reload, then removes it @smoke"
+        }
+      ],
+      "userFindings": []
+    },
+    {
+      "id": "J11",
+      "goal": "Move chats to Deleted and purge them after confirmation",
+      "surface": "chat",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "chat-send.smoke.spec.ts",
+          "title": "moves selected chats to Deleted, then purges them only after confirmation @smoke"
+        }
+      ],
+      "userFindings": []
+    },
+    {
+      "id": "J12",
+      "goal": "A saved chat and its content come back after a reload",
+      "surface": "chat",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "release-smoke.spec.ts",
+          "title": "restores the saved chat and its content after reloading @smoke"
+        }
+      ],
+      "userFindings": [4418]
+    },
+    {
+      "id": "J13",
+      "goal": "A slow or overloaded gateway: calm waiting, speed indicator, overload notice",
+      "surface": "chat",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "slow-gateway-waiting.spec.ts",
+          "title": "waits calmly for a slow first token, then shows the slow model's speed"
+        },
+        {
+          "spec": "slow-gateway-waiting.spec.ts",
+          "title": "says at once that Keiko keeps trying while the gateway is overloaded"
+        }
+      ],
+      "userFindings": []
+    },
+    {
+      "id": "J14",
+      "goal": "A long conversation is compacted visibly, never silently",
+      "surface": "chat",
+      "status": "partial",
+      "cases": [
+        {
+          "spec": "chat-send.smoke.spec.ts",
+          "title": "detects pasted code, preserves the sent code block and compacts the conversation @smoke"
+        }
+      ],
+      "userFindings": [],
+      "gap": "Compaction is asserted only for pasted code, not for a long conversation reaching the context window."
+    },
+    {
+      "id": "J15",
+      "goal": "Files: browse, open in the editor, edit, save, resolve a conflict",
+      "surface": "files",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "release-smoke.spec.ts",
+          "title": "files editor opens, edits, saves, conflicts, reloads, and closes @smoke"
+        },
+        {
+          "spec": "chat-scope-narrowing.smoke.spec.ts",
+          "title": "Files navigation follows each visible selection and discards restored folder pins @smoke"
+        }
+      ],
+      "userFindings": []
+    },
+    {
+      "id": "J16",
+      "goal": "Bind a Files selection or folder as a chat grounding source and get answers from its documents",
+      "surface": "files",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "release-smoke.spec.ts",
+          "title": "chat window renders a bound Files grounding source and enforces the 16-source cap @smoke"
+        },
+        {
+          "spec": "user-findings.spec.ts",
+          "title": "uf-4757 a connected folder that holds only a PDF answers from the PDF's text @smoke"
+        }
+      ],
+      "userFindings": [4757]
+    },
+    {
+      "id": "J17",
+      "goal": "Create a Knowledge Pod by name, add documents and index them",
+      "surface": "pods",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "local-knowledge-regression.spec.ts",
+          "title": "creates a Knowledge Pod from its name with the normal model-use policy"
+        },
+        {
+          "spec": "local-knowledge-regression.spec.ts",
+          "title": "keeps document selection and indexing bound to the newly created Knowledge Pod"
+        }
+      ],
+      "userFindings": []
+    },
+    {
+      "id": "J18",
+      "goal": "Ask a Pod and get an answer with sources",
+      "surface": "pods",
+      "status": "partial",
+      "cases": [
+        {
+          "spec": "atlassian-connectors-2246.smoke.spec.ts",
+          "title": "grounded ask cites synced connector content"
+        },
+        {
+          "spec": "local-knowledge-regression.spec.ts",
+          "title": "runs the persistent Local Knowledge regression plan"
+        }
+      ],
+      "userFindings": [4443],
+      "gap": "Local-file Pods answer only in the nightly regression plan; no Tier 1 case asks a local Pod."
+    },
+    {
+      "id": "J19",
+      "goal": "A file that fails to index is shown truthfully and coverage is not overstated",
+      "surface": "pods",
+      "status": "partial",
+      "cases": [
+        {
+          "spec": "local-knowledge-regression.spec.ts",
+          "title": "runs the persistent Local Knowledge regression plan"
+        }
+      ],
+      "userFindings": [4442],
+      "gap": "Asserted only in the nightly regression plan."
+    },
+    {
+      "id": "J20",
+      "goal": "Jira Pod: connect, sync, ask in Chat, draft a change with approval",
+      "surface": "pods",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "jira-chat-4081.spec.ts",
+          "title": "ordinary Chat restores a pending approval and completed receipt without duplicate writes"
+        },
+        {
+          "spec": "atlassian-connectors-2245.smoke.spec.ts",
+          "title": "setup → verify → scope → sync → status → approval"
+        }
+      ],
+      "userFindings": [4421]
+    },
+    {
+      "id": "J21",
+      "goal": "GitHub Pod: connect, sync, ask in Chat, open a review card",
+      "surface": "pods",
+      "status": "gap",
+      "cases": [],
+      "userFindings": []
+    },
+    {
+      "id": "J22",
+      "goal": "Open a Coding Workbench and choose repository and work location",
+      "surface": "coding",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "release-smoke.spec.ts",
+          "title": "coding workbench opens its per-window repository selector @smoke"
+        },
+        {
+          "spec": "coding-workbench-1990.spec.ts",
+          "title": "opens a live Coding Workbench and starts a server-bound run @smoke"
+        },
+        {
+          "spec": "coding-workbench-windows-4068.spec.ts",
+          "title": "offers only a new worktree where the runtime confines no checkout @smoke"
+        }
+      ],
+      "userFindings": []
+    },
+    {
+      "id": "J23",
+      "goal": "A Coding run in Ask for approval asks once per action",
+      "surface": "coding",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "coding-workbench-1991.spec.ts",
+          "title": "governed-assist authority is server-capped rather than fixture-projected @smoke"
+        },
+        {
+          "spec": "coding-workbench-1992.spec.ts",
+          "title": "live pending approval exposes bounded facts and one-time decision controls @smoke"
+        }
+      ],
+      "userFindings": []
+    },
+    {
+      "id": "J24",
+      "goal": "A Coding run in Supervised and Full access completes with a reviewable diff",
+      "surface": "coding",
+      "status": "partial",
+      "cases": [
+        {
+          "spec": "coding-issue-delivery.spec.ts",
+          "title": "#3387 @coding-issue-delivery actual issue to reviewed draft PR in ${mode}"
+        }
+      ],
+      "userFindings": [],
+      "gap": "Covered only in nightly hermetic delivery suites, not through the Workbench UI in all three modes."
+    },
+    {
+      "id": "J25",
+      "goal": "Each tool row opens to its input, output, diff and error",
+      "surface": "coding",
+      "status": "gap",
+      "cases": [],
+      "userFindings": []
+    },
+    {
+      "id": "J26",
+      "goal": "Stop, recover and retry a Coding run",
+      "surface": "coding",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "coding-workbench-1994.spec.ts",
+          "title": "stop, recovery acknowledgement, and fresh retry follow server lifecycle truth @smoke"
+        }
+      ],
+      "userFindings": [4630]
+    },
+    {
+      "id": "J27",
+      "goal": "A run waiting for an MCP server says so calmly",
+      "surface": "coding",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "coding-workbench-1994.spec.ts",
+          "title": "says calmly that the run waits for a selected MCP server to start"
+        }
+      ],
+      "userFindings": []
+    },
+    {
+      "id": "J28",
+      "goal": "Five Chats and five Workbenches open; the sixth explains itself",
+      "surface": "limits",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "parallel-sessions-limit.spec.ts",
+          "title": "opens up to five Coding Workbenches and explains the sixth @smoke"
+        },
+        {
+          "spec": "parallel-sessions-limit.spec.ts",
+          "title": "opens up to five chats and offers to close one for the sixth @smoke"
+        }
+      ],
+      "userFindings": []
+    },
+    {
+      "id": "J29",
+      "goal": "Add and check an MCP server in Settings and set its tool policy",
+      "surface": "settings",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "mcp-central-settings.spec.ts",
+          "title": "central MCP settings preserve tool policy and lifecycle through real stdio @smoke"
+        },
+        {
+          "spec": "mcp-central-settings.spec.ts",
+          "title": "German MCP setup checks a JSONC batch and confirms with the keyboard @smoke"
+        }
+      ],
+      "userFindings": []
+    },
+    {
+      "id": "J30",
+      "goal": "Switch interface language and theme; both themes stay accessible",
+      "surface": "settings",
+      "status": "partial",
+      "cases": [
+        {
+          "spec": "a11y.smoke.spec.ts",
+          "title": "${surface.label} has no serious/critical axe violations — ${theme} theme @smoke"
+        },
+        {
+          "spec": "update-ui-1696.spec.ts",
+          "title": "keeps English and German update controls, focus, and live semantics in parity"
+        }
+      ],
+      "userFindings": [],
+      "gap": "Theme and update controls are covered; switching the interface language end to end is not."
+    },
+    {
+      "id": "J31",
+      "goal": "See an update, install it and restart into the new version",
+      "surface": "update",
+      "status": "partial",
+      "cases": [
+        {
+          "spec": "update-ui-1696.spec.ts",
+          "title": "@real-bff-outage preserves accepted update progress and reconnects to durable recovery-required state"
+        }
+      ],
+      "userFindings": [],
+      "gap": "Runs against the development runner; no update from the previous release of the installed artifact."
+    },
+    {
+      "id": "J32",
+      "goal": "Export a support report and analyze it",
+      "surface": "support",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "support-report-download.spec.ts",
+          "title": "clicks, saves and strictly analyzes repeated and regenerated causal reports @smoke"
+        }
+      ],
+      "userFindings": []
+    },
+    {
+      "id": "J33",
+      "goal": "Recover from a failed start in the browser",
+      "surface": "start",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "boot-recovery-3187.spec.ts",
+          "title": "Issue #3187 exposes an accessible boot recovery after watchdog exhaustion"
+        }
+      ],
+      "userFindings": [4447]
+    },
+    {
+      "id": "J34",
+      "goal": "The open Chat survives a long idle period and a browser reconnect",
+      "surface": "start",
+      "status": "gap",
+      "cases": [],
+      "userFindings": [4620]
+    },
+    {
+      "id": "J35",
+      "goal": "Talk to Keiko by voice: dictation, dialogue, read-aloud",
+      "surface": "voice",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "voice-dictation.smoke.spec.ts",
+          "title": "composer dictation @smoke — stop inserts into the editable draft (AC2/AC3)"
+        },
+        {
+          "spec": "voice-dialogue.smoke.spec.ts",
+          "title": "voice dialogue @smoke — Realtime WebRTC uses canonical chat turns (AC1/AC2/AC3)"
+        }
+      ],
+      "userFindings": []
+    },
+    {
+      "id": "J36",
+      "goal": "Edit code in the Editor with tabs, diagnostics, formatting and history",
+      "surface": "editor",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "release-smoke.spec.ts",
+          "title": "editor presents the VS Code-feeling UX surface: status bar, tabs, cursor, command palette @smoke"
+        },
+        {
+          "spec": "release-smoke.spec.ts",
+          "title": "editor surfaces diagnostics and hover from the governed language service @smoke"
+        },
+        {
+          "spec": "editor-baseline-1377.spec.ts",
+          "title": "a. opens a file from the project tree into an active editor"
+        }
+      ],
+      "userFindings": []
+    },
+    {
+      "id": "J37",
+      "goal": "Review, stage, commit, sync and publish with the Git client",
+      "surface": "git",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "git-changes-view-1575.spec.ts",
+          "title": "Issue #1575 — Git Changes view renders all six file states against a real git fixture"
+        },
+        {
+          "spec": "release-smoke.spec.ts",
+          "title": "governed Git action-sheet endpoint is wired, CSRF-protected, and returns the contract shape @smoke"
+        }
+      ],
+      "userFindings": [4444, 4445]
+    },
+    {
+      "id": "J38",
+      "goal": "Windows keep their arrangement and stay readable when the browser window changes",
+      "surface": "workspace",
+      "status": "covered",
+      "cases": [
+        {
+          "spec": "chat-window-resize-2133.spec.ts",
+          "title": "browser resize keeps the complete shell fitted with Settings open (#4184)"
+        },
+        {
+          "spec": "window-header-fit.smoke.spec.ts",
+          "title": "window header @smoke — titles stay readable and the window buttons stay inside the frame"
+        }
+      ],
+      "userFindings": [4587, 4756]
+    }
+  ]
+}

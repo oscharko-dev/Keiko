@@ -5,8 +5,9 @@
 // literal.
 import { realpathSync } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { isAbsolute, relative } from "node:path";
 import { containsPath } from "@oscharko-dev/keiko-git";
+import { keikoDataFolders } from "./keiko-data-folders.js";
 
 export const PROGRAM_FOLDER_LAUNCH_ENV = "KEIKO_LAUNCH_FROM_PROGRAM_FOLDER";
 
@@ -101,7 +102,7 @@ export function insideProgramFolder(
 
 /** Why a path inside Keiko's own installation is refused: a closed value, never the path. */
 export type InstallationDenialCause =
-  "program-folder" | "installation-payload" | "unresolvable-name";
+  "program-folder" | "installation-payload" | "keiko-data-folder" | "unresolvable-name";
 
 // The operating system's name of a path, asked at most once per judgement and only when a check
 // reaches it: the layout checks answer first, and the program-folder and payload checks of one
@@ -201,7 +202,26 @@ export function installationDenialCause(
   launchDirectory: string = process.cwd(),
 ): InstallationDenialCause | undefined {
   const name = lazySystemName(path);
-  return programFolderDenial(path, env, launchDirectory, name) ?? payloadDenial(path, name);
+  return (
+    programFolderDenial(path, env, launchDirectory, name) ??
+    payloadDenial(path, name) ??
+    dataFolderDenial(path, name)
+  );
+}
+
+// Keiko's own data folders (runtime state, UI data, memory) refuse a root that is one of them, lies
+// inside one, or holds one (#4847). Compared by spelling and, for a path that exists, by the name
+// the operating system gives it.
+function dataFolderDenial(
+  path: string,
+  name: () => SystemName,
+): InstallationDenialCause | undefined {
+  if (!isAbsolute(path)) return undefined;
+  if (overlapsKeikoDataFolder(path, undefined)) return "keiko-data-folder";
+  const resolved = name();
+  if (resolved.kind === "failed") return "unresolvable-name";
+  const systemPath = resolved.kind === "named" ? resolved.name : undefined;
+  return overlapsKeikoDataFolder(path, systemPath) ? "keiko-data-folder" : undefined;
 }
 
 /**
@@ -215,22 +235,139 @@ export async function installationDenialCauseAsync(
   env: Readonly<Record<string, string | undefined>> = process.env,
   launchDirectory: string = process.cwd(),
 ): Promise<InstallationDenialCause | undefined> {
-  const asked = { name: false };
-  const lexical = (): SystemName => {
-    asked.name = true;
-    return { kind: "missing" };
-  };
   const folder = launchedFromProgramFolder(env)
     ? await launchDirectoryNameAsync(launchDirectory)
     : launchDirectory;
-  const folderOf = (): string => folder;
-  const first =
-    programFolderDenial(path, env, launchDirectory, lexical, folderOf) ??
-    payloadDenial(path, lexical);
-  if (first !== undefined || !asked.name) return first;
+  const judge = (name: () => SystemName): InstallationDenialCause | undefined =>
+    programFolderDenial(path, env, launchDirectory, name, () => folder) ??
+    payloadDenial(path, name);
+  const lexical = judge(() => ({ kind: "missing" }));
+  if (lexical !== undefined || !isAbsolute(path)) return lexical;
+  // Resolved first, so the causes come in the synchronous order: program folder, payload, data.
   const resolved = await resolveSystemNameAsync(path);
-  const name = (): SystemName => resolved;
+  return judge(() => resolved) ?? (await dataFolderDenialAsync(path, resolved));
+}
+
+// The data-folder rule once the path's own system name is known: an unresolvable name is refused.
+async function dataFolderDenialAsync(
+  path: string,
+  resolved: SystemName,
+): Promise<InstallationDenialCause | undefined> {
+  if (await overlapsKeikoDataFolderAsync(path, undefined)) return "keiko-data-folder";
+  if (resolved.kind === "failed") return "unresolvable-name";
+  const systemPath = resolved.kind === "named" ? resolved.name : undefined;
+  return (await overlapsKeikoDataFolderAsync(path, systemPath)) ? "keiko-data-folder" : undefined;
+}
+
+// A data folder's operating-system name (links followed, Windows short names written out), kept
+// per folder once resolved. A folder that does not exist yet, or cannot be resolved, keeps its
+// spelling, uncached, so the name is asked again later; the lexical comparison still applies, so
+// this never admits a path.
+const dataFolderNames = new Map<string, string>();
+
+function rememberedName(folder: string, resolved: SystemName): string {
+  if (resolved.kind !== "named") return folder;
+  dataFolderNames.set(folder, resolved.name);
+  return resolved.name;
+}
+
+function folderSystemName(folder: string): string {
+  return dataFolderNames.get(folder) ?? rememberedName(folder, resolveSystemName(folder));
+}
+
+async function folderSystemNameAsync(folder: string): Promise<string> {
   return (
-    programFolderDenial(path, env, launchDirectory, name, folderOf) ?? payloadDenial(path, name)
+    dataFolderNames.get(folder) ?? rememberedName(folder, await resolveSystemNameAsync(folder))
+  );
+}
+
+// A data folder that lies in a `.keiko` folder below a folder is the designed layout of a Keiko
+// started there (`keiko start` keeps `<start folder>/.keiko`, also in a package of a larger
+// repository): the folder stays the person's project, and `.keiko` itself stays refused by the
+// sensitive-path deny list for every read, write and tool, and by the native kernel profile for
+// every command (#4847). The `.keiko` segment must be spelled exactly, except on Windows, whose
+// volumes ignore case.
+function inKeikoRuntimeRoot(folder: string, holder: string): boolean {
+  return relative(holder, folder)
+    .split(/[\\/]/u)
+    .some((segment) =>
+      process.platform === "win32" ? segment.toLowerCase() === ".keiko" : segment === ".keiko",
+    );
+}
+
+function overlaps(folder: string, path: string): boolean {
+  if (containsPath(folder, path)) return true;
+  return containsPath(path, folder) && !inKeikoRuntimeRoot(folder, path);
+}
+
+/**
+ * Whether an absolute path is one of Keiko's data folders, lies inside one, or contains one. Both
+ * the given spellings and the operating system's names are compared; `pathName` is the path's own
+ * system name when the caller has one. A relative path is not judged: it belongs to a root that was
+ * admitted on its own.
+ */
+export function overlapsKeikoDataFolder(
+  path: string,
+  pathName: string | undefined,
+  folders: readonly string[] = keikoDataFolders(),
+): boolean {
+  if (!isAbsolute(path)) return false;
+  return folders.some((folder) => {
+    if (overlaps(folder, path)) return true;
+    const folderName = folderSystemName(folder);
+    if (folderName !== folder && overlaps(folderName, path)) return true;
+    return pathName !== undefined && pathName !== path && overlaps(folderName, pathName);
+  });
+}
+
+/** `overlapsKeikoDataFolder` for an asynchronous caller: folder names never block the event loop. */
+export async function overlapsKeikoDataFolderAsync(
+  path: string,
+  pathName: string | undefined,
+  folders: readonly string[] = keikoDataFolders(),
+): Promise<boolean> {
+  if (!isAbsolute(path)) return false;
+  const names = await Promise.all(folders.map(folderSystemNameAsync));
+  return folders.some((folder, index) => {
+    const folderName = names[index] ?? folder;
+    if (overlaps(folder, path) || overlaps(folderName, path)) return true;
+    return pathName !== undefined && pathName !== path && overlaps(folderName, pathName);
+  });
+}
+
+/**
+ * Whether an absolute path is one of Keiko's data folders or lies inside one (never "holds one"):
+ * the question for a place a new folder is created in, such as a clone's parent. Links are followed.
+ */
+export async function insideKeikoDataFolderAsync(
+  path: string,
+  folders: readonly string[] = keikoDataFolders(),
+): Promise<boolean> {
+  if (!isAbsolute(path)) return false;
+  // A parent that cannot be resolved is judged by its spelling; the caller's own checks refuse a
+  // parent that does not exist.
+  const resolved = await resolveSystemNameAsync(path);
+  const pathName = resolved.kind === "named" ? resolved.name : path;
+  const names = await Promise.all(folders.map(folderSystemNameAsync));
+  return folders.some((folder, index) => {
+    const folderName = names[index] ?? folder;
+    return [folder, folderName].some(
+      (name) => containsPath(name, path) || containsPath(name, pathName),
+    );
+  });
+}
+
+/**
+ * Whether a folder holds any of Keiko's data folders, its own `.keiko` runtime root included: such a
+ * folder is where Keiko was started, so it is never made the default project by itself, though the
+ * person may still choose it (#4847).
+ */
+export function holdsKeikoDataFolder(
+  path: string,
+  folders: readonly string[] = keikoDataFolders(),
+): boolean {
+  if (!isAbsolute(path)) return false;
+  return folders.some(
+    (folder) => containsPath(path, folder) || containsPath(path, folderSystemName(folder)),
   );
 }

@@ -27,6 +27,11 @@ export interface AppWindow {
     readonly h: number;
   };
   readonly zoom?: number;
+  /**
+   * Set only in the stored layout: the canvas size this frame was placed on. The shown frame is
+   * derived from it for the current canvas (see hooks/workspaceArrangement.ts).
+   */
+  readonly canvas?: CanvasSize;
 }
 
 export interface Connection {
@@ -60,6 +65,12 @@ export interface View {
 export interface SnapPrev {
   readonly x: number;
   readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+/** The size of the canvas a window frame was placed on; see hooks/workspaceArrangement.ts. */
+export interface CanvasSize {
   readonly w: number;
   readonly h: number;
 }

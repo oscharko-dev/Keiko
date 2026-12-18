@@ -2871,8 +2871,15 @@ function samePath(a, b) {
   return [...left].some((candidate) => right.has(candidate));
 }
 
-async function assertUiLaunchProject(baseUrl, tmp, uiFetch) {
-  const expectedProjectPath = realpathSync(tmp);
+/**
+ * The npm folder holds Keiko's own `.keiko`, so `keiko ui` started there must not offer it as a
+ * project: Keiko never works inside its own data folders (#4847).
+ */
+async function assertUiLaunchFolderNotPreselected(baseUrl, tmp, uiFetch) {
+  const launchFolder = realpathSync(tmp);
+  if (!existsSync(join(launchFolder, ".keiko"))) {
+    throw smokeGateFailure("keiko ui started in the npm folder but created no .keiko there");
+  }
   const projectsRes = await uiFetch(`${baseUrl}/api/projects`);
   if (!projectsRes.ok) {
     throw smokeGateFailure(
@@ -2880,14 +2887,33 @@ async function assertUiLaunchProject(baseUrl, tmp, uiFetch) {
     );
   }
   const projectsPayload = await projectsRes.json();
-  const launchProject = projectsPayload.projects?.[0];
-  if (!samePath(launchProject?.path, expectedProjectPath)) {
+  if (!Array.isArray(projectsPayload.projects)) {
+    throw smokeGateFailure("keiko ui GET /api/projects returned no project list");
+  }
+  if (projectsPayload.projects.some((project) => samePath(project?.path, launchFolder))) {
+    throw smokeGateFailure("keiko ui preselected the npm folder that holds its own .keiko");
+  }
+}
+
+/**
+ * Without an operator value the installed product offers memory exactly when the release offers
+ * MemoriaViva, through the one decision `isMemoriaVivaOffered()` (#4846).
+ */
+async function assertInstalledMemoryDefault(baseUrl, uiFetch) {
+  const res = await uiFetch(`${baseUrl}/api/memory/enablement`);
+  if (!res.ok) {
     throw smokeGateFailure(
-      `keiko ui did not select launch cwd; first project was ${String(launchProject?.path)}`,
+      `keiko ui GET /api/memory/enablement exited with HTTP ${String(res.status)}`,
     );
   }
-  if (launchProject.available !== true) {
-    throw smokeGateFailure("keiko ui launch cwd project is not available");
+  const state = await res.json();
+  // Loaded here only: staging a release root must not need the built workspace packages.
+  const { isMemoriaVivaOffered } = await import("@oscharko-dev/keiko-contracts/bff-wire");
+  const expected = isMemoriaVivaOffered() ? "on" : "off";
+  if (state?.operator !== expected || (expected === "off" && state.effective !== false)) {
+    throw smokeGateFailure(
+      `keiko ui memory default is operator=${String(state?.operator)} effective=${String(state?.effective)}, expected operator=${expected}`,
+    );
   }
 }
 
@@ -2932,10 +2958,15 @@ export async function assertPackagedUi(tmp) {
   // The browser API answers a paired person only (ADR-0141). The smoke pairs the way the launcher
   // does: it hands the server a one-process pairing secret on stdin and redeems an attestation.
   const pairingSecret = randomBytes(32).toString("hex");
+  // The packaged checks prove the defaults: Keiko's data in the launch folder and no operator
+  // memory value, whatever the shell running the smoke has set.
+  const inherited = { ...process.env };
+  delete inherited.KEIKO_MEMORY;
+  delete inherited.KEIKO_STATE_DIR;
   const child = spawn(process.execPath, [bin, "ui", "--port", String(port)], {
     cwd: tmp,
     env: {
-      ...process.env,
+      ...inherited,
       KEIKO_OS_KEYCHAIN: "off",
       [LAUNCHER_SECRET_CHANNEL_ENV]: LAUNCHER_SECRET_STDIN_CHANNEL,
     },
@@ -2948,7 +2979,8 @@ export async function assertPackagedUi(tmp) {
   try {
     await waitForHealth(baseUrl, child, stdoutChunks, stderrChunks);
     const uiFetch = await pairedSmokeFetch(baseUrl, pairingSecret, mintAttestation);
-    await assertUiLaunchProject(baseUrl, tmp, uiFetch);
+    await assertUiLaunchFolderNotPreselected(baseUrl, tmp, uiFetch);
+    await assertInstalledMemoryDefault(baseUrl, uiFetch);
     await assertQiRouteReachable(baseUrl, uiFetch);
     await assertRepositoryPickerSearchRebasesNestedRepo(baseUrl, tmp, uiFetch);
     const home = await globalThis.fetch(`${baseUrl}/`);

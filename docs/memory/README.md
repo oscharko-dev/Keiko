@@ -326,8 +326,11 @@ case differences. An empty or invalid value disables memory and logs a warning w
 value; it is no decision to switch memory off, so learning that waits keeps waiting until the value
 is corrected, and only `off` suppresses it. What you write while the value is invalid is not
 learned. The Activity Log operation `memory.switch.operator.resolved` records the effective startup
-setting. With the variable unset or set to `on`, the person's **Allow memory** switch and the Chat's
-own setting still apply. **Allow memory** is off until it is switched on, and since 1.5.18 the
+setting. Since 1.5.19 an unset variable follows whether the release offers MemoriaViva at all
+(`isMemoriaVivaOffered()` in `keiko-contracts`, owner decision 2026-12-18, #4846): while MemoriaViva
+is hidden, an unset variable switches memory off on every path, even for a person who allowed it
+before, and stored memory stays untouched. Set to `on`, which is how labs and fixtures offer memory,
+the person's **Allow memory** switch and the Chat's own setting still apply. **Allow memory** is off until it is switched on, and since 1.5.18 the
 interface offers no way to switch it on: while memory is off, the rail button, the Chat controls and
 the MemoriaViva command are not shown. Someone whose memory is on keeps them and can switch it off.
 `PUT /api/memory/enablement` with an authorized app session still sets either state. So a new or
@@ -352,7 +355,7 @@ the first prompt returns its receipt. The Activity Log records memory admission 
 | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | `KEIKO_MEMORY_DIR`                                  | Vault directory (absolute path)                                                                                      | `<KEIKO_STATE_DIR>/memory`, else `~/.keiko/memory` |
 | `KEIKO_MEMORY_KEY`                                  | Vault key, base64 of 32 bytes; wins over Keychain and key file                                                       | unset                                              |
-| `KEIKO_MEMORY`                                      | Deployment-wide recall and learning ceiling. `off` and invalid values disable both.                                  | unset (permits the existing opt-in)                |
+| `KEIKO_MEMORY`                                      | Deployment-wide recall and learning ceiling. `off` and invalid values disable both.                                  | unset (off while MemoriaViva is hidden)            |
 | `KEIKO_MEMORY_LEARNING_IDLE_MS`                     | Pause before a learning pass, 0 to 3,600,000; invalid is ignored                                                     | 15000                                              |
 | `KEIKO_MEMORY_SALIENCE_MODEL_ID`                    | Model that extracts facts                                                                                            | the chat's selected model                          |
 | `KEIKO_MEMORY_FUSION`                               | `weighted-sum` replaces reciprocal rank fusion                                                                       | reciprocal rank fusion                             |

@@ -213,9 +213,11 @@ describe("portable release-trust workflow", () => {
       contents: "read",
     });
     const linuxEnvironment = workflowJob("stage-linux-production").environment;
-    expect(valueForRef(linuxEnvironment, "refs/tags/v1.0.0")).toBe("portable-release-signing");
+    expect(valueForRef(linuxEnvironment.name, "refs/tags/v1.0.0")).toBe("portable-release-signing");
     // A rehearsal must not wait on, or reach into, the signing environment.
-    expect(valueForRef(linuxEnvironment, "refs/heads/dev")).toBe("portable-release-rehearsal");
+    expect(valueForRef(linuxEnvironment.name, "refs/heads/dev")).toBe("portable-release-rehearsal");
+    // Only the stable-tag build records a deployment; a dev rehearsal publishes nothing.
+    expect(linuxEnvironment.deployment).toBe("${{ github.ref != 'refs/heads/dev' }}");
     // The planner reads the release state but has no write authority.
     const readiness = workflowJob("rehearsal-readiness");
     expect(readiness.environment).toBeUndefined();

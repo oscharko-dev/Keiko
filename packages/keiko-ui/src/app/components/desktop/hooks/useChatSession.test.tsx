@@ -105,6 +105,14 @@ const runSummaryModule = vi.hoisted(() => {
   return { loads: 0, delayLoad: false, loading, finishLoad };
 });
 
+// MemoriaViva is hidden from the interface (#4846); memory requests are tested as if it were
+// offered, and the hidden case is proven explicitly.
+const interfaceOffer = vi.hoisted(() => ({ memory: true }));
+vi.mock("../windows/interfaceOffer", async (original) => ({
+  ...(await original<typeof import("../windows/interfaceOffer")>()),
+  isMemoryInterfaceOffered: (): boolean => interfaceOffer.memory,
+}));
+
 vi.mock("@/lib/run-summary", async (original) => {
   runSummaryModule.loads += 1;
   if (runSummaryModule.delayLoad) await runSummaryModule.loading;
@@ -172,6 +180,7 @@ vi.mock("@/lib/chat-draft-api", () => ({
 }));
 
 afterEach(() => {
+  interfaceOffer.memory = true;
   clearChatScopeTransitions("chat-1");
   vi.useRealTimers();
   clearCanonicalVoicePageOutboxForTests();
@@ -4722,6 +4731,30 @@ describe("useChatSession sendMessage — grounded attachment guard", () => {
   // (server returning the {chat, messages} delta so the client applies it locally with zero
   // refetch) is a cross-package follow-up in keiko-server/keiko-contracts; this pins the client
   // never regresses to more than one of each per grounded turn.
+  it("asks for no memory while the interface does not offer MemoriaViva (#4846)", async () => {
+    interfaceOffer.memory = false;
+    const { result } = await setupGroundedSession();
+    // A chat restored with memory on: the person could neither see it working nor switch it off.
+    act(() => {
+      result.current.setMemoryEnabled(true);
+    });
+    vi.mocked(askGrounded).mockResolvedValue({
+      answer: "grounded reply",
+      citations: [],
+    } as unknown as Awaited<ReturnType<typeof askGrounded>>);
+    act(() => {
+      result.current.setDraft("Summarise the repo.");
+    });
+    await act(async () => {
+      await result.current.sendMessage();
+    });
+
+    expect(askGrounded).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(askGrounded).mock.calls[0]?.[0]).toMatchObject({
+      memory: { enabled: false, budgetTokens: 1200 },
+    });
+  });
+
   it("issues exactly one messages fetch and one chats fetch per grounded turn", async () => {
     const { result } = await setupGroundedSession();
 

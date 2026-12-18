@@ -234,7 +234,7 @@ jobs:
     # A rehearsal never enters the signing environment: every protection rule must pass before a job
     # referencing an environment gets a runner, so a stable-tag policy or a required approval there
     # would stall each dev push, and a credential provisioned there must stay out of its reach.
-    environment: ${{ github.ref == 'refs/heads/dev' && 'portable-release-rehearsal' || 'portable-release-signing' }}
+    environment: { name: "${{ github.ref == 'refs/heads/dev' && 'portable-release-rehearsal' || 'portable-release-signing' }}", deployment: "${{ github.ref != 'refs/heads/dev' }}" }
     permissions:
       contents: read
       id-token: write

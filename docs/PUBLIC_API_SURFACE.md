@@ -1,4 +1,4 @@
-# Public API surface — 1.5.18
+# Public API surface — 1.5.19
 
 This document summarizes the current approved customer-facing surface for
 `@oscharko-dev/keiko`. It is current-state only: the heading names the product version whose surface
@@ -103,6 +103,13 @@ existing `runtime/coding-app-session` path re-exports the same functions and con
 fragments still return `undefined`; unexpected decoder faults reach the existing body-free client
 diagnostic boundary. This internal leaf is not a new root product API or a pairing authority grant.
 
+In the same way, `runtime/task-workspace-primitives` carries the caller-facing
+`WorkspaceFailureClass` vocabulary with `isWorkspaceFailureClass` and the in-place workspace id
+namespaces with `isInPlaceWorkspaceId`, so desktop startup reads them without loading the
+task-workspace lifecycle, binding and reconciliation validators. The existing
+`runtime/task-workspace` path re-exports the same functions and constants. This internal leaf
+grants no workspace authority and adds no root product API.
+
 ## Version ownership
 
 The single authoritative product version constant is `KEIKO_PRODUCT_VERSION` in
@@ -112,6 +119,11 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 
 ## Stability notes
 
+- 1.5.19: CLI entrypoints are unchanged. `@oscharko-dev/keiko-contracts/bff-wire` adds
+  `isMemoriaVivaOffered()`, the one decision whether the release offers MemoriaViva (#4846), and the
+  workspace refusal reason `keiko-data-folder` (#4847). The internal contracts leaf
+  `runtime/task-workspace-primitives` is new and re-exported unchanged by `runtime/task-workspace`
+  (#4756).
 - 1.5.18: CLI entrypoints are unchanged. `@oscharko-dev/keiko-contracts` adds
   `CODING_APP_SESSION_PAIRING_MAX_AGE_MS`, the shared bound of a launcher pairing link (#4801).
 - 1.5.17: CLI entrypoints and root exports are unchanged. The Coding runtime failure codes in

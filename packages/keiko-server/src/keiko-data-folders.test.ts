@@ -1,0 +1,200 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { pathDenialCause, pathDenialCauseAsync } from "./files-deny.js";
+import { announceKeikoDataFolders, keikoDataFolders } from "./keiko-data-folders.js";
+import { isDenied } from "@oscharko-dev/keiko-workspace";
+import {
+  holdsKeikoDataFolder,
+  insideKeikoDataFolderAsync,
+  overlapsKeikoDataFolder,
+  overlapsKeikoDataFolderAsync,
+} from "./launch-directory.js";
+import { isRegisteredLocalRoot, keikoOwnRootRefused } from "./task-workspace/canonical-root.js";
+import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
+import { createServerLogger, setServerLogger } from "./observability/index.js";
+
+const roots: string[] = [];
+
+afterEach(() => {
+  announceKeikoDataFolders([]);
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+interface Layout {
+  readonly root: string;
+  readonly install: string;
+  readonly state: string;
+  readonly uiData: string;
+  readonly project: string;
+}
+
+// An npm folder installation: `install/.keiko` is the runtime state, the UI data lives in its own
+// folder, and the person's project sits beside the installation.
+function layout(): Layout {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-data-folders-")));
+  roots.push(root);
+  const install = join(root, "keiko");
+  const state = join(install, ".keiko");
+  const uiData = join(root, "ui-data");
+  const project = join(root, "work", "project");
+  for (const folder of [state, uiData, project]) mkdirSync(folder, { recursive: true });
+  vi.stubEnv("KEIKO_STATE_DIR", state);
+  vi.stubEnv("KEIKO_UI_DATA_DIR", uiData);
+  vi.stubEnv("KEIKO_MEMORY_DIR", "");
+  return { root, install, state, uiData, project };
+}
+
+describe("Keiko's own data folders (#4847)", () => {
+  it("names the runtime state, UI data and memory folders from the environment", () => {
+    const { state, uiData, root } = layout();
+    vi.stubEnv("KEIKO_MEMORY_DIR", join(root, "memory"));
+    expect(keikoDataFolders()).toEqual([state, uiData, join(root, "memory")]);
+  });
+
+  it("falls back to <cwd>/.keiko and ~/.keiko when nothing is configured", () => {
+    const { root } = layout();
+    vi.stubEnv("KEIKO_STATE_DIR", "");
+    vi.stubEnv("KEIKO_UI_DATA_DIR", "");
+    const folders = keikoDataFolders({}, root);
+    expect(folders[0]).toBe(join(root, ".keiko"));
+    expect(folders[1]?.endsWith(".keiko")).toBe(true);
+  });
+
+  it("adds the folders the composition announces, and a new announcement replaces the old", () => {
+    const { root } = layout();
+    announceKeikoDataFolders([join(root, "a"), undefined, "", "relative"]);
+    expect(keikoDataFolders()).toContain(join(root, "a"));
+    expect(keikoDataFolders()).not.toContain("relative");
+    announceKeikoDataFolders([join(root, "b")]);
+    expect(keikoDataFolders()).not.toContain(join(root, "a"));
+    expect(keikoDataFolders()).toContain(join(root, "b"));
+  });
+
+  it("refuses a data folder, a path inside one, and every folder that holds a foreign one", () => {
+    const { root, state, uiData } = layout();
+    for (const path of [state, join(state, "logs"), uiData, join(uiData, "memory"), root]) {
+      expect(overlapsKeikoDataFolder(path, undefined), path).toBe(true);
+      // A `.keiko` segment is already on the deny list; every other spelling is refused here.
+      expect(pathDenialCause(path), path).toBe(
+        path.includes(".keiko") ? "deny-list" : "keiko-data-folder",
+      );
+    }
+  });
+
+  it("keeps a project usable that holds only its own `.keiko` runtime state", () => {
+    // `keiko start` in a project keeps its state in `<project>/.keiko` by default: the project stays
+    // a workspace, while `.keiko` itself stays refused to every read and write.
+    const { install, state } = layout();
+    expect(overlapsKeikoDataFolder(install, undefined)).toBe(false);
+    expect(pathDenialCause(install)).toBeUndefined();
+    expect(holdsKeikoDataFolder(install)).toBe(true);
+    expect(pathDenialCause(state)).toBe("deny-list");
+    for (const relative of [".keiko", ".keiko/memory/vault.db", ".keiko/logs/a.jsonl"]) {
+      expect(isDenied(relative), relative).toBe(true);
+    }
+  });
+
+  it("keeps a repository usable that holds a package started with its own `.keiko`", () => {
+    const { root } = layout();
+    const repository = join(root, "monorepo");
+    const state = join(repository, "packages", "app", ".keiko");
+    mkdirSync(state, { recursive: true });
+    vi.stubEnv("KEIKO_STATE_DIR", state);
+    vi.stubEnv("KEIKO_UI_DATA_DIR", join(state, "ui"));
+    expect(pathDenialCause(repository)).toBeUndefined();
+    expect(pathDenialCause(join(repository, "packages", "app"))).toBeUndefined();
+    expect(isDenied("packages/app/.keiko/memory/vault.db")).toBe(true);
+    expect(pathDenialCause(join(state, "ui"))).toBe("deny-list");
+  });
+
+  it("refuses a project that holds runtime state under another name than `.keiko`", () => {
+    const { project } = layout();
+    const state = join(project, "keiko-state");
+    mkdirSync(state);
+    vi.stubEnv("KEIKO_STATE_DIR", state);
+    expect(overlapsKeikoDataFolder(project, undefined)).toBe(true);
+    expect(pathDenialCause(project)).toBe("keiko-data-folder");
+    expect(pathDenialCause(state)).toBe("keiko-data-folder");
+  });
+
+  it("keeps a project usable whose `.keiko` folder holds the UI data of another state folder", () => {
+    const { project } = layout();
+    const uiData = join(project, ".keiko", "ui");
+    mkdirSync(uiData, { recursive: true });
+    vi.stubEnv("KEIKO_UI_DATA_DIR", uiData);
+    // The data still lies in the project's own `.keiko`, so the project stays usable.
+    expect(pathDenialCause(project)).toBeUndefined();
+    expect(pathDenialCause(uiData)).toBe("deny-list");
+  });
+
+  it("leaves the person's own folders, siblings and relative paths alone", () => {
+    const { root, project } = layout();
+    for (const path of [project, join(root, "work"), join(root, "keiko-projects"), "src/a.ts"]) {
+      expect(overlapsKeikoDataFolder(path, undefined), path).toBe(false);
+    }
+    expect(pathDenialCause(project)).toBeUndefined();
+  });
+
+  it("follows links: a link to a folder that holds Keiko's data is refused", () => {
+    const { root, uiData } = layout();
+    const link = join(root, "work", "link-to-data");
+    symlinkSync(uiData, link, "dir");
+    expect(pathDenialCause(link)).toBe("keiko-data-folder");
+  });
+
+  it("answers the same asynchronously", async () => {
+    const { root, install, uiData, project } = layout();
+    const link = join(root, "work", "link-to-data");
+    symlinkSync(uiData, link, "dir");
+    expect(await overlapsKeikoDataFolderAsync(root, undefined)).toBe(true);
+    expect(await overlapsKeikoDataFolderAsync(install, undefined)).toBe(false);
+    expect(await overlapsKeikoDataFolderAsync(project, undefined)).toBe(false);
+    expect(await pathDenialCauseAsync(link)).toBe("keiko-data-folder");
+    expect(await pathDenialCauseAsync(root)).toBe("keiko-data-folder");
+    expect(await pathDenialCauseAsync(install)).toBeUndefined();
+    expect(await pathDenialCauseAsync(project)).toBeUndefined();
+  });
+
+  it("is never a registered Coding Workbench root, even when an older Keiko registered it", () => {
+    const { root, install, project, state } = layout();
+    const activityLog = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink: activityLog, level: "info" }));
+    try {
+      const store = {
+        listProjects: (): { path: string }[] => [
+          { path: root },
+          { path: install },
+          { path: project },
+        ],
+      };
+      expect(isRegisteredLocalRoot(store as never, root)).toBe(false);
+      expect(isRegisteredLocalRoot(store as never, install)).toBe(true);
+      expect(isRegisteredLocalRoot(store as never, project)).toBe(true);
+      expect(keikoOwnRootRefused(state, "bind-correlation")).toBe(true);
+      const lines = activityLog.events.filter((event) => event.op === "workspace.root.denied");
+      expect(lines.map((line): unknown => line.extra?.reason)).toEqual([
+        "keiko-data-folder",
+        "keiko-data-folder",
+      ]);
+      expect(lines[1]?.correlationId).toBe("bind-correlation");
+      expect(JSON.stringify(lines)).not.toContain("keiko-data-folders-");
+    } finally {
+      resetServerLogger();
+    }
+  });
+});
+
+describe("a place beside Keiko's data (#4847)", () => {
+  it("is not inside a data folder when it only holds one, and is when it lies within one", async () => {
+    const { root, state, project } = layout();
+    expect(await insideKeikoDataFolderAsync(root)).toBe(false);
+    expect(await insideKeikoDataFolderAsync(project)).toBe(false);
+    expect(await insideKeikoDataFolderAsync(state)).toBe(true);
+    expect(await insideKeikoDataFolderAsync(join(state, "nested"))).toBe(true);
+  });
+});

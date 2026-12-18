@@ -1,6 +1,6 @@
 {
   "name": "@oscharko-dev/keiko-contracts",
-  "version": "1.5.18",
+  "version": "1.5.19",
   "type": "module",
   "license": "Apache-2.0",
   "description": "Internal workspace package: shared Keiko contracts. Not published independently.",
@@ -682,6 +682,10 @@
     "./runtime/task-workspace": {
       "types": "./dist/task-workspace.d.ts",
       "import": "./dist/task-workspace.js"
+    },
+    "./runtime/task-workspace-primitives": {
+      "types": "./dist/task-workspace-primitives.d.ts",
+      "import": "./dist/task-workspace-primitives.js"
     },
     "./runtime/text-safety": {
       "types": "./dist/text-safety.d.ts",

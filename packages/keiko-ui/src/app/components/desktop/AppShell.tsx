@@ -1866,7 +1866,7 @@ export function buildAppShellCommands(
   ];
 }
 
-/** MemoriaViva is offered only while memory is in force: the interface never switches it on. */
+/** MemoriaViva is listed only while memory is in force and the interface offers it (#4846). */
 export function withoutMemoria(commands: readonly Command[]): readonly Command[] {
   return commands.filter((command) => command.id !== "open-memoria");
 }
@@ -1899,7 +1899,8 @@ export function focusedModalOpener(): HTMLElement | null {
     : null;
 }
 
-// The memory switch is read after the first page; MemoriaViva stays hidden until it reports.
+// The memory switch is read after the first page; MemoriaViva stays hidden until it reports, and
+// for good while the interface does not offer it (#4846).
 const MemoryAllowedProbe = dynamic(
   () => import("./MemoryAllowedProbe").then((mod) => mod.MemoryAllowedProbe),
   { ssr: false },

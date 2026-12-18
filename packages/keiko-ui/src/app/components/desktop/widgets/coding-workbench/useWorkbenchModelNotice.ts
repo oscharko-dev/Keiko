@@ -1,6 +1,7 @@
 import type { CodingWorkbenchRuntimeState } from "@/lib/coding-workbench-live-state";
 import type { ChatSessionCatalog } from "../../context/ChatSessionContext";
 import { useModelActivation, type ModelActivation } from "@/lib/useModelActivation";
+import { catalogVerdicts, classifySetup, type SetupCondition } from "@/lib/setup-condition";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { savedCodingModel } from "./codingModelPreference";
 import { visibleAlert } from "./codingWorkbenchLabels";
@@ -15,6 +16,15 @@ export interface WorkbenchModelNotice {
   readonly alert: string | null;
   readonly modelReadiness: WorkbenchModelReadiness | null;
   readonly modelActivation: ModelActivation;
+  /** Whether what is missing is a setup step (a calm hint) or a real failure (#4848). */
+  readonly setup: SetupCondition;
+}
+
+// The source's closed reason for having no usable model, or null when it has one.
+function sourceBlocker(state: CodingWorkbenchRuntimeState): string | null {
+  const source = state.source.value;
+  if (state.source.status !== "ready" || source === null || source.available) return null;
+  return source.unavailableReason ?? null;
 }
 
 /**
@@ -40,6 +50,12 @@ export function useWorkbenchModelNotice(input: {
     savedModelId: savedCodingModel(),
     activation: modelActivation.state,
   });
+  const setup = classifySetup({
+    modelBlocker: sourceBlocker(state),
+    modelReadiness: modelReadiness?.kind ?? null,
+    catalog: catalogVerdicts(input.catalog?.modelCatalogRead?.capabilities),
+    repositoryBound: !input.setupVisible,
+  });
   const alert =
     modelActivation.state.status === "running"
       ? null
@@ -50,6 +66,7 @@ export function useWorkbenchModelNotice(input: {
           input.authorityError,
           modelReadiness,
           input.checkoutBranchChangedTo ?? null,
+          setup,
         );
-  return { alert, modelReadiness, modelActivation };
+  return { alert, modelReadiness, modelActivation, setup };
 }

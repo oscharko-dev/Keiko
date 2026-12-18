@@ -22,6 +22,7 @@ import { sanitizeEditorRootSessionsJson } from "@/lib/editor-root-sessions";
 import { isSecretShapedString } from "./isSecretShapedString";
 import { chatCreationModelChoiceOf } from "./chatCreationModelChoice";
 import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
+import { isWindowTypeOffered } from "../windows/interfaceOffer";
 import { WIN_META } from "../windows/descriptor-meta";
 import { CHAT_TITLE_IS_DEFAULT_CFG_KEY } from "../windows/connectionUtils";
 import type { AppWindow, Connection } from "../windows/types";
@@ -900,6 +901,16 @@ function sanitizePrev(prev: unknown): AppWindow["prev"] | undefined {
   };
 }
 
+// The canvas a frame was placed on (workspaceArrangement.ts). Every shown frame is divided by it, so
+// anything but a plausible size is dropped and the frame counts as placed on the current canvas.
+function sanitizeCanvas(canvas: unknown): AppWindow["canvas"] | undefined {
+  if (!isRecord(canvas)) return undefined;
+  const { w, h } = canvas;
+  if (!isFiniteNumber(w) || !isFiniteNumber(h)) return undefined;
+  if (w !== clampWindowSize(w) || h !== clampWindowSize(h)) return undefined;
+  return { w, h };
+}
+
 // A window id reaches DOM attributes, connection ids and the binding evidence, so a restored one is
 // held to the closed shape the app itself mints (`type` or `type-<base36>…`); a window with any
 // other id is dropped rather than repaired (#3557 review).
@@ -911,6 +922,8 @@ function sanitizeWindow(win: unknown): AppWindow | null {
   if (!isRecord(win) || !hasWindowType(win["type"])) return null;
   const type = win["type"];
   if (WIN_META[type].persistence === "transient") return null;
+  // A restored or synced layout never brings back a window the interface does not offer (#4846).
+  if (!isWindowTypeOffered(type)) return null;
   if (
     !isPersistableWindowId(win["id"]) ||
     !isFiniteNumber(win["x"]) ||
@@ -937,12 +950,14 @@ function sanitizeWindow(win: unknown): AppWindow | null {
     max: win["max"],
   };
   const prev = sanitizePrev(win["prev"]);
+  const canvas = sanitizeCanvas(win["canvas"]);
   return {
     ...next,
     ...(win["minimized"] === true ? { minimized: true } : {}),
     ...(win["parked"] === true ? { parked: true } : {}),
     ...(prev !== undefined ? { prev } : {}),
     ...(isFiniteNumber(win["zoom"]) ? { zoom: clampWindowContentZoom(win["zoom"]) } : {}),
+    ...(canvas !== undefined ? { canvas } : {}),
   };
 }
 

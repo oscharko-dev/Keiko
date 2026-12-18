@@ -136,12 +136,22 @@ before you change that area.
 - **Parallel sessions (2026-12-12):** up to `KEIKO_PARALLEL_SESSION_LIMIT` (default 5) Chats and
   Coding Workbenches are open at once. Each Coding run owns its workspace binding and runtime
   authority. Reaching the limit shows a notice (ADR-0137, ADR-0187).
+- **Keiko never works in its own folders (2026-12-18):** its program, payload, runtime state, UI data
+  and memory folders, every folder inside them and every folder around them are never a workspace
+  root or write target; a project that keeps Keiko's data only in a `.keiko` folder stays usable,
+  while that `.keiko` stays closed to Keiko's tools through the deny list on every OS and to
+  native commands through the macOS sandbox. One predicate
+  decides it for every path, and a first start shows setup hints, not errors (#4847, #4848,
+  ADR-0121 D9).
 - **Knowledge Pods (2026-11-04):** local storage, no sharing roadmap or placeholders; the create
   dialog asks only for a name.
 - **Memory is off until a person allows it (2026-12-17):** without a stored **Allow memory** decision
   no surface recalls or learns; `memory-enablement.ts` decides it once (ADR-0146 D4e). Since 1.5.18
-  the interface offers no way to switch it on and shows MemoriaViva only while memory is in force
-  (`useMemoryAllowed`).
+  the interface offers no way to switch it on; since 1.5.19 it shows no MemoriaViva surface at all
+  (hidden surfaces below).
+- **Hidden surfaces (2026-12-18):** the interface offers no MemoriaViva, Prompt Enhancer, Quality
+  Intelligence or Figma Snapshot until each is re-decided before 2.0 (#4846); the features stay, and
+  `INTERFACE_HIDDEN_WINDOW_TYPES` is the one list every entry path reads.
 - **Keiko answers in the language of the question (2026-12-17):** every Chat answer prompt takes
   `ANSWER_LANGUAGE_RULE` from `keiko-contracts`; the interface language decides nothing (ADR-0107 D4).
 - **Memory logic stays out of the chat path (2026-12-05):** new memory logic goes into the

@@ -7,7 +7,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { allowMemory } from "./support/memory-enablement.js";
+import { allowMemory, skipUnlessMemoriaVivaOffered } from "./support/memory-enablement.js";
+
+skipUnlessMemoriaVivaOffered();
 
 const CHAT_MODEL_ID = "e2e-chat-model";
 const REPLY_MARKER = "KEIKO_E2E_STREAM_OK";

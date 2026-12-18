@@ -40,7 +40,7 @@ such a choice is an anonymous update check. See
 A person selects the task and one of three modes: **Ask for approval**, **Supervised workspace** or
 **Full access**. The mode decides what an agent may do without asking. Hard denials hold in every
 mode. A person can stop a run at any time, and the coding runtime runs confined by the operating
-system. See [security boundaries](../security-and-audit-boundaries.md) and
+system; standalone OpenCode documents no such confinement. See [security boundaries](../security-and-audit-boundaries.md) and
 [ADR-0129](../adr/ADR-0129-product-wide-authority-and-autonomy-model.md).
 
 **4. Which responsibilities belong to Keiko, to our IT team and to our providers?**

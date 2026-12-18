@@ -4,6 +4,7 @@ import { axe } from "jest-axe";
 import { describe, expect, it } from "vitest";
 import type { CodingWorkbenchRunMemoryEntry } from "@oscharko-dev/keiko-contracts";
 import {
+  CodingWorkbenchRunMemories,
   RunMemoriesView,
   runMemoriesRefreshSignal,
   runMemoriesRunId,
@@ -189,5 +190,13 @@ describe("runMemoriesRunId", () => {
     expect(runMemoriesRunId(undefined, { latestRunId: "run-old" })).toBe("run-old");
     expect(runMemoriesRunId(undefined, {})).toBeUndefined();
     expect(runMemoriesRunId(undefined, undefined)).toBeUndefined();
+  });
+});
+
+// MemoriaViva is hidden from the interface (#4846): a run lists no memories and reads none.
+describe("the Workbench run memories while MemoriaViva is hidden", () => {
+  it("renders nothing", () => {
+    const { container } = render(<CodingWorkbenchRunMemories runId="run-1" refresh="succeeded" />);
+    expect(container).toBeEmptyDOMElement();
   });
 });
