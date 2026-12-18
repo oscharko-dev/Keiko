@@ -18,6 +18,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -54,7 +55,7 @@ export function isReleasePullRequest(baseManifestText, headManifestText) {
 }
 
 function defaultReadBaseManifest(baseSha) {
-  return execFileSync("git", ["show", `${baseSha}:package.json`], {
+  return execFileSync(resolveHostExecutable("git"), ["show", `${baseSha}:package.json`], {
     cwd: repoRoot,
     encoding: "utf8",
   });
