@@ -41,6 +41,7 @@
         ["flows.html", "Flows"],
         ["git-window.html", "Git Window"],
         ["coding-workbench.html", "Coding Workbench"],
+        ["coding-workbench-frame.html", "Workbench Frame"],
       ],
     },
     {
