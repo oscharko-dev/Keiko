@@ -99,7 +99,7 @@ Issues and Discussions are public. Leave out keys, passwords, customer data, int
 
 ## Platforms and limits
 
-- **macOS** (Apple silicon and Intel) and **Windows x64** are supported. **Linux x64** is a [community tier](https://github.com/oscharko-dev/Keiko/blob/dev/docs/adr/ADR-0183-linux-desktop-community-tier.md): new features that depend on the operating system may not reach it.
+- **macOS** (Apple silicon and Intel) and **Windows x64** are supported and have downloads. On **Linux x64**, Keiko runs from the npm package as a [community tier](https://github.com/oscharko-dev/Keiko/blob/dev/docs/adr/ADR-0183-linux-desktop-community-tier.md): there is no Linux download, and new features that depend on the operating system may not reach it.
 - At **Full access** a coding run on macOS can use the internet, so project content can leave the computer. On Windows the run reaches only Keiko's own local routes. Further limits: [security boundaries](https://github.com/oscharko-dev/Keiko/blob/dev/docs/security-and-audit-boundaries.md#known-limits).
 - Coding on a Mac needs Git, which the Xcode Command Line Tools provide.
 - Keiko serves one person on their own computer. It is not a hosted service.

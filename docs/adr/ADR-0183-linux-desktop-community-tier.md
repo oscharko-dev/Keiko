@@ -2,15 +2,16 @@
 
 ## Status
 
-Accepted (2026-11-12, owner decision recorded in PR #4375).
+Accepted (2026-11-12, owner decision recorded in PR #4375). D2 amended 2026-12-18 (#4851): the
+`linux-x64` archive is no longer built or published.
 
 Amends:
 
-- [ADR-0121](ADR-0121-portable-managed-install-and-release-asset-update-authority.md): the
-  `linux-x64` archive stays in the release matrix as a community-tier asset.
-- [ADR-0163](ADR-0163-self-contained-release-qualified-coding-runtime.md) D1: the release matrix is
-  unchanged, but only `windows-x64`, `macos-arm64` and `macos-x64` carry a parity commitment for new
-  operating-system features.
+- [ADR-0121](ADR-0121-portable-managed-install-and-release-asset-update-authority.md): the release
+  matrix is `windows-x64`, `macos-arm64` and `macos-x64` (D2, amended 2026-12-18).
+- [ADR-0163](ADR-0163-self-contained-release-qualified-coding-runtime.md) D1: only `windows-x64`,
+  `macos-arm64` and `macos-x64` are released and carry a parity commitment for new operating-system
+  features.
 - [ADR-0043](ADR-0043-enforced-execution-isolation.md): its Context sentence that the product must
   run on macOS, Linux and Windows is narrowed for new work by D3 below.
 
@@ -47,12 +48,32 @@ The Linux desktop target keeps what it has today, with no parity commitment for 
 - A defect that occurs only on the Linux desktop is accepted as a community report and ranked below
   macOS and Windows work. A security defect keeps its normal severity on every platform.
 
-### D2 — The `linux-x64` archive keeps being built and published
+### D2 — The `linux-x64` archive is no longer built or published (amended 2026-12-18, #4851)
 
-`keiko-linux-x64.zip` stays in the release matrix. It keeps its existing staging, qualification,
-attestation and fresh-runner smoke in `portable-assets.yml`, and every gate that guards it today
-keeps guarding it. Release notes and the README mark it as a community-tier package. Retiring the
-archive would be a separate owner decision.
+The owner retired the archive on 2026-12-18: no customer used it, and the target audience runs
+Windows and macOS. A stable release builds, qualifies, attests and publishes `windows-x64`,
+`macos-arm64` and `macos-x64` only; `PORTABLE_RELEASE_TARGETS` in `scripts/portable-runtime.mjs` is
+the one list every release consumer reads. `portable-assets.yml` has no Linux job. The tag's release
+authority and approved-runtime-input checks that the Linux job carried run in its `release-inputs`
+job, whose success `assemble` needs (#4810). The protected `portable-release-signing` environment, which only the
+Linux release job entered, now gates the `release-inputs` job on a stable tag, so every protection
+rule configured on it still gates `assemble`; that job requests no credential from it. A manual
+dispatch and a dev rehearsal enter no environment. The released archives carry the Ed25519 release
+signature that the publish job applies inside its protected `npm-publish` environment; Apple and
+Microsoft platform signing stays optional.
+
+`linux-x64` stays a known portable target: its runtime approvals, the staging tools and the secure-read
+helper's Linux host qualification in CI stay, because the development lane builds and runs that
+helper on Linux (D4). An installed Linux archive that asks for an update gets the explicit
+`portable-target-unpublished` answer, logged on `update.install-mode.detected`, which points it to
+the npm package; it never looks up a release that cannot carry its archive. The updater on Windows
+and macOS already accepts a release with exactly the three archives.
+
+Resuming Linux delivery means adding `linux-x64` back to the release list, restoring the Linux jobs
+of `portable-assets.yml` from the #4851 change, and requalifying the archive. The dormant Linux
+signing and qualification scripts are removed in a follow-up together with the code only they use.
+
+Before the amendment, D2 kept the archive in the release matrix with all of its gates.
 
 ### D3 — New operating-system features are qualified on macOS and Windows only
 
@@ -85,15 +106,15 @@ Linux-generated evidence and Linux runners for platform-neutral tests keep their
 
 - New OS-level work needs two qualifications, not three. The saving comes in design and
   qualification time, not in CI minutes.
-- The Linux desktop can fall behind macOS and Windows. The README and release notes say so in
-  plain words.
+- Linux desktop users install Keiko from npm; there is no Linux download since #4851.
 - Existing Linux code paths stay under their current tests, so a regression in what Linux already
   does is still caught.
 
 ## Alternatives rejected
 
-- **Drop the Linux archive.** It would save about five minutes of parallel runner time, but strand
-  the existing Linux users with no upgrade path.
+- **Drop the Linux archive** (rejected 2026-11-12, adopted 2026-12-18 by D2's amendment). It saves
+  little runner time and was never on the release's critical path, but it removes a release surface
+  with its own signing lane, environment and failure modes that no customer used.
 - **Keep full three-platform parity.** Every OS-level feature would still pay for a third platform
   that no customer uses.
 - **Remove the Linux CI jobs.** That would turn the freeze into silent decay of capabilities Keiko

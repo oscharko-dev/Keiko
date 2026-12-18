@@ -170,9 +170,10 @@ before you change that area.
 - **Pods are configured in one place (2026-12-03):** Jira and GitHub Pods and their connections
   are created and managed only in the Knowledge Pods hub; Settings has no connections tab and keeps
   MCP servers only (ADR-0128 D2).
-- **Linux is a community tier (2026-11-12):** feature parity is promised for macOS and Windows
-  only; on Linux a new OS feature reuses an existing implementation or fails closed. Linux stays the
-  development and CI platform, and a red Linux job is fixed, never skipped
+- **Linux is a community tier (2026-11-12, 2026-12-18):** feature parity is promised for macOS and
+  Windows only; on Linux a new OS feature reuses an existing implementation or fails closed. No
+  Linux archive is built or published since #4851. Linux stays the development and CI platform, and
+  a red Linux job is fixed, never skipped
   ([ADR-0183](docs/adr/ADR-0183-linux-desktop-community-tier.md)).
 - **Standalone and npm folder packages (2026-11-17, 2026-11-18):** never modify the payload, never
   let the folder form install anything or become a working folder, never run an install script,

@@ -28,8 +28,8 @@ import {
 
 import {
   findPortableMetadataRedactionFailures,
-  PORTABLE_TARGET_NAMES,
-  PORTABLE_TARGETS,
+  PORTABLE_RELEASE_TARGET_NAMES,
+  PORTABLE_RELEASE_TARGETS,
   portableVerificationSummaryForManifest,
   readPortableManifest,
   validatePortableCandidateManifest,
@@ -283,7 +283,7 @@ function portableUploadEnabled(options) {
 }
 
 const portableDownloadNames = portableDownloadAssetNames(
-  PORTABLE_TARGETS,
+  PORTABLE_RELEASE_TARGETS,
   WINDOWS_PORTABLE_SETUP_ASSET_NAME,
 );
 
@@ -753,7 +753,7 @@ function portableQualificationFailures(qualification, rootManifest, head) {
 }
 
 // Deliberate defense-in-depth: assemble-portable-release-assets.mjs (validatePortableReleaseSet)
-// enforces this same exact-four/qualification-binding invariant at assembly; keep in sync.
+// enforces this same exact-target-set/qualification-binding invariant at assembly; keep in sync.
 function portableAssetsFromManifest(inputPath, rootManifest, qualification) {
   const manifest = readJsonFile(inputPath);
   const baseDir = dirname(inputPath);
@@ -763,8 +763,10 @@ function portableAssetsFromManifest(inputPath, rootManifest, qualification) {
     failures.push("portable assets manifest schemaVersion must be 1.");
   }
   const artifacts = Array.isArray(manifest.artifacts) ? manifest.artifacts : [];
-  if (artifacts.length !== PORTABLE_TARGETS.length) {
-    failures.push("portable assets manifest must list exactly four artifacts.");
+  if (artifacts.length !== PORTABLE_RELEASE_TARGETS.length) {
+    failures.push(
+      `portable assets manifest must list exactly ${PORTABLE_RELEASE_TARGETS.length} artifacts.`,
+    );
   }
   const normalized = normalizePortableAssets(
     artifacts,
@@ -787,14 +789,14 @@ function normalizePortableAssets(artifacts, baseDir, rootManifest, qualification
       failures.push("portable asset entry platformTarget must be a string.");
       continue;
     }
-    if (!PORTABLE_TARGET_NAMES.includes(targetName)) {
+    if (!PORTABLE_RELEASE_TARGET_NAMES.includes(targetName)) {
       failures.push(`unsupported portable platformTarget ${targetName}.`);
       continue;
     }
     if (byTarget.has(targetName)) failures.push(`duplicate portable platformTarget ${targetName}.`);
     byTarget.set(targetName, entry);
   }
-  return PORTABLE_TARGETS.flatMap((target) =>
+  return PORTABLE_RELEASE_TARGETS.flatMap((target) =>
     normalizePortableTargetAsset(
       byTarget.get(target.platformTarget),
       target,
@@ -1712,7 +1714,7 @@ function verifyRemotePortableAssets(remoteAssets, expectedAssets, releaseInfo) {
 }
 
 function verifyFirstClassArchiveSet(remoteAssets, failures) {
-  const expected = new Set(PORTABLE_TARGETS.map((target) => target.assetName));
+  const expected = new Set(PORTABLE_RELEASE_TARGETS.map((target) => target.assetName));
   const actual = remoteAssets
     .map((asset) => asset.name)
     .filter((name) => FIRST_CLASS_ARCHIVE_NAME.test(name));
@@ -1722,7 +1724,9 @@ function verifyFirstClassArchiveSet(remoteAssets, failures) {
     actualSet.size !== actual.length ||
     actual.some((name) => !expected.has(name))
   ) {
-    failures.push("stable portable releases must expose exactly the four first-class ZIP assets.");
+    failures.push(
+      `stable portable releases must expose exactly the ${PORTABLE_RELEASE_TARGETS.length} first-class ZIP assets.`,
+    );
   }
 }
 

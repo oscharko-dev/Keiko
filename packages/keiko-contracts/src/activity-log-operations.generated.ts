@@ -60312,6 +60312,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "portable-volume-not-local",
           "portable-volume-unverified",
           "portable-non-stable",
+          "portable-target-unpublished",
         ],
       },
       target: {

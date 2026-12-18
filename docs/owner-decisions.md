@@ -200,7 +200,7 @@ local. Replies to existing review comments follow the ordinary connector policy.
 includes a visible “Prepared with Keiko” disclosure. A template can omit its own provenance details.
 See [ADR-0128 D4](adr/ADR-0128-atlassian-connector-authority-and-security-design.md#d4--action-class-mapping-table).
 
-## Linux desktop is a community tier (2026-11-12)
+## Linux desktop is a community tier (2026-11-12, amended 2026-12-18)
 
 Keiko promises feature
 parity for macOS and Windows only. Design, implement and qualify new or changed
@@ -208,8 +208,10 @@ operating-system features (supervision, sandbox and egress confinement, credenti
 ownership, native dialogs, launcher, installer, update handoff, runtime activation) for those two.
 On Linux such a feature reuses an existing implementation or reports itself unavailable through
 its existing closed disposition and fails closed; never block a macOS or Windows delivery on Linux
-qualification. Keep building and publishing `keiko-linux-x64.zip` and every gate on it. Existing
-Linux capabilities, tests and CI jobs stay, and a red Linux job is fixed, never skipped. Linux
+qualification. Since 2026-12-18 (#4851) `keiko-linux-x64.zip` is no longer built or published: no
+customer used it. Release only `windows-x64`, `macos-arm64` and `macos-x64`; a Linux install that
+asks for an update is told to use the npm package. Existing Linux capabilities, tests and CI jobs
+that development and CI use stay, and a red Linux job is fixed, never skipped. Linux
 remains the development and CI platform (§3, §9). See
 [ADR-0183](adr/ADR-0183-linux-desktop-community-tier.md).
 
