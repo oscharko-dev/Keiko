@@ -101,8 +101,12 @@ beyond two minutes, where most turns wait for the next pause or for a change of 
 ## Cost per turn
 
 Each turn is one learner call today; several turns per call come with the schema v2 extraction
-(#4205 step 2, #4844). The call asks for `reasoningEffort: "low"` wherever the model's capability
-lists that effort and leaves the provider's default otherwise (`salienceReasoningEffortFor`). A turn
+(#4205 step 2, #4844). The call asks for `reasoningEffort: "low"` where the model's capability
+lists that effort, and otherwise for the gateway's `reasoningPreference: "low"`: few gateways declare
+their efforts, so the preference is what reaches most installations. The gateway sends that
+preference only to a deployment it has seen reasoning by default and stops asking a deployment
+that rejected it while that gateway configuration lives, so the learner never switches reasoning on for a model that answers without
+it (`salienceReasoningEffortFor`, `openai-adapter.ts`). A turn
 without a letter or digit in any script ("?!", "👍") costs no call. Every worded turn, a question
 too, reaches the model: whether it states a fact is the model's to read, not a rule's.
 

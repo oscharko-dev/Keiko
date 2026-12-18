@@ -782,13 +782,15 @@ describe("captureSalientFromTurn", () => {
   });
 
   // #4844: learning keeps up with a conversation only if its per-turn call stays cheap.
+  // The capability's own "low" goes as an explicit effort; everywhere else the call carries the
+  // gateway's "low" preference, which the gateway sends only to a model it saw reasoning.
   it.each([
-    [["minimal", "low", "medium"], "low"],
-    [["medium", "high"], undefined],
-    [undefined, undefined],
+    [["minimal", "low", "medium"], "low", undefined],
+    [["medium", "high"], undefined, "low"],
+    [undefined, undefined, "low"],
   ] as const)(
-    "asks for low reasoning effort only where the model offers it (%j)",
-    async (reasoningEfforts, expected) => {
+    "asks for low reasoning effort, explicitly only where the model lists it (%j)",
+    async (reasoningEfforts, expected, preference) => {
       const seen: GatewayRequest[] = [];
       const base = salienceConfig("gpt-test", false);
       const capability = base.capabilities?.[0];
@@ -813,8 +815,27 @@ describe("captureSalientFromTurn", () => {
       );
       expect(seen).toHaveLength(1);
       expect(seen[0]?.reasoningEffort).toBe(expected);
+      expect(seen[0]?.reasoningPreference).toBe(preference);
     },
   );
+
+  it("asks for the low reasoning preference without a gateway configuration", async () => {
+    const seen: GatewayRequest[] = [];
+    const deps = makeDeps({
+      memoryVault: makeVault(),
+      modelPortFactory: () => capturingModel(seen, () => ATLAS_FACTS),
+    });
+    await captureSalientFromTurn(
+      deps,
+      { content: USER_TEXT, memory: { enabled: true } },
+      context(),
+      "gpt-test",
+      "ok",
+    );
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ reasoningPreference: "low" });
+    expect(seen[0]?.reasoningEffort).toBeUndefined();
+  });
 
   it("uses the configured salience model alias and deterministic seed when supported", async () => {
     const vault = makeVault();

@@ -330,7 +330,9 @@ function buildCallModel(
         ...(responseFormat !== undefined ? { responseFormat } : {}),
         // A model that samples deterministically classifies the same words the same way (#4697).
         ...(seed !== undefined ? { seed, temperature: 0 } : {}),
-        ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+        ...(reasoningEffort === undefined
+          ? { reasoningPreference: SALIENCE_REASONING_EFFORT }
+          : { reasoningEffort }),
         // A slow or briefly unavailable gateway is waited for, never given up on: the call keeps
         // the coding route's timeout floors and its outage window, and only a newer turn's abort
         // ends it (owner decision: keep waiting, never abort on its own).
@@ -366,8 +368,11 @@ function salienceResponseFormatFor(
 
 // Learning reads one turn at a time in the background, so its cost per turn decides whether it keeps
 // up with a conversation (#4844: 90 % of a reasoning model's learner tokens were reasoning). The call
-// asks for low effort wherever the model's capability offers it, and leaves the provider's default
-// everywhere else: an effort the model does not list is never sent.
+// asks for low effort as an explicit effort where the model's capability lists it, and otherwise as
+// the gateway's reasoning preference: few gateways declare their efforts, so the preference is what
+// reaches most installations. The gateway sends that only to a deployment it saw reasoning by
+// default, so it never switches reasoning on, and stops asking a deployment that rejected it for as
+// long as that gateway configuration lives.
 const SALIENCE_REASONING_EFFORT = "low";
 
 function salienceReasoningEffortFor(
