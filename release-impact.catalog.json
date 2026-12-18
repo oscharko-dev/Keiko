@@ -5746,11 +5746,17 @@
       "internalOnly": false,
       "observableImpact": true,
       "defaultPatchNotes": true,
-      "affectedStateStores": ["gateway-config"],
+      "affectedStateStores": ["gateway-config", "portable-install-state"],
       "stateImpact": [
         {
           "store": "gateway-config",
-          "description": "Keiko now keeps the Coding Workbench model choice and the new-chat default model in two private files beside the UI database; each holds a salted digest of the model id, never the id. An activation record survives an update and only has its product version restamped. A choice an earlier version kept in the browser moves to the server once. A downgrade ignores the new files.",
+          "description": "Keiko now keeps the Coding Workbench model choice and the new-chat default model in two private files beside the UI database; each holds a salted digest of the model id, never the id. An activation record survives an update and only has its product version restamped. A choice an earlier version kept in the browser moves to the server once. A downgrade ignores the new model choice files; an earlier version discards the restamped activation record, so its models must be activated again.",
+          "remediation": "no-action-required",
+          "userActionRequired": false
+        },
+        {
+          "store": "portable-install-state",
+          "description": "An installed linux-x64 portable archive from an earlier release that would otherwise update is refused with the reason portable-target-unpublished and an instruction to install the npm package; the archive itself keeps working. Windows and macOS archives update as before.",
           "remediation": "no-action-required",
           "userActionRequired": false
         }
@@ -5759,11 +5765,11 @@
       "remediation": "no-action-required",
       "oneClickEligible": true,
       "releaseNoteBullets": [
-        "Before you update: Keiko no longer publishes a Linux download. On Linux, install Keiko from the npm package. An installed Linux archive from an earlier release keeps working, but it no longer updates itself and tells you where to get the npm package. #4851",
+        "Before you update: Keiko no longer publishes a Linux download. On Linux, install Keiko from the npm package. An installed Linux archive from an earlier release keeps working, but it no longer updates itself and tells you to install the npm package (npm install -g @oscharko-dev/keiko). #4851",
         "New: Chat and the Coding Workbench show the model speed in a small gauge next to the model name, coloured while the model answers and grey afterwards, measured exactly in tokens per second. #4868",
         "Improved: Settings > Models shows the gateway connection, the model roles and the models grouped by kind, with one status word and the same buttons and menu on every row. You activate models one at a time, from their own row. #4821",
         "Improved: messages are calmer. Red appears only for a real error, a risk of data loss or a security risk; setup steps appear as hints with a next step. #4821",
-        "Improved: an activated model stays activated after an update. Keiko forgets it only on a new installation, a changed connection or credentials, Deactivate, or a check that proves it fails. #4849",
+        "Improved: an activated model stays activated after an update. Keiko forgets it on a new installation, a changed connection or credentials, Deactivate, or a check that proves it fails. #4849",
         "Improved: the Coding Workbench remembers the chosen model in every browser, on every port and after an update, and a new Chat starts with the chat model you used last. #4849",
         "Fixed: a model check that did not finish no longer shows the whole gateway as failed. #4821"
       ],
@@ -5773,7 +5779,7 @@
         "reviewedAt": "2026-12-18",
         "humanApproved": true,
         "approvalReference": "github-issue-comment:oscharko-dev/Keiko#0#0",
-        "rationale": "On 2026-12-18 the repository owner ordered 1.6.0, the first release under the release policy (#4871), for the afternoon of 2026-12-19 and asked for a curated changelog that can be sent to users. It carries the queued series: model activations kept across updates and the Coding and Chat model choices on the server (#4849), calm hints with one severity mapping and the composer speed gauge (#4868), the Settings > Models redesign (#4821), the governance and release-policy documents, the README without memory, and the removal of the Linux archive and its dormant tooling (#4851, #4854). Every series was audited independently before its push. The entry is approved under the owner's standing release mandate; the owner did not read it line by line. The release pull request merges only after the required checks pass on its exact head with no open review conversation."
+        "rationale": "On 2026-12-18 the repository owner ordered 1.6.0, the first release under the release policy (#4871), for the afternoon of 2026-12-19 and asked for a curated changelog that can be sent to users. It carries the queued series: model activations kept across updates and the Coding and Chat model choices on the server (#4849), calm hints with one severity mapping and the composer speed gauge (#4868), the Settings > Models redesign (#4821), the governance and release-policy documents, the README without memory, and the removal of the Linux archive and its dormant tooling (#4851, #4854). Every series was audited independently before its push. The entry is approved under the owner's standing release mandate; the owner did not read it line by line. The release pull request merges only after the required checks pass on its exact head with no open review conversation. The release is one catalog row, as since 1.5.17; its bullets carry the changelog section they belong to, and CHANGELOG.md is written from them."
       }
     }
   ]

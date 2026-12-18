@@ -11,7 +11,8 @@ described in the [release policy](docs/release/release-policy.md).
 
 - Keiko no longer publishes a Linux download. On Linux, install Keiko from the npm package. An
   installed Linux archive from an earlier release keeps working, but it no longer updates itself
-  and tells you where to get the npm package. macOS and Windows downloads are unchanged. #4851
+  and tells you to install the npm package with `npm install -g @oscharko-dev/keiko`. macOS and
+  Windows downloads are unchanged. #4851
 
 ### New
 
@@ -28,7 +29,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Messages are calmer. Red appears only for a real error, a risk of data loss or a security risk.
   Setup steps and things that still need doing appear as hints with a next step. #4821
 - Keiko remembers your models. An activated model stays activated after an update. Keiko forgets it
-  only when you install Keiko anew, change the connection or its credentials, deactivate it, or a
+  when you install Keiko anew, change the connection or its credentials, deactivate it, or a
   check proves that it fails. #4849
 - The Coding Workbench remembers the model you chose, also in another browser, on another port and
   after an update. A new Chat starts with the chat model you used last. #4849
