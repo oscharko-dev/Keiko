@@ -62,6 +62,13 @@ describe("admitProposedFact", () => {
       "Ich zahle gern von [REDACTED]",
       "evidence-not-verbatim",
     ],
+    // #4205 B1: a number pasted with no-break spaces is still the person's phone number.
+    [
+      "a quote with a phone number in no-break spaces",
+      "Ruf mich an unter +49\u00a0151\u00a01234567.",
+      "Ruf mich an unter +49\u00a0151\u00a01234567",
+      "personal-identifier",
+    ],
     // The projection masks a JSON value holding an identifier whole: the quote is the placeholder.
     [
       "a wholly masked quote of a message with an IBAN",

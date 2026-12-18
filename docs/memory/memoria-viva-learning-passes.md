@@ -62,8 +62,10 @@ affected candidate. The cancelled turn stays pending for the next pass.
   or storage failure. The turn stays pending and a `retry` pass follows.
 - **Failed**: other extraction errors are recorded as body-free diagnostics and retried. After three
   attempts the turn is skipped so it cannot hold the Chat back. An answer that holds no item list at
-  all is such an error for every turn of its learner call: the turns stay pending, and the third
-  failure lets go of the turn that opened the call, never of all of them.
+  all, or whose items name none of its turns, is such an error for every turn of its learner call:
+  the turns stay pending, the turn that opened the call is asked alone next, so a model that cannot
+  name turns still learns and one turn that breaks every answer holds no neighbour back, and the
+  third failure lets go of that turn, never of all of them.
 
 A forget that names a fact ("Vergiss, dass …") is noted for the pass whatever the switch said when
 the person wrote it: an invalid `KEIKO_MEMORY` value, memory off or a Chat that opted out only keep

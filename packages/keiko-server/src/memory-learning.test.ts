@@ -1155,6 +1155,33 @@ describe("memory learning passes", () => {
     expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([chat.chatId]);
   });
 
+  it("asks a turn alone after its window failed, so a model that names no turn still learns", async () => {
+    // A model that never names a turn: readable only when one turn is asked.
+    const learner = promptLearner((prompt) =>
+      JSON.stringify({
+        items: windowTurns(prompt).map(({ said }) => ({
+          body: said,
+          evidence: said,
+          about: "self",
+          type: "fact",
+          relation: "new",
+        })),
+      }),
+    );
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    writeTurn(deps, chat, "I use Vim.");
+    const runtime = memoryLearningRuntime(deps);
+    await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("unavailable");
+    await runtime.runPass("inactivity", undefined);
+    await runtime.runPass("inactivity", undefined);
+    await runtime.runPass("inactivity", undefined);
+    expect(bodies(deps, chat)).toEqual(["I use Vim.", "I write Atlas in Rust."]);
+    expect(learner.prompts.map((prompt) => windowTurns(prompt).length)).toEqual([2, 1, 1]);
+    expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
+  });
+
   it("records the backlog a pass found: every waiting turn and the oldest one's age", async () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));

@@ -880,7 +880,13 @@ export class MemoryLearningRuntime {
     if (open !== undefined && index !== -1) {
       return { answer: open.answer, index, learned: open.learned };
     }
-    const members = this.windowMembers(stored, following, stored.modelId, scope);
+    // A turn whose window failed is asked alone next: a model that cannot attribute items to turns
+    // still learns it, and a turn that breaks every answer no longer holds its neighbours back.
+    const members: readonly [StoredLearningTurn, ...StoredLearningTurn[]] = this.failedAttempts.has(
+      turn.user.id,
+    )
+      ? [stored]
+      : this.windowMembers(stored, following, stored.modelId, scope);
     scope.tally.learnerCallCount += 1;
     const ask = await askLearningWindow(this.deps, members, scope.signal);
     if (ask.kind !== "asked") return ask.kind;
