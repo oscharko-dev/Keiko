@@ -1363,11 +1363,11 @@
         // Escape hides the details and keeps focus where it is; leaving or blurring resets it.
         scope.addEventListener("keydown", function (e) {
           var g = e.target.closest && e.target.closest(".c-speed");
-          if (e.key === "Escape" && g) g.setAttribute("data-dismissed", "");
+          if (e.key === "Escape" && g) g.dataset.dismissed = "";
         });
         Array.prototype.forEach.call(scope.querySelectorAll(".c-speed"), function (g) {
           function reset() {
-            g.removeAttribute("data-dismissed");
+            delete g.dataset.dismissed;
           }
           g.addEventListener("mouseleave", reset);
           g.addEventListener("blur", reset);
