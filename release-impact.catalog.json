@@ -5677,7 +5677,7 @@
         "First start: without a model or a repository, Chat and the Coding Workbench show calm setup hints with a direct action instead of errors. Real failures still show as errors. #4848",
         "Memory: MemoriaViva is hidden, and Keiko uses no memory on any path while it is hidden, also if you had switched memory on before. Your stored memories stay untouched. #4846",
         "Interface: the Prompt Enhancer, Quality Intelligence and Figma Snapshot are hidden until each is offered again. Their windows in a saved layout are not restored. #4846",
-        "Sidebar: the Files and outline launchers sit together, with a badge for open windows.",
+        "Sidebar: the Files and outline launchers sit together in a calmer layout.",
         "README: the Windows caveat is gone, and the README, the security boundaries and the Trust overview describe how OpenCode is bounded.",
         "Releases: a publish reuses the pull request's macOS qualifications of the identical tree, and the Windows install smokes run in parallel. #4804 #4855",
         "Dependencies: @types/node, rolldown and @testing-library/user-event move to their reviewed versions. #4845"

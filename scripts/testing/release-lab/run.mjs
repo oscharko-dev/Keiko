@@ -20,6 +20,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { namesConcreteTitle } from "./journey-match.mjs";
 import { parseArgs as parsePrepareArgs, prepareArtifact } from "./prepare-artifact.mjs";
+import { assertCmdQuotable, hostCommand } from "./windows-command.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const CATALOGUE = join(repoRoot, "tests", "e2e", "journeys", "catalogue.json");
@@ -34,17 +35,6 @@ function flagValue(argv, index, flag) {
   return value;
 }
 
-// On Windows `npx` is a .cmd file that only runs through cmd.exe, which would read these characters
-// as its own syntax; the grep is refused rather than quoted.
-const CMD_METACHARACTERS = /[&|<>^"%!\r\n]/u;
-
-function shellSafeGrep(value) {
-  if (CMD_METACHARACTERS.test(value)) {
-    throw new Error('--grep must not contain & | < > ^ " % ! or a line break');
-  }
-  return value;
-}
-
 export function splitArgs(argv) {
   const prepare = [];
   const run = { out: join(repoRoot, ".keiko-lab", "release"), grep: "@smoke" };
@@ -52,7 +42,7 @@ export function splitArgs(argv) {
     const argument = argv[index];
     if (argument === "--grep" || argument === "--out") {
       const value = flagValue(argv, index, argument);
-      if (argument === "--grep") run.grep = shellSafeGrep(value);
+      if (argument === "--grep") run.grep = assertCmdQuotable(value, "--grep");
       else run.out = resolve(value);
       index += 1;
     } else {
@@ -154,31 +144,28 @@ function summaryMarkdown(result) {
 }
 
 function runPlaywright(run, jsonPath) {
-  return spawnSync(
-    "npx",
-    [
-      "playwright",
-      "test",
-      "--config",
-      "tests/e2e/config/playwright.config.ts",
-      "--project=chromium",
-      "--grep",
-      run.grep,
-      "--reporter=line,json",
-    ],
-    {
-      cwd: repoRoot,
-      stdio: "inherit",
-      // SECURITY-SHELL-OK: win32 only, to run npx.cmd; argv is fixed apart from --grep, which
-      // shellSafeGrep refuses when it holds a cmd.exe metacharacter.
-      shell: process.platform === "win32",
-      env: {
-        ...process.env,
-        KEIKO_E2E_ARTIFACT: join(run.out, "artifact", "artifact.json"),
-        PLAYWRIGHT_JSON_OUTPUT_NAME: jsonPath,
-      },
+  const npx = hostCommand("npx", [
+    "playwright",
+    "test",
+    "--config",
+    "tests/e2e/config/playwright.config.ts",
+    "--project=chromium",
+    "--grep",
+    run.grep,
+    "--reporter=line,json",
+  ]);
+  return spawnSync(npx.command, npx.args, {
+    cwd: repoRoot,
+    stdio: "inherit",
+    // SECURITY-SHELL-OK: true on win32 only, to run npx.cmd; hostCommand quotes every argument
+    // and refuses one that a quoted cmd.exe argument cannot carry literally.
+    shell: npx.shell,
+    env: {
+      ...process.env,
+      KEIKO_E2E_ARTIFACT: join(run.out, "artifact", "artifact.json"),
+      PLAYWRIGHT_JSON_OUTPUT_NAME: jsonPath,
     },
-  );
+  });
 }
 
 function countStatuses(results) {

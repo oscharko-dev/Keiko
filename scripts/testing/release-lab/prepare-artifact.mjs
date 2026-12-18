@@ -16,6 +16,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertCmdQuotable, hostCommand } from "./windows-command.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const PACKAGE_NAME = "@oscharko-dev/keiko";
@@ -57,10 +58,7 @@ function validateSource(options) {
     if (options.source === undefined || !existsSync(options.source)) {
       throw new Error("--from tarball needs an existing .tgz path");
     }
-    // On Windows npm.cmd runs through cmd.exe, which would read these characters as its syntax.
-    if (/[&|<>^"%!\r\n]/u.test(options.source)) {
-      throw new Error("--from tarball path must not contain a cmd.exe metacharacter");
-    }
+    assertCmdQuotable(options.source, "--from tarball path");
     return;
   }
   if (options.from === "npm") {
@@ -80,12 +78,13 @@ export function parseArgs(argv) {
 }
 
 function run(command, args, cwd) {
-  const result = spawnSync(command, args, {
+  const host = hostCommand(command, args);
+  const result = spawnSync(host.command, host.args, {
     cwd,
     encoding: "utf8",
-    // SECURITY-SHELL-OK: win32 only, to run npm.cmd; the package name is a constant and a version
-    // or tarball path (no cmd.exe metacharacter) is validated before any command runs.
-    shell: process.platform === "win32",
+    // SECURITY-SHELL-OK: true on win32 only, to run npm.cmd; hostCommand quotes every argument
+    // and refuses one that a quoted cmd.exe argument cannot carry literally.
+    shell: host.shell,
     timeout: INSTALL_TIMEOUT_MS,
   });
   if (result.status !== 0) {

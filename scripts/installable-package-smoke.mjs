@@ -2877,6 +2877,9 @@ function samePath(a, b) {
  */
 async function assertUiLaunchFolderNotPreselected(baseUrl, tmp, uiFetch) {
   const launchFolder = realpathSync(tmp);
+  if (!existsSync(join(launchFolder, ".keiko"))) {
+    throw smokeGateFailure("keiko ui started in the npm folder but created no .keiko there");
+  }
   const projectsRes = await uiFetch(`${baseUrl}/api/projects`);
   if (!projectsRes.ok) {
     throw smokeGateFailure(
