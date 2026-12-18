@@ -159,11 +159,6 @@
       "count": 1
     }
   },
-  "packages/keiko-memory-capture/src/fact-relation.test.ts": {
-    "keiko-test-determinism/no-unguarded-wall-clock-assertion": {
-      "count": 1
-    }
-  },
   "packages/keiko-memory-capture/src/intent-explicit.test.ts": {
     "keiko-test-determinism/no-unguarded-wall-clock-assertion": {
       "count": 7

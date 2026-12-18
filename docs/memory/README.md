@@ -89,13 +89,15 @@ verbatim evidence, a subject (`self` or `team`), a type and a relation to the fa
   stays in their words and never sets a learned fact's validity; when a fact holds until is the
   model's to state (#4205 step 2).
 - `fact-relation.ts` decides whether a fact is `new`, confirms a stored fact, or supersedes one.
-  A model label alone never replaces a fact; the code must confirm the change. Only a learned fact
+  The model's checked label decides: the same words in the same order confirm, `update` and
+  `contradiction` replace the named fact and keep it as history, and `same` over other words is
+  stored beside it so no value is lost. No word of any language is compared. Only a learned fact
   in the `user` scope gives way to a newer learned fact. A fact the person stated outright, and
   every fact in another scope (a learned `project` fact too), is fixed: a learned fact that would
   replace it is stored as a `new` fact beside it (`memory-salience.ts`, `fixed`).
 
-The remaining word rules (relation and same-fact rules, negation, stopwords and the capture-safety
-lists) are removed in the next deletion steps of #4205; the model, not a fixed rule, is to decide what is worth remembering.
+The remaining word rules (negation, stopwords and the capture-safety lists) are removed in the
+next deletion step of #4205; the model, not a fixed rule, is to decide what is worth remembering.
 
 ### 4. Content gates and acceptance
 

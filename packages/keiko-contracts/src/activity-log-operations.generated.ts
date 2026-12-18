@@ -48832,6 +48832,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "completed-change",
           "validity-changed",
           "details-added",
+          "labelled-change",
         ],
       },
       sourceMessageCount: {

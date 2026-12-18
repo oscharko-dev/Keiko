@@ -440,26 +440,21 @@ relevance at consolidation.)
   user message of the same Chat, when written with memory on, is context for every turn, never a
   source. When a fact holds until is the model's to state (step 2). The closed vocabulary
   `FACT_DROP_REASONS` stays complete for the Activity Log and older reports. Every item also carries
-  a typed `state` (#4792): what is true now when the person told of something they did or reached;
-  the relation rules below read it.
+  a typed `state` (#4792): what is true now when the person told of something they did or reached.
+  Since #4205 L4 no rule reads it; the schema of step 2 decides whether it stays.
 - **Confidence** is one fixed value for an admitted learned fact (0.85), never the model's; it is
   the value a first-person fact received before #4205 L2, so retrieval treats learned facts as
   before.
-- **Relation.** The model labels `new`, `same`, `update` or `contradiction`; checks confirm it. A
-  reversal, a changed number or a changed polarity replaces the older fact on its own. A number may
-  be written as a word: a closed set (two to twenty and the tens to ninety, English and German) is
-  read as its digits; "one", "ein" and "eine" are not, being a pronoun and articles too (#4791). A new value
-  in the same slot, or a stated change ("ab jetzt", "from now on"), replaces it only with the
-  model's label. A clear correction ("Das war falsch", "I meant") is a stated change, also as a bare remark in the sentence just before the fact; a return to
-  an earlier value ("wieder", "again") is one only for a labelled fact whose frame it repeats, never
-  for a statement without a label (#4223). A shared preference verb alone is no slot, so
-  "Tabellen" and "Tee" both stand.
-  The model's label alone replaces only a one-at-a-time value: an employer ("arbeitet bei"), a home
-  ("wohnt in"), a name, or a chosen preference for the same purpose, whose value is one word or two
-  joined by "mit" or "with" at the same place ("Tabellen mit Summenzeile", not "Tee morgens").
-  Another tool or liking needs a
-  stated change, and a statement that only adds ("auch", "also") never replaces. A claim of sameness that neither the lexical
-  nor the semantic duplicate gate confirms stores nothing. A changed value is never a duplicate.
+- **Relation.** The model labels `new`, `same`, `update` or `contradiction` and names the known
+  fact it means; since #4205 L4 no word of any language decides a relation. The same words in the
+  same order as a known fact (normalized case, accents and punctuation, `statesSameFact`) confirm
+  it whatever the label. `update` and `contradiction` replace the fact the model names, keeping it
+  as history (basis `labelled-change`). `same` over other words is stored as a new fact beside the
+  known one, because a confirmation would lose the newer words while a replacement keeps the older
+  ones. A reason or restatement whose decision option quotes the known decision is new, never a
+  replacement (`restatesKnownChoice`). The model sees the known facts that read most like the
+  message (character bigrams, no word list). A model that labels wrongly is fixed in the model's
+  structured operations (#4205 step 5), never by a word rule.
 - **Supersession** reuses the `supersedes` edge, the `superseded` status and the closed validity of
   the human correction path, in one transaction with a precondition on the older fact.
   The Memory window binds wording and metadata edits to the accepted revision opened for editing.
@@ -494,8 +489,9 @@ relevance at consolidation.)
   a learned correction, the earlier record stays in force. A learned fact replaces only what
   Keiko learned in the person's own scope:
   a clear statement (D4b) and anything outside that scope are fixed, so a learned fact never
-  overwrites them. A newer clear statement replaces an older learned fact, and a learned fact the
-  person rewrites is their own statement from then on. The precondition is the older fact as the
+  overwrites them. A clear statement is stored beside an older learned fact and replaces nothing
+  until the model reads it (#4205 step 7); a learned fact the person rewrites is their own statement
+  from then on. The precondition is the older fact as the
   learner read it before the model call, not a fresh read before the write: when the person or
   another turn changed it while the capture ran, only that replacement is refused; the turn's other
   facts still settle. A clear statement whose learned predecessor changed while its embedding was

@@ -208,6 +208,11 @@ function stated(body: string): ScriptedItem {
   return { body };
 }
 
+// The model names the change; code never reads one out of the words (#4205 L4).
+function changed(body: string): ScriptedItem {
+  return { body, relation: "update", related: 1 };
+}
+
 function recordsWith(
   vault: MemoryVaultStore,
   ctx: ConversationMemoryRuntimeContext,
@@ -379,7 +384,7 @@ describe("a changed fact replaces the older one", () => {
     const vault = makeVault();
     const ctx = context();
     await say(vault, ctx, older, [stated(older)]);
-    await say(vault, ctx, newer, [stated(newer)]);
+    await say(vault, ctx, newer, [changed(newer)]);
 
     expect(liveBodies(vault, ctx)).toEqual([newer]);
     const [superseded] = recordsWith(vault, ctx, "superseded");
@@ -414,68 +419,6 @@ describe("a changed fact replaces the older one", () => {
     },
   );
 
-  // #4792, through the vault: the person's own completed change ends the older home; an event that
-  // merely names the same place leaves it, whatever the model states.
-  it.each([
-    ["a move", "I moved to Hamburg", true],
-    ["a visit", "I visited Hamburg", false],
-  ])("%s decides about the stored home", async (_name, said, replaces) => {
-    const vault = makeVault();
-    const ctx = context();
-    const home = "I live in Berlin";
-    await say(vault, ctx, home, [stated(home)]);
-    await say(vault, ctx, said, [
-      { body: said, type: "fact", relation: "update", related: 1, state: "I live in Hamburg" },
-    ]);
-
-    expect([...liveBodies(vault, ctx)].sort()).toEqual(replaces ? [said] : [home, said].sort());
-    expect(recordsWith(vault, ctx, "superseded").map((record) => record.body)).toEqual(
-      replaces ? [home] : [],
-    );
-  });
-
-  // #4791, through the vault: names that hold a number are two facts, and a number reached ends only a
-  // known record that names nothing the person left out.
-  it.each([
-    ["I play Final Fantasy Seven", "I play Final Fantasy Eight", null],
-    [
-      "My chess high score is 124 points",
-      "I reached 132 points",
-      "My chess high score is 132 points",
-    ],
-  ])("keeps %s beside %s", async (older, said, state) => {
-    const vault = makeVault();
-    const ctx = context();
-    await say(vault, ctx, older, [stated(older)]);
-    await say(vault, ctx, said, [{ body: said, relation: "update", related: 1, state }]);
-
-    expect([...liveBodies(vault, ctx)].sort()).toEqual([older, said].sort());
-    expect(recordsWith(vault, ctx, "superseded")).toEqual([]);
-  });
-
-  it("leaves two alike statements about different things standing, whatever the model says", async () => {
-    const vault = makeVault();
-    const ctx = context();
-    const numbers = "Ich bevorzuge Tabellen für Zahlen";
-    const text = "Ich bevorzuge Listen für Texte";
-    await say(vault, ctx, numbers, [stated(numbers)]);
-    await say(vault, ctx, text, [{ body: text, relation: "contradiction", related: 1 }]);
-
-    expect([...liveBodies(vault, ctx)].sort()).toEqual([numbers, text].sort());
-    expect(recordsWith(vault, ctx, "superseded")).toEqual([]);
-  });
-
-  it("does not take an unconfirmed relation for a change", async () => {
-    const vault = makeVault();
-    const ctx = context();
-    await say(vault, ctx, "Ich mag Tee", [stated("Ich mag Tee")]);
-    await say(vault, ctx, "Ich fahre Fahrrad", [
-      { body: "Ich fahre Fahrrad", relation: "contradiction", related: 1 },
-    ]);
-
-    expect(liveBodies(vault, ctx)).toHaveLength(2);
-  });
-
   it("refuses a restricted fact and stores only the later eligible statement", async () => {
     const vault = makeVault();
     const ctx = context();
@@ -494,41 +437,20 @@ describe("a changed fact replaces the older one", () => {
     ]);
   });
 
-  it("lets a newer clear statement win over an older learned fact", async () => {
+  // Until the model reads "remember" (#4205 step 7), a clear statement replaces no learned fact: it
+  // is stored beside it. Pinned so that step changes it on purpose.
+  it("stores a clear statement beside an older learned fact", async () => {
     const vault = makeVault();
     const ctx = context();
-    await say(vault, ctx, "Ich bevorzuge Tabs über Spaces", [
-      stated("Ich bevorzuge Tabs über Spaces"),
-    ]);
-
+    await say(vault, ctx, "I have three cats", [stated("I have three cats")]);
     const request = {
-      content: "Merke dir: Ich bevorzuge Spaces über Tabs",
+      content: "Remember that I have four cats",
       memory: { enabled: true },
     } as unknown as SendDesktopChatRequest;
     await collectMemoryActions(makeDeps(vault, []), request, ctx);
 
-    expect(recordsWith(vault, ctx, "superseded").map((record) => record.body)).toEqual([
-      "Ich bevorzuge Tabs über Spaces",
-    ]);
-    expect(liveBodies(vault, ctx)).toEqual(["Ich bevorzuge Spaces über Tabs"]);
-  });
-
-  // #4791: the explicit path compares by the same rule as the ambient one.
-  it.each([
-    ["I have three cats", "I have four cats", ["I have three cats"]],
-    ["I play Final Fantasy Seven", "I play Final Fantasy Eight", []],
-  ])("a clear statement after the learned %s: %s", async (older, said, superseded) => {
-    const vault = makeVault();
-    const ctx = context();
-    await say(vault, ctx, older, [stated(older)]);
-    const request = {
-      content: `Remember that ${said}`,
-      memory: { enabled: true },
-    } as unknown as SendDesktopChatRequest;
-    await collectMemoryActions(makeDeps(vault, []), request, ctx);
-
-    expect(liveBodies(vault, ctx)).toHaveLength(superseded.length === 0 ? 2 : 1);
-    expect(recordsWith(vault, ctx, "superseded").map((record) => record.body)).toEqual(superseded);
+    expect([...liveBodies(vault, ctx)].sort()).toEqual(["I have four cats", "I have three cats"]);
+    expect(recordsWith(vault, ctx, "superseded")).toEqual([]);
   });
 
   it("keeps an earlier clear statement when a later clear one only reads alike", async () => {
@@ -1647,7 +1569,7 @@ describe("a replacement that cannot complete", () => {
     await say(vault, ctx, "Ich nutze PostgreSQL 14", [stated("Ich nutze PostgreSQL 14")]);
     let failures = 0;
     const deps: UiHandlerDeps = {
-      ...makeDeps(fault(vault), [stated("Ich nutze PostgreSQL 16")]),
+      ...makeDeps(fault(vault), [changed("Ich nutze PostgreSQL 16")]),
       diagnostics: {
         record: (): void => {
           failures += 1;
@@ -1683,9 +1605,9 @@ describe("a replacement that cannot complete", () => {
     await say(vault, ctx, "Ich nutze PostgreSQL 14", [stated("Ich nutze PostgreSQL 14")]);
     let failures = 0;
     const deps: UiHandlerDeps = {
-      ...makeDeps(vault, [stated("Ich nutze PostgreSQL 16")]),
+      ...makeDeps(vault, [changed("Ich nutze PostgreSQL 16")]),
       modelPortFactory: () =>
-        changingDuringCall(scriptedModel([stated("Ich nutze PostgreSQL 16")]), () => {
+        changingDuringCall(scriptedModel([changed("Ich nutze PostgreSQL 16")]), () => {
           changeWhileRunning(vault, ctx);
         }),
       diagnostics: {
@@ -1711,7 +1633,7 @@ describe("a replacement that cannot complete", () => {
     const vault = makeVault();
     const ctx = context();
     await say(vault, ctx, "Ich nutze PostgreSQL 14", [stated("Ich nutze PostgreSQL 14")]);
-    const items = [stated("Ich nutze PostgreSQL 16"), stated("Ich trinke gern Tee")];
+    const items = [changed("Ich nutze PostgreSQL 16"), stated("Ich trinke gern Tee")];
     let failures = 0;
     const deps: UiHandlerDeps = {
       ...makeDeps(vault, items),
@@ -1873,7 +1795,7 @@ describe("learning leaves body-free evidence", () => {
     const ctx = context();
     await say(vault, ctx, "Ich nutze PostgreSQL 14", [stated("Ich nutze PostgreSQL 14")]);
     await say(vault, ctx, "Ich nutze PostgreSQL 16", [
-      stated("Ich nutze PostgreSQL 16"),
+      changed("Ich nutze PostgreSQL 16"),
       { body: "Ich wohne in Hamburg", evidence: "Ich wohne in Hamburg" },
     ]);
 
@@ -1912,9 +1834,9 @@ describe("learning leaves body-free evidence", () => {
         formatActivityLogProofLine(event("memory.learn.relation", 1)),
       ),
     ).toMatchObject({
-      label: "new",
+      label: "update",
       decision: "superseded",
-      basis: "number-changed",
+      basis: "labelled-change",
     });
     const text = sink.lines().join("\n");
     for (const word of ["PostgreSQL", "Hamburg"]) expect(text).not.toContain(word);
@@ -1960,7 +1882,7 @@ describe("a corrected fact stays as history (#4223)", () => {
     const vault = makeVault();
     const ctx = context();
     await say(vault, ctx, first, [stated(first)]);
-    await say(vault, ctx, second, [stated(second)]);
+    await say(vault, ctx, second, [changed(second)]);
     const [before] = recordsWith(vault, ctx, "superseded");
     if (before === undefined) throw new Error("expected the superseded fact");
 
@@ -1980,10 +1902,10 @@ describe("a corrected fact stays as history (#4223)", () => {
     const vault = makeVault();
     const ctx = context();
     await say(vault, ctx, first, [stated(first)]);
-    await say(vault, ctx, second, [stated(second)]);
+    await say(vault, ctx, second, [changed(second)]);
     maintain(vault);
 
-    await say(vault, ctx, first, [stated(first)]);
+    await say(vault, ctx, first, [changed(first)]);
 
     expect(liveBodies(vault, ctx)).toEqual([first]);
     expect(recordsWith(vault, ctx, "superseded").map((record) => record.body)).toContain(second);
@@ -1995,7 +1917,7 @@ describe("a corrected fact stays as history (#4223)", () => {
     // What the earlier maintenance pass did: it deleted the superseded record itself, so its
     // tombstone records the removed record's status (deleteMemory has written it since schema v4).
     await say(vault, ctx, first, [stated(first)]);
-    await say(vault, ctx, second, [stated(second)]);
+    await say(vault, ctx, second, [changed(second)]);
     const [superseded] = recordsWith(vault, ctx, "superseded");
     if (superseded === undefined) throw new Error("expected the superseded fact");
     vault.deleteMemory(superseded.id, {
@@ -2006,7 +1928,7 @@ describe("a corrected fact stays as history (#4223)", () => {
     });
     expect(recordsWith(vault, ctx, "superseded")).toEqual([]);
 
-    await say(vault, ctx, first, [stated(first)]);
+    await say(vault, ctx, first, [changed(first)]);
     expect(liveBodies(vault, ctx)).toEqual([first]);
   });
 
@@ -2076,7 +1998,7 @@ describe("a corrected fact stays as history (#4223)", () => {
     const vault = makeVault();
     const ctx = context();
     await say(vault, ctx, first, [stated(first)]);
-    await say(vault, ctx, second, [stated(second)]);
+    await say(vault, ctx, second, [changed(second)]);
     applyMemoryRetention({
       vault,
       scopes: conversationMemoryScopes(ctx),
@@ -2084,7 +2006,7 @@ describe("a corrected fact stays as history (#4223)", () => {
       nowMs: Date.now() + 400 * DAY_MS,
     });
     expect(recordsWith(vault, ctx, "superseded")).toEqual([]);
-    await say(vault, ctx, first, [stated(first)]);
+    await say(vault, ctx, first, [changed(first)]);
     expect(liveBodies(vault, ctx)).toEqual([first]);
   });
 
@@ -2110,9 +2032,9 @@ describe("a corrected fact stays as history (#4223)", () => {
     const vault = makeVault();
     const ctx = context();
     await say(vault, ctx, first, [stated(first)]);
-    await say(vault, ctx, second, [stated(second)]);
+    await say(vault, ctx, second, [changed(second)]);
     maintain(vault);
-    await say(vault, ctx, first, [stated(first)]);
+    await say(vault, ctx, first, [changed(first)]);
 
     const live = recordsWith(vault, ctx, "accepted");
     expect(live.map((record) => record.body)).toEqual([first]);
@@ -2144,8 +2066,8 @@ describe("a corrected fact stays as history (#4223)", () => {
   it("leaves one live record and no duplicate live body after flip-flopping twice", async () => {
     const vault = makeVault();
     const ctx = context();
-    for (const body of [first, second, first, second]) {
-      await say(vault, ctx, body, [stated(body)]);
+    for (const [index, body] of [first, second, first, second].entries()) {
+      await say(vault, ctx, body, [index === 0 ? stated(body) : changed(body)]);
       maintain(vault);
     }
     expect(liveBodies(vault, ctx)).toEqual([second]);
@@ -2161,7 +2083,7 @@ describe("a corrected fact stays as history (#4223)", () => {
     const vault = makeVault();
     const ctx = context();
     await say(vault, ctx, first, [stated(first)]);
-    await say(vault, ctx, second, [stated(second)]);
+    await say(vault, ctx, second, [changed(second)]);
     maintain(vault);
 
     const request = {
@@ -2197,7 +2119,7 @@ describe("the live-run warning of a Chat forget", () => {
     const older = "I prefer tabs over spaces";
     const newer = "I prefer spaces over tabs";
     await say(vault, ctx, older, [stated(older)]);
-    await say(vault, ctx, newer, [stated(newer)]);
+    await say(vault, ctx, newer, [changed(newer)]);
     maintain(vault);
     const [old] = recordsWith(vault, ctx, "superseded");
     const [current] = recordsWith(vault, ctx, "accepted");
@@ -2287,7 +2209,7 @@ describe("what a forget covers (#4223)", () => {
       const vault = makeVault();
       const ctx = context();
       await say(vault, ctx, older, [stated(older)]);
-      await say(vault, ctx, newer, [stated(newer)]);
+      await say(vault, ctx, newer, [changed(newer)]);
       maintain(vault);
       expect(recordsWith(vault, ctx, "superseded").map((record) => record.body)).toEqual([older]);
 
@@ -2306,7 +2228,7 @@ describe("what a forget covers (#4223)", () => {
       expect(tombstonedSurfaces(vault, ctx)).toEqual(["chat-statement", "chat-statement"]);
       // Neither value is learned again unattended.
       await say(vault, ctx, older, [stated(older)]);
-      await say(vault, ctx, newer, [stated(newer)]);
+      await say(vault, ctx, newer, [changed(newer)]);
       expect(liveBodies(vault, ctx)).toEqual([]);
     },
   );
@@ -2317,7 +2239,7 @@ describe("what a forget covers (#4223)", () => {
     const older = "I use PostgreSQL 14";
     const newer = "I use PostgreSQL 16";
     await say(vault, ctx, older, [stated(older)]);
-    await say(vault, ctx, newer, [stated(newer)]);
+    await say(vault, ctx, newer, [changed(newer)]);
     maintain(vault);
 
     const actions = await forgetByWords(vault, ctx, "Forget that I use PostgreSQL 14");
@@ -2343,7 +2265,7 @@ describe("what a forget covers (#4223)", () => {
     const older = "I use PostgreSQL 14";
     const newer = "I use PostgreSQL 16";
     await say(vault, ctx, older, [stated(older)]);
-    await say(vault, ctx, newer, [stated(newer)]);
+    await say(vault, ctx, newer, [changed(newer)]);
     await say(vault, ctx, "I use PostgreSQL extensions", [stated("I use PostgreSQL extensions")]);
     maintain(vault);
     const [oldRecord] = recordsWith(vault, ctx, "superseded");
@@ -2374,7 +2296,7 @@ describe("what a forget covers (#4223)", () => {
       ["I use Vim plugins 2", "I use Vim plugins 3"],
     ] as const) {
       await say(vault, ctx, older, [stated(older)]);
-      await say(vault, ctx, newer, [stated(newer)]);
+      await say(vault, ctx, newer, [changed(newer)]);
     }
     maintain(vault);
     expect(recordsWith(vault, ctx, "superseded")).toHaveLength(2);

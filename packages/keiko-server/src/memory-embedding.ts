@@ -1014,9 +1014,7 @@ export type NoveltyInsertOutcome =
   // The local human already refused this fact (forgot or rejected it) and the candidate is a
   // PARAPHRASE of it: nothing was stored and nothing was reinforced.
   | { readonly kind: "suppressed"; readonly reason: MemoryCaptureSuppressionReason }
-  | { readonly kind: "disabled"; readonly reason: MemoryCaptureDisabledReason }
-  // The fact the candidate restates is no longer the live one the turn saw: nothing was stored.
-  | { readonly kind: "stale" };
+  | { readonly kind: "disabled"; readonly reason: MemoryCaptureDisabledReason };
 
 export interface NoveltyInsertOptions {
   readonly signal?: AbortSignal;
@@ -1029,9 +1027,6 @@ export interface NoveltyInsertOptions {
   // A refusal by the person that may have arrived while the embedding was computed. Checked after
   // the last wait, immediately before anything is merged or stored.
   readonly refusedSinceStart?: (record: MemoryRecord) => MemoryCaptureSuppressionReason | null;
-  // Whether the fact this candidate restates has changed or left the live set since the turn saw
-  // it. Checked with the refusal, immediately before anything is stored: then nothing is stored.
-  readonly restatedGone?: () => boolean;
   // Learning turns can retry after the vault commits, so their confirmation is replay-safe.
   readonly confirmDuplicate?: (id: MemoryId) => void;
   // Replaces the semantic duplicate when the person now gives the fact another end date. Returns
@@ -1212,7 +1207,7 @@ function blockedBeforeStore(
     });
     return { kind: "suppressed", reason: suppression };
   }
-  return options.restatedGone?.() === true ? { kind: "stale" } : null;
+  return null;
 }
 
 type DuplicateSettlement =

@@ -1285,13 +1285,9 @@ function admittedOutcome(
   const comparable = related !== undefined && comparableFact(fact, related);
   const decision = decideFactRelation({
     body: fact.body,
-    evidence: fact.evidence,
-    label: comparable ? item.relation : "new",
+    label: comparable && !restatesKnownChoice(item, related) ? item.relation : "new",
     ...(comparable ? { related } : {}),
     known: turn.known.filter((known) => comparableFact(fact, known)),
-    remark: sentenceBefore(turn.input.userText, fact.evidence),
-    sentence: fact.sentence,
-    state: item.state,
   });
   if (decision.kind === "confirm") return confirmationOf(fact, decision.factId);
   if (decision.kind === "supersede") {
@@ -1303,6 +1299,17 @@ function admittedOutcome(
     return learnedCandidate(fact, relation, turn);
   }
   return learnedCandidate(fact, { kind: decision.kind }, turn);
+}
+
+// An item whose still chosen option quotes the known fact it names restates that choice or gives
+// its reason (#4697): it never replaces the fact. When the reason path cannot take it (the fact is no
+// decision, is fixed or is the project's), the fact stays and the item is at most a fact of its own.
+// Only a chosen option reaches it: a choice the person did not make is dropped before any relation
+// (`isRejectedChoice`).
+function restatesKnownChoice(item: RawSalienceItem, known: KnownFact | undefined): boolean {
+  const { decision } = item;
+  if (known === undefined || decision === null || decision === "invalid") return false;
+  return isQuotedFrom(decision.option, [known.body]);
 }
 
 // Repeats are told apart by the person's words they rest on, before any pronoun is resolved.
@@ -1367,13 +1374,6 @@ function withoutClosingStop(sentence: string): string {
     end -= 1;
   }
   return sentence.slice(0, end).trimEnd();
-}
-
-// The person's sentence just before the one that holds the evidence, if any.
-function sentenceBefore(userText: string, evidence: string): string | undefined {
-  const holding = sentenceHolding(userText, evidence);
-  if (holding === undefined) return undefined;
-  return sentencesOf(userText.normalize("NFC").slice(0, holding.from)).at(-1);
 }
 
 // The facts the model compares with: the most similar ones, and always the decision Keiko learned

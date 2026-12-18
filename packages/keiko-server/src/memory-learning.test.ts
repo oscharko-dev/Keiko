@@ -71,20 +71,35 @@ const NO_RUN = {
   taskType: undefined,
 } as const;
 
+// The scripted learner plays the model's part: it names a shown fact as updated when the two share
+// at least three leading words and differ only in their last. Code never draws that conclusion
+// itself (#4205 L4).
+function updatedFact(fact: string, content: string): number | null {
+  const head = (text: string): string => text.split(" ").slice(0, -1).join(" ");
+  const shown = [...content.matchAll(/^(\d+)\. (.+)$/gmu)];
+  const sharesHead = (body: string): boolean =>
+    body !== fact && head(fact).split(" ").length >= 3 && head(body) === head(fact);
+  const match = shown.find(([, , body]) => sharesHead(body ?? ""));
+  return match === undefined ? null : Number(match[1]);
+}
+
 function salienceAnswer(content: string): string {
   const start = content.lastIndexOf(USER_SAID);
   const said = start === -1 ? "" : content.slice(start + USER_SAID.length);
   const facts = said
     .split(/(?<=[.!?])\s+/u)
     .filter((sentence) => sentence.startsWith("I "))
-    .map((fact) => ({
-      body: fact,
-      evidence: fact,
-      about: "self",
-      type: "fact",
-      relation: "new",
-      related: null,
-    }));
+    .map((fact) => {
+      const related = updatedFact(fact, content.slice(0, Math.max(start, 0)));
+      return {
+        body: fact,
+        evidence: fact,
+        about: "self",
+        type: "fact",
+        relation: related === null ? "new" : "update",
+        related,
+      };
+    });
   return JSON.stringify({ items: facts });
 }
 
@@ -1313,8 +1328,8 @@ describe("memory learning passes", () => {
     const original = writeTurn(
       deps,
       chat,
-      // The same fact twice in one message, as the one same-fact rule proves it (#4698).
-      "I write Atlas in Rust. I write Atlas with Rust.",
+      // The same fact twice in one message, in the same words (#4698).
+      "I write Atlas in Rust. I write Atlas in Rust.",
     );
     await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("completed");
     const [record] = learned(deps, chat);
@@ -1325,9 +1340,9 @@ describe("memory learning passes", () => {
       vault.getAccessStats([record.id]).get(record.id)?.accessCount ?? 0;
     const afterOriginal = confirmations();
 
-    // A restatement the one same-fact rule proves (#4698); a reworded repeat is kept as a fact of
-    // its own, see memory-embedding.test.ts.
-    const repeat = writeTurn(deps, chat, "I write the Atlas in Rust.");
+    // A restatement in the same words (#4698); a reworded repeat is kept as a fact of its own, see
+    // memory-embedding.test.ts.
+    const repeat = writeTurn(deps, chat, "I write Atlas in Rust.");
     expect(repeat.userId).not.toBe(original.userId);
     await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("completed");
 

@@ -297,12 +297,12 @@ describe("captureSalientFromTurn", () => {
   });
 
   it.each([
-    ["a new time", "Ich starte den Lauf um 02:20", "Ich starte den Lauf täglich um 02:50", false],
-    ["a negation", "Ich nutze PostgreSQL für Atlas", "Ich nutze nicht PostgreSQL für Atlas", true],
-    ["another team", "Ich arbeite in Team A", "Ich arbeite in Team B", false],
+    ["a new time", "Ich starte den Lauf um 02:20", "Ich starte den Lauf täglich um 02:50"],
+    ["a negation", "Ich nutze PostgreSQL für Atlas", "Ich nutze nicht PostgreSQL für Atlas"],
+    ["another team", "Ich arbeite in Team A", "Ich arbeite in Team B"],
   ] as const)(
     "never confirms %s labelled same, so no value is lost (#4698)",
-    async (_case, first, second, replacedByWords) => {
+    async (_case, first, second) => {
       const vault = makeVault();
       const ctx = context();
       const config = salienceConfig("gpt-test", false);
@@ -346,10 +346,9 @@ describe("captureSalientFromTurn", () => {
           )
           .map((record) => record.body)
           .sort();
-      // A negation the words prove replaces the fact and keeps it as an earlier value; anything
-      // else the words do not prove is stored beside it.
-      expect(bodiesWith("accepted")).toEqual(replacedByWords ? [second] : [first, second].sort());
-      expect(bodiesWith("superseded")).toEqual(replacedByWords ? [first] : []);
+      // Other words labelled "same" are stored beside the fact; no word list reads a change into them.
+      expect(bodiesWith("accepted")).toEqual([first, second].sort());
+      expect(bodiesWith("superseded")).toEqual([]);
     },
   );
 

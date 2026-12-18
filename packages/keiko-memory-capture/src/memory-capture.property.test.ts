@@ -40,7 +40,7 @@ import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
 import { extractCandidatesFromUserText } from "./capture.js";
 import { admitProposedFact } from "./fact-admission.js";
 import { originalSpan } from "./evidence.js";
-import { factReplacedByStatement, statesSameFact } from "./fact-relation.js";
+import { mostSimilarFacts, statesSameFact } from "./fact-relation.js";
 import {
   explicitStatementKind,
   isExplicitMemoryStatement,
@@ -353,7 +353,8 @@ function countReach(reach: Map<string, number>, { outcomes, diagnostics }: Learn
 
 // How learned facts stood to the known ones: a repeat confirms, a change supersedes either because
 // the model named the known fact or because the comparison found it without a label.
-type RelationReach = "confirmation" | "labelled-supersede" | "deterministic-supersede";
+// Since #4205 L4 only the model's checked label replaces a fact; no word comparison does.
+type RelationReach = "confirmation" | "labelled-supersede";
 
 function countRelationReach(reach: Map<RelationReach, number>, { outcomes }: Learned): void {
   const add = (key: RelationReach): void => {
@@ -362,7 +363,7 @@ function countRelationReach(reach: Map<RelationReach, number>, { outcomes }: Lea
   for (const outcome of outcomes) {
     if (outcome.kind === "confirmation") add("confirmation");
     else if (outcome.kind !== "candidate" || outcome.relation.kind !== "supersede") continue;
-    else add(outcome.relationLabel === "new" ? "deterministic-supersede" : "labelled-supersede");
+    else add("labelled-supersede");
   }
 }
 
@@ -397,7 +398,7 @@ describe("memory capture properties", () => {
     expect(reasons.length, summary).toBeGreaterThanOrEqual(scaledFloor(7, 800, runs));
     // …and the relations to known facts, not only a fact that stands alone.
     const relationSummary = JSON.stringify(Object.fromEntries(relations));
-    for (const key of ["confirmation", "labelled-supersede", "deterministic-supersede"] as const) {
+    for (const key of ["confirmation", "labelled-supersede"] as const) {
       expect(relations.get(key) ?? 0, `${key} ${relationSummary}`).toBeGreaterThanOrEqual(
         scaledFloor(RELATION_REACH_FLOOR, 800, runs),
       );
@@ -540,8 +541,8 @@ const TEXT_RULES: readonly (readonly [string, (text: string) => unknown])[] = [
   ],
   ["statesSameFact", (text): unknown => statesSameFact(text, `${text} nicht`)],
   [
-    "factReplacedByStatement",
-    (text): unknown => factReplacedByStatement(text, knownFacts(["Ich nutze Excel.", text])),
+    "mostSimilarFacts",
+    (text): unknown => mostSimilarFacts(text, knownFacts(["Ich nutze Excel.", text]), 8),
   ],
   [
     "admitProposedFact",

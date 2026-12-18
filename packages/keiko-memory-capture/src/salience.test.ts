@@ -601,276 +601,108 @@ describe("extractSalientMemories", () => {
     expect(outcomes).toHaveLength(4);
   });
 
+  // Since #4205 L4 the model's label decides how a fact relates to what is stored; code checks only
+  // that the label names a fact the model was shown, keeps fixed facts, and confirms the same words.
   describe("relation to what is stored", () => {
     const known = (body: string): SalienceInput["knownFacts"] => [{ id: "old", body }];
 
-    // #4792: the model states what is true now; a completed change of the person's own replaces the
-    // older value. The label is hostile in every refusal below: it always claims a change.
-    const changed = { relation: "update", related: 1 };
+    it.each(["update", "contradiction"])(
+      "replaces the fact the model labels as %s, with the person's own words",
+      async (relation) => {
+        const [learned] = await learn(
+          "Ich nutze PostgreSQL 16.",
+          [fact("Nutzt PostgreSQL 16", "Ich nutze PostgreSQL 16", { relation, related: 1 })],
+          { knownFacts: known("Ich nutze PostgreSQL 14") },
+        );
+        expect(learned).toMatchObject({
+          kind: "candidate",
+          relation: { kind: "supersede", memoryId: "old", basis: "labelled-change" },
+        });
+        expect(learned === undefined ? [] : bodies([learned])).toEqual(["Ich nutze PostgreSQL 16"]);
+      },
+    );
 
-    it.each([
-      ["I just reached 132 points.", "My high score is 132 points", "My high score is 124 points"],
-      ["I moved to Hamburg.", "I live in Hamburg", "I live in Berlin"],
-      ["I joined Initech last week.", "I work at Initech", "I work at Globex"],
-      [
-        "Ich habe 132 Punkte erreicht.",
-        "Mein Highscore liegt bei 132 Punkten",
-        "Mein Highscore liegt bei 124 Punkten",
-      ],
-      ["Ich bin nach Hamburg gezogen.", "Ich wohne in Hamburg", "Ich wohne in Berlin"],
-      [
-        "Letzte Woche habe ich bei Initech angefangen.",
-        "Ich arbeite bei Initech",
-        "Ich arbeite bei Globex",
-      ],
-      ["I've recently relocated to New York.", "I live in New York", "I live in Berlin"],
-    ])("own completed change: %s", async (said, restated, before) => {
-      const words = said.slice(0, -1);
-      const [learned] = await learn(said, [fact(words, words, { ...changed, state: restated })], {
-        knownFacts: known(before),
-      });
-      expect(learned).toMatchObject({
-        kind: "candidate",
-        relation: { kind: "supersede", memoryId: "old", basis: "completed-change" },
-      });
-      // What is learned is the person's own words, never the model's restatement.
-      expect(learned === undefined ? [] : bodies([learned])).toEqual([words]);
-    });
-
-    it.each([
-      [
-        "an event that shares the number",
-        "I saw 132 points on the board.",
-        "My high score is 124 points",
-      ],
-      ["another thing counted", "I reached 132 km.", "My high score is 124 points"],
-      ["a number without what it counts", "I reached 132.", "My high score is 124 points"],
-      ["another number", "I reached 130 points.", "My high score is 124 points"],
-      [
-        "a game the sentence does not name",
-        "I reached 132 points.",
-        "My chess high score is 124 points",
-      ],
-      ["a lower number", "I reached 132 points.", "My high score is 140 points"],
-    ])("%s ends no known number: %s", async (_name, said, before) => {
-      const words = said.slice(0, -1);
-      const state = before.replace(/\d+/u, "132");
-      const outcomes = await learn(said, [fact(words, words, { ...changed, state })], {
-        knownFacts: known(before),
-      });
-      expect(outcomes.filter((one) => JSON.stringify(one).includes('"supersede"'))).toEqual([]);
-    });
-
-    it("a number reached ends nothing while two known facts count the same thing", async () => {
-      const words = "I reached 132 points";
-      const outcomes = await learn(
-        `${words}.`,
-        [fact(words, words, { ...changed, state: "My high score is 132 points" })],
-        {
-          knownFacts: [
-            { id: "old", body: "My high score is 124 points" },
-            { id: "chess", body: "My chess high score is 90 points" },
+    // A choice taken back is dropped before any relation, so the decision it names stays live
+    // until the model's operations can end it (#4205 step 5). Pinned so that step changes it on
+    // purpose.
+    it.each(["retracted", "negated"] as const)(
+      "stores nothing for a known choice the person %s",
+      async (status) => {
+        const [learned] = await learn(
+          "Ich nutze MySQL nicht mehr.",
+          [
+            fact("Nutzt MySQL nicht mehr", "Ich nutze MySQL nicht mehr", {
+              type: "decision",
+              relation: "contradiction",
+              related: 1,
+              decision: { status, option: "MySQL", reason: null },
+            }),
           ],
-        },
-      );
-      expect(outcomes.filter((one) => JSON.stringify(one).includes('"supersede"'))).toEqual([]);
-    });
+          { knownFacts: [{ id: "old", body: "Ich nutze MySQL", type: "decision" }] },
+        );
+        expect(learned).toBeUndefined();
+      },
+    );
 
-    // #4791: a number word changes a quantity, never a name that holds one.
-    it.each([
-      ["I have three cats", "I have four cats", true],
-      ["I play Final Fantasy Seven", "I play Final Fantasy Eight", false],
-    ])("%s, then %s", async (before, said, replaces) => {
-      const outcomes = await learn(`${said}.`, [fact(said, said)], { knownFacts: known(before) });
-      expect(outcomes).toHaveLength(1);
-      expect(JSON.stringify(outcomes).includes('"supersede"')).toBe(replaces);
-    });
-
-    // Each of these may stand beside the known fact; none may end it, although the model restates it
-    // as a new residence.
-    it.each([
-      ["an unrelated event", "I bought a car.", "I live in Hamburg", changed],
-      ["a visit", "I visited Hamburg.", "I live in Hamburg", changed],
-      ["moved and back", "I moved to Hamburg in March and returned.", "I live in Hamburg", changed],
-      [
-        "German, moved and back",
-        "Ich bin nach Hamburg gezogen und wieder zurück.",
-        "I live in Hamburg",
-        changed,
-      ],
-      [
-        "another person moved, no comma",
-        "Ich habe Anna geholfen die nach Hamburg gezogen ist.",
-        "I live in Hamburg",
-        changed,
-      ],
-      ["a wish", "I wish I moved to Hamburg.", "I live in Hamburg", changed],
-      ["a doubt", "I doubt I moved to Hamburg.", "I live in Hamburg", changed],
-      ["a temporary stay", "I moved to Hamburg temporarily.", "I live in Hamburg", changed],
-      [
-        "a stay of some months",
-        "I moved to Hamburg for three months.",
-        "I live in Hamburg",
-        changed,
-      ],
-      [
-        "a German stay of some months",
-        "Ich bin für drei Monate nach Hamburg gezogen.",
-        "I live in Hamburg",
-        changed,
-      ],
-      ["a purpose", "I moved to Hamburg to visit Anna.", "I live in Hamburg", changed],
-      ["an office", "I moved to the Hamburg office.", "I live in Hamburg", changed],
-      ["a purchase", "I bought a flat in Hamburg.", "I live in Hamburg", changed],
-      ["a German visit", "Ich habe Hamburg besucht.", "I live in Hamburg", changed],
-      [
-        "another person moved",
-        "I helped Anna, who moved to Hamburg.",
-        "I live in Hamburg",
-        changed,
-      ],
-      ["an addition", "I also moved to Hamburg.", "I live in Hamburg", changed],
-      ["a denied change", "I have not moved to Hamburg.", "I do not live in Hamburg", changed],
-      ["a change in progress", "I am moving to Hamburg.", "I live in Hamburg", changed],
-      ["a change ahead", "I will move to Hamburg next year.", "I live in Hamburg", changed],
-      ["a German change ahead", "Ich werde nach Hamburg ziehen.", "I live in Hamburg", changed],
-      ["a thought", "I am thinking about moving to Hamburg.", "I live in Hamburg", changed],
-      ["a condition", "I moved to Hamburg if I got the job.", "I live in Hamburg", changed],
-      ["childhood", "As a child I moved to Hamburg.", "I live in Hamburg", changed],
-      ["passed on", "Quote from the forum: I moved to Hamburg.", "I live in Hamburg", changed],
-      ["no label", "I moved to Hamburg.", "I live in Hamburg", {}],
-      ["no state", "I moved to Hamburg.", null, changed],
-      ["a state of another type", "I moved to Hamburg.", 7, changed],
-      ["a state without the fact's slot", "I moved to Hamburg.", "I moved to Hamburg", changed],
-    ])("%s replaces nothing: %s", async (_name, said, restated, labels) => {
-      const outcomes = await learn(
-        said,
-        [fact(said.slice(0, -1), said.slice(0, -1), { ...labels, state: restated })],
-        {
-          knownFacts: known("I live in Berlin"),
-        },
-      );
-      expect(outcomes.filter((one) => JSON.stringify(one).includes('"supersede"'))).toEqual([]);
-    });
-
-    // The model may quote less than the sentence says; the whole sentence decides.
-    it("a change cut out of a longer sentence replaces nothing", async () => {
-      const words = "I moved to Hamburg";
-      const outcomes = await learn(
-        `${words} for three months.`,
-        [fact(words, words, { ...changed, state: "I live in Hamburg" })],
-        { knownFacts: known("I live in Berlin") },
-      );
-      expect(outcomes.filter((one) => JSON.stringify(one).includes('"supersede"'))).toEqual([]);
-    });
-
-    it("reversal: supersedes although the words are the same", async () => {
+    it("never replaces a known fact with a restatement of the choice it holds", async () => {
       const [learned] = await learn(
-        "I prefer spaces over tabs.",
-        [fact("I prefer spaces over tabs", "I prefer spaces over tabs")],
-        { knownFacts: known("I prefer tabs over spaces") },
-      );
-      expect(learned).toMatchObject({
-        kind: "candidate",
-        relation: { kind: "supersede", memoryId: "old", basis: "reversed" },
-      });
-    });
-
-    it("changed version: supersedes", async () => {
-      const [learned] = await learn(
-        "Ich nutze PostgreSQL 16.",
-        [fact("Nutzt PostgreSQL 16", "Ich nutze PostgreSQL 16")],
-        { knownFacts: known("Nutzt PostgreSQL 14") },
-      );
-      expect(learned).toMatchObject({
-        relation: { kind: "supersede", memoryId: "old", basis: "number-changed" },
-      });
-    });
-
-    it('"Ab jetzt lieber Listen" supersedes "Ich bevorzuge Tabellen"', async () => {
-      const [learned] = await learn(
-        "Ab jetzt lieber Listen.",
-        [fact("Bevorzugt Listen", "Ab jetzt lieber Listen", { relation: "update", related: 1 })],
-        { knownFacts: known("Bevorzugt Tabellen") },
-      );
-      expect(learned).toMatchObject({
-        relation: { kind: "supersede", memoryId: "old", basis: "stated-change" },
-      });
-    });
-
-    it("a correction in the sentence before the fact supersedes what it corrects (#4223)", async () => {
-      const [learned] = await learn(
-        "Das war falsch. Ich arbeite in Düsseldorf.",
+        "Ich bleibe bei MySQL.",
         [
-          fact("Ich arbeite in Düsseldorf.", "Ich arbeite in Düsseldorf.", {
-            relation: "contradiction",
+          fact("Bleibt bei MySQL", "Ich bleibe bei MySQL", {
+            type: "decision",
+            relation: "update",
             related: 1,
+            ...chose("MySQL"),
           }),
         ],
-        { knownFacts: known("Ich arbeite in Köln.") },
-      );
-      expect(learned).toMatchObject({
-        relation: { kind: "supersede", memoryId: "old", basis: "stated-change" },
-      });
-    });
-
-    it("a sentence before the fact that states facts of its own changes nothing (#4223)", async () => {
-      const [learned] = await learn(
-        "Das war falsch mit dem Termin am Montag in Bonn. Ich arbeite in Düsseldorf.",
-        [
-          fact("Ich arbeite in Düsseldorf.", "Ich arbeite in Düsseldorf.", {
-            relation: "contradiction",
-            related: 1,
-          }),
-        ],
-        { knownFacts: known("Ich arbeite in Köln.") },
+        { knownFacts: known("Ich nutze MySQL") },
       );
       expect(learned).toMatchObject({ kind: "candidate", relation: { kind: "new" } });
     });
 
-    it("different things with similar wording stay apart whatever the model says", async () => {
-      const [labelledNew] = await learn(
-        "Ich nutze PostgreSQL für Orion.",
-        [fact("Nutzt PostgreSQL für Orion", "Ich nutze PostgreSQL für Orion")],
-        { knownFacts: known("Nutzt PostgreSQL für Atlas") },
+    // A confirmation drops the newer words, while a replacement keeps the older fact as history, so
+    // only a proven repeat confirms: "same" over other words is stored beside the known fact.
+    it("stores other words the model labels as the same beside the known fact", async () => {
+      const [learned] = await learn(
+        "Ich mag Tabellen.",
+        [fact("Mag Tabellen", "Ich mag Tabellen", { relation: "same", related: 1 })],
+        { knownFacts: known("Bevorzugt Tabellen") },
       );
-      expect(labelledNew).toMatchObject({ kind: "candidate", relation: { kind: "new" } });
-      const [labelledUpdate] = await learn(
-        "Ich nutze PostgreSQL für Orion.",
-        [
-          fact("Nutzt PostgreSQL für Orion", "Ich nutze PostgreSQL für Orion", {
-            relation: "update",
-            related: 1,
-          }),
-        ],
-        { knownFacts: known("Nutzt PostgreSQL für Atlas") },
-      );
-      expect(labelledUpdate).toMatchObject({ kind: "candidate", relation: { kind: "new" } });
+      expect(learned).toMatchObject({
+        kind: "candidate",
+        relation: { kind: "new" },
+        relationLabel: "same",
+      });
     });
 
-    it("a repeat confirms instead of storing a second copy", async () => {
+    it("confirms the same words in the same order whatever the label", async () => {
       const [learned] = await learn(
         "Ich bevorzuge Tabellen.",
         [fact("Bevorzugt Tabellen", "Ich bevorzuge Tabellen")],
-        { knownFacts: known("Bevorzugt Tabellen.") },
+        { knownFacts: known("ich bevorzuge Tabellen.") },
       );
       expect(learned).toEqual({ kind: "confirmation", memoryId: "old", relationLabel: "new" });
     });
 
-    it("keeps a claim of sameness the words do not prove as a new fact (#4698)", async () => {
+    it("learns a new fact beside what is stored when the model names none", async () => {
       const [learned] = await learn(
-        "Ich mag Tabellen.",
-        [fact("Mag Tabellen", "Ich mag Tabellen", { relation: "same", related: 1 })],
-        { knownFacts: known("Bevorzugt Tabellen in jedem Bericht") },
+        "Ich nutze PostgreSQL 16.",
+        [fact("Nutzt PostgreSQL 16", "Ich nutze PostgreSQL 16", { relation: "update" })],
+        { knownFacts: known("Ich nutze PostgreSQL 14") },
       );
       expect(learned).toMatchObject({ kind: "candidate", relation: { kind: "new" } });
     });
 
-    it("ignores a related number that names no shown fact", async () => {
+    it("never replaces a fixed fact, and keeps the new one beside it", async () => {
       const [learned] = await learn(
-        "Ich nutze Vim.",
-        [fact("Nutzt Vim", "Ich nutze Vim", { relation: "update", related: 7 })],
-        { knownFacts: known("Wohnt in Bonn") },
+        "Ich nutze PostgreSQL 16.",
+        [
+          fact("Nutzt PostgreSQL 16", "Ich nutze PostgreSQL 16", {
+            relation: "update",
+            related: 1,
+          }),
+        ],
+        { knownFacts: [{ id: "old", body: "Ich nutze PostgreSQL 14", fixed: true }] },
       );
       expect(learned).toMatchObject({ kind: "candidate", relation: { kind: "new" } });
     });

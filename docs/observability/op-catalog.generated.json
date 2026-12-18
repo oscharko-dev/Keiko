@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "cb3e7d8c7119a61e564e8cdfb0f3df5cc0ec603168381669c52ca1adfaacdfb3",
+    "catalogDigest": "91f6705a88a97b253e8e4137f62cb4c3e78840b9cc48ccfb52d6f9bcbf879009",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -50006,7 +50006,7 @@
         "failureClasses": ["memory-capture-novelty"],
         "proofIds": ["memory.capture.novelty-gate.line"],
         "registrationSite": "packages/keiko-server/src/memory-embedding.ts:215",
-        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:1168"]
+        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:1163"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -50643,7 +50643,8 @@
               "stated-change",
               "completed-change",
               "validity-changed",
-              "details-added"
+              "details-added",
+              "labelled-change"
             ]
           },
           "sourceMessageCount": {
@@ -50653,8 +50654,8 @@
           }
         },
         "proofIds": ["memory.learn.relation.line"],
-        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:206",
-        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:244"]
+        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:207",
+        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:245"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -148470,7 +148471,7 @@
     {
       "op": "memory.learn.pass",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:1399",
+      "site": "packages/keiko-server/src/memory-salience.ts:1378",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148489,7 +148490,7 @@
     {
       "op": "memory.learn.relation",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:208",
+      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:209",
       "package": "keiko-server"
     },
     {
@@ -149015,7 +149016,7 @@
     {
       "op": "store-rejected",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-embedding.ts:1309",
+      "site": "packages/keiko-server/src/memory-embedding.ts:1304",
       "package": "keiko-server"
     },
     {

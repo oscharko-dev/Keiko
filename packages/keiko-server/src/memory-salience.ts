@@ -591,7 +591,6 @@ function noveltyOptions(
   if (relation.kind === "new") return { ...common, replaceDuplicate };
   return {
     ...common,
-    ...restatedGoneCheck(vault, relation, seen),
     replaces: relation.memoryId,
     insert: (record): MemoryRecord => {
       const applied = applyLearnedSupersession(
@@ -599,27 +598,10 @@ function noveltyOptions(
         record,
         relation.memoryId,
         seen.get(relation.memoryId),
-        { restates: relation.basis === "validity-changed" },
       );
       if (applied.superseded !== undefined) onDecision("superseded", applied.superseded);
       return applied.record;
     },
-  };
-}
-
-// A restatement with another end date replaces only the live fact the turn saw; one archived,
-// forgotten or edited meanwhile is never recreated from the turn's snapshot.
-function restatedGoneCheck(
-  vault: MemoryVaultStore,
-  relation: Extract<LearnedFactRelation, { readonly kind: "supersede" }>,
-  seen: LearningTrace["seen"],
-): Pick<NoveltyInsertOptions, "restatedGone"> {
-  if (relation.basis !== "validity-changed") return {};
-  const { memoryId } = relation;
-  return {
-    restatedGone: () =>
-      !isLivePredecessor(vault.getMemory(memoryId), Date.now()) ||
-      !standsAsSeen(vault, memoryId, seen.get(memoryId)),
   };
 }
 
@@ -885,9 +867,6 @@ function notInserted(
     case "merged":
       recordRelation(outcome, settle.decision, trace);
       return { action: null, disposition: "merged" };
-    case "stale":
-      recordRelation(outcome, "refused", trace);
-      return { action: null, disposition: "none" };
   }
 }
 

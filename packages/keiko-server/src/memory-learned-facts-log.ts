@@ -201,6 +201,7 @@ export const MEMORY_LEARN_CHANGE_BASES = [
   "completed-change",
   "validity-changed",
   "details-added",
+  "labelled-change",
 ] as const satisfies readonly FactChangeBasis[];
 
 const MEMORY_LEARN_RELATION_OPERATION = defineActivityLogOperation({

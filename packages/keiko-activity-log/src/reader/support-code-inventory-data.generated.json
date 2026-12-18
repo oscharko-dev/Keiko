@@ -1308,7 +1308,6 @@
     "keiko-memory-capture/evidence",
     "keiko-memory-capture/fact-admission",
     "keiko-memory-capture/fact-relation",
-    "keiko-memory-capture/fact-text",
     "keiko-memory-capture/index",
     "keiko-memory-capture/intent-explicit",
     "keiko-memory-capture/policy",

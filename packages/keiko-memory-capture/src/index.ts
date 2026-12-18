@@ -41,7 +41,6 @@ export { FACT_DROP_REASONS } from "./fact-admission.js";
 export {
   FACT_CHANGE_BASES,
   FACT_RELATION_LABELS,
-  factReplacedByStatement,
   statesSameFact,
   type FactChangeBasis,
   type FactRelationLabel,
