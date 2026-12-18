@@ -1,4 +1,4 @@
-# Public API surface — 1.5.19
+# Public API surface — 1.6.0
 
 This document summarizes the current approved customer-facing surface for
 `@oscharko-dev/keiko`. It is current-state only: the heading names the product version whose surface

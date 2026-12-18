@@ -7,12 +7,12 @@ Amended by owner decision, 2026-09-18, to assign one portable build owner and re
 human publish authorization (#3548). D9 added by owner decision, 2026-09-18: the human
 authorization moves to the start, as one release button, and the publish starts by itself.
 
-
 Amended 2026-12-18 (#4851, [ADR-0183](ADR-0183-linux-desktop-community-tier.md) D2): `linux-x64` is
 no longer released. `stage-linux-production`, `qualify-linux-production` and `stage-linux-manual`
 are gone, so a rehearsal no longer signs a Linux receipt; the tag's release authority and
 approved-runtime-input checks run in the `release-inputs` job, whose success `assemble` needs. Text
 below that names the Linux jobs describes the design before this amendment.
+
 ## Amends
 
 - [ADR-0121](ADR-0121-portable-managed-install-and-release-asset-update-authority.md) D8: the

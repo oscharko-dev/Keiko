@@ -648,13 +648,6 @@ function trustStatus(
   };
 }
 
-// FILE scope, not one describe's: three top-level suites in this file render
-// `CodingWorkbenchWindow`, which reads `research.grant` and `editorBridge.pendingReview` on every
-// render. While these defaults lived inside the first describe, the other two saw them only because
-// vitest happens to run the suites in source order and mock return values survive across them — a
-// reorder, an `only`, or a `clearMocks` config would have handed those renders `undefined` hook
-// results (#3381 review). A suite that needs a different default overrides it in its own
-// `beforeEach`, which runs after this one.
 // The page has read the server's model choice before the window renders, as after any first load.
 async function serverChoice(modelId: string | null): Promise<void> {
   codingModelServer.choice = modelId;
@@ -662,6 +655,13 @@ async function serverChoice(modelId: string | null): Promise<void> {
   await loadSavedCodingModel();
 }
 
+// FILE scope, not one describe's: three top-level suites in this file render
+// `CodingWorkbenchWindow`, which reads `research.grant` and `editorBridge.pendingReview` on every
+// render. While these defaults lived inside the first describe, the other two saw them only because
+// vitest happens to run the suites in source order and mock return values survive across them — a
+// reorder, an `only`, or a `clearMocks` config would have handed those renders `undefined` hook
+// results (#3381 review). A suite that needs a different default overrides it in its own
+// `beforeEach`, which runs after this one.
 beforeEach(async () => {
   interfaceOffer.memory = true;
   Object.assign(codingModelServer, { choice: null, writes: [], writeFails: false });
