@@ -46,6 +46,9 @@ const EMPHASIS = new Set(["*", "_", "`"]);
 const WRAPPING_QUOTES = new Set(['"', "'", "`", "„", "“", "”", "«", "»"]);
 
 const SEARCH_SHAPED = /^search\s*:/iu;
+// Every ECMAScript line terminator: `.` stops at each of them, so a reply holding one would make
+// SEARCH_LINE rescan the whitespace before it from every split (quadratic) before failing.
+const LINE_TERMINATOR = /[\n\r\u2028\u2029]/u;
 
 // Strips runs of `marks` from both ends in one pass over the text. A model reply is hostile input,
 // so this never backtracks: an end-anchored regex over a long run of marks takes quadratic time.
@@ -65,13 +68,13 @@ function searchLine(text: string): string {
 /** A reply that is one line asking for a search, whatever its words: it is never an answer. */
 export function isFollowUpSearchShaped(text: string): boolean {
   const line = searchLine(text);
-  return !line.includes("\n") && SEARCH_SHAPED.test(line);
+  return !LINE_TERMINATOR.test(line) && SEARCH_SHAPED.test(line);
 }
 
 /** The search words of a reply that is exactly one `SEARCH:` line, or undefined. */
 export function parseFollowUpSearchRequest(text: string): string | undefined {
   const line = searchLine(text);
-  if (line.includes("\n")) return undefined;
+  if (LINE_TERMINATOR.test(line)) return undefined;
   const match = SEARCH_LINE.exec(line.replace(/^(search\s*:)[*_]+/iu, "$1"))?.[1];
   const words = match === undefined ? undefined : trimMarks(match, WRAPPING_QUOTES).trim();
   if (words === undefined || words.length < 2) return undefined;
@@ -83,6 +86,11 @@ export interface FollowUpSearchPorts {
   readonly generate: (input: AnswerGeneratorInput) => Promise<string>;
   readonly search: (text: string) => Promise<RetrievalResult>;
   readonly aborted: () => boolean;
+  /**
+   * The references the last `generate` call actually put into the prompt. A generator that fits
+   * its prompt to the model's window may send fewer than it was given; absent means all of them.
+   */
+  readonly promptReferences?: () => readonly RetrievalReference[];
 }
 
 export interface FollowUpSearchSettlement {
@@ -95,7 +103,10 @@ export interface FollowUpSearchSettlement {
 interface FollowUpProgress {
   readonly input: AnswerGeneratorInput;
   readonly asked: ReadonlySet<string>;
-  /** Every passage a request of this turn showed, so a passage pushed out of the window stays old. */
+  /**
+   * Every passage a request of this turn actually sent to the model, so a passage pushed out of the
+   * window stays old, while one the window fitting left out can still come forward as new.
+   */
   readonly shown: ReadonlySet<string>;
   readonly searchCount: number;
   readonly addedReferenceCount: number;
@@ -116,19 +127,27 @@ function referenceKey(reference: RetrievalReference): string {
 
 /**
  * New passages first, at most half of the window, then the earlier ones in their order. A passage
- * is new only when it is neither in the window nor among `shown`, the passages shown before.
+ * is new only when the model has not been sent it yet (`shown`, by default every earlier passage):
+ * one the prompt fitting left out comes forward once, never twice.
  */
 export function mergeFollowUpReferences(
   previous: readonly RetrievalReference[],
   found: readonly RetrievalReference[],
-  shown: ReadonlySet<string> = new Set(),
+  shown: ReadonlySet<string> = new Set(previous.map(referenceKey)),
 ): { readonly references: readonly RetrievalReference[]; readonly added: number } {
-  const known = new Set([...shown, ...previous.map(referenceKey)]);
   const window = Math.max(previous.length, DEFAULT_RETRIEVAL_TOP_K);
-  const fresh = found
-    .filter((reference) => !known.has(referenceKey(reference)))
+  const unique = new Map(found.map((reference) => [referenceKey(reference), reference]));
+  const fresh = [...unique.values()]
+    .filter((reference) => !shown.has(referenceKey(reference)))
     .slice(0, Math.ceil(window / 2));
-  return { references: [...fresh, ...previous].slice(0, window), added: fresh.length };
+  const freshKeys = new Set(fresh.map(referenceKey));
+  const earlier = previous.filter((reference) => !freshKeys.has(referenceKey(reference)));
+  return { references: [...fresh, ...earlier].slice(0, window), added: fresh.length };
+}
+
+function withSent(ports: FollowUpSearchPorts, progress: FollowUpProgress): FollowUpProgress {
+  const sent = ports.promptReferences?.() ?? progress.input.references;
+  return { ...progress, shown: new Set([...progress.shown, ...sent.map(referenceKey)]) };
 }
 
 function withReferences(
@@ -226,7 +245,7 @@ async function searchedFurther(
   return {
     input: withReferences(progress.input, merged.references),
     asked: new Set([...progress.asked, key]),
-    shown: new Set([...progress.shown, ...merged.references.map(referenceKey)]),
+    shown: progress.shown,
     searchCount: dispatched.searchCount,
     addedReferenceCount: progress.addedReferenceCount + merged.added,
   };
@@ -262,7 +281,7 @@ export async function answerWithFollowUpSearch(
   let progress: FollowUpProgress = {
     input: initial,
     asked: new Set([normalizedQuery(initial.query.text)]),
-    shown: new Set(initial.references.map(referenceKey)),
+    shown: new Set<string>(),
     searchCount: 0,
     addedReferenceCount: 0,
   };
@@ -273,6 +292,7 @@ export async function answerWithFollowUpSearch(
         ports.maxSearches - progress.searchCount,
       ),
     });
+    progress = withSent(ports, progress);
     const next = await nextStep(ports, progress, text);
     if (next === undefined) return settled(progress, text, answeredOutcome(progress));
     if ("stopped" in next) return answerWithoutSearch(ports, next.progress, next.stopped);

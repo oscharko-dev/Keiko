@@ -105,3 +105,20 @@ export function citableReferencesFor(
   });
   return citable;
 }
+
+/**
+ * The markers past the prompt's own references that name a follow-up passage, each with its
+ * passage, so the numeric entailment stage can judge a claim that cites one of them (a marker
+ * without evidence would otherwise pass unjudged).
+ */
+export function followUpCitations(
+  sentCount: number,
+  citable: readonly (RetrievalReference | undefined)[],
+): readonly { readonly marker: number; readonly reference: RetrievalReference }[] {
+  const out: { readonly marker: number; readonly reference: RetrievalReference }[] = [];
+  for (let index = sentCount; index < citable.length; index += 1) {
+    const reference = citable[index];
+    if (reference !== undefined) out.push({ marker: index + 1, reference });
+  }
+  return out;
+}

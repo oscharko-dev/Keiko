@@ -50,6 +50,7 @@ import type {
   ReferenceReranker,
 } from "./types.js";
 import { answerWithFollowUpSearch } from "./follow-up-search.js";
+import type { FollowUpSearchPorts } from "./follow-up-search.js";
 
 export interface GroundedAnswerDependencies {
   readonly retrieval: RetrievalDependencies;
@@ -202,6 +203,16 @@ interface FirstAnswer {
   readonly followUpSearch?: FollowUpSearchSummary;
 }
 
+// The generator's own record of what its last prompt carried, when it fits prompts to a window.
+function promptReferencesPort(
+  generator: AnswerGenerator,
+): Pick<FollowUpSearchPorts, "promptReferences"> {
+  const read = generator.promptReferences;
+  return read === undefined
+    ? {}
+    : { promptReferences: (): readonly RetrievalReference[] => read.call(generator) };
+}
+
 async function firstAnswer(
   deps: GroundedAnswerDependencies,
   query: ConversationGroundedQuery,
@@ -224,6 +235,7 @@ async function firstAnswer(
           buildRetrievalQuery({ ...query, text: offered.redactQuery(text) }),
         ),
       aborted: () => deps.signal?.aborted === true,
+      ...promptReferencesPort(deps.answerGenerator),
     },
     answerInput,
   );

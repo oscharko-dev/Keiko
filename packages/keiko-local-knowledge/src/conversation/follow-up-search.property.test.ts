@@ -21,6 +21,7 @@ const SHAPES: readonly (readonly [string, Shape])[] = [
   ["emphasis run before a word", (size): string => `${"*".repeat(size)}x`],
   ["underscore run inside a search line", (size): string => `SEARCH: ${"_".repeat(size)}x`],
   ["quote run inside a search line", (size): string => `SEARCH: ${"\u201c".repeat(size)}x`],
+  ["space run before an inner carriage return", (size): string => `SEARCH:${" ".repeat(size)}x\ry`],
   ["backtick runs on both sides", (size): string => `${"`".repeat(size)}a${"`".repeat(size)}b`],
 ];
 

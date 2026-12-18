@@ -373,6 +373,28 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     );
   });
 
+  // CodeRabbit on #4831: retries alone after a failed shared call were counted by the breaker only
+  // once the whole group settled, so a gateway outage during them still got one call per document.
+  it("stops retrying documents alone once the breaker's limit of failed calls is reached", async () => {
+    const recorded = recordingAdapter((inputs) => {
+      if (inputs.some((input) => input.includes(POISON)))
+        return { ok: false, kind: "invalid-response" };
+      if (inputs.length === 1) return { ok: false, kind: "timeout" };
+      return undefined;
+    });
+    const files: Record<string, string> = { "a-poison.txt": `${POISON} abstract.` };
+    for (let index = 0; index < 7; index += 1)
+      files[`b-${String(index)}.txt`] = `Text ${String(index)}.`;
+    const run = await indexFiles(files, recorded.adapter, { batchSize: 8 });
+    // The shared call, the poisoned document alone, then five failed calls trip the breaker.
+    expect(recorded.calls).toEqual([8, 1, 1, 1, 1, 1, 1]);
+    expect(run.events.filter((event) => event.kind === "document-failed")).toHaveLength(8);
+    const terminal = run.events.at(-1);
+    expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).toBe(
+      EMBEDDING_GATEWAY_UNAVAILABLE_CODE,
+    );
+  });
+
   // Audit of #4831: a document cancelled while it was embedded alone after a failed shared call
   // lost its stored vectors and kept no pre-run state.
   it("gives a document cancelled during its retry alone its stored vectors back", async () => {

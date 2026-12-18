@@ -168,7 +168,7 @@ import {
 } from "./conversation-readiness-admission.js";
 import { requirementCoverage } from "./requirement-coverage-note.js";
 import { contentRedact } from "./requirement-inventory.js";
-import { citableReferencesFor } from "./knowledge-retrieval-turn.js";
+import { citableReferencesFor, followUpCitations } from "./knowledge-retrieval-turn.js";
 
 export const DEFAULT_REFERENCE_BUDGET = DEFAULT_GROUNDING_LIMITS.referenceBudget;
 export const MAX_EXCERPT_CHARS = DEFAULT_GROUNDING_LIMITS.maxExcerptChars;
@@ -728,13 +728,25 @@ function buildReferenceLines(
   for (let i = 0; i < references.length; i += 1) {
     const reference = references[i];
     if (reference === undefined) continue;
-    const rendered = renderConnectorEvidence(reference, store, redactExcerpt, limits);
-    const marker = i + 1;
-    const block = `[${String(marker)}] ${rendered.label}\n\`\`\`text\n${rendered.excerpt}\n\`\`\``;
-    lines.push(block);
-    numericEvidence.push({ marker, excerptText: block });
+    const evidence = numericEvidenceFor(i + 1, reference, store, redactExcerpt, limits);
+    lines.push(evidence.excerptText);
+    numericEvidence.push(evidence);
   }
   return { lines, numericEvidence };
+}
+
+// One reference rendered under its marker, exactly as a prompt shows it; the numeric entailment
+// stage judges a claim citing that marker against this text.
+function numericEvidenceFor(
+  marker: number,
+  reference: RetrievalReference,
+  store: KnowledgeStore,
+  redactExcerpt: (value: string) => string,
+  limits: ReturnType<typeof currentGroundingLimits>,
+): NumericEntailmentEvidence {
+  const rendered = renderConnectorEvidence(reference, store, redactExcerpt, limits);
+  const block = `[${String(marker)}] ${rendered.label}\n\`\`\`text\n${rendered.excerpt}\n\`\`\``;
+  return { marker, excerptText: block };
 }
 
 interface RenderedConnectorEvidence {
@@ -1004,8 +1016,17 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
     return isGatewayAdmissionRefusal(error);
   }
 
+  /**
+   * The evidence under every marker the answer may cite: the prompt's rendered references, then
+   * each passage a follow-up search of the tool turn returned under its own number, so a numeric
+   * claim citing one of those is judged too instead of passing without evidence.
+   */
   public numericEntailmentEvidence(): readonly NumericEntailmentEvidence[] {
-    return this.renderedNumericEvidence;
+    const followUp = followUpCitations(this.sentReferences.length, this.citableReferences()).map(
+      ({ marker, reference }) =>
+        numericEvidenceFor(marker, reference, this.store, this.redactExcerpt, this.limits),
+    );
+    return [...this.renderedNumericEvidence, ...followUp];
   }
 
   /** The references the last prompt carried; a window-fitted prompt may carry fewer. */

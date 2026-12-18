@@ -8,6 +8,7 @@ import {
   citableReferencesFor,
   citationNumberFor,
   createKnowledgeRetrievalTurn,
+  followUpCitations,
   knowledgeCitationReadout,
 } from "./knowledge-retrieval-turn.js";
 
@@ -86,5 +87,28 @@ describe("citableReferencesFor", () => {
     expect(citationNumberFor(turn, { passageId: "s1", reference: reference("s1") })).toBe(3);
     expect(citationNumberFor(turn, { passageId: "s2", reference: reference("s2") })).toBe(4);
     expect(citationNumberFor(turn, { passageId: "s1", reference: reference("s1") })).toBe(3);
+  });
+});
+
+// CodeRabbit on #4831: a numeric claim citing a follow-up passage had no evidence for the
+// entailment stage, so it passed unjudged.
+describe("followUpCitations", () => {
+  it("names every follow-up passage under its own marker and nothing for the prompt's", () => {
+    const sent = [reference("p1"), reference("p2")];
+    const citable = citableReferencesFor(sent, openedTurn(4, ["s1", "s2"]));
+    expect(
+      followUpCitations(sent.length, citable).map((entry) => [
+        entry.marker,
+        entry.reference.chunkId,
+      ]),
+    ).toEqual([
+      [5, "s1"],
+      [6, "s2"],
+    ]);
+  });
+
+  it("is empty when no follow-up passage reached the model", () => {
+    const sent = [reference("p1")];
+    expect(followUpCitations(sent.length, citableReferencesFor(sent, undefined))).toEqual([]);
   });
 });

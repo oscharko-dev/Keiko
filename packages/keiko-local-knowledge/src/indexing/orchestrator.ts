@@ -1155,6 +1155,11 @@ async function settleFailedFlush(
   const results: EmbedDocumentResult[] = [];
   let fatal: readonly IndexingJobError[] = [];
   let sharedCallCounted = false;
+  const outage: RetryOutage = {
+    counted: state.consecutiveTransientEmbedFailures,
+    failedCalls: 0,
+    errors: [],
+  };
   for (const entry of group) {
     if (hasEveryVector(batch.vectors, entry)) {
       results.push(documentResultFrom(batch.vectors, entry.documentId));
@@ -1168,13 +1173,62 @@ async function settleFailedFlush(
       });
       sharedCallCounted ||= shared;
     } else {
-      const alone = { ...flush, isolationRetry: true };
-      const result = await embedDocumentChunks(state, entry.documentId, entry.chunks, alone);
+      const result = await retryAlone(state, entry, flush, outage);
       results.push(result);
       fatal = result.errors.filter(isBatchWideError);
     }
   }
   return results;
+}
+
+// One document's own call after a failed shared one, unless the breaker's limit of failed calls
+// is already reached: then no further call is made, and the document fails with the outage that
+// stopped the retries, counted once already.
+async function retryAlone(
+  state: RunState,
+  entry: PendingEmbeddingDocument,
+  flush: EmbeddingFlushInfo,
+  outage: RetryOutage,
+): Promise<EmbedDocumentResult> {
+  if (breakerReachedDuringRetries(outage)) {
+    return { ...NO_CHUNKS_EMBEDDED, errors: outage.errors, outageAlreadyCounted: true };
+  }
+  const alone = { ...flush, isolationRetry: true };
+  const result = await embedDocumentChunks(state, entry.documentId, entry.chunks, alone);
+  noteRetryOutcome(outage, result);
+  return result;
+}
+
+// A retry alone that the gateway did not answer: no vector and only transient errors. Counted
+// here so the breaker stops the retries of one group before they settle (trackGatewayEvidence
+// counts the same calls again in order when the group settles, so the run still trips once).
+interface RetryOutage {
+  /** The breaker's count before this group, or 0 once a retry here was answered (it resets). */
+  counted: number;
+  failedCalls: number;
+  errors: readonly IndexingJobError[];
+}
+
+function noteRetryOutcome(outage: RetryOutage, result: EmbedDocumentResult): void {
+  const evidential = result.errors.filter((error) => error.code !== "CANCELLED");
+  const unanswered =
+    result.vectorCount === 0 &&
+    evidential.length > 0 &&
+    evidential.every((error) => error.transient === true);
+  if (unanswered) {
+    outage.failedCalls += 1;
+    outage.errors = evidential;
+  } else if (evidential.length > 0 || result.vectorCount > 0) {
+    outage.counted = 0;
+    outage.failedCalls = 0;
+  }
+}
+
+function breakerReachedDuringRetries(outage: RetryOutage): boolean {
+  return (
+    outage.failedCalls > 0 &&
+    outage.counted + outage.failedCalls >= CONSECUTIVE_TRANSIENT_FAILURE_LIMIT
+  );
 }
 
 async function embedFlushGroup(

@@ -2624,7 +2624,12 @@ export async function searchVectorsForScope(
   }
 
   const state = emptyState();
-  const capsules = admitCentralEmbeddingPods(state, scopeCapsules, options.centralEmbeddingModel);
+  const capsules = admitCentralEmbeddingPods(
+    state,
+    scopeCapsules,
+    options.centralEmbeddingModel,
+    scope.sourceFilter,
+  );
   const profile = profileQuery(query, options.strategy);
   // No admitted pod, no model call: the refused pods are not searched at all.
   const searchQueries =
@@ -2694,6 +2699,7 @@ function admitCentralEmbeddingPods(
   state: SearchState,
   capsules: readonly KnowledgeCapsule[],
   central: CentralEmbeddingModel | undefined,
+  sourceFilter: readonly KnowledgeSourceId[] | undefined,
 ): readonly KnowledgeCapsule[] {
   state.admittedPodCount = capsules.length;
   if (central === undefined) return capsules;
@@ -2703,6 +2709,9 @@ function admitCentralEmbeddingPods(
       admitted.push(capsule);
       continue;
     }
+    // A refused pod is never searched. It names re-indexing only when the source filter leaves it
+    // something to search: re-indexing a pod the search cannot reach would not answer it.
+    if (sourceFilterForCapsule(sourceFilter, capsule)?.length === 0) continue;
     state.foreignEmbeddingPodCount += 1;
     state.anyIdentityIncompatible = true;
     markLaneStatus(laneStateFor(state, capsule), "identity-incompatible");

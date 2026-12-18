@@ -193,6 +193,21 @@ describe("answerWithFollowUpSearch", () => {
     });
   });
 
+  it("lets a passage the prompt fitting left out come forward once a search finds it", async () => {
+    const ports = scripted(["SEARCH: deadline", "It ends in May [1]."], { deadline: ["b"] });
+    const settled = await answerWithFollowUpSearch(
+      { ...ports, promptReferences: () => [reference("a")] },
+      initialInput(["a", "b"]),
+    );
+    expect(ports.generated).toHaveLength(2);
+    expect(chunksOf(ports.generated[1])).toEqual(["b", "a"]);
+    expect(settled.summary).toEqual({
+      searchCount: 1,
+      addedReferenceCount: 1,
+      outcome: "answered-after-search",
+    });
+  });
+
   it("stops searching when a search finds no new passage", async () => {
     const ports = scripted(["SEARCH: nothing", "Not in the documents."], { nothing: ["a"] });
     const settled = await answerWithFollowUpSearch(ports, initialInput(["a"]));

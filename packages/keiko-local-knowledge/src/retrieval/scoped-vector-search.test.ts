@@ -3505,6 +3505,25 @@ describe("searchVectorsForScope — one central embedding model (#4821)", () => 
     expect(outcome.noEvidenceReason).toBe("incompatible-embedding-identity");
   });
 
+  it("does not name re-indexing for a refused pod the source filter leaves out", async () => {
+    const { store } = getFixture();
+    await seedPair(store);
+
+    const outcome = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      {
+        capsuleIds: ["cap-central" as KnowledgeCapsuleId, "cap-foreign" as KnowledgeCapsuleId],
+        sourceFilter: ["src-elsewhere" as KnowledgeSourceId],
+      },
+      "zebra rollout owner",
+      { topK: 5, centralEmbeddingModel: CENTRAL },
+    );
+
+    expect(outcome.references).toEqual([]);
+    expect(outcome.noEvidenceReason).not.toBe("incompatible-embedding-identity");
+  });
+
   it("keeps the refused pod out of the keyword lane even when its text matches best", async () => {
     const { store } = getFixture();
     await seedPair(store);
