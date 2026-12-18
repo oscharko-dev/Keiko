@@ -2510,6 +2510,54 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
     },
   );
 
+  // #4847: `keiko start` in a project keeps Keiko's state in `<project>/.keiko`, with the run's
+  // private state inside it. The workspace's re-allow must not reopen that folder in the kernel.
+  it.skipIf(!canProveOnThisHost)(
+    "keeps a project's own .keiko unreadable to the run while the run's private state inside it works",
+    () => {
+      const tree = createNativeProofTree();
+      try {
+        const dataRoot = join(tree.workspaceRoot, ".keiko");
+        const privateStateRoot = join(dataRoot, "opencode", "run-1");
+        mkdirSync(privateStateRoot, { recursive: true, mode: 0o700 });
+        mkdirSync(join(dataRoot, "ui"));
+        writeFileSync(join(dataRoot, "ui", "keiko.db"), "synthetic-database");
+        writeFileSync(join(dataRoot, "gateway-credentials.json"), "synthetic-credential");
+        const project = { ...tree, privateStateRoot };
+        const probe = factScript({
+          readStateFile: readFact(join(dataRoot, "gateway-credentials.json")),
+          readUiData: readFact(join(dataRoot, "ui", "keiko.db")),
+          listState: `fs.readdirSync(${JSON.stringify(dataRoot)})`,
+          writeState: `fs.writeFileSync(${JSON.stringify(join(dataRoot, "planted.txt"))}, 'x')`,
+          readWorkspace: readFact(join(tree.workspaceRoot, "src", "app.js")),
+          writeWorkspace: `fs.writeFileSync(${JSON.stringify(join(tree.workspaceRoot, "note.txt"))}, 'x')`,
+          writePrivateState: `fs.writeFileSync(${JSON.stringify(join(privateStateRoot, "note.txt"))}, 'x')`,
+        });
+        const result = runNative(
+          project,
+          nativeConfinement(project, "loopback-only", 1983, {
+            privateStateRoot,
+            deniedReadRoots: [dataRoot],
+          }),
+          probe,
+        );
+        expect(JSON.parse(result.stdout)).toEqual({
+          readStateFile: false,
+          readUiData: false,
+          // The folder is an ancestor of the private state, so path resolution may list its entry
+          // names (never their contents), as for Keiko's own state directory.
+          listState: true,
+          writeState: false,
+          readWorkspace: true,
+          writeWorkspace: true,
+          writePrivateState: true,
+        });
+      } finally {
+        tree.cleanup();
+      }
+    },
+  );
+
   it.skipIf(!canProveOnThisHost)(
     "denies an unapproved child executable while permitting the real Apple git chain",
     () => {
