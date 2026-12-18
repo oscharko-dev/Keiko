@@ -65,7 +65,9 @@ A release is cut only when all of these hold:
 3. The release-cut pull request carries the version from the rule above, the reviewed
    [`release-impact.catalog.json`](../../release-impact.catalog.json) entries for every integrated
    change since the previous release ([release-impact runbook](release-impact-runbook.md)), and the
-   changelog entry below.
+   changelog entry below. Its `ui` job runs every check that otherwise first runs in the release
+   path (`scripts/check-release-pr-evidence.mjs`), so committed performance evidence that the
+   release would refuse blocks this pull request, not the tag.
 4. The release owner account has recorded the catalog approval reference
    ([release-impact runbook](release-impact-runbook.md)) and presses the release button; the
    release workflow's own qualification passes. Neither step chooses the version.

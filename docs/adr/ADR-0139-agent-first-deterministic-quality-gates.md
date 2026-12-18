@@ -280,6 +280,15 @@ empty, so the toolchain digest is evaluated unconditionally); a push to `dev` us
 request's `ui` evidence (ADR-0178) and does not judge it, and the nightly lane reports drift first. A pull request that moves a
 ruler therefore merges, and the re-measurement is owed before the next release.
 
+**Amendment 2026-12-18 (owner decision, after the 1.5.19 publish stopped on a stale editor
+toolchain digest):** the release-cut pull request, the one that changes the root package version,
+judges every check that otherwise first runs in the release path and fails on the same checks
+`prepack` runs (`scripts/check-release-pr-evidence.mjs`, `ui` job). Every other pull request runs the same
+deterministic checks for a warning annotation only, so an ordinary pull request that moves a ruler
+still merges. `scripts/__tests__/release-pr-evidence.test.mjs` derives the release-only set from
+`release.yml`, `prepack` and the pull-request workflows and fails when a new release-only check is
+not judged there.
+
 Per-pull-request performance protection does not regress: the deterministic bundle gates
 (`check:editor-release-evidence`, `check:editor-bundle-size`) rebuild the shipped editor on every
 pull request and fail on any change to what users load, and the scheduled nightly lane (D3)
