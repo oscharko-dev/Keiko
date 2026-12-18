@@ -409,9 +409,11 @@ are kept while memory is off. The server decides this once, in `memory-enablemen
 Since 1.5.18 the interface offers no way to switch memory on. While it is off, no MemoriaViva entry
 point is shown: not the rail button, the Chat controls or the command. The server route stays for
 tests and labs. Since 1.5.19 MemoriaViva is one of the hidden surfaces below, so no entry point is
-shown even where memory is on, and the interface asks for no memory: a Chat turn states memory off
-and a new Coding run states project memory off, because nobody could see it working or switch it
-off.
+shown even where memory is on, and no path uses memory, because nobody could see it working or
+switch it off: `MEMORIAVIVA_OFFERED` in `keiko-contracts` hides MemoriaViva in the interface and,
+without an operator value, switches the server's memory off, which every recall and learning path
+reads (Chat, Coding runs and their retries, workflows, the editor's coding context, the voice recap
+and the learning backlog). Stored memory stays; labs set `KEIKO_MEMORY=on`.
 
 ## MemoriaViva, Prompt Enhancer, Quality Intelligence and Figma Snapshot are hidden (2026-12-18)
 
