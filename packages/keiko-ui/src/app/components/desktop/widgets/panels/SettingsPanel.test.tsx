@@ -68,6 +68,14 @@ import {
   requestGatewaySetup,
 } from "../shared/gatewaySetupBus";
 
+// These tests exercise a surface the interface hides (#4846). The feature stays in the product, so
+// it is tested as if offered; interfaceOffer.entry-paths.test.ts proves the hide itself.
+vi.mock("../../windows/interfaceOffer", () => ({
+  INTERFACE_HIDDEN_WINDOW_TYPES: new Set(),
+  isWindowTypeOffered: (): boolean => true,
+  isFigmaSetupOffered: (): boolean => true,
+}));
+
 // The per-model readiness action reads "Activate" until the model passed its check in this
 // process, "Run readiness check" afterwards and "Checking readiness…" while a check runs.
 const READINESS_ACTION = /^(Activate|Run readiness check|Checking readiness…)$/;

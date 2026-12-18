@@ -148,20 +148,12 @@ describe("LeftRail — workspace tool buttons", () => {
       name: "MemoriaViva",
     },
     {
-      title: "renders Quality Intelligence as a tool button (not a page-route link)",
-      name: "Quality Intelligence",
-    },
-    {
       title: "renders Coding Workbench as a tool button (not a page-route link)",
       name: "Coding Workbench",
     },
     {
       title: "renders Local Knowledge as a tool button (not a page-route link)",
       name: "Local Knowledge",
-    },
-    {
-      title: "renders Figma Snapshot as a tool button (not a page-route link)",
-      name: "Figma Snapshot",
     },
   ])("$title", ({ name }) => {
     renderRail();
@@ -176,11 +168,6 @@ describe("LeftRail — workspace tool buttons", () => {
       tool: "memoria",
     },
     {
-      title: "opens the Quality Intelligence hub via onTool('quality') when clicked",
-      name: "Quality Intelligence",
-      tool: "quality",
-    },
-    {
       title: "opens the Git window via onTool('governedGit') when clicked",
       name: "Git",
       tool: "governedGit",
@@ -189,11 +176,6 @@ describe("LeftRail — workspace tool buttons", () => {
       title: "opens the Local Knowledge window via onTool('localKnowledge') when clicked",
       name: "Local Knowledge",
       tool: "localKnowledge",
-    },
-    {
-      title: "opens the Figma Snapshot manager via onTool('figma') when clicked",
-      name: "Figma Snapshot",
-      tool: "figma",
     },
   ] as const)("$title", async ({ name, tool }) => {
     const onTool = vi.fn();
@@ -232,20 +214,12 @@ describe("LeftRail — workspace tool buttons", () => {
       />,
     );
     expect(screen.queryByRole("button", { name: "MemoriaViva" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Quality Intelligence" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Local Knowledge" })).toBeInTheDocument();
   });
 
   it("marks the MemoriaViva button pressed when its window is open", () => {
     renderRail(new Set(["memoria"]));
     expect(screen.getByRole("button", { name: "MemoriaViva" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-  });
-
-  it("marks the Quality Intelligence button pressed when its window is open", () => {
-    renderRail(new Set(["quality"]));
-    expect(screen.getByRole("button", { name: "Quality Intelligence" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -274,13 +248,15 @@ describe("LeftRail — workspace tool buttons", () => {
     );
   });
 
-  it("marks the Figma Snapshot button pressed when its window is open", () => {
-    renderRail(new Set(["figma"]));
-    expect(screen.getByRole("button", { name: "Figma Snapshot" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-  });
+  // Owner decision 2026-12-18 (#4846): the interface does not offer these three surfaces, even
+  // when a window of that type is reported open.
+  it.each(["Prompt Enhancer", "Quality Intelligence", "Figma Snapshot"])(
+    "offers no %s button, even while its window is reported open",
+    (name) => {
+      renderRail(new Set(["promptEnhancer", "quality", "figma"]));
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    },
+  );
 });
 
 describe("LeftRail — aria-pressed on toggle buttons (WCAG 4.1.2)", () => {

@@ -10,6 +10,7 @@ import {
 import styles from "./LeftRail.module.css";
 import { Icons, type IconName } from "./Icons";
 import type { Theme } from "./hooks/useTheme";
+import { isWindowTypeOffered } from "./windows/interfaceOffer";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const NewChatIcon = Icons.newChat;
@@ -41,7 +42,8 @@ const PRIMARY: readonly RailTool[] = [
 ];
 
 // Epic #270 Quality Intelligence and Epic #1307 Prompt Enhancer open as singleton Workspace
-// windows, not page routes. MemoriaViva is listed only while memory is in force.
+// windows, not page routes. MemoriaViva is listed only while memory is in force, and a tool the
+// interface does not offer is never listed (interfaceOffer.ts, #4846).
 const SECONDARY: readonly RailTool[] = [
   { id: "memoria", icon: "brain" },
   { id: "quality", icon: "check" },
@@ -51,6 +53,12 @@ const SECONDARY: readonly RailTool[] = [
   { id: "localKnowledge", icon: "localKnowledge" },
   { id: "figma", icon: "layers" },
 ];
+
+function offeredSecondary(memoryAllowed: boolean): readonly RailTool[] {
+  return SECONDARY.filter(
+    (tool) => isWindowTypeOffered(tool.id) && (memoryAllowed || tool.id !== "memoria"),
+  );
+}
 
 function railLabel(id: RailToolId, t: ReturnType<typeof useTranslate>): string {
   return id === "governedGit" ? "Git" : t(`rail.${id}`);
@@ -256,17 +264,15 @@ function LeftRailImpl({
       </div>
       <span className="spacer" />
       <div className="rail-group">
-        {(memoryAllowed ? SECONDARY : SECONDARY.filter((tool) => tool.id !== "memoria")).map(
-          (tool) => (
-            <RailButton
-              key={tool.id}
-              tool={tool}
-              label={railLabel(tool.id, t)}
-              active={openTools.has(tool.id)}
-              onClick={() => onTool(tool.id)}
-            />
-          ),
-        )}
+        {offeredSecondary(memoryAllowed).map((tool) => (
+          <RailButton
+            key={tool.id}
+            tool={tool}
+            label={railLabel(tool.id, t)}
+            active={openTools.has(tool.id)}
+            onClick={() => onTool(tool.id)}
+          />
+        ))}
       </div>
       <div className="rail-div" />
       {/* SH-01: aria-pressed reflects current state (true = light theme is active);

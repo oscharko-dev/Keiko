@@ -2,7 +2,7 @@
 // Epic #189 Slice 3 M1 — plural connector-scope helpers + Connector↔Chat binding.
 // Epic #710 #718 — linkedConnectorCapsuleIds reader.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { isCodingWorkbenchDraftWindowId } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ChatConnectorSelection } from "@/lib/types";
 import { reportConnectionUnbindFailure } from "./useWorkspace";
@@ -61,6 +61,14 @@ import {
   EDITOR_SIDEBAR_PERSISTED_MAX_WIDTH,
 } from "../editorSidebarSizing";
 import { MAX_WORKSPACE_WINDOWS } from "./workspace-persistence";
+
+// These tests exercise a surface the interface hides (#4846). The feature stays in the product, so
+// it is tested as if offered; interfaceOffer.entry-paths.test.ts proves the hide itself.
+vi.mock("../windows/interfaceOffer", () => ({
+  INTERFACE_HIDDEN_WINDOW_TYPES: new Set(),
+  isWindowTypeOffered: (): boolean => true,
+  isFigmaSetupOffered: (): boolean => true,
+}));
 
 function win(type: AppWindow["type"], cfg: AppWindow["cfg"] = {}, id = `${type}-1`): AppWindow {
   return { id, type, x: 0, y: 0, w: 10, h: 10, z: 1, cfg, max: false };

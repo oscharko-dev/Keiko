@@ -411,6 +411,17 @@ point is shown: not the rail button, the Chat controls or the command. Someone w
 keeps them, to see, correct and delete what is stored and to switch memory off. The server route
 stays for tests and labs. `useMemoryAllowed` in `keiko-ui` is the one place that decides this.
 
+## Prompt Enhancer, Quality Intelligence and Figma Snapshot are hidden (2026-12-18)
+
+Since 1.5.19 the interface offers no way into the Prompt Enhancer, Quality Intelligence (hub and run
+cards) or Figma Snapshot (manager and the Figma View, JSON and image source windows), and the
+gateway setup shows no Figma access token field. The features themselves stay: their server routes,
+packages and window code are unchanged, and Markdown skill authoring keeps using the Prompt
+Enhancer engine. A restored or synced layout drops their windows. `INTERFACE_HIDDEN_WINDOW_TYPES` in
+`keiko-ui` (`windows/interfaceOffer.ts`) is the one list every entry path reads: the left rail, the
+command palette, the workspace's `add` and `toggleTool`, layout restoration and the workspace
+clipboard. Each surface is re-decided before 2.0 and offered again only after it is verified (#4846).
+
 ## Keiko answers in the language of the question (2026-12-17)
 
 Chat answers in the language of the person's question; before, the Chat prompt asked for German. An
