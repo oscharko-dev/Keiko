@@ -1,0 +1,1946 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Coding Workbench frame · Keiko Design System</title>
+    <script>
+      try {
+        var t = localStorage.getItem("keiko-ds-theme");
+        document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
+        var c = localStorage.getItem("keiko-ds-contrast");
+        if (c === "more") document.documentElement.dataset.hc = "more";
+      } catch {
+        // localStorage can throw when storage is disabled or restricted; the dark fallback is
+        // the complete handling on a static page without a logging sink.
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+    <link rel="stylesheet" href="keiko-fonts.css" />
+    <link rel="stylesheet" href="keiko-tokens.css" />
+    <link rel="stylesheet" href="keiko-semantic-tokens.css" />
+    <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="keiko-ai.css" />
+    <style>
+      /* Page-local specimen styles for the target Coding Workbench frame. Tokens only; the
+         product never imports this page. Prefix wf- (workbench frame). */
+      .wf-stage {
+        display: grid;
+        gap: 12px;
+      }
+      .wf-switch {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .wf-switch button {
+        padding: 6px 12px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: var(--card);
+        color: var(--fg-muted);
+        font: 13px var(--font-ui);
+        cursor: pointer;
+      }
+      .wf-switch button[aria-pressed="true"] {
+        border-color: var(--accent);
+        color: var(--fg);
+      }
+      .wf-win {
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+        height: 860px;
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--bg);
+        font-size: 14px;
+      }
+      .wf-head {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        padding: 8px 14px;
+        border-bottom: 1px solid var(--line-soft);
+      }
+      .wf-head .ttl {
+        min-width: 0;
+        overflow: hidden;
+        font-weight: 500;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .wf-head .st {
+        flex: none;
+        color: var(--fg-faint);
+        font-size: 12px;
+      }
+      .wf-head .act {
+        display: flex;
+        flex: none;
+        gap: 4px;
+        margin-left: auto;
+      }
+      .wf-btn {
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+        height: 28px;
+        padding: 0 10px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        background: var(--card);
+        color: var(--fg);
+        font: 13px var(--font-ui);
+        white-space: nowrap;
+      }
+      .wf-btn.ghost {
+        border-color: transparent;
+        background: transparent;
+        color: var(--fg-muted);
+      }
+      .wf-btn.primary {
+        border-color: var(--accent);
+        background: var(--accent);
+        color: var(--bg);
+      }
+      .wf-btn.primary kbd {
+        border-color: currentcolor;
+        color: inherit;
+      }
+      .wf-ask .wf-btn.primary {
+        border-color: var(--line-strong);
+        background: var(--card-2);
+        color: var(--fg);
+      }
+      .wf-plan .s.now::first-letter {
+        color: var(--accent-text);
+      }
+      .wf-btn kbd {
+        padding: 0 4px;
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        color: var(--fg-faint);
+        font: 11px var(--font-mono);
+      }
+      .wf-scroll {
+        position: relative;
+        overflow: auto;
+      }
+      .wf-col {
+        display: grid;
+        gap: 6px;
+        max-width: 780px;
+        margin: 0 auto;
+        padding: 18px 20px 28px;
+      }
+      .wf-prose {
+        max-width: 72ch;
+        line-height: 1.6;
+      }
+      .wf-you {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        margin: 10px 0 4px;
+        padding: 8px 12px;
+        border: 1px solid var(--line-soft);
+        border-radius: var(--radius-sm);
+        background: var(--card-2);
+      }
+      .wf-you small {
+        display: block;
+        color: var(--fg-faint);
+        font-size: 12px;
+      }
+      .wf-think {
+        padding: 2px 0 2px 10px;
+        border-left: 2px solid var(--line-strong);
+        color: var(--fg-faint);
+        font-size: 13px;
+      }
+      .wf-think b {
+        color: var(--fg-muted);
+        font-weight: 500;
+      }
+      .wf-row {
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+        min-width: 0;
+        padding: 3px 0;
+      }
+      .wf-row .ic {
+        flex: none;
+        width: 14px;
+        color: var(--fg-faint);
+        text-align: center;
+      }
+      .wf-row .ic.run {
+        color: var(--accent-text);
+      }
+      .wf-row .nm {
+        flex: none;
+        font-weight: 500;
+      }
+      .wf-row .sub {
+        min-width: 0;
+        overflow: hidden;
+        color: var(--fg-faint);
+        font: 12px var(--font-mono);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .wf-row .end {
+        flex: none;
+        margin-left: auto;
+        color: var(--fg-faint);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+      .wf-add {
+        color: var(--accent-text);
+        font-family: var(--font-mono);
+      }
+      .wf-del {
+        color: var(--danger);
+        font-family: var(--font-mono);
+      }
+      .wf-group {
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .wf-plan {
+        display: grid;
+        gap: 4px;
+        padding: 10px 12px;
+        border: 1px solid var(--line-soft);
+        border-radius: var(--radius-sm);
+        background: var(--card);
+        font-size: 13px;
+      }
+      .wf-plan .hd {
+        display: flex;
+        justify-content: space-between;
+        color: var(--fg-muted);
+      }
+      .wf-plan .s {
+        display: flex;
+        gap: 8px;
+        color: var(--fg-muted);
+      }
+      .wf-plan .s.done {
+        color: var(--fg-faint);
+        text-decoration: line-through;
+        text-decoration-color: var(--line-strong);
+      }
+      .wf-plan .s.now {
+        color: var(--fg);
+      }
+      .wf-cmd {
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        background: var(--card);
+      }
+      .wf-cmd .hd {
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+        padding: 6px 10px;
+        font: 13px var(--font-mono);
+      }
+      .wf-cmd .hd .p {
+        color: var(--accent-text);
+      }
+      .wf-cmd .hd .end {
+        margin-left: auto;
+        color: var(--fg-faint);
+        font: 12px var(--font-ui);
+      }
+      .wf-cmd .tag {
+        padding: 0 5px;
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        color: var(--fg-muted);
+        font: 12px var(--font-mono);
+      }
+      .wf-cmd pre {
+        margin: 0 8px 8px;
+        padding: 8px;
+        overflow-x: auto;
+        border-radius: var(--radius-sm);
+        background: var(--inset);
+        font: 12px/1.6 var(--font-mono);
+        white-space: pre-wrap;
+      }
+      .wf-diff {
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        background: var(--inset);
+        font: 12px/1.7 var(--font-mono);
+      }
+      .wf-diff .fh {
+        display: flex;
+        gap: 8px;
+        justify-content: space-between;
+        padding: 5px 10px;
+        border-bottom: 1px solid var(--line-soft);
+        font-family: var(--font-ui);
+      }
+      .wf-diff .ln {
+        display: grid;
+        grid-template-columns: 34px 16px 1fr;
+        white-space: pre;
+      }
+      .wf-diff .ln span:first-child {
+        padding-right: 8px;
+        color: var(--fg-faint);
+        text-align: right;
+      }
+      .wf-diff .ln.a {
+        background: color-mix(in oklch, var(--ok) 14%, transparent);
+      }
+      .wf-diff .ln.d {
+        background: color-mix(in oklch, var(--danger) 12%, transparent);
+      }
+      .wf-turn {
+        display: grid;
+        gap: 8px;
+        margin-top: 6px;
+        padding: 10px 12px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        background: var(--card);
+      }
+      .wf-turn .hd {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 14px;
+        align-items: center;
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .wf-turn .hd b {
+        color: var(--fg);
+        font-weight: 500;
+      }
+      .wf-files {
+        display: grid;
+        gap: 2px;
+        font: 12px var(--font-mono);
+      }
+      .wf-files div {
+        display: flex;
+        gap: 10px;
+      }
+      .wf-files .end {
+        margin-left: auto;
+      }
+      .wf-turn .acts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .wf-hint {
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+        padding: 8px 0;
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .wf-hint .ico {
+        flex: none;
+        color: var(--fg-faint);
+      }
+      .wf-hint .wf-todo {
+        color: var(--warn);
+      }
+      .wf-hint .wf-btn {
+        margin-top: 6px;
+      }
+      .wf-hint b {
+        color: var(--fg);
+        font-weight: 500;
+      }
+      .wf-jump {
+        position: sticky;
+        bottom: 8px;
+        justify-self: end;
+        padding: 4px 10px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: var(--card-2);
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+      .wf-dock {
+        display: grid;
+        gap: 8px;
+        padding: 8px 14px 12px;
+        border-top: 1px solid var(--line-soft);
+      }
+      .wf-dock-in {
+        display: grid;
+        gap: 8px;
+        width: 100%;
+        max-width: 780px;
+        margin: 0 auto;
+      }
+      .wf-ask {
+        display: grid;
+        gap: 10px;
+        padding: 12px 14px;
+        border: 1px solid var(--line-strong);
+        border-left: 3px solid var(--accent);
+        border-radius: var(--radius-sm);
+        background: var(--card);
+      }
+      .wf-ask .q {
+        font-weight: 500;
+      }
+      .wf-ask .why {
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .wf-ask .what {
+        padding: 6px 10px;
+        border-radius: var(--radius-sm);
+        background: var(--inset);
+        font: 12px var(--font-mono);
+      }
+      .wf-ask .acts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .wf-status {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        min-height: 20px;
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+      .wf-status .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--fg-faint);
+      }
+      .wf-status .dot.live {
+        background: var(--accent);
+      }
+      .wf-status .dot.you {
+        background: var(--accent);
+        box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 25%, transparent);
+      }
+      .wf-status b {
+        color: var(--fg);
+        font-weight: 500;
+      }
+      .wf-status .right {
+        margin-left: auto;
+      }
+      .wf-box {
+        display: grid;
+        gap: 6px;
+        padding: 10px 12px 8px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--card);
+      }
+      .wf-box .ph {
+        min-height: 22px;
+        color: var(--fg-faint);
+      }
+      .wf-box .bar {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+      .wf-chip {
+        display: inline-flex;
+        gap: 5px;
+        align-items: center;
+        height: 26px;
+        padding: 0 8px;
+        border: 1px solid var(--line-soft);
+        border-radius: var(--radius-sm);
+        color: var(--fg-muted);
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .wf-chip.mono {
+        font-family: var(--font-mono);
+      }
+      .wf-send {
+        display: inline-grid;
+        width: 30px;
+        height: 30px;
+        margin-left: auto;
+        place-items: center;
+        border-radius: var(--radius-sm);
+        background: var(--accent);
+        color: var(--bg);
+      }
+      .wf-send.stop {
+        border: 1px solid var(--line);
+        background: var(--card-2);
+        color: var(--fg);
+      }
+      .wf-budget {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+      }
+      .wf-bar {
+        display: grid;
+        gap: 2px;
+        height: 380px;
+        padding: 6px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        font-size: 11px;
+      }
+      .wf-bar div {
+        display: grid;
+        place-items: center;
+        border-radius: 4px;
+        background: var(--card-2);
+        color: var(--fg-muted);
+        text-align: center;
+      }
+      .wf-bar .tx {
+        background: color-mix(in oklch, var(--accent) 18%, var(--card));
+        color: var(--fg);
+      }
+      .wf-tbl {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+      .wf-tbl th,
+      .wf-tbl td {
+        padding: 7px 8px;
+        border-bottom: 1px solid var(--line-soft);
+        text-align: left;
+        vertical-align: top;
+      }
+      .wf-tbl th {
+        color: var(--fg-faint);
+        font-size: 12px;
+        font-weight: 500;
+        letter-spacing: 0.03em;
+        text-transform: uppercase;
+      }
+      .wf-sev {
+        display: inline-flex;
+        gap: 5px;
+        align-items: center;
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .wf-sev::before {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--fg-faint);
+        content: "";
+      }
+      .wf-sev.high::before {
+        background: var(--warn);
+      }
+      .wf-sev.medium::before {
+        background: var(--info);
+      }
+      .wf-rules {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+      }
+      .wf-rules .card {
+        padding: 18px 20px;
+      }
+      .wf-rules h3 {
+        margin: 0 0 8px;
+        font-size: 15px;
+      }
+      .wf-rules ul {
+        margin: 0;
+        padding-left: 18px;
+        color: var(--fg-muted);
+        line-height: 1.6;
+      }
+      .wf-hidden {
+        display: none !important;
+      }
+      @media (max-width: 900px) {
+        .wf-rules,
+        .wf-budget {
+          grid-template-columns: 1fr;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
+          animation: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body class="ds">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <nav class="nav" data-ds-nav aria-label="Design system"></nav>
+    <script src="lift-glyphs.js"></script>
+    <script src="ds-nav.js"></script>
+
+    <main class="main" id="main">
+      <header class="phero">
+        <div class="ey">Patterns · Coding Workbench</div>
+        <h1>The Workbench <span class="dim">frame.</span></h1>
+        <p class="lead">
+          The run transcript (<a href="coding-workbench.html">Coding Workbench</a>) says how one
+          step looks. This page says how the whole window works: where the transcript, the decisions
+          and the composer live, how a turn ends in a reviewable summary, and how a developer
+          reviews and answers without leaving the column. It is the target for the 1.7.0 Workbench
+          and was measured against the coding tools developers compare Keiko with.
+        </p>
+      </header>
+
+      <!-- 01 TARGET -->
+      <section class="sec" id="target">
+        <div class="sec-head">
+          <div class="num">01 — TARGET</div>
+          <h2>Three bands: header, transcript, dock</h2>
+          <p>
+            One thin header names the task and its actions in words. The transcript takes the rest
+            of the height and reads as one centred column. Everything that waits for the person, the
+            composer and the run's one status line sit in the dock at the bottom, so a decision is
+            always where the eyes already are. Switch the state to see each moment.
+            <a href="?lang=de#target">Deutsch</a> · <a href="?#target">English</a>.
+          </p>
+        </div>
+        <div class="wf-stage">
+          <div class="wf-switch" role="group" aria-label="Specimen state">
+            <button type="button" data-state="running" aria-pressed="true">
+              <span data-de="Läuft">Running</span>
+            </button>
+            <button type="button" data-state="ask" aria-pressed="false">
+              <span data-de="Braucht dich">Needs you</span>
+            </button>
+            <button type="button" data-state="done" aria-pressed="false">
+              <span data-de="Fertig, zur Prüfung">Done, ready to review</span>
+            </button>
+          </div>
+
+          <figure
+            class="wf-win"
+            id="wf-mock"
+            data-state="running"
+            aria-label="Target Coding Workbench"
+          >
+            <div class="wf-head">
+              <span class="ico" data-licon="code" data-size="16" aria-hidden="true"></span>
+              <span class="ttl" data-de="Dauer unter 10 s mit einer Nachkommastelle anzeigen"
+                >Show durations under 10 s with one decimal</span
+              >
+              <span class="st" data-only="running"
+                ><span data-de="Läuft · 1 Min. 12 s">Running · 1 min 12 s</span></span
+              >
+              <span class="st wf-hidden" data-only="ask"
+                ><span data-de="Wartet auf dich">Waiting for you</span></span
+              >
+              <span class="st wf-hidden" data-only="done"
+                ><span data-de="Fertig · 2 Min. 40 s">Done · 2 min 40 s</span></span
+              >
+              <span class="act">
+                <span class="wf-btn ghost"
+                  ><span class="ico" data-licon="compare" data-size="14" aria-hidden="true"></span
+                  ><span data-de="Änderungen">Changes</span> <span class="wf-add">+6</span>
+                  <span class="wf-del">-2</span></span
+                >
+                <span class="wf-btn ghost"
+                  ><span class="ico" data-licon="clock" data-size="14" aria-hidden="true"></span
+                  ><span data-de="Verlauf">History</span></span
+                >
+                <span class="wf-btn"
+                  ><span class="ico" data-licon="plus" data-size="14" aria-hidden="true"></span
+                  ><span data-de="Neue Aufgabe">New task</span></span
+                >
+                <span class="wf-btn ghost" aria-label="More"
+                  ><span class="ico" data-licon="ellipsis" data-size="14" aria-hidden="true"></span
+                ></span>
+              </span>
+            </div>
+
+            <div class="wf-scroll">
+              <div class="wf-col">
+                <div class="wf-you">
+                  <small data-de="Du">You</small>
+                  <span
+                    data-de="Dauern unter 10 s sollen eine Nachkommastelle zeigen, und negative Werte dürfen nicht abstürzen."
+                    >Durations under 10 s should show one decimal, and negative values must not
+                    crash.</span
+                  >
+                </div>
+                <div class="wf-plan">
+                  <div class="hd">
+                    <span data-de="Plan">Plan</span
+                    ><span data-only="running"
+                      ><span data-de="Schritt 3 von 4">Step 3 of 4</span></span
+                    ><span class="wf-hidden" data-only="ask"
+                      ><span data-de="Schritt 3 von 4">Step 3 of 4</span></span
+                    ><span class="wf-hidden" data-only="done"
+                      ><span data-de="4 von 4 erledigt">4 of 4 done</span></span
+                    >
+                  </div>
+                  <div class="s done">
+                    ✓
+                    <span data-de="Formatierer und Aufrufer lesen"
+                      >Read the formatter and its callers</span
+                    >
+                  </div>
+                  <div class="s done">
+                    ✓
+                    <span data-de="Regel in formatDuration ändern"
+                      >Change the rule in formatDuration</span
+                    >
+                  </div>
+                  <div class="s now" data-only-not="done">
+                    ◌
+                    <span data-de="Tests ausführen und Erwartung prüfen"
+                      >Run the tests and check the expectation</span
+                    >
+                  </div>
+                  <div class="s done wf-hidden" data-only="done">
+                    ✓
+                    <span data-de="Tests ausführen und Erwartung prüfen"
+                      >Run the tests and check the expectation</span
+                    >
+                  </div>
+                  <div class="s" data-only-not="done">
+                    ○ <span data-de="Zusammenfassen">Summarize</span>
+                  </div>
+                  <div class="s done wf-hidden" data-only="done">
+                    ✓ <span data-de="Zusammenfassen">Summarize</span>
+                  </div>
+                </div>
+                <div class="wf-think">
+                  <b data-de="Überlegung">Thought</b>
+                  <i data-de="Der Formatierer liegt in src/format/duration.ts …"
+                    >The formatter lives in src/format/duration.ts …</i
+                  >
+                </div>
+                <div class="wf-prose" data-de="Ich lese zuerst den Formatierer und seine Aufrufer.">
+                  I'll read the formatter and its callers first.
+                </div>
+                <div class="wf-row wf-group">
+                  <span class="ic">›</span
+                  ><span data-de="2 Dateien gelesen · 1 Suche">Read 2 files · Ran 1 search</span>
+                </div>
+                <div class="wf-row">
+                  <span class="ic">✓</span
+                  ><span class="nm" data-de="Datei bearbeiten">Edit file</span
+                  ><span class="sub">src/format/duration.ts</span
+                  ><span class="end"
+                    ><span class="wf-add">+4</span> <span class="wf-del">-2</span> ⌄</span
+                  >
+                </div>
+                <div class="wf-diff">
+                  <div class="fh">
+                    <span style="font-family: var(--font-mono)">src/format/duration.ts</span
+                    ><span><span class="wf-add">+4</span> <span class="wf-del">-2</span></span>
+                  </div>
+                  <div class="ln d">
+                    <span>13</span><span>-</span><span> if (ms &lt; 1000) return `${ms} ms`;</span>
+                  </div>
+                  <div class="ln a">
+                    <span>13</span><span>+</span
+                    ><span> if (!Number.isFinite(ms) || ms &lt; 0) return "–";</span>
+                  </div>
+                  <div class="ln a">
+                    <span>14</span><span>+</span
+                    ><span> if (ms &lt; 1000) return `${Math.round(ms)} ms`;</span>
+                  </div>
+                </div>
+                <div class="wf-cmd">
+                  <div class="hd">
+                    <span class="p">$</span>npm test -- duration
+                    <span class="end" data-only="running"
+                      ><span data-de="Läuft seit 3 s">Running for 3 s</span></span
+                    ><span class="end wf-hidden" data-only-not="running"
+                      ><span class="tag">exit 0</span> 7
+                      <span data-de="Zeilen · 3,1 s">lines · 3.1 s</span></span
+                    >
+                  </div>
+                </div>
+                <div class="wf-hint wf-hidden" data-only="done">
+                  <span
+                    class="ico wf-todo"
+                    data-licon="alert"
+                    data-size="16"
+                    aria-hidden="true"
+                  ></span>
+                  <span>
+                    <b data-de="Nicht geprüft: Typprüfung">Not checked: type check</b><br />
+                    <span
+                      data-de="Keiko konnte deinen Code nicht automatisch prüfen, weil auf diesem Rechner Docker (oder Podman) nicht läuft. Deine Änderung ist gespeichert. Prüfe sie selbst, oder starte Docker und lass Keiko erneut prüfen."
+                      >Keiko could not check your code automatically, because Docker (or Podman) is
+                      not running on this computer. Your change is saved. Check it yourself, or
+                      start Docker and let Keiko check again.</span
+                    ><br />
+                    <span class="wf-btn" data-de="Erneut prüfen">Check again</span>
+                    <span class="wf-btn ghost" data-de="Docker einrichten (Anleitung)"
+                      >Set up Docker (guide)</span
+                    >
+                  </span>
+                </div>
+                <div class="wf-prose wf-hidden" data-only="done">
+                  <span
+                    data-de="Fertig. formatDuration zeigt unter 10 s eine Nachkommastelle und für ungültige Werte einen Strich. Alle 7 Tests laufen durch."
+                    >Done. formatDuration shows one decimal below 10 s and a dash for invalid input.
+                    All 7 tests pass.</span
+                  >
+                </div>
+                <div class="wf-turn wf-hidden" data-only="done">
+                  <div class="hd">
+                    <b data-de="2 Dateien geändert">2 files changed</b>
+                    <span><span class="wf-add">+6</span> <span class="wf-del">-2</span></span>
+                    <span
+                      class="ico wf-todo"
+                      data-licon="alert"
+                      data-size="13"
+                      aria-hidden="true"
+                      style="color: var(--warn)"
+                    ></span>
+                    <span data-de="1 Prüfung bestanden · 1 nicht geprüft"
+                      >1 check passed · 1 not checked</span
+                    >
+                    <span data-de="Dauer 2 Min. 40 s">Took 2 min 40 s</span>
+                  </div>
+                  <div class="wf-files">
+                    <div>
+                      <span>src/format/duration.ts</span
+                      ><span class="end"
+                        ><span class="wf-add">+4</span> <span class="wf-del">-2</span></span
+                      >
+                    </div>
+                    <div>
+                      <span>src/format/duration.test.ts</span
+                      ><span class="end"
+                        ><span class="wf-add">+2</span> <span class="wf-del">-0</span></span
+                      >
+                    </div>
+                  </div>
+                  <div class="acts">
+                    <span class="wf-btn primary" data-de="Änderungen prüfen">Review changes</span>
+                    <span class="wf-btn" data-de="Commit vorbereiten">Prepare commit</span>
+                    <span class="wf-btn ghost" data-de="Rückgängig machen">Undo this turn</span>
+                  </div>
+                </div>
+                <span
+                  class="wf-jump wf-hidden"
+                  data-only="never"
+                  title="Shown only while the reader is scrolled up"
+                  >↓ <span data-de="Zum Neuesten">Latest</span></span
+                >
+              </div>
+            </div>
+
+            <div class="wf-dock">
+              <div class="wf-dock-in">
+                <div class="wf-ask wf-hidden" data-only="ask" role="group" aria-label="Decision">
+                  <div class="q" data-de="Darf Keiko diesen Befehl ausführen?">
+                    May Keiko run this command?
+                  </div>
+                  <div class="what">npm install --save-dev vitest@4</div>
+                  <div
+                    class="why"
+                    data-de="Er lädt Pakete aus dem Internet und ändert package.json und die Lockdatei."
+                  >
+                    It downloads packages from the internet and changes package.json and the
+                    lockfile.
+                  </div>
+                  <div class="acts">
+                    <span class="wf-btn primary"
+                      ><kbd>1</kbd> <span data-de="Einmal erlauben">Allow once</span></span
+                    >
+                    <span class="wf-btn"
+                      ><kbd>2</kbd>
+                      <span data-de="Für diese Aufgabe erlauben">Allow for this task</span></span
+                    >
+                    <span class="wf-btn"><kbd>3</kbd> <span data-de="Ablehnen">Deny</span></span>
+                    <span class="wf-btn ghost" data-de="Ablehnen und Keiko etwas sagen…"
+                      >Deny and tell Keiko…</span
+                    >
+                  </div>
+                </div>
+                <div class="wf-status">
+                  <span class="dot live" data-only="running"></span
+                  ><span class="dot you wf-hidden" data-only="ask"></span
+                  ><span class="dot wf-hidden" data-only="done"></span>
+                  <span data-only="running"><b data-de="Führt Tests aus">Running tests</b></span>
+                  <span class="wf-hidden" data-only="ask"
+                    ><b data-de="Keiko wartet auf deine Entscheidung"
+                      >Keiko is waiting for your decision</b
+                    ></span
+                  >
+                  <span class="wf-hidden" data-only="done"
+                    ><b data-de="Fertig">Done</b> ·
+                    <span data-de="schreib eine Folgeaufgabe oder prüfe die Änderungen"
+                      >write a follow-up or review the changes</span
+                    ></span
+                  >
+                  <span class="right" data-only-not="done" data-de="Esc: anhalten">Esc stops</span>
+                </div>
+                <div class="wf-box">
+                  <div class="ph" data-de="Antworte Keiko oder bitte um die nächste Änderung…">
+                    Reply to Keiko, or ask for the next change…
+                  </div>
+                  <div class="bar">
+                    <span class="wf-chip" aria-label="Attach">＋</span>
+                    <span class="wf-chip mono">deepseek-4.1-flash</span>
+                    <span class="wf-chip" aria-label="Model speed"
+                      ><svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 20 20"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.7"
+                        aria-hidden="true"
+                      >
+                        <path d="M3.5 14a6.5 6.5 0 1 1 13 0" />
+                        <path d="M10 14l3-4" /></svg
+                    ></span>
+                    <span class="wf-chip" aria-label="Connectors"
+                      ><span class="ico" data-licon="plug" data-size="13" aria-hidden="true"></span
+                    ></span>
+                    <span class="wf-chip"
+                      ><span
+                        class="ico"
+                        data-licon="shield"
+                        data-size="13"
+                        aria-hidden="true"
+                      ></span
+                      ><span data-de="Beaufsichtigt">Supervised</span></span
+                    >
+                    <span class="wf-chip"
+                      ><span
+                        class="ico"
+                        data-licon="folder"
+                        data-size="13"
+                        aria-hidden="true"
+                      ></span
+                      >keiko</span
+                    >
+                    <span class="wf-chip"
+                      ><span
+                        class="ico"
+                        data-licon="branch"
+                        data-size="13"
+                        aria-hidden="true"
+                      ></span
+                      >fix/duration-format</span
+                    >
+                    <span class="wf-send stop wf-hidden" data-only-not="done" aria-label="Pause"
+                      >❚❚</span
+                    >
+                    <span
+                      class="wf-send stop wf-hidden"
+                      data-only-not="done"
+                      aria-label="Stop"
+                      style="margin-left: 0"
+                      >■</span
+                    >
+                    <span class="wf-send wf-hidden" data-only="done" aria-label="Send">↑</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </figure>
+        </div>
+      </section>
+
+      <!-- 02 SPACE -->
+      <section class="sec" id="space">
+        <div class="sec-head">
+          <div class="num">02 — SPACE</div>
+          <h2>The transcript gets the height</h2>
+          <p>
+            Measured in 1.5.19 with the window at full screen (1320 × 854): the transcript showed on
+            470 px, 55 % of the window. Four bands sat between it and the input: the location bar,
+            the status line, Readiness details and a three-line composer. The target gives the
+            transcript at least 75 % and keeps every function one click away.
+          </p>
+        </div>
+        <div class="wf-budget">
+          <div>
+            <p style="color: var(--fg-muted)">1.5.19</p>
+            <div class="wf-bar" style="grid-template-rows: 40px 34px 30px 1fr 34px 34px 26px 150px">
+              <div>Header icons</div>
+              <div>Approved skills</div>
+              <div>Run details</div>
+              <div class="tx">Transcript · 55 %</div>
+              <div>Repository · location · branch</div>
+              <div>Status + Answer question</div>
+              <div>Readiness details</div>
+              <div>Composer (3 lines + bar)</div>
+            </div>
+          </div>
+          <div>
+            <p style="color: var(--fg-muted)">Target</p>
+            <div class="wf-bar" style="grid-template-rows: 40px 1fr 20px 88px">
+              <div>Header: title · state · Changes · History · New task · ⋯</div>
+              <div class="tx">Transcript · ≥ 75 %</div>
+              <div>One status line</div>
+              <div>Composer (1 line, grows) + one chip row</div>
+            </div>
+          </div>
+        </div>
+        <table class="wf-tbl" style="margin-top: 18px">
+          <thead>
+            <tr>
+              <th>Today</th>
+              <th>Moves to</th>
+              <th>Why</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Repository, location and branch bar above the composer</td>
+              <td>Chips in the composer's bar, after model and mode</td>
+              <td>
+                One row of context, the way Claude Code and Codex place environment and folder under
+                the prompt.
+              </td>
+            </tr>
+            <tr>
+              <td>Readiness details disclosure</td>
+              <td>Information popover (ⓘ in ⋯), in plain words</td>
+              <td>
+                It is setup knowledge, read once; a run that cannot start says why in the status
+                line.
+              </td>
+            </tr>
+            <tr>
+              <td>Approved skills strip at the top</td>
+              <td>
+                Information popover, section "Context"; the run row "Used skill …" when one is used
+              </td>
+              <td>A pinned inset strip reads like an input and costs a row on every run.</td>
+            </tr>
+            <tr>
+              <td>Run details (technical event timeline)</td>
+              <td>⋯ › Technical events, opening in the shared viewer</td>
+              <td>
+                "Runtime started" and "Verification summarized" are diagnostics, not the story of
+                the work.
+              </td>
+            </tr>
+            <tr>
+              <td>Status line plus a separate "Answer question" button</td>
+              <td>One status line in the dock; the decision card sits right above it</td>
+              <td>The decision is in view, so no button has to scroll to it.</td>
+            </tr>
+            <tr>
+              <td>Icon-only header actions (History, Fork, Finish, New)</td>
+              <td>Labelled: Changes, History, New task; Fork, Finish and Continue in ⋯</td>
+              <td>Self-explanation: an icon alone made the person ask what it does.</td>
+            </tr>
+            <tr>
+              <td>Small default window (858 × 560 at 1440 × 1000)</td>
+              <td>First open fills the canvas; later opens restore the person's size</td>
+              <td>A workbench is a place to work in, not a popover.</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- 02b HOMES -->
+      <section class="sec" id="homes">
+        <div class="sec-head">
+          <div class="num">02b — EVERY FUNCTION</div>
+          <h2>Every function keeps one home</h2>
+          <p>
+            Nothing the 1.5.19 Workbench offers goes away; it moves to one of five places: the
+            header, the ⋯ menu, the information popover (first item in ⋯), the composer bar, or the
+            transcript and dock. Deliberately hidden features (memory, Prompt Enhancer, Quality
+            Intelligence, Figma) stay hidden. Every icon-only control carries a tooltip and an
+            accessible name in both languages.
+          </p>
+        </div>
+        <table class="wf-tbl">
+          <thead>
+            <tr>
+              <th>Function (today's component)</th>
+              <th>Home in the target</th>
+              <th>Label EN / DE</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Changes and review (CodingWorkbenchChanges, WindowedDiff)</td>
+              <td>Header "Changes +N −M"; turn summary "Review changes"</td>
+              <td>Changes / Änderungen</td>
+            </tr>
+            <tr>
+              <td>Coding History (CodingHistoryPanel)</td>
+              <td>Header</td>
+              <td>History / Verlauf</td>
+            </tr>
+            <tr>
+              <td>New task</td>
+              <td>Header</td>
+              <td>New task / Neue Aufgabe</td>
+            </tr>
+            <tr>
+              <td>Fork, Finish, Continue in … (CodingTaskSessionBar)</td>
+              <td>⋯ menu, in that order</td>
+              <td>
+                Fork task / Aufgabe abzweigen; Finish task / Aufgabe abschließen; Continue in … /
+                Fortsetzen in …
+              </td>
+            </tr>
+            <tr>
+              <td>Information: model, mode, task id, branch, health, readiness, approved skills</td>
+              <td>⋯ › Information (popover), readiness in plain words</td>
+              <td>Information / Informationen</td>
+            </tr>
+            <tr>
+              <td>Technical events (today's Run details)</td>
+              <td>⋯ › Technical events, in the shared viewer</td>
+              <td>Technical events / Technische Ereignisse</td>
+            </tr>
+            <tr>
+              <td>Schedules, Inbox (CodingWorkbenchSchedules, Inbox)</td>
+              <td>⋯ menu; a waiting inbox item adds a quiet count on ⋯</td>
+              <td>Schedules / Zeitpläne; Inbox / Eingang</td>
+            </tr>
+            <tr>
+              <td>Issue intake, Jira hint</td>
+              <td>
+                Empty state above the composer; a Jira key in the prompt shows the existing hint
+                under the input
+              </td>
+              <td>unchanged</td>
+            </tr>
+            <tr>
+              <td>CI readiness, commit review, delivery review, draft delivery</td>
+              <td>
+                Turn summary "Prepare commit" opens the existing delivery flow; CI readiness stays
+                in it
+              </td>
+              <td>Prepare commit / Commit vorbereiten</td>
+            </tr>
+            <tr>
+              <td>Undo / revert (CodingWorkbenchRevert)</td>
+              <td>
+                Turn summary "Undo this turn"; review "Revert file"; both confirm once with Cancel
+                focused
+              </td>
+              <td>Undo this turn / Diesen Schritt rückgängig machen</td>
+            </tr>
+            <tr>
+              <td>Attachments, @ file references, slash menu, dictation</td>
+              <td>Composer: ＋ attaches, typing @ and / as today, microphone in the bar</td>
+              <td>Attach / Anhängen; Dictate / Diktieren</td>
+            </tr>
+            <tr>
+              <td>Model chip, model activation, speed gauge</td>
+              <td>Composer bar; gauge right of the model chip (components.html#speed)</td>
+              <td>unchanged</td>
+            </tr>
+            <tr>
+              <td>Autonomy mode</td>
+              <td>Composer bar chip, neutral colour, glyph per mode</td>
+              <td>unchanged mode names</td>
+            </tr>
+            <tr>
+              <td>Connectors, MCP servers, Knowledge Pods</td>
+              <td>Composer bar plug chip; shows a count when any is on</td>
+              <td>Connectors / Verbindungen</td>
+            </tr>
+            <tr>
+              <td>Repository, location, branch; add and remove repository</td>
+              <td>
+                Composer bar chips; each opens today's selector with the same states and workspace
+                guard
+              </td>
+              <td>unchanged</td>
+            </tr>
+            <tr>
+              <td>Pause and Stop</td>
+              <td>
+                Composer bar while the run works; Pause holds the run and resumes with the next
+                message, Stop ends it
+              </td>
+              <td>Pause / Pausieren; Stop / Anhalten</td>
+            </tr>
+            <tr>
+              <td>Retry, recovery, run-context, location and fork notices, chat handoff</td>
+              <td>
+                Under the composer as today's calm notices (components.html#composer), one at a time
+              </td>
+              <td>unchanged</td>
+            </tr>
+            <tr>
+              <td>Questions, approvals, native action review, research grant</td>
+              <td>Decision card in the dock (<a href="#decisions">05</a>)</td>
+              <td>title = the question</td>
+            </tr>
+          </tbody>
+        </table>
+        <p style="max-width: 72ch; margin-top: 16px">
+          <b>One composer (owner decision 2026-12-18).</b> The Workbench composer is the Chat
+          composer (<a href="components.html#composer">Components · Composer</a>): same box, type,
+          inset, bar, chip form (cmpModelChip), notices under the input and send button. The
+          Workbench adds its controls (repository, location, branch, mode, connectors, Pause, Stop)
+          only as chips of that same form; Chat adds its own the same way. No Workbench-only
+          styling, no second composer component. The specimen above is a sketch; the shared composer
+          wins wherever they differ.
+        </p>
+      </section>
+
+      <!-- 03 TURN -->
+      <section class="sec" id="turn">
+        <div class="sec-head">
+          <div class="num">03 — TURN</div>
+          <h2>Every turn ends in a summary you can act on</h2>
+          <p>
+            A turn is one request and everything the run did for it. While it runs, the request
+            stays pinned at the top of the column so a long turn never loses its question. When it
+            settles, the last row is the turn summary: files changed with their counts, checks run
+            or skipped, the duration, and the next actions. It is the thing a developer reviews, so
+            it never folds away.
+          </p>
+        </div>
+        <div class="wf-rules">
+          <div class="card">
+            <h3>Turn summary shows</h3>
+            <ul>
+              <li>"N files changed" with +added −removed, each file one line, opening its diff.</li>
+              <li>Checks: passed, failed, skipped; a skipped check names why in words.</li>
+              <li>The duration from the run's own start and settle times.</li>
+              <li>Actions: Review changes (primary), Prepare commit, Undo this turn.</li>
+              <li>Only what the run reported: no file appears that the changes snapshot lacks.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Within the turn</h3>
+            <ul>
+              <li>
+                Copy sits on hover at the end of an answer, not on its own line after each one.
+              </li>
+              <li>
+                Prose keeps a reading measure of at most 72 characters; diffs and consoles may use
+                the full column.
+              </li>
+              <li>An answer longer than 40 lines shows its first 24 and "Show all (N lines)".</li>
+              <li>
+                A shortened answer or output says once, quietly, that it was shortened and how much
+                is left out (the feed reports it).
+              </li>
+              <li>Earlier turns collapse to their request and summary when a new turn starts.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 04 TOOLS -->
+      <section class="sec" id="tools">
+        <div class="sec-head">
+          <div class="num">04 — TOOLS</div>
+          <h2>Every tool speaks in words, never in raw JSON</h2>
+          <p>
+            1.5.19 opens Keiko's own tools to their raw arguments: an edit shows a changeset with
+            content hashes, a check shows <code>{"verifierId": "typecheck"}</code>, a result shows
+            <code>{"status":"completed","evidence":[…]}</code>. Each known tool gets a presenter
+            that shows what a developer reads: an edit opens to its diff, a check to its command and
+            result, a read to the lines it read. The raw arguments stay one level deeper under
+            "Technical details", so the owner decision that every call shows what went in and out
+            still holds.
+          </p>
+        </div>
+        <table class="wf-tbl">
+          <thead>
+            <tr>
+              <th>Tool</th>
+              <th>Row reads (EN / DE)</th>
+              <th>Opens to</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>read</code>, workspace read</td>
+              <td>Read file · Datei lesen</td>
+              <td>Path and line range; the first and last lines read</td>
+            </tr>
+            <tr>
+              <td><code>edit</code>, <code>write</code>, <code>patch</code>, changeset edit</td>
+              <td>
+                Edit file · Datei bearbeiten; several files: Edit 3 files · 3 Dateien bearbeiten
+              </td>
+              <td>The diff, per file, in the Changes gutter and colours</td>
+            </tr>
+            <tr>
+              <td><code>bash</code>, shell</td>
+              <td>Console card with <code>$ command</code></td>
+              <td>Its output (first and last lines, the rest counted)</td>
+            </tr>
+            <tr>
+              <td>Governed verification</td>
+              <td>Run check · Prüfung ausführen, subject = the check's name</td>
+              <td>The command it ran, its exit status and output; skipped: one calm reason</td>
+            </tr>
+            <tr>
+              <td><code>grep</code>, <code>glob</code>, <code>list</code></td>
+              <td>Search in files · In Dateien suchen; Find files · Dateien finden</td>
+              <td>The matches, one per line, with path and line</td>
+            </tr>
+            <tr>
+              <td><code>webfetch</code>, research</td>
+              <td>Fetch web page · Webseite abrufen, subject = the address</td>
+              <td>Title, size, and the part the model used</td>
+            </tr>
+            <tr>
+              <td>Subagent</td>
+              <td>Subagent · Subagent, subject = agent — task</td>
+              <td>Its brief and report; its own steps nested when the stream carries them</td>
+            </tr>
+            <tr>
+              <td>An unknown tool</td>
+              <td>Tool · Werkzeug, raw id in the tooltip</td>
+              <td>Its arguments and result as indented text</td>
+            </tr>
+          </tbody>
+        </table>
+        <p style="color: var(--fg-muted); max-width: 72ch; margin-top: 12px">
+          Names are one catalog for every runtime: the 1.5.19 rows "Change files", "Workspace read"
+          and "Verification" become "Edit file", "Read file" and "Run check", so the same action
+          never has two names.
+        </p>
+      </section>
+
+      <!-- 05 DECISIONS -->
+      <section class="sec" id="decisions">
+        <div class="sec-head">
+          <div class="num">05 — DECISIONS</div>
+          <h2>A decision is one card, in the dock, answered with one key</h2>
+          <p>
+            Approvals and questions from the run stop the work, so they sit in the dock right above
+            the composer, not somewhere in the scrolled column. The card's title is the question
+            itself. Below it, what exactly would happen (the command, the files, the address) and in
+            one sentence why it needs the person. The answers are buttons with number keys. The card
+            uses the accent rule, not an amber block: waiting for a person is normal work, not a
+            warning.
+          </p>
+        </div>
+        <div class="wf-rules">
+          <div class="card">
+            <h3>Do</h3>
+            <ul>
+              <li>
+                Title = the question ("May Keiko run this command?"), never "Runtime needs your
+                input".
+              </li>
+              <li>
+                Show the exact command, files or address in mono, then one plain sentence why.
+              </li>
+              <li>
+                Answers: the safest first-choice is focused; Deny is always present; keys 1–4.
+              </li>
+              <li>"Deny and tell Keiko…" puts the cursor in the composer to explain.</li>
+              <li>
+                Key 4 is "Deny and tell Keiko…". Number keys act only while the card has focus or
+                the composer is empty, never while typing.
+              </li>
+              <li>
+                "Allow for this task" stays inside the Authority Envelope of the task and never
+                widens it.
+              </li>
+              <li>
+                The primary button is neutral; the accent is only the left rule that marks a
+                decision.
+              </li>
+              <li>
+                A model question with options shows them as buttons; free text goes in the composer.
+              </li>
+              <li>
+                The transcript keeps a quiet row of the decision once answered ("Allowed once").
+              </li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Don't</h3>
+            <ul>
+              <li>Stack labels ("INPUT NEEDED", "Runtime questions", "Approval", "Approve?").</li>
+              <li>Tint the card amber or red; red stays for real failures.</li>
+              <li>Repeat the ask three times (status line, button and card).</li>
+              <li>
+                Tell the person what Keiko does not store in the card; that belongs in the Trust
+                Center.
+              </li>
+              <li>Decide on Esc. Esc closes nothing that would answer for the person.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 06 PLAN -->
+      <section class="sec" id="plan">
+        <div class="sec-head">
+          <div class="num">06 — PLAN &amp; PROGRESS</div>
+          <h2>The plan is a checklist the run keeps current</h2>
+          <p>
+            When the model writes a plan (its todo list), it shows as a quiet checklist under the
+            request: done steps struck through, the current one in full colour, later ones dimmed.
+            The status line in the dock repeats the current step in a few words, so a person who
+            scrolled away still knows where the run is. Without a plan from the model, Keiko shows
+            none and invents no steps.
+          </p>
+        </div>
+      </section>
+
+      <!-- 07 REVIEW -->
+      <section class="sec" id="review">
+        <div class="sec-head">
+          <div class="num">07 — REVIEW</div>
+          <h2>Review where the work happened</h2>
+          <p>
+            "Changes +6 −2" in the header and "Review changes" in the turn summary open the same
+            review: the files on the left with their counts, the diff on the right in the shared
+            viewer. The scope can be this turn or the whole task. A line comment becomes a reference
+            in the composer, and all comments go to Keiko with one Send. A file can be reverted
+            after one confirmation. Commit and pull request stay in the existing delivery flow.
+          </p>
+        </div>
+        <div class="wf-rules">
+          <div class="card">
+            <h3>Review shows</h3>
+            <ul>
+              <li>Scope switch: This turn · Whole task.</li>
+              <li>Files with status letter, +/− counts and a check mark once viewed.</li>
+              <li>Hover a line: "+" adds a comment; Enter on a focused line does the same.</li>
+              <li>"Send N comments to Keiko" puts them into one follow-up.</li>
+              <li>Revert file asks once and names the file; Cancel has focus.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Reuse</h3>
+            <ul>
+              <li>
+                The viewer is <a href="patterns.html#viewer">Patterns · Viewer</a> (ViewerDialog).
+              </li>
+              <li>The diff is the windowed Changes diff (CodingWorkbenchWindowedDiff).</li>
+              <li>
+                Line references already exist (diff line number → composer); comments extend them.
+              </li>
+              <li>No second diff view and no second commit flow.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 08 CALM -->
+      <section class="sec" id="calm">
+        <div class="sec-head">
+          <div class="num">08 — CALM STATES</div>
+          <h2>Skipped is not failed, waiting is not broken</h2>
+          <p>
+            1.5.19 shows a check that could not run as amber "Cannot run here" with a four-line
+            paragraph and the raw input. The target says in plain words what was not checked, why,
+            that the change is saved and what the person can do, with an amber to-do icon (never a
+            block) and the actions Check again and Set up Docker. Red is for a failed command the
+            run could not recover from, a refused action and lost data; it follows
+            <a href="messages.html">Messages &amp; Feedback</a>.
+          </p>
+        </div>
+        <table class="wf-tbl">
+          <thead>
+            <tr>
+              <th>Moment</th>
+              <th>Shows</th>
+              <th>Colour</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Check not run (no Docker or Podman)</td>
+              <td>
+                To-do row: "Not checked: type check", what was not checked, why, that the change is
+                saved, what the person can do; actions Check again and Set up Docker (a step-by-step
+                guide that a non-developer can follow). The turn summary counts it as "1 not
+                checked" with the same to-do icon.
+              </td>
+              <td>Amber icon only (to-do), never a block, never red</td>
+            </tr>
+            <tr>
+              <td>Command exited non-zero, run continues</td>
+              <td>Console card opens, "exit 1" tag, output</td>
+              <td>Neutral "exit 1" tag; no tint, no amber</td>
+            </tr>
+            <tr>
+              <td>Run stopped by the person</td>
+              <td>Status "Stopped · Took 1 min 21 s"; summary of what changed so far</td>
+              <td>Neutral</td>
+            </tr>
+            <tr>
+              <td>Run failed (model error, crash)</td>
+              <td>Status names the cause in words; Retry; the summary keeps what changed</td>
+              <td>Red</td>
+            </tr>
+            <tr>
+              <td>Keiko refused an action (policy)</td>
+              <td>Row with the governance reason and what the person can change</td>
+              <td>Red</td>
+            </tr>
+            <tr>
+              <td>First open while the checkout is read</td>
+              <td>No message at all while the checkout is being read</td>
+              <td>—</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- 09 LONG SESSIONS -->
+      <section class="sec" id="long">
+        <div class="sec-head">
+          <div class="num">09 — LONG SESSIONS</div>
+          <h2>Built for an eight-hour day</h2>
+          <p>
+            Developers keep the Workbench open all day. The frame is quiet so the eyes rest on the
+            work: one surface colour per layer, no inset black strips, no amber blocks, settled rows
+            dimmed, and only the live step moving.
+          </p>
+        </div>
+        <div class="wf-rules">
+          <div class="card">
+            <h3>Comfort</h3>
+            <ul>
+              <li>
+                Two surfaces in the column: page and card. No third, darker inset except code.
+              </li>
+              <li>Body 14 px, line height 1.6; captions 12 px; nothing below 12 px.</li>
+              <li>"Latest ↓" sits at the bottom right of the column, never over text.</li>
+              <li>The rail icon of a Workbench that needs the person gets a quiet dot.</li>
+              <li>Light and dark keep the same hierarchy; contrast per accessibility.html.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Keyboard</h3>
+            <ul>
+              <li>
+                Enter sends, Shift+Enter breaks a line, Esc stops a run (asks once while it writes
+                files).
+              </li>
+              <li>1–4 answer the decision card; Up and Down move between rows, Enter opens one.</li>
+              <li>Ctrl/⌘+Shift+D opens Review, Ctrl/⌘+F finds in the transcript.</li>
+              <li>
+                A typed message while the run works is queued and shown as "Sends after this step".
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 10 GAPS -->
+      <section class="sec" id="gaps">
+        <div class="sec-head">
+          <div class="num">10 — GAP REGISTER</div>
+          <h2>What 1.5.19 shows today, and the target</h2>
+          <p>
+            Captured on 2026-12-18 in the running product (real server, real UI, scripted runtime),
+            light and dark, English and German. High blocks the 1.7.0 goal; medium makes it feel
+            unfinished; low is polish.
+          </p>
+        </div>
+        <table class="wf-tbl">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Severity</th>
+              <th>Today</th>
+              <th>Target</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>G1</td>
+              <td><span class="wf-sev high">High</span></td>
+              <td>Transcript gets 55 % of the window; four bands sit under it.</td>
+              <td><a href="#space">02</a>: three bands, ≥ 75 %.</td>
+            </tr>
+            <tr>
+              <td>G2</td>
+              <td><span class="wf-sev high">High</span></td>
+              <td>
+                Keiko's own tools open to raw JSON (changeset with hashes, verifier id, evidence
+                object).
+              </td>
+              <td><a href="#tools">04</a>: typed presenters; raw under Technical details.</td>
+            </tr>
+            <tr>
+              <td>G3</td>
+              <td><span class="wf-sev high">High</span></td>
+              <td>No turn summary; changes are a dark "1 changed file" strip at the end.</td>
+              <td><a href="#turn">03</a>: turn summary with files, checks, actions.</td>
+            </tr>
+            <tr>
+              <td>G4</td>
+              <td><span class="wf-sev high">High</span></td>
+              <td>
+                Question card: amber block, five stacked labels, jargon ("Runtime"), privacy
+                sentence.
+              </td>
+              <td><a href="#decisions">05</a>: one card in the dock, title = question, keys.</td>
+            </tr>
+            <tr>
+              <td>G5</td>
+              <td><span class="wf-sev high">High</span></td>
+              <td>"Jump to latest" floats in the middle of the column over text.</td>
+              <td><a href="#long">09</a>: bottom right, only when scrolled up.</td>
+            </tr>
+            <tr>
+              <td>G6</td>
+              <td><span class="wf-sev high">High</span></td>
+              <td>
+                First open (test repository, location "Local") showed amber "The selected checkout
+                could not be opened. Choose a branch in Git" with Retry; picking "New local
+                worktree" worked.
+              </td>
+              <td><a href="#calm">08</a>: nothing while reading; cause not yet found.</td>
+            </tr>
+            <tr>
+              <td>G7</td>
+              <td><span class="wf-sev high">High</span></td>
+              <td>
+                No review surface: no file list, no line comments to Keiko, no per-file revert.
+              </td>
+              <td><a href="#review">07</a>: review in the shared viewer.</td>
+            </tr>
+            <tr>
+              <td>G8</td>
+              <td><span class="wf-sev medium">Medium</span></td>
+              <td>Skipped check reads amber "Cannot run here" plus a paragraph and raw input.</td>
+              <td><a href="#calm">08</a>: neutral hint row.</td>
+            </tr>
+            <tr>
+              <td>G9</td>
+              <td><span class="wf-sev medium">Medium</span></td>
+              <td>Header actions are icons only (History, Fork, Finish, New).</td>
+              <td><a href="#space">02</a>: labelled; rest in ⋯.</td>
+            </tr>
+            <tr>
+              <td>G10</td>
+              <td><span class="wf-sev medium">Medium</span></td>
+              <td>
+                Each answer gets a copy button on its own line; 90 px of air per short answer.
+              </td>
+              <td><a href="#turn">03</a>: copy on hover at the end.</td>
+            </tr>
+            <tr>
+              <td>G11</td>
+              <td><span class="wf-sev medium">Medium</span></td>
+              <td>
+                Tool names differ by runtime ("Change files", "Workspace read", "Verification").
+              </td>
+              <td><a href="#tools">04</a>: one catalog.</td>
+            </tr>
+            <tr>
+              <td>G12</td>
+              <td><span class="wf-sev medium">Medium</span></td>
+              <td>Prose runs the full 1,020 px width when the window is wide.</td>
+              <td><a href="#turn">03</a>: 72-character measure.</td>
+            </tr>
+            <tr>
+              <td>G13</td>
+              <td><span class="wf-sev medium">Medium</span></td>
+              <td>Approved skills strip and Run details sit above every transcript.</td>
+              <td><a href="#space">02</a>: information popover and ⋯.</td>
+            </tr>
+            <tr>
+              <td>G14</td>
+              <td><span class="wf-sev medium">Medium</span></td>
+              <td>
+                Readiness details speak engineering ("unverified evaluation runtime … no platform
+                signature").
+              </td>
+              <td>Plain words in the information popover.</td>
+            </tr>
+            <tr>
+              <td>G15</td>
+              <td><span class="wf-sev medium">Medium</span></td>
+              <td>Status, button and card all say an answer is needed.</td>
+              <td><a href="#decisions">05</a>: once.</td>
+            </tr>
+            <tr>
+              <td>G16</td>
+              <td><span class="wf-sev medium">Medium</span></td>
+              <td>Default window 858 × 560 on a 1440 × 1000 screen.</td>
+              <td>First open fills the canvas.</td>
+            </tr>
+            <tr>
+              <td>G17</td>
+              <td><span class="wf-sev medium">Medium</span></td>
+              <td>Long answers never fold; the request scrolls out of sight.</td>
+              <td><a href="#turn">03</a>: "Show all", pinned request.</td>
+            </tr>
+            <tr>
+              <td>G18</td>
+              <td><span class="wf-sev medium">Medium</span></td>
+              <td>"Full access" chip is green, which reads as "OK" for the widest authority.</td>
+              <td>Neutral chip; the glyph differs per mode.</td>
+            </tr>
+            <tr>
+              <td>G19</td>
+              <td><span class="wf-sev low">Low</span></td>
+              <td>Composer opens three lines tall when empty.</td>
+              <td>One line that grows to twelve.</td>
+            </tr>
+            <tr>
+              <td>G20</td>
+              <td><span class="wf-sev low">Low</span></td>
+              <td>"Elapsed", "Took", "Läuft seit" mix for the same fact.</td>
+              <td>Running: "Running · 1 min 12 s"; settled: "Took …".</td>
+            </tr>
+            <tr>
+              <td>G21</td>
+              <td><span class="wf-sev low">Low</span></td>
+              <td>"As of 04ba63e" under changes is unexplained.</td>
+              <td>Tooltip "Compared with commit 04ba63e" on the summary.</td>
+            </tr>
+            <tr>
+              <td>G22</td>
+              <td><span class="wf-sev low">Low</span></td>
+              <td>No find in the transcript, no shortcut list.</td>
+              <td><a href="#long">09</a>: Ctrl/⌘+F, shortcut sheet in ⋯.</td>
+            </tr>
+          </tbody>
+        </table>
+        <p style="color: var(--fg-muted); max-width: 72ch; margin-top: 12px">
+          The capture used Keiko's scripted runtime, so the model text (for example
+          <code>PLAN_STEP_READ_2480</code> and a long run of x) is test text, not a design subject.
+          Before screenshots are in the 1.7.0 design folder.
+        </p>
+      </section>
+
+      <!-- 11 BENCHMARKS -->
+      <section class="sec" id="benchmarks">
+        <div class="sec-head">
+          <div class="num">11 — BENCHMARKS</div>
+          <h2>Guardrails from the tools developers compare Keiko with</h2>
+          <p>
+            Read from public documentation and changelogs in December 2026 (per vendor
+            documentation). Keiko takes the patterns, not the look: its own tokens, its calm colour
+            rule and its governance rows stay.
+          </p>
+        </div>
+        <table class="wf-tbl">
+          <thead>
+            <tr>
+              <th>Pattern</th>
+              <th>Seen in</th>
+              <th>Keiko</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Transcript detail levels (normal, with thinking, verbose)</td>
+              <td>Claude Code desktop</td>
+              <td>
+                Kept as today's rule: reasoning collapsed, routine reads folded, commands and edits
+                always visible. No mode switch.
+              </td>
+            </tr>
+            <tr>
+              <td>
+                Changes card with +/− that opens a file-by-file diff; line comments sent together
+              </td>
+              <td>Claude Code desktop, Codex app review pane</td>
+              <td>Adopted: header "Changes", turn summary, review in the shared viewer.</td>
+            </tr>
+            <tr>
+              <td>
+                Review scope (last turn, branch, unstaged) and stage or revert per file and hunk
+              </td>
+              <td>Codex app</td>
+              <td>
+                Adopted in part: This turn · Whole task; revert per file. Staging stays in the Git
+                window.
+              </td>
+            </tr>
+            <tr>
+              <td>Restore a checkpoint to undo a turn's file changes</td>
+              <td>Cursor and Grok Build (Restore Checkpoint, /rewind)</td>
+              <td>Adopted as "Undo this turn" on top of the existing Undo.</td>
+            </tr>
+            <tr>
+              <td>Task list with todo, in progress, done; stop and redirect</td>
+              <td>Augment Tasklist</td>
+              <td>Adopted as the plan checklist; no play-all.</td>
+            </tr>
+            <tr>
+              <td>Sticky headers for tool confirmations; input anchored at the bottom</td>
+              <td>Gemini CLI</td>
+              <td>Adopted: pinned request, decision card in the dock.</td>
+            </tr>
+            <tr>
+              <td>Permission card with once, for the session, always, deny</td>
+              <td>Claude Code desktop</td>
+              <td>
+                Adopted with Keiko's scopes: once, for this task, deny. "Always" stays in Settings.
+              </td>
+            </tr>
+            <tr>
+              <td>Queued follow-up while the agent works</td>
+              <td>Claude Code, Grok Build</td>
+              <td>Adopted: "Sends after this step".</td>
+            </tr>
+            <tr>
+              <td>Notification when a session in the background needs you</td>
+              <td>Claude Code desktop</td>
+              <td>Adopted in-app: a quiet dot on the rail icon.</td>
+            </tr>
+          </tbody>
+        </table>
+        <p style="color: var(--fg-muted); max-width: 72ch; margin-top: 12px">
+          Sources: Claude Code desktop documentation (code.claude.com/docs/en/desktop) and the
+          desktop redesign article (claude.com); Codex code review documentation
+          (learn.chatgpt.com/docs/code-review); Grok Build changelog
+          (grok.com/product/build/changelog); Augment "How we built Tasklist"
+          (augmentcode.com/blog); Google Developers Blog "Making the terminal beautiful one pixel at
+          a time" (Gemini CLI).
+        </p>
+      </section>
+      <!-- 12 DATA -->
+      <section class="sec" id="data">
+        <div class="sec-head">
+          <div class="num">12 — DATA</div>
+          <h2>What each new element reads, and what is still missing</h2>
+          <p>
+            Honest UI: an element ships only with a source. Checked against the safe-activity
+            contract (<code>keiko-contracts/src/coding-safe-activity.ts</code>) on 2026-12-18.
+          </p>
+        </div>
+        <table class="wf-tbl">
+          <thead>
+            <tr>
+              <th>Element</th>
+              <th>Source today</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Plan checklist</td>
+              <td><code>CodingSafeActivityPlan.steps</code>, only when the model writes one</td>
+              <td>Available</td>
+            </tr>
+            <tr>
+              <td>Thought (reasoning)</td>
+              <td><code>CodingSafeActivityMessage.reasoning</code></td>
+              <td>Available</td>
+            </tr>
+            <tr>
+              <td>Command line count, duration, exit status</td>
+              <td>Tool output <code>lineCount</code>, <code>durationMs</code>, exit status</td>
+              <td>Available</td>
+            </tr>
+            <tr>
+              <td>Live "Running for 3 s"</td>
+              <td>Today's running clock (<a href="coding-workbench.html#tools">tool states</a>)</td>
+              <td>Available</td>
+            </tr>
+            <tr>
+              <td>Shortened output or answer</td>
+              <td><code>CodingSafeActivityOutputShortened</code> and the truncation flags</td>
+              <td>Available</td>
+            </tr>
+            <tr>
+              <td>Turn summary: files and counts</td>
+              <td>The run's changes snapshot</td>
+              <td>Per run today; per turn needs a turn boundary</td>
+            </tr>
+            <tr>
+              <td>Turn summary: checks passed and skipped</td>
+              <td>
+                Verification outcomes (<code>not-run</code>, <code>isolation-unavailable</code>, …)
+              </td>
+              <td>Available</td>
+            </tr>
+            <tr>
+              <td>Turn duration</td>
+              <td>Run start and settle times</td>
+              <td>Per run today; per turn needs turn timestamps</td>
+            </tr>
+            <tr>
+              <td>Undo this turn</td>
+              <td>Today's Undo works per run</td>
+              <td>Needs new work</td>
+            </tr>
+            <tr>
+              <td>Queued follow-up ("Sends after this step")</td>
+              <td>None</td>
+              <td>Needs new work</td>
+            </tr>
+            <tr>
+              <td>Line comments sent to Keiko together</td>
+              <td>Diff line references exist</td>
+              <td>Needs new work</td>
+            </tr>
+            <tr>
+              <td>Find in the transcript, collapsed earlier turns</td>
+              <td>Client only</td>
+              <td>Needs new work</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+    <script src="theme-control.js"></script>
+    <script>
+      (function () {
+        var de = new URLSearchParams(location.search).get("lang") === "de";
+        if (de) {
+          document
+            .querySelectorAll("#wf-mock [data-de], .wf-switch [data-de]")
+            .forEach(function (n) {
+              n.textContent = n.getAttribute("data-de");
+            });
+          document.getElementById("wf-mock").setAttribute("lang", "de");
+        }
+        var mock = document.getElementById("wf-mock");
+        function show(state) {
+          mock.dataset.state = state;
+          mock.querySelectorAll("[data-only]").forEach(function (n) {
+            n.classList.toggle("wf-hidden", n.getAttribute("data-only") !== state);
+          });
+          mock.querySelectorAll("[data-only-not]").forEach(function (n) {
+            n.classList.toggle("wf-hidden", n.getAttribute("data-only-not") === state);
+          });
+          document.querySelectorAll(".wf-switch button").forEach(function (b) {
+            b.setAttribute("aria-pressed", String(b.dataset.state === state));
+          });
+        }
+        document.querySelectorAll(".wf-switch button").forEach(function (b) {
+          b.addEventListener("click", function () {
+            show(b.dataset.state);
+          });
+        });
+        var initial = new URLSearchParams(location.search).get("state");
+        show(initial === "ask" || initial === "done" ? initial : "running");
+        if (mock.dataset.state === "done") {
+          var sc = mock.querySelector(".wf-scroll");
+          sc.scrollTop = sc.scrollHeight;
+        }
+      })();
+    </script>
+  </body>
+</html>
