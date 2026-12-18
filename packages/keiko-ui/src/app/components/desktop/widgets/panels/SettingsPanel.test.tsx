@@ -1388,7 +1388,7 @@ describe("SettingsPanel gateway readiness checks", () => {
     expect(copied).toContain("Model: test-chat-1");
     expect(copied).toContain("- json_schema: unsupported");
     expect(copied).toContain("Raw JSON:");
-    expect(await screen.findByText("Readiness report copied.")).toBeInTheDocument();
+    expect(await screen.findByText("Check report copied.")).toBeInTheDocument();
 
     if (clipboardDescriptor === undefined) {
       Reflect.deleteProperty(navigator, "clipboard");

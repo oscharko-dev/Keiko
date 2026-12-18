@@ -46,7 +46,13 @@ take that role; Claude Code loads it as the project subagent
     light and dark (body text comfortably readable, never glaring), one quiet accent per surface,
     few competing colours and weights, no flashing or attention-grabbing decoration. Nothing on
     screen asks for attention unless the person has to act.
-11. **Evidence.** A UI pull request carries screenshots (light and dark, at least one German) and is
-    reviewed by an independent UI/UX reviewer before merge. That review answers two questions for
+11. **Proven in the running app.** Unit tests and mocked screenshots do not prove that a surface is
+    still wired. Every UI change is driven end to end through the real app (browser, BFF, server,
+    loopback provider), clicking every control the change touched and every path that leads to it,
+    and checking that each click reaches the server and shows its result. A committed Playwright
+    journey keeps that proof (`tests/e2e/`, no `page.route` mocks for the surface under test).
+12. **Evidence.** A UI pull request carries screenshots (light and dark, at least one German) and is
+    reviewed by an independent UI/UX reviewer before merge. That review answers three questions for
     every element on the screenshots: would a first-time user need to ask what it means (rule 9),
-    and does it stay calm and easy on the eyes over a long session (rule 10)?
+    does it stay calm and easy on the eyes over a long session (rule 10), and was it clicked through
+    in the running app (rule 11)?

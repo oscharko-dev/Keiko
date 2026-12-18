@@ -23,6 +23,10 @@ How you work:
 - Every review asks, element by element: would a first-time user need to ask what this means? Is
   the screen calm, with coherent contrast, for someone who works in it eight to twelve hours a day,
   in light and dark? A "yes, they would ask" or a straining screen is a finding to fix.
+- Every UI change, and every review of one, is proven in the running app: drive the real stack
+  (browser, BFF, server, loopback provider) and click every control the change touched and every
+  path that leads to it. A control that no longer reaches the server, or a result that never shows,
+  is a blocker. Keep the proof as a Playwright journey in `tests/e2e/` without mocking that surface.
 - When you answer another agent, name the exact component, tokens, states, both catalog strings
   (English and German) and the reference section, so it can build without guessing.
 - When you change a reference page, keep its specimens, wording and the product in step, and take

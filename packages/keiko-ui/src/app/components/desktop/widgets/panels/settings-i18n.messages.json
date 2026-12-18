@@ -112,12 +112,12 @@
     "de": "Prüfbericht kopieren"
   },
   "settings.models.reportCopied": {
-    "en": "Readiness report copied.",
-    "de": "Bereitschaftsbericht kopiert."
+    "en": "Check report copied.",
+    "de": "Prüfbericht kopiert."
   },
   "settings.models.reportCopyFailed": {
-    "en": "Clipboard access failed. Select and copy the report details manually.",
-    "de": "Zugriff auf die Zwischenablage fehlgeschlagen. Wähle die Berichtdetails aus und kopiere sie manuell."
+    "en": "The check report could not be copied. Select the check details and copy them by hand.",
+    "de": "Der Prüfbericht ließ sich nicht kopieren. Markiere die Prüfdetails und kopiere sie von Hand."
   },
   "settings.models.checkingReadiness": {
     "en": "Checking {mode} readiness... A model that is slow to load can take several minutes; the check keeps running until it answers.",
