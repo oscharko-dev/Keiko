@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseArgs } from "../testing/release-lab/prepare-artifact.mjs";
+import { claimOutputDirectory, parseArgs } from "../testing/release-lab/prepare-artifact.mjs";
 import { splitArgs } from "../testing/release-lab/run.mjs";
 import { hostCommand } from "../testing/release-lab/windows-command.mjs";
 
@@ -38,9 +38,10 @@ describe("release lab commands", () => {
     }
   });
 
-  it("keeps a spaced grep and refuses one cmd.exe cannot carry", () => {
-    expect(splitArgs(["--grep", "@smoke uf-4757"]).run.grep).toBe("@smoke uf-4757");
-    expect(() => splitArgs(["--grep", "a%PATH%"])).toThrow(/--grep must not contain/u);
+  it("keeps a spaced grep and refuses one cmd.exe cannot carry only on Windows", () => {
+    expect(splitArgs(["--grep", "@smoke uf-4757"], "win32").run.grep).toBe("@smoke uf-4757");
+    expect(() => splitArgs(["--grep", "a%PATH%"], "win32")).toThrow(/--grep must not contain/u);
+    expect(splitArgs(["--grep", "^uf-4757"], "darwin").run.grep).toBe("^uf-4757");
   });
 
   it("refuses an existing tarball whose path cmd.exe cannot carry", () => {
@@ -51,10 +52,32 @@ describe("release lab commands", () => {
       writeFileSync(plain, "");
       writeFileSync(hostile, "");
       const out = join(dir, "out");
-      expect(parseArgs(["--from", "tarball", plain, "--out", out]).source).toBe(plain);
-      expect(() => parseArgs(["--from", "tarball", hostile, "--out", out])).toThrow(
+      expect(parseArgs(["--from", "tarball", plain, "--out", out], "win32").source).toBe(plain);
+      expect(() => parseArgs(["--from", "tarball", hostile, "--out", out], "win32")).toThrow(
         /tarball path must not contain/u,
       );
+      expect(parseArgs(["--from", "tarball", hostile, "--out", out], "linux").source).toBe(hostile);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("replaces only an output directory the lab claimed, also after a failed run", () => {
+    const dir = mkdtempSync(join(tmpdir(), "keiko-release-lab-out-"));
+    try {
+      const foreign = join(dir, "foreign");
+      mkdirSync(foreign);
+      // A file of the same name as the lab's result does not make a directory the lab's.
+      writeFileSync(join(foreign, "artifact.json"), "{}");
+      expect(() => claimOutputDirectory(foreign)).toThrow(/not written by the release lab/u);
+      expect(existsSync(join(foreign, "artifact.json"))).toBe(true);
+
+      const out = join(dir, "out");
+      claimOutputDirectory(out);
+      // A run that stopped before writing artifact.json leaves a claimed directory behind.
+      writeFileSync(join(out, "partial.tgz"), "");
+      claimOutputDirectory(out);
+      expect(existsSync(join(out, "partial.tgz"))).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

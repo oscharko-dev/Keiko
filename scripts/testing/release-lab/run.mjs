@@ -35,14 +35,15 @@ function flagValue(argv, index, flag) {
   return value;
 }
 
-export function splitArgs(argv) {
+export function splitArgs(argv, platform = process.platform) {
   const prepare = [];
   const run = { out: join(repoRoot, ".keiko-lab", "release"), grep: "@smoke" };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === "--grep" || argument === "--out") {
       const value = flagValue(argv, index, argument);
-      if (argument === "--grep") run.grep = assertCmdQuotable(value, "--grep");
+      if (argument === "--grep")
+        run.grep = platform === "win32" ? assertCmdQuotable(value, "--grep") : value;
       else run.out = resolve(value);
       index += 1;
     } else {

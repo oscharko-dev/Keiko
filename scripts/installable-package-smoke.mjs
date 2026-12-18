@@ -2958,10 +2958,13 @@ export async function assertPackagedUi(tmp) {
   // The browser API answers a paired person only (ADR-0141). The smoke pairs the way the launcher
   // does: it hands the server a one-process pairing secret on stdin and redeems an attestation.
   const pairingSecret = randomBytes(32).toString("hex");
+  // The packaged checks prove the defaults: Keiko's data in the launch folder and no operator
+  // memory value, whatever the shell running the smoke has set.
+  const { KEIKO_MEMORY: _memory, KEIKO_STATE_DIR: _stateDir, ...inherited } = process.env;
   const child = spawn(process.execPath, [bin, "ui", "--port", String(port)], {
     cwd: tmp,
     env: {
-      ...process.env,
+      ...inherited,
       KEIKO_OS_KEYCHAIN: "off",
       [LAUNCHER_SECRET_CHANNEL_ENV]: LAUNCHER_SECRET_STDIN_CHANNEL,
     },

@@ -52,13 +52,14 @@ function readArgs(argv) {
   return options;
 }
 
-function validateSource(options) {
+function validateSource(options, platform) {
   if (options.from === "checkout") return;
   if (options.from === "tarball") {
     if (options.source === undefined || !existsSync(options.source)) {
       throw new Error("--from tarball needs an existing .tgz path");
     }
-    assertCmdQuotable(options.source, "--from tarball path");
+    // npm.cmd runs through cmd.exe on Windows only; elsewhere the path is passed as it is.
+    if (platform === "win32") assertCmdQuotable(options.source, "--from tarball path");
     return;
   }
   if (options.from === "npm") {
@@ -70,10 +71,10 @@ function validateSource(options) {
   throw new Error("--from must be checkout, tarball <path> or npm <version>");
 }
 
-export function parseArgs(argv) {
+export function parseArgs(argv, platform = process.platform) {
   const options = readArgs(argv);
   if (options.out === undefined || options.out === "") throw new Error("--out <dir> is required");
-  validateSource(options);
+  validateSource(options, platform);
   return options;
 }
 
@@ -98,20 +99,34 @@ function run(command, args, cwd) {
   return result.stdout;
 }
 
-/**
- * The output directory is replaced on every run, so it must be new, empty, or one this tool wrote
- * before (it holds artifact.json). Anything else is refused rather than deleted.
- */
-function claimOutputDirectory(out) {
-  if (!existsSync(out)) return;
-  const entries = readdirSync(out);
-  if (entries.length === 0 || entries.includes("artifact.json")) {
-    rmSync(out, { recursive: true, force: true });
-    return;
+// Written before any preparation step, so a run that failed half way can be retried, and only a
+// directory carrying this exact record is ever deleted.
+const OWNER_MARKER = ".keiko-release-lab-output";
+const OWNER_RECORD = "keiko release lab output directory\n";
+
+function ownedByReleaseLab(out) {
+  try {
+    return readFileSync(join(out, OWNER_MARKER), "utf8") === OWNER_RECORD;
+  } catch {
+    return false;
   }
-  throw new Error(
-    `${out} is not empty and was not written by the release lab; choose another --out`,
-  );
+}
+
+/**
+ * The output directory is replaced on every run, so it must be new, empty, or one this tool claimed
+ * before (it holds the owner record). Anything else is refused rather than deleted.
+ */
+export function claimOutputDirectory(out) {
+  if (existsSync(out)) {
+    if (readdirSync(out).length > 0 && !ownedByReleaseLab(out)) {
+      throw new Error(
+        `${out} is not empty and was not written by the release lab; choose another --out`,
+      );
+    }
+    rmSync(out, { recursive: true, force: true });
+  }
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, OWNER_MARKER), OWNER_RECORD);
 }
 
 function stageTarball(options, workDir) {
