@@ -1134,6 +1134,30 @@ interface ScopeCoverage {
   readonly degraded: () => boolean;
 }
 
+// The keyword rows of every admitted capsule of the scope, or those matching `matchQuery`.
+function countLexicalRowsForScope(
+  store: KnowledgeStore,
+  capsules: readonly KnowledgeCapsule[],
+  scope: RetrievalScopeInput,
+  chunkFilter: readonly string[] | undefined,
+  matchQuery?: string,
+): number {
+  return capsules
+    .filter(isRawContentReleaseAllowed)
+    .reduce(
+      (total, capsule) =>
+        total +
+        countLexicalRowsForCapsuleScope(
+          store,
+          capsule.id,
+          sourceFilterForCapsule(scope.sourceFilter, capsule),
+          chunkFilter,
+          matchQuery,
+        ),
+      0,
+    );
+}
+
 // Each term group's specificity in the whole searched scope (#4797): coverage weighs a rare
 // identifier above words most passages share, so a passage holding the one specific term of a long
 // question is not ranked as if it held one word in many. The statistics pool every admitted capsule
@@ -1151,20 +1175,7 @@ function coverageForScope(
   const groups = profile.lexicalRecallTerms;
   let weights: LexicalCoverageWeights | null | undefined;
   const scopeRows = (matchQuery?: string): number =>
-    capsules
-      .filter(isRawContentReleaseAllowed)
-      .reduce(
-        (total, capsule) =>
-          total +
-          countLexicalRowsForCapsuleScope(
-            store,
-            capsule.id,
-            sourceFilterForCapsule(scope.sourceFilter, capsule),
-            chunkFilter,
-            matchQuery,
-          ),
-        0,
-      );
+    countLexicalRowsForScope(store, capsules, scope, chunkFilter, matchQuery);
   const weigh = (): LexicalCoverageWeights => {
     const rows = scopeRows();
     let absent = 0;
@@ -1186,7 +1197,7 @@ function coverageForScope(
     }
   };
   return {
-    of: (text) => {
+    of: (text): number => {
       if (weights === undefined) weights = weighOrDegrade();
       return lexicalGroupCoverage(text, groups, weights ?? undefined);
     },
@@ -1566,7 +1577,8 @@ function collectLexicalCandidates(
   if (strict.queryError || strict.candidates.some((candidate) => candidate.coverage > 0))
     return { ...strict, coverageWeightsDegraded: coverage.degraded() };
   const fallbackQuery = buildFtsOrFallbackQuery(profile);
-  if (fallbackQuery === undefined) return { ...strict, coverageWeightsDegraded: coverage.degraded() };
+  if (fallbackQuery === undefined)
+    return { ...strict, coverageWeightsDegraded: coverage.degraded() };
   const fallback = collectLexicalCandidatesPass(
     store,
     capsules,

@@ -357,18 +357,51 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     expect(run.events.some((event) => event.kind === "document-embedded")).toBe(false);
   });
 
-  it("settles every document of a shared flush even when the outage breaker stops the run", async () => {
+  // Audit of #4831: the breaker counted each document of one failed shared call, so a single
+  // outage-failed flush of five documents ended the run. It counts failed gateway calls.
+  it("counts one failed shared call once and settles every document when the breaker stops the run", async () => {
     const recorded = recordingAdapter(() => ({ ok: false, kind: "timeout" }));
-    const run = await indexFiles(shortFiles(8), recorded.adapter, { batchSize: 8 });
-    // One failed shared call: every document of it is settled and reported before the breaker
-    // ends the run, and no further call is made.
-    expect(run.events.filter((event) => event.kind === "document-failed")).toHaveLength(8);
-    expect(run.failedInJobRow).toBe(8);
+    const run = await indexFiles(shortFiles(48), recorded.adapter, { batchSize: 8 });
+    // Five failed calls trip the breaker: every document of them is settled and reported before
+    // it ends the run, and no sixth call is made.
+    expect(recorded.calls).toEqual([8, 8, 8, 8, 8]);
+    expect(run.events.filter((event) => event.kind === "document-failed")).toHaveLength(40);
+    expect(run.failedInJobRow).toBe(40);
     const terminal = run.events.at(-1);
     expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).toBe(
       EMBEDDING_GATEWAY_UNAVAILABLE_CODE,
     );
-    expect(recorded.calls).toEqual([8]);
+  });
+
+  // Audit of #4831: a document cancelled while it was embedded alone after a failed shared call
+  // lost its stored vectors and kept no pre-run state.
+  it("gives a document cancelled during its retry alone its stored vectors back", async () => {
+    const controller = new AbortController();
+    const changed = "Changed text of the second document.";
+    const recorded = recordingAdapter((inputs) => {
+      if (inputs.some((input) => input.includes(POISON)))
+        return { ok: false, kind: "invalid-response" };
+      if (inputs.length === 1 && inputs[0]?.includes(changed) === true) {
+        // The run is cancelled while this call is answered: its vectors are never stored.
+        controller.abort();
+      }
+      return undefined;
+    });
+    const run = await indexFiles(
+      // The first document is stored by its retry alone, so the group is not cancelled whole.
+      { "0-good.txt": "First document.", "a-poison.txt": `${POISON} abstract.`, "b.txt": changed },
+      recorded.adapter,
+      { batchSize: 8, signal: controller.signal },
+      { previous: { "b.txt": "Original text of the second document." } },
+    );
+    expect(controller.signal.aborted).toBe(true);
+    expect(run.vectorsOf("0-good.txt")).toBe(1);
+    expect(
+      run.events.some(
+        (event) => event.kind === "document-failed" && event.relativePath === "b.txt",
+      ),
+    ).toBe(false);
+    expect(run.vectorsOf("b.txt")).toBe(1);
   });
 
   it("shares a call between documents with identical text and stores both", async () => {

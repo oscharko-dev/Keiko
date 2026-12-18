@@ -904,6 +904,9 @@ interface EmbedDocumentResult {
   readonly vectorCount: number;
   readonly errors: readonly IndexingJobError[];
   readonly lastChunkId: ChunkId | null;
+  // True for every document after the first that one failed shared call failed: the outage
+  // breaker counts failed gateway calls, so that call is already counted (audit of #4831).
+  readonly outageAlreadyCounted?: true;
 }
 
 function cancellationError(): IndexingJobError {
@@ -1151,12 +1154,19 @@ async function settleFailedFlush(
   const transientOnly = batch.errors.every((error) => error.transient === true);
   const results: EmbedDocumentResult[] = [];
   let fatal: readonly IndexingJobError[] = [];
+  let sharedCallCounted = false;
   for (const entry of group) {
     if (hasEveryVector(batch.vectors, entry)) {
       results.push(documentResultFrom(batch.vectors, entry.documentId));
     } else if (fatal.length > 0 || transientOnly || cancellationRequested(state)) {
-      const errors = fatal.length > 0 ? fatal : batch.errors;
-      results.push({ ...documentResultFrom(batch.vectors, entry.documentId), errors });
+      const shared = fatal.length === 0;
+      const errors = shared ? batch.errors : fatal;
+      results.push({
+        ...documentResultFrom(batch.vectors, entry.documentId),
+        errors,
+        ...(shared && sharedCallCounted ? { outageAlreadyCounted: true as const } : {}),
+      });
+      sharedCallCounted ||= shared;
     } else {
       const alone = { ...flush, isolationRetry: true };
       const result = await embedDocumentChunks(state, entry.documentId, entry.chunks, alone);
@@ -1194,6 +1204,12 @@ function* finalizeEmbeddedDocument(
   documentId: DocumentId,
   embedResult: EmbedDocumentResult,
 ): Generator<IndexingEvent> {
+  // A cancellation-only result settles nothing: the document gets its pre-run state back, as a
+  // document cancelled before its embedding does (audit of #4831).
+  if (isCancellationOnlyEmbedResult(state, embedResult)) {
+    restoreSnapshotOnCancellation(state, documentId);
+    return;
+  }
   const handling = applyEmbedResult(
     state,
     result.sourceId,
@@ -1753,6 +1769,7 @@ function trackGatewayEvidence(state: RunState, embedResult: EmbedDocumentResult)
     state.consecutiveTransientEmbedFailures = 0;
     return;
   }
+  if (embedResult.outageAlreadyCounted === true) return;
   state.consecutiveTransientEmbedFailures += 1;
 }
 
@@ -3341,10 +3358,9 @@ export async function* runIndexingJob(options: IndexingOptions): AsyncIterable<I
 // provider timeout + backoff — minutes per document), so a large corpus "runs" for days doing
 // nothing. Once this many transient adapter failures accumulate WITHOUT an intervening
 // successfully embedded document, the run aborts with a distinct terminal error instead.
-// Deterministic failures and skips never count — they say nothing about the gateway. With
-// cross-document flushes (#4780) one failed shared call fails each of its documents, so a single
-// outage-failed flush of five or more documents trips the breaker; the batcher has already spent
-// its retries on that call.
+// Deterministic failures and skips never count — they say nothing about the gateway. The breaker
+// counts failed gateway calls: one failed shared flush (#4780) fails each of its documents but
+// counts once, so five failed calls trip it whether each carried one document or many.
 export const CONSECUTIVE_TRANSIENT_FAILURE_LIMIT = 5;
 
 // `satisfies` pins both producer literals to the contract-owned code list: renaming or
