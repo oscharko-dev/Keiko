@@ -474,6 +474,20 @@ request as the new evidence:
 3. Compare every new ceiling with the old one in the table below. A ceiling that rose is explained
    (environment, not code) or the change under review is profiled before the move is accepted.
 
+**A ceiling that only the host moved (owner decision, 2026-12-18, #4852).** When a ceiling fails
+while the code is not slower, a paired baseline settles the change without a separate owner
+decision; it falls under the owner's standing release mandate. The baseline must hold all of this:
+
+1. The previous release and the head under review are measured alternately, at least three times
+   each, on the same host, in the same session, with the same measuring functions.
+2. The host is quiet before and during the runs: no model loaded, no virtual machine or container
+   doing work, no benchmark queue.
+3. The medians agree, and the previous release fails the old ceiling about as often as the head.
+
+The pull request records the old and new ceilings, the measured p95, both paired series and the
+host state in a dated entry below, like the other entries. Every other ceiling stays unchanged, and
+a head that is slower than its predecessor is still a regression to profile, never a ceiling to move.
+
 **Reference re-established, 2026-10-07 (owner decision, PR #3876).** The functional test support
 (`productionOpenCodeBackend.functional/_support.ts`, a ruler input) moved to the replacement edit
 form, so the evidence had to be re-measured; the reference Mac had moved from kernel 25.6.0 to
