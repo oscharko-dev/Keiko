@@ -7,7 +7,9 @@ import { expect, test, type APIRequestContext } from "@playwright/test";
  * journeys come back on their own when MemoriaViva is offered again.
  */
 export function skipUnlessMemoriaVivaOffered(): void {
-  test.skip(!isMemoriaVivaOffered(), "MemoriaViva is not offered in this release (#4846)");
+  // NOSONAR S1607: the skip states its reason, the release's one decision whether MemoriaViva is
+  // offered, and lifts by itself once it is offered again.
+  test.skip(!isMemoriaVivaOffered(), "MemoriaViva is not offered in this release (#4846)"); // NOSONAR
 }
 
 /** Memory is off until the person allows it; a journey about memory starts with that decision. */
