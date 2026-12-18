@@ -1,17 +1,29 @@
-/* Left rail launchers (owner decision 2026-12-12). Chat and Coding Workbench open one more window
-   per click up to the parallel-session limit, so they sit together in a framed group and carry an
-   open-count badge. Files opens without a limit and keeps an outline-only look below them; the tool
-   buttons further down stay plain icons. */
+/* Left rail launchers (owner decision 2026-12-12, restyled 2026-12-18). Chat and Coding Workbench
+   open one more window per click up to the parallel-session limit and carry an open-count badge;
+   Files opens without a limit. All three share the same outline-only look. The two capped launchers
+   sit a step closer to each other than to Files, so they read as one pair; a launcher with open
+   windows draws its outline in the full accent tone. The tool buttons further down stay plain
+   icons. */
 
+/* --space-4 between the pair keeps the lower badge (17px at -6px, plus its 2px ring) clear of the
+   upper launcher, so the two badges never touch at any count up to the limit. */
 .cmpCappedGroup {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-1);
-  border-radius: 12px;
-  background: var(--surface-accent-subtle);
-  box-shadow: inset 0 0 0 1px var(--accent-line);
+  gap: var(--space-4);
+}
+
+.cmpOutline.cmpOutline {
+  background: transparent;
+}
+
+.cmpOutline.cmpOutline:hover {
+  background: var(--accent-glow);
+}
+
+.cmpOutline[data-open="true"] {
+  border-color: var(--accent);
 }
 
 /* The launcher's slot: the badge sits over the button's corner, outside the button itself. */
@@ -20,9 +32,8 @@
   display: inline-flex;
 }
 
-.cmpUnlimited.cmpUnlimited {
-  margin-top: var(--space-2);
-  background: transparent;
+.cmpUnlimited {
+  margin-top: var(--space-5);
 }
 
 .cmpBadge {

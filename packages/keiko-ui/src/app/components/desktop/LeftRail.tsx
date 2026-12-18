@@ -141,10 +141,11 @@ function CappedLauncherButton({
     <span className={styles.cmpCappedSlot}>
       <button
         type="button"
-        className="rail-new"
+        className={`rail-new ${styles.cmpOutline}`}
         onClick={onClick}
         data-side="left"
         data-launcher={kind}
+        data-open={showsCount ? "true" : "false"}
         data-full={full ? "true" : "false"}
         aria-label={label}
         aria-describedby={showsCount ? descriptionId : undefined}
@@ -202,7 +203,7 @@ function RailLaunchers({
       </div>
       <button
         type="button"
-        className={`rail-new ${styles.cmpUnlimited}`}
+        className={`rail-new ${styles.cmpOutline} ${styles.cmpUnlimited}`}
         onClick={onOpenFiles}
         data-side="left"
         aria-label={t("rail.files")}

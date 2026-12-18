@@ -54,6 +54,54 @@ function primaryRail(page: Page): ReturnType<Page["getByRole"]> {
   return page.getByRole("navigation", { name: "Primary workspace navigation" });
 }
 
+// The two capped launchers sit close together (2026-12-18), so a count badge must never cover the
+// other launcher or the other badge, and it must stay fully on screen at every count up to the limit.
+interface Box {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
+interface LauncherBoxes {
+  readonly button: Box;
+  readonly badge: Box | null;
+}
+
+function overlaps(a: Box, b: Box): boolean {
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+}
+
+async function expectRailBadgesClear(page: Page): Promise<void> {
+  const launchers = primaryRail(page).locator("[data-launcher]");
+  await expect(launchers).toHaveCount(2);
+  const boxes = await launchers.evaluateAll((buttons): LauncherBoxes[] =>
+    buttons.map((button) => {
+      const box = (element: Element): Box => {
+        const { left, top, right, bottom } = element.getBoundingClientRect();
+        return { left, top, right, bottom };
+      };
+      const badge = button.parentElement?.querySelector("span[aria-hidden='true']");
+      return {
+        button: box(button),
+        badge: badge === null || badge === undefined ? null : box(badge),
+      };
+    }),
+  );
+  const width = page.viewportSize()?.width ?? Number.POSITIVE_INFINITY;
+  for (const [index, own] of boxes.entries()) {
+    if (own.badge === null) continue;
+    for (const [other, neighbour] of boxes.entries()) {
+      if (other === index) continue;
+      expect(overlaps(own.badge, neighbour.button)).toBe(false);
+      if (neighbour.badge !== null) expect(overlaps(own.badge, neighbour.badge)).toBe(false);
+    }
+    expect(own.badge.left).toBeGreaterThanOrEqual(0);
+    expect(own.badge.top).toBeGreaterThanOrEqual(0);
+    expect(own.badge.right).toBeLessThanOrEqual(width);
+  }
+}
+
 // Each rail state is captured in both themes: the badge must read in light and dark alike.
 async function captureRail(page: Page, name: string): Promise<void> {
   if (SCREENSHOT_DIR === undefined) return;
@@ -88,6 +136,7 @@ test("counts open Workbenches on the rail launcher, next to New chat @smoke", as
     });
   }).toPass({ timeout: 15_000 });
   await captureRail(page, "rail-1-open");
+  await expectRailBadgesClear(page);
 
   for (let opened = 2; opened <= 3; opened += 1) {
     await launcher.click();
@@ -104,6 +153,7 @@ test("counts open Workbenches on the rail launcher, next to New chat @smoke", as
   );
   await expect(launcher).toHaveAttribute("data-full", "true");
   await captureRail(page, "rail-5-open");
+  await expectRailBadgesClear(page);
 
   // Past the limit the launcher opens nothing and the notice explains why.
   await launcher.click();
@@ -133,6 +183,7 @@ test("opens up to five chats and offers to close one for the sixth @smoke", asyn
   await expect(
     primaryRail(page).getByRole("button", { name: "New chat", exact: true }),
   ).toHaveAccessibleDescription("5 of 5 chats open. Limit reached");
+  await expectRailBadgesClear(page);
   await openChat(page);
   const notice = page.getByRole("alert").filter({ hasText: "5 chats are open" });
   await expect(notice).toBeVisible();
