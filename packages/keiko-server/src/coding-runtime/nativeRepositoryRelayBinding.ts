@@ -4,6 +4,10 @@ import {
   resolveMavenRepositories,
 } from "../repository-relay/mavenRepositoryCredentials.js";
 import { resolveNpmRegistries } from "../repository-relay/npmRepositoryCredentials.js";
+import type {
+  PythonIndex,
+  PythonIndexResolution,
+} from "../repository-relay/pythonPackageSources.js";
 import {
   repositoryRelayBaseUrl,
   type RepositoryCredentialRelay,
@@ -60,9 +64,20 @@ export interface BoundNpmRegistry {
   readonly capability: string;
 }
 
+/** A Python index on the relay (#4877): one binding per distinct index URL. */
+export interface BoundPythonIndex {
+  /** The normalised index URL of the person's configuration. */
+  readonly url: string;
+  /** The index folder below the binding's base, such as `simple/`. */
+  readonly indexPath: string;
+  readonly relayId: string;
+  readonly capability: string;
+}
+
 export interface BoundRepositories {
   readonly maven: readonly BoundMavenRepository[];
   readonly npm: readonly BoundNpmRegistry[];
+  readonly pypi: readonly BoundPythonIndex[];
   /** One entry per repository left out, with duplicates. */
   readonly refusals: readonly NativeRelayRefusalReason[];
 }
@@ -72,6 +87,8 @@ export interface RepositoryRelaySources {
   readonly mavenSettings: string | undefined;
   readonly mavenSecurity: string | undefined;
   readonly npmrc: string | undefined;
+  /** The person's pip and uv indexes, resolved by the central package-source resolution. */
+  readonly python?: PythonIndexResolution | undefined;
   /** The run's signal: an aborted run revokes its bindings before `releaseRun` is reached. */
   readonly signal?: AbortSignal | undefined;
 }
@@ -87,9 +104,11 @@ function bindOne(
   sources: Pick<RepositoryRelaySources, "runId" | "signal">,
   repository: ResolvedRepository,
   rewritePackumentTarballs?: boolean,
+  pypiIndexPath?: string,
 ): { readonly relayId: string; readonly capability: string } | undefined {
   const { runId, signal } = sources;
   return input.relay.bind({
+    ...(pypiIndexPath === undefined ? {} : { pypiIndexPath }),
     runId,
     ecosystem: repository.ecosystem,
     upstreamBaseUrl: repository.url,
@@ -203,12 +222,141 @@ export function bindRepositoryRelays(
     sources.npmrc === undefined
       ? EMPTY_RESOLUTION
       : resolveNpmRegistries(sources.npmrc, input.env, input.origin);
-  const refusals = [...expandedRefusals(mavenResolution), ...expandedRefusals(npmResolution)];
+  const refusals = [
+    ...expandedRefusals(mavenResolution),
+    ...expandedRefusals(npmResolution),
+    ...expandedRefusals({ repositories: [], refusals: sources.python?.refusals ?? {} }),
+  ];
   return {
     maven: bindMaven(input, sources, mavenResolution, refusals),
     npm: bindNpm(input, sources, npmResolution, refusals),
+    pypi: bindPython(input, sources, refusals),
     refusals,
   };
+}
+
+// ---- Python ---------------------------------------------------------------------------------
+
+/**
+ * The folder that holds an index and the index's own folder below it: `https://nexus/r/pypi/simple/`
+ * is `https://nexus/r/pypi/` and `simple/`. The binding's base is the outer folder, so the relative
+ * file links of an index page (`../../packages/...`) stay below the binding.
+ */
+export function pythonIndexBase(url: string): {
+  readonly base: string;
+  readonly indexPath: string;
+} {
+  const parsed = new URL(url);
+  if (parsed.pathname === "/") return { base: parsed.href, indexPath: "" };
+  const base = new URL("../", parsed).href;
+  return { base, indexPath: parsed.href.slice(base.length) };
+}
+
+/** Every index of both tools once, by URL; one URL with two different credentials binds neither. */
+function distinctPythonIndexes(
+  python: PythonIndexResolution,
+  refusals: NativeRelayRefusalReason[],
+): readonly PythonIndex[] {
+  const all = [python.pip, python.uv].flatMap((tool) => [
+    ...(tool.index === undefined ? [] : [tool.index]),
+    ...tool.extras,
+  ]);
+  const byUrl = new Map<string, PythonIndex[]>();
+  for (const index of all) byUrl.set(index.url, [...(byUrl.get(index.url) ?? []), index]);
+  return [...byUrl.values()].flatMap((entries) => {
+    const credentials = new Set(entries.map((entry) => JSON.stringify(entry.credential ?? null)));
+    if (credentials.size === 1) return entries.slice(0, 1);
+    refusals.push("id-ambiguous");
+    return [];
+  });
+}
+
+function bindPython(
+  input: NativeRepositoryRelayInput,
+  sources: RepositoryRelaySources,
+  refusals: NativeRelayRefusalReason[],
+): BoundPythonIndex[] {
+  if (sources.python === undefined) return [];
+  return distinctPythonIndexes(sources.python, refusals).flatMap((index) => {
+    const { base, indexPath } = pythonIndexBase(index.url);
+    const repository: ResolvedRepository = {
+      ecosystem: "pypi",
+      source: "index",
+      url: base,
+      ...(index.credential === undefined ? {} : { credential: index.credential }),
+    };
+    const binding = bindOne(input, sources, repository, undefined, indexPath);
+    if (binding === undefined) {
+      refusals.push("bind-refused");
+      return [];
+    }
+    return [{ url: index.url, indexPath, ...binding }];
+  });
+}
+
+/** The relay URL a run's pip or uv names for an index, with the run's capability as its password. */
+export function relayPythonIndexUrl(origin: string, bound: BoundPythonIndex): string {
+  const url = new URL(`${repositoryRelayBaseUrl(origin, bound.relayId)}${bound.indexPath}`);
+  url.username = RELAY_MAVEN_USERNAME;
+  url.password = bound.capability;
+  return url.href;
+}
+
+function relayedIndex(
+  index: PythonIndex | undefined,
+  bound: readonly BoundPythonIndex[],
+  origin: string,
+): string | undefined {
+  const match = index === undefined ? undefined : bound.find((entry) => entry.url === index.url);
+  return match === undefined ? undefined : relayPythonIndexUrl(origin, match);
+}
+
+/**
+ * pip's configuration for a run: the bound default index and extra indexes on the relay. An index
+ * that is not bound is left out, so pip never reaches it around the relay with the run's settings.
+ */
+export function relayPipConfig(
+  python: PythonIndexResolution,
+  bound: readonly BoundPythonIndex[],
+  origin: string,
+): string | undefined {
+  const index = relayedIndex(python.pip.index, bound, origin);
+  const extras = python.pip.extras.flatMap((entry) => relayedIndex(entry, bound, origin) ?? []);
+  if (index === undefined && extras.length === 0) return undefined;
+  const lines = ["[global]"];
+  if (index !== undefined) lines.push(`index-url = ${index}`);
+  if (extras.length > 0) lines.push(`extra-index-url = ${extras.join(" ")}`);
+  return `${lines.join("\n")}\n`;
+}
+
+function tomlQuoted(value: string): string {
+  const escaped = value.replaceAll("\\", String.raw`\\`).replaceAll('"', String.raw`\"`);
+  return `"${escaped}"`;
+}
+
+function uvIndexTable(index: PythonIndex, url: string, isDefault: boolean): string {
+  const lines = ["[[index]]", `url = ${tomlQuoted(url)}`];
+  if (index.name !== undefined) lines.push(`name = ${tomlQuoted(index.name)}`);
+  if (index.explicit === true) lines.push("explicit = true");
+  if (isDefault) lines.push("default = true");
+  return lines.join("\n");
+}
+
+/** uv's user configuration for a run: the bound indexes on the relay, the default one last. */
+export function relayUvConfig(
+  python: PythonIndexResolution,
+  bound: readonly BoundPythonIndex[],
+  origin: string,
+): string | undefined {
+  const tables = python.uv.extras.flatMap((entry) => {
+    const url = relayedIndex(entry, bound, origin);
+    return url === undefined ? [] : [uvIndexTable(entry, url, false)];
+  });
+  const index = python.uv.index;
+  const defaultUrl = relayedIndex(index, bound, origin);
+  if (index !== undefined && defaultUrl !== undefined)
+    tables.push(uvIndexTable(index, defaultUrl, true));
+  return tables.length === 0 ? undefined : `${tables.join("\n\n")}\n`;
 }
 
 // ---- Maven ----------------------------------------------------------------------------------

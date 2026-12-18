@@ -1,0 +1,78 @@
+# Running Keiko behind Nexus, Artifactory and corporate proxies
+
+For administrators whose computers reach packages only through an artifact gateway, such as Sonatype
+Nexus Repository or JFrog Artifactory, and often only through a corporate forward proxy.
+
+Keiko has no package source setting of its own. It reads the same configuration that `npm`, `pip`,
+`uv` and Maven read on the computer, so a computer that already installs packages through the
+gateway is mostly set up. Keiko never takes a source or a credential from a file inside an opened
+project.
+
+## What reads packages
+
+| Path                                               | Source                                                   |
+| -------------------------------------------------- | -------------------------------------------------------- |
+| Update check and in-app update (npm installations) | npm configuration, for the `@oscharko-dev` scope         |
+| Dependency install of a governed check             | npm configuration, default `registry`                    |
+| npm builds in a Coding run                         | npm configuration                                        |
+| `pip` and `uv` in a Coding run                     | pip and uv configuration; an index one names serves both |
+| Maven builds in a Coding run                       | `~/.m2/settings.xml` and `~/.m2/settings-security.xml`   |
+
+A configured source that Keiko cannot use, for example an unreadable configuration file, is reported
+in the Activity Log. The update check and governed checks then stop instead of using a public
+registry.
+
+## 1. Set up the gateway
+
+1. **npm:** a proxy repository for `https://registry.npmjs.org` and a group that contains it. The
+   group must serve the `@oscharko-dev` scope and the packages it depends on; a quarantine or
+   firewall rule must admit them.
+2. **New Keiko releases:** the proxy's metadata age decides how soon a new release becomes visible.
+   Keep it short, or invalidate the proxy's cache after a release.
+3. **PyPI:** a proxy repository for `https://pypi.org`.
+4. **Maven:** a proxy repository for Maven Central and a group, if your builds use Maven.
+
+## 2. Configure each computer
+
+1. **npm:** set `registry=` to the npm group in the global npm config (`<npm prefix>/etc/npmrc`) or
+   in each person's `~/.npmrc`. Put the person's credential under the group's path in `~/.npmrc`:
+   `//<gateway host>/<group path>/:_authToken=<token>`, or `:_auth=` with base64 of
+   `user:password`. A separate `@oscharko-dev:registry=` is needed only when Keiko's scope comes
+   from another repository.
+2. **pip and uv:** set `index-url` in `pip.conf` (`pip.ini` on Windows), or `index-url` or a default
+   `[[index]]` in `uv.toml`, to the PyPI repository's `simple/` URL. A credential goes in the URL
+   (`https://user:token@host/...`) or, for a named uv index, in `UV_INDEX_<NAME>_USERNAME` and
+   `UV_INDEX_<NAME>_PASSWORD`.
+   Prefer `https` URLs for npm and pip: on a gateway that serves only `http`, credentials travel
+   unencrypted.
+3. **Maven:** a `<mirror>` in `settings.xml` that points at the Maven group, with its `<server>`
+   credential.
+4. **Proxy and certificate authority:** set `KEIKO_HTTPS_PROXY`, `KEIKO_NO_PROXY` and
+   `KEIKO_CA_BUNDLE_PATH` ([administrator controls](administrator-controls.md)). Put the gateway's
+   host in `KEIKO_NO_PROXY` when the computers reach it directly. If the gateway is reached through
+   the proxy and the computers cannot resolve public host names, confirm in the gateway
+   configuration file that your proxy applies Keiko's blocked-address policy
+   (`egress.acknowledgeProxiedHostnamePolicy: true`).
+
+## 3. Checklist
+
+- [ ] `npm view @oscharko-dev/keiko version` on the computer returns the latest release.
+- [ ] `pip download --no-deps six` on the computer succeeds without internet access.
+- [ ] Keiko's update check shows the latest release. In the Activity Log, `update.registry.checked`
+      shows `registrySource: configured` and no failure.
+- [ ] A Coding run that installs an npm and a Python package succeeds. Its
+      `coding-runtime.native-build-settings.admitted` line counts the bound sources in
+      `relayNpmBoundCount` and `relayPypiBoundCount`, with no `relayRefusalReasons`.
+- [ ] A governed check on a project with npm dependencies installs them.
+
+If a step fails, see
+[repository dependencies in Coding runs](../troubleshooting/coding-workbench-repository-dependencies.md).
+
+## Not supported yet
+
+- A forward proxy that requires a login
+  ([#4879](https://github.com/oscharko-dev/Keiko/issues/4879)).
+- Updates of the portable installation through a mirror; they download from GitHub releases
+  ([#4880](https://github.com/oscharko-dev/Keiko/issues/4880)).
+- Package managers other than npm, pip, uv and Maven in a Coding run, for example Yarn Berry, Go,
+  Cargo, NuGet, or Gradle repositories declared in build scripts.

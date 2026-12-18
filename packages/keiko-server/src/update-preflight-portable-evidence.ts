@@ -46,6 +46,7 @@ import {
 } from "./update-preflight-portable-impact.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import { updateEgress } from "./package-source-resolution.js";
 
 const MAX_CHECKSUM_BYTES = 32_000;
 const UPDATE_PREFLIGHT_TIMEOUT_MS = 8_000;
@@ -113,7 +114,7 @@ async function fetchTextAsset(
           logContext: { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
           timeoutMs: Math.max(1, Math.min(UPDATE_PREFLIGHT_TIMEOUT_MS, deadlineAt - Date.now())),
           maxResponseBytes: maxBytes,
-          egress: currentGatewayEgressConfig(deps),
+          egress: updateEgress(currentGatewayEgressConfig(deps)),
         }),
       { deadlineAt },
     ),

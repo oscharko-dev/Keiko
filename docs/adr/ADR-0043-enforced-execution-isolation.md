@@ -143,6 +143,13 @@ runtime, and a step settles only once the member proves that no process of its s
 remains. D9's macOS paragraph is amended accordingly. D20 is amended in the same change: on Windows
 the Coding run's check commands and the workflow verify stages take the verifier's own step scope.
 
+1.22 — #4877 amends D17 (2026-12-19): the dependency install reads from the default registry that
+the person's or administrator's own npm configuration names, resolved by the server outside the
+workspace, with that registry's credential, instead of npm's public registry alone. The egress proxy
+reaches it through Keiko's forward proxy unless `NO_PROXY` names its host, and forwards plain reads
+of a registry that serves only `http`. A configured registry the install cannot use refuses the
+bootstrap as `registry-unusable`.
+
 ## Context
 
 The Keiko Editor epic's wave-2 surface (Issue #1202) generates unit tests and, before surfacing a
@@ -744,7 +751,8 @@ by the plan's own steps (`npm run …`, `npx`, `node --test`). Those steps run w
 which every server verification path uses, requires an enforcing backend and refuses a step it
 cannot confine; only a caller that explicitly selects the `inherit` compatibility mode lets steps
 inherit host network. The child receives the ephemeral empty HOME every
-governed command receives (C5), so only npm's default registry configuration applies, and a
+governed command receives (C5). Its registry is the one the server resolves from the person's or
+administrator's npm configuration outside the workspace (#4877, below), and a
 project-level `.npmrc` permits only the closed guard settings `strict-allow-scripts=true`,
 `ignore-scripts=true` and `engine-strict=true`, plus blank and comment lines. Every other setting,
 unreadable or oversized config, interpolation or unsafe descriptor refuses the bootstrap
@@ -855,11 +863,11 @@ did not complete, lives in the server process: after a restart such a tree count
 when its hidden lockfile is newer than its inputs, and is left alone until its manifest or a lockfile
 changes. A finished tree that no longer matches its inputs without a newer manifest or lockfile
 (packages removed by hand) is left alone too; the shell's check then fails and nothing is reported
-as verified. Only the approved public registry is reachable, within the install's wall-time limit
+as verified. Only the approved registry is reachable, within the install's wall-time limit
 (`DEPENDENCY_INSTALL_LIMITS.wallTimeMs`). A tree whose manifest or lockfile changed after npm wrote
-it is installed into from that registry, so a dependency only an internal repository serves makes
-that install fail; the run installs such dependencies in its shell through the credential relay
-(ADR-0184).
+it is installed into from that registry, so a dependency that only a repository other than the
+configured default registry serves makes that install fail; the run installs such dependencies in
+its shell through the credential relay (ADR-0184).
 
 When this install succeeds, the refusal the model reads (`VERIFICATION_NOT_RUN`) adds one fixed
 sentence: the dependencies are now installed for its shell without install scripts, the project's
@@ -907,11 +915,29 @@ that reaches a folder a symbolic link places outside the workspace, or whose sea
 bounds refuses the bootstrap (`refused`, `workspaces-unresolved`).
 Each entry of `package-lock.json`, `npm-shrinkwrap.json` and npm's hidden lockfile of the installed
 tree must be the workspace itself, a folder or link inside it, a package bundled in its parent's
-tarball, or a package fetched over HTTPS from the approved registry (`DEPENDENCY_APPROVED_REGISTRY`,
-npm's default `https://registry.npmjs.org/`, without credentials or another port) against a
-Subresource Integrity hash; anything else refuses the bootstrap, and a lockfile that is unreadable
-or older than version 2 refuses it as `lockfile-unreadable`. Holding the host to that one public
-registry excludes private, loopback and link-local destinations by construction.
+tarball, or a package fetched from the approved registry's origin, or over HTTPS from npm's public
+registry (`DEPENDENCY_APPROVED_REGISTRY`, which npm moves onto the approved registry), without
+credentials, against a Subresource Integrity hash; anything else refuses the bootstrap, and a
+lockfile that is unreadable or older than version 2 refuses it as `lockfile-unreadable`.
+
+**The approved registry (#4877).** Without a configured registry the approved registry is npm's
+public one, and holding the host to it excludes private, loopback and link-local destinations by
+construction. A network that reaches packages only through an artifact gateway (Nexus, Artifactory)
+names that gateway in the person's or administrator's npm configuration, and the install was then
+unusable there. The server now resolves the default `registry` of that configuration, the global
+config next to npm, the user config and Keiko's `npm_config_registry`, outside the workspace, with
+the credential written for the registry's path, and hands it to the bootstrap
+(`DependencyRegistry`). That registry may be private or loopback, because the person or the
+administrator named it, never the project. The credential reaches npm only in the private user
+config of that one install, and it travels as npm sends it. A configured registry that cannot be
+used (an unresolved placeholder, a refused credential) refuses the bootstrap as
+`registry-unusable`, never falling back to the public registry. Its egress: when Keiko's egress
+names a forward proxy for the registry's host and `NO_PROXY` does not exempt it, the loopback proxy
+opens its tunnels through that proxy (an `http://` proxy without a credential, Keiko's egress rule);
+an `https` registry still gets only a `CONNECT` tunnel carrying npm's own TLS session. A registry
+that serves only `http` (an internal gateway without TLS) gets no tunnel: the loopback proxy
+forwards npm's `GET` and `HEAD` requests for that registry's origin, without its own proxy
+credential or hop-by-hop headers, and refuses everything else as before.
 
 A registry package may itself declare a URL, Git, tarball-file or folder dependency, which no
 pre-install check can see, so the install is confined as well (`registryEgress.ts`; PR #3452
@@ -919,8 +945,9 @@ review, CWE-918). npm runs with `proxy` and `https-proxy` set to a loopback prox
 starts for that one install, an empty `noproxy`, the registry pinned, `allow-git=none`,
 `allow-remote=none`, `allow-file=none` and `allow-directory=root`. The proxy tunnels a
 `CONNECT` to the approved registry's own host and port and answers every other destination with
-`403`: another host or port, an IP literal, a plain-HTTP request. It never sees plaintext: what
-flows through a tunnel is npm's TLS session, verified against the registry's certificate. A Git
+`403`: another host or port, an IP literal, a plain-HTTP request other than a read of an approved
+`http` registry. For an `https` registry it never sees plaintext: what flows through a tunnel is
+npm's TLS session, verified against the registry's certificate. A Git
 dependency therefore fails before git runs, a URL before it is fetched, and a tarball file or a
 folder, which needs no network and so never reaches the proxy, before npm reads it (`EALLOWGIT`,
 `EALLOWREMOTE`, `EALLOWFILE`, `EALLOWDIRECTORY`). `allow-directory` is `root`, not `none`: npm
@@ -932,8 +959,9 @@ later, and an npm that fetched a URL anyway would still fail at the proxy. Any r
 destination settles the bootstrap `refused`, including one npm tolerates because it names an
 optional dependency and installs around it: a package in the tree still reached for an unapproved
 source. A proxy that cannot start never runs npm, and a proxy that faults during the install fails
-the bootstrap, because its egress was cut rather than confined. The install reaches the registry directly, as it did before, so a network that requires
-an upstream proxy is not supported. After npm exits, the tree it installed is still held to the
+the bootstrap, because its egress was cut rather than confined. The install reaches the registry
+directly, or through Keiko's forward proxy when Keiko's egress names one for the registry's host
+(#4877). After npm exits, the tree it installed is still held to the
 same rule through its hidden lockfile: an install that left none, or one naming another source, is
 `refused` and its steps are skipped.
 

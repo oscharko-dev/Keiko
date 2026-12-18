@@ -8,7 +8,7 @@
 
 **Symptom**
 
-A Coding Workbench run builds a Maven or npm project and the build fails while it fetches a parent
+A Coding Workbench run builds a Maven, npm or Python project and the build fails while it fetches a parent
 POM, a plugin or a package: the build output reports an unresolvable artifact, an unauthorized or
 forbidden answer, a refused connection to the repository, or (below Full access) an offline-mode
 message. The run then cannot verify its change and does not end as succeeded. The same build works
@@ -17,8 +17,9 @@ in your own terminal.
 **Root Cause**
 
 Keiko keeps your repository credential out of the run's settings and files. Keiko reads your
-user-level `~/.m2/settings.xml`, `~/.m2/settings-security.xml` and `~/.npmrc`, and binds each
-mirror, repository and registry it can resolve to a per-run, read-only credential relay on the
+user-level `~/.m2/settings.xml`, `~/.m2/settings-security.xml`, `~/.npmrc` and npm's global config,
+and pip's and uv's system and user configuration, and binds each mirror, repository, registry and
+Python index it can resolve to a per-run, read-only credential relay on the
 run's loopback address
 ([ADR-0184](../adr/ADR-0184-repository-credential-relay-for-coding-runs.md)). A repository that
 Keiko cannot resolve or bind is left out, and the run reaches it without a credential. The closed
@@ -42,7 +43,7 @@ keiko support analyze <report.json> --json
 ```
 
 In the timeline, find the run's `coding-runtime.native-build-settings.admitted` line. Its
-`relayMavenBoundCount` and `relayNpmBoundCount` say how many repositories were bound, and
+`relayMavenBoundCount`, `relayNpmBoundCount` and `relayPypiBoundCount` say how many repositories were bound, and
 `relayRefusalReasons` says why others were left out. Then read the run's
 `coding-runtime.repository-relay` lines: a `refused` or `failed` outcome carries the closed
 `reason`, and the `settled` line counts requests, upstream client and server errors and bytes.
@@ -59,6 +60,11 @@ In the timeline, find the run's `coding-runtime.native-build-settings.admitted` 
 - `profile-inactive`: the repository belongs to a profile that is not active (not in
   `activeProfiles` and not active by default). It is not relayed and gets no credential; a build that
   activates the profile with `-P` fails with a 401 for exactly this reason.
+- `index-invalid`: a Python index page was not UTF-8 text.
+- `pip` or `uv` still reaches the public index: the run reads its pip settings from the file
+  `PIP_CONFIG_FILE` names and its uv settings from the run's own `uv.toml`; a project's own
+  `[tool.uv.index]` with `default = true` takes precedence over that file and is reached without a
+  credential.
 - `upstream-rejected`: the repository answered the credential with an authentication failure.
 - `credential-in-response`: a served file contains the credential.
 - `npm_config_offline` / `ENOTCACHED` below Full access with `relayNpmBoundCount` above zero: not

@@ -43,6 +43,7 @@ const REASONS = [
   "upstream-rejected",
   "content-encoding-refused",
   "packument-invalid",
+  "index-invalid",
   "credential-in-response",
   "credential-in-response-header",
   "credential-spelling-unbounded",
@@ -77,7 +78,7 @@ const REPOSITORY_RELAY_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: ["maven", "npm"],
+      values: ["maven", "npm", "pypi"],
     },
     method: {
       type: "string",
@@ -133,7 +134,7 @@ export interface RepositoryRelayLine
       | "redirectCount"
       | "responseBytes"
     > {
-  readonly ecosystem?: "maven" | "npm" | undefined;
+  readonly ecosystem?: "maven" | "npm" | "pypi" | undefined;
   readonly method?: RepositoryRelayMethod | undefined;
   readonly credentialKind?: "none" | "basic" | "bearer" | undefined;
   readonly upstreamStatusClass?: "2xx" | "3xx" | "4xx" | "5xx" | undefined;

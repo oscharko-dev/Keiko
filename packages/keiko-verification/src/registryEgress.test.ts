@@ -642,13 +642,15 @@ describe("startRegistryEgressProxy", () => {
     await expect(closed).resolves.toBeDefined();
   });
 
-  it("refuses to start for a registry that is not a credential-free https URL", async () => {
-    await expect(
-      startRegistryEgressProxy({ registry: "http://registry.npmjs.org/" }),
-    ).rejects.toThrow(TypeError);
-    await expect(
-      startRegistryEgressProxy({ registry: "https://user:secret@registry.npmjs.org/" }),
-    ).rejects.toThrow(TypeError);
+  it("refuses to start for a registry that is not a credential-free http or https URL", async () => {
+    for (const registry of [
+      "https://user:secret@registry.npmjs.org/",
+      "http://user:secret@nexus.example.test/npm/",
+      "ftp://registry.npmjs.org/",
+      "file:///srv/registry/",
+    ]) {
+      await expect(startRegistryEgressProxy({ registry }), registry).rejects.toThrow(TypeError);
+    }
   });
 });
 

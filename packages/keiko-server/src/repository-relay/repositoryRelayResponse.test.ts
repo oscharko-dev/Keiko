@@ -9,6 +9,7 @@ import {
   refuseCredentialInHeader,
   RelayRefusal,
   rewritePackument,
+  rewriteSimpleIndex,
   type ResponseBudget,
 } from "./repositoryRelayResponse.js";
 
@@ -202,5 +203,34 @@ describe("rewritePackument (#4522)", () => {
       rewritePackument(Uint8Array.from([0xff, 0xfe, 0x7b]), UPSTREAM, RELAY),
     );
     expect(refusal?.reason).toBe("packument-invalid");
+  });
+});
+
+describe("rewriteSimpleIndex (#4877)", () => {
+  const UP = "https://nexus.example.test/repository/pypi/";
+  const RELAY = "http://127.0.0.1:1983/api/coding-sidecar/repository/r1/";
+
+  it("moves absolute links under the upstream base onto the relay in HTML and JSON pages", () => {
+    const html = `<a href="${UP}packages/six-1.0.whl#sha256=ab">six</a><a href="https://files.example.test/x.whl">x</a><a href="../../packages/y.whl">y</a>`;
+    const page = rewriteSimpleIndex(Buffer.from(html), UP, RELAY);
+    expect(page.rewritten).toBe(1);
+    expect(page.body.toString()).toBe(
+      `<a href="${RELAY}packages/six-1.0.whl#sha256=ab">six</a><a href="https://files.example.test/x.whl">x</a><a href="../../packages/y.whl">y</a>`,
+    );
+    const json = JSON.stringify({ files: [{ url: `${UP}packages/six-1.0.whl` }] }).replaceAll(
+      "/",
+      "\\/",
+    );
+    const rewritten = rewriteSimpleIndex(Buffer.from(json), UP, RELAY);
+    expect(rewritten.rewritten).toBe(1);
+    expect(JSON.parse(rewritten.body.toString())).toEqual({
+      files: [{ url: `${RELAY}packages/six-1.0.whl` }],
+    });
+  });
+
+  it("refuses a page that is not UTF-8", () => {
+    const refusal = refusalOf(() => rewriteSimpleIndex(Buffer.from([0xff, 0xfe, 0x00]), UP, RELAY));
+    expect(refusal?.status).toBe(502);
+    expect(refusal?.reason).toBe("index-invalid");
   });
 });

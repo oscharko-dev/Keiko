@@ -455,6 +455,9 @@ export interface ExecuteVerificationArgs {
   // The platform of the native coding runtime that shares this workspace (`sharedHostPlatform` of
   // the bootstrap): an install for another platform is refused instead of replacing its bindings.
   readonly sharedHostPlatform?: VerificationDeps["sharedHostPlatform"];
+  // #4877: the npm registry the dependency install reads from (the central package-source
+  // resolution); npm's public registry when absent.
+  readonly dependencyRegistry?: VerificationDeps["dependencyRegistry"];
   // The orchestrator's redacted output tail of a step that did not pass (ADR-0126 D3), forwarded
   // as it happens; never part of the persisted report.
   readonly onStepOutput?: ((output: VerificationStepOutput) => void) | undefined;
@@ -920,6 +923,9 @@ function verificationDeps(
     ...(args.sharedHostPlatform === undefined
       ? {}
       : { sharedHostPlatform: args.sharedHostPlatform }),
+    ...(args.dependencyRegistry === undefined
+      ? {}
+      : { dependencyRegistry: args.dependencyRegistry }),
     ...(args.onStepOutput === undefined ? {} : { onStepOutput: args.onStepOutput }),
     ...(args.approvedScriptsDigest === undefined
       ? {}

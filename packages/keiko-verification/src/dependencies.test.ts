@@ -2191,3 +2191,56 @@ describe("dependency target receipt inspection", () => {
     expect(readDir).toHaveBeenCalled();
   });
 });
+
+describe("planDependencyBootstrap — a configured registry (#4877)", () => {
+  const NEXUS = { url: "https://nexus.example.test/repository/npm-group/" } as const;
+  const plan = (
+    root: string,
+    registry?: Parameters<typeof planDependencyBootstrap>[5],
+  ): ReturnType<typeof planDependencyBootstrap> =>
+    planDependencyBootstrap(
+      workspaceAt(root),
+      nodeWorkspaceFs,
+      undefined,
+      undefined,
+      undefined,
+      registry,
+    );
+
+  it("admits lockfile entries on the configured registry and on npm's public one", () => {
+    const root = tempRoot();
+    writeManifest(root, { dependencies: { "left-pad": "1.3.0", six: "1.0.0" } });
+    writeLockfile(root, {
+      "node_modules/left-pad": registryEntry("left-pad"),
+      "node_modules/six": {
+        ...registryEntry("six"),
+        resolved: `${NEXUS.url}six/-/six-1.3.0.tgz`,
+      },
+    });
+    expect(plan(root, NEXUS)).toEqual({ kind: "install", lockfile: "present" });
+    // Without the configured registry, the gateway's entry is an unapproved source.
+    expect(plan(root)).toMatchObject({ kind: "refused", reason: "unapproved-source" });
+  });
+
+  it("still refuses a lockfile entry on any other host", () => {
+    const root = tempRoot();
+    writeManifest(root, { dependencies: { "left-pad": "1.3.0" } });
+    writeLockfile(root, {
+      "node_modules/left-pad": {
+        ...registryEntry("left-pad"),
+        resolved: "https://elsewhere.example.test/left-pad/-/left-pad-1.3.0.tgz",
+      },
+    });
+    expect(plan(root, NEXUS)).toMatchObject({ kind: "refused", reason: "unapproved-source" });
+  });
+
+  it("refuses the install when the configured registry is unusable, never using the public one", () => {
+    const root = tempRoot();
+    writeManifest(root, { dependencies: { "left-pad": "1.3.0" } });
+    expect(plan(root, "unusable")).toEqual({
+      kind: "refused",
+      reason: "registry-unusable",
+      lockfile: "absent",
+    });
+  });
+});

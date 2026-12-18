@@ -1,0 +1,161 @@
+import { describe, expect, it } from "vitest";
+import {
+  registryAuthorization,
+  registryEgress,
+  updateCommandEnvironment,
+  updateEgress,
+  updateNpmPackageSource,
+  verifierDependencyRegistry,
+} from "./package-source-resolution.js";
+import { REFUSED_PACKAGE_SOURCE_FILE } from "./repository-relay/packageSourceFiles.js";
+
+const TOKEN = ["tok", "0123456789"].join("-");
+const NEXUS = "https://nexus.example.test/repository/npm-group/";
+
+function reader(files: Record<string, string>): (path: string) => string | undefined {
+  return (path) => files[path];
+}
+const LOCATION = {
+  realHome: "/home/p",
+  platform: "linux",
+  execPath: "/opt/node/bin/node",
+} as const;
+
+describe("updateEgress (#4877)", () => {
+  it("pins a proxied host to its vetted address unless the administrator acknowledged the proxy", () => {
+    expect(updateEgress(undefined)).toEqual({ pinProxiedConnectTarget: true });
+    expect(updateEgress({ httpsProxy: "http://proxy.example.test:3128" })).toMatchObject({
+      httpsProxy: "http://proxy.example.test:3128",
+      pinProxiedConnectTarget: true,
+    });
+    expect(
+      updateEgress({
+        httpsProxy: "http://proxy.example.test:3128",
+        acknowledgeProxiedHostnamePolicy: true,
+      }),
+    ).toMatchObject({ pinProxiedConnectTarget: false });
+  });
+
+  it("admits a configured gateway's private address, never for the public registry", () => {
+    expect(
+      registryEgress(undefined, { status: "configured", registryUrl: NEXUS, via: "registry" }),
+    ).toMatchObject({ allowPrivateNetwork: true });
+    expect(
+      registryEgress(undefined, { status: "default", registryUrl: "https://registry.npmjs.org/" }),
+    ).not.toHaveProperty("allowPrivateNetwork");
+  });
+});
+
+describe("registryAuthorization (#4877)", () => {
+  it("sends a bearer token or a basic login, and nothing for an anonymous registry", () => {
+    expect(registryAuthorization(undefined)).toEqual({});
+    expect(registryAuthorization({ kind: "bearer", token: TOKEN })).toEqual({
+      Authorization: `Bearer ${TOKEN}`,
+    });
+    expect(registryAuthorization({ kind: "basic", username: "u", password: TOKEN })).toEqual({
+      Authorization: `Basic ${Buffer.from(`u:${TOKEN}`).toString("base64")}`,
+    });
+  });
+});
+
+describe("updateCommandEnvironment (#4877)", () => {
+  it("gives the in-app npm update the person's npm configuration, Keiko's proxy and its CA", () => {
+    const env = updateCommandEnvironment(
+      { npm_config_registry: ` ${NEXUS} `, NPM_CONFIG_FETCH_RETRIES: "9", OPENAI_API_KEY: "x" },
+      {
+        httpsProxy: "http://proxy.example.test:3128",
+        httpProxy: "http://proxy.example.test:3128",
+        noProxy: ["nexus.example.test", ".corp.example"],
+        caBundlePath: "/etc/corp/ca.pem",
+      },
+      LOCATION,
+    );
+    expect(env).toEqual({
+      npm_config_userconfig: "/home/p/.npmrc",
+      NODE_USE_SYSTEM_CA: "1",
+      npm_config_registry: NEXUS,
+      npm_config_https_proxy: "http://proxy.example.test:3128",
+      npm_config_proxy: "http://proxy.example.test:3128",
+      npm_config_noproxy: "nexus.example.test,.corp.example",
+      NODE_EXTRA_CA_CERTS: "/etc/corp/ca.pem",
+    });
+  });
+
+  it("keeps a configured user config path and Node's extra CA without an egress", () => {
+    expect(
+      updateCommandEnvironment(
+        { NPM_CONFIG_USERCONFIG: "/corp/npmrc", NODE_EXTRA_CA_CERTS: "/ca.pem" },
+        undefined,
+        LOCATION,
+      ),
+    ).toEqual({
+      npm_config_userconfig: "/corp/npmrc",
+      NODE_USE_SYSTEM_CA: "1",
+      NODE_EXTRA_CA_CERTS: "/ca.pem",
+    });
+  });
+});
+
+describe("verifierDependencyRegistry (#4877)", () => {
+  const options = (npmrc?: string): Parameters<typeof verifierDependencyRegistry>[2] => ({
+    ...LOCATION,
+    read: reader(npmrc === undefined ? {} : { "/home/p/.npmrc": npmrc }),
+  });
+
+  it("leaves the verifier on its default when nothing is configured and no proxy applies", () => {
+    expect(verifierDependencyRegistry({}, undefined, options())).toBeUndefined();
+  });
+
+  it("names the configured registry with its credential", () => {
+    expect(
+      verifierDependencyRegistry(
+        {},
+        undefined,
+        options(
+          `registry=${NEXUS}\n//nexus.example.test/repository/npm-group/:_authToken=${TOKEN}`,
+        ),
+      ),
+    ).toEqual({ url: NEXUS, credential: { kind: "bearer", token: TOKEN } });
+  });
+
+  it("routes the registry through Keiko's http proxy unless NO_PROXY exempts its host", () => {
+    const proxy = { httpsProxy: "http://proxy.example.test:3128" };
+    expect(verifierDependencyRegistry({}, proxy, options())).toEqual({
+      url: "https://registry.npmjs.org/",
+      upstreamProxy: "http://proxy.example.test:3128",
+    });
+    expect(
+      verifierDependencyRegistry(
+        {},
+        { ...proxy, noProxy: [".example.test"] },
+        options(`registry=${NEXUS}`),
+      ),
+    ).toEqual({ url: NEXUS });
+    expect(verifierDependencyRegistry({}, { ...proxy, noProxy: ["*"] }, options())).toBeUndefined();
+  });
+
+  it("calls a refused registry unusable rather than using the public one", () => {
+    expect(verifierDependencyRegistry({}, undefined, options("registry=https://${X}/npm/"))).toBe(
+      "unusable",
+    );
+  });
+
+  // Review of #4877: an unreadable ~/.npmrc fell back to the public registry.
+  it("calls the registry unusable when an npm configuration file exists but was refused", () => {
+    const refused = {
+      ...LOCATION,
+      read: (): typeof REFUSED_PACKAGE_SOURCE_FILE => REFUSED_PACKAGE_SOURCE_FILE,
+    };
+    expect(verifierDependencyRegistry({}, undefined, refused)).toBe("unusable");
+    expect(updateNpmPackageSource({}, refused)).toEqual({
+      status: "refused",
+      refusals: { "document-refused": 1 },
+    });
+  });
+
+  it("names an internal plain-http gateway as the install's one registry", () => {
+    expect(
+      verifierDependencyRegistry({}, undefined, options("registry=http://nexus.example.test/npm/")),
+    ).toEqual({ url: "http://nexus.example.test/npm/" });
+  });
+});

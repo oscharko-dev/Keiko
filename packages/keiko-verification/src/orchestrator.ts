@@ -132,6 +132,9 @@ export interface VerificationDeps {
   // person's own tree that the run's shell uses too. Their install is then the host tree's install,
   // under the host-shell rules: for this host as it is, leaving a tree Keiko did not install alone.
   readonly stepsShareHostTree?: boolean | undefined;
+  // #4877: the npm registry the dependency install reads from, resolved by the composing server from
+  // the person's and administrator's npm configuration; npm's public registry when absent.
+  readonly dependencyRegistry?: DependencyBootstrapDeps["registry"];
   // The bounded, redacted output of a step that did not pass (and of a failed dependency
   // bootstrap), handed over as it happens and never written into the report: the report is
   // persisted as body-free evidence, while the caller may forward the excerpt to the actor that
@@ -1004,6 +1007,7 @@ async function bootstrapDependencies(
     bootstrap.onFailure,
     undefined,
     bootstrap.consumer,
+    bootstrap.registry,
   );
   if (bootstrapPlan.kind === "none") return undefined;
   const outcome = await runDependencyBootstrap(bootstrapPlan, bootstrap);
@@ -1063,6 +1067,7 @@ function bootstrapDeps(
     sandboxAvailability: deps.sandboxAvailability,
     platform: deps.platform,
     securityLogSink: deps.securityLogSink,
+    registry: deps.dependencyRegistry,
   };
 }
 

@@ -1619,6 +1619,40 @@ describe("VerificationRunnerManager — runToReport's dependency-bootstrap and s
     expect(proven).toMatchObject({ state: "installed", lockfile: "created" });
   });
 
+  // #4877: the line names which registry the install was handed, never its address.
+  it("names the configured registry's kind and its proxy route on the dependencies line", async () => {
+    const events: ServerLogEvent[] = [];
+    const withDependencies: VerificationReport = {
+      ...report(["targeted-test"]),
+      dependencies: { state: "installed", lockfile: "present", exitCode: 0, durationMs: 10 },
+    };
+    const manager = makeManager({
+      activityLog: { write: (event): void => void events.push(event) },
+      execute: fakePort(withDependencies).port,
+      dependencyRegistry: () => ({
+        url: "https://nexus.example.test/repository/npm-group/",
+        upstreamProxy: "http://proxy.example.test:3128",
+      }),
+    });
+
+    await manager.runToReport(
+      input({
+        kinds: ["targeted-test"],
+        targetPath: "src/a.test.ts",
+        correlationId: "deps-gateway",
+      }),
+      new AbortController().signal,
+    );
+
+    const line = events.find((event) => event.op === "editor.verification.dependencies");
+    expect(line).toMatchObject({
+      correlationId: "deps-gateway",
+      extra: { registrySource: "configured", registryProxied: true },
+    });
+    expect(JSON.stringify(line)).not.toContain("nexus.example.test");
+    expect(JSON.stringify(line)).not.toContain("proxy.example.test");
+  });
+
   // #4522: an install for the native runtime's own shell names that consumer and its closed refusal,
   // so the timeline tells it from the governed steps' own install.
   it("names the host-shell consumer and its refusal on the dependencies line", async () => {

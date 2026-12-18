@@ -118,6 +118,11 @@ export const VERIFICATION_DEPENDENCY_REFUSAL_REASONS = [
   "install-scripts-required",
   "package-manager-unsupported",
   "lockfile-mismatch",
+  // #4877: the npm registry the person's or administrator's configuration names cannot be used by
+  // the governed install (an unresolved placeholder, an unreadable configuration file, or a refused
+  // credential). It is never replaced by the public registry, which a network behind an artifact
+  // gateway does not reach.
+  "registry-unusable",
 ] as const;
 
 export type VerificationDependencyRefusalReason =

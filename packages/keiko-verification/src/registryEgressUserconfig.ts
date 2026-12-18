@@ -24,7 +24,22 @@ import {
   windowsOwnerPrivateVerdict,
   type WindowsOpenedFileIdentity,
 } from "@oscharko-dev/keiko-security/windows-owner-private";
-import { authenticatedProxyUrl, type RegistryEgressProxy } from "./registryEgress.js";
+import {
+  authenticatedProxyUrl,
+  type DependencyRegistry,
+  type RegistryEgressProxy,
+} from "./registryEgress.js";
+
+/** The npm user-config line that carries the registry's credential under its own path. */
+function registryAuthLine(auth: RegistryEgressUserconfigOptions["registryAuth"]): string {
+  if (auth === undefined) return "";
+  const url = new URL(auth.registry);
+  const scope = `//${url.host}${url.pathname}`;
+  const { credential } = auth;
+  if (credential.kind === "bearer") return `${scope}:_authToken=${credential.token}\n`;
+  const pair = Buffer.from(`${credential.username}:${credential.password}`, "utf8");
+  return `${scope}:_auth=${pair.toString("base64")}\n`;
+}
 
 /** Where the user configuration's owner-only custody is established. */
 export interface RegistryEgressUserconfigOptions {
@@ -40,6 +55,17 @@ export interface RegistryEgressUserconfigOptions {
   readonly removeDirectory?: ((directory: string) => void) | undefined;
   /** Test seam: reads the identity of the folder `mkdtemp` just made. */
   readonly identifyFolder?: ((directory: string) => WindowsOpenedFileIdentity) | undefined;
+  /**
+   * The registry's own credential (#4877), resolved host-side from the person's configuration. It
+   * goes into the same owner-only file as the proxy credential, scoped to the registry's path as npm
+   * scopes it, so npm sends it to that registry only.
+   */
+  readonly registryAuth?:
+    | {
+        readonly registry: string;
+        readonly credential: NonNullable<DependencyRegistry["credential"]>;
+      }
+    | undefined;
 }
 
 /** The install's npm user configuration, bound to the identity of the folder that holds it. */
@@ -79,7 +105,8 @@ export function writeRegistryEgressUserconfig(
     }
     assertSameFolder(directory, made);
     const url = authenticatedProxyUrl(proxy);
-    writeCredential(userconfig, `proxy=${url}\nhttps-proxy=${url}\n`, (opened) => {
+    const auth = registryAuthLine(options.registryAuth);
+    writeCredential(userconfig, `proxy=${url}\nhttps-proxy=${url}\n${auth}`, (opened) => {
       if (windows) assertWindowsCustody(directory, userconfig, opened, options);
     });
     assertSameFolder(directory, made);

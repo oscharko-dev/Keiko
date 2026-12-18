@@ -9,6 +9,7 @@ export {
 import {
   GatewayResponseBodyValidationError,
   gatewayFetch,
+  OutboundHttpEgressError,
   readJsonCapped,
 } from "@oscharko-dev/keiko-model-gateway/internal/http";
 import type {
@@ -24,13 +25,27 @@ import {
 } from "./update-fetch-failure.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import type { NpmPackageSource } from "./repository-relay/npmPackageSource.js";
+import {
+  registryAuthorization,
+  registryEgress,
+  updateEgress,
+  updateNpmPackageSource,
+} from "./package-source-resolution.js";
 
 export const PACKAGE_NAME = "@oscharko-dev/keiko";
 // Only `latest` is read. The dist-tags document stays a few bytes however many versions are
 // published; the abbreviated packument outgrew its cap at 1.3.2 and every check then reported an
-// unreachable registry, so no installation could see a newer release (#3904).
-const REGISTRY_DIST_TAGS_URL = `https://registry.npmjs.org/-/package/${encodeURIComponent(PACKAGE_NAME)}/dist-tags`;
+// unreachable registry, so no installation could see a newer release (#3904). The registry is the
+// one the person's own npm uses for Keiko's scope (#4877): an artifact gateway's npm group, or the
+// public registry when nothing is configured.
+const DIST_TAGS_PATH = `-/package/${encodeURIComponent(PACKAGE_NAME)}/dist-tags`;
 const MAX_DIST_TAGS_BYTES = 16_384;
+// A gateway that does not serve the dist-tags endpoint answers the abbreviated packument instead;
+// only its `dist-tags` is read, under a cap far above Keiko's own packument.
+const PACKUMENT_PATH = encodeURIComponent(PACKAGE_NAME);
+const MAX_PACKUMENT_BYTES = 32 * 1024 * 1024;
+const DIST_TAGS_UNSERVED_STATUSES: ReadonlySet<number> = new Set([400, 404, 405, 501]);
 const RELEASE_OWNER = "oscharko-dev";
 const RELEASE_REPO = "keiko";
 const MAX_METADATA_BYTES = 256_000;
@@ -41,13 +56,19 @@ export const BULLET_LIMIT = 12;
 /** Why a registry check produced no usable latest version; closed, body-free. */
 export type RegistryCheckFailure =
   | PortableFetchFailureReason
+  | "registry-config-refused"
+  | "egress-refused"
   | "http-status"
   | "size-exceeded"
   | "json-invalid"
   | "malformed-version";
 
+/** Which registry a check read: npm's public default, a configured one, or none (refused). */
+export type RegistrySourceKind = NpmPackageSource["status"];
+
 export interface RegistryOutcome {
   readonly status: "ok" | "unavailable" | "malformed";
+  readonly source?: RegistrySourceKind;
   readonly latestVersion?: string;
   readonly warning?: string;
   readonly failure?: RegistryCheckFailure;
@@ -262,6 +283,7 @@ function liveGithubRelease(release: ValidatedGitHubRelease): GitHubReleaseOutcom
 
 function registryFailure(error: unknown): RegistryCheckFailure {
   if (error instanceof GatewayResponseBodyValidationError) return error.validation;
+  if (error instanceof OutboundHttpEgressError) return "egress-refused";
   return portableFetchFailureReason(error);
 }
 
@@ -283,41 +305,107 @@ function registryLatest(latest: unknown, currentVersion: string): RegistryOutcom
   return { status: "ok", latestVersion: latest };
 }
 
+interface RegistryRead {
+  readonly deps: UiHandlerDeps;
+  readonly source: Extract<NpmPackageSource, { readonly registryUrl: string }>;
+  readonly correlationId: string | undefined;
+}
+
+function readRegistryDocument(
+  read: RegistryRead,
+  path: string,
+  accept: string,
+  maxBytes: number,
+): Promise<Response> {
+  const { deps, source } = read;
+  return gatewayFetch(`${source.registryUrl}${path}`, {
+    method: "GET",
+    headers: {
+      Accept: accept,
+      ...registryAuthorization(source.status === "configured" ? source.credential : undefined),
+    },
+    fetchImpl: deps.gatewayReadinessFetch,
+    log: deps.activityLog ?? processServerLogSink(),
+    logContext: { correlationId: read.correlationId ?? UNKNOWN_CORRELATION_ID },
+    timeoutMs: UPDATE_PREFLIGHT_TIMEOUT_MS,
+    maxResponseBytes: maxBytes,
+    egress: registryEgress(currentGatewayEgressConfig(deps), source),
+  });
+}
+
+/**
+ * The `latest` dist-tag: from the dist-tags endpoint, or, when a configured gateway does not serve
+ * that endpoint, from the abbreviated packument's `dist-tags`.
+ */
+async function readLatestTag(
+  read: RegistryRead,
+): Promise<{ readonly response: Response; readonly latest?: unknown }> {
+  const tags = await readRegistryDocument(
+    read,
+    DIST_TAGS_PATH,
+    "application/json",
+    MAX_DIST_TAGS_BYTES,
+  );
+  if (tags.ok) {
+    const json = (await readJsonCapped(tags, MAX_DIST_TAGS_BYTES)) as NpmDistTags | null;
+    return { response: tags, latest: json?.latest };
+  }
+  if (read.source.status !== "configured" || !DIST_TAGS_UNSERVED_STATUSES.has(tags.status))
+    return { response: tags };
+  await tags.body?.cancel();
+  const packument = await readRegistryDocument(
+    read,
+    PACKUMENT_PATH,
+    "application/vnd.npm.install-v1+json",
+    MAX_PACKUMENT_BYTES,
+  );
+  if (!packument.ok) return { response: packument };
+  const json = (await readJsonCapped(packument, MAX_PACKUMENT_BYTES)) as {
+    readonly "dist-tags"?: NpmDistTags;
+  } | null;
+  return { response: packument, latest: json?.["dist-tags"]?.latest };
+}
+
 export async function fetchRegistryLatestVersion(
   deps: UiHandlerDeps,
   currentVersion: string,
   correlationId?: string,
 ): Promise<RegistryOutcome> {
+  const source = updateNpmPackageSource(deps.env);
+  if (source.status === "refused")
+    return {
+      status: "unavailable",
+      source: "refused",
+      failure: "registry-config-refused",
+      warning: "The configured npm registry for Keiko could not be used.",
+    };
   try {
-    const response = await gatewayFetch(REGISTRY_DIST_TAGS_URL, {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      fetchImpl: deps.gatewayReadinessFetch,
-      log: deps.activityLog ?? processServerLogSink(),
-      logContext: { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
-      timeoutMs: UPDATE_PREFLIGHT_TIMEOUT_MS,
-      maxResponseBytes: MAX_DIST_TAGS_BYTES,
-      egress: currentGatewayEgressConfig(deps),
-    });
+    const { response, latest } = await readLatestTag({ deps, source, correlationId });
     if (!response.ok) {
       return {
         status: "unavailable",
+        source: source.status,
         failure: "http-status",
         httpStatus: response.status,
         warning: "The update registry did not return package metadata.",
       };
     }
-    const json = (await readJsonCapped(response, MAX_DIST_TAGS_BYTES)) as NpmDistTags | null;
-    return registryLatest(json?.latest, currentVersion);
+    return { ...registryLatest(latest, currentVersion), source: source.status };
   } catch (error) {
     const failure = registryFailure(error);
     return failure === "json-invalid"
       ? {
           status: "malformed",
+          source: source.status,
           failure,
           warning: "The update registry returned malformed metadata.",
         }
-      : { status: "unavailable", failure, warning: "The update registry could not be reached." };
+      : {
+          status: "unavailable",
+          source: source.status,
+          failure,
+          warning: "The update registry could not be reached.",
+        };
   }
 }
 
@@ -342,7 +430,7 @@ export async function fetchGitHubRelease(
       logContext: { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
       timeoutMs: UPDATE_PREFLIGHT_TIMEOUT_MS,
       maxResponseBytes: MAX_METADATA_BYTES,
-      egress: currentGatewayEgressConfig(deps),
+      egress: updateEgress(currentGatewayEgressConfig(deps)),
     });
     if (!response.ok) {
       return githubReleaseUnavailable();

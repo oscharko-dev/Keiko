@@ -13,7 +13,15 @@
 // arguments, which every process of the same OS user can read; a native run is denied every
 // `.npmrc` by name.
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { createServer, type IncomingMessage, type Server } from "node:http";
+import {
+  createServer,
+  request as httpRequest,
+  type ClientRequest,
+  type IncomingMessage,
+  type OutgoingHttpHeaders,
+  type Server,
+  type ServerResponse,
+} from "node:http";
 import { connect, type Socket } from "node:net";
 
 // npm opens at most `maxsockets` (15) connections per origin; the ceiling leaves room for that and
@@ -27,6 +35,27 @@ const REFUSED_RESPONSE = "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent
 const UPSTREAM_FAILED_RESPONSE =
   "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
 const ESTABLISHED_RESPONSE = "HTTP/1.1 200 Connection Established\r\n\r\n";
+
+/**
+ * The registry the install reads from (#4877): the one the person's or administrator's own npm
+ * configuration names, which the composing server resolves host-side, or npm's public registry.
+ * It is the install's one destination: the egress proxy tunnels only to its host and port, and a
+ * lockfile entry is fetched only from its host.
+ */
+export interface DependencyRegistry {
+  /** A credential-free http or https URL with a trailing slash. */
+  readonly url: string;
+  /** The credential the registry expects, resolved host-side; never from the workspace. */
+  readonly credential?:
+    | { readonly kind: "bearer"; readonly token: string }
+    | { readonly kind: "basic"; readonly username: string; readonly password: string }
+    | undefined;
+  /**
+   * The forward proxy (an `http://host:port` URL) Keiko reaches the registry's host through, when
+   * Keiko's egress names one for it; the install's tunnels then open through it.
+   */
+  readonly upstreamProxy?: string | undefined;
+}
 
 /** How the install used the proxy: tunnels opened to the registry, requests refused. */
 export interface RegistryEgressCounts {
@@ -53,11 +82,14 @@ export interface RegistryEgressProxy {
 }
 
 export interface RegistryEgressOptions {
-  // The approved registry, a credential-free https URL; its host and port are the one destination.
+  // The approved registry, a credential-free http or https URL; its origin is the one destination.
   readonly registry: string;
   // Opens the upstream connection of an approved tunnel. Tests inject it so no test ever reaches
   // the real registry.
   readonly connectUpstream?: ((host: string, port: number) => Socket) | undefined;
+  // Forwards a plain read of an approved `http` registry: through Keiko's forward proxy when one
+  // applies to the registry's host (`proxiedPlainForwarder`), directly otherwise.
+  readonly forwardUpstream?: PlainForwarder | undefined;
   // Tests only: observe the listening server, for instance to inject a server-level fault.
   readonly inspectServer?: ((server: Server) => void) | undefined;
 }
@@ -110,16 +142,25 @@ interface Destination {
   readonly host: string;
   readonly port: number;
   readonly authority: string;
+  /** An `https` registry is reached through a CONNECT tunnel, an `http` one by forwarded reads. */
+  readonly secure: boolean;
+  readonly origin: string;
 }
 
 function approvedDestination(registry: string): Destination {
   const url = new URL(registry);
-  if (url.protocol !== "https:" || url.username !== "" || url.password !== "") {
-    throw new TypeError("the approved registry must be a credential-free https URL");
+  if (
+    (url.protocol !== "https:" && url.protocol !== "http:") ||
+    url.username !== "" ||
+    url.password !== ""
+  ) {
+    throw new TypeError("the approved registry must be a credential-free http or https URL");
   }
-  const port = url.port === "" ? 443 : Number(url.port);
+  const secure = url.protocol === "https:";
+  const defaultPort = secure ? 443 : 80;
+  const port = url.port === "" ? defaultPort : Number(url.port);
   const host = url.hostname.toLowerCase();
-  return { host, port, authority: `${host}:${String(port)}` };
+  return { host, port, authority: `${host}:${String(port)}`, secure, origin: url.origin };
 }
 
 interface ProxyState {
@@ -169,7 +210,7 @@ function tunnel(state: ProxyState, client: Socket, head: Buffer, upstream: Socke
   };
   track(state, upstream);
   upstream.setTimeout(UPSTREAM_CONNECT_TIMEOUT_MS);
-  upstream.once("connect", () => {
+  upstream.once(PROXIED_UPSTREAMS.has(upstream) ? UPSTREAM_READY_EVENT : "connect", () => {
     established = true;
     upstream.setTimeout(TUNNEL_IDLE_TIMEOUT_MS);
     client.setTimeout(TUNNEL_IDLE_TIMEOUT_MS);
@@ -210,6 +251,28 @@ function closeProxy(server: Server, state: ProxyState): Promise<void> {
   });
 }
 
+// A plain-HTTP request names its destination in the request line. Only a read of an approved `http`
+// registry (an internal gateway without TLS) is forwarded; anything else is refused, and only the
+// install's own request is the install's refused egress.
+function handlePlainRequest(
+  state: ProxyState,
+  expected: Buffer,
+  destination: Destination,
+  forward: PlainForwarder | undefined,
+  request: IncomingMessage,
+  response: ServerResponse,
+): void {
+  const authenticated = proxyAuthorized(request, expected);
+  if (authenticated && isApprovedPlainRead(request, destination)) {
+    state.allowed += 1;
+    forwardPlainRead(state, request, response, destination, forward);
+    return;
+  }
+  if (authenticated) state.refused += 1;
+  else state.unauthenticated += 1;
+  response.writeHead(403, { connection: "close" }).end();
+}
+
 export async function startRegistryEgressProxy(
   options: RegistryEgressOptions,
 ): Promise<RegistryEgressProxy> {
@@ -221,11 +284,7 @@ export async function startRegistryEgressProxy(
   const basic = Buffer.from(`${PROXY_USER}:${credential}`).toString("base64");
   const expected = Buffer.from(`Basic ${basic}`, "utf8");
   const server = createServer((request, response) => {
-    // A plain-HTTP request names its destination in the request line; none is approved. Only the
-    // install's own request is the install's refused egress.
-    if (proxyAuthorized(request, expected)) state.refused += 1;
-    else state.unauthenticated += 1;
-    response.writeHead(403, { connection: "close" }).end();
+    handlePlainRequest(state, expected, destination, options.forwardUpstream, request, response);
   });
   server.maxConnections = MAX_PROXY_CONNECTIONS;
   server.on("clientError", (_error, socket) => {
@@ -234,7 +293,11 @@ export async function startRegistryEgressProxy(
   server.on("connect", (request: IncomingMessage, client: Socket, head: Buffer) => {
     track(state, client);
     const authenticated = proxyAuthorized(request, expected);
-    if (!authenticated || (request.url ?? "").toLowerCase() !== destination.authority) {
+    if (
+      !authenticated ||
+      !destination.secure ||
+      (request.url ?? "").toLowerCase() !== destination.authority
+    ) {
       refuse(state, client, authenticated);
       return;
     }
@@ -264,4 +327,167 @@ export async function startRegistryEgressProxy(
 function faultCode(error: unknown): string {
   const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
   return typeof code === "string" && code.length > 0 ? code : "server-error";
+}
+
+/**
+ * A direct upstream socket is ready on its own `connect`. One opened through Keiko's forward proxy
+ * is ready only once the proxy answered the tunnel's CONNECT with `200`, which it announces with
+ * this event; the tunnel waits for it on the sockets this set names.
+ */
+const UPSTREAM_READY_EVENT = "keiko-upstream-ready";
+const PROXIED_UPSTREAMS = new WeakSet<Socket>();
+
+const PROXY_ANSWER_MAX_BYTES = 16_384;
+
+function proxyPort(proxy: URL): number {
+  if (proxy.port !== "") return Number(proxy.port);
+  return proxy.protocol === "https:" ? 443 : 80;
+}
+
+/**
+ * The registry reached through Keiko's own forward proxy (#4877): a network that reaches packages
+ * only through a corporate proxy has no direct route to the registry's host. The tunnel opens with a
+ * CONNECT to the registry's host and port and is ready once the proxy answers `200`; any other
+ * answer, or one larger than a header block can be, fails the tunnel, which npm sees as a `502`.
+ * Only an `http://` proxy is spoken to, and never with a credential (Keiko's egress refuses one in a
+ * proxy URL). What flows through is still npm's own TLS session with the registry.
+ */
+export function proxiedUpstreamConnector(proxyUrl: string): (host: string, port: number) => Socket {
+  const proxy = new URL(proxyUrl);
+  if (proxy.protocol !== "http:" || proxy.username !== "" || proxy.password !== "")
+    throw new TypeError("the upstream proxy must be a credential-free http URL");
+  return (host, port) => {
+    const bracketed = host.includes(":") ? `[${host}]` : host;
+    const authority = `${bracketed}:${String(port)}`;
+    const socket = connect({
+      host: proxy.hostname.replace(/^\[|\]$/gu, ""),
+      port: proxyPort(proxy),
+    });
+    socket.once("connect", () => {
+      socket.write(`CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`);
+    });
+    let answer = Buffer.alloc(0);
+    const onData = (chunk: Buffer): void => {
+      answer = Buffer.concat([answer, chunk]);
+      const end = answer.indexOf("\r\n\r\n");
+      if (end < 0) {
+        if (answer.length > PROXY_ANSWER_MAX_BYTES)
+          socket.destroy(new Error("proxy-answer-too-large"));
+        return;
+      }
+      socket.off("data", onData);
+      socket.pause();
+      if (!/^HTTP\/1\.[01] 200\b/u.test(answer.subarray(0, end).toString("latin1"))) {
+        socket.destroy(new Error("proxy-connect-refused"));
+        return;
+      }
+      const rest = answer.subarray(end + 4);
+      if (rest.length > 0) socket.unshift(rest);
+      socket.emit(UPSTREAM_READY_EVENT);
+    };
+    socket.on("data", onData);
+    PROXIED_UPSTREAMS.add(socket);
+    return socket;
+  };
+}
+
+/** The request a forwarded plain read sends upstream. */
+export interface PlainReadOptions {
+  readonly method: string | undefined;
+  readonly headers: OutgoingHttpHeaders;
+  readonly timeout: number;
+}
+
+/** Opens the upstream request of a forwarded plain read; `target` is the absolute URL. */
+export type PlainForwarder = (target: URL, options: PlainReadOptions) => ClientRequest;
+
+const PLAIN_READ_METHODS = new Set(["GET", "HEAD"]);
+// Hop-by-hop and proxy headers never travel past the egress proxy.
+const PLAIN_READ_DROPPED_HEADERS = new Set([
+  "proxy-authorization",
+  "proxy-connection",
+  "connection",
+  "keep-alive",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "host",
+]);
+
+/** A read of the approved `http` registry's own origin, in absolute form, as npm sends it. */
+function isApprovedPlainRead(request: IncomingMessage, destination: Destination): boolean {
+  if (destination.secure || !PLAIN_READ_METHODS.has(request.method ?? "")) return false;
+  const raw = request.url ?? "";
+  if (!URL.canParse(raw)) return false;
+  const target = new URL(raw);
+  return target.origin === destination.origin && target.username === "" && target.password === "";
+}
+
+function plainReadHeaders(request: IncomingMessage): OutgoingHttpHeaders {
+  const headers: OutgoingHttpHeaders = {};
+  for (const [name, value] of Object.entries(request.headers)) {
+    if (value !== undefined && !PLAIN_READ_DROPPED_HEADERS.has(name)) headers[name] = value;
+  }
+  return headers;
+}
+
+const directPlainForwarder: PlainForwarder = (target, options) =>
+  httpRequest({
+    method: options.method,
+    headers: options.headers,
+    timeout: options.timeout,
+    host: target.hostname.replace(/^\[|\]$/gu, ""),
+    port: target.port === "" ? 80 : Number(target.port),
+    path: `${target.pathname}${target.search}`,
+  });
+
+/**
+ * A plain read sent through Keiko's `http://` forward proxy in absolute form (#4877), never with a
+ * credential: a network that reaches its gateway only through that proxy.
+ */
+export function proxiedPlainForwarder(proxyUrl: string): PlainForwarder {
+  const proxy = new URL(proxyUrl);
+  if (proxy.protocol !== "http:" || proxy.username !== "" || proxy.password !== "")
+    throw new TypeError("the upstream proxy must be a credential-free http URL");
+  return (target, options) =>
+    httpRequest({
+      method: options.method,
+      timeout: options.timeout,
+      host: proxy.hostname.replace(/^\[|\]$/gu, ""),
+      port: proxy.port === "" ? 80 : Number(proxy.port),
+      path: target.href,
+      headers: { ...options.headers, host: target.host },
+    });
+}
+
+function forwardPlainRead(
+  state: ProxyState,
+  request: IncomingMessage,
+  response: ServerResponse,
+  destination: Destination,
+  forward: PlainForwarder | undefined,
+): void {
+  track(state, request.socket);
+  const target = new URL(request.url ?? "", destination.origin);
+  const upstream = (forward ?? directPlainForwarder)(target, {
+    method: request.method,
+    headers: { ...plainReadHeaders(request), host: target.host },
+    timeout: UPSTREAM_CONNECT_TIMEOUT_MS,
+  });
+  const fail = (): void => {
+    upstream.destroy();
+    if (response.headersSent) response.destroy();
+    else response.writeHead(502, { connection: "close" }).end();
+  };
+  upstream.once("timeout", fail);
+  upstream.once("error", fail);
+  upstream.once("response", (answer) => {
+    upstream.setTimeout(TUNNEL_IDLE_TIMEOUT_MS);
+    response.writeHead(answer.statusCode ?? 502, answer.headers);
+    answer.pipe(response);
+    answer.once("error", fail);
+  });
+  request.once("aborted", () => upstream.destroy());
+  upstream.end();
 }
