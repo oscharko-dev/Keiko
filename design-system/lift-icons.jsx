@@ -507,6 +507,13 @@ const LIFT = {
       <path d="M12 7.4 V12 L15.4 13.8" />
     </>
   ),
+  // open dial — the open bottom is the seam; the model-speed gauge moves the needle
+  gauge: (
+    <>
+      <path d={arc(12, 14, 8.2, 150, 390)} />
+      <path d="M12 14 L15.5 10.5" />
+    </>
+  ),
 
   // ───────────────────── connectivity · plugins ─────────────────────
   plug: (

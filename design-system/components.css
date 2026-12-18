@@ -663,6 +663,163 @@
   background: var(--button-primary-surface-hover);
 }
 
+/* ── model speed gauge ─────────────────────────────────────
+   A reading on a scale, not a message: green fast, amber moderate, red slow
+   (owner decision 2026-12-18). It sits right of the model chip, never speaks
+   up on its own, and opens its details on hover or focus. The needle and the
+   filled share of the dial carry the level, so colour is never alone. */
+.c-speed {
+  --speed: var(--text-faint);
+  --speed-fill: 0;
+  --speed-turn: -120deg;
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--speed);
+  cursor: default;
+  transition: background var(--dur-fast);
+}
+.c-speed:hover,
+.c-speed:focus-visible,
+.c-speed[data-open] {
+  background: color-mix(in oklch, var(--text-primary) 7%, transparent);
+}
+.c-speed:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.c-speed svg {
+  display: block;
+  overflow: visible;
+}
+.c-speed .dial {
+  stroke: var(--border-strong);
+}
+.c-speed:not([data-level]) .fill {
+  opacity: 0; /* a zero-length round-capped dash would draw a dot */
+}
+.c-speed .fill {
+  stroke: var(--speed);
+  stroke-dasharray: var(--speed-fill) 100;
+  transition: stroke-dasharray var(--dur-slow);
+}
+.c-speed .needle {
+  stroke: var(--speed);
+  transform: rotate(var(--speed-turn));
+  transform-origin: 12px 14px;
+  transition: transform var(--dur-slow);
+}
+.c-speed[data-level="fast"] {
+  --speed: var(--feedback-success);
+  --speed-fill: 82;
+  --speed-turn: 77deg;
+}
+.c-speed[data-level="moderate"] {
+  --speed: var(--feedback-warning);
+  --speed-fill: 50;
+  --speed-turn: 0deg;
+}
+.c-speed[data-level="slow"] {
+  --speed: var(--feedback-danger);
+  --speed-fill: 22;
+  --speed-turn: -67deg;
+}
+@media (prefers-reduced-motion: reduce) {
+  .c-speed .fill,
+  .c-speed .needle {
+    transition: none;
+  }
+}
+/* details — opened by hover or focus, never by itself */
+.c-speed-tip {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  z-index: 5;
+  width: max-content;
+  max-width: 260px;
+  translate: -50% 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-elevated);
+  box-shadow: var(--toast-shadow);
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--dur-fast),
+    visibility var(--dur-fast);
+}
+/* a bridge over the gap, so the pointer can move onto the details (WCAG 1.4.13) */
+.c-speed-tip::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 8px;
+}
+.c-speed:hover:not([data-dismissed]) .c-speed-tip,
+.c-speed:focus-visible:not([data-dismissed]) .c-speed-tip,
+.c-speed[data-open] .c-speed-tip {
+  opacity: 1;
+  visibility: visible;
+}
+.c-speed-tip .hd {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: var(--weight-semibold) 12.5px var(--font-ui);
+  color: var(--text-primary);
+}
+.c-speed-tip .hd i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--speed);
+}
+.c-speed-tip .rate {
+  margin-top: 6px;
+  font: var(--weight-semibold) 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+.c-speed-tip .rate small {
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.c-speed-tip .row {
+  margin-top: 2px;
+}
+.c-speed-tip .ft {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+@media (forced-colors: active) {
+  .c-speed .dial {
+    stroke: GrayText;
+  }
+  .c-speed .fill,
+  .c-speed .needle {
+    stroke: CanvasText;
+  }
+}
+
 /* ── messages & feedback ─────────────────────────────────── */
 /* message tokens — component tokens of the feedback family, composed only from
    semantic tokens. The one severity -> colour rule (messages.html#mapping): red is

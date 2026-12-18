@@ -145,7 +145,8 @@ before you change that area.
 - **Red only for real errors (2026-12-18):** green is OK, amber is attention or a to-do, red only
   for a failure, data loss or a security risk; blocked is never red; setup and usage states are calm
   hints with a next step, never a coloured block; one severity mapping
-  (`design-system/messages.html#mapping`) decides every level.
+  (`design-system/messages.html#mapping`) decides every level. The one exception is the model speed
+  gauge in the composer, a reading on a scale whose red means slow.
 - **Keiko answers in the language of the question (2026-12-17):** every Chat answer prompt takes
   `ANSWER_LANGUAGE_RULE` from `keiko-contracts`; the interface language decides nothing (ADR-0107 D4).
 - **Memory logic stays out of the chat path (2026-12-05):** new memory logic goes into the
