@@ -1616,6 +1616,12 @@ ended before the step settled; any other `outcome` is a warning line, and the st
 with `CommandDescendantsUnprovenError` whatever its own exit code was. The CLI's `keiko verify` and
 the workflow engine's planned verification run the same sweep but do not record it yet.
 
+On Windows without a container runtime (ADR-0043 D20, governed commands) a command-runner run and a
+workflow verify stage resolve the same step scope as the verifier, so their
+`editor.verification.windows-step-supervisor` and `editor.verification.windows-step-copy` lines
+appear under the command run's or the workflow run's correlation id, exactly as a verification run's
+do.
+
 ## Confined Windows verification steps and the step Node.js
 
 `editor.verification.windows-step-supervisor` records, once per resolution of a verification run's

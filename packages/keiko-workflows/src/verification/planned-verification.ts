@@ -14,6 +14,7 @@ import {
   summarizeForAudit,
   type NetworkEnforcementMode,
   type VerificationAuditSummary,
+  type VerificationDeps,
   type VerificationPlan,
   type VerificationStep,
 } from "@oscharko-dev/keiko-verification";
@@ -67,6 +68,19 @@ export function resolvePlannedVerification(
     : undefined;
 }
 
+// #4878: what a host-owned step scope adds to one verification run. On Windows without a container
+// runtime the server's scope gives the steps the pinned step supervisor and a private copy of the
+// workspace (ADR-0043 D20/D21); elsewhere it adds nothing and the run plans as before.
+export type VerificationStepScopeDeps = Pick<
+  VerificationDeps,
+  "windowsStepSupervisor" | "sandboxAvailability" | "stepWorkspace"
+>;
+
+export type VerificationStepScope = <T>(
+  workspace: WorkspaceInfo,
+  run: (scope: VerificationStepScopeDeps | undefined) => Promise<T>,
+) => Promise<T>;
+
 // What both stages' run state offers the verification run.
 export interface VerificationRunHost {
   readonly signal: AbortSignal;
@@ -76,6 +90,7 @@ export interface VerificationRunHost {
     readonly processEnv?: NodeJS.ProcessEnv | undefined;
     readonly verificationNetworkEnforcement?: NetworkEnforcementMode | undefined;
     readonly verificationEnforcedNetworkAvailable?: boolean | undefined;
+    readonly verificationStepScope?: VerificationStepScope | undefined;
   };
 }
 
@@ -86,7 +101,24 @@ export async function runPlannedVerification(
   planned: PlannedVerification,
 ): Promise<VerificationAuditSummary> {
   const { deps } = host;
-  const report = await runVerification(planned.plan, {
+  const scope = deps.verificationStepScope;
+  const report =
+    scope === undefined
+      ? await runPlanned(host, workspace, fs, planned, undefined)
+      : await scope(workspace, (stepScope) => runPlanned(host, workspace, fs, planned, stepScope));
+  return summarizeForAudit(report);
+}
+
+function runPlanned(
+  host: VerificationRunHost,
+  workspace: WorkspaceInfo,
+  fs: WorkspaceFs,
+  planned: PlannedVerification,
+  stepScope: VerificationStepScopeDeps | undefined,
+): ReturnType<typeof runVerification> {
+  const { deps } = host;
+  return runVerification(planned.plan, {
+    ...stepScope,
     workspace,
     signal: host.signal,
     spawn: deps.spawn ?? nodeSpawnFn,
@@ -109,7 +141,6 @@ export async function runPlannedVerification(
       ? {}
       : { enforcedNetworkAvailable: deps.verificationEnforcedNetworkAvailable }),
   });
-  return summarizeForAudit(report);
 }
 
 // The output-text-free fields of the stage's `verification:result` event.

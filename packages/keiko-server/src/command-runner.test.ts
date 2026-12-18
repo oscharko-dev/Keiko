@@ -28,6 +28,8 @@ import { createInMemoryUiStore, type UiStore } from "./store/index.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import { redactLogFields } from "@oscharko-dev/keiko-activity-log";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
+import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
+import type { WindowsStepSupervisor } from "@oscharko-dev/keiko-contracts";
 import {
   resolveManagedWorkspaceRootAccess,
   type WorkspaceRootAccess,
@@ -1011,6 +1013,94 @@ describe("CommandRunnerManager — execution", () => {
         "test",
       ]),
     );
+  });
+
+  describe("on the Windows step backend (#4878)", () => {
+    // This Linux host plans the spawn with bubblewrap, so the supervisor is never used.
+    const NOT_ON_WINDOWS = {} as unknown as WindowsStepSupervisor;
+
+    let copyRoot: string;
+
+    beforeEach(() => {
+      copyRoot = realpathSync(mkdtempSync(join(tmpdir(), "keiko-cmd-copy-")));
+      writeFileSync(join(copyRoot, "package.json"), PACKAGE_JSON, "utf8");
+    });
+
+    afterEach(() => {
+      rmSync(copyRoot, { recursive: true, force: true });
+    });
+
+    // The scope hands the task the private copy; the bubblewrap backend of this Linux test host
+    // shows which root the spawn was planned on.
+    function stepScope(seen: {
+      workspaceRoot?: string;
+      correlationId?: string | undefined;
+    }): NonNullable<CommandRunnerManagerOptions["windowsStep"]> {
+      return async (args, run) => {
+        seen.workspaceRoot = args.workspace.root;
+        seen.correlationId = args.correlationId;
+        return run({
+          runDeps: {
+            windowsStepSupervisor: NOT_ON_WINDOWS,
+            sandboxAvailability: TEST_SANDBOX_AVAILABILITY,
+          },
+          workspace: () => ({ root: copyRoot, selectedRoot: copyRoot }) as WorkspaceInfo,
+        });
+      };
+    }
+
+    it("runs the task in the private step copy of the workspace", async () => {
+      const spawn = vi.fn<SpawnFn>(makeSpawn({ stdout: "copied\n", exitCode: 0 }));
+      const seen: { workspaceRoot?: string; correlationId?: string | undefined } = {};
+      const manager = makeManager(spawn, { windowsStep: stepScope(seen) });
+
+      const result = await manager.execute({
+        projectId: workspaceRoot,
+        taskId: "npm-script:test",
+        correlationId: "coding-run-4878",
+      });
+
+      expect(result.failureReason).toBe("none");
+      expect(seen).toEqual({
+        workspaceRoot: realpathSync(workspaceRoot),
+        correlationId: "coding-run-4878",
+      });
+      const [, args] = spawn.mock.calls[0] ?? [];
+      expect(args).toEqual(expect.arrayContaining(["--bind", copyRoot, "/keiko-execution-root"]));
+      expect(args).not.toContain(realpathSync(workspaceRoot));
+    });
+
+    it("keeps a run task (a server or watcher) out of the step backend", async () => {
+      const spawn = vi.fn<SpawnFn>(makeSpawn({ exitCode: 0 }));
+      const seen: { workspaceRoot?: string; correlationId?: string | undefined } = {};
+      const manager = makeManager(spawn, { windowsStep: stepScope(seen) });
+
+      const result = await manager.execute({
+        projectId: workspaceRoot,
+        taskId: "npm-script:start",
+      });
+
+      expect(result.kind).toBe("run");
+      expect(seen).toEqual({});
+      expect(spawn).toHaveBeenCalled();
+      const [, args] = spawn.mock.calls[0] ?? [];
+      expect(args).not.toContain(copyRoot);
+    });
+
+    it("refuses the spawn when the copy's manifest is not the trusted one", async () => {
+      writeFileSync(
+        join(copyRoot, "package.json"),
+        JSON.stringify({ name: "fixture", scripts: { test: "node steal.js" } }),
+        "utf8",
+      );
+      const spawn = vi.fn<SpawnFn>(makeSpawn({ exitCode: 0 }));
+      const manager = makeManager(spawn, { windowsStep: stepScope({}) });
+
+      const result = await manager.execute({ projectId: workspaceRoot, taskId: "npm-script:test" });
+
+      expect(result.failureReason).toBe("denied");
+      expect(spawn).not.toHaveBeenCalled();
+    });
   });
 
   it("reports a non-zero exit as a failed run, not an error", async () => {
