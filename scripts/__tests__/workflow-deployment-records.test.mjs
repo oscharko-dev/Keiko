@@ -17,6 +17,9 @@ const PUBLISHING_ENVIRONMENTS = new Map([
   ["coding-runtime-publish.yml#publish", "npm-runtime-publish"],
 ]);
 
+const STABLE_TAG_ONLY_ENVIRONMENT =
+  "${{ github.event_name == 'push' && 'portable-release-signing' || '' }}";
+
 const workflowsDirectory = resolve(import.meta.dirname, "../../.github/workflows");
 
 function environmentJobs() {
@@ -47,6 +50,11 @@ describe("workflow deployment records", () => {
       if (publishing !== undefined) {
         // The plain string form keeps GitHub's deployment record; alignment reads npm-publish.
         expect(environment, key).toBe(publishing);
+      } else if (key === "portable-assets.yml#release-inputs") {
+        // It runs only for a stable tag push or a manual dispatch, and enters the signing
+        // environment only on the push: one deployment per stable portable release, as the retired
+        // Linux release job recorded until #4851; a dispatch and a dev rehearsal record none.
+        expect(environment, key).toBe(STABLE_TAG_ONLY_ENVIRONMENT);
       } else {
         expect(environment, `${key}: set deployment: false or list it as publishing`).toMatchObject(
           {

@@ -124,8 +124,8 @@ to any credential provisioned there. Since #4851 the `release-inputs` job enters
 accepts its skip only there, so the rehearsal enters no environment. (Until #4851 the Linux
 production job selected `portable-release-rehearsal` on `dev` and `portable-release-signing` on a
 tag.) Independently of the environment, a step may read a secret only behind a reviewed stable-tag
-condition. `release-inputs` gates the release but publishes nothing, so it sets `deployment: false`; no
-portable job records a GitHub Deployment, and a rehearsal never appears in the Deployments panel.
+condition. Only that stable tag push records a GitHub Deployment; a dispatch and a rehearsal record none and
+never appear in the Deployments panel.
 
 ### D7 — Every job works on the commit that triggered the run
 

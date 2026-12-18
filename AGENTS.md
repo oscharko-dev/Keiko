@@ -71,8 +71,8 @@ Therefore:
 Binding. Read the long form in [`docs/owner-decisions.md`](docs/owner-decisions.md) before you
 change the area.
 
-- **Models:** an activated model survives restarts and updates until its connection changes,
-  Deactivate or a proven failure (ADR-0171 D2).
+- **Models:** an activated model survives restarts and updates and is restored without any model
+  request until its connection changes, Deactivate or a proven failure (ADR-0171 D2).
 - **Coding modes:** all three offered; ceiling `autonomous-delivery`, default **Ask for approval**;
   repositories are read only through Keiko's Maven/npm relay (ADR-0124 D2, ADR-0184 D6).
 - **Editor:** human-operated only; its agent surfaces stay retired (ADR-0061).
@@ -86,15 +86,16 @@ change the area.
 - **Tool calls** show input, output and error in the UI, never in logs or evidence (ADR-0137).
 - **Workspace:** zoom in the header, no launcher or "New window", windows from the left rail, up to
   `KEIKO_PARALLEL_SESSION_LIMIT` (default 5) Chats and Workbenches (ADR-0187).
-- **Keiko never works in its own folders** or a project's `.keiko`; one predicate decides it for
-  every path, and a first start shows setup hints, not errors (#4847, #4848).
+- **Keiko never works in its own folders**, any folder inside or around them, or a project's
+  `.keiko`; one predicate decides it for every path, and a first start shows setup hints, not errors (#4847, #4848).
 - **Knowledge Pods:** local, no sharing; connections only in the Knowledge Pods hub (ADR-0128 D2).
 - **Memory:** off without a stored **Allow memory** decision (`memory-enablement.ts`); a clear
   "Merke dir"/"Vergiss das" acts at once after the hard denials; memory logic
   stays in `keiko-memory-*` / `memory-*.ts`, never in the chat path (ADR-0146 D4e, #4637).
 - **Hidden surfaces:** MemoriaViva, Prompt Enhancer, Quality Intelligence and Figma Snapshot stay out
-  of the interface until re-decided (`INTERFACE_HIDDEN_WINDOW_TYPES`, #4846).
-- **Colours:** red only for real failures, data loss or security risk; setup states are calm hints
+  of the interface until re-decided before 2.0 (`INTERFACE_HIDDEN_WINDOW_TYPES`, #4846).
+- **Colours:** red only for real failures, data loss or security risk; blocked is never red; setup
+  states are calm hints; the speed gauge's red for slow is the one exception
   (`design-system/messages.html#mapping`).
 - **Answer language:** the question's, via `ANSWER_LANGUAGE_RULE` (ADR-0107 D4).
 - **Integration and releases:** `oscharko` and `HendrikD2005` integrate; releases and review

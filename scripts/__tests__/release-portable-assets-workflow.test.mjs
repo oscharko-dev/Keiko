@@ -204,11 +204,9 @@ describe("portable release-trust workflow", () => {
     // retired Linux release job to release-inputs, whose success assemble needs). A dispatch and a
     // dev rehearsal never enter it, and no job but release-inputs references an environment.
     const inputs = workflowJob("release-inputs");
-    expect(inputs.environment).toEqual({
-      name: "${{ github.event_name == 'push' && 'portable-release-signing' || '' }}",
-      // It gates the release but publishes nothing, so it records no GitHub Deployment.
-      deployment: false,
-    });
+    expect(inputs.environment).toBe(
+      "${{ github.event_name == 'push' && 'portable-release-signing' || '' }}",
+    );
     expect(inputs.if).not.toContain("refs/heads/dev");
     for (const [name, job] of Object.entries(portableWorkflowDocument.jobs)) {
       if (name !== "release-inputs") expect(job.environment, name).toBeUndefined();
