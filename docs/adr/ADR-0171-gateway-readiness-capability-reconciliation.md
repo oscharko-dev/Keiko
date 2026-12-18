@@ -27,20 +27,21 @@ unprobed in the background. The log records the starting surface.
 Amended 2026-11-28 (owner decision): an activation is remembered across restarts and supersedes the
 per-process part of the 2026-11-16 amendment. A successful activation is persisted in the server's
 state directory (`model-activations.json`, private, written through the existing atomic private-JSON
-writer) bound to the installation identity, the product version, the model's configuration (endpoint,
+writer) bound to the installation identity, the model's configuration (endpoint,
 protocol, model id, deployment identity) and a digest of its credential salted with the installation
 identity, never the credential. At the next start a record whose whole binding still holds restores
 the model as activated WITHOUT any request to a model (startup still loads no model, 2026-11-13);
 only the basic-chat proof is restored, so a tool-calling proof is never claimed from the record: the
 Workbench proves tool calling lazily at first use of the activated model, as before, and the proof
-already stored with the configuration keeps its own configuration fingerprint. Any mismatch (first
-start, product update, changed endpoint, model or credential) discards the
-record and the model is inactive until a person activates it again; so does Deactivate and a failed
+already stored with the configuration keeps its own configuration fingerprint. An update keeps the
+record and only restamps the product version it carries (owner decision 2026-12-18); a model that
+fails after an update is discarded by that proven failure. Any mismatch (first start, changed
+endpoint, model or credential) discards the record and the model is inactive until a person activates it again; so does Deactivate and a failed
 check that invalidated the observation. Saving the configuration again keeps every activation whose
 per-model binding and credential are unchanged and discards only the models whose binding changed or
 that were removed (only the basic-chat proof is carried, never a feature proof). Evidence is `gateway.activation.persistence`: a count of
 restored records and a count discarded per closed reason (`first-start`, `unreadable`, `format-changed`,
-`foreign-installation`, `product-changed`, `configuration-changed`, `credential-changed`, `deactivated`,
+`foreign-installation`, `configuration-changed`, `credential-changed`, `deactivated`,
 `invalidated`, `capacity`). The record stores at most 512 activations (exactly what a restart reads back; the
 rest is counted under `capacity`), and a change that failed midway persists what it removed but never what it
 added. The credential is stored as a per-installation scrypt derivation, never a plain hash, and a

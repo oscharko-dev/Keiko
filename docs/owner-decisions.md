@@ -6,18 +6,25 @@ content changes. Read the matching entry before you change that area. Where an A
 ADR is the architectural record; this page keeps the binding detail agents previously found in
 AGENTS.md.
 
-## Model activation (2026-11-28)
+## Model activation (2026-11-28, amended 2026-12-18)
 
 Verbatim (German): "eigentlich ist es so gewollt, dass die aktivierten Modelle sich gemerkt werden
 und nur beim Erststart oder wenn irgendein Update durchgeführt wurde, wo es sich nicht verhindern
 lässt, die Modelle wieder aktiviert werden müssen. Also eigentlich sollte sich Keiko einmal
 aktivierte Modelle merken."
 
+Amendment 2026-12-18, verbatim (German): "wenn der Erststart erfolgt ist und die Models hinterlegt
+sind, muss sichergestellt werden, dass Keiko das nicht mehr vergisst, wenn neu gestartet wird, der
+Browser gewechselt wird oder sonstige Dinge passieren. Außer natürlich, wenn neu installiert wird,
+also komplett weggeschmissen wird alles."
+
 Binding rules: Keiko remembers a model a person activated in Settings > Models (or the Coding
-Workbench notice). The record is bound to the installation, the product version and the model's
-configuration and credential digest, and is restored at the next start without sending any request
-(startup loads no model). Only a first start, a product update, a changed endpoint, model or
-credential of that model (a configuration saved again keeps every unchanged model), Deactivate, or a proven failure of the model discards it and requires a new activation.
+Workbench notice). The record is bound to the installation and the model's configuration and
+credential digest, and is restored at the next start without sending any request (startup loads no
+model). An update keeps it. Only a first start (a new installation), a changed endpoint, model or
+credential of that model (a configuration saved again keeps every unchanged model), Deactivate, or a
+proven failure of the model discards it and requires a new activation; a failure after an update
+shows the calm activation hint, never an alarm.
 A tool-calling proof is never inferred from the record. Activation stays the person's act: Keiko
 never activates a model by itself. Amends ADR-0171 D2.
 

@@ -259,8 +259,9 @@ an inference request only to a model a person activated (#4351, owner decision 2
 activation, product decision 2026-11-16): a check loads the model, which on a shared gateway evicts
 a model somebody else is using. Startup checks no chat model and starts no tool-calling proof; every
 chat model is inactive until the person activates it in Settings > Models (per model or "Activate all"),
-and that activation is its readiness check; it is then remembered across restarts until a first start,
-a product update or a changed connection discards it (owner decision 2026-11-28). Saving the configuration again deactivates only the models whose connection or credential
+and that activation is its readiness check; it is then remembered across restarts and updates until a
+new installation, a changed connection, Deactivate or a proven failure discards it (owner decisions
+2026-11-28 and 2026-12-18). Saving the configuration again deactivates only the models whose connection or credential
 changed or that were removed, and the person can deactivate an activated model there again (Deactivate,
 `POST /api/gateway/readiness/deactivation`): that sends nothing to the provider, the model leaves the
 Chat picker and is refused until it is activated anew, and a deactivation while that model's check

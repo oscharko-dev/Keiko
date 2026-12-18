@@ -16,7 +16,8 @@ import { readOwnerPrivateFile } from "./ownerPrivateStateFile.js";
 import { savePrivateJson } from "./private-json.js";
 
 /**
- * Remembers which chat models a person activated (ADR-0171 D2, amended 2026-11-28, owner decision).
+ * Remembers which chat models a person activated (ADR-0171 D2, owner decisions 2026-11-28 and
+ * 2026-12-18).
  *
  * An activation is the model's basic-chat readiness proof. It used to live in the server process
  * only, so every restart cost every person a re-activation. This module keeps the fact in a private
@@ -24,12 +25,13 @@ import { savePrivateJson } from "./private-json.js";
  * (startup loads no model): the record is trusted only while its whole binding still holds.
  *
  *  - the installation: the record carries a digest of this installation's identity;
- *  - the product: the record carries the product version it was made under, so an update discards
- *    every record, because an update can change what a model needs to answer;
  *  - the configuration of the model: a digest of its endpoint, provider protocol and model id;
  *  - the credential: a digest salted with the installation identity, never the credential itself.
  *
  * Any mismatch discards the record and the model is inactive until a person activates it again.
+ * An update keeps the record (owner decision 2026-12-18: only a new installation forgets): the
+ * product version it carries is only restamped, and a model that fails after an update is discarded
+ * by its proven failure like at any other time.
  * The file holds digests and times only: no credential, endpoint, model id or path.
  */
 
@@ -83,7 +85,6 @@ export const ACTIVATION_DISCARD_REASONS = [
   "format-changed",
   "capacity",
   "foreign-installation",
-  "product-changed",
   "configuration-changed",
   "credential-changed",
   "deactivated",
@@ -434,6 +435,10 @@ class FileModelActivationMemory implements ModelActivationMemory {
       // A valid record that only carries dropped entries is never withdrawn; it stays pending.
       this.droppedOnly = this.onlyReaderDropped(outcome, counts);
       if (!this.droppedOnly) this.withdrawRecord(entries, new Map(), correlationId);
+    } else if (!invalidates && this.fromOtherVersion(outcome)) {
+      // An update keeps the activations; the record only takes the new version. A failed restamp
+      // changes nothing the next start needs, so it is reported and never withdraws the record.
+      this.write(entries, correlationId);
     }
     return restored.map(({ entry, provider }) => ({
       modelId: provider.modelId,
@@ -676,13 +681,16 @@ class FileModelActivationMemory implements ModelActivationMemory {
     }
   }
 
+  private fromOtherVersion(outcome: ReadOutcome): boolean {
+    return outcome.kind === "file" && outcome.file.productVersion !== this.options.productVersion;
+  }
+
   /** Whether the only reasons to rewrite are entries the reader dropped from a current record. */
   private onlyReaderDropped(
     outcome: ReadOutcome,
     counts: ReadonlyMap<ActivationDiscardReason, number>,
   ): boolean {
-    if (outcome.kind !== "file" || outcome.file.productVersion !== this.options.productVersion)
-      return false;
+    if (outcome.kind !== "file") return false;
     return [...counts.keys()].every((reason) => reason === "unreadable" || reason === "capacity");
   }
 
@@ -701,11 +709,6 @@ class FileModelActivationMemory implements ModelActivationMemory {
       [];
     if (outcome.kind === "none") counts.set("first-start", 0);
     else if (outcome.kind !== "file") counts.set(outcome.kind, outcome.entries);
-    else if (outcome.file.productVersion !== this.options.productVersion)
-      counts.set(
-        "product-changed",
-        outcome.file.entries.length + outcome.file.malformed + outcome.file.overflow,
-      );
     else {
       for (const entry of outcome.file.entries) {
         const { reason, provider } = this.verdict(entry, providers);

@@ -26965,7 +26965,6 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "format-changed",
           "capacity",
           "foreign-installation",
-          "product-changed",
           "configuration-changed",
           "credential-changed",
           "deactivated",
