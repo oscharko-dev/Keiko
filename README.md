@@ -58,7 +58,7 @@ The Coding Workbench runs [OpenCode](https://opencode.ai) under tighter limits t
 - The run's shell writes only inside the opened folder and the run's own working area.
 - Below **Full access** the run's shell has no internet connection. The model and Keiko's governed tools are reached through Keiko.
 - In **Ask for approval**, the mode a new installation starts in, edits, shell commands and new task worktrees wait for a person's approval.
-- `git commit`, `git push` and `gh pr create` typed into a shell are refused in every mode. Delivery goes through Keiko's governed tools.
+- `git commit`, `git push` and `gh pr create` typed into a shell are refused in every mode. Delivery goes through Keiko's governed tools. A script can still write local Git history; see the limits.
 - On macOS the run's shell cannot read `.env` files, the account's SSH keys, its AWS credentials, Git's stored credentials, the Keychain or the clipboard.
 
 Each macOS statement and its test: [the macOS coding boundary](https://github.com/oscharko-dev/Keiko/blob/dev/docs/coding-runtime/macos-native-boundary.md). The boundary on every platform: [security boundaries](https://github.com/oscharko-dev/Keiko/blob/dev/docs/security-and-audit-boundaries.md#coding-run-confinement).
@@ -96,7 +96,7 @@ Issues and Discussions are public. Leave out keys, passwords, customer data, int
 ## Platforms and limits
 
 - **macOS** (Apple silicon and Intel) and **Windows x64** are supported. **Linux x64** is a [community tier](https://github.com/oscharko-dev/Keiko/blob/dev/docs/adr/ADR-0183-linux-desktop-community-tier.md): new features that depend on the operating system may not reach it.
-- At **Full access** a coding run can use the internet, so project content can leave the computer. Further limits: [security boundaries](https://github.com/oscharko-dev/Keiko/blob/dev/docs/security-and-audit-boundaries.md#known-limits).
+- At **Full access** a coding run on macOS can use the internet, so project content can leave the computer. On Windows the run reaches only Keiko's own local routes. Further limits: [security boundaries](https://github.com/oscharko-dev/Keiko/blob/dev/docs/security-and-audit-boundaries.md#known-limits).
 - Coding on a Mac needs Git, which the Xcode Command Line Tools provide.
 - Keiko serves one person on their own computer. It is not a hosted service.
 
