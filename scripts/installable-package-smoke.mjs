@@ -2895,6 +2895,28 @@ async function assertUiLaunchFolderNotPreselected(baseUrl, tmp, uiFetch) {
   }
 }
 
+/**
+ * Without an operator value the installed product offers memory exactly when the release offers
+ * MemoriaViva, through the one decision `isMemoriaVivaOffered()` (#4846).
+ */
+async function assertInstalledMemoryDefault(baseUrl, uiFetch) {
+  const res = await uiFetch(`${baseUrl}/api/memory/enablement`);
+  if (!res.ok) {
+    throw smokeGateFailure(
+      `keiko ui GET /api/memory/enablement exited with HTTP ${String(res.status)}`,
+    );
+  }
+  const state = await res.json();
+  // Loaded here only: staging a release root must not need the built workspace packages.
+  const { isMemoriaVivaOffered } = await import("@oscharko-dev/keiko-contracts/bff-wire");
+  const expected = isMemoriaVivaOffered() ? "on" : "off";
+  if (state?.operator !== expected || (expected === "off" && state.effective !== false)) {
+    throw smokeGateFailure(
+      `keiko ui memory default is operator=${String(state?.operator)} effective=${String(state?.effective)}, expected operator=${expected}`,
+    );
+  }
+}
+
 /** Proves the product API refuses an unpaired request, then pairs like the launcher. */
 async function pairedSmokeFetch(baseUrl, pairingSecret, mintAttestation) {
   const unpaired = await unpairedRefusalProblem(baseUrl, "/api/projects");
@@ -2953,6 +2975,7 @@ export async function assertPackagedUi(tmp) {
     await waitForHealth(baseUrl, child, stdoutChunks, stderrChunks);
     const uiFetch = await pairedSmokeFetch(baseUrl, pairingSecret, mintAttestation);
     await assertUiLaunchFolderNotPreselected(baseUrl, tmp, uiFetch);
+    await assertInstalledMemoryDefault(baseUrl, uiFetch);
     await assertQiRouteReachable(baseUrl, uiFetch);
     await assertRepositoryPickerSearchRebasesNestedRepo(baseUrl, tmp, uiFetch);
     const home = await globalThis.fetch(`${baseUrl}/`);
