@@ -3714,6 +3714,7 @@
     "keiko-ui/app/components/desktop/windows/chatWindowActivity",
     "keiko-ui/app/components/desktop/windows/connectionUtils",
     "keiko-ui/app/components/desktop/windows/descriptor-meta",
+    "keiko-ui/app/components/desktop/windows/interfaceOffer",
     "keiko-ui/app/components/desktop/windows/listedRegistration",
     "keiko-ui/app/components/desktop/windows/managedTaskWorktreePath",
     "keiko-ui/app/components/desktop/windows/startingProjectRoot",
