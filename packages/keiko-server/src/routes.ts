@@ -470,10 +470,7 @@ import { GIT_CHANGE_ROUTE_GROUP } from "./gitChangeRoutes.js";
 import { handleDownloadSupportReport } from "./support-report-download.js";
 import { handleCreateSupportReport } from "./support-report-routes.js";
 import { handleClientDiagnosticIngest } from "./client-diagnostics-routes.js";
-import {
-  handleGetCodingModelChoice,
-  handlePutCodingModelChoice,
-} from "./coding-model-choice-handlers.js";
+import { handleGetCodingModelChoice, handlePutCodingModelChoice } from "./model-choice-handlers.js";
 
 // A route handler returns the HTTP status and the JSON body to serialize, or STREAMING when it has
 // written directly to the ServerResponse (SSE) and the server must not write a JSON body.

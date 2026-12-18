@@ -119,6 +119,10 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 
 ## Stability notes
 
+- 1.6.0: CLI entrypoints and root exports are unchanged. The server adds the authenticated route
+  `GET`/`PUT /api/coding-workbench/model-choice`, which keeps the Coding Workbench's model choice
+  across restarts, browsers and updates; a new Chat without an explicit model starts with the chat
+  model the person used last (#4849).
 - 1.5.19: CLI entrypoints are unchanged. `@oscharko-dev/keiko-contracts/bff-wire` adds
   `isMemoriaVivaOffered()`, the one decision whether the release offers MemoriaViva (#4846), and the
   workspace refusal reason `keiko-data-folder` (#4847). The internal contracts leaf

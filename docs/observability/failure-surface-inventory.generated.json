@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ded833b4b2fb60820a2af821fa7d544ce26c8852c1293a9483ecc93120b01ea9"
+    "catalogDigest": "09e52ef453dd555e70d4c30189e1164b29c6ba79d2ed968f2f70855d773f8f12"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -321,7 +321,6 @@
         "chat.request.compatibility-retry",
         "chat.request.dispatch",
         "chat.response.streamed",
-        "coding.model-choice.persistence",
         "embedding.batch.array-unsupported",
         "embedding.batch.degrade-inconclusive",
         "embedding.batch.degrade-skipped",
@@ -362,6 +361,7 @@
         "gateway.instance.reused",
         "gateway.instance.unavailable",
         "gateway.log.sink-failed",
+        "gateway.model-choice.persistence",
         "gateway.prompt.admission",
         "gateway.prompt.admission-failed",
         "gateway.prompt.counter-cooldown",
@@ -2405,9 +2405,6 @@
     "coding-workbench.stream-multiplex.opened.line": [
       "packages/keiko-server/src/coding-runtime/codingRuntimeBff.parallel.integration.test.ts"
     ],
-    "coding.model-choice.persistence.line": [
-      "packages/keiko-server/src/coding-model-choice.test.ts"
-    ],
     "command.terminated.line": [
       "packages/keiko-server/src/process-log-sink.activity-log-proof.test.ts"
     ],
@@ -2697,6 +2694,7 @@
     "gateway.log.sink-failed.emitted-line": [
       "packages/keiko-model-gateway/src/observability.test.ts"
     ],
+    "gateway.model-choice.persistence.line": ["packages/keiko-server/src/model-choice.test.ts"],
     "gateway.prompt.admission.bounds": [
       "packages/keiko-model-gateway/src/gateway-prompt-admission.test.ts",
       "packages/keiko-model-gateway/src/gateway.test.ts",

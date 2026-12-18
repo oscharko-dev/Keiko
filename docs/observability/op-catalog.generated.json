@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ded833b4b2fb60820a2af821fa7d544ce26c8852c1293a9483ecc93120b01ea9",
+    "catalogDigest": "09e52ef453dd555e70d4c30189e1164b29c6ba79d2ed968f2f70855d773f8f12",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -23127,46 +23127,6 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
-        "op": "coding.model-choice.persistence",
-        "category": "gateway",
-        "owner": "keiko-server",
-        "emitter": "coding-model-choice.logChoice",
-        "fields": {
-          "completeness": {
-            "type": "string",
-            "dataClass": "completeness-state",
-            "required": true
-          },
-          "loss": {
-            "type": "string",
-            "dataClass": "loss-state",
-            "required": true
-          },
-          "action": {
-            "type": "string",
-            "dataClass": "closed-enum",
-            "required": true,
-            "values": ["read", "write"]
-          },
-          "outcome": {
-            "type": "string",
-            "dataClass": "closed-enum",
-            "required": true,
-            "values": ["saved", "restored", "none", "not-configured", "unreadable", "failed"]
-          }
-        },
-        "causal": "correlation",
-        "lifecycle": "state",
-        "analyzerProjection": "timeline",
-        "failureClasses": ["gateway-readiness"],
-        "proofIds": ["coding.model-choice.persistence.line"],
-        "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-model-choice.ts:45",
-        "emitterSites": ["packages/keiko-server/src/coding-model-choice.ts:106"]
-      },
-      {
-        "contractKind": "activity-log-operation",
-        "schemaVersion": 1,
         "op": "command.terminated",
         "category": "diagnostic",
         "owner": "keiko-server",
@@ -29369,6 +29329,52 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/observability.ts:152",
         "emitterSites": ["packages/keiko-model-gateway/src/observability.ts:212"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "gateway.model-choice.persistence",
+        "category": "gateway",
+        "owner": "keiko-server",
+        "emitter": "model-choice.logChoice",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "surface": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["coding-workbench", "chat"]
+          },
+          "action": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["read", "write"]
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["saved", "restored", "none", "not-configured", "unreadable", "failed"]
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["gateway-readiness"],
+        "proofIds": ["gateway.model-choice.persistence.line"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/model-choice.ts:52",
+        "emitterSites": ["packages/keiko-server/src/model-choice.ts:128"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -70980,9 +70986,9 @@
         "requiredLifecycleOperations": {
           "start": ["gateway.readiness.automatic.started", "gateway.readiness.started"],
           "state": [
-            "coding.model-choice.persistence",
             "gateway.activation.persistence",
             "gateway.conversation.admission",
+            "gateway.model-choice.persistence",
             "gateway.readiness.automatic.joined",
             "gateway.readiness.automatic.withheld",
             "gateway.readiness.busy-retained",
@@ -70995,9 +71001,9 @@
           "loss": []
         },
         "requiredCausalOperations": [
-          "coding.model-choice.persistence",
           "gateway.activation.persistence",
           "gateway.conversation.admission",
+          "gateway.model-choice.persistence",
           "gateway.readiness.automatic.completed",
           "gateway.readiness.automatic.joined",
           "gateway.readiness.automatic.started",
@@ -71011,9 +71017,9 @@
         ],
         "requiredLossOperations": [],
         "requiredProofOperations": [
-          "coding.model-choice.persistence",
           "gateway.activation.persistence",
           "gateway.conversation.admission",
+          "gateway.model-choice.persistence",
           "gateway.readiness.automatic.completed",
           "gateway.readiness.automatic.joined",
           "gateway.readiness.automatic.started",
@@ -71027,9 +71033,9 @@
         ],
         "requiredReplayProofIds": [],
         "requiredResourceOperations": [
-          "coding.model-choice.persistence",
           "gateway.activation.persistence",
           "gateway.conversation.admission",
+          "gateway.model-choice.persistence",
           "gateway.readiness.automatic.completed",
           "gateway.readiness.automatic.joined",
           "gateway.readiness.automatic.started",
@@ -110792,9 +110798,9 @@
           "lifecycleOperations": {
             "start": ["gateway.readiness.automatic.started", "gateway.readiness.started"],
             "state": [
-              "coding.model-choice.persistence",
               "gateway.activation.persistence",
               "gateway.conversation.admission",
+              "gateway.model-choice.persistence",
               "gateway.readiness.automatic.joined",
               "gateway.readiness.automatic.withheld",
               "gateway.readiness.busy-retained",
@@ -110808,15 +110814,15 @@
           },
           "causalEdges": [
             {
-              "op": "coding.model-choice.persistence",
-              "mode": "correlation"
-            },
-            {
               "op": "gateway.activation.persistence",
               "mode": "correlation"
             },
             {
               "op": "gateway.conversation.admission",
+              "mode": "correlation"
+            },
+            {
+              "op": "gateway.model-choice.persistence",
               "mode": "correlation"
             },
             {
@@ -110862,9 +110868,9 @@
           ],
           "lossSignals": [],
           "resourceSignals": [
-            "coding.model-choice.persistence",
             "gateway.activation.persistence",
             "gateway.conversation.admission",
+            "gateway.model-choice.persistence",
             "gateway.readiness.automatic.completed",
             "gateway.readiness.automatic.joined",
             "gateway.readiness.automatic.started",
@@ -110878,36 +110884,6 @@
           ],
           "replayReferences": [],
           "operations": [
-            {
-              "op": "coding.model-choice.persistence",
-              "owner": "keiko-server",
-              "category": "gateway",
-              "lifecycle": "state",
-              "causal": "correlation",
-              "analyzerProjection": "timeline",
-              "safeContextFields": [
-                {
-                  "name": "action",
-                  "type": "string",
-                  "dataClass": "closed-enum",
-                  "required": true
-                },
-                {
-                  "name": "outcome",
-                  "type": "string",
-                  "dataClass": "closed-enum",
-                  "required": true
-                }
-              ],
-              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
-              "frameCauseEvidence": {
-                "frames": false,
-                "causeChain": false
-              },
-              "proofIds": ["coding.model-choice.persistence.line"],
-              "replayReferences": [],
-              "missingObligations": []
-            },
             {
               "op": "gateway.activation.persistence",
               "owner": "keiko-server",
@@ -110983,6 +110959,42 @@
                 "causeChain": false
               },
               "proofIds": ["gateway.conversation.admission.line"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "gateway.model-choice.persistence",
+              "owner": "keiko-server",
+              "category": "gateway",
+              "lifecycle": "state",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "action",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "surface",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["gateway.model-choice.persistence.line"],
               "replayReferences": [],
               "missingObligations": []
             },
@@ -143735,7 +143747,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1935",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1962",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -143764,13 +143776,6 @@
       "op": "<dynamic>",
       "category": "diagnostic",
       "site": "packages/keiko-server/src/coding-app-session/launcherSecretChannel.ts:228",
-      "sourceKind": "diagnostic-operation",
-      "package": "keiko-server"
-    },
-    {
-      "op": "<dynamic>",
-      "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-model-choice.ts:122",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144123,6 +144128,13 @@
       "op": "<dynamic>",
       "category": "diagnostic",
       "site": "packages/keiko-server/src/model-activation-memory.ts:359",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "<dynamic>",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/model-choice.ts:144",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144615,7 +144627,7 @@
     {
       "op": "chat.compaction.summary.scheduled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2321",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2361",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144745,7 +144757,7 @@
     {
       "op": "chat.memory.auto-maintenance",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1503",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1530",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146564,19 +146576,6 @@
       "package": "keiko-server"
     },
     {
-      "op": "coding.model-choice.identity",
-      "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-model-choice-handlers.ts:34",
-      "sourceKind": "diagnostic-operation",
-      "package": "keiko-server"
-    },
-    {
-      "op": "coding.model-choice.persistence",
-      "category": "gateway",
-      "site": "packages/keiko-server/src/coding-model-choice.ts:48",
-      "package": "keiko-server"
-    },
-    {
       "op": "coding.runtime.discover",
       "category": "diagnostic",
       "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:364",
@@ -147143,6 +147142,19 @@
       "op": "gateway.instance.unavailable",
       "category": "gateway",
       "site": "packages/keiko-server/src/gateway-instance-cache.ts:155",
+      "package": "keiko-server"
+    },
+    {
+      "op": "gateway.model-choice.identity",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/model-choice-handlers.ts:44",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "gateway.model-choice.persistence",
+      "category": "gateway",
+      "site": "packages/keiko-server/src/model-choice.ts:55",
       "package": "keiko-server"
     },
     {
@@ -148008,7 +148020,7 @@
     {
       "op": "health.model-speed.thresholds-invalid",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/routes.ts:575",
+      "site": "packages/keiko-server/src/routes.ts:572",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -150121,8 +150133,6 @@
     "coding-workbench.stream-multiplex.opened",
     "coding.jira-pod.audit",
     "coding.jira-pod.catalog-cleanup",
-    "coding.model-choice.identity",
-    "coding.model-choice.persistence",
     "coding.runtime.discover",
     "coding.runtime.native-helper",
     "command.terminated",
@@ -150257,6 +150267,8 @@
     "gateway.instance.reused",
     "gateway.instance.unavailable",
     "gateway.log.sink-failed",
+    "gateway.model-choice.identity",
+    "gateway.model-choice.persistence",
     "gateway.prompt.admission",
     "gateway.prompt.admission-failed",
     "gateway.prompt.counter-cooldown",

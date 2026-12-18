@@ -33115,9 +33115,9 @@
       "lifecycleOperations": {
         "start": ["gateway.readiness.automatic.started", "gateway.readiness.started"],
         "state": [
-          "coding.model-choice.persistence",
           "gateway.activation.persistence",
           "gateway.conversation.admission",
+          "gateway.model-choice.persistence",
           "gateway.readiness.automatic.joined",
           "gateway.readiness.automatic.withheld",
           "gateway.readiness.busy-retained",
@@ -33131,15 +33131,15 @@
       },
       "causalEdges": [
         {
-          "op": "coding.model-choice.persistence",
-          "mode": "correlation"
-        },
-        {
           "op": "gateway.activation.persistence",
           "mode": "correlation"
         },
         {
           "op": "gateway.conversation.admission",
+          "mode": "correlation"
+        },
+        {
+          "op": "gateway.model-choice.persistence",
           "mode": "correlation"
         },
         {
@@ -33185,9 +33185,9 @@
       ],
       "lossSignals": [],
       "resourceSignals": [
-        "coding.model-choice.persistence",
         "gateway.activation.persistence",
         "gateway.conversation.admission",
+        "gateway.model-choice.persistence",
         "gateway.readiness.automatic.completed",
         "gateway.readiness.automatic.joined",
         "gateway.readiness.automatic.started",
@@ -33201,36 +33201,6 @@
       ],
       "replayReferences": [],
       "operations": [
-        {
-          "op": "coding.model-choice.persistence",
-          "owner": "keiko-server",
-          "category": "gateway",
-          "lifecycle": "state",
-          "causal": "correlation",
-          "analyzerProjection": "timeline",
-          "safeContextFields": [
-            {
-              "name": "action",
-              "type": "string",
-              "dataClass": "closed-enum",
-              "required": true
-            },
-            {
-              "name": "outcome",
-              "type": "string",
-              "dataClass": "closed-enum",
-              "required": true
-            }
-          ],
-          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
-          "frameCauseEvidence": {
-            "frames": false,
-            "causeChain": false
-          },
-          "proofIds": ["coding.model-choice.persistence.line"],
-          "replayReferences": [],
-          "missingObligations": []
-        },
         {
           "op": "gateway.activation.persistence",
           "owner": "keiko-server",
@@ -33306,6 +33276,42 @@
             "causeChain": false
           },
           "proofIds": ["gateway.conversation.admission.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "gateway.model-choice.persistence",
+          "owner": "keiko-server",
+          "category": "gateway",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "action",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "surface",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["gateway.model-choice.persistence.line"],
           "replayReferences": [],
           "missingObligations": []
         },

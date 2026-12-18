@@ -1794,20 +1794,31 @@ current configuration generation, or an explicit Settings check passed (a startu
 use). Operator procedure:
 [`docs/troubleshooting/model-does-not-call-tools.md`](../troubleshooting/model-does-not-call-tools.md).
 
-### The Coding Workbench's model choice (#4849)
+### The model choices of the Coding Workbench and Chat (#4849)
 
-The model a person picks in the Coding Workbench is kept by the server
-(`GET`/`PUT /api/coding-workbench/model-choice`), in `coding-model-choice.json` beside
-`keiko.config.json`, so a restart, another browser, another port or an update still offers it; only
-a new installation forgets it (owner decision 2026-12-18). The file holds a digest of the model id
-salted with the installation identity, never the id; a read gives back the configured model whose
-digest matches, so a model that left the configuration resolves to no choice and the Workbench's
-default stands until it returns. Only a person's explicit pick is saved, never an elected default,
-and only a configured model is accepted (404 otherwise). A choice an older Keiko kept in the
-browser (`keiko.codingWorkbench.model`) is handed to the server once and then removed from the
-browser. `coding.model-choice.persistence` records each read and write with a closed `action`
-(`read`, `write`) and `outcome` (`saved`, `restored`, `none`, `not-configured`, `unreadable`,
-`failed`), body-free; a failed file read or write also leaves a redacted operator diagnostic.
+The server keeps the model a person chose, so a restart, another browser, another port or an update
+still offers it; only a new installation forgets it (owner decision 2026-12-18). Each surface has
+its own file beside `keiko.config.json`: `coding-model-choice.json` for the Coding Workbench
+(`GET`/`PUT /api/coding-workbench/model-choice`) and `chat-model-choice.json` for the default model
+of a new Chat. A file holds a digest of the model id salted with the surface and the installation
+identity, never the id; a read gives back the configured model whose digest matches, so a model that
+left the configuration resolves to no choice and the elected default stands until it returns.
+
+- Coding Workbench: only a person's explicit pick is saved, never an elected default, and only a
+  configured model is accepted (404 otherwise). A choice an older Keiko kept in the browser
+  (`keiko.codingWorkbench.model`) is handed to the server once and then removed from the browser.
+- Chat: the chat model of a Chat created with an explicit model, and of every completed turn, is
+  remembered; a special-purpose (OCR) model is not, while a general chat model is configured, so an
+  OCR Chat never replaces the person's general pick. A new Chat without an explicit model starts
+  with the remembered model while it is configured and conversation-ready, ahead of the configured
+  default model, and never when it sits in a worse conversation-default rank tier than the elected
+  default. An unchanged choice is not written again; a lost or replaced record is written at the
+  next turn.
+
+`gateway.model-choice.persistence` records each read and write with a closed `surface`
+(`coding-workbench`, `chat`), `action` (`read`, `write`) and `outcome` (`saved`, `restored`, `none`,
+`not-configured`, `unreadable`, `failed`), body-free; a failed file read or write also leaves a
+redacted operator diagnostic.
 
 ## Chat scope, context selection and gateway admission
 

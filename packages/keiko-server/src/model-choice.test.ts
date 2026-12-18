@@ -1,14 +1,12 @@
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CODING_MODEL_CHOICE_FILE } from "./coding-model-choice.js";
-import {
-  handleGetCodingModelChoice,
-  handlePutCodingModelChoice,
-} from "./coding-model-choice-handlers.js";
+import { MODEL_CHOICE_FILES } from "./model-choice.js";
+import { handleGetCodingModelChoice, handlePutCodingModelChoice } from "./model-choice-handlers.js";
+import { handleCreateDesktopChat } from "./chat-handlers.js";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "./deps.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import type { RouteContext } from "./routes.js";
@@ -92,7 +90,7 @@ describe("the coding model choice across restarts and browsers (#4849)", () => {
     expect(saved).toMatchObject({ status: 200, body: { modelId: "chat-b" } });
     const second = await restart(first);
     expect(choiceOf(second)).toBe("chat-b");
-    const record = readFileSync(join(dir, CODING_MODEL_CHOICE_FILE), "utf8");
+    const record = readFileSync(join(dir, MODEL_CHOICE_FILES["coding-workbench"]), "utf8");
     expect(record).not.toContain("chat-b");
     expect(record).not.toContain("127.0.0.1");
   });
@@ -121,7 +119,7 @@ describe("the coding model choice across restarts and browsers (#4849)", () => {
 
   it("reads an unreadable record as no choice", () => {
     const deps = start();
-    writeFileSync(join(dir, CODING_MODEL_CHOICE_FILE), "{not json", { mode: 0o600 });
+    writeFileSync(join(dir, MODEL_CHOICE_FILES["coding-workbench"]), "{not json", { mode: 0o600 });
     expect(choiceOf(deps)).toBeNull();
   });
 
@@ -131,18 +129,121 @@ describe("the coding model choice across restarts and browsers (#4849)", () => {
     const deps = start();
     await handlePutCodingModelChoice(context("PUT", { modelId: "chat-a" }), deps);
     expect(choiceOf(deps)).toBe("chat-a");
-    const lines = sink.events.filter((event) => event.op === "coding.model-choice.persistence");
-    expect(lines.map((line) => [line.extra?.action, line.extra?.outcome])).toEqual([
-      ["write", "saved"],
-      ["read", "restored"],
+    const lines = sink.events.filter((event) => event.op === "gateway.model-choice.persistence");
+    expect(
+      lines.map((line) => [line.extra?.surface, line.extra?.action, line.extra?.outcome]),
+    ).toEqual([
+      ["coding-workbench", "write", "saved"],
+      ["coding-workbench", "read", "restored"],
     ]);
     expect(lines.every((line) => line.correlationId === "corr-model-choice")).toBe(true);
     expect(JSON.stringify(lines)).not.toContain("chat-a");
     const restored = lines[1];
     if (restored === undefined) throw new TypeError("No read line was recorded");
     expectActivityLogProof(
-      "coding.model-choice.persistence.line",
+      "gateway.model-choice.persistence.line",
       formatActivityLogProofLine(restored),
     );
+  });
+  function activate(deps: UiHandlerDeps, ...models: string[]): void {
+    const holder = deps.gatewayConfig;
+    if (holder === undefined) throw new TypeError("Expected the gateway holder.");
+    for (const model of models)
+      holder.recordVerifiedCapability(
+        model,
+        { conversationReady: true },
+        new Date().toISOString(),
+        holder.generation(),
+      );
+  }
+
+  async function newChatModel(deps: UiHandlerDeps, modelId?: string): Promise<unknown> {
+    const project = join(dir, "project");
+    mkdirSync(project, { recursive: true });
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+    try {
+      const created = await handleCreateDesktopChat(
+        context("POST", modelId === undefined ? {} : { modelId }),
+        deps,
+      );
+      expect(created.status).toBe(201);
+      return (created.body as { chat: { selectedModel: unknown } }).chat.selectedModel;
+    } finally {
+      cwd.mockRestore();
+    }
+  }
+
+  it("starts a new Chat after a restart with the chat model the person picked last", async () => {
+    const first = start();
+    activate(first, "chat-a", "chat-b");
+    const elected = await newChatModel(first);
+    const other = elected === "chat-a" ? "chat-b" : "chat-a";
+    expect(await newChatModel(first, other)).toBe(other);
+    // A restart is a fresh browser too: nothing but the server carries the pick.
+    const second = await restart(first);
+    expect(await newChatModel(second)).toBe(other);
+    const record = readFileSync(join(dir, MODEL_CHOICE_FILES.chat), "utf8");
+    expect(record).not.toContain(other);
+  });
+
+  it("elects the default for a new Chat when the picked chat model is no longer activated", async () => {
+    const first = start();
+    activate(first, "chat-a", "chat-b");
+    const elected = await newChatModel(first);
+    const other = elected === "chat-a" ? "chat-b" : "chat-a";
+    await newChatModel(first, other);
+    const second = await restart(first);
+    second.gatewayConfig?.clearVerifiedCapability(other, second.gatewayConfig.generation(), {
+      cause: "deactivated",
+      correlationId: "corr-deactivate",
+    });
+    expect(await newChatModel(second)).toBe(elected);
+  });
+
+  it("never lets a remembered special-purpose model capture the default of a new Chat", async () => {
+    const withOcr = {
+      ...env,
+      KEIKO_MODEL_DOTSOCR_API_KEY: "sk-test-choice-credential-ocr",
+      KEIKO_MODEL_DOTSOCR_BASE_URL: "http://127.0.0.1:41996/v1",
+    };
+    const first = start(withOcr);
+    activate(first, "chat-a", "chat-b", "dotsocr");
+    const elected = await newChatModel(first);
+    expect(elected).not.toBe("dotsocr");
+    // An explicit OCR Chat is honoured for that Chat but never becomes the general default.
+    expect(await newChatModel(first, "dotsocr")).toBe("dotsocr");
+    const second = await restart(first, withOcr);
+    activate(second, "chat-a", "chat-b", "dotsocr");
+    expect(await newChatModel(second)).toBe(elected);
+  });
+
+  it("keeps the general chat pick when the person opens a special-purpose Chat", async () => {
+    const withOcr = {
+      ...env,
+      KEIKO_MODEL_DOTSOCR_API_KEY: "sk-test-choice-credential-ocr",
+      KEIKO_MODEL_DOTSOCR_BASE_URL: "http://127.0.0.1:41996/v1",
+    };
+    const first = start(withOcr);
+    activate(first, "chat-a", "chat-b", "dotsocr");
+    const elected = await newChatModel(first);
+    const other = elected === "chat-a" ? "chat-b" : "chat-a";
+    await newChatModel(first, other);
+    await newChatModel(first, "dotsocr");
+    const second = await restart(first, withOcr);
+    activate(second, "chat-a", "chat-b", "dotsocr");
+    expect(await newChatModel(second)).toBe(other);
+  });
+
+  it("writes a lost chat record again instead of skipping the unchanged pick", async () => {
+    const first = start();
+    activate(first, "chat-a", "chat-b");
+    const elected = await newChatModel(first);
+    const other = elected === "chat-a" ? "chat-b" : "chat-a";
+    await newChatModel(first, other);
+    rmSync(join(dir, MODEL_CHOICE_FILES.chat));
+    expect(await newChatModel(first)).toBe(elected);
+    await newChatModel(first, other);
+    const second = await restart(first);
+    expect(await newChatModel(second)).toBe(other);
   });
 });

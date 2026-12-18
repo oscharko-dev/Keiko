@@ -14,22 +14,29 @@ import { readOwnerPrivateFile } from "./ownerPrivateStateFile.js";
 import { savePrivateJson } from "./private-json.js";
 
 /**
- * Remembers the coding model a person chose last in the Coding Workbench (#4849, owner decision
- * 2026-12-18: once set up, Keiko forgets a model choice only with a new installation, never with a
- * restart, another browser, another port or an update).
+ * Remembers the model a person chose last, per surface: the Coding Workbench's model and the model
+ * a new Chat starts with (#4849, owner decision 2026-12-18: once set up, Keiko forgets a model choice
+ * only with a new installation, never with a restart, another browser, another port or an update).
  *
- * The choice used to live in one browser's storage, so a second browser, a new port or a cleared
- * profile lost it. It now lives in a private file beside `keiko.config.json`. Like the record of
- * activated models, the file names no model: it holds a digest of the model id salted with the
- * installation identity, and a read gives back the configured model whose digest matches. A model
- * that left the configuration therefore resolves to nothing, and the Workbench's default stands.
+ * The Workbench's choice used to live in one browser's storage, and a new Chat never knew the last
+ * pick at all. Each surface's choice now lives in a private file beside `keiko.config.json`. Like
+ * the record of activated models, a file names no model: it holds a digest of the model id salted
+ * with the installation identity and the surface, and a read gives back the configured model whose
+ * digest matches. A model that left the configuration therefore resolves to nothing, and the
+ * surface's default stands.
  */
 
-export const CODING_MODEL_CHOICE_FILE = "coding-model-choice.json";
+export const MODEL_CHOICE_SURFACES = ["coding-workbench", "chat"] as const;
+export type ModelChoiceSurface = (typeof MODEL_CHOICE_SURFACES)[number];
+
+export const MODEL_CHOICE_FILES: Readonly<Record<ModelChoiceSurface, string>> = {
+  "coding-workbench": "coding-model-choice.json",
+  chat: "chat-model-choice.json",
+};
 const SCHEMA_VERSION = 1;
 const MAX_FILE_BYTES = 4_096;
 
-export const CODING_MODEL_CHOICE_OUTCOMES = [
+export const MODEL_CHOICE_OUTCOMES = [
   "saved",
   "restored",
   "none",
@@ -37,30 +44,36 @@ export const CODING_MODEL_CHOICE_OUTCOMES = [
   "unreadable",
   "failed",
 ] as const;
-export type CodingModelChoiceOutcome = (typeof CODING_MODEL_CHOICE_OUTCOMES)[number];
+export type ModelChoiceOutcome = (typeof MODEL_CHOICE_OUTCOMES)[number];
 
-export const CODING_MODEL_CHOICE_ACTIONS = ["read", "write"] as const;
-type CodingModelChoiceAction = (typeof CODING_MODEL_CHOICE_ACTIONS)[number];
+export const MODEL_CHOICE_ACTIONS = ["read", "write"] as const;
+type ModelChoiceAction = (typeof MODEL_CHOICE_ACTIONS)[number];
 
-const CODING_MODEL_CHOICE_OPERATION = defineActivityLogOperation({
+const MODEL_CHOICE_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
-  op: "coding.model-choice.persistence",
+  op: "gateway.model-choice.persistence",
   category: "gateway",
   owner: "keiko-server",
-  emitter: "coding-model-choice.logChoice",
+  emitter: "model-choice.logChoice",
   fields: {
+    surface: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: MODEL_CHOICE_SURFACES,
+    },
     action: {
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: CODING_MODEL_CHOICE_ACTIONS,
+      values: MODEL_CHOICE_ACTIONS,
     },
     outcome: {
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: CODING_MODEL_CHOICE_OUTCOMES,
+      values: MODEL_CHOICE_OUTCOMES,
     },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
@@ -69,11 +82,13 @@ const CODING_MODEL_CHOICE_OPERATION = defineActivityLogOperation({
   lifecycle: "state",
   analyzerProjection: "timeline",
   failureClasses: ["gateway-readiness"],
-  proofIds: ["coding.model-choice.persistence.line"],
+  proofIds: ["gateway.model-choice.persistence.line"],
   releaseImpact: "patch",
 });
 
-export interface CodingModelChoiceOptions {
+export interface ModelChoiceOptions {
+  readonly surface: ModelChoiceSurface;
+  /** The private file of this surface's choice (`MODEL_CHOICE_FILES`, beside the UI database). */
   readonly path: string;
   /** The installation's identity; it salts the stored digest. */
   readonly installationId: string;
@@ -81,7 +96,7 @@ export interface CodingModelChoiceOptions {
   readonly diagnostics?: ServerDiagnosticSink | undefined;
 }
 
-export interface CodingModelChoice {
+export interface ModelChoice {
   /** The configured model the person chose last, or null when none was saved or it left. */
   read(configuredModelIds: readonly string[], correlationId: string): string | null;
   /** Saves an explicit choice of a configured model and says whether it was saved. */
@@ -89,30 +104,37 @@ export interface CodingModelChoice {
     modelId: string,
     configuredModelIds: readonly string[],
     correlationId: string,
-  ): CodingModelChoiceOutcome;
+  ): ModelChoiceOutcome;
 }
 
-function choiceDigest(installationId: string, modelId: string): string {
-  return sha256Hex(canonicalise({ purpose: "coding-model-choice", installationId, modelId }));
+function choiceDigest(options: ModelChoiceOptions, modelId: string): string {
+  return sha256Hex(
+    canonicalise({
+      purpose: "model-choice",
+      surface: options.surface,
+      installationId: options.installationId,
+      modelId,
+    }),
+  );
 }
 
 function logChoice(
-  options: CodingModelChoiceOptions,
-  action: CodingModelChoiceAction,
-  outcome: CodingModelChoiceOutcome,
+  options: ModelChoiceOptions,
+  action: ModelChoiceAction,
+  outcome: ModelChoiceOutcome,
   correlationId: string,
 ): void {
   options.log.write(
     activityLogEvent(
-      CODING_MODEL_CHOICE_OPERATION,
+      MODEL_CHOICE_OPERATION,
       { correlationId },
-      { action, outcome, completeness: "complete", loss: "none" },
+      { surface: options.surface, action, outcome, completeness: "complete", loss: "none" },
     ),
   );
 }
 
 function reportChoiceFailure(
-  options: CodingModelChoiceOptions,
+  options: ModelChoiceOptions,
   operation: string,
   error: unknown,
   correlationId: string,
@@ -122,9 +144,9 @@ function reportChoiceFailure(
     serverDiagnosticFromError({
       correlationId,
       operation,
-      source: "coding-model-choice",
+      source: "model-choice",
       error,
-      redact: () => "Keiko could not read or write the coding model it remembers.",
+      redact: () => "Keiko could not read or write the model choice it remembers.",
     }),
   );
 }
@@ -144,7 +166,7 @@ type ReadResult =
   | { readonly kind: "unreadable" }
   | { readonly kind: "digest"; readonly digest: string };
 
-function readDigest(options: CodingModelChoiceOptions, correlationId: string): ReadResult {
+function readDigest(options: ModelChoiceOptions, correlationId: string): ReadResult {
   if (!existsSync(options.path)) return { kind: "none" };
   try {
     const raw = readOwnerPrivateFile(options.path, MAX_FILE_BYTES);
@@ -152,12 +174,31 @@ function readDigest(options: CodingModelChoiceOptions, correlationId: string): R
     const digest = storedDigest(raw);
     return digest === undefined ? { kind: "unreadable" } : { kind: "digest", digest };
   } catch (error) {
-    reportChoiceFailure(options, "coding.model-choice.read", error, correlationId);
+    reportChoiceFailure(options, "gateway.model-choice.read", error, correlationId);
     return { kind: "unreadable" };
   }
 }
 
-export function createCodingModelChoice(options: CodingModelChoiceOptions): CodingModelChoice {
+function saveChoice(
+  options: ModelChoiceOptions,
+  modelId: string,
+  configuredModelIds: readonly string[],
+  correlationId: string,
+): ModelChoiceOutcome {
+  if (!configuredModelIds.includes(modelId)) return "not-configured";
+  try {
+    savePrivateJson(options.path, {
+      schemaVersion: SCHEMA_VERSION,
+      modelDigest: choiceDigest(options, modelId),
+    });
+    return "saved";
+  } catch (error) {
+    reportChoiceFailure(options, "gateway.model-choice.write", error, correlationId);
+    return "failed";
+  }
+}
+
+export function createModelChoice(options: ModelChoiceOptions): ModelChoice {
   return {
     read(configuredModelIds, correlationId): string | null {
       const stored = readDigest(options, correlationId);
@@ -166,7 +207,7 @@ export function createCodingModelChoice(options: CodingModelChoiceOptions): Codi
         return null;
       }
       const chosen = configuredModelIds.find(
-        (modelId) => choiceDigest(options.installationId, modelId) === stored.digest,
+        (modelId) => choiceDigest(options, modelId) === stored.digest,
       );
       logChoice(
         options,
@@ -176,29 +217,10 @@ export function createCodingModelChoice(options: CodingModelChoiceOptions): Codi
       );
       return chosen ?? null;
     },
-    write(modelId, configuredModelIds, correlationId): CodingModelChoiceOutcome {
+    write(modelId, configuredModelIds, correlationId): ModelChoiceOutcome {
       const outcome = saveChoice(options, modelId, configuredModelIds, correlationId);
       logChoice(options, "write", outcome, correlationId);
       return outcome;
     },
   };
-}
-
-function saveChoice(
-  options: CodingModelChoiceOptions,
-  modelId: string,
-  configuredModelIds: readonly string[],
-  correlationId: string,
-): CodingModelChoiceOutcome {
-  if (!configuredModelIds.includes(modelId)) return "not-configured";
-  try {
-    savePrivateJson(options.path, {
-      schemaVersion: SCHEMA_VERSION,
-      modelDigest: choiceDigest(options.installationId, modelId),
-    });
-    return "saved";
-  } catch (error) {
-    reportChoiceFailure(options, "coding.model-choice.write", error, correlationId);
-    return "failed";
-  }
 }
