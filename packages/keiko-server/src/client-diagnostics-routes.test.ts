@@ -4498,6 +4498,47 @@ it.each([
   },
 );
 
+it.each(["started", "settled"] as const)(
+  "persists a %s Workbench pane resize as closed values through the registered formatter (#4869)",
+  async (phase) => {
+    const sink = captureServerLog();
+    const body = {
+      kind: "stage",
+      stage: "workbench pane resize",
+      phase,
+      ordinal: 1,
+      correlationId: "ui_pane-resize-0001",
+      ...(phase === "started"
+        ? { paneResize: { pane: "workbench-changed-files", input: "pointer" } }
+        : {
+            durationMs: 420,
+            paneResize: { pane: "workbench-changed-files", input: "pointer", widthBucket: "50-59" },
+          }),
+    };
+    expect((await handleClientDiagnosticIngest(context(JSON.stringify(body)))).status).toBe(204);
+    const event = clientStageEvents(sink, `client.stage.${phase}`)[0];
+    const line = formatActivityLogProofLine(event ?? {});
+    if (phase === "started") expectActivityLogProof("client.stage.started.line", line);
+    else expectActivityLogProof("client.stage.settled.line", line);
+    expect(JSON.parse(line)).toMatchObject({
+      level: "info",
+      stage: "workbench-pane-resize",
+      resizePane: "workbench-changed-files",
+      resizeInput: "pointer",
+      correlationId: body.correlationId,
+      ...(phase === "started" ? {} : { durationMs: 420, paneWidthBucket: "50-59" }),
+    });
+    if (phase === "started") expect(JSON.parse(line)).not.toHaveProperty("paneWidthBucket");
+    const invalid = {
+      ...body,
+      paneResize: { ...body.paneResize, path: "PRIVATE_CHANGED_FILE_CANARY.ts" },
+    };
+    expect((await handleClientDiagnosticIngest(context(JSON.stringify(invalid)))).status).toBe(400);
+    expect(line.includes("PRIVATE_CHANGED_FILE_CANARY")).toBe(false);
+    expect(clientDiagnosticEvents(sink)).toEqual([]);
+  },
+);
+
 it("persists localized Jira field labels as routine counted evidence without content", async () => {
   const sink = captureServerLog();
   const jiraFieldPresentation = { fieldCount: 5, localizedCount: 3 };

@@ -746,6 +746,40 @@ describe("fanOutClientDiagnostic stage evidence", () => {
     },
   );
 
+  it.each(["started", "settled"] as const)(
+    "posts a %s Workbench pane resize as closed values only (#4869)",
+    (phase) => {
+      vi.spyOn(console, "debug").mockImplementation(() => undefined);
+      const fetchMock = vi.fn().mockResolvedValue(jsonResponse());
+      vi.stubGlobal("fetch", fetchMock);
+      const common = { stage: "workbench pane resize", ordinal: 1 } as const;
+      const paneResize = { pane: "workbench-changed-files", input: "keyboard" } as const;
+      const stageReport =
+        phase === "started"
+          ? { ...common, phase, paneResize }
+          : {
+              ...common,
+              phase,
+              durationMs: 640,
+              paneResize: { ...paneResize, widthBucket: "60-69" as const },
+            };
+      fanOutClientDiagnostic("PRIVATE_CHANGED_FILE_CANARY.ts", {
+        correlationId: "ui_pane-resize-0001",
+        stageReport,
+      });
+      const body = lastPostedBody(fetchMock);
+      expect(isClientStageIngestRequest(body)).toBe(true);
+      expect(body).toMatchObject({
+        stage: "workbench pane resize",
+        phase,
+        correlationId: "ui_pane-resize-0001",
+        paneResize: stageReport.paneResize,
+      });
+      expect(body).not.toHaveProperty("browserApproval");
+      expect(JSON.stringify(body).includes("PRIVATE_CHANGED_FILE_CANARY")).toBe(false);
+    },
+  );
+
   it("posts the closed stage wire shape for a settled report, with durationMs and no other field", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse());

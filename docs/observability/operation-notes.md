@@ -1514,6 +1514,16 @@ claims record `coding-runtime.workbench-checkout.refused` with a closed reason s
 `workbench-run-active` or `git-mutation-in-flight`. A governed commit that meets a held index lock
 records the closed commit refusal cause `index-locked` (class `conflict`).
 
+## Coding Workbench changes divider (#4869)
+
+A finished resize of the divider between the changed files list and the diff is the client stage
+`workbench pane resize`, `started` and `settled` under one correlation id. Both lines carry
+`resizePane` (`workbench-changed-files`) and `resizeInput` (`pointer` or `keyboard`); the settled
+line adds `paneWidthBucket`, the list's share of the section in tens of percent (`30-39`). A drag
+starts at its first move and settles on release, so a click on the divider records nothing. A burst
+of arrow keys is one resize that settles once the keys rest for 800 ms, or when the changes section
+unmounts. No file name, path or pixel width is recorded.
+
 A Local, folder, or managed selection emits its successful activation after the workspace row and
 pointer commit. A shared Local switch clears the affected peer pointers in that commit. When a
 failed Local switch leaves the checkout outcome unverifiable, `task-workspace.lifecycle` records
