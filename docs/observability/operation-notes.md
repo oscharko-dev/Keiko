@@ -1708,7 +1708,7 @@ Keiko lists every model a gateway offers through metadata requests, which cost n
 an inference request only to a model a person activated (#4351, owner decision 2026-11-13; manual
 activation, product decision 2026-11-16): a check loads the model, which on a shared gateway evicts
 a model somebody else is using. Startup checks no chat model and starts no tool-calling proof; every
-chat model is inactive until the person activates it in Settings > Models and then stays activated across restarts until a product update or a changed connection (owner decision 2026-11-28; `gateway.activation.persistence` records the restored count and the count discarded per closed reason, body-free)
+chat model is inactive until the person activates it in Settings > Models and then stays activated across restarts and updates until a changed connection, Deactivate or a proven failure (owner decisions 2026-11-28 and 2026-12-18; `gateway.activation.persistence` records the restored count and the count discarded per closed reason, body-free)
 (per model or "Activate all"), and that activation is its readiness check. Saving the configuration again deactivates only the models whose connection or credential
 changed or that were removed (`gateway.activation.persistence`, reason `configuration-changed`, with a count), and the person can deactivate an activated model there again (Deactivate,
 `POST /api/gateway/readiness/deactivation`): that sends nothing to the provider, the model leaves the
@@ -1793,6 +1793,21 @@ sends its probe only for a model a person has used: an actual model call complet
 current configuration generation, or an explicit Settings check passed (a startup observation is not
 use). Operator procedure:
 [`docs/troubleshooting/model-does-not-call-tools.md`](../troubleshooting/model-does-not-call-tools.md).
+
+### The Coding Workbench's model choice (#4849)
+
+The model a person picks in the Coding Workbench is kept by the server
+(`GET`/`PUT /api/coding-workbench/model-choice`), in `coding-model-choice.json` beside
+`keiko.config.json`, so a restart, another browser, another port or an update still offers it; only
+a new installation forgets it (owner decision 2026-12-18). The file holds a digest of the model id
+salted with the installation identity, never the id; a read gives back the configured model whose
+digest matches, so a model that left the configuration resolves to no choice and the Workbench's
+default stands until it returns. Only a person's explicit pick is saved, never an elected default,
+and only a configured model is accepted (404 otherwise). A choice an older Keiko kept in the
+browser (`keiko.codingWorkbench.model`) is handed to the server once and then removed from the
+browser. `coding.model-choice.persistence` records each read and write with a closed `action`
+(`read`, `write`) and `outcome` (`saved`, `restored`, `none`, `not-configured`, `unreadable`,
+`failed`), body-free; a failed file read or write also leaves a redacted operator diagnostic.
 
 ## Chat scope, context selection and gateway admission
 

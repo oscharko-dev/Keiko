@@ -33115,6 +33115,7 @@
       "lifecycleOperations": {
         "start": ["gateway.readiness.automatic.started", "gateway.readiness.started"],
         "state": [
+          "coding.model-choice.persistence",
           "gateway.activation.persistence",
           "gateway.conversation.admission",
           "gateway.readiness.automatic.joined",
@@ -33129,6 +33130,10 @@
         "loss": []
       },
       "causalEdges": [
+        {
+          "op": "coding.model-choice.persistence",
+          "mode": "correlation"
+        },
         {
           "op": "gateway.activation.persistence",
           "mode": "correlation"
@@ -33180,6 +33185,7 @@
       ],
       "lossSignals": [],
       "resourceSignals": [
+        "coding.model-choice.persistence",
         "gateway.activation.persistence",
         "gateway.conversation.admission",
         "gateway.readiness.automatic.completed",
@@ -33195,6 +33201,36 @@
       ],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "coding.model-choice.persistence",
+          "owner": "keiko-server",
+          "category": "gateway",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "action",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding.model-choice.persistence.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "gateway.activation.persistence",
           "owner": "keiko-server",

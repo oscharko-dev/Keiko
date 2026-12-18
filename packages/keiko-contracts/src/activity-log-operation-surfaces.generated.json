@@ -287,6 +287,7 @@
   "coding-workbench.issue.previewed": "tools-workflows",
   "coding-workbench.issue.resolved": "tools-workflows",
   "coding-workbench.stream-multiplex.opened": "bff",
+  "coding.model-choice.persistence": "model-gateway",
   "command.terminated": "tools-workflows",
   "connector.standalone.lifecycle": "tools-workflows",
   "consolidation.log.sink-failed": "memory-knowledge",

@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "d42c6b010f3f832b7cf25f011f264c53d5df5d8933db171b54ffa13b0acb9b7e"
+    "catalogDigest": "ded833b4b2fb60820a2af821fa7d544ce26c8852c1293a9483ecc93120b01ea9"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 838,
-    "proofCount": 864,
-    "resolvedProofCount": 864,
+    "operationCount": 839,
+    "proofCount": 865,
+    "resolvedProofCount": 865,
     "failureClassCount": 449,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -321,6 +321,7 @@
         "chat.request.compatibility-retry",
         "chat.request.dispatch",
         "chat.response.streamed",
+        "coding.model-choice.persistence",
         "embedding.batch.array-unsupported",
         "embedding.batch.degrade-inconclusive",
         "embedding.batch.degrade-skipped",
@@ -2403,6 +2404,9 @@
     ],
     "coding-workbench.stream-multiplex.opened.line": [
       "packages/keiko-server/src/coding-runtime/codingRuntimeBff.parallel.integration.test.ts"
+    ],
+    "coding.model-choice.persistence.line": [
+      "packages/keiko-server/src/coding-model-choice.test.ts"
     ],
     "command.terminated.line": [
       "packages/keiko-server/src/process-log-sink.activity-log-proof.test.ts"

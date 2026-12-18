@@ -24,7 +24,8 @@ credential digest, and is restored at the next start without sending any request
 model). An update keeps it. Only a first start (a new installation), a changed endpoint, model or
 credential of that model (a configuration saved again keeps every unchanged model), Deactivate, or a
 proven failure of the model discards it and requires a new activation; a failure after an update
-shows the calm activation hint, never an alarm.
+shows the calm activation hint, never an alarm. The Coding Workbench's model choice follows the same rule: the server keeps
+it, so another browser, port or an update still offers it (#4849).
 A tool-calling proof is never inferred from the record. Activation stays the person's act: Keiko
 never activates a model by itself. Amends ADR-0171 D2.
 

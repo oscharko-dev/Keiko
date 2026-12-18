@@ -470,6 +470,10 @@ import { GIT_CHANGE_ROUTE_GROUP } from "./gitChangeRoutes.js";
 import { handleDownloadSupportReport } from "./support-report-download.js";
 import { handleCreateSupportReport } from "./support-report-routes.js";
 import { handleClientDiagnosticIngest } from "./client-diagnostics-routes.js";
+import {
+  handleGetCodingModelChoice,
+  handlePutCodingModelChoice,
+} from "./coding-model-choice-handlers.js";
 
 // A route handler returns the HTTP status and the JSON body to serialize, or STREAMING when it has
 // written directly to the ServerResponse (SSE) and the server must not write a JSON body.
@@ -1900,6 +1904,18 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     method: "POST",
     pattern: "/api/gateway/readiness/deactivation",
     handler: handleGatewayDeactivation,
+  },
+  // #4849: the Coding Workbench's model choice lives on the server, so every browser and port
+  // offers the model the person chose last.
+  {
+    method: "GET",
+    pattern: "/api/coding-workbench/model-choice",
+    handler: handleGetCodingModelChoice,
+  },
+  {
+    method: "PUT",
+    pattern: "/api/coding-workbench/model-choice",
+    handler: handlePutCodingModelChoice,
   },
   // #4443: an explicit saved text citation can resolve an ordinary Editor target.
   {
