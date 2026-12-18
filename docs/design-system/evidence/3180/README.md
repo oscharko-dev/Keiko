@@ -1,5 +1,9 @@
 # Issue #3180 — German Prompt Enhancer intent evidence
 
+> Since the owner decision of 2026-12-18 (#4846) the interface does not offer the Prompt Enhancer
+> window. The rerunnable proof below now pins the same intents and roles on the governed route the
+> window calls, `POST /api/prompt-enhancement`; the captures record the last verified UI state.
+
 This evidence pack proves the current-Dev Prompt Enhancer keeps a German knowledge-management
 decision request separate from factual decision questions and genuine travel requests.
 

@@ -1,0 +1,225 @@
+#!/usr/bin/env node
+// All-round release lab (#4857), Tier 1, one command:
+//
+//   npm run lab:release                       # pack the built checkout, install, run, report
+//   npm run lab:release -- --from npm 1.5.18  # a published release (negative controls)
+//   npm run lab:release -- --from tarball <path.tgz>
+//   npm run lab:release -- --out <dir> --grep <pattern>
+//
+// It installs the artifact into a fresh directory, runs the chromium journeys against the installed
+// `keiko ui`, and writes `<out>/result.json` and `<out>/summary.md`: product version, lab version,
+// every journey's state from the catalogue and its cases' outcomes. The report is body-free: ids,
+// titles, statuses, durations; never page content, prompts or logs.
+//
+// Exit codes: 0 every selected case passed; 1 a journey case failed or was flaky; 2 the lab could
+// not produce a trustworthy result (install, start or report missing).
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { namesConcreteTitle } from "./journey-match.mjs";
+import { parseArgs as parsePrepareArgs, prepareArtifact } from "./prepare-artifact.mjs";
+import { assertCmdQuotable, hostCommand } from "./windows-command.mjs";
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const CATALOGUE = join(repoRoot, "tests", "e2e", "journeys", "catalogue.json");
+const LAB_SOURCE_ROOTS = ["tests/e2e", "scripts/testing/release-lab"];
+const REPORT_FILES = ["playwright.json", "result.json", "summary.md"];
+
+function flagValue(argv, index, flag) {
+  const value = argv[index + 1];
+  if (value === undefined || value === "" || value.startsWith("--")) {
+    throw new Error(`${flag} needs a value`);
+  }
+  return value;
+}
+
+export function splitArgs(argv, platform = process.platform) {
+  const prepare = [];
+  const run = { out: join(repoRoot, ".keiko-lab", "release"), grep: "@smoke" };
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = argv[index];
+    if (argument === "--grep" || argument === "--out") {
+      const value = flagValue(argv, index, argument);
+      if (argument === "--grep")
+        run.grep = platform === "win32" ? assertCmdQuotable(value, "--grep") : value;
+      else run.out = resolve(value);
+      index += 1;
+    } else {
+      prepare.push(argument);
+    }
+  }
+  return { prepare: [...prepare, "--out", join(run.out, "artifact")], run };
+}
+
+/**
+ * The lab's own version: the catalogue's number plus a digest of the tracked journey and lab
+ * sources (line endings normalised), so a lab change never reads as a product change.
+ */
+export function labVersion() {
+  const listed = spawnSync("git", ["ls-files", "-z", "--", ...LAB_SOURCE_ROOTS], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  });
+  if (listed.status !== 0) throw new Error("git ls-files failed; the lab needs a git checkout");
+  const hash = createHash("sha256");
+  for (const file of listed.stdout.split("\0").filter(Boolean).sort()) {
+    hash.update(file);
+    hash.update("\0");
+    hash.update(readFileSync(join(repoRoot, file), "utf8").replaceAll("\r\n", "\n"));
+  }
+  const { labVersion: number } = JSON.parse(readFileSync(CATALOGUE, "utf8"));
+  return `${String(number)}+${hash.digest("hex").slice(0, 12)}`;
+}
+
+/** Playwright's own verdict per test: expected, unexpected, flaky or skipped. */
+function specStatus(spec) {
+  const verdicts = (spec.tests ?? []).map((test) => test.status ?? "skipped");
+  if (verdicts.length === 0) return "skipped";
+  if (verdicts.includes("unexpected")) return "failed";
+  if (verdicts.includes("flaky")) return "flaky";
+  return verdicts.every((verdict) => verdict === "expected") ? "passed" : "skipped";
+}
+
+export function collectResults(suite, results = [], parentFile = "") {
+  const file = suite.file ?? parentFile;
+  for (const child of suite.suites ?? []) collectResults(child, results, file);
+  for (const spec of suite.specs ?? []) {
+    results.push({ file: spec.file ?? file, title: spec.title, status: specStatus(spec) });
+  }
+  return results;
+}
+
+export function caseOutcome(results, reference) {
+  const statuses = results
+    .filter(
+      (entry) => entry.file === reference.spec && namesConcreteTitle(reference.title, entry.title),
+    )
+    .map((entry) => entry.status);
+  if (statuses.length === 0) return "not-run";
+  for (const outcome of ["failed", "flaky", "skipped"]) {
+    if (statuses.includes(outcome)) return outcome;
+  }
+  return "passed";
+}
+
+function journeyState(journey, outcomes) {
+  if (outcomes.length === 0) return "gap";
+  if (outcomes.includes("failed") || outcomes.includes("flaky")) return "red";
+  if (outcomes.every((outcome) => outcome === "passed")) {
+    return journey.status === "partial" ? "partial" : "green";
+  }
+  return outcomes.includes("passed") ? "partly-run" : "not-run";
+}
+
+export function journeyReport(catalogue, results) {
+  return catalogue.journeys.map((journey) => {
+    const cases = journey.cases.map((reference) => ({
+      ...reference,
+      outcome: caseOutcome(results, reference),
+    }));
+    const state = journeyState(
+      journey,
+      cases.map((entry) => entry.outcome),
+    );
+    return { id: journey.id, goal: journey.goal, state, cases };
+  });
+}
+
+function summaryMarkdown(result) {
+  const lines = [
+    `# Release lab: Keiko ${result.productVersion} (${result.from})`,
+    "",
+    `Lab version ${result.labVersion}; tests: ${String(result.counts.passed)} passed, ${String(
+      result.counts.failed,
+    )} failed, ${String(result.counts.flaky)} flaky, ${String(result.counts.skipped)} skipped.`,
+    "",
+    "| Journey | State | Goal |",
+    "| --- | --- | --- |",
+    ...result.journeys.map(
+      (entry) => `| ${entry.id} | ${entry.state} | ${entry.goal.replaceAll("|", "\\|")} |`,
+    ),
+  ];
+  return `${lines.join("\n")}\n`;
+}
+
+function runPlaywright(run, jsonPath) {
+  const npx = hostCommand("npx", [
+    "playwright",
+    "test",
+    "--config",
+    "tests/e2e/config/playwright.config.ts",
+    "--project=chromium",
+    "--grep",
+    run.grep,
+    "--reporter=line,json",
+  ]);
+  return spawnSync(npx.command, npx.args, {
+    cwd: repoRoot,
+    stdio: "inherit",
+    // SECURITY-SHELL-OK: true on win32 only, to run npx.cmd; hostCommand quotes every argument
+    // and refuses one that a quoted cmd.exe argument cannot carry literally.
+    shell: npx.shell,
+    env: {
+      ...process.env,
+      KEIKO_E2E_ARTIFACT: join(run.out, "artifact", "artifact.json"),
+      PLAYWRIGHT_JSON_OUTPUT_NAME: jsonPath,
+    },
+  });
+}
+
+function countStatuses(results) {
+  const count = (status) => results.filter((entry) => entry.status === status).length;
+  return {
+    passed: count("passed"),
+    failed: count("failed"),
+    flaky: count("flaky"),
+    skipped: count("skipped"),
+  };
+}
+
+function main(argv) {
+  const { prepare, run } = splitArgs(argv);
+  mkdirSync(run.out, { recursive: true });
+  // A report from an earlier run must never stand in for this one.
+  for (const name of REPORT_FILES) rmSync(join(run.out, name), { force: true });
+  const version = labVersion();
+  const artifact = prepareArtifact(parsePrepareArgs(prepare));
+  const jsonPath = join(run.out, "playwright.json");
+  const playwright = runPlaywright(run, jsonPath);
+  if (!existsSync(jsonPath)) {
+    process.stderr.write("release-lab: Playwright wrote no report; see its output above.\n");
+    return 2;
+  }
+  const report = JSON.parse(readFileSync(jsonPath, "utf8"));
+  const results = collectResults(report);
+  const result = {
+    schemaVersion: 1,
+    productVersion: artifact.productVersion,
+    from: artifact.from,
+    labVersion: version,
+    grep: run.grep,
+    counts: countStatuses(results),
+    globalErrors: (report.errors ?? []).length,
+    journeys: journeyReport(JSON.parse(readFileSync(CATALOGUE, "utf8")), results),
+  };
+  writeFileSync(join(run.out, "result.json"), `${JSON.stringify(result, null, 2)}\n`);
+  writeFileSync(join(run.out, "summary.md"), summaryMarkdown(result));
+  process.stdout.write(`release-lab: report in ${run.out}\n`);
+  // A run in which nothing passed proves nothing, even when nothing failed.
+  if (result.globalErrors > 0 || result.counts.passed === 0) return 2;
+  const red = playwright.status !== 0 || result.counts.failed > 0 || result.counts.flaky > 0;
+  return red ? 1 : 0;
+}
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    process.exitCode = main(process.argv.slice(2));
+  } catch (error) {
+    process.stderr.write(
+      `release-lab: ${error instanceof Error ? error.message : String(error)}\n`,
+    );
+    process.exitCode = 2;
+  }
+}

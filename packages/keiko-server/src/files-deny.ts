@@ -51,6 +51,7 @@ export function pathDenialReason(
   cause: NonNullable<Awaited<ReturnType<typeof pathDenialCauseAsync>>>,
 ): WorkspaceRootDenialReason {
   if (cause === "installation-payload") return "installation-payload";
+  if (cause === "keiko-data-folder") return "keiko-data-folder";
   return cause === "unresolvable-name" ? "installation-name-unresolvable" : "denied-locus";
 }
 

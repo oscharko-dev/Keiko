@@ -7,6 +7,15 @@ import type { ModelCapability } from "@/lib/types";
 import { GatewaySetupDialog } from "./GatewaySetupDialog";
 import { GATEWAY_CONFIG_UPDATED_EVENT } from "../widgets/shared/gatewaySetupBus";
 
+// Figma Snapshot is hidden from the interface (#4846), so its token field is too. Most tests below
+// still exercise the field as if offered; the hidden case is proven explicitly.
+const interfaceOffer = vi.hoisted(() => ({ figma: true }));
+vi.mock("../windows/interfaceOffer", () => ({
+  INTERFACE_HIDDEN_WINDOW_TYPES: new Set(),
+  isWindowTypeOffered: (): boolean => true,
+  isFigmaSetupOffered: (): boolean => interfaceOffer.figma,
+}));
+
 vi.mock("@/lib/api", () => ({
   ApiError: class ApiError extends Error {
     readonly code: string;
@@ -22,6 +31,7 @@ vi.mock("@/lib/api", () => ({
 describe("GatewaySetupDialog", () => {
   afterEach(() => {
     vi.clearAllMocks();
+    interfaceOffer.figma = true;
     delete document.documentElement.dataset.keikoModalOpenCount;
     document.documentElement.removeAttribute("data-keiko-modal-open");
     delete document.documentElement.dataset.keikoGatewaySetupOpenCount;
@@ -568,6 +578,14 @@ describe("GatewaySetupDialog", () => {
       "placeholder",
       "Paste a read-only Figma PAT when needed",
     );
+  });
+
+  it("offers no Figma access token field while Figma Snapshot is hidden, and focuses Base URL", () => {
+    interfaceOffer.figma = false;
+    render(<GatewaySetupDialog preserveExisting />);
+
+    expect(screen.queryByLabelText(/figma access token/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/base url/i)).toHaveFocus();
   });
 
   it("submits optional image-input model ids from the setup dialog", async () => {

@@ -5,6 +5,7 @@ import type {
   CodingWorkbenchRuntimeResearchGrant,
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeSseEvent,
+  CodingWorkbenchRuntimeUnavailableReason,
 } from "@oscharko-dev/keiko-contracts";
 import {
   CODING_WORKBENCH_RUNTIME_STATE_NAMES,
@@ -17,6 +18,7 @@ import {
   type CodingWorkbenchResourceState,
   type CodingWorkbenchRuntimeState,
 } from "@/lib/coding-workbench-live-state";
+import type { SetupCondition } from "@/lib/setup-condition";
 import { translateCodingWorkbench, type CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import {
   activeRunState,
@@ -1788,4 +1790,86 @@ describe("a refused repository agent model fact (U-53)", () => {
       }
     },
   );
+});
+
+// #4848: while the model still needs setting up, nothing is reported as broken. The alert, the start
+// blocker and the status sentence leave the step to the setup hint; a runtime reason with its own
+// remedy, and every real failure, still speak.
+describe("a model that still needs setting up (#4848)", () => {
+  const ACTIVATE: SetupCondition = { kind: "setup-needed", steps: ["activate-model"] };
+  const REPOSITORY_ONLY: SetupCondition = { kind: "setup-needed", steps: ["choose-repository"] };
+  function firstStart(
+    runtimeReason: CodingWorkbenchRuntimeUnavailableReason,
+  ): CodingWorkbenchRuntimeState {
+    return {
+      ...createInitialCodingWorkbenchRuntimeState("governed-assist", "managed-gateway"),
+      canStart: false,
+      source: {
+        status: "ready",
+        error: null,
+        value: {
+          runtimePreference: "managed-gateway",
+          modelSource: "keiko-model-gateway",
+          runtimeSource: "keiko-sidecar",
+          available: false,
+          unavailableReason: "no-tool-calling",
+          verification: "unverified",
+        },
+      },
+      runtime: {
+        status: "ready",
+        error: null,
+        value: {
+          schemaVersion: "1",
+          requestedMode: "governed-assist",
+          deploymentCeiling: "supervised-coding",
+          effectiveMode: "governed-assist",
+          runtimeAvailable: false,
+          selectableAgents: ["build"],
+          runtimeUnavailableReason: runtimeReason,
+        },
+      },
+    } satisfies CodingWorkbenchRuntimeState;
+  }
+
+  it("raises no alert and blocks Start with the setup step's own sentence", () => {
+    const state = firstStart("runtime-unqualified");
+    expect(visibleAlert(state, t, false, null, null, null, ACTIVATE)).toBeNull();
+    expect(startBlockedReason(state, t, false, null, null, ACTIVATE)).toBe(
+      "codingWorkbench.setupHint.activate-model.body",
+    );
+  });
+
+  it("keeps the source's reason as the alert without a model setup step", () => {
+    const state = firstStart("runtime-unqualified");
+    expect(visibleAlert(state, t, false, null, null, null, null)).toBe(
+      "codingWorkbench.source.unavailableReason.no-tool-calling",
+    );
+    expect(visibleAlert(state, t, false, null, null, null, REPOSITORY_ONLY)).toBe(
+      "codingWorkbench.source.unavailableReason.no-tool-calling",
+    );
+  });
+
+  it("drops the unavailable source and a reasonless runtime from the status sentence", () => {
+    const state = firstStart("runtime-unqualified");
+    expect(readinessAttentionFacts(state, t, "activate-model")).toBe("");
+    expect(readinessAttentionFacts(state, t)).toContain(
+      "codingWorkbench.announcement.modelSource.unavailable",
+    );
+    expect(readinessAttentionFacts(state, t)).toContain(
+      "codingWorkbench.announcement.runtime.unavailable",
+    );
+    // The collapsed readiness details keep every technical fact.
+    expect(readinessFacts(state, t)).toContain("codingWorkbench.announcement.runtime.unavailable");
+  });
+
+  it("still states a runtime reason that has its own remedy", () => {
+    const state = firstStart("payload-missing");
+    expect(readinessAttentionFacts(state, t, "activate-model")).toBe(
+      "codingWorkbench.announcement.runtime.unavailable",
+    );
+    expect(visibleAlert(state, t, false, null, null, null, ACTIVATE)).toBe(
+      "codingWorkbench.runtime.payloadMissing",
+    );
+  });
 });

@@ -23,6 +23,15 @@ import {
   type ActiveWorkspaceApi,
 } from "../../context/ActiveWorkspaceContext";
 import { CodingWorkbenchWindow } from "./CodingWorkbenchWindow";
+
+// MemoriaViva is hidden from the interface (#4846); memory requests are tested as if it were
+// offered, and the hidden case is proven explicitly.
+const interfaceOffer = vi.hoisted(() => ({ memory: true }));
+vi.mock("../../windows/interfaceOffer", async (original) => ({
+  ...(await original<typeof import("../../windows/interfaceOffer")>()),
+  isMemoryInterfaceOffered: (): boolean => interfaceOffer.memory,
+}));
+
 vi.mock("./codingWorkbenchRepositories", () => ({
   repositorySelectable: (): Promise<boolean> => Promise.resolve(true),
   selectableRepositories: (): Promise<readonly never[]> => Promise.resolve([]),

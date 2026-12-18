@@ -5490,6 +5490,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "No conversation model is currently available. Check gateway and model status in Settings.",
   "chat.noModelActivated":
     "No model is ready yet. Open Settings > Models and activate a model, then you can chat.",
+  "chat.setupHint.choose-model.title": "Set up a model to start chatting",
+  "chat.setupHint.choose-model.body":
+    "Keiko needs a model from your gateway before you can chat. Add one in Settings > Models.",
+  "chat.setupHint.activate-model.title": "Activate a model to start chatting",
+  "chat.setupHint.action.choose-model": "Set up a model",
+  "chat.setupHint.action.activate-model": "Activate a model",
   "chat.loadingGateway": "Connecting to your gateway...",
   "chat.send.hint": "Type a message to send",
   "chat.send.label": "Send message",

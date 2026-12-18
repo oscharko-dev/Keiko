@@ -407,9 +407,33 @@ window is the one decision that opens it; Chat keeps its additional per-chat opt
 are kept while memory is off. The server decides this once, in `memory-enablement.ts`.
 
 Since 1.5.18 the interface offers no way to switch memory on. While it is off, no MemoriaViva entry
-point is shown: not the rail button, the Chat controls or the command. Someone whose memory is on
-keeps them, to see, correct and delete what is stored and to switch memory off. The server route
-stays for tests and labs. `useMemoryAllowed` in `keiko-ui` is the one place that decides this.
+point is shown: not the rail button, the Chat controls or the command. The server route stays for
+tests and labs. Since 1.5.19 MemoriaViva is one of the hidden surfaces below, so no entry point is
+shown even where memory is on, and no path uses memory, because nobody could see it working or
+switch it off: `isMemoriaVivaOffered()` in `keiko-contracts` hides MemoriaViva in the interface and,
+without an operator value, switches the server's memory off, which every recall and learning path
+reads (Chat, Coding runs and their retries, workflows, the editor's coding context, the voice recap
+and the learning backlog). Stored memory stays; labs set `KEIKO_MEMORY=on`.
+
+## MemoriaViva, Prompt Enhancer, Quality Intelligence and Figma Snapshot are hidden (2026-12-18)
+
+Since 1.5.19 the interface offers no way into MemoriaViva (its window, the Chat memory controls and
+a Coding Workbench run's memories), the Prompt Enhancer, Quality Intelligence (hub and run cards) or
+Figma Snapshot (manager and the Figma View, JSON and image source windows), and the gateway setup
+shows no Figma access token field. The features themselves stay: their server routes,
+packages and window code are unchanged, and Markdown skill authoring keeps using the Prompt
+Enhancer engine. A restored or synced layout drops their windows. `INTERFACE_HIDDEN_WINDOW_TYPES` in
+`keiko-ui` (`windows/interfaceOffer.ts`) is the one list every entry path reads: the left rail, the
+command palette, the workspace's `add` and `toggleTool`, layout restoration and the workspace
+clipboard. Each surface is re-decided before 2.0 and offered again only after it is verified (#4846).
+
+## A ceiling that only the host moved needs no separate decision (2026-12-18)
+
+When a performance ceiling fails while the code is not slower, a paired baseline of the previous
+release and the head on the same quiet host settles the change under the standing release mandate
+(#4852). The conditions, how the new ceiling is derived and what the pull request records are in
+[the performance evidence runbook](qa/perf-evidence.md). A head with a worse median or tail stays a
+regression to profile.
 
 ## Keiko answers in the language of the question (2026-12-17)
 
@@ -475,3 +499,24 @@ connection is alive; slowness alone never ends a Chat turn, a Coding run or a to
   redaction holds a paragraph back, and the turn's stream carries those counts per model step as
   `model-progress` frames (counts only, at most twice a second), so one long paragraph or a tool
   round that publishes only at its end still shows the model's speed.
+
+## Keiko never works in its own folders (2026-12-18)
+
+No surface (Coding Workbench, Chat, Files, Git, tools, defaults, restore) uses Keiko's own program
+folder, an installation payload, its runtime state directory (`KEIKO_STATE_DIR`, else `<launch
+folder>/.keiko`), its UI data folder (`KEIKO_UI_DATA_DIR`, else `~/.keiko`) or a configured
+`KEIKO_MEMORY_DIR` as a workspace root or write target, nor any folder that lies inside one or holds
+one. The one exception is a folder that holds Keiko's data only inside a `.keiko` folder (the
+default of `keiko start` in a project or in a package of a larger repository): the folder stays
+usable, and `.keiko` stays closed to Keiko's tools through the sensitive-path deny list on every
+OS, and to native commands through the macOS sandbox profile, which denies every existing data
+folder.
+One predicate (`installationDenialCause`, closed reason `keiko-data-folder`) decides it for every
+path (#4847, ADR-0121 D9).
+
+- A launch folder that holds Keiko's data is not seeded as a default project: Keiko starts without
+  one, and the Coding Workbench asks the person to choose a repository, which may be that folder.
+- A new repository may still be cloned beside Keiko's data (for example into a folder of the home
+  folder); only a clone parent inside a data folder is refused.
+- A first start without a model or repository shows calm setup hints with direct actions; red stays
+  for real failures (#4848).

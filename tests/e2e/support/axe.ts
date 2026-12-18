@@ -31,7 +31,10 @@ export async function runAxe(page: Page, selector: string): Promise<readonly Axe
   // modes, so inject the bundle only when it is not already there instead of re-evaluating it per
   // scan. The bundle is an IIFE assigning `window.axe`, so a re-inject would be correct but wasteful.
   const alreadyInjected = await page.evaluate(() => "axe" in window);
-  if (!alreadyInjected) await page.addScriptTag({ content: AXE_SOURCE });
+  // Evaluated through the DevTools protocol rather than an inline <script>: the installed artifact
+  // enforces its Content-Security-Policy, which refuses an inline script tag, and the lab must keep
+  // that policy on so a CSP defect in the product stays visible (#4857).
+  if (!alreadyInjected) await page.evaluate(AXE_SOURCE);
   return page.evaluate(
     async ({ rootSelector, tags }) => {
       const root = document.querySelector(rootSelector);

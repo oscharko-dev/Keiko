@@ -23,6 +23,12 @@ engineering environments, not for standing or unbounded authority or hosted mult
 A Coding run starts its coding runtime (OpenCode) and every shell command of that run inside an
 operating-system boundary. Keiko refuses to start the runtime when the boundary cannot be set up.
 
+Standalone OpenCode documents no such boundary: with its default permissions its shell runs with the
+account's full file, process and network rights, and edits, commands and internet use proceed
+without asking ([OpenCode permissions](https://opencode.ai/docs/permissions/)). In Keiko the selected
+mode decides each action through Keiko's policy. The boundary below applies in every mode; the
+table shows what each mode opens.
+
 | Platform               | Boundary                                                                                                                                                                                                                                                                                         | Network from the run                                                                                                                           | Evidence                                                                                                                                                                                                                                |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | macOS                  | A Seatbelt profile. Writes stay inside the opened folder and the run's private area. `.env` files, the account's SSH and cloud credential folders, Git's stored credentials, the Keychain and the clipboard are out of reach. The Endpoint Security extension is not active in current releases. | Ask for approval and Supervised workspace: no internet, no local network, no name resolution; loopback stays open. Full access: internet open. | [macOS coding boundary](coding-runtime/macos-native-boundary.md), each statement with its test                                                                                                                                          |
@@ -62,6 +68,10 @@ redaction primitives, and architecture/test gates.
   offer on this computer. At Full access the internet is open, so project content can leave the
   computer. The [macOS coding boundary](coding-runtime/macos-native-boundary.md#limits) lists every
   limit.
+- A Windows coding run needs a signed-in desktop session and a Git repository on a Windows drive;
+  each run works in its own new worktree. Windows must let application containers query the mount
+  manager, as stock Windows 11 does
+  ([troubleshooting](troubleshooting/coding-workbench-task-workspace-run-blocked.md#every-run-on-one-windows-machine-fails-runtime-path-lookup-denied-before-it-is-ready-with-eperm-on-realpath)).
 - Keiko's shell policy holds back `git commit`, `git push` and `gh pr create` typed into a shell; a
   script can still write local Git history, after approval below Full access.
 - Verification can execute repository-authored scripts.

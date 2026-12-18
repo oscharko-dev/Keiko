@@ -33,7 +33,7 @@ import { evidenceScreenshotPath } from "./support/evidence.js";
 import { openChatComposer } from "./support/chat-composer.js";
 import { fakeDictationMediaInit } from "./support/dictation-media.js";
 import { repetitionTag } from "./support/repetition.js";
-import { allowMemory } from "./support/memory-enablement.js";
+import { allowMemory, skipUnlessMemoriaVivaOffered } from "./support/memory-enablement.js";
 
 // Each repetition states its own fact (see repetitionTag).
 function memoryCaptureTranscript(info: TestInfo): string {
@@ -1497,6 +1497,7 @@ test("voice dialogue @smoke — turn-based identity memory stays in the private 
   page,
   request,
 }, testInfo) => {
+  skipUnlessMemoriaVivaOffered();
   const name = `Vinaq${repetitionTag(testInfo)}`;
   const transcript = `Hallo Keiko, ich bin ${name}.`;
   await allowMemory(request);
@@ -1530,6 +1531,7 @@ test("voice dialogue @smoke — canonical speech reaches Memoria Viva exactly on
   page,
   request,
 }, testInfo) => {
+  skipUnlessMemoriaVivaOffered();
   await voiceMemoryCaptureFlow(page, request, memoryCaptureTranscript(testInfo));
 });
 

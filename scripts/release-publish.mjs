@@ -74,6 +74,7 @@ import {
   qualifiedNpmArtifactSet,
 } from "./lib/customer-shape-evidence.mjs";
 import { readFound } from "./lib/github-api.mjs";
+import { treeProvenReleaseJobs } from "./lib/release-tree-proof.mjs";
 import { HOST_COMMAND_MAX_BUFFER_BYTES } from "./lib/host-command.mjs";
 import { readJsonFile } from "./lib/json.mjs";
 import { resolveGithubRepository } from "./lib/github-repository.mjs";
@@ -2029,6 +2030,11 @@ function readQualifiedNpmArtifactSet(manifest) {
     "the tagged run jobs",
   );
   const qualified = qualifiedNpmArtifactSet({
+    treeProvenJobs: treeProvenReleaseJobs({
+      runGh: npmQualificationGithub,
+      repository,
+      sha: coordinates.commit,
+    }),
     run: workflowRun,
     stage,
     artifacts,

@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "93a77e24c29834b0bc921859235ffef68d8c7f06cd49d7c16e2d52ed2ccab64c",
+    "catalogDigest": "8187eb55ab4a0c0ce81e78d369d53580b8cf4b6567a44837eabfefc0b657a093",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -64026,6 +64026,7 @@
               "denied-locus",
               "program-folder-launch",
               "installation-payload",
+              "keiko-data-folder",
               "installation-name-unresolvable",
               "ordinary-root-unavailable",
               "ordinary-root-identity",
@@ -64069,8 +64070,8 @@
         "failureClasses": ["workspace-root-denial"],
         "proofIds": ["workspace.root.denied.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/workspace-root-denial-log.ts:41",
-        "emitterSites": ["packages/keiko-server/src/workspace-root-denial-log.ts:123"]
+        "registrationSite": "packages/keiko-server/src/workspace-root-denial-log.ts:42",
+        "emitterSites": ["packages/keiko-server/src/workspace-root-denial-log.ts:125"]
       }
     ],
     "exemptionSchema": {
@@ -144382,7 +144383,7 @@
     {
       "op": "POST /api/repositories/clone",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitRepositoryRoutes.ts:186",
+      "site": "packages/keiko-server/src/gitRepositoryRoutes.ts:187",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145423,7 +145424,7 @@
     {
       "op": "coding-runtime.composition.retired-setting",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:8043",
+      "site": "packages/keiko-server/src/deps.ts:8060",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147071,7 +147072,7 @@
     {
       "op": "gateway.activation.persist",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:2047",
+      "site": "packages/keiko-server/src/deps.ts:2049",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147084,7 +147085,7 @@
     {
       "op": "gateway.activation.restore",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:8678",
+      "site": "packages/keiko-server/src/deps.ts:8695",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147110,7 +147111,7 @@
     {
       "op": "gateway.config.load",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1875",
+      "site": "packages/keiko-server/src/deps.ts:1877",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -147185,7 +147186,7 @@
     {
       "op": "gateway.readiness",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1946",
+      "site": "packages/keiko-server/src/deps.ts:1948",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148431,7 +148432,7 @@
     {
       "op": "managed-lsp.trust.restrict",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:2999",
+      "site": "packages/keiko-server/src/deps.ts:3001",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -148662,7 +148663,7 @@
     {
       "op": "memory.person-setting.read",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-enablement.ts:36",
+      "site": "packages/keiko-server/src/memory-enablement.ts:38",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -149087,7 +149088,7 @@
     {
       "op": "server.composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:5354",
+      "site": "packages/keiko-server/src/deps.ts:5371",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -149278,7 +149279,7 @@
     {
       "op": "task-workspace.reconcile.startup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:3872",
+      "site": "packages/keiko-server/src/deps.ts:3874",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -149804,7 +149805,7 @@
     {
       "op": "workspace.root.denied",
       "category": "security",
-      "site": "packages/keiko-server/src/workspace-root-denial-log.ts:44",
+      "site": "packages/keiko-server/src/workspace-root-denial-log.ts:45",
       "package": "keiko-server"
     },
     {

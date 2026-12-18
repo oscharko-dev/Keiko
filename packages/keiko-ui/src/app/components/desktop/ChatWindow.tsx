@@ -267,7 +267,14 @@ import type {
   ModelCapability,
   VoiceCapabilityResolution,
 } from "@/lib/types";
-import { isConversationEligibleModel } from "@/lib/types";
+import {
+  catalogVerdicts,
+  chatModelBlocker,
+  classifySetup,
+  modelSetupStep,
+  type SetupCondition,
+} from "@/lib/setup-condition";
+import { SetupHint } from "./SetupHint";
 import { latestRegenerableAssistantId } from "./chat-regenerate-eligibility";
 import { useMemoryAllowed } from "./hooks/useMemoryAllowed";
 
@@ -301,6 +308,8 @@ interface ChatWindowProps {
   readonly openEditorFile?: (request: OpenEditorFileRequest) => OpenEditorFileResult;
   readonly previewWindows?: PdfCitationPreviewWindowApi;
   readonly onOpenRunResult?: (message: ChatMessage) => void;
+  /** Opens Settings > Models: the next step a first-run setup hint offers (#4848). */
+  readonly onOpenModelSettings?: () => void;
 }
 
 // Stable id for the no-model alert so aria-describedby chains can reference it.
@@ -2986,26 +2995,59 @@ function ChatSourceTransitionStatus({
   );
 }
 
-// Models are configured but none has a verdict in this process: `conversationReady` is undefined
-// after every start (nobody activated one) and also when an activation's check timed out or met a
-// busy gateway. The sentence is true for both and names the way out, Settings > Models, not a
-// gateway check. A model whose check failed keeps the general sentence.
-function modelsAwaitActivation(capabilities: readonly ModelCapability[] | undefined): boolean {
-  return (
-    capabilities?.some(
-      (model) => isConversationEligibleModel(model) && model.conversationReady === undefined,
-    ) ?? false
-  );
+// #4848: no activated model is a setup step while nothing was checked and failed (a first start,
+// an update, a changed connection): a calm hint that names the next step and opens Settings >
+// Models. A catalog that proves a failure (every model failed its check, or none could be read)
+// keeps the alert. `lib/setup-condition.ts` decides it for Chat and the Workbench alike.
+function chatModelSetup(capabilities: readonly ModelCapability[] | undefined): SetupCondition {
+  return classifySetup({
+    modelBlocker: chatModelBlocker(capabilities),
+    modelReadiness: null,
+    catalog: catalogVerdicts(capabilities),
+  });
 }
 
-function NoModelAlert(): ReactNode {
+function NoModelAlert({
+  onOpenModelSettings,
+}: {
+  readonly onOpenModelSettings: (() => void) | undefined;
+}): ReactNode {
   const t = useTranslate();
   const { modelCatalogRead } = useChatSessionCatalog();
-  const awaitingActivation = modelsAwaitActivation(modelCatalogRead?.capabilities);
+  const step = modelSetupStep(chatModelSetup(modelCatalogRead?.capabilities));
+  useEffect(() => {
+    // Body-free: the closed step name only.
+    if (step !== null) reportClientDiagnostic(`[keiko] chat setup hint: ${step}`);
+  }, [step]);
+  if (step === null) {
+    return (
+      <div id={NO_MODEL_ALERT_ID} role="alert" className="gw-error cmp-no-model">
+        {t("chat.noModelAlert")}
+      </div>
+    );
+  }
   return (
-    <div id={NO_MODEL_ALERT_ID} role="alert" className="gw-error cmp-no-model">
-      {t(awaitingActivation ? "chat.noModelActivated" : "chat.noModelAlert")}
-    </div>
+    <SetupHint
+      id={NO_MODEL_ALERT_ID}
+      mark="model"
+      testId="chat-setup-hint"
+      flush
+      title={t(`chat.setupHint.${step}.title`)}
+      body={t(
+        step === "activate-model" ? "chat.noModelActivated" : "chat.setupHint.choose-model.body",
+      )}
+      actions={
+        onOpenModelSettings === undefined
+          ? []
+          : [
+              {
+                label: t(`chat.setupHint.action.${step}`),
+                onSelect: onOpenModelSettings,
+                primary: true,
+              },
+            ]
+      }
+    />
   );
 }
 
@@ -6049,6 +6091,7 @@ function ChatWindowStatusHeader({
   memoryDisclosure,
   noEligibleModels,
   loading,
+  onOpenModelSettings,
 }: {
   readonly activeChat: Chat | undefined;
   readonly replaceChat: (chat: Chat) => void;
@@ -6063,6 +6106,7 @@ function ChatWindowStatusHeader({
   readonly memoryDisclosure: MemoryDisclosureState;
   readonly noEligibleModels: boolean;
   readonly loading: boolean;
+  readonly onOpenModelSettings: (() => void) | undefined;
 }): ReactNode {
   return (
     <>
@@ -6085,7 +6129,7 @@ function ChatWindowStatusHeader({
       ) : null}
       {noEligibleModels ? (
         <div className="chatw-foot">
-          <NoModelAlert />
+          <NoModelAlert onOpenModelSettings={onOpenModelSettings} />
         </div>
       ) : null}
       {/* AC #3: loading status — polite live region, non-technical wording */}
@@ -6437,6 +6481,7 @@ export function ChatWindow({
   openEditorFile,
   previewWindows,
   onOpenRunResult,
+  onOpenModelSettings,
 }: ChatWindowProps): ReactNode {
   const locale = useLocale();
   const session = useChatSessionContext();
@@ -6627,6 +6672,7 @@ export function ChatWindow({
           memoryDisclosure={memoryDisclosure}
           noEligibleModels={noEligibleModels}
           loading={loading}
+          onOpenModelSettings={onOpenModelSettings}
         />
         {/* uiux-fix F009 C078 — the log is a scrollable region with (often) no
           focusable children: tabIndex makes it keyboard-scrollable (axe

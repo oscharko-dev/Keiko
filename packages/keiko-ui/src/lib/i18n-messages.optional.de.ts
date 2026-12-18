@@ -5770,6 +5770,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Derzeit ist kein dialogfähiges Modell verfügbar. Prüfe den Gateway- und Modellstatus in den Einstellungen.",
   "chat.noModelActivated":
     "Es ist noch kein Modell bereit. Öffne Einstellungen > Modelle und aktiviere ein Modell, dann kannst du chatten.",
+  "chat.setupHint.choose-model.title": "Richte ein Modell ein, um zu chatten",
+  "chat.setupHint.choose-model.body":
+    "Keiko braucht ein Modell aus deinem Gateway, bevor du chatten kannst. Füge eins unter Einstellungen > Modelle hinzu.",
+  "chat.setupHint.activate-model.title": "Aktiviere ein Modell, um zu chatten",
+  "chat.setupHint.action.choose-model": "Modell einrichten",
+  "chat.setupHint.action.activate-model": "Modell aktivieren",
   "chat.loadingGateway": "Verbindung zum Gateway wird hergestellt…",
   "chat.send.hint": "Gib eine Nachricht ein, um sie zu senden",
   "chat.send.label": "Nachricht senden",

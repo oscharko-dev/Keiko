@@ -31,7 +31,11 @@ import {
 } from "./activity-log.js";
 
 import { TaskWorkspaceError } from "./errors.js";
-import { isCanonicalLocalRoot, isRegisteredLocalRoot } from "./canonical-root.js";
+import {
+  isCanonicalLocalRoot,
+  isRegisteredLocalRoot,
+  keikoOwnRootRefused,
+} from "./canonical-root.js";
 import {
   FOLDER_PREFIX,
   folderView,
@@ -391,7 +395,13 @@ interface LocalSelectionRequest {
   readonly expectedWorkspaceId?: string;
 }
 
-function validatedLocalIdentity(store: UiStore, root: string): string {
+function validatedLocalIdentity(store: UiStore, root: string, correlationId?: string): string {
+  // Keiko's own folders are refused by name, not as an unregistered repository (#4847).
+  if (keikoOwnRootRefused(root, correlationId))
+    throw new TaskWorkspaceError(
+      "UNSAFE_PATH",
+      "Keiko keeps its own program or data in this folder. Choose another folder.",
+    );
   if (!isRegisteredLocalRoot(store, root))
     throw new TaskWorkspaceError("MISSING_REPOSITORY", "Select a registered repository.");
   let identity: string | undefined;
@@ -660,7 +670,7 @@ function selectLocalCheckout(
   let identity = digest(request.root);
   let fromState: TaskWorkspaceLifecycleState | undefined;
   try {
-    identity = validatedLocalIdentity(store, request.root);
+    identity = validatedLocalIdentity(store, request.root, request.correlationId);
     requireUnchangedWorkspaceIdentity(request.expectedWorkspaceId, `${LOCAL_PREFIX}${identity}`);
     fromState = instances.getById(`${LOCAL_PREFIX}${identity}`)?.lifecycleState;
     requireLocalBranch(request.root, request.branch);

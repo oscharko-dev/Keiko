@@ -410,6 +410,8 @@ function runtime(
     env: {
       ...deployment,
       KEIKO_STATE_DIR: state,
+      // The memory cases prove MemoriaViva's own behaviour, so the operator offers memory here.
+      KEIKO_MEMORY: "on",
       [QUALIFICATION_SPEND_BUDGET_USD_ENV]: "100",
       [QUALIFICATION_SPEND_LEDGER_PATH_ENV]: join(state, "spend.db"),
     },

@@ -1264,6 +1264,36 @@ function qualifyingNpmReceiptArtifact({
   return { target, artifact };
 }
 
+/**
+ * #4804: a qualification the release skipped because the pull request proved it on the same tree.
+ * `treeProvenJobs` is the publisher's own fresh derivation (scripts/lib/release-tree-proof.mjs),
+ * never the release workflow's output. GitHub lists a skipped reusable-workflow call under the
+ * caller's name alone, so a missing job counts as skipped.
+ */
+function skippedJob(job) {
+  return job?.status === "completed" && job.conclusion === "skipped";
+}
+
+/**
+ * A release qualification the pull request proved on the same tree may be skipped, never failed.
+ * A job that calls a reusable workflow lists its skip under the caller's name only, so an absent
+ * inner job is accepted only when its caller is itself listed as skipped.
+ */
+function treeProvenSkip(input, name) {
+  if (!(input.treeProvenJobs instanceof Set) || !input.treeProvenJobs.has(name)) {
+    return false;
+  }
+  const job = latestQualificationJob(input.jobs, input.run, name);
+  if (job !== undefined) {
+    return skippedJob(job);
+  }
+  const separator = name.indexOf(" / ");
+  return (
+    separator > 0 &&
+    skippedJob(latestQualificationJob(input.jobs, input.run, name.slice(0, separator)))
+  );
+}
+
 /** Match each immutable artifact to the successful job in the attempt that produced it. */
 export function qualifiedNpmArtifactSet(input) {
   if (
@@ -1273,7 +1303,8 @@ export function qualifiedNpmArtifactSet(input) {
   }
   const stageAttempt = assertNpmStageAuthorization(input);
   for (const name of OTHER_PRODUCT_QUALIFICATION_JOBS) {
-    if (!successfulQualificationJob(latestQualificationJob(input.jobs, input.run, name))) {
+    const job = latestQualificationJob(input.jobs, input.run, name);
+    if (!successfulQualificationJob(job) && !treeProvenSkip(input, name)) {
       throw new Error(`the tagged release qualification did not succeed for ${name}`);
     }
   }

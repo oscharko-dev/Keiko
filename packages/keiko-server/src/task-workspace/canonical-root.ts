@@ -1,5 +1,9 @@
 import { lstatSync, statSync, type BigIntStats } from "node:fs";
 import { isAbsolute, join, normalize, parse } from "node:path";
+import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
+import { pathDenialReason } from "../files-deny.js";
+import { installationDenialCause } from "../launch-directory.js";
+import { recordWorkspaceRootDenied } from "../workspace-root-denial-log.js";
 import type { UiStore } from "../store/types.js";
 
 /**
@@ -68,6 +72,11 @@ function directoryIdentity(path: string, onFailure: IdentityFailure): BigIntStat
  * the resolved directory may be bound at all.
  */
 export function isRegisteredLocalRoot(store: Pick<UiStore, "listProjects">, root: string): boolean {
+  // Keiko's own folders (its program, an installation payload, its data folders and any folder that
+  // holds them) are never a workspace, even when an older Keiko registered one as a project: the
+  // same predicate the read surface applies, so a binding, a reselection and a restore cannot
+  // admit what Files and Git refuse (#4847).
+  if (keikoOwnRootRefused(root)) return false;
   const projectPaths = store.listProjects().map((project) => project.path);
   if (projectPaths.includes(root)) return true;
   // Only the native real path the route resolved may be matched by identity; any other spelling
@@ -97,4 +106,19 @@ export function isSameProvenDirectory(first: string, second: string): boolean {
   if (firstIdentity === undefined) return false;
   const secondIdentity = directoryIdentity(second, "no-match");
   return secondIdentity?.dev === firstIdentity.dev && secondIdentity.ino === firstIdentity.ino;
+}
+
+/**
+ * Whether a root is one of Keiko's own folders (its program, an installation payload, a data folder
+ * or a folder that holds one), which no workspace may use (#4847). A refusal is recorded body-free
+ * on the workspace-root denial line, with the request's correlation id when the caller has one.
+ */
+export function keikoOwnRootRefused(root: string, correlationId?: string): boolean {
+  const cause = installationDenialCause(root);
+  if (cause === undefined) return false;
+  recordWorkspaceRootDenied(
+    { reason: pathDenialReason(cause), failureKind: "DENIED", errorKind: "authority-denied" },
+    { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
+  );
+  return true;
 }

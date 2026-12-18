@@ -1057,8 +1057,10 @@ describe("runUiCli", () => {
       expect(captured[0]?.env.KEIKO_STATE_DIR).toBe(join(cwd, ".keiko"));
       expect(captured[0]?.env.KEIKO_MEMORY_DIR).toBe(join(cwd, ".keiko", "memory"));
       expect(captured[0]?.env.KEIKO_EVIDENCE_DIR).toBe(join(cwd, ".keiko", "evidence"));
-      expect(captured[0]?.preferredProjectPath).toBe(cwd);
-      expect(captured[0]?.store.listProjects().map((project) => project.path)).toEqual([cwd]);
+      // The launch folder holds Keiko's own `.keiko`, so it is neither preselected nor seeded; the
+      // person chooses it themselves (#4847).
+      expect(captured[0]?.preferredProjectPath).toBeUndefined();
+      expect(captured[0]?.store.listProjects()).toEqual([]);
       captured[0]?.store.close();
       captured[0]?.memoryVault?.close();
     } finally {
@@ -1173,6 +1175,8 @@ describe("runUiCli", () => {
   it("registers the launch cwd as a project before the server starts", async () => {
     const { io } = captureIo();
     const cwd = await mkdtemp(join(REAL_TMPDIR, "keiko-ui-cli-launch-project-"));
+    // Keiko's data lives outside the launch folder; a folder holding its own `.keiko` is not seeded.
+    const stateDir = await mkdtemp(join(REAL_TMPDIR, "keiko-ui-cli-launch-state-"));
     await writeFile(join(cwd, "package.json"), '{"name":"sandbox"}\n', "utf8");
     const captured: UiHandlerDeps[] = [];
     const deps: UiCliDeps = {
@@ -1185,13 +1189,14 @@ describe("runUiCli", () => {
       },
     };
     try {
-      const code = await runUiCli([], io, {}, deps);
+      const code = await runUiCli([], io, { KEIKO_STATE_DIR: stateDir }, deps);
       expect(code).toBe(0);
       expect(captured[0]?.store.listProjects().map((project) => project.path)).toContain(cwd);
       captured[0]?.store.close();
       captured[0]?.memoryVault?.close();
     } finally {
       await rm(cwd, { recursive: true, force: true });
+      await rm(stateDir, { recursive: true, force: true });
     }
   });
 

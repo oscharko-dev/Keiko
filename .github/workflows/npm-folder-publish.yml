@@ -83,7 +83,7 @@ jobs:
     # this one, holds the App token: it creates npm-folder-<version> at the product release's commit
     # and handles no downloaded artifact. The App credentials exist only in this environment, and
     # only dev may deploy to it, as for release-candidate.yml.
-    environment: release-tagging
+    environment: { name: release-tagging, deployment: false }
     permissions:
       contents: read
     steps:

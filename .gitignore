@@ -229,3 +229,6 @@ tests/memory-eval/scorecard.json
 
 # E2E runtime artifacts: the credential-vault store the journey server writes locally
 tests/e2e/fixtures/credentials/
+
+# All-round release lab (#4857): installed artifact and run reports of `npm run lab:release`.
+/.keiko-lab/

@@ -949,7 +949,11 @@ export interface UpdateChatMessagePatch {
  * a name the operating system could not give (a parent that became inaccessible).
  */
 export type ProjectReadDenial =
-  "deny-list" | "program-folder" | "installation-payload" | "unresolvable-name";
+  | "deny-list"
+  | "program-folder"
+  | "installation-payload"
+  | "keiko-data-folder"
+  | "unresolvable-name";
 
 export interface ProjectWithAvailability extends Project {
   readonly available: boolean;
@@ -1239,6 +1243,16 @@ export function parseUpdateMemoryAutonomyPolicyWire(
         expectedRevision: Number(candidate.expectedRevision),
       }
     : undefined;
+}
+
+/**
+ * Whether this release offers MemoriaViva (owner decision 2026-12-18, #4846). While it is not
+ * offered, the interface hides every way in and the server's operator switch is off unless the
+ * operator sets `KEIKO_MEMORY=on`, so no path recalls or learns memory, whatever a person chose
+ * earlier. Stored memory stays untouched. This is the one place that decides it.
+ */
+export function isMemoriaVivaOffered(): boolean {
+  return false;
 }
 
 export type MemoryOperatorSwitchState = "on" | "off" | "invalid";

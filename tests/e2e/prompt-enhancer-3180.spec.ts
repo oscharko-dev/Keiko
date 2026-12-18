@@ -1,4 +1,11 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIRequestContext } from "@playwright/test";
+
+// Issue #3180 intent boundaries. The interface does not offer the Prompt Enhancer window since the
+// owner decision of 2026-12-18 (#4846), so this pin moved from the window to the governed route the
+// window calls, POST /api/prompt-enhancement; the decided intent and role are the same values the
+// window shows. Restore the UI journey from git history together with the window.
+
+const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" } as const;
 
 const AUDITED_DECISION_PROMPT =
   "Bereite eine belastbare Entscheidung über die Einführung eines Wissensmanagement-Tools vor. " +
@@ -10,34 +17,39 @@ const FACTUAL_DECISION_QUESTION =
 const TRAVEL_COMPOUND_PROMPT =
   "Plane eine Reise nach Japan; berücksichtige Alternativen und eine Entscheidungstabelle für das Budget.";
 
+interface Enhancement {
+  readonly analysis: { readonly taskClass: string };
+  readonly renderedPrompt: string;
+}
+
+async function enhance(request: APIRequestContext, text: string): Promise<Enhancement> {
+  const response = await request.post("/api/prompt-enhancement", {
+    headers: MUTATION_HEADERS,
+    data: { text },
+  });
+  expect(response.status()).toBe(200);
+  return (await response.json()) as Enhancement;
+}
+
 test.describe("Issue #3180 Prompt Enhancer intent boundaries", () => {
-  test("keeps German decision, factual, and travel intents distinct in the real UI", async ({
-    page,
+  test("keeps German decision, factual, and travel intents distinct on the governed route", async ({
+    request,
   }) => {
-    await page.goto("/");
-    await page.getByRole("button", { name: "Prompt Enhancer", exact: true }).click();
+    const decision = await enhance(request, AUDITED_DECISION_PROMPT);
+    expect(decision.analysis.taskClass).toBe("decision-support");
+    expect(decision.renderedPrompt).toContain("You are a decision-support analyst.");
+    expect(decision.renderedPrompt).not.toMatch(
+      /travel planner|itinerary|lodging|visa|destination/iu,
+    );
 
-    const draft = page.getByRole("textbox", { name: "Raw prompt" });
-    const enhance = page.getByRole("button", { name: /Enhance prompt/u });
-    const analysis = page.getByLabel("Prompt enhancement analysis");
-    const rendered = page.locator(".pe-rendered");
+    const factual = await enhance(request, FACTUAL_DECISION_QUESTION);
+    expect(factual.analysis.taskClass).toBe("factual-qa");
+    expect(factual.renderedPrompt).toContain("You are a careful, accurate assistant.");
+    expect(factual.renderedPrompt).not.toContain("decision-support analyst");
 
-    await draft.fill(AUDITED_DECISION_PROMPT);
-    await enhance.click();
-    await expect(analysis).toContainText("decision support");
-    await expect(rendered).toContainText("You are a decision-support analyst.");
-    await expect(rendered).not.toContainText(/travel planner|itinerary|lodging|visa|destination/iu);
-
-    await draft.fill(FACTUAL_DECISION_QUESTION);
-    await enhance.click();
-    await expect(analysis).toContainText("factual qa");
-    await expect(rendered).toContainText("You are a careful, accurate assistant.");
-    await expect(rendered).not.toContainText("decision-support analyst");
-
-    await draft.fill(TRAVEL_COMPOUND_PROMPT);
-    await enhance.click();
-    await expect(analysis).toContainText("decision support");
-    await expect(rendered).toContainText("You are an expert travel planner.");
-    await expect(rendered).not.toContainText("decision-support analyst");
+    const travel = await enhance(request, TRAVEL_COMPOUND_PROMPT);
+    expect(travel.analysis.taskClass).toBe("decision-support");
+    expect(travel.renderedPrompt).toContain("You are an expert travel planner.");
+    expect(travel.renderedPrompt).not.toContain("decision-support analyst");
   });
 });

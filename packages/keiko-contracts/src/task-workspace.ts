@@ -40,6 +40,15 @@ import type {
 } from "./workspace-contract-primitives.js";
 import { WORKSPACE_MANIFEST_MAX_ROOTS } from "./workspace-manifest.js";
 
+export {
+  FOLDER_WORKSPACE_ID_PREFIX,
+  isInPlaceWorkspaceId,
+  isWorkspaceFailureClass,
+  LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX,
+  WORKSPACE_FAILURE_CLASSES,
+  type WorkspaceFailureClass,
+} from "./task-workspace-primitives.js";
+
 export const TASK_WORKSPACE_SCHEMA_VERSION = "1" as const;
 
 // ─── Local type guards (copied per leaf convention; see git-repository.ts) ──────
@@ -386,35 +395,8 @@ export interface WorkspaceLock {
 }
 
 // ─── Failure classification ───────────────────────────────────────────────────────
-// The caller-facing failure vocabulary (Issue #449, ADR-0093). It is a DISTINCT axis from the
-// evidence-recording outcome (`blocked`/`failed`/`retry-required`): the outcome describes what the
-// ledger saw, this class describes what the CALLER should do next. The keiko-server error taxonomy maps
-// every `TaskWorkspaceErrorCode` onto exactly one of these classes (`classifyTaskWorkspaceError`), so a
-// BFF/UI caller can branch on a stable, content-free signal instead of a raw code list.
-//
-//   retryable     — transient/contended; the SAME request may succeed if retried as-is (e.g. a live
-//                   advisory lock held by another actor that will expire).
-//   repairable    — a drift/partial state that #447 reconciliation + repair resolves; a bare retry would
-//                   re-hit the same stale condition, so the caller routes to repair.
-//   blocked       — a precondition/validation/conflict gate; the caller must change inputs or environment.
-//   policy-denied — an authority/approval gate (operator approval, eligibility); needs governance, not retry.
-//   terminal      — a non-recoverable server fault; do not retry without out-of-band intervention.
-export type WorkspaceFailureClass =
-  "retryable" | "repairable" | "blocked" | "policy-denied" | "terminal";
-
-export const WORKSPACE_FAILURE_CLASSES: readonly WorkspaceFailureClass[] = [
-  "retryable",
-  "repairable",
-  "blocked",
-  "policy-denied",
-  "terminal",
-] as const;
-
-export function isWorkspaceFailureClass(value: unknown): value is WorkspaceFailureClass {
-  return (
-    typeof value === "string" && WORKSPACE_FAILURE_CLASSES.includes(value as WorkspaceFailureClass)
-  );
-}
+// The caller-facing failure vocabulary (Issue #449, ADR-0093) lives in `task-workspace-primitives.ts`
+// and is re-exported above, so desktop startup can read it without these validators.
 
 // ─── Recovery hint ────────────────────────────────────────────────────────────────
 // WORKSPACE recovery only. GIT-MUTATION recovery stays owned by #470 (git-delivery recovery hints).
@@ -665,20 +647,8 @@ export const FOLDER_SELECTION_ATTEMPT_UNAVAILABLE = "FOLDER_SELECTION_ATTEMPT_UN
 
 export type WorkspaceKind = "git" | "folder";
 
-/** Namespace of a workspace bound in place to a local checkout; its SHA-256 identity follows. */
-export const LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX = "local:";
-/** Namespace of an ordinary folder bound without a repository; its SHA-256 identity follows. */
-export const FOLDER_WORKSPACE_ID_PREFIX = "folder:";
-
-const IN_PLACE_WORKSPACE_ID = new RegExp(
-  `^(?:${LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX}|${FOLDER_WORKSPACE_ID_PREFIX})[a-f0-9]{64}$`,
-  "u",
-);
-
-/** True for the id of a workspace bound in place: a local checkout or an ordinary folder. */
-export function isInPlaceWorkspaceId(value: string): boolean {
-  return IN_PLACE_WORKSPACE_ID.test(value);
-}
+// The in-place workspace id namespaces and `isInPlaceWorkspaceId` live in
+// `task-workspace-primitives.ts` and are re-exported above.
 
 /**
  * The branch both `baseBranch` and `taskBranch` carry in a folder workspace. It contains a space,

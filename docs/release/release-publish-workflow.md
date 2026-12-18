@@ -799,9 +799,7 @@ published product and remains open (#3898 AC9); the x64 package was verified by 
 publisher, never executed on Intel hardware or under Rosetta. The existing Yarn qualification uses the `node-modules`
 linker and does not prove Plug'n'Play support. Linux npm runtime availability is unchanged; its
 coding engine remains on the packaged lane described by ADR-0140. The Windows package is published
-since 2026-11-20 and completed coding runs on a Windows guest as a standard user (#4068); its
-qualification on real Windows hardware remains open (see
-[the Windows qualification record](../qa/opencode-windows-qualification.md)).
+since 2026-11-20 and completes coding runs on Windows 11 as a standard user.
 
 Release notes are generated from the current version's approved catalog entries by
 `scripts/release-impact-notes.mjs` and published in GitHub Releases. Preview them with
@@ -847,7 +845,9 @@ it, because each step is a security setting:
 2. Install it on `oscharko-dev/Keiko` only, and generate a private key.
 3. Create the environment `release-tagging` with a deployment branch policy that allows `dev` only.
    Add the environment secret `KEIKO_RELEASE_TAG_APP_PRIVATE_KEY` (the private key) and the environment
-   variable `KEIKO_RELEASE_TAG_APP_CLIENT_ID` (the App's client ID).
+   variable `KEIKO_RELEASE_TAG_APP_CLIENT_ID` (the App's client ID). Do not add a custom deployment
+   protection rule: the jobs reference it with `deployment: false`, and GitHub documents that such a
+   job fails at once in an environment that has one.
 4. Add the App to the bypass list of the tag ruleset "Owner-only tag changes".
 
 Until then, `release-candidate.yml` still decides every candidate; an eligible one fails in its tag
@@ -1171,6 +1171,13 @@ no GitHub deployment, so the Deployments panel kept showing v0.3.11 while npm `l
 `npm-publish` GitHub Deployment itself (skipped only inside the Actions `publish` job, which GitHub
 already deploys for; `scripts/lib/npm-publish-deployment.mjs`) and then runs the alignment gate
 before reporting PASS, failing the publish on any divergence instead of leaving a stale panel.
+
+The Deployments panel therefore lists only what shipped: `npm-publish`, `npm-folder-publish`,
+`npm-runtime-publish`, and the stable-tag `portable-release-signing` build. A job that references an
+environment only to scope a credential (`release-tagging`, `secret-scanning-read`) or that rehearses
+a release on `dev` (`portable-release-rehearsal`) sets `deployment: false`: it keeps the
+environment's secrets, branch policy, and reviewers and records no deployment.
+`scripts/__tests__/workflow-deployment-records.test.mjs` pins that split for every workflow.
 
 Run the same check standalone at any time:
 

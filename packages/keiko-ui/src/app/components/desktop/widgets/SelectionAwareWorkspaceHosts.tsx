@@ -1507,6 +1507,9 @@ function BoundChatBody({
       openEditorFile={ctx.openEditorFile}
       previewWindows={{ add: ctx.openWindow, focus: ctx.focusWindow, update: ctx.updateWindow }}
       onOpenRunResult={openRunResult}
+      onOpenModelSettings={(): void => {
+        ctx.openWindow("settings", { initialTab: "models" });
+      }}
     />
   );
 }

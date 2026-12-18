@@ -85,6 +85,7 @@ import styles from "./CodingWorkbenchWindow.module.css";
 import type { CodingWorkbenchConnectors } from "./useCodingWorkbenchConnectors";
 import { ConnectorsMenu } from "../../ConnectorsMenu";
 import { useConnectorWindows } from "../../connector-windows-context";
+import { useWorkbenchModelSetupStep } from "./workbenchSetupStep";
 
 // The model picker trigger: the global look plus the chip's own unbounded width.
 const MODEL_CHIP_SELECT_CLASS = `cmp-model-select ${composerParts.cmpModelChipSelect ?? ""}`;
@@ -1063,6 +1064,7 @@ function modelChipNaming(
 }
 
 function CodingModelControl({ input, t }: ControlProps): ReactNode {
+  const setupStep = useWorkbenchModelSetupStep();
   if (input.runtimePreference !== "managed-gateway") return null;
   const options = input.models.map((model) => ({ value: model.id, label: model.id }));
   const naming = modelChipNaming(input, t);
@@ -1072,7 +1074,11 @@ function CodingModelControl({ input, t }: ControlProps): ReactNode {
         triggerClassName={MODEL_CHIP_SELECT_CLASS}
         triggerTitle={naming.title}
         value={input.selectedModelId ?? ""}
-        placeholder={t("codingWorkbench.composer.model.none")}
+        placeholder={t(
+          setupStep === null
+            ? "codingWorkbench.composer.model.none"
+            : `codingWorkbench.composer.model.setup.${setupStep}`,
+        )}
         ariaLabel={naming.name}
         menuTitle={t("codingWorkbench.composer.model.menu")}
         menuMinWidth={280}

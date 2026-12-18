@@ -41,6 +41,7 @@ import dynamic from "next/dynamic";
 import { notifyGatewayConfigUpdated } from "../widgets/shared/gatewaySetupBus";
 import { DynamicChunkLoadFailure } from "../DynamicChunkLoadFailure";
 import type { GatewayConfigUploadFields } from "./gatewayConfigParsing";
+import { isFigmaSetupOffered } from "../windows/interfaceOffer";
 
 // The upload path (control + fail-closed parser) is not first-paint-critical: loading it as its
 // own chunk keeps the setup page inside the static-export first-load budget (bundle gate). A
@@ -3091,7 +3092,7 @@ export function GatewaySetupDialog({
     bumpDatasetOpenCounter(root, "keikoGatewaySetupOpenCount", "data-keiko-gateway-setup-open");
     triggerRef.current = document.activeElement as HTMLElement | null;
     if (preserveExisting) {
-      figmaAccessTokenRef.current?.focus();
+      (figmaAccessTokenRef.current ?? baseUrlRef.current)?.focus();
     } else {
       baseUrlRef.current?.focus();
     }
@@ -3163,7 +3164,7 @@ export function GatewaySetupDialog({
   useEffect(() => {
     if (error !== undefined && !busy) {
       if (preserveExisting && baseUrl.trim() === "" && apiKey.trim() === "") {
-        figmaAccessTokenRef.current?.focus();
+        (figmaAccessTokenRef.current ?? baseUrlRef.current)?.focus();
       } else {
         baseUrlRef.current?.focus();
       }
@@ -3609,14 +3610,17 @@ export function GatewaySetupDialog({
             fields={voiceFields}
           />
 
-          <FigmaSection
-            preserveExisting={preserveExisting}
-            busy={busy}
-            success={success}
-            figmaAccessToken={figmaAccessToken}
-            setFigmaAccessToken={setFigmaAccessToken}
-            figmaAccessTokenRef={figmaAccessTokenRef}
-          />
+          {/* The token serves only Figma Snapshot, which this release does not offer (#4846). */}
+          {isFigmaSetupOffered() ? (
+            <FigmaSection
+              preserveExisting={preserveExisting}
+              busy={busy}
+              success={success}
+              figmaAccessToken={figmaAccessToken}
+              setFigmaAccessToken={setFigmaAccessToken}
+              figmaAccessTokenRef={figmaAccessTokenRef}
+            />
+          ) : null}
 
           <div className="gw-note" id={secretsNoteId}>
             {t("gatewaySetup.ui.secretsNote")}
