@@ -148533,7 +148533,7 @@
     {
       "op": "memory.person-setting.read",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-enablement.ts:36",
+      "site": "packages/keiko-server/src/memory-enablement.ts:38",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

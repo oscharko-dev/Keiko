@@ -1244,7 +1244,9 @@ export function parseUpdateMemoryAutonomyPolicyWire(
  * operator sets `KEIKO_MEMORY=on`, so no path recalls or learns memory, whatever a person chose
  * earlier. Stored memory stays untouched. This is the one place that decides it.
  */
-export const MEMORIAVIVA_OFFERED = false;
+export function isMemoriaVivaOffered(): boolean {
+  return false;
+}
 
 export type MemoryOperatorSwitchState = "on" | "off" | "invalid";
 export type MemorySwitchDecider = "operator" | "person" | "chat" | "none";

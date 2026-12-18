@@ -8,7 +8,7 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import { mockRequest, mockResponse } from "./_support.js";
-import { MEMORIAVIVA_OFFERED } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { isMemoriaVivaOffered } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { buildUiHandlerDeps } from "./deps.js";
 import {
   handleGetMemoryEnablement,
@@ -147,7 +147,7 @@ describe("memory enablement", () => {
   // Owner decision 2026-12-18 (#4846): while the release does not offer MemoriaViva, no path recalls
   // or learns memory without an operator value, also for a person who had allowed it earlier.
   it("keeps memory off on every path while the release does not offer MemoriaViva", async () => {
-    expect(MEMORIAVIVA_OFFERED).toBe(false);
+    expect(isMemoriaVivaOffered()).toBe(false);
     const dir = stateDirectory();
     const deps = buildUiHandlerDeps({
       env: { KEIKO_STATE_DIR: dir, KEIKO_OS_KEYCHAIN: "off" },

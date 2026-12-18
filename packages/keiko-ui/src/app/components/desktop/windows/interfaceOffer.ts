@@ -1,4 +1,4 @@
-import { MEMORIAVIVA_OFFERED } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { isMemoriaVivaOffered } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { WindowType } from "./WindowsRegistry";
 
 /**
@@ -14,7 +14,7 @@ import type { WindowType } from "./WindowsRegistry";
  */
 export const INTERFACE_HIDDEN_WINDOW_TYPES: ReadonlySet<WindowType> = new Set<WindowType>([
   // MemoriaViva follows the release's one decision, which also switches the server's memory off.
-  ...(MEMORIAVIVA_OFFERED ? [] : (["memoria"] as const)),
+  ...(isMemoriaVivaOffered() ? [] : (["memoria"] as const)),
   "promptEnhancer",
   "quality",
   "qiRun",

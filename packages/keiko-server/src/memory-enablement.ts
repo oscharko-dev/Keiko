@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  MEMORIAVIVA_OFFERED,
+  isMemoriaVivaOffered,
   type MemoryEnablementWire,
   type MemoryOperatorSwitchState,
   type MemorySwitchDecider,
@@ -21,7 +21,7 @@ type PersonState = "on" | "off" | "unreadable";
 
 export function resolveMemoryOperatorSwitch(value: string | undefined): MemoryOperatorSwitchState {
   // Without an operator value, memory follows whether this release offers MemoriaViva at all.
-  if (value === undefined) return MEMORIAVIVA_OFFERED ? "on" : "off";
+  if (value === undefined) return isMemoriaVivaOffered() ? "on" : "off";
   const parsed = value.trim().toLowerCase();
   return parsed === "on" || parsed === "off" ? parsed : "invalid";
 }
