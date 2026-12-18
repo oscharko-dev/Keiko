@@ -49,6 +49,8 @@ import { verificationCompletionLogFields } from "./verificationExecutionLog.js";
 import {
   executeVerificationEnforced,
   timedNetworkIsolationProbe,
+  withGovernedWindowsStep,
+  workflowVerificationStepScope,
 } from "./verificationExecution.js";
 
 // #4491: a verification execution resolves its Windows step supervisor ONCE, for the isolation probe
@@ -185,5 +187,87 @@ describe("the Windows step supervisor of one verification execution (#4491)", ()
       stepCopyCleanupMs: 12,
       stepCopyCleanupRetryCount: 2,
     });
+  });
+});
+
+// #4878: every governed spawn outside the verifier (a Coding run's package-script command, a
+// workflow's verify stage) takes the verifier's own Windows step scope.
+describe("the Windows step scope of a governed command (#4878)", () => {
+  it("gives the command the step supervisor and the private copy, and removes the copy after it", async () => {
+    const seen = await withGovernedWindowsStep(
+      { workspace: workspace(), correlationId: "cmd-1" },
+      (step) => {
+        cleanup.events.push("command-ran");
+        return Promise.resolve({
+          supervised: step?.runDeps.windowsStepSupervisor !== undefined,
+          backends: step?.runDeps.sandboxAvailability,
+          hasCopy: typeof step?.workspace === "function",
+        });
+      },
+    );
+    expect(seen.supervised).toBe(true);
+    expect(seen.hasCopy).toBe(true);
+    expect(seen.backends).toMatchObject({
+      docker: false,
+      podman: false,
+      windowsAppContainer: true,
+    });
+    expect(cleanup.events).toEqual(["command-ran", "cleanup-started", "cleanup-settled"]);
+    expect(resolution.calls).toEqual(["cmd-1"]);
+  });
+
+  it("removes the copy when the command fails, and rethrows the command's own error", async () => {
+    const failure = new Error("command failed");
+    await expect(
+      withGovernedWindowsStep({ workspace: workspace() }, () => Promise.reject(failure)),
+    ).rejects.toBe(failure);
+    expect(cleanup.events).toEqual(["cleanup-started", "cleanup-settled"]);
+  });
+
+  it("leaves a host with a served container runtime on its container path", async () => {
+    const seen = await withGovernedWindowsStep(
+      {
+        workspace: workspace(),
+        isolation: { probe: { available: true, backend: "container-docker" }, durationMs: 1 },
+      },
+      (step) => Promise.resolve(step),
+    );
+    expect(seen).toBeUndefined();
+    expect(resolution.calls).toEqual([]);
+    expect(cleanup.events).toEqual([]);
+  });
+
+  it("leaves a host without any backend to the spawn's own fail-closed refusal", async () => {
+    const seen = await withGovernedWindowsStep(
+      {
+        workspace: workspace(),
+        isolation: { probe: { available: false, backend: "none" }, durationMs: 1 },
+      },
+      (step) => Promise.resolve(step),
+    );
+    expect(seen).toBeUndefined();
+    expect(cleanup.events).toEqual([]);
+  });
+
+  it("changes nothing off Windows", async () => {
+    const seen = await withGovernedWindowsStep(
+      { workspace: workspace(), platform: "darwin" },
+      (step) => Promise.resolve(step),
+    );
+    expect(seen).toBeUndefined();
+    expect(resolution.calls).toEqual([]);
+  });
+
+  it("hands a workflow verify stage the supervisor, the backends and the step copy", async () => {
+    const scope = workflowVerificationStepScope("wf-1");
+    const seen = await scope(workspace(), (deps) =>
+      Promise.resolve({
+        supervised: deps?.windowsStepSupervisor !== undefined,
+        stepWorkspace: typeof deps?.stepWorkspace === "function",
+        appContainer: deps?.sandboxAvailability?.windowsAppContainer,
+      }),
+    );
+    expect(seen).toEqual({ supervised: true, stepWorkspace: true, appContainer: true });
+    expect(resolution.calls).toEqual(["wf-1"]);
   });
 });

@@ -140,7 +140,8 @@ denies it as isolation unavailable instead of reporting a missing script.
 execution-root steps (type check, tests, lint, build, the assured pre-filter and the command runner)
 under Seatbelt with the step's sandbox member, the attested descendant owner of the native coding
 runtime, and a step settles only once the member proves that no process of its sandbox instance
-remains. D9's macOS paragraph is amended accordingly.
+remains. D9's macOS paragraph is amended accordingly. D20 is amended in the same change: on Windows
+the Coding run's check commands and the workflow verify stages take the verifier's own step scope.
 
 ## Context
 
@@ -1327,8 +1328,25 @@ boundary (D9). On Windows the verifier selects it in this order:
   (`phase`, `refusalCode`) on the step's correlation. A drive-absolute `PATH` entry that no granted
   folder names lexically, such as Scoop's `current` junction, is named through its real folder's
   drive letter; the grants do not change, and relative entries and shares are never resolved.
-- **Scope.** This decides repository verification only. It does not decide the Windows tool profile
-  or the runtime confinement of D11 and D18, and D13 still holds.
+- **Scope.** This decides repository verification and, since #4878, the governed check commands
+  below. It does not decide the Windows tool profile or the runtime confinement of D11 and D18, and
+  D13 still holds.
+- **Governed commands and workflow checks (#4878, 2026-12-18).** On Windows without a container runtime the verifier already ran its
+  steps in the D21 step backend, but the governed command runner (a Coding run's package-script
+  command) and the workflow verify stages never received the step supervisor and were refused.
+  keiko-server `withGovernedWindowsStep` (verificationExecution.ts) is now the one Windows step
+  scope: the verifier's probe, supervisor, private step Node.js, private step copy and
+  per-workspace exclusivity. The command runner runs its task in that copy and, at every spawn,
+  requires the copy's manifest to be the bytes the real root's script trust stands on; the workflow
+  verify stages receive the scope as the `verificationStepScope` port of keiko-workflows. A host
+  whose probe selects a served container runtime, or no backend at all, is unchanged. `keiko verify`
+  (the CLI on the person's own folder) and the editor's assured pre-filter still have no supervisor
+  there: their steps are denied and the run fails with the D9/D20 reason, never reported as passed or
+  skipped. The `windows-governed-checks` lane proves the verifier and the command on a hosted
+  Windows runner whose Docker is stopped and taken off PATH, and fails on any skipped test.
+  A check task's file changes stay in the private copy and are not kept, as for every governed
+  check; a `run` task (a server, a watcher, a generator) keeps its closed refusal, because it would
+  lose its effects and hold the workspace's check scope for its whole life.
 - **Open.** The container-backed loop from a Windows checkout, with dependencies installed for the
   container's target, is not yet qualified (#4068 W8).
 
@@ -1612,6 +1630,6 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   the step settles against an unconfined positive control. The macOS native-boundary lane runs the
   functional Coding Workbench journeys whose verification must pass on a runner without a container
   runtime; before D22 they were excluded there because that runner refused every check.
-- **Scope.** D9's file, network, signal and process-info restrictions are unchanged. Windows keeps
-  D20/D21.
+- **Scope.** D9's file, network, signal and process-info restrictions are unchanged. On Windows
+  the same class is closed by D20's governed-command amendment (#4878).
 
