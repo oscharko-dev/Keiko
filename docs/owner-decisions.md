@@ -407,15 +407,16 @@ window is the one decision that opens it; Chat keeps its additional per-chat opt
 are kept while memory is off. The server decides this once, in `memory-enablement.ts`.
 
 Since 1.5.18 the interface offers no way to switch memory on. While it is off, no MemoriaViva entry
-point is shown: not the rail button, the Chat controls or the command. Someone whose memory is on
-keeps them, to see, correct and delete what is stored and to switch memory off. The server route
-stays for tests and labs. `useMemoryAllowed` in `keiko-ui` is the one place that decides this.
+point is shown: not the rail button, the Chat controls or the command. The server route stays for
+tests and labs. Since 1.5.19 MemoriaViva is one of the hidden surfaces below, so no entry point is
+shown even where memory is on.
 
-## Prompt Enhancer, Quality Intelligence and Figma Snapshot are hidden (2026-12-18)
+## MemoriaViva, Prompt Enhancer, Quality Intelligence and Figma Snapshot are hidden (2026-12-18)
 
-Since 1.5.19 the interface offers no way into the Prompt Enhancer, Quality Intelligence (hub and run
-cards) or Figma Snapshot (manager and the Figma View, JSON and image source windows), and the
-gateway setup shows no Figma access token field. The features themselves stay: their server routes,
+Since 1.5.19 the interface offers no way into MemoriaViva (its window, the Chat memory controls and
+a Coding Workbench run's memories), the Prompt Enhancer, Quality Intelligence (hub and run cards) or
+Figma Snapshot (manager and the Figma View, JSON and image source windows), and the gateway setup
+shows no Figma access token field. The features themselves stay: their server routes,
 packages and window code are unchanged, and Markdown skill authoring keeps using the Prompt
 Enhancer engine. A restored or synced layout drops their windows. `INTERFACE_HIDDEN_WINDOW_TYPES` in
 `keiko-ui` (`windows/interfaceOffer.ts`) is the one list every entry path reads: the left rail, the

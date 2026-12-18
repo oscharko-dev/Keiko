@@ -144,10 +144,6 @@ describe("LeftRail — workspace tool buttons", () => {
 
   it.each([
     {
-      title: "renders MemoriaViva as a tool button instead of a page-route link",
-      name: "MemoriaViva",
-    },
-    {
       title: "renders Coding Workbench as a tool button (not a page-route link)",
       name: "Coding Workbench",
     },
@@ -162,11 +158,6 @@ describe("LeftRail — workspace tool buttons", () => {
   });
 
   it.each([
-    {
-      title: "opens the MemoriaViva window via onTool('memoria') when clicked",
-      name: "MemoriaViva",
-      tool: "memoria",
-    },
     {
       title: "opens the Git window via onTool('governedGit') when clicked",
       name: "Git",
@@ -217,14 +208,6 @@ describe("LeftRail — workspace tool buttons", () => {
     expect(screen.getByRole("button", { name: "Local Knowledge" })).toBeInTheDocument();
   });
 
-  it("marks the MemoriaViva button pressed when its window is open", () => {
-    renderRail(new Set(["memoria"]));
-    expect(screen.getByRole("button", { name: "MemoriaViva" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-  });
-
   it("uses the dedicated governed-coding Lift glyph at the 18px launcher size (#2694)", () => {
     renderRail();
     const button = screen.getByRole("button", { name: "Coding Workbench" });
@@ -250,10 +233,11 @@ describe("LeftRail — workspace tool buttons", () => {
 
   // Owner decision 2026-12-18 (#4846): the interface does not offer these three surfaces, even
   // when a window of that type is reported open.
-  it.each(["Prompt Enhancer", "Quality Intelligence", "Figma Snapshot"])(
+  // renderRail passes memoryAllowed, so MemoriaViva is hidden here by the interface offer alone.
+  it.each(["MemoriaViva", "Prompt Enhancer", "Quality Intelligence", "Figma Snapshot"])(
     "offers no %s button, even while its window is reported open",
     (name) => {
-      renderRail(new Set(["promptEnhancer", "quality", "figma"]));
+      renderRail(new Set(["memoria", "promptEnhancer", "quality", "figma"]));
       expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
     },
   );

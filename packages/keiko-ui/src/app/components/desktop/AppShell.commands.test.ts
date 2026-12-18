@@ -412,7 +412,7 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
     expect(ids).toContain("open-settings");
   });
 
-  it("includes Open commands for MemoriaViva, settings, connector management, local knowledge and relationships", () => {
+  it("includes Open commands for settings, connector management, local knowledge and relationships", () => {
     const commands = buildAppShellCommands(
       fakeApi(),
       vi.fn(),
@@ -423,7 +423,6 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       enTranslate,
     );
     const ids = new Set(commands.map((c) => c.id));
-    expect(ids.has("open-memoria")).toBe(true);
     expect(ids.has("open-settings")).toBe(true);
     expect(ids.has("open-editor-settings")).toBe(true);
     expect(ids.has("open-integ")).toBe(true);
@@ -432,7 +431,7 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
   });
 
   // Owner decision 2026-12-18 (#4846): the palette offers none of the hidden surfaces.
-  it("offers no command for Prompt Enhancer, Quality Intelligence or Figma Snapshot", () => {
+  it("offers no command for MemoriaViva, Prompt Enhancer, Quality Intelligence or Figma Snapshot", () => {
     const commands = buildAppShellCommands(
       fakeApi(),
       vi.fn(),
@@ -443,7 +442,7 @@ describe("buildAppShellCommands — command palette contract (epic #518 #526 #52
       enTranslate,
     );
     const ids = commands.map((c) => c.id);
-    for (const hidden of ["promptEnhancer", "quality", "qiRun", "figma", "figmaView"]) {
+    for (const hidden of ["memoria", "promptEnhancer", "quality", "qiRun", "figma", "figmaView"]) {
       expect(ids).not.toContain(`open-${hidden}`);
       expect(ids).not.toContain(`new-${hidden}`);
     }

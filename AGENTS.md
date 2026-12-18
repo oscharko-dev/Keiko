@@ -146,10 +146,10 @@ before you change that area.
   dialog asks only for a name.
 - **Memory is off until a person allows it (2026-12-17):** without a stored **Allow memory** decision
   no surface recalls or learns; `memory-enablement.ts` decides it once (ADR-0146 D4e). Since 1.5.18
-  the interface offers no way to switch it on and shows MemoriaViva only while memory is in force
-  (`useMemoryAllowed`).
-- **Hidden surfaces (2026-12-18):** the interface offers no Prompt Enhancer, Quality Intelligence
-  or Figma Snapshot until each is re-decided before 2.0 (#4846); the features stay, and
+  the interface offers no way to switch it on; since 1.5.19 it shows no MemoriaViva surface at all
+  (hidden surfaces below).
+- **Hidden surfaces (2026-12-18):** the interface offers no MemoriaViva, Prompt Enhancer, Quality
+  Intelligence or Figma Snapshot until each is re-decided before 2.0 (#4846); the features stay, and
   `INTERFACE_HIDDEN_WINDOW_TYPES` is the one list every entry path reads.
 - **Keiko answers in the language of the question (2026-12-17):** every Chat answer prompt takes
   `ANSWER_LANGUAGE_RULE` from `keiko-contracts`; the interface language decides nothing (ADR-0107 D4).

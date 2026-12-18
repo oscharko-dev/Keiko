@@ -12,12 +12,14 @@ import { COMMAND_TOOL_TYPES } from "../workspaceCommands";
 import {
   INTERFACE_HIDDEN_WINDOW_TYPES,
   isFigmaSetupOffered,
+  isMemoryInterfaceOffered,
   isWindowTypeOffered,
 } from "./interfaceOffer";
 import type { AppWindow } from "./types";
 import type { WindowType } from "./WindowsRegistry";
 
 const HIDDEN: readonly WindowType[] = [
+  "memoria",
   "promptEnhancer",
   "quality",
   "qiRun",
@@ -54,9 +56,10 @@ function persistedWindow(type: WindowType, id: string = type): AppWindow {
 }
 
 describe("interface offer — hidden surfaces (#4846)", () => {
-  it("hides exactly the Prompt Enhancer, Quality Intelligence and Figma Snapshot window types", () => {
+  it("hides exactly the MemoriaViva, Prompt Enhancer, Quality Intelligence and Figma Snapshot window types", () => {
     expect([...INTERFACE_HIDDEN_WINDOW_TYPES].sort()).toEqual([...HIDDEN].sort());
     expect(isFigmaSetupOffered()).toBe(false);
+    expect(isMemoryInterfaceOffered()).toBe(false);
     expect(isWindowTypeOffered("chat")).toBe(true);
   });
 
