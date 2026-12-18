@@ -674,23 +674,29 @@
   --speed-turn: -120deg;
   position: relative;
   flex: none;
+  display: inline-grid;
+  color: var(--speed);
+}
+/* the gauge is a button that only reveals its details; it runs no action */
+.c-speed-face {
   width: 30px;
   height: 30px;
   display: grid;
   place-items: center;
+  padding: 0;
   border: 0;
   border-radius: 9px;
   background: transparent;
-  color: var(--speed);
+  color: inherit;
   cursor: default;
   transition: background var(--dur-fast);
 }
-.c-speed:hover,
-.c-speed:focus-visible,
-.c-speed[data-open] {
+.c-speed-face:hover,
+.c-speed-face:focus-visible,
+.c-speed[data-open] .c-speed-face {
   background: color-mix(in oklch, var(--text-primary) 7%, transparent);
 }
-.c-speed:focus-visible {
+.c-speed-face:focus-visible {
   outline: var(--focus-width) solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -740,11 +746,10 @@
 .c-speed-tip {
   position: absolute;
   bottom: calc(100% + 8px);
-  left: 50%;
+  left: 0;
   z-index: 5;
   width: max-content;
-  max-width: 260px;
-  translate: -50% 0;
+  max-width: min(260px, calc(100vw - 16px));
   padding: 10px 12px;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-control);
@@ -770,7 +775,7 @@
   height: 8px;
 }
 .c-speed:hover:not([data-dismissed]) .c-speed-tip,
-.c-speed:focus-visible:not([data-dismissed]) .c-speed-tip,
+.c-speed:has(.c-speed-face:focus-visible):not([data-dismissed]) .c-speed-tip,
 .c-speed[data-open] .c-speed-tip {
   opacity: 1;
   visibility: visible;

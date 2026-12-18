@@ -1,4 +1,5 @@
 import { autonomyOptions } from "../../autonomyOptions";
+import { ModelSpeedGauge } from "../../model-speed/ModelSpeedGauge";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import {
   useCallback,
@@ -1033,6 +1034,7 @@ function ComposerConfigurationControls({
     <div className={`cmp-bar-model ${styles.composerConfiguration} ${COMPOSER_WRAP_CLASS}`}>
       {leading}
       <CodingModelControl input={input} t={t} />
+      <ModelSpeedGauge />
       <ReasoningControl input={input} efforts={efforts} t={t} />
       <AuthorityControl input={input} t={t} />
       <ConnectorsControl input={input} t={t} />

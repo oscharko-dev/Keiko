@@ -1372,3 +1372,10 @@ bind the new source. The captures were not kept; the committed Linux captures st
 One reason text of the memory journal changed in the optional message catalogs. No updater text or
 layout changed. All nine Chromium cases passed on macOS arm64 with Node 26.13.1, and the three records
 bind the new sources. The macOS captures were not kept; the committed Linux captures stay.
+
+## Composer speed gauge — 2026-12-18 (1.5.20)
+
+The optional message catalogs gained the texts of the composer's model speed gauge, and the speed
+details now say "First output". No updater text or layout changed. All nine Chromium cases passed on
+Linux x64 with Node 26.15.1, and the three records bind the new sources. The captures were not kept;
+the committed Linux captures stay.

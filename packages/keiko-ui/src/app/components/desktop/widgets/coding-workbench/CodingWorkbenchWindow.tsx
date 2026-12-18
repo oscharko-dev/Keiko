@@ -1,5 +1,6 @@
 "use client";
 
+import { ModelSpeedReadingProvider } from "../../model-speed/ModelSpeedReadingContext";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
@@ -1702,45 +1703,47 @@ export function CodingWorkbenchWindow({
       openEditorFile={onOpenEditorFile}
     >
       <ActivityWaitingContext.Provider value={activityWaitingValue}>
-        <WorkbenchContent
-          history={history}
-          onOpenHistory={onOpenHistory}
-          onOpenWorkbench={onOpenWorkbench}
-          state={state}
-          actions={actions}
-          activeWorkspace={activeWorkspace}
-          selectedRoot={selectedRoot}
-          selectedBranch={selectedBranch}
-          taskIntent={taskIntent}
-          draftOwner={draftOwner}
-          draftPersistence={draftPersistence}
-          onTaskIntentChange={activeRunConflict.onTaskIntentChange}
-          activeRunElsewhere={activeRunConflict.visible}
-          taskSeedWaiting={taskSeedWaiting}
-          retryHandoffRunStatus={retryHandoffRunStatus}
-          focusRef={focusRef}
-          alert={alert}
-          modelReadiness={modelReadiness}
-          modelActivation={modelActivation}
-          onOpenSettings={onOpenSettings}
-          workbenchLabel={workbenchLabel}
-          onDecision={decideApproval}
-          research={research}
-          skills={skills}
-          codingModels={codingModels}
-          onSelectedModelChange={modelSelection.onChange}
-          authority={authority}
-          onOpenGit={onOpenGit}
-          onSelectRepository={onSelectRepository}
-          onSelectBranch={onSelectBranch}
-          location={location}
-          locationState={locationState}
-          onSelectLocation={onSelectLocation}
-          runWorkspace={runWorkspace}
-          repositoryRoot={repositoryRoot}
-          runIsActive={runIsActive}
-          taskBranchMove={taskBranchMove}
-        />
+        <ModelSpeedReadingProvider modelKey={state.selectedModelId}>
+          <WorkbenchContent
+            history={history}
+            onOpenHistory={onOpenHistory}
+            onOpenWorkbench={onOpenWorkbench}
+            state={state}
+            actions={actions}
+            activeWorkspace={activeWorkspace}
+            selectedRoot={selectedRoot}
+            selectedBranch={selectedBranch}
+            taskIntent={taskIntent}
+            draftOwner={draftOwner}
+            draftPersistence={draftPersistence}
+            onTaskIntentChange={activeRunConflict.onTaskIntentChange}
+            activeRunElsewhere={activeRunConflict.visible}
+            taskSeedWaiting={taskSeedWaiting}
+            retryHandoffRunStatus={retryHandoffRunStatus}
+            focusRef={focusRef}
+            alert={alert}
+            modelReadiness={modelReadiness}
+            modelActivation={modelActivation}
+            onOpenSettings={onOpenSettings}
+            workbenchLabel={workbenchLabel}
+            onDecision={decideApproval}
+            research={research}
+            skills={skills}
+            codingModels={codingModels}
+            onSelectedModelChange={modelSelection.onChange}
+            authority={authority}
+            onOpenGit={onOpenGit}
+            onSelectRepository={onSelectRepository}
+            onSelectBranch={onSelectBranch}
+            location={location}
+            locationState={locationState}
+            onSelectLocation={onSelectLocation}
+            runWorkspace={runWorkspace}
+            repositoryRoot={repositoryRoot}
+            runIsActive={runIsActive}
+            taskBranchMove={taskBranchMove}
+          />
+        </ModelSpeedReadingProvider>
       </ActivityWaitingContext.Provider>
     </CodingWorkbenchOpenFileProvider>
   );
