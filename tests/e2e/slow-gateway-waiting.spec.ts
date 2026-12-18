@@ -199,3 +199,15 @@ test("says at once that Keiko keeps trying while the gateway is overloaded", asy
   });
   await expect(notice).toBeHidden();
 });
+
+// The Coding Workbench composer carries the same quiet gauge right of its model chip, grey at rest,
+// with its explanation on hover (owner decision 2026-12-18, one look for Chat and Workbench).
+test("shows the same speed gauge at rest in the Coding Workbench composer", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Coding Workbench", exact: true })).toBeVisible();
+  const gauge = page.locator("[data-model-speed]").first();
+  await expect(gauge).toBeVisible();
+  await gauge.getByRole("button").hover();
+  await expect(gauge.getByRole("tooltip")).toBeVisible();
+});
