@@ -1238,6 +1238,14 @@ export function parseUpdateMemoryAutonomyPolicyWire(
     : undefined;
 }
 
+/**
+ * Whether this release offers MemoriaViva (owner decision 2026-12-18, #4846). While it is not
+ * offered, the interface hides every way in and the server's operator switch is off unless the
+ * operator sets `KEIKO_MEMORY=on`, so no path recalls or learns memory, whatever a person chose
+ * earlier. Stored memory stays untouched. This is the one place that decides it.
+ */
+export const MEMORIAVIVA_OFFERED = false;
+
 export type MemoryOperatorSwitchState = "on" | "off" | "invalid";
 export type MemorySwitchDecider = "operator" | "person" | "chat" | "none";
 

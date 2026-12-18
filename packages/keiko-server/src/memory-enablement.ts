@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type {
-  MemoryEnablementWire,
-  MemoryOperatorSwitchState,
-  MemorySwitchDecider,
+import {
+  MEMORIAVIVA_OFFERED,
+  type MemoryEnablementWire,
+  type MemoryOperatorSwitchState,
+  type MemorySwitchDecider,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { UiHandlerDeps } from "./deps.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
@@ -19,7 +20,8 @@ type MemoryEnablementDeps = MemoryOperatorSwitchDependency &
 type PersonState = "on" | "off" | "unreadable";
 
 export function resolveMemoryOperatorSwitch(value: string | undefined): MemoryOperatorSwitchState {
-  if (value === undefined) return "on";
+  // Without an operator value, memory follows whether this release offers MemoriaViva at all.
+  if (value === undefined) return MEMORIAVIVA_OFFERED ? "on" : "off";
   const parsed = value.trim().toLowerCase();
   return parsed === "on" || parsed === "off" ? parsed : "invalid";
 }
