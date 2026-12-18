@@ -20,7 +20,7 @@ import type {
   WorkspaceReconciliationStatus,
   WorkspaceRecoveryStrategy,
 } from "@oscharko-dev/keiko-contracts";
-import { isWorkspaceFailureClass } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
+import { isWorkspaceFailureClass } from "@oscharko-dev/keiko-contracts/runtime/task-workspace-primitives";
 
 // A task-workspace BFF error that also carries the caller-facing failure class (#449, ADR-0093 D3) when
 // the server surfaced one. Modelled as a TYPE on the existing `ApiError` (not a subclass) so this module

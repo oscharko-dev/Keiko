@@ -139,6 +139,18 @@ Coding Workbench. The pinned Linux gates container measured 348,337 B in 20 init
 (-1,331 B, 847 B under the ceiling). The budget file is part of the D12 measurement toolchain digest,
 so this note lives here rather than in a `$comment` there.
 
+PR #4758 (issue #4756) reclaims margin the same way. The window arrangement that scales every stored
+frame with the workspace is needed at first paint (`desktop/hooks/workspaceArrangement.ts` and
+`useWorkspaceArrangement.ts`, +1,588 B), while `dev` at `af312725f` measured 349,027 B, 157 B under
+the ceiling; CI/Linux measured 350,615 B at the merged head `15c828a73`, 1,431 B over it. The
+startup API client `lib/task-workspace-api.ts` needed only `isWorkspaceFailureClass` and the
+contracts `diagnostics` module only `isInPlaceWorkspaceId`, yet together they kept about 7.4 KiB raw
+of `task-workspace.js`, including its instance and binding validators, in the initial page. Both now
+come from the contracts leaf `runtime/task-workspace-primitives`, which `runtime/task-workspace`
+re-exports unchanged. The export measured 348,314 B in 21 initial scripts afterwards (-2,301 B,
+870 B under the ceiling); a local Windows export of the merged head had measured the same 350,615 B
+as CI/Linux.
+
 **Why the editor package is bundle-excluded from the published product tarball.** `keiko-editor` is a
 browser-tier workspace consumed by `keiko-ui`, whose runtime artifact is copied into `dist/ui/static`;
 it is intentionally listed in `EXPECTED_BUNDLE_EXCLUSIONS` in `check-package-surface.mjs` and is not
