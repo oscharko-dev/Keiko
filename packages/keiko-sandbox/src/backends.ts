@@ -3,6 +3,7 @@
 // are deterministic string functions so the security-critical argv is pinned by unit tests.
 
 import { basename, dirname, isAbsolute, resolve } from "node:path";
+import { sandboxMemberLaunch } from "./darwin-sandbox-membership.js";
 import { copyNetworkGatewayPolicy } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import { linuxGatewayLauncherPath } from "./runtime.js";
 import {
@@ -213,7 +214,12 @@ function seatbeltArgs(plan: IsolatedRunPlan): readonly string[] {
           resolve(dirname(process.execPath), "../lib"),
         ])
       : SEATBELT_DENY_EGRESS_PROFILE;
-  return ["-p", profile, plan.command, ...plan.args];
+  if (plan.filesystem !== "execution-root") return ["-p", profile, plan.command, ...plan.args];
+  // #4878: an execution-root step starts with its sandbox member beside it, inside the same
+  // instance, on descriptor 3. keiko-tools holds that descriptor and ends the step only once the
+  // member proves that no process of the instance remains (darwin-descendant-sweep.ts).
+  const launch = sandboxMemberLaunch(plan.command, plan.args);
+  return ["-p", profile, launch.executable, ...launch.args];
 }
 
 function gatewayProcessExecPolicy(command: string, childExecutable: string): string {

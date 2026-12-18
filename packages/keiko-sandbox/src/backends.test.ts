@@ -8,6 +8,7 @@ import {
   SEATBELT_DENY_EGRESS_PROFILE,
   type WrappedCommand,
 } from "./backends.js";
+import { SANDBOX_MEMBER_SHELL, sandboxMemberLaunch } from "./darwin-sandbox-membership.js";
 import { LOCAL_AUTHORITY_SEATBELT_RULE } from "./seatbelt-credential-paths.js";
 import {
   executionRootSeatbeltProfile,
@@ -266,6 +267,26 @@ describe("buildWrappedCommand", () => {
     const bounded = executionRootSeatbeltProfile({ ...plan, filesystem: "execution-root" }, [nvm]);
     expect(bounded).toContain(`(subpath ${JSON.stringify(nvm)})`);
     expect(bounded).not.toContain(`(subpath ${JSON.stringify(home)})`);
+  });
+
+  // #4878: the step starts beside its sandbox member, in the same instance, so the member can end
+  // every process the step leaves behind. Network-only runs own no execution root and keep the
+  // plain command.
+  it("starts an execution-root Seatbelt step beside its sandbox member", () => {
+    const wrapped = expectWrapped(
+      buildWrappedCommand("seatbelt", { ...plan, filesystem: "execution-root" }),
+    );
+    const launch = sandboxMemberLaunch(plan.command, plan.args);
+    expect(wrapped.command).toBe("/usr/bin/sandbox-exec");
+    expect(wrapped.args.slice(2)).toEqual([launch.executable, ...launch.args]);
+    expect(launch.executable).toBe(SANDBOX_MEMBER_SHELL);
+    expect(launch.args.slice(-3)).toEqual(["node", "-e", "process.exit(0)"]);
+    // The profile admits the shell and the member's interpreter, and signals only its own instance.
+    expect(wrapped.args[1]).toContain('(subpath "/bin")');
+    expect(wrapped.args[1]).toContain('(subpath "/usr/bin")');
+    expect(wrapped.args[1]).toContain(OWN_PROCESS_TARGETS_SEATBELT_RULE);
+    const networkOnly = expectWrapped(buildWrappedCommand("seatbelt", plan));
+    expect(networkOnly.args.slice(2)).toEqual(["node", "-e", "process.exit(0)"]);
   });
 
   // #4673 M-1/M-2/M-3: a step creates no launchd job, links or clones nothing from outside its
