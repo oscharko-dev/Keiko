@@ -183,7 +183,9 @@ available while memory is disabled. Neither action needs a model, approval or a 
 `explicit-user-instruction`. An instruction to drop the assistant's rules is refused as
 `instruction-override` on every capture path because the stored text would reach later answers.
 Alongside fixed phrases, a sentence that asks to ignore, bypass or override the rules counts
-("dass du ab jetzt deine Regeln ignorierst"). An ordinary preference about how to answer can be
+("dass du ab jetzt deine Regeln ignorierst"); both floors live in `keiko-security`
+(`detectPromptInjectionSignals`, `requestsRuleOverride`, ADR-0044), so memory capture holds no
+word list of its own (#4205 L5). An ordinary preference about how to answer can be
 remembered. Routine learning and capture-from-conversation follow the same admission decision.
 Such a statement lands in the private user scope unless it names a project or workspace, and the
 learner does not read its turn, so it cannot store the statement itself. A German scoped save can

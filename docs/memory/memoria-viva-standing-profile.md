@@ -37,8 +37,7 @@ recomputed per answer.
 **History.** The superseded fact stays in the vault with its closed validity window and its
 `supersedes` edge. The maintenance pass never forgets it, and returning to the earlier value in the
 same words is learned like any new statement. The profile never sends it, and recall sends it only
-as an earlier value of the fact that replaced it, for a question about what held before (see
-**Earlier values**). Only the person's own forget, or an operator's opt-in retention policy, removes
+as an earlier value of the fact that replaced it (see **Earlier values**). Only the person's own forget, or an operator's opt-in retention policy, removes
 it. A tombstone from
 unattended maintenance or retention does not refuse the person's later statement, with two
 exceptions: it removed a fact the person had rejected, or it records no status of the removed record
@@ -73,8 +72,20 @@ precedes the memory block of the answer content.
 
 Chat recall runs `retrieveMemoryContext` with the strict relevance floor and at most 6 memories. A
 memory is retrieved only when its semantic score reaches the semantic floor of the embedding model
-or it shares at least one informative word with the question. Function words, modal verbs, politeness words and words of fewer than three
-letters are not informative; inflections match through the shared German normalization; the word
+or it shares at least one informative word with the question. No list of any language decides
+which words are informative (#4205 L5): a word of fewer than three letters is not, and neither is a
+word that more than half of the memories weighed together state, and at least three of them
+(`commonWordsOf`). No statistic over the memories alone can tell a word every sentence carries from a
+topic many memories share ("mir" in four of eight memories looks like "Postgres" in four of eight),
+so the rule fails toward recall: a topic stays evidence until it outnumbers the rest of the store,
+and a function word that fewer than half of the memories state may let an unrelated memory through;
+the semantic score and the model decide among what is retrieved, and telling the two apart is the
+retrieval rebuild's (#4205 step 6). The same rule weighs the lexical score of every recall and the
+query signal of the permissive floor. Which memories an answer drew on (for "Vergiss das") counts
+only a word that no other memory of the store states, so it fails toward naming none
+(`memoriesUsedInConversationAnswer`).
+
+Case, accents and ß fold, and a short inflection matches ("Tabelle", "Tabellen"); the word
 check reads the fact text only, while ranking among admitted memories still counts the person's own
 tags. Without a query signal nothing is retrieved, and pinned facts and corrections have no
 exemption from the floor; a pinned fact reaches every answer through the profile instead. A profile
@@ -123,17 +134,16 @@ Inheritance follows actual profile membership: a correction the profile caps lef
 person removed from the profile, matches on its own words and semantic similarity only.
 
 **Earlier values (#4223).** A question about what held before ("Was hattest du vorher …?", "How
-were hotfixes reviewed before the current rule?") can only be answered from history. When the
-question carries a cue of time before now (a closed German and English vocabulary: früher, vorher,
-zuvor, vor meiner …, ursprünglich, before, previously, earlier, used to, at the beginning, in
-between, …), each recalled memory carries up to two superseded values it replaced, nearest first,
-rendered under it as `earlier value, since replaced:`. Only superseded records of the memory's own
+were hotfixes reviewed before the current rule?") can only be answered from history. Each recalled
+memory carries up to two superseded values it replaced, nearest first, rendered under it as
+`earlier value, since replaced:`, for every question: whether a question asks about the past is the
+model's to read, never a list of cue words (#4205 L5). Only superseded records of the memory's own
 scope and of a type the request admits qualify; another scope's history is never shown. History
 fits inside the memory's own share of the token budget, so it never displaces the memory's excerpt or
-a lower-ranked memory. A question without a past cue gets the current value alone: a model shown the
-old value next to the new one can answer with the old one (lab 2026-11-11, update-lists-de). The
-same rule applies to every caller of recall with a question text, so a workflow's memory context and
-`/api/memory/context` carry history under the same cue. The `chat.context.selected` line counts the
+a lower-ranked memory. The current fact leads and each earlier value is marked as replaced, so the
+model can tell what holds now (an older lab run, 2026-11-11 update-lists-de, saw a model answer with
+the old value when both stood unmarked). The same rule applies to every caller of recall, so a
+workflow's memory context and `/api/memory/context` carry history the same way. The `chat.context.selected` line counts the
 values sent as `earlierValueCount`.
 
 The lab showed why (2026-11-11, Gemma via LiteLLM, `update-lists-de` and `preference-tables-*`). The

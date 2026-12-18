@@ -1908,11 +1908,15 @@ describe("memory learning passes", () => {
       conversationId: chat.chatId as never,
     };
     const retrieved = await buildMemoryResult(request, deps, context);
+    // The replaced value is sent only labelled as an earlier value (#4205 L5).
     const supplied = [
-      retrieved.context.text,
+      ...retrieved.context.memories.map((memory) => memory.bodyExcerpt),
       ...(retrieved.context.profile?.entries.map((entry) => entry.text) ?? []),
     ].join("\n");
     expect(supplied).toContain(edited);
     expect(supplied).not.toContain(earlier);
+    expect(retrieved.context.memories.flatMap((memory) => memory.earlierValues ?? [])).toEqual([
+      earlier,
+    ]);
   });
 });

@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { lexicalRelevance, sharedCodingInformativeWordCountInText, tokenize } from "./relevance.js";
+import {
+  commonWordsOf,
+  hasInformativeWord,
+  poolWordsOf,
+  lexicalRelevance,
+  sharedInformativeWordCountInText,
+  tokenize,
+} from "./relevance.js";
 import { buildRecord } from "./_support.js";
 
 describe("tokenize", () => {
@@ -12,15 +19,26 @@ describe("tokenize", () => {
     expect(tokenize("apple Apple apple")).toEqual(["apple"]);
   });
 
-  it("folds German umlauts, ß, and common function words", () => {
-    expect(tokenize("Was ist die Größe der Straße?")).toEqual(["grosse", "strasse"]);
+  // #4205 L5: no stopword list and no stemming of any language; case, accents and ß fold.
+  it("folds case, accents and ß, and keeps every word once", () => {
+    expect(tokenize("Was ist die Größe der Straße? Die Größe!")).toEqual([
+      "was",
+      "ist",
+      "die",
+      "grosse",
+      "der",
+      "strasse",
+    ]);
   });
 
-  it("normalizes simple German inflection suffixes deterministically", () => {
+  it("reads words of any script and keeps inflections apart", () => {
     expect(tokenize("Datenbank-Konfigurationen und Konfiguration")).toEqual([
       "datenbank",
+      "konfigurationen",
+      "und",
       "konfiguration",
     ]);
+    expect(tokenize("東京 Ελλάδα مرحبا")).toEqual(["東京", "ελλαδα", "مرحبا"]);
   });
 
   it("returns an empty array for empty input", () => {
@@ -87,7 +105,7 @@ describe("lexicalRelevance", () => {
 
 describe("the strict Coding topic floor", () => {
   const ci = "CI records every deployment.";
-  const go = "Go uses isolated sockets.";
+  const go = "Go isolates sockets.";
 
   it.each([
     "Explain CI.",
@@ -109,7 +127,7 @@ describe("the strict Coding topic floor", () => {
     "We played CI tests last night.",
     "Why does CI test the toolbar extension?",
   ])("does not count the short name in %s", (query) => {
-    expect(sharedCodingInformativeWordCountInText(query, ci)).toBe(0);
+    expect(sharedInformativeWordCountInText(query, ci)).toBe(0);
   });
 
   it.each([
@@ -134,7 +152,7 @@ describe("the strict Coding topic floor", () => {
     "Inspect CICD.",
     "Inspect ci.",
   ])("does not use a literal, UI operand, or larger word as CI in %s", (query) => {
-    expect(sharedCodingInformativeWordCountInText(query, ci)).toBe(0);
+    expect(sharedInformativeWordCountInText(query, ci)).toBe(0);
   });
 
   it.each([
@@ -149,7 +167,7 @@ describe("the strict Coding topic floor", () => {
     'CI means "continue immediately" in these notes.',
     "Press ‘It’s ready; CI’.",
   ])("withholds a stored use of CI that does not establish a technical topic: %s", (fact) => {
-    expect(sharedCodingInformativeWordCountInText("Explain CI.", fact)).toBe(0);
+    expect(sharedInformativeWordCountInText("Explain CI.", fact)).toBe(0);
   });
 
   it.each([
@@ -188,7 +206,7 @@ describe("the strict Coding topic floor", () => {
     "Go läuft im Backend.",
     "Go kompiliert schnell.",
   ])("does not count the short name Go in %s", (query) => {
-    expect(sharedCodingInformativeWordCountInText(query, go)).toBe(0);
+    expect(sharedInformativeWordCountInText(query, go)).toBe(0);
   });
 
   it.each([
@@ -227,12 +245,12 @@ describe("the strict Coding topic floor", () => {
     "Go to the settings page.",
     "Rename the Go button.",
   ])("withholds an ambiguous Go mention without its own technical evidence in %s", (query) => {
-    expect(sharedCodingInformativeWordCountInText(query, go)).toBe(0);
+    expect(sharedInformativeWordCountInText(query, go)).toBe(0);
   });
 
   it("does not count a short name that a technical description explains", () => {
     expect(
-      sharedCodingInformativeWordCountInText(
+      sharedInformativeWordCountInText(
         "Explain Go as a programming language.",
         "Go modules manage dependencies.",
       ),
@@ -248,12 +266,12 @@ describe("the strict Coding topic floor", () => {
     ["CD means continuous deployment.", "CD takes approved revisions only."],
     ["IO means input and output.", "IO has a bounded buffer."],
   ])("does not count a short name next to its established expansion: %s", (query, fact) => {
-    expect(sharedCodingInformativeWordCountInText(query, fact)).toBe(0);
+    expect(sharedInformativeWordCountInText(query, fact)).toBe(0);
   });
 
   it("does not count a defined short name when no longer word is shared", () => {
     expect(
-      sharedCodingInformativeWordCountInText(
+      sharedInformativeWordCountInText(
         "CI stands for continuous integration and runs deployment checks.",
         "CI uses an isolated runner.",
       ),
@@ -269,16 +287,105 @@ describe("the strict Coding topic floor", () => {
     ["UI bedeutet Benutzeroberfläche.", "UI retains the current view."],
     ["VM heißt virtuelle Maschine.", "VM resources share the same root."],
   ])("does not count a short name next to its German expansion: %s", (query, fact) => {
-    expect(sharedCodingInformativeWordCountInText(query, fact)).toBe(0);
+    expect(sharedInformativeWordCountInText(query, fact)).toBe(0);
   });
 
   it("counts a substantive overlap even if the request has no short technical term", () => {
-    expect(sharedCodingInformativeWordCountInText("Which formatter uses Prettier?", ci)).toBe(0);
+    expect(sharedInformativeWordCountInText("Which formatter uses Prettier?", ci)).toBe(0);
     expect(
-      sharedCodingInformativeWordCountInText(
+      sharedInformativeWordCountInText(
         "Which formatter uses Prettier?",
         "Our formatter uses Prettier.",
       ),
-    ).toBe(2);
+    ).toBe(3);
+  });
+});
+
+// #4205 L5: which words name no topic is read from the memories weighed together, never a list.
+describe("commonWordsOf", () => {
+  it("names a word common once more than half of the memories, and at least three, state it", () => {
+    const others = ["Er wohnt in Bonn.", "Sie mag Jazz.", "Er fährt Rad."];
+    const five = ["Ich trinke Tee.", "Ich koche gern.", "Ich laufe.", "Ich male.", "Ich lese."];
+    expect(commonWordsOf([...five, ...others])("ich")).toBe(true);
+    expect(commonWordsOf([...five.slice(1), "Du liest.", ...others])("ich")).toBe(false);
+    expect(commonWordsOf([...five, ...others])("tee")).toBe(false);
+    expect(commonWordsOf([...five, ...others])("unknown")).toBe(false);
+    expect(commonWordsOf(["Ich trinke Tee.", "Ich fahre Rad."])("ich")).toBe(false);
+    expect(commonWordsOf([])("ich")).toBe(false);
+  });
+
+  // Review of #4205 L5: no statistic over the store tells "mir" from "Postgres", so a topic stays
+  // evidence until it outnumbers the rest of the store.
+  it.each([
+    [2, 4],
+    [2, 2],
+    [4, 8],
+    [8, 16],
+    [12, 72],
+    [30, 500],
+  ])("keeps a topic %i of %i memories state", (topic, size) => {
+    const pool = Array.from({ length: size }, (_, index) =>
+      index < topic ? `Postgres Knoten ${String(index)}.` : `Ablage ${String(index)} zorlek.`,
+    );
+    expect(commonWordsOf(pool)("postgres")).toBe(false);
+  });
+
+  it("calls a topic common once it outnumbers the rest of the store (the known loss)", () => {
+    const pool = ["Postgres 16.", "Postgres Cluster.", "Postgres Backup.", "Ich trinke Tee."];
+    expect(commonWordsOf(pool)("postgres")).toBe(true);
+  });
+
+  it("counts each memory once and reports how many state a word", () => {
+    const pool = poolWordsOf(["Tee Tee Tee.", "Tee bitte.", "Kaffee."]);
+    expect(pool.statedBy("tee")).toBe(2);
+    expect(pool.statedBy("kaffee")).toBe(1);
+    expect(pool.statedBy("tea")).toBe(0);
+    expect(pool.isCommon("tee")).toBe(false);
+  });
+
+  it("keeps a topic many memories of a large store state", () => {
+    const filler = Array.from({ length: 470 }, (_, index) => `Ablage ${String(index)} zorlek.`);
+    const java = Array.from({ length: 30 }, (_, index) => `Java Modul ${String(index)}.`);
+    const common = commonWordsOf([...filler, ...java]);
+    expect(common("java")).toBe(false);
+    expect(common("ablage")).toBe(true);
+  });
+
+  it("never counts a word below three characters", () => {
+    const pool = Array.from({ length: 8 }, (_, index) => `Es ist ${String(index)}.`);
+    expect(commonWordsOf(pool)("es")).toBe(false);
+  });
+});
+
+// Review of #4205 L5: a word the store mostly states neither raises nor dilutes the lexical score.
+describe("lexicalRelevance with the store's common words", () => {
+  const pool = [
+    "Ich trinke Tee.",
+    "Ich koche gern.",
+    "Ich laufe.",
+    "Ich male.",
+    "Ich lese.",
+    "Er wohnt in Bonn.",
+    "Sie mag Jazz.",
+    "Er fährt Rad.",
+    "Sie liest viel.",
+  ];
+  const common = commonWordsOf(pool);
+
+  it("scores a memory sharing only a common word at zero", () => {
+    const record = buildRecord({ body: "Ich trinke Tee." });
+    expect(lexicalRelevance("Was koche ich?", record)).toBeGreaterThan(0);
+    expect(lexicalRelevance("Was koche ich?", record, common)).toBe(0);
+  });
+
+  it("scores the shared topic word alone", () => {
+    const record = buildRecord({ body: "Ich trinke Tee." });
+    expect(lexicalRelevance("Welchen Tee trinke ich?", record, common)).toBeCloseTo(2 / 3);
+  });
+
+  it("finds no informative word in a question of common or short words", () => {
+    expect(hasInformativeWord("Ich?", common)).toBe(false);
+    expect(hasInformativeWord("Is it?")).toBe(false);
+    expect(hasInformativeWord("Tee?", common)).toBe(true);
   });
 });

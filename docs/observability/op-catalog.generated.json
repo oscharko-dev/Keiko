@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "91f6705a88a97b253e8e4137f62cb4c3e78840b9cc48ccfb52d6f9bcbf879009",
+    "catalogDigest": "6ed48f9f214b57d435ffa67251107c5eb1d5ed2aba949da88e1a6d80f2508859",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -23448,7 +23448,7 @@
         "proofIds": ["consolidation.summary.fallback.reason"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-memory-consolidation/src/consolidate.ts:82",
-        "emitterSites": ["packages/keiko-memory-consolidation/src/consolidate.ts:499"]
+        "emitterSites": ["packages/keiko-memory-consolidation/src/consolidate.ts:498"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -143645,7 +143645,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1935",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1940",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144518,7 +144518,7 @@
     {
       "op": "chat.compaction.summary.scheduled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2321",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2326",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

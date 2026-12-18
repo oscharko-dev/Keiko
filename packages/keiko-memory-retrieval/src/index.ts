@@ -46,7 +46,15 @@ export {
 } from "./suppression.js";
 
 // ─── Ranking primitives + orchestration ──────────────────────────────────────
-export { tokenize, lexicalRelevance, sharedInformativeWordCount } from "./relevance.js";
+export {
+  commonWordsOf,
+  poolWordsOf,
+  tokenize,
+  lexicalRelevance,
+  sharedInformativeWordCount,
+  type CommonWords,
+  type PoolWords,
+} from "./relevance.js";
 export { recencyScore, RECENCY_HALF_LIFE_MS } from "./recency.js";
 export {
   reinforcementStrength,
@@ -84,7 +92,7 @@ export {
 } from "./context.js";
 
 // ─── Top-level retrieval ─────────────────────────────────────────────────────
-export { retrieveMemoryContext } from "./retrieve.js";
+export { poolWordsInScopes, retrieveMemoryContext, type ScopePool } from "./retrieve.js";
 export { memorySourceSha256, memorySourceText } from "./source-digest.js";
 
 // ─── Standing profile (#4228) ────────────────────────────────────────────────

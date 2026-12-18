@@ -174,6 +174,17 @@ function suppliedMemoryText(result: ConversationMemoryResultWire): string {
   return [result.context.text, ...profile].join("\n");
 }
 
+// What reaches the answer as a memory of its own, leaving out the values each one replaced: those
+// are always sent labelled as earlier values (#4205 L5).
+function suppliedAsMemories(result: ConversationMemoryResultWire): string {
+  const profile = result.context.profile?.entries.map((entry) => entry.text) ?? [];
+  return [...result.context.memories.map((memory) => memory.bodyExcerpt), ...profile].join("\n");
+}
+
+function earlierValuesSupplied(result: ConversationMemoryResultWire): readonly string[] {
+  return result.context.memories.flatMap((memory) => memory.earlierValues ?? []);
+}
+
 function makeDeps(
   vault: MemoryVaultStore,
   items: readonly ScriptedItem[],
@@ -398,8 +409,9 @@ describe("a changed fact replaces the older one", () => {
       memory: { enabled: true, budgetTokens: 900, context: {} },
     } as unknown as SendDesktopChatRequest;
     const retrieved = await buildMemoryResult(request, makeDeps(vault, []), ctx);
-    expect(suppliedMemoryText(retrieved)).toContain(newer);
-    expect(suppliedMemoryText(retrieved)).not.toContain(older);
+    expect(suppliedAsMemories(retrieved)).toContain(newer);
+    expect(suppliedAsMemories(retrieved)).not.toContain(older);
+    expect(earlierValuesSupplied(retrieved)).toEqual([older]);
   });
 
   it.each([
@@ -2058,7 +2070,7 @@ describe("a corrected fact stays as history (#4223)", () => {
       content: "Was bevorzuge ich bei Tabs und Spaces?",
       memory: { enabled: true, budgetTokens: 900, context: {} },
     } as unknown as SendDesktopChatRequest;
-    const text = suppliedMemoryText(await buildMemoryResult(request, makeDeps(vault, []), ctx));
+    const text = suppliedAsMemories(await buildMemoryResult(request, makeDeps(vault, []), ctx));
     expect(text.split(first)).toHaveLength(2);
     expect(text).not.toContain(second);
   });
@@ -2079,7 +2091,7 @@ describe("a corrected fact stays as history (#4223)", () => {
     ).toEqual([first, first, second].sort());
   });
 
-  it("never sends the earlier value to an answer once the fact changed", async () => {
+  it("sends the earlier value only labelled as replaced once the fact changed", async () => {
     const vault = makeVault();
     const ctx = context();
     await say(vault, ctx, first, [stated(first)]);
@@ -2090,9 +2102,10 @@ describe("a corrected fact stays as history (#4223)", () => {
       content: "Was bevorzuge ich bei Tabs und Spaces?",
       memory: { enabled: true, budgetTokens: 900, context: {} },
     } as unknown as SendDesktopChatRequest;
-    const text = suppliedMemoryText(await buildMemoryResult(request, makeDeps(vault, []), ctx));
-    expect(text).toContain(second);
-    expect(text).not.toContain(first);
+    const result = await buildMemoryResult(request, makeDeps(vault, []), ctx);
+    expect(suppliedAsMemories(result)).toContain(second);
+    expect(suppliedAsMemories(result)).not.toContain(first);
+    expect(earlierValuesSupplied(result)).toEqual([first]);
   });
 });
 

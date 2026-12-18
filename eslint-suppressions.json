@@ -169,11 +169,6 @@
       "count": 1
     }
   },
-  "packages/keiko-memory-consolidation/src/conflicts.test.ts": {
-    "keiko-test-determinism/no-unguarded-wall-clock-assertion": {
-      "count": 1
-    }
-  },
   "packages/keiko-memory-vault/src/cipher.test.ts": {
     "keiko-test-determinism/no-unguarded-wall-clock-assertion": {
       "count": 1

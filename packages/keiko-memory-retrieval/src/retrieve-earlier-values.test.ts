@@ -79,14 +79,17 @@ describe("earlier values of a recalled memory (#4223)", () => {
     expect(result.included.map((included) => included.memoryId)).toEqual([memoryId("tables-now")]);
   });
 
-  it("keeps history out of an answer about the present", () => {
+  // No word list reads whether a question asks about the past (#4205 L5): the current fact leads,
+  // and what it replaced is labelled as such for the model to weigh.
+  it("labels history as earlier values for a question about the present too", () => {
     const result = retrieveMemoryContext(
       request({ queryText: "Wie sollst du mir Zahlen zeigen, Tabellen?" }),
       vaultPort(returned, returnEdges),
     );
     expect(result.contextBlock.memories[0]?.memoryId).toBe(memoryId("tables-now"));
-    expect(result.contextBlock.memories[0]?.earlierValues).toBeUndefined();
-    expect(result.contextBlock.text).not.toContain("Listen");
+    expect(result.contextBlock.memories[0]?.earlierValues).toEqual([lists.body, tablesOld.body]);
+    expect(result.contextBlock.text).toContain("earlier value, since replaced:");
+    expect(result.included.map((included) => included.memoryId)).toEqual([memoryId("tables-now")]);
   });
 
   it("carries at most the two nearest values of a long lineage", () => {

@@ -96,8 +96,13 @@ verbatim evidence, a subject (`self` or `team`), a type and a relation to the fa
   every fact in another scope (a learned `project` fact too), is fixed: a learned fact that would
   replace it is stored as a `new` fact beside it (`memory-salience.ts`, `fixed`).
 
-The remaining word rules (negation, stopwords and the capture-safety lists) are removed in the
-next deletion step of #4205; the model, not a fixed rule, is to decide what is worth remembering.
+Since #4205 L5 no MemoriaViva module reads a language through a word list, regular expression or
+per-language rule, except the secret floor (`secret-patterns.ts`) and explicit remember and forget
+(`intent-explicit.ts`, `memory-target-resolver.ts`) until step 7. The guard
+`scripts/__tests__/memoriaviva-word-list-guard.test.mjs` fails on any other. Consolidation reads no
+negation or "key is value" pattern: a contradiction is the model's to name when it learns the newer
+fact. The rule-override floor (a wish to drop the assistant's rules) is the security package's
+(`requestsRuleOverride`, ADR-0044); the model, not a fixed rule, is to decide what is worth remembering.
 
 ### 4. Content gates and acceptance
 
@@ -218,7 +223,10 @@ in their original scopes until a person deletes them.
   records from each of the workspace, project, user and global scopes, keeps `accepted` records
   that are valid and above the stale-confidence threshold, and applies the strict relevance floor:
   a memory is kept only if its semantic score reaches the floor of the embedding model or it shares
-  an informative word with the question. Without a query signal nothing is recalled.
+  an informative word with the question: three letters or more, and not stated by more than half of
+  the memories weighed together (`commonWordsOf`; no stopword list of any language, see
+  [the standing profile](memoria-viva-standing-profile.md) for what that gives up). Without a query
+  signal nothing is recalled.
 - **Ranking.** The signals (semantic similarity, relevance, pin, correction, recency, confidence,
   importance, reinforcement, graph) are fused by reciprocal rank fusion, then the admitted
   memories are ranked again among themselves (`ranking.ts`). `memory-retrieval-signals.ts` builds
@@ -226,8 +234,8 @@ in their original scopes until a person deletes them.
 - **Limit and budget.** At most 6 recalled memories in Chat (`CHAT_MAX_RETRIEVED_MEMORIES`). The
   profile and the recalled memories share the chat's token budget (the UI default is 1,200 tokens;
   without a budget the server uses 1,500). Tokens are estimated as words times 1.3.
-- **Earlier values.** If the question asks about the past ("früher", "before", …), each memory
-  carries up to two values it replaced, labelled `earlier value, since replaced:`.
+- **Earlier values.** Each recalled memory carries up to two values it replaced, labelled
+  `earlier value, since replaced:`, for every question; no cue-word list decides it (#4205 L5).
 - **Embedding.** `memory-embedding.ts` embeds facts and queries with the configured embedding
   provider. Every memory embedding, a stored fact, an edited fact, a forget statement, a CLI
   backfill or a query, passes one egress rule right before it is sent (the CLI backfill applies the
