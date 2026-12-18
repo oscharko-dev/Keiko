@@ -300,6 +300,10 @@ interface RunState {
   // True while the events of one settled flush group leave. A stop (identity failure, outage
   // breaker) waits for the group's last event, so every document of it is reported.
   yieldingSettledFlush: boolean;
+  // The identity failure a settled flush group reported; set once, for the rest of the run (the run
+  // is lost). No later group, and no bounded document, starts embedding after it, even while that
+  // group's events are still leaving.
+  settledIdentityFailure: IndexingJobError | undefined;
 }
 
 function buildCounters(state: RunState): JobCounters {
@@ -1146,17 +1150,18 @@ async function settleFailedFlush(
 ): Promise<readonly EmbedDocumentResult[]> {
   const transientOnly = batch.errors.every((error) => error.transient === true);
   const results: EmbedDocumentResult[] = [];
+  let fatal: readonly IndexingJobError[] = [];
   for (const entry of group) {
     if (hasEveryVector(batch.vectors, entry)) {
       results.push(documentResultFrom(batch.vectors, entry.documentId));
-    } else if (transientOnly || cancellationRequested(state)) {
-      results.push({
-        ...documentResultFrom(batch.vectors, entry.documentId),
-        errors: batch.errors,
-      });
+    } else if (fatal.length > 0 || transientOnly || cancellationRequested(state)) {
+      const errors = fatal.length > 0 ? fatal : batch.errors;
+      results.push({ ...documentResultFrom(batch.vectors, entry.documentId), errors });
     } else {
       const alone = { ...flush, isolationRetry: true };
-      results.push(await embedDocumentChunks(state, entry.documentId, entry.chunks, alone));
+      const result = await embedDocumentChunks(state, entry.documentId, entry.chunks, alone);
+      results.push(result);
+      fatal = result.errors.filter(isBatchWideError);
     }
   }
   return results;
@@ -1236,7 +1241,14 @@ async function settleFlushGroup(
     ),
   ]);
   persistJobProgress(state);
+  state.settledIdentityFailure ??= events.find(shouldStopAfterEvent)?.error;
   return events;
+}
+
+// A run already lost (an identity failure settled, or the outage breaker tripped) starts no
+// further embedding work; the documents still waiting get their pre-run state back.
+function embeddingStopped(state: RunState): IndexingJobError | undefined {
+  return state.settledIdentityFailure ?? breakerTripError(state);
 }
 
 async function* flushPendingEmbedding(state: RunState): AsyncGenerator<IndexingEvent> {
@@ -1245,7 +1257,7 @@ async function* flushPendingEmbedding(state: RunState): AsyncGenerator<IndexingE
   // returns every document not yet settled to its pre-run state.
   try {
     for (const group of flushGroups(unsettled, state.batchSize)) {
-      if (cancellationRequested(state)) return;
+      if (cancellationRequested(state) || embeddingStopped(state) !== undefined) return;
       const events = await settleFlushGroup(state, group);
       if (events === undefined) return;
       unsettled.splice(0, group.length);
@@ -2242,6 +2254,28 @@ async function* embedAndFinalizeChunkedDocument(
   if (pendingChunkCount(state) >= state.batchSize) yield* flushPendingEmbedding(state);
 }
 
+// The bounded lane embeds on its own; documents waiting for a shared flush go first, and a run
+// that flush has stopped starts no bounded embedding: the document fails with the stop's error.
+async function* handleProgressiveDocument(
+  state: RunState,
+  result: ExtractionResult,
+  documentId: DocumentId,
+  checkpoint: Parameters<typeof handleBoundedDocument>[3],
+): AsyncGenerator<IndexingEvent> {
+  yield* flushPendingEmbedding(state);
+  const stopped = embeddingStopped(state);
+  if (stopped === undefined) {
+    yield* handleBoundedDocument(state, result, documentId, checkpoint);
+    return;
+  }
+  // Settled as failed with the stop's error, never left extracted without vectors: a later run
+  // would otherwise take its unchanged content for an indexed document.
+  yield* finalizeEmbeddedDocument(state, result, documentId, {
+    ...NO_CHUNKS_EMBEDDED,
+    errors: [stopped],
+  });
+}
+
 async function* handlePersistedDocument(
   state: RunState,
   result: ExtractionResult,
@@ -2264,9 +2298,7 @@ async function* handlePersistedDocument(
     documentId,
   );
   if (checkpoint?.strategy === "progressive-pdf") {
-    // The bounded lane embeds on its own; documents waiting for a shared flush go first.
-    yield* flushPendingEmbedding(state);
-    yield* handleBoundedDocument(state, result, documentId, checkpoint);
+    yield* handleProgressiveDocument(state, result, documentId, checkpoint);
     return;
   }
 
@@ -2461,7 +2493,9 @@ function scopeErrorEvent(
   };
 }
 
-function shouldStopAfterEvent(event: IndexingEvent): boolean {
+function shouldStopAfterEvent(
+  event: IndexingEvent,
+): event is Extract<IndexingEvent, { readonly kind: "document-failed" }> {
   return event.kind === "document-failed" && event.error.code === "INCOMPATIBLE_EMBEDDING_IDENTITY";
 }
 
@@ -2548,6 +2582,30 @@ function logSourceCompleted(
   });
 }
 
+// Drives one source's discovery stream. Returns true when an event stopped the run.
+async function* streamSourceEvents(
+  state: RunState,
+  source: KnowledgeSource,
+  stream: ReturnType<typeof discoverAndExtract>,
+  progress: SourceRunProgress,
+): AsyncGenerator<IndexingEvent, boolean> {
+  for await (const evt of stream) {
+    observeSourceEvent(progress, evt);
+    if (cancellationRequested(state)) {
+      progress.cancelled = true;
+      return false;
+    }
+    if (yield* streamDiscoveryEvent(state, source, evt)) return true;
+    // After yielding a batch we re-check the signal — the consumer's awaiting iterator
+    // may have aborted between events.
+    if (cancellationRequested(state)) {
+      progress.cancelled = true;
+      return false;
+    }
+  }
+  return false;
+}
+
 async function* runOneSource(
   state: RunState,
   source: KnowledgeSource,
@@ -2568,26 +2626,16 @@ async function* runOneSource(
   // finalizeSourceRun can tell whether ANY document belonging to THIS source failed during this
   // run, without conflating it with failures from other sources in the same multi-source job.
   const failedDocumentsBefore = state.failedDocuments;
-  for await (const evt of stream) {
-    observeSourceEvent(progress, evt);
-    if (cancellationRequested(state)) {
-      progress.cancelled = true;
-      break;
-    }
-    const shouldStop = yield* streamDiscoveryEvent(state, source, evt);
-    if (shouldStop) {
-      abandonPendingEmbedding(state, state.pendingEmbedding.splice(0));
-      return;
-    }
-    // After yielding a batch we re-check the signal — the consumer's awaiting iterator
-    // may have aborted between events.
-    if (cancellationRequested(state)) {
-      progress.cancelled = true;
-      break;
-    }
+  // Whatever ends this source early (a stop, a consumer closing the iterator, a thrown error)
+  // returns every document still waiting for its shared flush to its pre-run state.
+  try {
+    const stopped = yield* streamSourceEvents(state, source, stream, progress);
+    if (stopped) return;
+    // The source's last documents are still waiting for their shared flush.
+    yield* flushPendingEmbedding(state);
+  } finally {
+    abandonPendingEmbedding(state, state.pendingEmbedding.splice(0));
   }
-  // The source's last documents are still waiting for their shared flush.
-  yield* flushPendingEmbedding(state);
   const failedCount = state.failedDocuments - failedDocumentsBefore;
   logSourceCompleted(state, progress, {
     sourceDigest,
@@ -2716,6 +2764,7 @@ function buildInitialState(
     restoreSnapshots: new Map(),
     pendingEmbedding: [],
     yieldingSettledFlush: false,
+    settledIdentityFailure: undefined,
     consecutiveTransientEmbedFailures: 0,
     discoveryLimitWarningPersisted: false,
     discoveryFailedDocuments: 0,
@@ -3334,7 +3383,7 @@ async function* iterateSourceEvents(
   let fatal: IndexingJobError | undefined;
   for await (const evt of runOneSource(state, source)) {
     yield emit(state, evt);
-    fatal ??= shouldStopAfterEvent(evt) && evt.kind === "document-failed" ? evt.error : undefined;
+    fatal ??= shouldStopAfterEvent(evt) ? evt.error : undefined;
     fatal ??= breakerTripError(state);
     if (fatal !== undefined && !state.yieldingSettledFlush) return fatal;
   }

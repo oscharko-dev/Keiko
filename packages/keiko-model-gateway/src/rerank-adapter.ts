@@ -257,6 +257,8 @@ function parseRerankResults(
     used.add(result.index);
     parsed.push(result);
   }
+  // TEI scores every text it was sent; a shorter answer would silently drop passages from the merge.
+  if (api === "tei" && parsed.length !== documents.length) return null;
   return parsed;
 }
 
@@ -311,10 +313,8 @@ async function requestTeiRerankInBatches(request: LiteLLMRerankRequest): Promise
       merged.push({ index: result.index + offset, relevanceScore: result.relevanceScore });
     }
   }
-  return {
-    ok: true,
-    value: { modelId: request.modelId, results: merged.sort(byScoreDesc).slice(0, request.topN) },
-  };
+  merged.sort(byScoreDesc);
+  return { ok: true, value: { modelId: request.modelId, results: merged.slice(0, request.topN) } };
 }
 
 export async function requestLiteLLMRerank(request: LiteLLMRerankRequest): Promise<RerankOutcome> {

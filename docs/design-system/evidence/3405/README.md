@@ -1360,3 +1360,10 @@ committed Linux captures stay.
 The shared UI API now waits longer for Git reads. No updater text or layout changed. All nine Chromium
 cases passed on macOS arm64 with Node 26.13.1, and the three records bind the new source. The macOS
 captures were not kept; the committed Linux captures stay.
+
+## Knowledge Pod search texts — 2026-12-18 (#4797)
+
+The optional message catalogs gained the Chat progress label of the Knowledge Pod follow-up
+search. No updater text changed. All nine Chromium cases passed on Linux x64 with Node
+26.15.1, and the three records bind the new sources. The captures were not kept; the committed Linux
+captures stay.

@@ -14,6 +14,7 @@ import {
   createLocalKnowledgeStoreVectorIndexPort,
   listCapsuleSources,
   listCapsules,
+  embeddingIdentityMatchesCentralModel,
   listRepositoryChunkLineRanges,
   readRepositoryFileFingerprints,
   repositoryContentFingerprint,
@@ -1077,12 +1078,23 @@ function refreshMatch(
     : undefined;
 }
 
+function podAdmittedForCentralModel(ctx: EmbeddingContext): boolean {
+  const central = ctx.centralEmbeddingModel;
+  return (
+    central === undefined ||
+    embeddingIdentityMatchesCentralModel(ctx.repositoryPod.capsule.embeddingModelIdentity, central)
+  );
+}
+
 async function refreshedSemanticHits(
   ctx: EmbeddingContext,
   prepared: PreparedSemanticSearch,
   stale: readonly CandidateDocument[],
   queryVector?: Float32Array,
 ): Promise<readonly SemanticSearchMatch[]> {
+  // A pod indexed with another model than the central one is refused as a whole (#4821): a
+  // stale file of it must not reach the embedding model through the refresh either.
+  if (!podAdmittedForCentralModel(ctx)) return [];
   const limit = refreshFileLimit(ctx);
   const deadlineAtMs = refreshDeadline(ctx);
   if (!refreshAllowed(ctx, prepared, stale.length, limit, deadlineAtMs)) return [];

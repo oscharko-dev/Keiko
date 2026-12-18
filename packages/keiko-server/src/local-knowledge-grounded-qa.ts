@@ -167,6 +167,8 @@ import {
   type ConversationReadinessAdmission,
 } from "./conversation-readiness-admission.js";
 import { requirementCoverage } from "./requirement-coverage-note.js";
+import { contentRedact } from "./requirement-inventory.js";
+import { citableReferencesFor } from "./knowledge-retrieval-turn.js";
 
 export const DEFAULT_REFERENCE_BUDGET = DEFAULT_GROUNDING_LIMITS.referenceBudget;
 export const MAX_EXCERPT_CHARS = DEFAULT_GROUNDING_LIMITS.maxExcerptChars;
@@ -1012,6 +1014,17 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
   }
 
   /**
+   * The last prompt's references, then every passage a follow-up search of the tool turn returned,
+   * each under the number the model saw (citableReferencesFor).
+   */
+  public citableReferences(): readonly RetrievalReference[] {
+    return citableReferencesFor(
+      this.sentReferences,
+      this.context.deps.chatToolTurn?.knowledgeCitations,
+    );
+  }
+
+  /**
    * An optional citation repair needs a free synthesis attempt slot (#4179), a turn that has not
    * ended, and the grant its prompt costs: refused at admission it would fail the finished turn.
    */
@@ -1098,6 +1111,9 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
     });
     this.renderedNumericEvidence = fitted.prompt.numericEvidence;
     this.sentReferences = input.references.slice(0, fitted.referenceCount);
+    // Follow-up passages are numbered after every reference this input could ever put into a
+    // prompt, so no re-fitted or repair prompt numbers one of its own references the same way.
+    this.context.deps.chatToolTurn?.knowledgeCitations?.open(input.references.length);
     this.sent = {
       prompt: {
         messages: fitted.prompt.messages,
@@ -2966,8 +2982,21 @@ function logScopedCitationReconciliation(
             followUpSearchAddedReferenceCount: result.followUpSearch.addedReferenceCount,
             followUpSearchOutcome: result.followUpSearch.outcome,
           }),
+      ...lexicalRankingMetadata(result.retrievalDiagnostics),
     },
   );
+}
+
+// The coverage-weighted keyword ranking behind the answer (#4798), as counts.
+function lexicalRankingMetadata(diagnostics: ScopedGroundedResult["retrievalDiagnostics"]): {
+  readonly lexicalCandidateCount?: number;
+  readonly lexicalPartialCoverageCount?: number;
+} {
+  if (diagnostics === undefined) return {};
+  return {
+    lexicalCandidateCount: diagnostics.lexicalCandidateCount,
+    lexicalPartialCoverageCount: diagnostics.lexicalPartialCoverageCount,
+  };
 }
 
 interface PersistScopedGroundedAnswerInput {
@@ -3130,10 +3159,19 @@ function scopedRetrievalDependencies(
 export const PROMPT_ONLY_FOLLOW_UP_SEARCHES_MAX = 2;
 
 function promptOnlyFollowUpSearch(deps: UiHandlerDeps): {
-  readonly followUpSearch?: { readonly maxSearches: number };
+  readonly followUpSearch?: {
+    readonly maxSearches: number;
+    readonly redactQuery: (text: string) => string;
+  };
 } {
+  // The model's words may carry turn context; they reach the embedding model only redacted.
   return deps.chatToolTurn === undefined
-    ? { followUpSearch: { maxSearches: PROMPT_ONLY_FOLLOW_UP_SEARCHES_MAX } }
+    ? {
+        followUpSearch: {
+          maxSearches: PROMPT_ONLY_FOLLOW_UP_SEARCHES_MAX,
+          redactQuery: contentRedact(deps),
+        },
+      }
     : {};
 }
 

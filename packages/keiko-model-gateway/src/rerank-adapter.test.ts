@@ -60,10 +60,9 @@ describe("requestLiteLLMRerank", () => {
   it("speaks the TEI shape when the reranker is configured with api tei", async () => {
     const fetchImpl = vi.fn(() =>
       Promise.resolve(
-        jsonResponse([
-          { index: 1, score: 0.93 },
-          { index: 0, score: 0.12 },
-        ]),
+        jsonResponse(
+          DOCUMENTS.map((_text, index) => ({ index, score: [0.12, 0.93, 0.05][index] })),
+        ),
       ),
     );
 
@@ -81,8 +80,9 @@ describe("requestLiteLLMRerank", () => {
       value: {
         modelId: "qwen3-reranker",
         results: [
-          { index: 1, relevanceScore: 0.93 },
           { index: 0, relevanceScore: 0.12 },
+          { index: 1, relevanceScore: 0.93 },
+          { index: 2, relevanceScore: 0.05 },
         ],
       },
     });
@@ -94,17 +94,14 @@ describe("requestLiteLLMRerank", () => {
     const fetchImpl = vi.fn((_url: string | URL | Request, init?: RequestInit) => {
       const body = JSON.parse(init?.body as string) as { readonly texts: readonly string[] };
       bodies.push(body);
-      // First batch: its best passage scores 0.5; second batch: its local index 3 scores 0.9.
-      const answer =
-        bodies.length === 1
-          ? [
-              { index: 4, score: 0.5 },
-              { index: 0, score: 0.1 },
-            ]
-          : [
-              { index: 3, score: 0.9 },
-              { index: 1, score: 0.2 },
-            ];
+      // First batch: its best passage scores 0.5; second batch: its local index 3 scores 0.9,
+      // local index 1 scores 0.2. TEI scores every text it was sent.
+      const scores: Readonly<Record<string, number>> =
+        bodies.length === 1 ? { 4: 0.5, 0: 0.1 } : { 3: 0.9, 1: 0.2 };
+      const answer = body.texts.map((_text, index) => ({
+        index,
+        score: scores[String(index)] ?? 0,
+      }));
       return Promise.resolve(jsonResponse(answer));
     });
 
@@ -136,7 +133,9 @@ describe("requestLiteLLMRerank", () => {
         fetchImpl: () => {
           calls += 1;
           return Promise.resolve(
-            calls === 1 ? jsonResponse([{ index: 0, score: 0.4 }]) : jsonResponse({}, 429),
+            calls === 1
+              ? jsonResponse(documents.slice(0, 32).map((_text, index) => ({ index, score: 0.4 })))
+              : jsonResponse({}, 429),
           );
         },
       }),
@@ -158,6 +157,15 @@ describe("requestLiteLLMRerank", () => {
     ["a TEI reranker naming an index outside the texts", "tei", [{ index: 7, score: 1 }]],
     ["a TEI reranker answering without a score", "tei", [{ index: 0 }]],
     ["a TEI reranker answering with bare indices", "tei", [0, 1]],
+    ["a TEI reranker answering with no result", "tei", []],
+    [
+      "a TEI reranker answering for fewer texts than it was sent",
+      "tei",
+      [
+        { index: 0, score: 1 },
+        { index: 1, score: 0.5 },
+      ],
+    ],
   ] as const)("fails closed on %s", async (_name, api, body) => {
     const outcome = await requestLiteLLMRerank(
       baseRequest({ api, fetchImpl: () => Promise.resolve(jsonResponse(body)) }),

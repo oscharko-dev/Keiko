@@ -60,6 +60,7 @@ import { buildRedactor } from "./deps.js";
 import { KNOWLEDGE_RESULT_SCHEMA } from "./knowledgeDocumentsTool.js";
 import {
   createKnowledgeRetrievalTurn,
+  knowledgeCitationReadout,
   KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX,
   type KnowledgeRetrievalTurn,
 } from "./knowledge-retrieval-turn.js";
@@ -1861,6 +1862,56 @@ describe("in-turn follow-up search over the attached Pods (#4799)", () => {
       { operation: "retrieve", disposition: "served" },
     ]);
     expect(lines.join()).not.toContain("Schadenmeldungen");
+  });
+
+  it("names the revision a following read needs beside each passage's document", async () => {
+    const f = await fixture();
+    const found = await retrieve(
+      f,
+      "Schadenmeldungen telefonisch erfasst",
+      createKnowledgeRetrievalTurn(),
+    );
+    const passage = items(found)[0];
+
+    expect(typeof passage?.revisionDigest).toBe("string");
+    expect(found.nextStep).toMatch(/documentScope and revisionDigest/u);
+    const read = await call(f, "knowledge.documents", {
+      view: "read",
+      documentScope: passage?.documentScope ?? null,
+      revisionDigest: passage?.revisionDigest ?? null,
+    });
+    expect(read).toMatchObject({ outcome: "succeeded", view: "read" });
+  });
+
+  // PR #4831 review: a follow-up passage is citable only under a number the answer resolves.
+  it("numbers each passage for citation after the prompt's references and keeps its number", async () => {
+    const f = await fixture();
+    const turn = createKnowledgeRetrievalTurn();
+    const readout = knowledgeCitationReadout(turn);
+    readout.open(3);
+    readout.open(9);
+    const query = "Schadenmeldungen telefonisch erfasst";
+
+    const first = await retrieve(f, query, turn);
+    const repeat = await retrieve(f, query, turn);
+
+    const cites = items(first).map((item) => item.cite);
+    expect(cites).toEqual(items(first).map((_, position) => `[${String(4 + position)}]`));
+    expect(items(repeat).map((item) => item.cite)).toEqual(cites);
+    expect(readout.references()).toHaveLength(items(first).length);
+    expect(first.nextStep).toMatch(/cite each with its cite marker/u);
+  });
+
+  it("gives no citation number while no grounded answer owns the turn", async () => {
+    const f = await fixture();
+    const found = await retrieve(
+      f,
+      "Schadenmeldungen telefonisch erfasst",
+      createKnowledgeRetrievalTurn(),
+    );
+    expect(items(found).length).toBeGreaterThan(0);
+    expect(items(found).some((item) => "cite" in item)).toBe(false);
+    expect(found.nextStep).toMatch(/name their documents/u);
   });
 
   it("ends the follow-ups after two searches that add nothing new", async () => {

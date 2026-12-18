@@ -1680,9 +1680,10 @@ export async function resolveNewCapsuleEmbeddingIdentity(
   | { readonly ok: true; readonly identity: KnowledgeCapsule["embeddingModelIdentity"] }
   | { readonly ok: false; readonly result: RouteResult }
 > {
-  const config = currentGatewayConfig(deps);
-  const providers = configuredEmbeddingProviders(config);
-  if (providers.length === 0) {
+  // One central embedding model (#4821): a new pod binds only to it. When it cannot be verified the
+  // pod is not created, rather than bound to another model that retrieval would refuse at once.
+  const central = configuredEmbeddingProviders(currentGatewayConfig(deps))[0];
+  if (central === undefined) {
     return {
       ok: false,
       result: conflict(
@@ -1690,23 +1691,7 @@ export async function resolveNewCapsuleEmbeddingIdentity(
       ),
     };
   }
-  let lastFailure: RouteResult | undefined;
-  for (const provider of providers) {
-    const verified = await verifiedNewCapsuleEmbeddingIdentity(deps, provider);
-    if (verified.ok) {
-      return verified;
-    }
-    lastFailure = verified.result;
-  }
-  if (lastFailure !== undefined) {
-    return { ok: false, result: lastFailure };
-  }
-  return {
-    ok: false,
-    result: conflict(
-      "No configured embedding-capable model is available for new capsules. Configure the Model Gateway first.",
-    ),
-  };
+  return verifiedNewCapsuleEmbeddingIdentity(deps, central);
 }
 
 export function latestRunningJobId(

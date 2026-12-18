@@ -4516,9 +4516,13 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
           formatActivityLogProofLine(reconciled ?? {}),
         ),
       ).toMatchObject({
-        followUpSearchCount: 0,
+        // The search was dispatched, so it counts although it found nothing new.
+        followUpSearchCount: 1,
         followUpSearchAddedReferenceCount: 0,
         followUpSearchOutcome: "stopped-no-new-evidence",
+        // The coverage-weighted keyword ranking behind the answer, as counts (#4798).
+        lexicalCandidateCount: expect.any(Number) as number,
+        lexicalPartialCoverageCount: expect.any(Number) as number,
       });
       expect(reconciled?.correlationId).toBe("corr-follow-up-search");
       expect(sink.lines().join("\n")).not.toContain("termination period");

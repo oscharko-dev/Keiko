@@ -46584,6 +46584,18 @@
               "required": false
             },
             {
+              "name": "lexicalCandidateCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "lexicalPartialCoverageCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "outcome",
               "type": "string",
               "dataClass": "closed-enum",

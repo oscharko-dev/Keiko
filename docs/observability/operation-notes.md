@@ -1901,8 +1901,12 @@ ambiguous-marker and dropped-implicit counts. Weak-overlap and grouped-marker co
 absence means they were not measured on that path, not zero. A Knowledge Pod answer from a model
 without a knowledge tool turn also carries the prompt-only follow-up search (#4799):
 `followUpSearchCount`, `followUpSearchAddedReferenceCount` and the closed `followUpSearchOutcome`
-(`not-used`, `answered-after-search`, `stopped-no-new-evidence`, `search-failed`, `unanswered`),
-never the model's search words. `gateway.discovery.alias-intersection` carries
+(`not-used`, `answered-after-search`, `stopped-no-new-evidence`, `search-failed`,
+`search-rejected`, `unanswered`), never the model's search words. The count includes every
+dispatched search, also one that failed or found nothing new; a repeated query is never dispatched.
+A Knowledge Pod answer also carries its coverage-weighted keyword ranking (#4798) as
+`lexicalCandidateCount` and `lexicalPartialCoverageCount`, the keyword candidates that covered only
+part of the question; never the matched terms. `gateway.discovery.alias-intersection` carries
 the `role` discovery gave each alias (`chat`, `embedding`, `voice`, `rerank`, `unsupported`), and
 `gateway.reranker.setup.resolved` records once per committed setup whether a discovered reranker was
 `wired`, `kept-existing` or `probe-failed` (at `warn`, with a diagnostic), with candidate and probe

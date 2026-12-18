@@ -46,6 +46,7 @@ import type { VectorIndexOptions } from "./vector-index.js";
 import {
   searchVectorsForScope,
   type RetrievalScopeInput,
+  type SearchOptions,
   type SearchOutcome,
 } from "./scoped-vector-search.js";
 import {
@@ -71,6 +72,22 @@ export interface RetrievalDependencies {
 }
 
 // ─── Public entry point ──────────────────────────────────────────────────────
+// The dependency-owned search options, each passed only when the caller supplied it.
+function searchOptionsFromDependencies(
+  deps: RetrievalDependencies,
+): Omit<SearchOptions, "topK" | "minScore" | "strategy"> {
+  const { queryTransformer, vectorIndex, centralEmbeddingModel, signal, logContext } = deps;
+  return Object.fromEntries(
+    Object.entries({
+      queryTransformer,
+      vectorIndex,
+      centralEmbeddingModel,
+      signal,
+      logContext,
+    }).filter(([, value]) => value !== undefined),
+  );
+}
+
 export async function runLocalKnowledgeRetrieval(
   deps: RetrievalDependencies,
   query: RetrievalQuery,
@@ -87,13 +104,7 @@ export async function runLocalKnowledgeRetrieval(
     topK,
     ...(query.minScore !== undefined ? { minScore: query.minScore } : {}),
     ...(query.strategy !== undefined ? { strategy: query.strategy } : {}),
-    ...(deps.queryTransformer !== undefined ? { queryTransformer: deps.queryTransformer } : {}),
-    ...(deps.vectorIndex !== undefined ? { vectorIndex: deps.vectorIndex } : {}),
-    ...(deps.centralEmbeddingModel !== undefined
-      ? { centralEmbeddingModel: deps.centralEmbeddingModel }
-      : {}),
-    ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
-    ...(deps.logContext !== undefined ? { logContext: deps.logContext } : {}),
+    ...searchOptionsFromDependencies(deps),
   });
 
   return finaliseWithGrounding(search, policy);

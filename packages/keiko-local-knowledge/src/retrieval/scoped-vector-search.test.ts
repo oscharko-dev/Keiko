@@ -2366,6 +2366,43 @@ describe("searchVectorsForScope — citation fields", () => {
     expect(outcome.references.some((ref) => seededChunkIds.has(String(ref.chunkId)))).toBe(true);
   });
 
+  // A strict exact-phrase row that covers none of the question cannot enter fusion, so it must
+  // not suppress the OR recovery either (CodeRabbit on #4831).
+  it("still recovers through OR fallback when the strict pass found only non-covering rows", async () => {
+    const { store } = getFixture();
+    await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-phrase-only",
+      sourceId: "src-phrase-only",
+      documentId: "doc-phrase-only",
+      text: "Flowers grow in the garden all summer.",
+      chunkingOptions: { maxTokens: 400, minTokens: 0, overlapTokens: 0 },
+    });
+    const procedure = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-procedure",
+      sourceId: "src-procedure",
+      documentId: "doc-procedure",
+      text: "The rollout procedure starts on Monday.",
+      chunkingOptions: { maxTokens: 400, minTokens: 0, overlapTokens: 0 },
+    });
+    const failing = scriptedAdapter({
+      responder: (): OpenAIEmbeddingOutcome => ({ ok: false, kind: "rate-limited" }),
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      failing,
+      {
+        capsuleIds: ["cap-phrase-only" as KnowledgeCapsuleId, procedure.capsuleId],
+      },
+      '"in the" rollout zebra',
+      { topK: 3 },
+    );
+
+    expect(outcome.references.map((ref) => String(ref.capsuleId))).toContain(
+      String(procedure.capsuleId),
+    );
+  });
+
   it("keeps weak OR fallback overlap from overriding dense rank order", async () => {
     const { store } = getFixture();
     const target = await seedCapsuleWithVectors(store, {
@@ -3274,6 +3311,25 @@ describe("searchVectorsForScope — one central embedding model (#4821)", () => 
 
     expect(outcome.references).toEqual([]);
     expect(outcome.noEvidenceReason).not.toBe("incompatible-embedding-identity");
+  });
+
+  it("names re-indexing when the admitted pod has nothing in scope and a refused pod does", async () => {
+    const { store } = getFixture();
+    await seedPair(store);
+
+    const outcome = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      {
+        capsuleIds: ["cap-central" as KnowledgeCapsuleId, "cap-foreign" as KnowledgeCapsuleId],
+        sourceFilter: ["src-foreign" as KnowledgeSourceId],
+      },
+      "zebra rollout owner",
+      { topK: 5, centralEmbeddingModel: CENTRAL },
+    );
+
+    expect(outcome.references).toEqual([]);
+    expect(outcome.noEvidenceReason).toBe("incompatible-embedding-identity");
   });
 
   it("keeps the refused pod out of the keyword lane even when its text matches best", async () => {

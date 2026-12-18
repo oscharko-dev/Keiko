@@ -4815,7 +4815,9 @@ describe("local-knowledge handlers", () => {
     expect(body.capsule.embeddingModelIdentity.vectorDimensions).toBe(1536);
   });
 
-  it("falls back to a later healthy embedding provider when the first LiteLLM embedding is unhealthy", async () => {
+  // #4821 (owner decision 2026-12-17): one central embedding model, never a per-pod fallback. A pod
+  // bound to a later model would be refused by retrieval at once, so creation fails instead.
+  it("binds only the central embedding model and refuses an unhealthy one instead of falling back", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
     tempDirs.push(tmp);
     const seenModelIds: string[] = [];
@@ -4876,17 +4878,8 @@ describe("local-knowledge handlers", () => {
 
     const result = await resolveNewCapsuleEmbeddingIdentity(deps);
 
-    expect(result.ok).toBe(true);
-    expect(seenModelIds[0]).toBe(unhealthyModelId);
-    expect(seenModelIds.slice(1)).toEqual([
-      healthyModelId,
-      healthyModelId,
-      healthyModelId,
-      healthyModelId,
-    ]);
-    if (!result.ok) throw new Error("expected a verified embedding identity");
-    expect(result.identity.modelId).toBe(healthyModelId);
-    expect(result.identity.vectorDimensions).toBe(1536);
+    expect(result.ok).toBe(false);
+    expect(new Set(seenModelIds)).toEqual(new Set([unhealthyModelId]));
   });
 
   it("repairs a LiteLLM upstream embedding alias before indexing an existing capsule", async () => {

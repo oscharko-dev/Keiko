@@ -199,11 +199,54 @@ describe("answerWithFollowUpSearch", () => {
     expect(ports.generated).toHaveLength(2);
     expect(ports.generated[1]?.followUpSearchInstruction).toBe(FOLLOW_UP_SEARCH_SPENT_INSTRUCTION);
     expect(chunksOf(settled.answerInput)).toEqual(["a"]);
+    // The search was dispatched, so it counts although it found nothing new.
     expect(settled.summary).toEqual({
-      searchCount: 0,
+      searchCount: 1,
       addedReferenceCount: 0,
       outcome: "stopped-no-new-evidence",
     });
+  });
+
+  it("does not count a passage as new when an earlier search pushed it out of the window", async () => {
+    const initial = Array.from({ length: DEFAULT_RETRIEVAL_TOP_K }, (_v, i) => `old-${String(i)}`);
+    const fresh = Array.from({ length: DEFAULT_RETRIEVAL_TOP_K }, (_v, i) => `new-${String(i)}`);
+    const pushedOut = initial.slice(
+      DEFAULT_RETRIEVAL_TOP_K - Math.ceil(DEFAULT_RETRIEVAL_TOP_K / 2),
+    );
+    const ports = scripted(["SEARCH: first", "SEARCH: second", "Answer [1]."], {
+      first: fresh,
+      second: pushedOut,
+    });
+    const settled = await answerWithFollowUpSearch(ports, initialInput(initial));
+    expect(ports.searched).toEqual(["first", "second"]);
+    expect(settled.summary).toEqual({
+      searchCount: 2,
+      addedReferenceCount: Math.ceil(DEFAULT_RETRIEVAL_TOP_K / 2),
+      outcome: "stopped-no-new-evidence",
+    });
+  });
+
+  it.each([
+    ["an empty", "SEARCH:"],
+    ["a too short", "SEARCH: a"],
+    ["a too long", `SEARCH: ${"x".repeat(FOLLOW_UP_SEARCH_QUERY_MAX_CHARS + 1)}`],
+  ])("never searches with %s request and never shows it as the answer", async (_label, request) => {
+    const ports = scripted([request, "From what I have [1]."], {});
+    const settled = await answerWithFollowUpSearch(ports, initialInput(["a"]));
+    expect(ports.searched).toEqual([]);
+    expect(ports.generated[1]?.followUpSearchInstruction).toBe(FOLLOW_UP_SEARCH_SPENT_INSTRUCTION);
+    expect(settled.text).toBe("From what I have [1].");
+    expect(settled.summary).toEqual({
+      searchCount: 0,
+      addedReferenceCount: 0,
+      outcome: "search-rejected",
+    });
+
+    const again = scripted([request, request], {});
+    const settledAgain = await answerWithFollowUpSearch(again, initialInput(["a"]));
+    expect(settledAgain.text).not.toContain("SEARCH");
+    expect(isNoEvidenceAnswerText(settledAgain.text)).toBe(true);
+    expect(settledAgain.summary.outcome).toBe("unanswered");
   });
 
   it("does not run a search that repeats the question or an earlier search", async () => {
@@ -256,7 +299,7 @@ describe("answerWithFollowUpSearch", () => {
     expect(settled.text).toBe("From what I have [1].");
     expect(ports.generated[1]?.followUpSearchInstruction).toBe(FOLLOW_UP_SEARCH_SPENT_INSTRUCTION);
     expect(settled.summary).toEqual({
-      searchCount: 0,
+      searchCount: 1,
       addedReferenceCount: 0,
       outcome: "search-failed",
     });

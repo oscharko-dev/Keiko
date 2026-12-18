@@ -8,6 +8,7 @@ import {
   createRepositoryPodShell,
   listRepositoryChunkLineRanges,
   listCapsules,
+  updateCapsuleEmbeddingModelIdentity,
   openKnowledgeStore,
   refreshRepositoryPod,
   readRepositoryFileFingerprints,
@@ -1304,6 +1305,25 @@ describe("configuredRepoSemanticSearchProviderFor", () => {
           l2NormalizeVector(vectorFor(fragments[0]?.[0].input ?? "")),
         ),
       );
+    } finally {
+      fixture.close();
+    }
+  });
+
+  // #4821: a pod indexed through another endpoint than the central model is refused as a whole;
+  // a stale file of it must not reach the embedding model through the refresh either.
+  it("never refreshes a stale file of a pod the central embedding model refuses", async () => {
+    const fixture = await staleFixture();
+    try {
+      const capsule = listCapsules(fixture.store)[0];
+      if (capsule === undefined) throw new Error("expected the seeded repository pod");
+      updateCapsuleEmbeddingModelIdentity(fixture.store, capsule.id, {
+        ...capsule.embeddingModelIdentity,
+        provider: "openai-compatible:another-endpoint",
+      });
+      const provider = refreshProviderFor(fixture, { semanticRefreshFilesMax: 1 });
+      expect(await searchStaleFixture(fixture, provider)).toEqual([]);
+      expect(fixture.embedding).not.toHaveBeenCalled();
     } finally {
       fixture.close();
     }

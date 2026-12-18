@@ -8,8 +8,9 @@
 // ones and asks again. Only the structure of that one line is read; its words are the model's own
 // and go to retrieval unchanged.
 //
-// Stop rule: a search that repeats an earlier one, finds no new passage or fails ends the searching,
-// and the model is told to answer from what it has. The last request never offers a search, and a
+// Stop rule: a search that repeats an earlier one, finds no new passage, fails or carries unusable
+// words ends the searching, and the model is told to answer from what it has. A passage counts as
+// new only when no earlier request of the turn showed it. The last request never offers a search, and a
 // reply that still asks for one is never shown as an answer.
 
 import type { RetrievalReference } from "@oscharko-dev/keiko-contracts";
@@ -44,9 +45,21 @@ const SEARCH_LINE = /^search\s*:\s*(.+)$/iu;
 const EMPHASIS = /^[*_`]+|[*_`]+$/gu;
 const WRAPPING_QUOTES = /^["'`„“”«»]+|["'`„“”«»]+$/gu;
 
+const SEARCH_SHAPED = /^search\s*:/iu;
+
+function searchLine(text: string): string {
+  return text.trim().replace(EMPHASIS, "").trim();
+}
+
+/** A reply that is one line asking for a search, whatever its words: it is never an answer. */
+export function isFollowUpSearchShaped(text: string): boolean {
+  const line = searchLine(text);
+  return !line.includes("\n") && SEARCH_SHAPED.test(line);
+}
+
 /** The search words of a reply that is exactly one `SEARCH:` line, or undefined. */
 export function parseFollowUpSearchRequest(text: string): string | undefined {
-  const line = text.trim().replace(EMPHASIS, "").trim();
+  const line = searchLine(text);
   if (line.includes("\n")) return undefined;
   const words = SEARCH_LINE.exec(line.replace(/^(search\s*:)[*_]+/iu, "$1"))?.[1]
     ?.replace(WRAPPING_QUOTES, "")
@@ -72,6 +85,8 @@ export interface FollowUpSearchSettlement {
 interface FollowUpProgress {
   readonly input: AnswerGeneratorInput;
   readonly asked: ReadonlySet<string>;
+  /** Every passage a request of this turn showed, so a passage pushed out of the window stays old. */
+  readonly shown: ReadonlySet<string>;
   readonly searchCount: number;
   readonly addedReferenceCount: number;
 }
@@ -89,12 +104,16 @@ function referenceKey(reference: RetrievalReference): string {
   return `${reference.capsuleId}\u0000${reference.chunkId}`;
 }
 
-/** New passages first, at most half of the window, then the earlier ones in their order. */
+/**
+ * New passages first, at most half of the window, then the earlier ones in their order. A passage
+ * is new only when it is neither in the window nor among `shown`, the passages shown before.
+ */
 export function mergeFollowUpReferences(
   previous: readonly RetrievalReference[],
   found: readonly RetrievalReference[],
+  shown: ReadonlySet<string> = new Set(),
 ): { readonly references: readonly RetrievalReference[]; readonly added: number } {
-  const known = new Set(previous.map(referenceKey));
+  const known = new Set([...shown, ...previous.map(referenceKey)]);
   const window = Math.max(previous.length, DEFAULT_RETRIEVAL_TOP_K);
   const fresh = found
     .filter((reference) => !known.has(referenceKey(reference)))
@@ -132,7 +151,7 @@ function settled(
   outcome: FollowUpSearchOutcome,
 ): FollowUpSearchSettlement {
   const answerInput = progress.input;
-  if (parseFollowUpSearchRequest(text) === undefined) {
+  if (!isFollowUpSearchShaped(text)) {
     return { answerInput, text, summary: summaryOf(progress, outcome) };
   }
   const question = answerInput.query.answerQuestion ?? answerInput.query.text;
@@ -155,7 +174,12 @@ async function answerWithoutSearch(
   return settled(progress, text, outcome);
 }
 
-type SearchStep = FollowUpProgress | "stopped-no-new-evidence" | "search-failed";
+interface SearchStop {
+  readonly stopped: Exclude<FollowUpSearchOutcome, "not-used" | "answered-after-search">;
+  readonly progress: FollowUpProgress;
+}
+
+type SearchStep = FollowUpProgress | SearchStop;
 
 // An optional extra search must not cost the answer: a failed one ends the searching and the model
 // answers from the passages it already has. The outcome records it; a cancellation still ends the
@@ -172,24 +196,42 @@ async function searchOutcome(
   }
 }
 
-/** One more search, or why the searching ends: a repeat, nothing new, or a failed search. */
+/**
+ * One more search, or why the searching ends: a repeat, nothing new, or a failed search. A search
+ * that was dispatched counts, whatever it found; a repeat is never dispatched and does not.
+ */
 async function searchedFurther(
   ports: FollowUpSearchPorts,
   progress: FollowUpProgress,
   words: string,
 ): Promise<SearchStep> {
   const key = normalizedQuery(words);
-  if (progress.asked.has(key)) return "stopped-no-new-evidence";
+  if (progress.asked.has(key)) return { stopped: "stopped-no-new-evidence", progress };
   const found = await searchOutcome(ports, words);
-  if (found === "search-failed") return found;
-  const merged = mergeFollowUpReferences(progress.input.references, found.references);
-  if (merged.added === 0) return "stopped-no-new-evidence";
+  const dispatched = { ...progress, searchCount: progress.searchCount + 1 };
+  if (found === "search-failed") return { stopped: found, progress: dispatched };
+  const previous = progress.input.references;
+  const merged = mergeFollowUpReferences(previous, found.references, progress.shown);
+  if (merged.added === 0) return { stopped: "stopped-no-new-evidence", progress: dispatched };
   return {
     input: withReferences(progress.input, merged.references),
     asked: new Set([...progress.asked, key]),
-    searchCount: progress.searchCount + 1,
+    shown: new Set([...progress.shown, ...merged.references.map(referenceKey)]),
+    searchCount: dispatched.searchCount,
     addedReferenceCount: progress.addedReferenceCount + merged.added,
   };
+}
+
+/** The next step for a reply: an answer, a search, or a search request whose words are unusable. */
+async function nextStep(
+  ports: FollowUpSearchPorts,
+  progress: FollowUpProgress,
+  text: string,
+): Promise<SearchStep | undefined> {
+  if (ports.aborted() || !isFollowUpSearchShaped(text)) return undefined;
+  const words = parseFollowUpSearchRequest(text);
+  if (words === undefined) return { stopped: "search-rejected", progress };
+  return searchedFurther(ports, progress, words);
 }
 
 /**
@@ -210,6 +252,7 @@ export async function answerWithFollowUpSearch(
   let progress: FollowUpProgress = {
     input: initial,
     asked: new Set([normalizedQuery(initial.query.text)]),
+    shown: new Set(initial.references.map(referenceKey)),
     searchCount: 0,
     addedReferenceCount: 0,
   };
@@ -220,10 +263,9 @@ export async function answerWithFollowUpSearch(
         ports.maxSearches - progress.searchCount,
       ),
     });
-    const words = ports.aborted() ? undefined : parseFollowUpSearchRequest(text);
-    if (words === undefined) return settled(progress, text, answeredOutcome(progress));
-    const next = await searchedFurther(ports, progress, words);
-    if (typeof next === "string") return answerWithoutSearch(ports, progress, next);
+    const next = await nextStep(ports, progress, text);
+    if (next === undefined) return settled(progress, text, answeredOutcome(progress));
+    if ("stopped" in next) return answerWithoutSearch(ports, next.progress, next.stopped);
     progress = next;
   }
   return answerWithoutSearch(ports, progress, answeredOutcome(progress));

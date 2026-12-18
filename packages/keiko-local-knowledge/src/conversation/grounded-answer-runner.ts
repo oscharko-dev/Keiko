@@ -59,7 +59,13 @@ export interface GroundedAnswerDependencies {
   // Prompt-only follow-up search (#4799): the model may ask for up to `maxSearches` further
   // searches in the same scope before it answers. Absent means one answer from one retrieval, as
   // for a caller whose model searches through a tool instead.
-  readonly followUpSearch?: { readonly maxSearches: number } | undefined;
+  readonly followUpSearch?:
+    | {
+        readonly maxSearches: number;
+        /** The owner's content redactor: the model's search words leave only through it. */
+        readonly redactQuery: (text: string) => string;
+      }
+    | undefined;
   // Caller-supplied cancellation. Propagates to both retrieval (the embedding call) and
   // the answer generator (the model call) so a single abort cancels the whole pipeline.
   readonly signal?: AbortSignal;
@@ -112,7 +118,7 @@ function attachGenerated(
   const split = splitGeneratedAnswer(text, answerInput.query);
   const attached = attachCitationsToAnswer(
     split.grounded,
-    promptReferencesOf(deps, answerInput.references),
+    deps.answerGenerator.citableReferences?.() ?? promptReferencesOf(deps, answerInput.references),
     deps.citationFaithfulness,
   );
   return split.ownAssessment === undefined
@@ -213,7 +219,10 @@ async function firstAnswer(
       maxSearches: offered.maxSearches,
       generate: (input) => deps.answerGenerator.generate(input),
       search: (text) =>
-        runLocalKnowledgeRetrieval(retrieval, buildRetrievalQuery({ ...query, text })),
+        runLocalKnowledgeRetrieval(
+          retrieval,
+          buildRetrievalQuery({ ...query, text: offered.redactQuery(text) }),
+        ),
       aborted: () => deps.signal?.aborted === true,
     },
     answerInput,

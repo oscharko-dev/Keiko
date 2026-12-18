@@ -13,6 +13,12 @@ import {
 } from "../knowledge-log.js";
 import type { IndexingLogContext } from "./types.js";
 
+// The capsule and document digests every per-document operation carries.
+const DOCUMENT_DIGEST_FIELDS = {
+  capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
+  documentIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
+} as const;
+
 const CHUNKING_FAILED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -21,8 +27,7 @@ const CHUNKING_FAILED_OPERATION = defineActivityLogOperation({
   owner: "keiko-local-knowledge",
   emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
   fields: {
-    capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
-    documentIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
+    ...DOCUMENT_DIGEST_FIELDS,
     lane: {
       type: "string",
       dataClass: "closed-enum",
@@ -58,8 +63,7 @@ const DOCUMENT_EMBEDDING_STARTED_OPERATION = defineActivityLogOperation({
   owner: "keiko-local-knowledge",
   emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
   fields: {
-    capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
-    documentIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
+    ...DOCUMENT_DIGEST_FIELDS,
     chunkCount: { type: "integer", dataClass: "count", required: true },
     batchCount: { type: "integer", dataClass: "count", required: true },
     batchSize: { type: "integer", dataClass: "count", required: true },
@@ -85,8 +89,7 @@ const DOCUMENT_SKIPPED_OPERATION = defineActivityLogOperation({
   owner: "keiko-local-knowledge",
   emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
   fields: {
-    capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
-    documentIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
+    ...DOCUMENT_DIGEST_FIELDS,
     reason: {
       type: "string",
       dataClass: "closed-enum",
@@ -119,8 +122,7 @@ const DOCUMENT_EXTRACTION_FAILED_OPERATION = defineActivityLogOperation({
   owner: "keiko-local-knowledge",
   emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
   fields: {
-    capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
-    documentIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
+    ...DOCUMENT_DIGEST_FIELDS,
     failedDocuments: { type: "integer", dataClass: "count", required: true },
     failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
   },
@@ -140,8 +142,7 @@ const DOCUMENT_EXTRACTED_OPERATION = defineActivityLogOperation({
   owner: "keiko-local-knowledge",
   emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
   fields: {
-    capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
-    documentIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
+    ...DOCUMENT_DIGEST_FIELDS,
   },
   causal: "correlation",
   lifecycle: "state",
@@ -159,8 +160,7 @@ const DOCUMENT_CHUNKED_OPERATION = defineActivityLogOperation({
   owner: "keiko-local-knowledge",
   emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
   fields: {
-    capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
-    documentIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
+    ...DOCUMENT_DIGEST_FIELDS,
     chunkCount: { type: "integer", dataClass: "count", required: true },
   },
   causal: "correlation",
@@ -179,8 +179,7 @@ const DOCUMENT_FAILED_OPERATION = defineActivityLogOperation({
   owner: "keiko-local-knowledge",
   emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
   fields: {
-    capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
-    documentIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
+    ...DOCUMENT_DIGEST_FIELDS,
     failureClass: {
       type: "string",
       dataClass: "closed-enum",
@@ -206,8 +205,7 @@ const DOCUMENT_EMBEDDED_OPERATION = defineActivityLogOperation({
   owner: "keiko-local-knowledge",
   emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
   fields: {
-    capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
-    documentIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
+    ...DOCUMENT_DIGEST_FIELDS,
     vectorCount: { type: "integer", dataClass: "count", required: true },
     vectorsPersistedSoFar: { type: "integer", dataClass: "count", required: true },
     processedDocuments: { type: "integer", dataClass: "count", required: true },
@@ -228,8 +226,7 @@ const DOCUMENT_EXTRACTION_STARTED_OPERATION = defineActivityLogOperation({
   owner: "keiko-local-knowledge",
   emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
   fields: {
-    capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
-    documentIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
+    ...DOCUMENT_DIGEST_FIELDS,
     discoveredCount: { type: "integer", dataClass: "count", required: true },
     sizeBytes: { type: "integer", dataClass: "count", required: true },
   },

@@ -267,16 +267,29 @@ export function lexicalQueryTermGroups(terms: readonly string[]): readonly Lexic
   return groups;
 }
 
+// The keyword index also stores the passage's own text, which its `unicode61` tokenizer splits at
+// every character that is neither a letter nor a digit, folds to lower case and keeps diacritics.
+// `rollout.config` is one index term but two tokens there, and keyword search matches both.
+const FTS_SEPARATOR = /[^\p{L}\p{N}]+/u;
+
+function ftsTokens(text: string): readonly string[] {
+  return text
+    .normalize("NFC")
+    .toLowerCase()
+    .split(FTS_SEPARATOR)
+    .filter((token) => token.length > 0);
+}
+
 // The share of a query's term groups that a passage contains, in [0, 1] (#4798). A group counts
-// when any of its alternatives is one of the passage's own index terms, the same terms the
-// keyword index stores, so this measures exactly what keyword search matched. A query without
-// term groups gives 1: nothing is missing.
+// when any of its alternatives is one of the passage's own index terms or one of the tokens the
+// keyword index makes of the passage's text, the same terms keyword search matched. A query
+// without term groups gives 1: nothing is missing.
 export function lexicalGroupCoverage(
   text: string,
   groups: readonly LexicalQueryTermGroup[],
 ): number {
   if (groups.length === 0) return 1;
-  const terms = new Set(indexTermsForText(text));
+  const terms = new Set([...indexTermsForText(text), ...ftsTokens(text)]);
   let matched = 0;
   for (const group of groups) {
     if (group.terms.some((term) => terms.has(term))) matched += 1;

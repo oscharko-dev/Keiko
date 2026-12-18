@@ -20,9 +20,10 @@ import { documentIdFor } from "../discovery/types.js";
 import type { KnowledgeStore } from "../store.js";
 
 import { runIndexingJob } from "./orchestrator.js";
+import type { OpenAIEmbeddingAdapter } from "@oscharko-dev/keiko-model-gateway";
 import { countVectorsForDocument } from "./vector-persist.js";
 import { selectExtractionCheckpoint } from "./checkpoint-persist.js";
-import { happyAdapter } from "./_support.js";
+import { deterministicVector, happyAdapter } from "./_support.js";
 import type { IndexingEvent, IndexingOptions } from "./types.js";
 
 const ROOT = "/srv/bounded";
@@ -124,6 +125,43 @@ describe("bounded large-document indexing", () => {
       )
       .get({ c: capsuleId, d: String(documentId) }) as { n: number };
     expect(docTexts.n).toBe(0);
+  });
+
+  // PR #4831 review: a large document after a shared flush that failed on the embedding identity is
+  // settled as failed, never left extracted without vectors for a later run to take as indexed.
+  it("fails a large document that follows a shared flush stopped by the embedding identity", async () => {
+    const drifted = DEFAULT_EMBEDDING.vectorDimensions + 1;
+    const vectorOf = (
+      input: string,
+    ): { readonly vector: Float32Array; readonly modelId: string } => ({
+      vector: deterministicVector(
+        input,
+        input.includes("DRIFT") ? drifted : DEFAULT_EMBEDDING.vectorDimensions,
+      ),
+      modelId: DEFAULT_EMBEDDING.modelId,
+    });
+    const adapter: OpenAIEmbeddingAdapter = {
+      ...happyAdapter(),
+      request: (req) => Promise.resolve({ ok: true, value: vectorOf(req.input) }),
+      requestBatch: (req) => Promise.resolve({ ok: true, value: req.inputs.map(vectorOf) }),
+    };
+    const files = [
+      { relativePath: "a.txt", content: "DRIFT one." },
+      { relativePath: REL, content: syntheticDoc(6, 12) },
+    ];
+    const events = await drain(
+      runIndexingJob(
+        options("", { embeddingAdapter: adapter, workspaceFs: memoryFs(ROOT, files) }),
+      ),
+    );
+
+    const failed = events.filter((event) => event.kind === "document-failed");
+    expect(failed.map((event) => event.relativePath)).toContain(REL);
+    expect(countVectorsForDocument(store._internal.db, capsuleId, documentId)).toBe(0);
+    const terminal = events.at(-1);
+    expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).toBe(
+      "INCOMPATIBLE_EMBEDDING_IDENTITY",
+    );
   });
 
   it("self-heals on a re-run after a vector is removed (resume)", async () => {

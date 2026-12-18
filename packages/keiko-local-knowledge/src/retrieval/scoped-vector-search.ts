@@ -1428,7 +1428,10 @@ function collectLexicalCandidates(
   // `collectLexicalCandidatesForCapsule`), so retrying the fallback here only ever surfaces
   // candidates from the scope's non-denied members — it must not be suppressed scope-wide just
   // because a co-selected sealed/denied sibling is also present.
-  if (strict.candidates.length > 0 || strict.queryError) return strict;
+  // A row that covers none of the question never enters fusion, so only covering rows count as
+  // found: an exact phrase of stop words alone must not suppress the recovery below.
+  if (strict.queryError || strict.candidates.some((candidate) => candidate.coverage > 0))
+    return strict;
   const fallbackQuery = buildFtsOrFallbackQuery(profile);
   if (fallbackQuery === undefined) return strict;
   const fallback = collectLexicalCandidatesPass(
@@ -2302,7 +2305,17 @@ type CandidateSelection =
   | { readonly ok: true; readonly top: readonly FusedCandidate[] }
   | { readonly ok: false; readonly reason: EmptyReason };
 
-// eslint-disable-next-line complexity
+// Why the admitted pods' own search failed, ahead of any refused pod: these name what to fix.
+function admittedSearchFailure(
+  state: SearchState,
+  lexicalPolicyDenied: boolean,
+): EmptyReason | undefined {
+  if (state.denseSkippedTooLarge) return "dense-scan-too-large";
+  if (state.embeddingFailed) return "embedding-failed";
+  if (state.embeddingPolicyDenied || lexicalPolicyDenied) return "policy-denied";
+  return undefined;
+}
+
 function selectTopCandidates(
   state: SearchState,
   candidates: readonly FusedCandidate[],
@@ -2312,33 +2325,24 @@ function selectTopCandidates(
   if (state.foreignEmbeddingPodCount > 0 && state.admittedPodCount === 0) {
     return { ok: false, reason: "incompatible-embedding-identity" };
   }
-  if (!state.anyVectorSeen && candidates.length === 0) {
-    return { ok: false, reason: "no-vectors" };
-  }
-  if (state.denseSkippedTooLarge && candidates.length === 0) {
-    return { ok: false, reason: "dense-scan-too-large" };
-  }
-  if (state.embeddingFailed && candidates.length === 0) {
-    return { ok: false, reason: "embedding-failed" };
-  }
-  if ((state.embeddingPolicyDenied || lexicalPolicyDenied) && candidates.length === 0) {
-    return { ok: false, reason: "policy-denied" };
-  }
-  if (
-    state.anyVectorSeen &&
-    candidates.length === 0 &&
-    !state.denseSkippedTooLarge &&
-    !state.anyDimensionCompatible &&
-    !state.embeddingFailed
-  ) {
-    return { ok: false, reason: "incompatible-embedding-identity" };
-  }
-  // The admitted pods were searched and held nothing; the refused ones may, once re-indexed.
-  if (candidates.length === 0 && state.foreignEmbeddingPodCount > 0) {
-    return { ok: false, reason: "incompatible-embedding-identity" };
-  }
-  if (candidates.length === 0) return { ok: false, reason: "below-min-score" };
+  if (candidates.length === 0) return emptySelection(state, lexicalPolicyDenied);
   return { ok: true, top: candidates };
+}
+
+// Nothing to return. With a refused pod in scope, a failure of the admitted pods' own search names
+// what to fix first; otherwise the refused pods may hold the answer once re-indexed, which matters
+// more than the admitted pods holding no vectors.
+function emptySelection(state: SearchState, lexicalPolicyDenied: boolean): CandidateSelection {
+  const admittedFailure = admittedSearchFailure(state, lexicalPolicyDenied);
+  if (state.foreignEmbeddingPodCount > 0) {
+    return { ok: false, reason: admittedFailure ?? "incompatible-embedding-identity" };
+  }
+  if (!state.anyVectorSeen) return { ok: false, reason: "no-vectors" };
+  if (admittedFailure !== undefined) return { ok: false, reason: admittedFailure };
+  if (!state.anyDimensionCompatible) {
+    return { ok: false, reason: "incompatible-embedding-identity" };
+  }
+  return { ok: false, reason: "below-min-score" };
 }
 
 function hasEmbeddingDegradation(state: SearchState, lexicalPolicyDenied: boolean): boolean {

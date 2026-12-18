@@ -19,8 +19,14 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
-import { knowledgeDocumentScope } from "./knowledge-document-source.js";
 import {
+  knowledgeDocumentRevision,
+  knowledgeDocumentScope,
+  readKnowledgeDocumentText,
+  type KnowledgeDocumentSnapshot,
+} from "./knowledge-document-source.js";
+import {
+  citationNumberFor,
   createKnowledgeRetrievalTurn,
   KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX,
   type KnowledgeRetrievalTurn,
@@ -39,9 +45,11 @@ const EMPTY_SEARCH_STREAK_MAX = 2;
 const RRF_K = 60;
 const QUERY_CHARS_MAX = 200;
 
+const SEARCH_FURTHER =
+  "If they do not answer the question, search again with a different wording, a narrower term or one part of the question. Use view read with a passage's documentScope and revisionDigest for more of its document.";
 const NEXT_STEP = {
-  found:
-    "Answer from these passages and name their documents. If they do not answer the question, search again with a different wording, a narrower term or one part of the question. Use view read with a documentScope for more of a document.",
+  foundCitable: `Answer from these passages and cite each with its cite marker. ${SEARCH_FURTHER}`,
+  found: `Answer from these passages and name their documents. ${SEARCH_FURTHER}`,
   stale:
     "No passage you had not seen. Answer from what you have, or search once more with clearly different words: one more search without new passages ends the searches of this turn.",
   none: "No passage matched. Search again with other words, or say that the attached documents do not contain it.",
@@ -96,7 +104,8 @@ function fuseGroups(outcomes: readonly SearchOutcome[]): readonly Reference[] {
 }
 
 function passageId(reference: Reference): string {
-  return `p${sha256Hex(`${String(reference.capsuleId)}|${String(reference.chunkId)}`).slice(0, 8)}`;
+  const key = `${String(reference.capsuleId)}|${String(reference.chunkId)}`;
+  return `p${sha256Hex(key).slice(0, 8)}`;
 }
 
 function location(citation: CitationReference): string | undefined {
@@ -106,28 +115,105 @@ function location(citation: CitationReference): string | undefined {
   return section === undefined || section.length === 0 ? undefined : section;
 }
 
+type SnapshotDocument = KnowledgeDocumentSnapshot["documents"][number];
+
+/** The complete safe projection of each document read once per search, with its source text. */
+type Projections = Map<string, { readonly source: string; readonly projected: string } | undefined>;
+
+function projectionOf(
+  environment: KnowledgeToolEnvironment,
+  document: SnapshotDocument,
+  projections: Projections,
+): { readonly source: string; readonly projected: string } | undefined {
+  const key = String(document.documentId);
+  if (!projections.has(key)) {
+    const read = readKnowledgeDocumentText(
+      environment.store,
+      environment.snapshot.scopes,
+      document,
+    );
+    projections.set(
+      key,
+      read === undefined
+        ? undefined
+        : { source: read.text, projected: environment.redact(read.text) },
+    );
+  }
+  return projections.get(key);
+}
+
+/**
+ * A clipped excerpt, redacted, only when the complete redacted document holds it unchanged. Text
+ * that is not part of the document read in full is withheld, as is a fragment a cut credential
+ * would leave unmasked.
+ */
+export function validatedExcerpt(
+  raw: string,
+  whole: { readonly source: string; readonly projected: string },
+  redact: (value: string) => string,
+): string | undefined {
+  const clipped = raw.endsWith("…");
+  const body = clipped ? raw.slice(0, -1) : raw;
+  if (body.length === 0 || !whole.source.includes(body)) return undefined;
+  if (whole.projected === whole.source) return raw;
+  const fragment = redact(body);
+  if (!whole.projected.includes(fragment)) return undefined;
+  return clipped ? `${fragment}…` : fragment;
+}
+
+// The excerpt is clipped before it is redacted, so a credential cut by the clip could escape the
+// redactor. It is returned only when the complete redacted document contains it, as the read view
+// does; otherwise the passage comes without text and the model reads the document instead.
+function safeExcerpt(
+  environment: KnowledgeToolEnvironment,
+  reference: Reference,
+  document: SnapshotDocument | undefined,
+  projections: Projections,
+): string | undefined {
+  if (document === undefined) return undefined;
+  const whole = projectionOf(environment, document, projections);
+  if (whole === undefined) return undefined;
+  const { store, redact } = environment;
+  const { citation } = reference;
+  const raw = readCitationExcerpt(
+    store,
+    reference.capsuleId,
+    citation,
+    KNOWLEDGE_RETRIEVE_EXCERPT_CHARS,
+  );
+  return validatedExcerpt(raw, whole, redact);
+}
+
 function passageData(
   environment: KnowledgeToolEnvironment,
   reference: Reference,
-  seen: ReadonlySet<string>,
+  turn: KnowledgeRetrievalTurn,
+  projections: Projections,
 ): CatalogJsonObject {
-  const { store, redact, snapshot } = environment;
+  const { redact, snapshot } = environment;
   const { citation } = reference;
   const id = passageId(reference);
-  const isNew = !seen.has(id);
   const document = snapshot.documents.find(
     (candidate) => String(candidate.documentId) === String(citation.documentId),
   );
   const where = location(citation);
+  const text = safeExcerpt(environment, reference, document, projections);
+  // A withheld passage is never citable: nothing of it reached the model to cite.
+  const cite =
+    text === undefined ? undefined : citationNumberFor(turn, { passageId: id, reference });
   return {
     passageId: id,
+    ...(cite === undefined ? {} : { cite: `[${String(cite)}]` }),
     documentName: redact(citation.safeDisplayName).slice(0, 180),
-    ...(document === undefined ? {} : { documentScope: knowledgeDocumentScope(document) }),
+    ...(document === undefined
+      ? {}
+      : {
+          documentScope: knowledgeDocumentScope(document),
+          revisionDigest: knowledgeDocumentRevision(document),
+        }),
     ...(where === undefined ? {} : { location: redact(where).slice(0, 180) }),
-    text: redact(
-      readCitationExcerpt(store, reference.capsuleId, citation, KNOWLEDGE_RETRIEVE_EXCERPT_CHARS),
-    ),
-    isNew,
+    ...(text === undefined ? { sourceUnavailable: true } : { text }),
+    isNew: !turn.seen.has(id),
   };
 }
 
@@ -145,10 +231,16 @@ interface SearchInput {
   readonly query: string;
 }
 
+export interface GroupSearch {
+  readonly outcomes: readonly SearchOutcome[];
+  /** An embedding model is configured, so a failed dense search is a real failure. */
+  readonly denseConfigured: boolean;
+}
+
 async function searchGroups(
   environment: KnowledgeToolEnvironment,
   input: SearchInput,
-): Promise<readonly SearchOutcome[]> {
+): Promise<GroupSearch> {
   const { deps, context } = environment;
   const { centralEmbeddingModelOption, createEmbeddingAdapter } = await groundedAnswerModule();
   const created = createEmbeddingAdapter(deps);
@@ -175,7 +267,7 @@ async function searchGroups(
       ),
     );
   }
-  return outcomes;
+  return { outcomes, denseConfigured: adapter !== NO_EMBEDDINGS };
 }
 
 function somePodsNeedReindex(outcomes: readonly SearchOutcome[]): boolean {
@@ -193,10 +285,26 @@ function refusedForReindex(outcomes: readonly SearchOutcome[]): boolean {
   );
 }
 
-function nextStep(returned: number, fresh: number, remaining: number): string {
+// Nothing found while the configured embedding model failed: the search did not really run.
+export function searchUnavailable(search: GroupSearch): boolean {
+  return (
+    search.denseConfigured &&
+    search.outcomes.every((outcome) => outcome.references.length === 0) &&
+    search.outcomes.some((outcome) => outcome.noEvidenceReason === "embedding-failed")
+  );
+}
+
+function nextStep(
+  turn: KnowledgeRetrievalTurn,
+  returned: number,
+  fresh: number,
+  remaining: number,
+): string {
   if (remaining === 0) return NEXT_STEP.spent;
   if (returned === 0) return NEXT_STEP.none;
-  return fresh === 0 ? NEXT_STEP.stale : NEXT_STEP.found;
+  if (fresh === 0) return NEXT_STEP.stale;
+  // Only a turn a grounded answer owns gives passages a cite marker to name.
+  return turn.citationBase === undefined ? NEXT_STEP.found : NEXT_STEP.foundCitable;
 }
 
 function queryOf(args: CatalogJsonObject): string | undefined {
@@ -224,14 +332,21 @@ export async function retrieveView(
   const turn = environment.context.knowledgeRetrievalTurn ?? createKnowledgeRetrievalTurn();
   const refused = admitSearch(turn);
   if (refused !== undefined) return refused;
-  const outcomes = await searchGroups(environment, {
+  // The model's words may carry turn context; they reach the embedding model only redacted.
+  const search = await searchGroups(environment, {
     store: environment.store,
     vectorIndex: environment.vectorIndex,
-    query,
+    query: environment.redact(query),
   });
+  const { outcomes } = search;
   if (refusedForReindex(outcomes)) return knowledgeToolFailure("pods-need-reindex");
+  // A failed search is not a search without evidence: it neither counts nor ends the searching.
+  if (searchUnavailable(search)) return knowledgeToolFailure("retrieval-unavailable");
   const references = fuseGroups(outcomes);
-  const items = references.map((reference) => passageData(environment, reference, turn.seen));
+  const projections: Projections = new Map();
+  const items = references.map((reference) =>
+    passageData(environment, reference, turn, projections),
+  );
   const fresh = items.filter((item) => item.isNew === true).length;
   const remaining = KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX - (turn.searches + 1);
   return {
@@ -244,7 +359,7 @@ export async function retrieveView(
       ...(somePodsNeedReindex(outcomes) ? { somePodsNeedReindex: true } : {}),
       newPassageCount: fresh,
       remainingSearches: remaining,
-      nextStep: nextStep(items.length, fresh, remaining),
+      nextStep: nextStep(turn, items.length, fresh, remaining),
       items,
     },
     // The turn counts the search and its passages only once the result reached the model.

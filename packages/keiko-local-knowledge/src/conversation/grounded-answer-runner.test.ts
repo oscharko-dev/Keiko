@@ -184,6 +184,30 @@ describe("runGroundedAnswer — happy path", () => {
     expect(result.citations.map((citation) => citation.index)).toEqual([1]);
   });
 
+  // PR #4831 review: a passage an in-turn follow-up search returned is citable under the number
+  // the search gave it, after the prompt's own references.
+  it("attaches a marker that names a passage a follow-up search returned", async () => {
+    const { store } = getFixture();
+    const seeded = await seedCapsuleWithVectors(store, { capsuleId: "cap-follow-up-cite" });
+    let carried: readonly AnswerGeneratorInput["references"][number][] = [];
+    let found: AnswerGeneratorInput["references"][number] | undefined;
+    const generator: AnswerGenerator = {
+      generate: (input) => {
+        carried = input.references.slice(0, 1);
+        found = input.references[2];
+        return Promise.resolve("The prompt evidence says so [1], the search found more [2].");
+      },
+      promptReferences: () => carried,
+      citableReferences: () => (found === undefined ? carried : [...carried, found]),
+    };
+    const result = await runGroundedAnswer(
+      { retrieval: { store, embeddingAdapter: scriptedAdapter() }, answerGenerator: generator },
+      { conversationId: "conv-follow-up-cite", capsuleId: seeded.capsuleId, text: "alpha beta" },
+    );
+    expect(result.citations.map((citation) => citation.index)).toEqual([1, 2]);
+    expect(result.citations[1]?.reference.chunkId).toBe(found?.chunkId);
+  });
+
   it("keeps the completed answer when the generator has no call left for a repair (#4179)", async () => {
     const { store } = getFixture();
     const seeded = await seedCapsuleWithVectors(store, { capsuleId: "cap-no-repair-slot" });
@@ -582,7 +606,7 @@ describe("runGroundedAnswer — prompt-only follow-up search (#4799)", () => {
       {
         retrieval: { store, embeddingAdapter },
         answerGenerator: generator,
-        followUpSearch: { maxSearches: 1 },
+        followUpSearch: { maxSearches: 1, redactQuery: (query) => query },
       },
       { conversationId: "conv-1", capsuleId: seeded.capsuleId, text: "alpha beta", topK: 1 },
     );
@@ -622,7 +646,7 @@ describe("runGroundedAnswer — prompt-only follow-up search (#4799)", () => {
       {
         retrieval: { store, embeddingAdapter: scriptedAdapter() },
         answerGenerator: generator,
-        followUpSearch: { maxSearches: 2 },
+        followUpSearch: { maxSearches: 2, redactQuery: (query) => query },
       },
       { conversationId: "conv-1", capsuleId: seeded.capsuleId, text: "alpha beta" },
     );

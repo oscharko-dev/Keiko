@@ -51679,6 +51679,16 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      lexicalCandidateCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      lexicalPartialCoverageCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       followUpSearchAddedReferenceCount: {
         type: "integer",
         dataClass: "count",
@@ -51693,6 +51703,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "answered-after-search",
           "stopped-no-new-evidence",
           "search-failed",
+          "search-rejected",
           "unanswered",
         ],
       },

@@ -70,6 +70,7 @@ const DOCUMENT_ITEM_SCHEMA = object({
   sourceUnavailable: FLAG_SCHEMA,
   textRevision: text(64),
   passageId: text(16),
+  cite: text(16),
   location: text(180),
   isNew: FLAG_SCHEMA,
 });

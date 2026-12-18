@@ -5,6 +5,7 @@ import {
   analyzeLexicalText,
   lexicalExactTerms,
   lexicalExactText,
+  lexicalGroupCoverage,
   lexicalIndexedText,
   lexicalQueryTermGroups,
   lexicalQueryTerms,
@@ -103,5 +104,16 @@ describe("lexical analyzer", () => {
     const elapsedMs = Date.now() - start;
     expect(elapsedMs).toBeLessThan(1500);
     expect(terms).toEqual([]);
+  });
+});
+
+describe("lexicalGroupCoverage", () => {
+  // A dotted identifier is one index term, but the keyword index's tokenizer also splits the
+  // passage text at the dot and matches either part (CodeRabbit on #4831).
+  it("counts a question word the keyword index matched inside a dotted identifier", () => {
+    const groups = lexicalQueryTermGroups(lexicalTextTokens("rollout zebra"));
+    expect(lexicalGroupCoverage("Set rollout.config before deploying.", groups)).toBe(0.5);
+    expect(lexicalGroupCoverage("Set rollout config before deploying.", groups)).toBe(0.5);
+    expect(lexicalGroupCoverage("Nothing related here.", groups)).toBe(0);
   });
 });

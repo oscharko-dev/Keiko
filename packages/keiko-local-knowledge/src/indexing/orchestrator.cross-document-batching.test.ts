@@ -83,10 +83,30 @@ interface Run {
   readonly failedInJobRow: number;
 }
 
+interface RunShape {
+  /** Files indexed by a complete earlier run of the same pod. */
+  readonly previous?: Readonly<Record<string, string>>;
+  /** Closes the iterator right after the first event this returns true for. */
+  readonly closeAfter?: (event: IndexingEvent) => boolean;
+}
+
+async function collect(
+  stream: ReturnType<typeof runIndexingJob>,
+  closeAfter: (event: IndexingEvent) => boolean = () => false,
+): Promise<readonly IndexingEvent[]> {
+  const events: IndexingEvent[] = [];
+  for await (const event of stream) {
+    events.push(event);
+    if (closeAfter(event)) break;
+  }
+  return events;
+}
+
 async function indexFiles(
   files: Readonly<Record<string, string>>,
   adapter: OpenAIEmbeddingAdapter,
   overrides: Partial<IndexingOptions> = {},
+  shape: RunShape = {},
 ): Promise<Run> {
   const { store, cleanup } = freshStore();
   const capsuleId = CAPSULE_ID;
@@ -106,14 +126,13 @@ async function indexFiles(
   });
   const logs: KnowledgeLogEvent[] = [];
   const logSink: KnowledgeLogSink = { write: (event) => logs.push(event) };
-  try {
-    const events: IndexingEvent[] = [];
-    const stream = runIndexingJob({
+  const jobFor = (contents: Readonly<Record<string, string>>): ReturnType<typeof runIndexingJob> =>
+    runIndexingJob({
       capsuleId,
       parserRegistry: createDefaultParserRegistry(),
       workspaceFs: memoryFs(
         ROOT,
-        Object.entries(files).map(([relativePath, content]) => ({ relativePath, content })),
+        Object.entries(contents).map(([relativePath, content]) => ({ relativePath, content })),
       ),
       embeddingAdapter: adapter,
       store,
@@ -121,7 +140,9 @@ async function indexFiles(
       embedRetry: { maxRetries: 0, baseDelayMs: 0, sleep: () => Promise.resolve() },
       ...overrides,
     });
-    for await (const event of stream) events.push(event);
+  try {
+    if (shape.previous !== undefined) await collect(jobFor(shape.previous));
+    const events = await collect(jobFor(files), shape.closeAfter);
     const db = store._internal.db;
     const vectorsByPath = new Map(
       Object.keys(files).map((relativePath) => [
@@ -225,6 +246,89 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     expect(recorded.calls).toEqual([4, 1, 1, 1, 1]);
     const retried = startedLines(run.logs).filter((line) => line.extra?.isolationRetry === true);
     expect(retried).toHaveLength(4);
+  });
+
+  it("stops retrying documents alone once one retry proves the embedding identity wrong", async () => {
+    const calls: number[] = [];
+    // The shared call is refused deterministically; every single-input call then answers in a
+    // different vector space, which no further retry of this run can repair.
+    const drifted = DEFAULT_EMBEDDING.vectorDimensions + 1;
+    const adapter: OpenAIEmbeddingAdapter = {
+      ...recordingAdapter().adapter,
+      request: (req): Promise<OpenAIEmbeddingOutcome> => {
+        if (isProbe(req.input)) return Promise.resolve({ ok: true, value: vectorFor(req.input) });
+        calls.push(1);
+        const vector = deterministicVector(req.input, drifted);
+        return Promise.resolve({ ok: true, value: { vector, modelId: DEFAULT_EMBEDDING.modelId } });
+      },
+      requestBatch: (req): Promise<OpenAIEmbeddingBatchOutcome> => {
+        if (req.inputs.every(isProbe)) {
+          return Promise.resolve({ ok: true, value: req.inputs.map(vectorFor) });
+        }
+        calls.push(req.inputs.length);
+        if (req.inputs.length > 1) return Promise.resolve({ ok: false, kind: "invalid-response" });
+        const value = req.inputs.map((input) => ({
+          vector: deterministicVector(input, drifted),
+          modelId: DEFAULT_EMBEDDING.modelId,
+        }));
+        return Promise.resolve({ ok: true, value });
+      },
+    };
+    const run = await indexFiles(shortFiles(4), adapter, { batchSize: 8 });
+    expect(calls).toEqual([4, 1]);
+    expect(run.vectorCount).toBe(0);
+    const retried = startedLines(run.logs).filter((line) => line.extra?.isolationRetry === true);
+    expect(retried).toHaveLength(1);
+  });
+
+  it("starts no later flush group once an earlier group failed on the embedding identity", async () => {
+    const calls: string[] = [];
+    const drifted = DEFAULT_EMBEDDING.vectorDimensions + 1;
+    const answer = (input: string): { readonly vector: Float32Array; readonly modelId: string } =>
+      input.includes("DRIFT")
+        ? { vector: deterministicVector(input, drifted), modelId: DEFAULT_EMBEDDING.modelId }
+        : vectorFor(input);
+    const adapter: OpenAIEmbeddingAdapter = {
+      ...recordingAdapter().adapter,
+      request: (req): Promise<OpenAIEmbeddingOutcome> => {
+        if (!isProbe(req.input)) calls.push(req.input.includes("DRIFT") ? "drift" : "other");
+        return Promise.resolve({ ok: true, value: answer(req.input) });
+      },
+      requestBatch: (req): Promise<OpenAIEmbeddingBatchOutcome> => {
+        if (!req.inputs.every(isProbe)) {
+          calls.push(req.inputs.some((input) => input.includes("DRIFT")) ? "drift" : "other");
+        }
+        return Promise.resolve({ ok: true, value: req.inputs.map(answer) });
+      },
+    };
+    const long = "Paragraph with several words in it.\n\n".repeat(400);
+    // A one-chunk document and a document larger than one batch form two flush groups.
+    const run = await indexFiles({ "a-short.txt": "DRIFT line.", "b-long.txt": long }, adapter, {
+      batchSize: 4,
+    });
+    expect(calls).toEqual(["drift"]);
+    expect(run.vectorsOf("b-long.txt")).toBe(0);
+    const terminal = run.events.at(-1);
+    expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).toBe(
+      "INCOMPATIBLE_EMBEDDING_IDENTITY",
+    );
+  });
+
+  it("gives a waiting document its stored vectors back when the consumer closes the run", async () => {
+    const recorded = recordingAdapter();
+    const run = await indexFiles(
+      { "a.txt": "Changed text of the first document.", "b.txt": "Second document." },
+      recorded.adapter,
+      { batchSize: 8 },
+      {
+        previous: { "a.txt": "Original text of the first document." },
+        // a.txt is chunked and waits for its shared flush when b.txt is discovered.
+        closeAfter: (event) =>
+          event.kind === "document-discovered" && event.relativePath === "b.txt",
+      },
+    );
+    expect(run.events.some((event) => event.kind === "document-embedded")).toBe(false);
+    expect(run.vectorsOf("a.txt")).toBe(1);
   });
 
   it("fails every incomplete document of a transient outage without retrying them alone", async () => {

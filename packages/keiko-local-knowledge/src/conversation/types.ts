@@ -94,9 +94,15 @@ export interface ConversationGroundedAnswer {
 
 // How a prompt-only follow-up search ended: the model answered at once although it could search
 // ("not-used"), answered after at least one search that found new passages, or asked for a search
-// that found nothing new (or repeated an earlier one) and was then asked to answer.
+// that found nothing new (or repeated an earlier one), failed, or carried unusable words
+// ("search-rejected": empty, too short or too long) and was then asked to answer.
 export type FollowUpSearchOutcome =
-  "not-used" | "answered-after-search" | "stopped-no-new-evidence" | "search-failed" | "unanswered";
+  | "not-used"
+  | "answered-after-search"
+  | "stopped-no-new-evidence"
+  | "search-failed"
+  | "search-rejected"
+  | "unanswered";
 
 export interface FollowUpSearchSummary {
   readonly searchCount: number;
@@ -146,6 +152,12 @@ export interface AnswerGenerator {
    * given reference was sent.
    */
   readonly promptReferences?: () => readonly RetrievalReference[];
+  /**
+   * The references the answer's markers resolve against: the prompt's references, then every
+   * passage an in-turn follow-up search returned to the model under the next numbers. Absent means
+   * the prompt's references only.
+   */
+  readonly citableReferences?: () => readonly RetrievalReference[];
   /**
    * Whether a citation-repair call can still be admitted. A generator with a bounded number of
    * model calls answers false once they are spent; the completed answer is then kept as it is
