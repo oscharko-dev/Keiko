@@ -142,6 +142,10 @@ before you change that area.
   no surface recalls or learns; `memory-enablement.ts` decides it once (ADR-0146 D4e). Since 1.5.18
   the interface offers no way to switch it on and shows MemoriaViva only while memory is in force
   (`useMemoryAllowed`).
+- **Red only for real errors (2026-12-18):** green is OK, amber is attention or a to-do, red only
+  for a failure, data loss or a security risk; blocked is never red; setup and usage states are calm
+  hints with a next step, never a coloured block; one severity mapping
+  (`design-system/messages.html#mapping`) decides every level.
 - **Keiko answers in the language of the question (2026-12-17):** every Chat answer prompt takes
   `ANSWER_LANGUAGE_RULE` from `keiko-contracts`; the interface language decides nothing (ADR-0107 D4).
 - **Memory logic stays out of the chat path (2026-12-05):** new memory logic goes into the

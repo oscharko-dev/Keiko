@@ -229,7 +229,8 @@ with a word, never colour alone.
 **07 — Tokens.** Consumes the `--table-*` family — `--table-header-text` / `--table-header-surface`,
 `--table-row-border`, `--table-row-surface-hover` / `--table-row-surface-selected`,
 `--table-foot-surface`, `--table-sort-indicator`, `--table-num-text` — plus `--skeleton-base` /
-`--skeleton-highlight` for Loading and `--feedback-danger` / `--feedback-info` for Error / Syncing,
+`--skeleton-highlight` for Loading and `--feedback-danger` / `--feedback-info` for Error (failure, data loss or security risk only, per
+[`messages.html#mapping`](../../design-system/messages.html#mapping)) / Syncing,
 from `design-system/keiko-semantic-tokens.css`. Pinned by the `globals.css.test.ts` Issue #1297 block.
 
 **08 — Do / Don't.** Don't force a card-list pattern into a Table just to get borders — the five

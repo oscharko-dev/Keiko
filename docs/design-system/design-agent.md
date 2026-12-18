@@ -34,5 +34,9 @@ take that role; Claude Code loads it as the project subagent
 6. **Both languages.** Every visible string in the English and German catalogs; model text,
    commands and paths are never translated.
 7. **Honest UI.** Show only what the data proves: no invented durations, counts or steps.
-8. **Evidence.** A UI pull request carries screenshots (light and dark, at least one German) and is
+8. **Severity from the mapping.** A message, banner, toast or badge takes its level from the one
+   mapping in [`messages.html#mapping`](../../design-system/messages.html#mapping). Red only for a
+   failure, data loss or a security risk; a setup or usage state is a calm hint with a next step;
+   only the error level tints its surface.
+9. **Evidence.** A UI pull request carries screenshots (light and dark, at least one German) and is
    reviewed by an independent UI/UX reviewer before merge.

@@ -420,18 +420,21 @@
                 <button class="c-btn c-btn--sm c-btn--ghost">OK</button>
               </div>
               <div class="c-alert c-alert--ok">
-                <span class="ico" data-licon="check" data-size="17"></span>Connected to
+                <span class="ico" data-licon="success" data-size="17"></span>Connected to
                 release/0.2.0.
               </div>
-              <div class="c-alert c-alert--danger">
-                <span class="ico" data-licon="close" data-size="17"></span>Per-chat source limit
-                reached.
+              <div class="c-alert c-alert--danger" role="alert">
+                <span class="ico" data-licon="error" data-size="17"></span>Couldn't save settings.
+                The disk is full.
               </div>
             </div>
           </div>
           <p class="muted-cap" style="margin-top: 18px">
             <span class="cls">.c-menu</span> · <span class="cls">.c-toast</span> ·
-            <span class="cls">.c-alert--ok / --danger</span>
+            <span class="cls">.c-alert--ok / --info / --hint / --warn / --danger</span> — neutral,
+            the glyph carries the level; only an error tints (<a href="messages.html#mapping"
+              >severity mapping</a
+            >)
           </p>
         </div>
       </section>
