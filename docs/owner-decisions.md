@@ -458,6 +458,15 @@ release and the head on the same quiet host settles the change under the standin
 [the performance evidence runbook](qa/perf-evidence.md). A head with a worse median or tail stays a
 regression to profile.
 
+## Releases follow a written policy, and the version is derived (2026-12-18)
+
+From 1.6.0, the release after 1.5.19, Keiko follows strict Semantic Versioning, a weekly release
+train from `dev` and written release criteria, and every release has a curated, user-facing
+changelog entry in `CHANGELOG.md` that the GitHub Release shares. Nobody chooses a version number:
+it follows from the Conventional Commits titles since the last release tag, so any maintainer or
+agent can cut a release. The rules are in [the release policy](release/release-policy.md) and
+AGENTS.md §11 (#4871).
+
 ## Keiko answers in the language of the question (2026-12-17)
 
 Chat answers in the language of the person's question; before, the Chat prompt asked for German. An

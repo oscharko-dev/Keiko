@@ -803,9 +803,10 @@ since 2026-11-20 and completes coding runs on Windows 11 as a standard user.
 
 Release notes are generated from the current version's approved catalog entries by
 `scripts/release-impact-notes.mjs` and published in GitHub Releases. Preview them with
-`npm run release:plan -- --tag latest`; do not create a second root `CHANGELOG.md`. Preserve source
-issue/PR references in the catalog, deduplicate equivalent user outcomes, and exclude unfinished
-work. Describe platform and update eligibility only as far as the release evidence supports.
+`npm run release:plan -- --tag latest`. From 1.6.0 on, the release-cut pull request also writes the
+curated `CHANGELOG.md` entry from the same approved catalog rows and checks that the GitHub Release
+notes say the same ([release policy](release-policy.md)). Preserve source issue/PR references in
+the catalog, deduplicate equivalent user outcomes, and exclude unfinished work. Describe platform and update eligibility only as far as the release evidence supports.
 
 ## Triggering
 

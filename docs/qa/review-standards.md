@@ -16,6 +16,8 @@ resolved by silently widening authority.
 Canonical governance:
 
 - `AGENTS.md` and `CONTRIBUTING.md` define the contributor and agent contract.
+- `AGENTS.md` §11 defines the independent review before every push, the daily follow-up issue and
+  the alternation of development sprints and consolidation periods.
 - `docs/qa/autonomous-quality-gates.md` defines the exact gate topology and thresholds.
 - ADR-0129 defines human control; ADR-0019 defines package direction; ADR-0131 defines Sonar
   enforcement; ADR-0167 defines zero-cost autonomous delivery gates.

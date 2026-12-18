@@ -2,7 +2,8 @@
 
 Guidance for AI coding agents (Claude Code, Codex, Cursor, Copilot, …) and the humans
 reviewing their output. This file is the shared, checked-in contract: every contributor and
-every agent works from the same rules. Read it before you touch code.
+every agent works from the same rules. Read it before you touch code; §3 says when a change is
+done and §11 how the team works, including the independent review before every push.
 
 **Working, clean, secure, verified code is authoritative.** Architecture Decision Records are
 guardrails and the repository's architectural memory; they are not executable truth and must never
@@ -77,13 +78,8 @@ restrictions fail closed.
 
 This shapes the product _and_ how you work on it:
 
-- For an accepted Keiko task or epic, agents may commit, push the assigned non-`dev` branch, open or
-  update its PR, and repair deterministic findings. Only `oscharko` and `HendrikD2005` may merge into `dev` or
-  arm native auto-merge for that target; an agent acting under that account needs the owner's explicit
-  authorization. Acceptance of a contributor's task does not grant `dev` integration authority.
-  Close the issue only after verified merge. Never push directly to `dev`,
-  force-push, bypass a required check, dismiss a finding to obtain green status, or merge outside
-  the ADR-0135 direct-check path.
+- Every change is reviewed independently before it is pushed, and only `oscharko` and
+  `HendrikD2005` integrate into `dev` (§11).
 - **Never** weaken a trust boundary, evidence redaction, or a governance gate to make something
   pass. Fail closed. If a gate blocks you, the gate is usually right.
 - Secrets stay out of code, logs, evidence, config, and tests. Evidence and diagnostics are
@@ -165,6 +161,9 @@ before you change that area.
 - **Second `dev` integrator (2026-12-04):** `HendrikD2005` may merge into `dev` and arm native
   auto-merge under the same preconditions as `oscharko`; releases and review dismissal stay with
   `oscharko`, and no other account integrates (ADR-0135).
+- **Release policy (2026-12-18):** from 1.6.0, strict SemVer, a weekly train, written release
+  criteria and a curated `CHANGELOG.md`; the version is derived from Conventional Commits, never
+  chosen (§11, [`docs/release/release-policy.md`](docs/release/release-policy.md), #4871).
 - **Failed-check logs (2026-12-08):** a failed job's log follows GitHub's one redirect to its log
   storage: HTTPS, no credential, governed egress for the connection's address class, only the log's
   bounded end; no second redirect, no run log archives (ADR-0128 D3).
@@ -250,7 +249,7 @@ npm run arch:check:negative
 common failure classes in CI's own Linux userland; what it may and may not answer is in
 [`docs/qa/local-gates.md`](docs/qa/local-gates.md).
 
-### Before every pull request, without exception
+### Before every pull request, without exception, for any code change
 
 ```bash
 npm run gates:sonar
@@ -299,7 +298,6 @@ macOS-generated values unless the repository documents macOS as authoritative fo
 | A pinned GitHub Action                          | `npm run check:dependency-currency`                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Package versions / release metadata             | `check:version-consistency`, `check:release-impact`                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Coverage-sensitive code                         | `npm run test:coverage:quality`                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| **Any code at all, before every pull request**  | **`npm run gates:sonar`**                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 Prefer the narrow gate for your change; run the full `test:coverage:quality` chain before you claim
 a release-affecting change is green.
@@ -562,40 +560,121 @@ growing this always-loaded file. Reviewers use the existing
 
 ---
 
-## 11. Git, branches, and PRs
+## 11. How we work — review, cycles, branches and pull requests
 
-- **Signed commits are required** — configure commit signing before you commit.
+This section is the one place that says how the team works. [`CONTRIBUTING.md`](CONTRIBUTING.md)
+says who may contribute; this section binds everyone who does.
+
+### Developers and reviewers
+
+- **Developers** are the owner, the maintainers and the contributors the owner has approved
+  (CONTRIBUTING.md, "What we accept from outside the team"). A developer is a person or an agent
+  working for one; the same rules apply to both, and to every maintainer without exception.
+- **No push without an independent review.** Before every push, a reviewer who did not write the
+  change checks it. The reviewer is critical but constructive and looks at the whole system, not
+  only the diff: every entry path into the changed behaviour and its callers, loading and
+  architecture effects and package boundaries (§4), security, trust boundaries and privacy, logging
+  (§8), tests that would fail without the change, UI and UX against
+  [`design-system/`](design-system/index.html) including that every function is reachable from the
+  interface unless an owner decision hides it, and public text (no stale, self-deprecating or
+  unverified caveats). The reviewer names the defect class, not only the instance.
+- **Hard blockers are fixed before the push.** A blocker is a defect that must not reach a branch
+  others build on: incorrect behaviour, a security or privacy defect, a weakened trust boundary,
+  redaction or gate, data loss, a regression, an unreachable UI function, or a red gate. The
+  reviewer reports it at once and the developer repairs it and has the repair reviewed before
+  pushing.
+- **Every other finding is recorded, never dropped.** Optimizations, hardening, architecture, UI/UX
+  polish and documentation findings go into the day's follow-up issue
+  `Review follow-ups YYYY-MM-DD`: one issue per day, extended all day, each entry with a severity
+  (`high`, `medium` or `low`), the affected area and the consequence. Reporting one finding too
+  many beats one too few. The repository is public: a security-sensitive finding is recorded
+  there in neutral wording only, and its details go through the private channel in
+  [`SECURITY.md`](SECURITY.md).
+- **The follow-up count is a process measure.** Reviewers report everything so that the code gets
+  cleaner and the number of new follow-ups falls over time. Each daily follow-up issue states how
+  many findings it collected, per severity. If that count does not trend down across cycles, the way
+  we develop is wrong, not the reviewers: the owner and maintainers look for the cause (missing
+  gates, unclear rules, recurring defect classes) and fix it at its root.
+- **Every push gets a review note** as a pull-request comment: who reviewed (by role), the scope,
+  the blockers found with their fix commits, and a link to the follow-up issue entries.
+- **The repository prescribes no reviewer model or tool.** Independence, the whole-system scope and
+  the outcome above are what count. The pre-push review adds to the local gates (§3), the required
+  CI checks and CodeRabbit; it never replaces them.
+
+### Development cycles
+
+- Work alternates between **development sprints** and **consolidation periods**. The owner sets the
+  start and length of each phase with the maintainers.
+- In a consolidation period no new feature work starts. The team works off the follow-up issues,
+  highest severity first, under the same review rule; new findings from that work go into the
+  follow-up issue of their day.
+- Security defects and release-blocking regressions are repaired in either phase.
+
+### Branches, commits and integration
+
+- **Signed commits are required.** Configure commit signing before you commit.
+- **Branch naming** `type/short-slug` (`feat/…`, `fix/…`, `issue/<n>-…`, `codex/…`, `claude/…`,
+  `release/…`). Never work directly on `dev`.
+- **Commit subjects** are imperative and conventional-ish (`feat(scope): …`, `fix: …`) and reference
+  the PR/issue (`(#1234)`).
+- For an accepted task or epic, a developer may commit, push the assigned non-`dev` branch, open or
+  update its PR, and repair findings. Close the issue only after verified merge.
 - **`dev` is the integration branch** and the PR base (not `main`): linear history, signed squash
-  merges. Only `oscharko` and `HendrikD2005` may merge into `dev` or enable auto-merge; required checks must be green on
-  the exact current head and every review conversation resolved (ADR-0135). Contributors cannot
-  authorize integration: green gates and settled threads are necessary, not merge authority. No
-  additional approving review is required for `dev`.
+  merges. Only `oscharko` and `HendrikD2005` may merge into `dev` or enable auto-merge; an agent
+  acting under such an account needs that person's explicit authorization. Required checks must be
+  green on the exact current head and every review conversation resolved (ADR-0135). Accepting a
+  contributor's task does not grant integration authority, and green gates with settled threads are
+  necessary, not merge authority. No additional approving review is required for `dev`.
+- Never push directly to `dev`, force-push, bypass a required check, dismiss a finding to obtain
+  green status, or merge outside the ADR-0135 direct-check path.
 - **The `dev` run reuses the pull request's evidence** for a byte-identical tree and fails closed on
   any difference; the full SonarCloud analysis always runs on `dev`, over the proving run's
   coverage while it is still downloadable and over fresh coverage suites otherwise
   ([ADR-0178](docs/adr/ADR-0178-reuse-proven-tree-evidence-on-integration-runs.md)). Never treat a
   fast `dev` run as permission to leave a pull request unmeasured.
-- **Agent reaction SLO.** Within 10 minutes of a review finding on the current head, push one repair
-  that harvests every already-published real finding, and answer each false one with an evidenced
-  refutation in its thread (no push when all are false); do not wait for CI to turn green or for a
-  reviewer that has not yet spoken
-  ([`docs/qa/review-settlement.md`](docs/qa/review-settlement.md)).
-- **Branch naming** `type/short-slug` (`feat/…`, `fix/…`, `issue/<n>-…`, `codex/…`, `claude/…`,
-  `release/…`). Never work directly on `dev`.
-- **Commit subjects** are imperative and conventional-ish (`feat(scope): …`, `fix: …`) and reference
-  the PR/issue (`(#1234)`).
+- **GitHub Actions are pinned to full 40-hex commit SHAs** with a version comment.
+
+### Releases and versions
+
+From 1.6.0 on, [`docs/release/release-policy.md`](docs/release/release-policy.md) is binding. Any
+developer prepares the release-cut pull request with the derived version; the release owner account
+records the catalog approval and presses the release button, and neither step chooses the number.
+
+- **Strict Semantic Versioning.** Patch: defect fixes only. Minor: backward-compatible features.
+  Major: breaking changes. A hotfix is a minimal patch with nothing else on board.
+- **The version is derived, never chosen.** Every squash merge into `dev` has a Conventional
+  Commits title. Since the last release tag, a breaking-change marker makes a major, any `feat` a
+  minor, everything else a patch. A release never carries a lower bump than its content demands.
+- **Weekly release train** from `dev`, carrying what is finished, reviewed and green at the cut;
+  nothing waits for a train and there are no ad-hoc freezes. A hotfix lands on `dev` and is
+  released at once, outside the train.
+- **Release criteria** are the ones in the policy: green required checks on the exact commit,
+  settled reviews, no open hard blocker, reviewed catalog entries for every change since the last
+  release, and the changelog entry.
+- **Every release has a curated, user-facing changelog entry** in the root `CHANGELOG.md`
+  (Before you update, Security, New, Improved, Fixed), written from the release's approved
+  `release-impact.catalog.json` rows. The GitHub Release carries the same text.
+
+### Pull-request review settlement
+
 - **Required checks** are listed in [`CONTRIBUTING.md`](CONTRIBUTING.md), which is authoritative.
   CodeRabbit reviews every push; its status is not required, but every inline finding blocks until
   repaired, or refuted with evidence that CodeRabbit accepts on the current head, and its
-  conversation resolved. Qodo (ADR-0167), Keiko for Quality (ADR-0176) and the
-  ADR-0169 dashboard and paced reviewer are retired; do not reintroduce them.
-- **A review finding thread is never resolved without a reply** — by any agent, human or script,
+  conversation resolved. Qodo (ADR-0167), Keiko for Quality (ADR-0176) and the ADR-0169 dashboard
+  and paced reviewer are retired; do not reintroduce them.
+- **Reaction time.** Within 10 minutes of a review finding on the current head, push one repair
+  that harvests every already-published real finding, and answer each false one with an evidenced
+  refutation in its thread (no push when all are false); do not wait for CI to turn green or for a
+  reviewer that has not yet spoken
+  ([`docs/qa/review-settlement.md`](docs/qa/review-settlement.md)). The independent review of such
+  a repair counts inside those 10 minutes; it covers the findings, their defect class and the
+  affected callers, not the whole pull request again.
+- **A review finding thread is never resolved without a reply** by any agent, human or script,
   including one that only waits for a merge. The resolution carries a **fix reference**
   or an **evidenced refutation** (what was claimed, and the guard, line or call that disproves it).
   A silent resolve also makes the finding return on the next push. A fix reply names the root cause,
   the defect class, where the central fix lives and the test that fails without it. Temporary
   containment is labelled as such and never resolves a finding.
-- **GitHub Actions are pinned to full 40-hex commit SHAs** with a version comment.
 - Fill in the [PR template](.github/pull_request_template.md) honestly; report failures and
   skipped steps truthfully; "green" claims must be backed by output you actually ran.
 
@@ -603,12 +682,12 @@ growing this always-loaded file. Reviewers use the existing
 
 ## 12. Decisions and docs
 
-- **ADRs (`docs/adr/`) are guardrails, not authority over working code.** Read the relevant ones
-  before changing a boundary and update their affected sections when a repair proves them outdated.
-  A new ADR takes the next free number and is registered in the index (`check:adr-index`); never
-  renumber existing ADRs.
-- There is intentionally **no root `CHANGELOG.md`**; release notes live in GitHub Releases and the
-  release-impact catalog.
+- Read the relevant ADRs before changing a boundary and update their affected sections when a
+  repair proves them outdated (see the top of this file). A new ADR takes the next free number and
+  is registered in the index (`check:adr-index`); never renumber existing ADRs.
+- From 1.6.0 on, the root `CHANGELOG.md` holds one curated, user-facing entry per release, and the
+  GitHub Release uses the same text (§11, "Releases and versions"). Earlier releases keep their
+  notes in GitHub Releases.
 - Operator failure modes go in [`docs/troubleshooting/`](docs/troubleshooting/) using its template
   (Symptom / Root Cause / Diagnostic Steps / Resolution) — redacted, no live endpoints or logs.
 - Per-feature behaviour, per-operation log fields and owner-decision detail go into the documents
@@ -619,7 +698,6 @@ growing this always-loaded file. Reviewers use the existing
 ## 13. When you are unsure
 
 Stop and ask the human rather than guessing across a trust boundary, a governance gate, a release
-process, or the human-control invariant. Do not stop solely because an ADR contradicts a verified
-requirement or safe product behavior: repair the code and bring the ADR into line in the same
-change. A blocked gate is a signal, not an obstacle: understand _why_ it exists before you try to
+process, or the human-control invariant. An ADR that contradicts verified safe behaviour is no
+reason to stop (see the top of this file). A blocked gate is a signal, not an obstacle: understand _why_ it exists before you try to
 move it. Reuse beats rebuild; redaction beats disclosure; failing closed beats a convenient bypass.

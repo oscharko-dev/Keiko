@@ -12,6 +12,11 @@
 </p>
 
 <p align="center">
+  Open source and maintainer-curated: every change is made or accepted by the core team and
+  independently reviewed before it ships. <a href="https://github.com/oscharko-dev/Keiko/blob/dev/CONTRIBUTING.md">How we work</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/oscharko-dev/Keiko/blob/dev/LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache%202.0-4EBA87.svg"></a>
   <a href="https://github.com/oscharko-dev/Keiko/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/oscharko-dev/Keiko/actions/workflows/ci.yml/badge.svg?branch=dev"></a>
   <a href="https://github.com/oscharko-dev/Keiko/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://github.com/oscharko-dev/Keiko/actions/workflows/codeql.yml/badge.svg?branch=dev"></a>
@@ -88,7 +93,7 @@ Where nothing may be installed, or without administrator rights on a Mac, use th
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | Report a bug or something that does not work  | The [User Finding form](https://github.com/oscharko-dev/Keiko/issues/new?template=user_finding.yml)                                    |
 | Report a problem without a GitHub account     | The [account-free form](https://github.com/oscharko-dev/Keiko/blob/dev/docs/user-finding-report.md), sent through your support contact |
-| Ask a question or suggest an idea             | [Discussions](https://github.com/oscharko-dev/Keiko/discussions)                                                                       |
+| Ask a question about using Keiko              | [Discussions](https://github.com/oscharko-dev/Keiko/discussions)                                                                       |
 | Report a suspected vulnerability or data loss | [Private vulnerability reporting](https://github.com/oscharko-dev/Keiko/security/advisories/new), never a public issue                 |
 
 Issues and Discussions are public. Leave out keys, passwords, customer data, internal addresses and confidential screenshots. Anything private goes through the [security policy](https://github.com/oscharko-dev/Keiko/blob/dev/SECURITY.md). More options, including diagnostic reports: [getting help](https://github.com/oscharko-dev/Keiko/blob/dev/SUPPORT.md).

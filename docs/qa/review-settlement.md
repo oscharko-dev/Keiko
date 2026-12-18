@@ -53,7 +53,9 @@ waiting for unpublished producers costs.
 **When a review finding is published on the current head, the delivering agent reacts within 10
 minutes of its appearance: one pushed repair carrying every real finding, and an evidenced refutation
 in the thread of each false one (no push when every finding is false).** A refutation settles only
-when the producing reviewer accepts it on the current head. Auto-merge arming is not a
+when the producing reviewer accepts it on the current head. The independent review that every push
+needs ([AGENTS.md §11](../../AGENTS.md)) counts inside the 10 minutes; for a repair it covers the
+findings, their defect class and the affected callers. Auto-merge arming is not a
 prerequisite for that clock.
 
 This formalizes the proactive-monitoring practice that already exists as an operating habit. It is an

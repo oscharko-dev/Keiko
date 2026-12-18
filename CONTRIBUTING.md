@@ -1,5 +1,35 @@
 # Contributing to Keiko
 
+Keiko is open source under the [Apache License 2.0](LICENSE): anyone may use, study, fork and
+redistribute it under that license. Its development is maintainer-led. A small team, the owner and
+the maintainers the owner has appointed, plans, writes, reviews and integrates the code, so that
+every change gets the full review described below.
+
+## What we accept from outside the team
+
+We are glad you use Keiko, and we want to save you effort that cannot lead anywhere. Please read
+this before you invest time.
+
+- **Bug reports are welcome.** Report a genuine defect through the
+  [bug report form](https://github.com/oscharko-dev/Keiko/issues/new?template=user_finding.yml), or, without a GitHub account, through
+  the [account-free form](docs/user-finding-report.md).
+- **Other issues are closed.** Feature requests, epics, tasks and any issue that is not a genuine
+  bug report are closed without further action. The epic and task forms are for the team's own
+  planning. Questions about using Keiko belong in
+  [Discussions](https://github.com/oscharko-dev/Keiko/discussions); a discussion carries no
+  commitment to build anything.
+- **Unsolicited pull requests are closed without merge.** Keiko does not take code from outside
+  the team, so please do not build a feature or fix in the expectation that it will be merged.
+- **Joining the team is by invitation.** The owner decides who becomes a contributor. Code
+  contributions are accepted only from people the owner has approved beforehand, and only for the
+  issues or areas named in that approval. Approved contributors work from an issue that the team
+  opened or assigned on the delivery board and follow this guide and [AGENTS.md](AGENTS.md),
+  including the independent review before every push ([AGENTS.md §11](AGENTS.md)).
+- **Security reports stay private.** Never report a suspected vulnerability in a public issue,
+  discussion or pull request; use the private channel in [SECURITY.md](SECURITY.md).
+
+## How we work
+
 Keiko is built to a production-ready, enterprise quality bar: strict TypeScript (no `any`), tested behavior,
 minimal runtime dependencies, and reviewable, evidence-backed changes. The architecture and release constraints
 are recorded in the [Architecture Decision Records](docs/adr/); read the current decisions before opening a pull request.
@@ -8,11 +38,18 @@ memory, not executable truth: if a repair exposes outdated, contradictory, or un
 the code and update the affected ADR sections together. Do not preserve a defect merely because an
 ADR recorded it, and do not create a new ADR merely to correct existing text.
 
+No change is pushed before a reviewer who did not write it has checked it against the whole system,
+not only the diff. Hard blockers are fixed before the push; every other finding goes, with a
+severity, into the day's `Review follow-ups YYYY-MM-DD` issue, and each push gets a review note on
+its pull request. Development sprints alternate with consolidation periods in which the team works
+off those follow-ups. [AGENTS.md §11](AGENTS.md) is the authoritative text of these rules.
+
 ## Small, verifiable changes
 
 Agree on the observable outcome and acceptance evidence before implementation. Keep each PR focused
-on one independently reviewable result; split unrelated changes so a failed experiment can be
-reverted without undoing unrelated work. Use the existing gates to verify the actual changed
+on one independently reviewable result, or, for a release pull request that collects several
+reviewed changes, each commit; split unrelated changes so a failed experiment can be reverted
+without undoing unrelated work. Use the existing gates to verify the actual changed
 behavior and report command, result, environment and limitations in the PR.
 
 Rules that read free text (memory capture, redaction, intent parsing) carry seeded property tests
@@ -1030,10 +1067,9 @@ does emit an inline finding, GitHub's required conversation-resolution rule bloc
 conversation is resolved. Policy additionally requires the underlying defect to be repaired, or the finding refuted with
 evidence that CodeRabbit accepts on the current head; the quota-tolerant interim topology cannot infer code repair merely from GitHub's resolved bit.
 
-`.github/CODEOWNERS` intentionally stays a single flat `* @oscharko` rule while Keiko has one
-maintainer. Required code-owner reviews remain disabled to avoid blocking owner-authored PRs;
-the owner-only branch restriction controls who may integrate into `dev`. Revisit
-path-scoped rows if/when a second maintainer joins.
+`.github/CODEOWNERS` intentionally stays a single flat `* @oscharko` rule. Required code-owner
+reviews remain disabled to avoid blocking owner-authored PRs; the branch restriction to the two
+integrating accounts controls who may integrate into `dev`.
 
 The hosted performance dashboard and quota-paced reviewer evaluated in ADR-0169 are retired.
 Neither has repository configuration, an installed App, a workflow, or a protected context.
@@ -1042,9 +1078,7 @@ No payment method, finding dismissal, or gate bypass is an accepted repair path.
 
 Keiko for Quality is retired by
 [ADR-0176](docs/adr/ADR-0176-retire-keiko-for-quality.md). It has no workflow, review profile,
-repository variable, credential consumer, or protected context in this repository. Its product is
-being rebuilt inside Keiko itself; until that ships, no model-backed reviewer runs on a pull
-request here.
+repository variable, credential consumer, or protected context in this repository.
 
 Qodo is retired by
 [ADR-0167](docs/adr/ADR-0167-zero-cost-autonomous-quality-gates.md); it is not Sonar evidence.
@@ -1070,7 +1104,10 @@ the shared `packages/keiko-ui/src/lib/i18n-messages.en.ts` / `.de.ts` pair, the 
 languages per key, such as the Settings catalog). Never copy a key into a second catalog. Pull
 request CI runs `npm run check:ui-i18n` to enforce this guard before review and merge.
 
-Published release notes live in GitHub Releases. This repository intentionally does not maintain a root `CHANGELOG.md`.
+Version numbers, the release train, the release criteria and the changelog follow the
+[release policy](docs/release/release-policy.md). From 1.6.0 on, every release has a curated,
+user-facing entry in the root `CHANGELOG.md`, and its GitHub Release uses the same text; earlier
+release notes stay in GitHub Releases.
 
 ## Troubleshooting documentation
 
