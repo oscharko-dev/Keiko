@@ -2222,8 +2222,6 @@ details[open] > .cmpCmdSummary {
  * usable minimum width.
  */
 .changesLayout {
-  --changes-files-share: 32%;
-
   display: flex;
   min-width: 0;
   max-height: 34rem;
@@ -2239,7 +2237,7 @@ details[open] > .cmpCmdSummary {
 }
 
 .changesFiles {
-  flex: 0 0 var(--changes-files-share);
+  flex: 0 0 var(--changes-files-share, 32%);
   min-width: 12rem;
   max-width: calc(100% - 16rem - var(--space-4));
 }
