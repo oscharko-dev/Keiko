@@ -2871,8 +2871,12 @@ function samePath(a, b) {
   return [...left].some((candidate) => right.has(candidate));
 }
 
-async function assertUiLaunchProject(baseUrl, tmp, uiFetch) {
-  const expectedProjectPath = realpathSync(tmp);
+/**
+ * The npm folder holds Keiko's own `.keiko`, so `keiko ui` started there must not offer it as a
+ * project: Keiko never works inside its own data folders (#4847).
+ */
+async function assertUiLaunchFolderNotPreselected(baseUrl, tmp, uiFetch) {
+  const launchFolder = realpathSync(tmp);
   const projectsRes = await uiFetch(`${baseUrl}/api/projects`);
   if (!projectsRes.ok) {
     throw smokeGateFailure(
@@ -2880,14 +2884,11 @@ async function assertUiLaunchProject(baseUrl, tmp, uiFetch) {
     );
   }
   const projectsPayload = await projectsRes.json();
-  const launchProject = projectsPayload.projects?.[0];
-  if (!samePath(launchProject?.path, expectedProjectPath)) {
-    throw smokeGateFailure(
-      `keiko ui did not select launch cwd; first project was ${String(launchProject?.path)}`,
-    );
+  if (!Array.isArray(projectsPayload.projects)) {
+    throw smokeGateFailure("keiko ui GET /api/projects returned no project list");
   }
-  if (launchProject.available !== true) {
-    throw smokeGateFailure("keiko ui launch cwd project is not available");
+  if (projectsPayload.projects.some((project) => samePath(project?.path, launchFolder))) {
+    throw smokeGateFailure("keiko ui preselected the npm folder that holds its own .keiko");
   }
 }
 
@@ -2948,7 +2949,7 @@ export async function assertPackagedUi(tmp) {
   try {
     await waitForHealth(baseUrl, child, stdoutChunks, stderrChunks);
     const uiFetch = await pairedSmokeFetch(baseUrl, pairingSecret, mintAttestation);
-    await assertUiLaunchProject(baseUrl, tmp, uiFetch);
+    await assertUiLaunchFolderNotPreselected(baseUrl, tmp, uiFetch);
     await assertQiRouteReachable(baseUrl, uiFetch);
     await assertRepositoryPickerSearchRebasesNestedRepo(baseUrl, tmp, uiFetch);
     const home = await globalThis.fetch(`${baseUrl}/`);

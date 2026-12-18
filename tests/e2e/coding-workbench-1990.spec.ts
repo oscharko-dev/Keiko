@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { formatViolations, runAxe, seriousOrCritical } from "./support/axe.js";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
+import { skipUnlessMemoriaVivaOffered } from "./support/memory-enablement.js";
 
 test("opens a live Coding Workbench and starts a server-bound run @smoke", async ({ page }) => {
   const fixture = await installLiveCodingWorkbenchRuntime(page);
@@ -126,6 +127,7 @@ test("starts a Coding run with only the Knowledge Pods switched on @smoke", asyn
 // A run lists the MemoriaViva memories it used, at the start or asked during the run, so the
 // person can see what shaped the work and correct it in MemoriaViva.
 test("shows which memories a Coding run used @smoke", async ({ page }) => {
+  skipUnlessMemoriaVivaOffered();
   const fixture = await installLiveCodingWorkbenchRuntime(page);
   await page.route("**/api/coding-workbench/runtime/runs/*/memories", (route) =>
     route.fulfill({

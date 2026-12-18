@@ -1,4 +1,14 @@
-import { expect, type APIRequestContext } from "@playwright/test";
+import { isMemoriaVivaOffered } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { expect, test, type APIRequestContext } from "@playwright/test";
+
+/**
+ * A journey through MemoriaViva runs only while the release offers it (owner decision 2026-12-18,
+ * #4846). The same decision hides it in the interface and switches the server's memory off, so the
+ * journeys come back on their own when MemoriaViva is offered again.
+ */
+export function skipUnlessMemoriaVivaOffered(): void {
+  test.skip(!isMemoriaVivaOffered(), "MemoriaViva is not offered in this release (#4846)");
+}
 
 /** Memory is off until the person allows it; a journey about memory starts with that decision. */
 export async function allowMemory(request: APIRequestContext): Promise<void> {
