@@ -404,6 +404,48 @@ describe(".gitleaks.toml allowlists", () => {
     expect(linePattern.test(`${line} "privateKey": "unrelated"`)).toBe(false);
   });
 
+  it("limits the deleted help screenshot manifest to whole source-digest lines of its commits", () => {
+    const table = pr4573Exception("manifest of the generated help screenshots");
+    expect([...table.keys()].sort()).toEqual([
+      "commits",
+      "condition",
+      "description",
+      "paths",
+      "regexes",
+      "regextarget",
+      "targetrules",
+    ]);
+    expect(table.get("commits")).toBe(
+      '["b415efd4eabb19ccdf8bab76b4209f3109f25cb6", "f82dd39e1ac3116e87a340e391007dda92cb12ad", "328577ed63a3f655debba2b1878f34a8c6e2ea5c", "ed064b61c29d6bafb0093c1ce622022ec77844df", "ed13e8015127719914e2f97d6b2d40c2ff281989"]',
+    );
+    expect(table.get("condition")).toBe('"AND"');
+    expect(table.get("targetrules")).toBe('["generic-api-key"]');
+    expect(table.get("regextarget")).toBe('"line"');
+    const path = "packages/keiko-ui/public/help/manifest.json";
+    const pathPattern = literalArrayPattern(table, "paths");
+    expect(pathPattern.test(path)).toBe(true);
+    for (const other of [`other/${path}`, `${path}.bak`, "packages/keiko-ui/public/manifest.json"])
+      expect(pathPattern.test(other)).toBe(false);
+
+    const linePattern = literalArrayPattern(table, "regexes");
+    const source = "packages/keiko-ui/src/lib/app-session-token.ts";
+    const digest = createHash("sha256").update(source).digest("hex");
+    const line = `    "${source}": "${digest}",`;
+    expect(linePattern.test(`\n${line}`)).toBe(true);
+    expect(linePattern.test(line.slice(0, -1))).toBe(true);
+    for (const other of [
+      line.replace(source, "apiKey"),
+      line.replace(source, "packages/apiKey"),
+      line.replace(digest, digest.slice(1)),
+      line.replace(digest, `${digest}0`),
+      line.replace(digest, `sk-proj-${digest.slice(8)}`),
+      `other\n${line}`,
+      `${line}\nother`,
+      `${line} "privateKey": "unrelated"`,
+    ])
+      expect(linePattern.test(other)).toBe(false);
+  });
+
   it("limits the two verified Jira issue-key digests to complete evidence lines and one rule", () => {
     const table = jiraIssueKeyDigestException();
     expect(table.get("condition")).toBe('"AND"');

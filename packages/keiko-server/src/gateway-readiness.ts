@@ -2888,7 +2888,10 @@ function workbenchContextProbes(capability: ModelCapability): readonly GatewayRe
 
 // The chat model the product uses now: the election the Chat default makes, with the same
 // observations, preferring a model a person activated in Settings > Models (ADR-0171 D2).
-function inUseConversationModelId(deps: UiHandlerDeps, config: GatewayConfig): string | undefined {
+export function inUseConversationModelId(
+  deps: UiHandlerDeps,
+  config: GatewayConfig,
+): string | undefined {
   return electConversationDefault(
     preferActivatedModels(deps, configuredChatModels(config)),
     (model) => currentConversationReadinessPresentation(deps, model.id),

@@ -1,0 +1,186 @@
+/* The dock holds the orb and its panel above the windows. Its horizontal place is measured when it
+   opens (orbMotion.ts); the orb keeps its height while the panel grows downwards. */
+
+.cmpDock {
+  position: absolute;
+  top: max(8px, calc(50% - 230px));
+  left: 50%;
+  z-index: 73;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  width: min(380px, calc(100% - 24px));
+  max-height: calc(100% - 16px);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.cmpPanel {
+  position: static;
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--popover-border);
+  border-radius: var(--radius-surface);
+  background: var(--popover-surface);
+  box-shadow: var(--popover-shadow);
+  color: var(--text-primary);
+  cursor: default;
+  pointer-events: auto;
+  user-select: text;
+  transition:
+    opacity var(--dur-fast),
+    transform var(--dur-fast);
+}
+
+.cmpDock[data-panel="closed"] .cmpPanel {
+  opacity: 0;
+  transform: translateY(-10px);
+  /* Out of reach for the pointer and the keyboard, once it has faded out. */
+  visibility: hidden;
+  transition:
+    opacity var(--dur-fast),
+    transform var(--dur-fast),
+    visibility 0s var(--dur-fast);
+}
+
+.cmpHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+}
+
+.cmpState {
+  color: var(--text-accent);
+  text-transform: uppercase;
+}
+
+.cmpPosition {
+  color: var(--text-secondary);
+}
+
+.cmpHeader button {
+  margin-left: auto;
+}
+
+.cmpCaption {
+  min-height: 84px;
+}
+
+.cmpStepTitle {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: var(--weight-strong);
+  overflow-wrap: anywhere;
+}
+
+.cmpText {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.cmpRead {
+  color: var(--text-primary);
+}
+
+.cmpCurrent {
+  border-radius: 3px;
+  background: var(--accent-glow);
+  color: var(--text-primary);
+}
+
+/* A question as long as the field allows must not push the answer out of the panel. */
+.cmpAsked {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.cmpAnswer {
+  color: var(--text-primary);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.cmpSource {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--text-accent);
+}
+
+.cmpNoModel {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+.cmpQuestion {
+  display: flex;
+  gap: 8px;
+}
+
+.cmpInput {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+}
+
+.cmpInput::placeholder {
+  color: var(--text-secondary);
+}
+
+.cmpInput:focus-visible {
+  outline: var(--focus-width, 2px) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.cmpControls {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 10px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.cmpControl {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  cursor: pointer;
+}
+
+.cmpControl[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.cmpMirrored {
+  display: grid;
+  transform: scaleX(-1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmpPanel,
+  .cmpDock[data-panel="closed"] .cmpPanel {
+    transition: none;
+  }
+}

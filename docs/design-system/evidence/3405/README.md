@@ -1372,3 +1372,114 @@ bind the new source. The captures were not kept; the committed Linux captures st
 One reason text of the memory journal changed in the optional message catalogs. No updater text or
 layout changed. All nine Chromium cases passed on macOS arm64 with Node 26.13.1, and the three records
 bind the new sources. The macOS captures were not kept; the committed Linux captures stay.
+
+
+## Window help merged with dev — 2026-12-12 (#4650)
+
+The first-load message catalogs gained the Help window's name and title and gave the
+connected-evidence inspection texts to the optional widget catalogs, which also hold every help
+guide. The nine Chromium cases passed in the Linux gates image with Node 26.13.1. The records were
+renewed from a clean clone of `4164e263d`; the updater evidence, Editor release evidence and
+first-load bundle checks passed there. `09-settings-entrypoint.png` was renewed and inspected:
+Settings now carries the help button and the narrow column kept free for it. The other captures
+showed no visible change and were kept as committed.
+
+## Informal German help guides — 2026-12-12 (#4650)
+
+The German optional widget catalog now addresses readers of the help guides informally, as the rest
+of the interface does. The nine Chromium cases passed in the Linux gates image with Node 26.13.1.
+The three records were renewed from a clean clone of `420b6d4be`; the Editor bundle record did not
+change. The captures showed no visible change and were kept as committed.
+
+## Captions of the generated help screenshots — 2026-12-12 (#4652)
+
+The optional widget catalogs gained the captions of the generated help screenshots. The nine
+Chromium cases passed in the Linux gates image with Node 26.13.1, and the three records were renewed
+from a clean copy of the signed head; the updater evidence, Editor release evidence and first-load
+bundle checks passed there. No source that renders the updater changed, so the captures were kept as
+committed.
+
+## Paired evidence browser — 2026-12-12 (#4650)
+
+Since #4673 the workspace routes need a paired browser session. This suite did not pair, so six of
+its nine Chromium cases failed before their first assertion; the required run selects only the
+real-BFF outage case, which pairs by itself. The suite now starts from the shared paired browser
+state. All nine cases passed in the Linux gates image with Node 26.13.1. The three records were
+renewed from a clean clone of `fd527807c`. A pixel comparison of all 14 captures with the committed
+ones found no visible change, so the committed captures were kept.
+
+## Merged help screenshots and paired browser — 2026-12-12 (#4652)
+
+The records were renewed from a clean clone of `cbb33d905`, which holds the screenshot captions and
+the paired evidence browser together. All nine cases passed in the Linux gates image with Node
+26.13.1. A pixel comparison of the 14 captures showed no visible change, so the committed ones were
+kept.
+
+## Reading orb for the help guides — 2026-12-12 (#4653)
+
+The optional widget catalogs gained the texts of the Keiko orb that reads a help guide. The nine
+Chromium cases passed in the Linux gates image with Node 26.13.1. The three records were renewed
+from a clean clone of this branch; the Editor bundle record did not change. A pixel comparison of
+the new captures with the committed ones showed no visible change, so the committed ones were kept.
+
+## Help screenshots and reading orb together — 2026-12-13 (#4653)
+
+The records were renewed from a clean clone of `d363faa94`, which holds the generated help
+screenshots and the reading orb together. All nine cases passed in the Linux gates image with Node
+26.13.1, and the Editor bundle record did not change. A pixel comparison of the 14 captures showed
+no visible change, so the committed ones were kept.
+
+## Settings tabs wrap on narrow windows — 2026-12-13 (#4656)
+
+`globals.css` lets the Settings tabs move to a second row instead of running below the help button.
+The records were renewed from a clean clone of `0b612dc41`. All nine cases passed in the Linux gates
+image with Node 26.13.1, and the Editor bundle record did not change. A pixel comparison of the 14
+captures showed no visible change, so the committed ones were kept.
+
+## Questions about the help guides — 2026-12-13 (#4654)
+
+The optional widget catalogs gained the texts of the questions a person asks the Keiko orb about a
+guide. The nine Chromium cases passed in the Linux gates image with Node 26.13.1. The three records
+were renewed from a clean clone of `0d0410a8c`, which also holds the wrapping Settings tabs. A pixel
+comparison of the 14 captures with the committed ones showed no visible change, so the committed
+ones were kept.
+
+## Window help merged with the parallel Workbenches — 2026-12-13 (#4656)
+
+The window help branch was merged with `dev` after #4681; the suite now uses the paired browser
+configuration of #4681. The nine Chromium cases passed in the Linux gates image with Node 26.13.1.
+The three records were renewed from a clean clone of `ed064b61c`. A pixel comparison of the 14
+captures with the committed ones showed no visible change, so the committed ones were kept.
+
+## Window help merged with the run-scoped host — 2026-12-14 (#4656)
+
+The window help branch was merged with `dev` after #4688. The nine Chromium cases passed in the Linux
+gates image with Node 26.13.1. The three records were renewed from a clean clone of `ed13e8015`. A
+pixel comparison of the 14 captures with the committed ones showed no visible change, so the
+committed ones were kept.
+
+## Help guides without screenshots — 2026-12-16 (#4709)
+
+The optional widget catalogs lost the captions of the help screenshots, and four guide steps now say
+in words what their picture showed. The nine Chromium cases passed in the Linux gates image with Node
+26.13.1. The three records were renewed from a clean clone of `88758bd84`, which also contains the
+merge with #4698. The committed captures were kept.
+
+## Window help merged with connected PDFs — 2026-12-16 (#4656)
+
+The epic branch took over #4760 from `dev`. The nine Chromium cases passed in the Linux gates image
+with Node 26.13.1. The three records were renewed from a clean clone of the merge commit `ebbed8539`.
+The committed captures were kept.
+
+## Window help merged with the 1.5.16 release preparation — 2026-12-17 (#4656)
+
+The epic branch took over #4713, #4776 and #4778 from `dev`, and opening or closing a guide now
+loads with the lazy help module. The nine Chromium cases passed in the Linux gates image with
+Node 26.13.1. The three records were renewed from a clean clone of commit `0e1dc6bb2`. The committed
+captures were kept.
+
+## Window help merged with the window arrangement fix — 2026-12-18 (#4656)
+
+The epic branch took over the 1.5.17 and 1.5.18 release preparation and #4758 from `dev`. The nine
+Chromium cases passed in the Linux gates image with Node 26.13.1. The three records were renewed
+from a clean clone of commit `de28bd6f0`. The committed captures were kept.

@@ -456,10 +456,10 @@
   },
   "src/app/components/desktop/hooks/workspaceActions.ts": {
     "complexity": {
-      "count": 4
+      "count": 3
     },
     "max-lines-per-function": {
-      "count": 9
+      "count": 6
     }
   },
   "src/app/components/desktop/hooks/workspaceClipboard.ts": {

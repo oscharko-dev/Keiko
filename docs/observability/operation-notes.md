@@ -2500,6 +2500,43 @@ created` when the browser refuses an event source (editor verification, relation
 Workbench runtime); and `run events stream frame unreadable` once per stream with `errorKind:
 validation-failed`, never the frame. None carries a path, an endpoint or content.
 
+## Window help
+
+The help button (a question mark under a window's close button) and F1 record the `window-help`
+stage on `client.stage.started` / `client.stage.settled` (#4649). Both lines of one request share a
+correlation id and carry the closed `helpAction` (`open`, `close`) and `helpTopic`, one of the
+guides in `CLIENT_WINDOW_HELP_TOPICS` (the left-rail windows since #4650; a related window such as
+the Knowledge Pod window records the topic of the guide it opens). An `open` also carries
+`helpTrigger`: `click` (the button, by pointer or Enter/Space), `f1` (F1 inside the window) or
+`guide` (a link from one open guide to another); a `close` never does. The settled line's
+`navigationOutcome` is `applied`, or `unavailable` when the workspace could not open a window. There
+is one Help window per topic, so a second `open` of the same topic settles `applied` on the guide it
+focused. No guide text, window title or path enters these lines.
+
+A read session of the Keiko orb (#4653) is one more pair on the same stage with `helpAction` `read`:
+`client.stage.started` when Keiko begins to read a guide, `client.stage.settled` when the reading
+finishes, is stopped, or ends with the orb, its window or another guide that takes the orb over. Both
+lines carry `helpTopic`, `helpReadMode` (`text` when the steps are shown paced for reading, `voice`
+when they are spoken) and `helpStepCount`; the settled line adds `helpStepsReached`, the furthest step
+the session came to (0 while only the introduction was read), and the session's `durationMs`,
+including pauses. A `read` carries no `helpTrigger` and no `navigationOutcome`. Reading the same guide
+again is a new session with its own correlation id. A started line without its settled line means the
+page itself went away while Keiko was reading.
+
+A question typed into the orb's panel (#4654) is one `help.answer.completed` line, written by the
+server under the request's correlation id once the question is settled. `outcome` is `answered`,
+`not-covered` (the guide does not hold the answer), `invalid-request`, `model-unavailable` (no chat
+model is active, or the chosen one stopped being active), `model-failed`, `unusable-answer` (the
+model named no valid source, gave no text, asked for a tool or was cut off) or `cancelled` (the
+person closed the orb or asked anew). A question that was read carries `helpTopic`, `helpStepCount`
+and `historyTurnCount`; a settled answer adds `sourceKind` (`step`, `note`, `guide`, `none`) and, for
+a step, `sourceStep`. `durationMs` is the whole request. Failures carry `errorKind`; a model failure's
+redacted diagnostic is on the same correlation id, and so are the Model Gateway's own lines. The
+question, the answer, the guide's text and the model's unusable reply are never logged.
+
+The help button loads after the first paint. When its module cannot load, the client diagnostic
+carries `moduleLoadFailure=window-help-button`; only the button is missing, F1 still opens the guide.
+
 ## GitHub review audit window and release reads
 
 `github.review-audit` keeps its page-by-page counts (`pulls`, `reviews`, `follows`, `lacks`, `none`,

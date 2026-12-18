@@ -1,3 +1,4 @@
+import type { ClientWindowHelpTopic } from "./diagnostics.js";
 import { hasControlCharacter, isLocalAbsolutePath } from "./text-safety.js";
 import type { GitHubReviewPublicationChoice } from "./github-connectors.js";
 import type { JiraHumanInputView } from "./jira-human-input.js";
@@ -1736,6 +1737,44 @@ export interface AttachmentTextRequestWire {
   readonly name: string;
   readonly mimeType: string;
   readonly contentBase64: string;
+}
+
+/** How many earlier questions a help question carries; the orb forgets them when it closes. */
+export const HELP_ANSWER_HISTORY_TURNS = 3;
+/** The longest question the orb's field takes. */
+export const HELP_QUESTION_MAX_CHARS = 2_000;
+
+/** One shipped help guide as the person reads it, in their language. */
+export interface HelpGuideWire {
+  readonly title: string;
+  readonly lead: string;
+  readonly steps: readonly { readonly title: string; readonly body: string }[];
+  readonly note: string;
+}
+
+/** The part of the guide an answer rests on; `none` when the guide does not cover the question. */
+export type HelpAnswerSourceWire =
+  { readonly kind: "step"; readonly step: number } | { readonly kind: "note" | "guide" | "none" };
+
+/** The answer of `POST /api/desktop/help/answer`; a question the guide does not cover has no text. */
+export interface HelpAnswerResponseWire {
+  readonly source: HelpAnswerSourceWire;
+  readonly answer: string;
+}
+
+/**
+ * The request of `POST /api/desktop/help/answer`: one question about one guide. The guide is the only
+ * context the model gets. Nothing of it is stored; a help question never becomes a chat (#4654).
+ */
+export interface HelpAnswerRequestWire {
+  readonly topic: ClientWindowHelpTopic;
+  readonly uiLanguage: "en" | "de";
+  readonly guide: HelpGuideWire;
+  readonly question: string;
+  /** The last answered questions of this orb session, oldest first. */
+  readonly history: readonly (HelpAnswerResponseWire & { readonly question: string })[];
+  /** The model the person has selected in Chat; without one the server takes the Chat default. */
+  readonly modelId?: string | undefined;
 }
 
 // Canonical MIME values are ASCII and travel in bindings plus provider data URLs. 255 bytes is far

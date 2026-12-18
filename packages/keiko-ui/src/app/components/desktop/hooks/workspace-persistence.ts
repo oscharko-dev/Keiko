@@ -27,6 +27,8 @@ import { CHAT_TITLE_IS_DEFAULT_CFG_KEY } from "../windows/connectionUtils";
 import type { AppWindow, Connection } from "../windows/types";
 import { isSafeFigmaImageSrc } from "../figma-image-drag";
 import { isConnectedScopeFingerprint } from "./workspaceScopeIdentity";
+import { isHelpTopic } from "../help/helpTopics";
+import { windowIdentity } from "./windowIdentity";
 import {
   chatHandoffReferenceOf,
   codingWindowSlot,
@@ -167,6 +169,8 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
   figmaView: ["snapshotRunId", "selectedScreenIdsJson", "selectedScreenName"],
   figmaJson: ["snapshotRunId", "screenId", "selectedScreenIdsJson", "selectedScreenName"],
   figmaImage: ["snapshotRunId", "screenId", "selectedScreenName", "imageSrc"],
+  // The Help window keeps only which window's guide it shows (a closed topic id).
+  help: ["topic"],
   pdfCitationPreview: [
     "anchorQuality",
     "currentPage",
@@ -184,6 +188,10 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
 };
 
 type ClosedConfigValueSanitizer = (value: unknown) => AppWindow["cfg"][string];
+
+function sanitizeHelpTopic(value: unknown): AppWindow["cfg"][string] {
+  return isHelpTopic(value) ? value : undefined;
+}
 
 function sanitizeCodingRepositoryBinding(value: unknown): AppWindow["cfg"][string] {
   return value === "coding-repository" ? value : undefined;
@@ -295,6 +303,7 @@ const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueS
   [`chat:${CHAT_ID_FINGERPRINT_CFG_KEY}`]: sanitizeSha256Digest,
   [`chat:${CHAT_ID_CHOSEN_CFG_KEY}`]: sanitizeSetMarker,
   "chat:newChatRequestId": sanitizeChatCreationRequestId,
+  "help:topic": sanitizeHelpTopic,
 };
 
 function isFiniteNumber(value: unknown): value is number {
@@ -987,12 +996,8 @@ export function workspaceWindowIdentity(win: AppWindow): string | undefined {
   // Each Coding Workbench window owns one server slot: two windows only collide on the same slot.
   if (win.type === "coding") return `singleton:coding:${String(codingWindowSlot(win))}`;
   if (WIN_TYPES[win.type].singleton === true) return `singleton:${win.type}`;
-  let identity: unknown;
-  if (win.type === "chat") identity = win.cfg["chatId"];
-  else if (win.type === "qiRun") identity = win.cfg["runId"];
-  return typeof identity === "string" && identity.length > 0
-    ? `${win.type}:${identity}`
-    : undefined;
+  const identity = windowIdentity(win.type, win.cfg);
+  return identity === null ? undefined : `${win.type}:${identity.value}`;
 }
 
 // An open window outranks a parked one of the same identity (a parked Chat whose Chat is open again

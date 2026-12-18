@@ -6,7 +6,8 @@ import { useTranslate, type I18nTranslate } from "@/lib/i18n";
 import styles from "./Footer.module.css";
 import type { BackendHealth } from "./hooks/useBackendHealth";
 import { Icons } from "./Icons";
-import { localizedWindowInstanceTitle, WIN_TYPES } from "./windows/WindowsRegistry";
+import { WIN_TYPES } from "./windows/WindowsRegistry";
+import { localizedWindowInstanceTitle } from "./help/helpTopics";
 import { subText } from "./windows/connectionUtils";
 import type { AppWindow } from "./windows/types";
 

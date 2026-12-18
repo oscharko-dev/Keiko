@@ -180,6 +180,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   { owner: "keiko-server", emitterPrefix: "gitProcessActivity", surface: "editor-delivery" },
   { owner: "keiko-server", emitterPrefix: "github", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "grounded-citation-log", surface: "memory-knowledge" },
+  { owner: "keiko-server", emitterPrefix: "help-answer-routes", surface: "bff" },
   {
     owner: "keiko-server",
     emitterPrefix: "html-manual-citation-navigation",

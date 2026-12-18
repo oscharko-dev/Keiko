@@ -1,0 +1,214 @@
+/* Help window — the shipped guide for one window. Type, spacing and colour come from the design
+   tokens; the step badge reuses the Lift ring-halo of the window controls. */
+
+.cmpGuide {
+  display: grid;
+  gap: 18px;
+  padding: 22px 26px 26px;
+  color: var(--text-primary);
+}
+
+.cmpIntroduction {
+  scroll-margin-top: 12px;
+}
+
+.cmpGuideBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cmpOrbButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 12px 3px 4px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  background: var(--surface-secondary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color var(--dur-fast);
+}
+
+.cmpOrbButton:hover,
+.cmpOrbButton[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+
+.cmpOrbButton:focus-visible {
+  outline: var(--focus-width, 2px) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* The part Keiko reads: a tint and a ring drawn outside its box, so nothing moves. */
+.cmpIntroduction,
+.cmpStep {
+  border-radius: 10px;
+  transition:
+    background var(--dur-fast),
+    box-shadow var(--dur-fast);
+}
+
+/* accent-dim, not accent-glow: secondary text on the glow misses 4.5:1 in the dark theme. */
+.cmpIntroduction[data-reading],
+.cmpStep[data-reading] {
+  background: var(--accent-dim);
+  box-shadow: 0 0 0 8px var(--accent-dim);
+  outline: 1px solid var(--accent);
+  outline-offset: 8px;
+}
+
+.cmpEyebrow {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.cmpTitle {
+  margin: 4px 0 8px;
+  font-size: 21px;
+  line-height: 1.25;
+  font-weight: var(--weight-strong);
+  letter-spacing: -0.01em;
+}
+
+.cmpLead {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.cmpToc,
+.cmpTopics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cmpChip {
+  padding: 3px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast),
+    color var(--dur-fast);
+}
+
+.cmpChip:hover,
+.cmpChip:focus-visible {
+  border-color: var(--accent);
+  color: var(--text-accent);
+}
+
+.cmpChip:focus-visible {
+  outline: var(--focus-width, 2px) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.cmpSteps {
+  display: grid;
+  gap: 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cmpStep {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 12px;
+  scroll-margin-top: 12px;
+}
+
+.cmpNumber {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-accent);
+  box-shadow:
+    0 0 0 1px var(--accent) inset,
+    0 0 0 4px var(--accent-glow);
+}
+
+.cmpStepTitle {
+  margin: 2px 0 4px;
+  font-size: 14px;
+  font-weight: var(--weight-strong);
+}
+
+.cmpStepBody {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.cmpNote {
+  display: flex;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--surface-secondary);
+  scroll-margin-top: 12px;
+}
+
+.cmpNote[data-reading] {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.cmpNote > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--text-accent);
+}
+
+.cmpNote p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.cmpNote strong {
+  color: var(--text-primary);
+  font-weight: var(--weight-strong);
+}
+
+.cmpFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmpChip,
+  .cmpOrbButton,
+  .cmpIntroduction,
+  .cmpStep {
+    transition: none;
+  }
+}

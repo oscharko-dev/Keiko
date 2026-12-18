@@ -308,6 +308,13 @@ export const WIN_META: Readonly<Record<WindowType, WorkspaceDescriptorMeta>> = {
   // Epic #1631, Issue #1634 — passive PDF preview window. It consumes only the server-issued opaque
   // preview session over the local BFF. Issue #1637 allows browser-local restoration of a safe shell:
   // only scalar UI intent survives reload, never session handles, lineage, paths, bytes, or rendered pages.
+  // Shipped, read-only guide for one window. Only the closed topic id survives a reload.
+  help: {
+    lifecycle: ["idle"],
+    trustBoundary: ["ui"],
+    authority: "ui-only",
+    persistence: "durable.ui",
+  },
   pdfCitationPreview: {
     lifecycle: ["idle", "connecting", "connected", "degraded", "blocked", "error"],
     trustBoundary: ["ui", "network"],

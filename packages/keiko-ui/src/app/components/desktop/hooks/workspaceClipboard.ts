@@ -60,7 +60,7 @@ function hasWindowType(value: unknown): value is WindowType {
 
 function isWorkspaceClipboardTypeEligible(type: WindowType): boolean {
   if (WIN_TYPES[type].singleton === true) return false;
-  return type !== "qiRun";
+  return type !== "qiRun" && type !== "help";
 }
 
 function contentFreeCfgRecord(value: unknown): Record<string, WindowCfgValue> | null {
@@ -131,9 +131,10 @@ function selectableClipboardWindows(
   return wins.filter((win) => selected.has(win.id) && win.minimized !== true && win.max !== true);
 }
 
+// A QI run card and a Help guide are always keyed; a chat only once it names a conversation.
 function isKeyedWindowDescriptor(win: AppWindow): boolean {
   if (win.type === "chat") return typeof win.cfg["chatId"] === "string";
-  return win.type === "qiRun";
+  return win.type === "qiRun" || win.type === "help";
 }
 
 function isWorkspaceClipboardWindowEligible(win: AppWindow): boolean {

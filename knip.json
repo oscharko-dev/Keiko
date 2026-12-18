@@ -26,6 +26,8 @@
         "tests/e2e/**/*.spec.ts!",
         "tests/e2e/**/*.mts!",
         "tests/e2e/config/**/*.ts!",
+        "tests/e2e/help-screenshots/playwright.config.ts!",
+        "tests/e2e/help-screenshots/help-screenshots.producer.ts!",
         "tests/e2e/support/**/*.{ts,mjs}!",
         "tests/e2e/servers/**/*.mts!",
         "native/**/*.test.mjs",

@@ -70,6 +70,7 @@ import type {
   ClientChatHistoryDeletionAction,
   ClientChatHistoryDeletionCounts,
   ClientStageStartedIngestRequest,
+  ClientWindowHelpEvidence,
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import {
   CLIENT_BINDING_FAILURE_OUTCOMES,
@@ -90,6 +91,10 @@ import {
   CLIENT_BROWSER_APPROVAL_OPERATIONS,
   CLIENT_CHAT_HISTORY_DELETION_ACTIONS,
   CLIENT_BROWSER_APPROVAL_OUTCOMES,
+  CLIENT_WINDOW_HELP_ACTIONS,
+  CLIENT_WINDOW_HELP_READ_MODES,
+  CLIENT_WINDOW_HELP_TOPICS,
+  CLIENT_WINDOW_HELP_TRIGGERS,
   CLIENT_MODULE_LOAD_FAILURES,
   CLIENT_COMPOSER_ACTIVITIES,
   CLIENT_COMPOSER_CODE_STAGES,
@@ -679,6 +684,7 @@ const CLIENT_STAGE_ACTIVITY_LOG_IDS = [
   "knowledge-pod-selection",
   "jira-human-input",
   "jira-starter-draft",
+  "window-help",
   "chat-connector-selection",
   "chat-connector-refresh",
   "chat-window-limit",
@@ -724,6 +730,32 @@ const CLIENT_STAGE_FIELDS = {
     required: false,
     values: CLIENT_BROWSER_APPROVAL_OPERATIONS,
   },
+  helpAction: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: CLIENT_WINDOW_HELP_ACTIONS,
+  },
+  helpTopic: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: CLIENT_WINDOW_HELP_TOPICS,
+  },
+  helpTrigger: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: CLIENT_WINDOW_HELP_TRIGGERS,
+  },
+  helpReadMode: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: CLIENT_WINDOW_HELP_READ_MODES,
+  },
+  helpStepCount: { type: "integer", dataClass: "count", required: false },
+  helpStepsReached: { type: "integer", dataClass: "count", required: false },
 } as const;
 
 const CLIENT_STAGE_STARTED_OPERATION = defineActivityLogOperation({
@@ -2872,6 +2904,35 @@ function chatHistoryDeletionActivityFields(
   return action === undefined ? counts : { ...counts, deletionAction: action };
 }
 
+function windowHelpReadingActivityFields(
+  reading: ClientWindowHelpEvidence["reading"],
+): Pick<
+  ActivityLogFields<typeof CLIENT_STAGE_STARTED_OPERATION>,
+  "helpReadMode" | "helpStepCount" | "helpStepsReached"
+> {
+  if (reading === undefined) return {};
+  return {
+    helpReadMode: reading.mode,
+    helpStepCount: reading.stepCount,
+    ...(reading.stepsReached === undefined ? {} : { helpStepsReached: reading.stepsReached }),
+  };
+}
+
+function windowHelpActivityFields(
+  evidence: ClientWindowHelpEvidence | undefined,
+): Pick<
+  ActivityLogFields<typeof CLIENT_STAGE_STARTED_OPERATION>,
+  "helpAction" | "helpTopic" | "helpTrigger" | "helpReadMode" | "helpStepCount" | "helpStepsReached"
+> {
+  if (evidence === undefined) return {};
+  return {
+    helpAction: evidence.action,
+    helpTopic: evidence.topic,
+    ...(evidence.trigger === undefined ? {} : { helpTrigger: evidence.trigger }),
+    ...windowHelpReadingActivityFields(evidence.reading),
+  };
+}
+
 function logClientStageStarted(
   request: ClientStageStartedIngestRequest,
   correlationId: string,
@@ -2887,6 +2948,7 @@ function logClientStageStarted(
         ...(request.browserApproval === undefined
           ? {}
           : { browserOperation: request.browserApproval.operation }),
+        ...windowHelpActivityFields(request.windowHelp),
         completeness: "complete",
         loss: "none",
       },
@@ -2963,6 +3025,7 @@ function logClientStageSettled(
               profileOutcome: request.gatewayProfile.outcome,
               catalogReread: request.gatewayProfile.catalogReread,
             }),
+        ...windowHelpActivityFields(request.windowHelp),
         ...(request.navigationOutcome === undefined
           ? {}
           : { navigationOutcome: request.navigationOutcome }),

@@ -111,9 +111,11 @@ ENV npm_config_cache=/opt/npm-cache
 # The gate suite runs unprivileged (S6471). The `node` image ships a non-root `node` user; the three
 # named volumes are pre-created here so Docker copies this ownership into them on first use. One RUN
 # for the whole root stage: consecutive RUN instructions belong in a single layer (docker:S7031).
+# /projects holds the help-screenshot producer's demo project (#4652): the windows show the folder's
+# path, so it must be a neutral one rather than a temporary or home directory.
 RUN git config --global --add safe.directory /repo \
-    && mkdir -p /repo/node_modules /opt/playwright /opt/npm-cache \
-    && chown -R node:node /repo/node_modules /opt/playwright /opt/npm-cache
+    && mkdir -p /repo/node_modules /opt/playwright /opt/npm-cache /projects \
+    && chown -R node:node /repo/node_modules /opt/playwright /opt/npm-cache /projects
 USER node
 # Repeated for the `node` user's own global config — the entry above belongs to root and is not
 # read by `node`.

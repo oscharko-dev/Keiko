@@ -275,6 +275,13 @@ export const Icons = {
       <path d="M12 11.3 V16.3" />
     </Ico>
   ),
+  /* Help: the info ring opened at the bottom around a question mark, so a window's help never reads
+     as the information ⓘ some windows already carry. */
+  help: (p: IcoProps): ReactNode => (
+    <Ico {...p}>
+      <path d="M9.49 19.04 A8.6 8.6 0 1 1 14.51 19.04 M9.7 9.7 a2.4 2.4 0 1 1 3.4 2.2 c-.75 .35 -1.1 .95 -1.1 1.75 v.45 M12 16.9 h.01" />
+    </Ico>
+  ),
   /* Lift: edit — open paper lines with a pen gesture. */
   edit: (p: IcoProps): ReactNode => (
     <Ico {...p}>
@@ -550,6 +557,7 @@ export const Icons = {
     />
   ),
   quote: (p: IcoProps): ReactNode => <Ico {...p} d="M5 6v12M9.5 8H19M9.5 12H19M9.5 16H15" />,
+  play: (p: IcoProps): ReactNode => <Ico {...p} d="M8.2 5.6 L17.8 12 L8.2 18.4 Z" />,
   codeBlock: (p: IcoProps): ReactNode => (
     <Ico {...p}>
       <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />

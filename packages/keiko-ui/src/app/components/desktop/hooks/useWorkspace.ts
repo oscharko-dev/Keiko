@@ -104,9 +104,13 @@ import {
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { bffRequestErrorKind } from "@/lib/http";
+import { prefersReducedMotion } from "@/lib/reduced-motion";
 import { chatConnectedScopeIdentity } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { DEFAULT_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { connectedScopeFingerprint } from "./workspaceScopeIdentity";
+import { findWindowByIdentity, windowIdentity } from "./windowIdentity";
+import { helpTopicsByWindowId } from "../help/helpTopics";
+import { loadHelpModule } from "../help/loadHelpModule";
 import { protectWorkspaceLayout, useWorkspaceLayoutLock } from "./useWorkspaceLayoutLock";
 import { useBeforeDraftUnload } from "./useChatDraft";
 import {
@@ -772,17 +776,6 @@ function toolToggleActivationWindowId(
   return classifyToolToggle(wins, type) === "minimize" ? null : existing.id;
 }
 
-type ReusableWindowIdentity = {
-  readonly key: "chatId" | "runId";
-  readonly type: "chat" | "qiRun";
-  readonly value: string;
-};
-
-function cfgString(cfg: AppWindow["cfg"] | undefined, key: "chatId" | "runId"): string | null {
-  const value = cfg?.[key];
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
 function singletonWindowId(
   wins: readonly AppWindow[],
   type: AppWindow["type"],
@@ -792,31 +785,6 @@ function singletonWindowId(
   return topmostWindowOfType(wins, type)?.id ?? null;
 }
 
-function reusableWindowIdentity(
-  type: AppWindow["type"],
-  cfg: AppWindow["cfg"] | undefined,
-): ReusableWindowIdentity | null {
-  if (type === "qiRun") {
-    const runId = cfgString(cfg, "runId");
-    return runId === null ? null : { key: "runId", type, value: runId };
-  }
-  if (type === "chat") {
-    const chatId = cfgString(cfg, "chatId");
-    return chatId === null ? null : { key: "chatId", type, value: chatId };
-  }
-  return null;
-}
-
-function reusableWindowId(
-  wins: readonly AppWindow[],
-  identity: ReusableWindowIdentity,
-): string | null {
-  return (
-    wins.find((win) => win.type === identity.type && win.cfg[identity.key] === identity.value)
-      ?.id ?? null
-  );
-}
-
 function existingAddWindowId(
   wins: readonly AppWindow[],
   type: AppWindow["type"],
@@ -824,8 +792,8 @@ function existingAddWindowId(
 ): string | null {
   const singletonId = singletonWindowId(wins, type, cfg);
   if (singletonId !== null) return singletonId;
-  const identity = reusableWindowIdentity(type, cfg);
-  return identity === null ? null : reusableWindowId(wins, identity);
+  const identity = windowIdentity(type, cfg);
+  return identity === null ? null : (findWindowByIdentity(wins, identity)?.id ?? null);
 }
 
 function predictableAddWindowId(
@@ -878,11 +846,6 @@ export function fitWorkspaceViewToWindows(
     x: Math.round(rect.width / 2 - contentCx * zoom),
     y: Math.round(rect.height / 2 - contentCy * zoom),
   };
-}
-
-function prefersReducedCameraMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 function easeCamera(t: number): number {
@@ -3306,15 +3269,8 @@ export function useWorkspace(
     ],
   );
 
-  const closeWindowsWithTeardown = useCallback(
-    async (ids: readonly string[]): Promise<readonly string[]> => {
-      const current = new Map(winsRef.current.map((window) => [window.id, window]));
-      const targets = ids
-        .map((id) => current.get(id))
-        .filter(
-          (window): window is AppWindow =>
-            window !== undefined && !pendingWindowClosesRef.current.has(window.id),
-        );
+  const closeGuardedWindows = useCallback(
+    async (targets: readonly AppWindow[]): Promise<readonly string[]> => {
       const requiresPreparation = (window: AppWindow): boolean =>
         closePreparationFor(window)?.prepare !== undefined ||
         (window.type === "coding" && workbenchHandoffReference(window.cfg) !== undefined) ||
@@ -3330,7 +3286,29 @@ export function useWorkspace(
         for (const { id } of targets) pendingWindowClosesRef.current.delete(id);
       }
     },
-    [finishWindowCloses, isLiveWindowCloseReady, winsRef],
+    [finishWindowCloses, isLiveWindowCloseReady],
+  );
+
+  const closeWindowsWithTeardown = useCallback(
+    async (ids: readonly string[]): Promise<readonly string[]> => {
+      const current = new Map(winsRef.current.map((window) => [window.id, window]));
+      const targets = ids
+        .map((id) => current.get(id))
+        .filter(
+          (window): window is AppWindow =>
+            window !== undefined && !pendingWindowClosesRef.current.has(window.id),
+        );
+      // A Help window's topic is read before it closes, so its close is recorded with the topic.
+      const helpTopics = helpTopicsByWindowId(
+        targets.map(({ id }) => id),
+        current,
+      );
+      const closed = await closeGuardedWindows(targets);
+      if (helpTopics.size > 0)
+        void loadHelpModule().then((help) => help?.reportHelpWindowsClosed(closed, helpTopics));
+      return closed;
+    },
+    [closeGuardedWindows, winsRef],
   );
 
   const closeWithTeardown = useCallback<WorkspaceApi["close"]>(
@@ -3732,7 +3710,7 @@ export function useWorkspace(
 function supportsCameraAnimation(smoothness: number): boolean {
   return (
     smoothness > 0 &&
-    !prefersReducedCameraMotion() &&
+    !prefersReducedMotion() &&
     typeof window.requestAnimationFrame === "function" &&
     typeof window.cancelAnimationFrame === "function"
   );

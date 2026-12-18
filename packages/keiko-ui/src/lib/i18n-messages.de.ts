@@ -5,8 +5,6 @@ export const DE_MESSAGES = {
   "chat.pendingObservation.unknown":
     "Der Status dieser Prüfung ist unbekannt. Lade die Seite neu, um ihn erneut zu prüfen.",
   "grounded.uncertainty.memoryKind": "Gedächtniskontext",
-  "grounded.files.capabilityUnattached":
-    "Dieses Modell liefert selbst keine verlässlichen Quellenangaben. Dieser Antwort wurden keine Quellenangaben angehängt.",
   "grounded.promptCounters.one":
     "{citations} Quellenangabe · {inPrompt} Dateien im Prompt · {ranking} nach Relevanz oder Budget ausgelassen · {eligibility} nicht zulässig",
   "grounded.promptCounters.other":
@@ -22,28 +20,6 @@ export const DE_MESSAGES = {
     "Zusätzlicher Kontext aus dem gesamten Ordner wurde für diese Anfrage nicht verwendet.",
   "grounded.retrieval.scopeIncomplete": "Der Ordner konnte nicht vollständig untersucht werden.",
   "grounded.retrieval.lowConfidence": "Es wurde kein verlässlicher Belegtreffer gefunden.",
-  "grounded.files.inspection": "Verbundene Belege prüfen",
-  "grounded.files.inspect": "Dateien prüfen",
-  "grounded.files.assembled": "Für diese Antwort zusammengestellte Dateien",
-  "grounded.files.omitted": "Ausgelassene Dateien",
-  "grounded.files.path": "Datei relativ zum Scope",
-  "grounded.files.lines": "Zeilen",
-  "grounded.files.bytes": "Bytes der Ausschnitte",
-  "grounded.files.reason": "Grund",
-  "grounded.files.scope": "Scope: {scope}",
-  "grounded.files.root": "Verbundener Stammordner",
-  "grounded.files.loading": "Belege werden geladen…",
-  "grounded.files.failed":
-    "Belege konnten nicht geladen werden. Zum erneuten Versuch den Abschnitt schließen und wieder öffnen.",
-  "grounded.files.manifestBoundary":
-    "Dies sind die vor der Prompt-Anpassung erfassten Dateien der Suche. Der Prompt-Zähler oben erfasst, wie viele Dateien das Modell tatsächlich erreichten.",
-  "grounded.files.boundedDetail":
-    "Das Manifest enthält eine begrenzte Liste der Auslassungen. Die Zusammenfassung zeigt die vollständig erfasste Anzahl.",
-  "grounded.files.capability": "Dieses Modell zitiert nicht selbst; Keiko hängt Belege an.",
-  "grounded.files.copy": "Kopieren",
-  "grounded.files.copyPath": "Pfad kopieren: {path}",
-  "grounded.files.copied": "Pfad kopiert.",
-  "grounded.files.copyFailed": "Kopieren fehlgeschlagen. Den Pfad auswählen und manuell kopieren.",
   "grounded.uncertainty.warningReference": "Siehe den Zitierhinweis oben.",
   "grounded.uncertainty.memoryContext": "Die Antwort nutzte Gedächtniskontext ohne Quellenangabe.",
   "grounded.coverage.file":
@@ -381,6 +357,9 @@ export const DE_MESSAGES = {
   "window.type.figmaImage.desc": "Eingegrenztes Figma-Screen-Rendering prüfen",
   "window.type.pdfCitationPreview.title": "PDF-Vorschau",
   "window.type.pdfCitationPreview.desc": "Geprüfte PDF-Vorschau in Keiko lesen",
+  "window.type.help.title": "Hilfe",
+  "window.type.help.desc": "Anleitung zu einem Keiko-Fenster",
+  "help.window.title": "Hilfe · {label}",
   "window.type.governedGit.title": "Git",
   "window.type.governedGit.desc": "Branch anlegen, stagen, committen und veröffentlichen",
   "window.type.governedPullRequest.title": "Pull Request",
@@ -609,6 +588,7 @@ export const DE_MESSAGES = {
   "chat.error.group.other.title": "Das hat nicht geklappt",
   "chat.error.group.other.remediation":
     "Versuche es noch einmal. Tritt es wiederholt auf, gib die Support-ID an die Person weiter, die Keiko betreibt.",
+  "chat.voice": "Spracheingabe",
 
   // Editor-agent surface messages live in the lazy `editor-agent-i18n.ts` namespace so opening the
   // workspace shell does not preload editor-only translations. Issue #2120 added the localized
@@ -631,8 +611,6 @@ export const DE_MESSAGES = {
   // The Epic #2095 audit follow-up added the AI-assist activation confirm dialog's
   // confirmTitle/confirmAccept/confirmDecline keys to the lazy `settings-i18n.ts` namespace
   // (replacing a window.confirm() call) rather than this shell catalog.
-
-  "chat.voice": "Spracheingabe",
 
   "chat.error.supportId": "Support-ID: {correlationId}",
 
@@ -696,9 +674,7 @@ export const DE_MESSAGES = {
   "updates.remediation.reindex": "Lokales Wissen neu indexieren",
   "updates.remediation.migration": "Migration erforderlich",
   "updates.remediation.manualReview": "Prüfung erforderlich",
-
   "updates.manual.copySelected": "Text ausgewählt. Nutze deinen System-Kopierbefehl.",
-
   "updates.manual.copyFailed":
     "Kopieren fehlgeschlagen. Wähle den Text aus und kopiere ihn manuell.",
 

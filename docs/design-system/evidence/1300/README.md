@@ -894,3 +894,68 @@ The generated JSON and the 68 PNGs that differ were committed as produced. The o
 that was inspected is in the 18 empty-shell captures: they show Keiko's avatar, which the empty
 workspace has carried since 1.5.17 (#4783), and record 47 fewer text characters. The other captures
 were not inspected one by one; their proofs pass.
+
+## Help screenshot commands — 2026-12-12 (#4652)
+
+`package.json` gained the `generate:help-screenshots` and `check:help-screenshots` scripts. All four
+original producers passed in the Linux gates image (Node 26.13.1) on a clean checkout of the signed
+head the records name. No stylesheet, fixture or producer changed. The generated JSON records the new
+run, which was repeated on the x64 gates image after the merge with #4673.
+
+The checked-in PNGs retain their original capture provenance and predate the help button. Windows
+with a guide now show that button and the narrow right column kept free for it, so their content is
+36 pixels narrower than on those captures. Comparing the two showed that the Knowledge Pods buttons
+covered their heading at medium widths; that is fixed in #4690.
+
+## Settings tabs wrap on narrow windows — 2026-12-13 (#4656)
+
+`globals.css` gained `flex-wrap: wrap` for the shared Settings and Twin tab row, so its recorded
+digest and the compiled stylesheet digests changed. All four original producers passed in the Linux
+gates image (Node 26.13.1) on a clean checkout of the signed head the records name. No fixture or
+producer changed. The checked-in PNGs retain their original capture provenance.
+
+## Questions about the help guides — 2026-12-13 (#4654)
+
+All four original producers passed in the Linux gates image (Node 26.13.1) on a clean checkout of
+the signed head the records name, after the help answers were merged with the wrapping Settings
+tabs. No fixture or producer changed. The checked-in PNGs retain their original capture provenance.
+
+## Window help merged with the parallel Workbenches — 2026-12-13 (#4656)
+
+The window help branch was merged with `dev` after #4681, so `globals.css` and `package.json` now
+carry the changes of both. All four original producers passed in the Linux gates image (Node 26.13.1)
+on a clean checkout of the signed head the records name. No fixture or producer changed. The
+checked-in PNGs are those of #4681 and predate the help button.
+
+## Window help merged with the run-scoped host — 2026-12-14 (#4656)
+
+After the merge with #4688 all four original producers passed again in the Linux gates image (Node
+26.13.1) on a clean checkout of the signed head the records name. No stylesheet, fixture or producer
+changed. The checked-in PNGs retain their original capture provenance.
+
+## Help guides without screenshots — 2026-12-16 (#4709)
+
+`package.json` lost the `check:help-screenshots` script, because the guides are text only now. This
+run also covers the merge with #4698. All four original producers passed in the Linux gates image
+(Node 26.13.1) on a clean checkout of the signed head the records name. No stylesheet of the shared
+shell, fixture or producer changed with #4709. The checked-in PNGs retain their original capture
+provenance.
+
+## Window help merged with connected PDFs — 2026-12-16 (#4656)
+
+The epic branch took over #4760 from `dev`. All four original producers passed in the Linux gates
+image (Node 26.13.1) on a clean checkout of the signed merge commit the records name. The checked-in
+PNGs retain their original capture provenance.
+
+## Window help merged with the 1.5.16 release preparation — 2026-12-17 (#4656)
+
+The epic branch took over #4713, #4776 and #4778 from `dev`, and opening or closing a guide now
+loads with the lazy help module. All four original producers passed in the Linux gates image
+(Node 26.13.1) on a clean checkout of commit `0e1dc6bb2`. The checked-in PNGs retain their original
+capture provenance.
+
+## Window help merged with the window arrangement fix — 2026-12-18 (#4656)
+
+The epic branch took over the 1.5.17 and 1.5.18 release preparation and #4758 from `dev`. All four
+original producers passed in the Linux gates image (Node 26.13.1) on a clean checkout of commit
+`de28bd6f0`. The checked-in PNGs retain their original capture provenance.

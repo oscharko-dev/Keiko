@@ -17,6 +17,7 @@ import { ManagedTaskWorkspaceGate } from "./ManagedTaskWorkspaceGate";
 import { createWindowChunkFallback } from "./WindowChunkFallback";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
+import { LazyHelpWindowHost } from "../help/LazyHelpWindowHost";
 
 const windowChunkFallback = createWindowChunkFallback("window chunk"); // i18n-exempt: diagnostic stage id, never rendered
 const BoundRootTarget = dynamic(
@@ -551,6 +552,8 @@ registerWindowRender("debug", (cfg, ctx) => {
 registerWindowRender("pdfCitationPreview", (cfg, ctx) => (
   <PdfCitationPreviewWindow cfg={cfg} updateCfg={ctx.updateCfg} windowId={ctx.windowId} />
 ));
+
+registerWindowRender("help", (cfg, ctx) => <LazyHelpWindowHost cfg={cfg} ctx={ctx} />);
 
 // Epic #270 — Quality Intelligence. The hub is a singleton tool window; selecting/finishing a run
 // opens a `qiRun` result card on the canvas (one per run, keyed by cfg.runId).

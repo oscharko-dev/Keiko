@@ -461,6 +461,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "help-answer",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: [],
+      end: ["help.answer.completed"],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["help.answer.completed"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["help.answer.completed"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["help.answer.completed"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "count", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "markdown-skill-library",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

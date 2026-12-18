@@ -3,8 +3,6 @@ export const EN_MESSAGES = {
   "chat.pendingObservation.unknown":
     "The status of this review is unknown. Reload the page to check it again.",
   "grounded.uncertainty.memoryKind": "Memory context",
-  "grounded.files.capabilityUnattached":
-    "This model does not reliably add citations itself. No evidence citations were attached to this answer.",
   "grounded.promptCounters.one":
     "{citations} citation · {inPrompt} files in prompt · {ranking} omitted for relevance or budget · {eligibility} ineligible",
   "grounded.promptCounters.other":
@@ -20,27 +18,6 @@ export const EN_MESSAGES = {
     "Additional whole-folder context was not used for this request.",
   "grounded.retrieval.scopeIncomplete": "The folder could not be fully inspected.",
   "grounded.retrieval.lowConfidence": "No confident evidence match was found.",
-  "grounded.files.inspection": "Connected evidence inspection",
-  "grounded.files.inspect": "Inspect files",
-  "grounded.files.assembled": "Files assembled for this answer",
-  "grounded.files.omitted": "Omitted files",
-  "grounded.files.path": "Scope-relative file",
-  "grounded.files.lines": "Lines",
-  "grounded.files.bytes": "Excerpt bytes",
-  "grounded.files.reason": "Reason",
-  "grounded.files.scope": "Scope: {scope}",
-  "grounded.files.root": "Connected root folder",
-  "grounded.files.loading": "Loading evidence…",
-  "grounded.files.failed": "Unable to load evidence. Close and reopen this section to retry.",
-  "grounded.files.manifestBoundary":
-    "These are the files recorded by retrieval before prompt fitting. The prompt counter above records how many files actually reached the model.",
-  "grounded.files.boundedDetail":
-    "The manifest retains a bounded list of omissions. The summary reports the full recorded total.",
-  "grounded.files.capability": "This model does not add citations itself; Keiko attaches evidence.",
-  "grounded.files.copy": "Copy",
-  "grounded.files.copyPath": "Copy path: {path}",
-  "grounded.files.copied": "Path copied.",
-  "grounded.files.copyFailed": "Copy failed. Select the path and copy it manually.",
   "grounded.uncertainty.warningReference": "See the citation warning above.",
   "grounded.uncertainty.memoryContext": "The answer used memory context without citing it.",
   "grounded.coverage.file":
@@ -373,6 +350,9 @@ export const EN_MESSAGES = {
   "window.type.figmaImage.desc": "Inspect a scoped Figma screen render",
   "window.type.pdfCitationPreview.title": "PDF Preview",
   "window.type.pdfCitationPreview.desc": "Read a verified PDF preview in Keiko",
+  "window.type.help.title": "Help",
+  "window.type.help.desc": "Guide for a Keiko window",
+  "help.window.title": "Help · {label}",
   "window.type.governedGit.title": "Git",
   "window.type.governedGit.desc": "Branch, stage, commit, and publish",
   "window.type.governedPullRequest.title": "Pull Request",
@@ -591,6 +571,7 @@ export const EN_MESSAGES = {
   "chat.error.group.other.title": "That did not work",
   "chat.error.group.other.remediation":
     "Try again. If it keeps happening, give the Support ID to whoever runs Keiko.",
+  "chat.voice": "Voice",
 
   // Editor-agent surface messages live in the lazy `editor-agent-i18n.ts` namespace so opening the
   // workspace shell does not preload editor-only translations. Issue #2120 added the localized
@@ -613,8 +594,6 @@ export const EN_MESSAGES = {
   // The Epic #2095 audit follow-up added the AI-assist activation confirm dialog's
   // confirmTitle/confirmAccept/confirmDecline keys to the lazy `settings-i18n.ts` namespace
   // (replacing a window.confirm() call) rather than this shell catalog.
-
-  "chat.voice": "Voice",
 
   "chat.error.supportId": "Support ID: {correlationId}",
 
@@ -674,9 +653,7 @@ export const EN_MESSAGES = {
   "updates.remediation.reindex": "Local Knowledge Reindex",
   "updates.remediation.migration": "Migration required",
   "updates.remediation.manualReview": "Review required",
-
   "updates.manual.copySelected": "Text selected. Use your system copy shortcut.",
-
   "updates.manual.copyFailed": "Copy failed. Select the text and copy it manually.",
 
   "updates.actionStatus.notNeeded": "Not needed",
