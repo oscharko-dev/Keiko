@@ -3,13 +3,9 @@
     "en": "Model gateway",
     "de": "Modell-Gateway"
   },
-  "settings.models.gatewayDescription": {
-    "en": "Credentials are stored locally by the Keiko loopback server; secrets are never returned to the browser.",
-    "de": "Zugangsdaten werden lokal vom Keiko-Loopback-Server gespeichert; Secrets werden nie an den Browser zurückgegeben."
-  },
   "settings.models.updateCredentials": {
-    "en": "Update credentials",
-    "de": "Zugangsdaten aktualisieren"
+    "en": "Edit connection",
+    "de": "Verbindung bearbeiten"
   },
   "settings.models.connectGateway": {
     "en": "Connect gateway",
@@ -20,12 +16,12 @@
     "de": "Gateway-Einrichtung erforderlich"
   },
   "settings.models.connected": {
-    "en": "Gateway connected",
-    "de": "Gateway verbunden"
+    "en": "Connected",
+    "de": "Verbunden"
   },
   "settings.models.configured": {
-    "en": "Gateway configured",
-    "de": "Gateway konfiguriert"
+    "en": "Configured",
+    "de": "Eingerichtet"
   },
   "settings.models.detailSetup": {
     "en": "Enter the gateway base URL and API token before using chat or agent workflows.",
@@ -44,8 +40,8 @@
     "de": "Keiko kann die konfigurierten Gateway-Modelle für Chat- und Agent-Workflows nutzen."
   },
   "settings.models.probeFailed": {
-    "en": "Gateway check failed",
-    "de": "Gateway-Prüfung fehlgeschlagen"
+    "en": "Check failed",
+    "de": "Prüfung fehlgeschlagen"
   },
   "settings.models.detailNotVerified": {
     "en": "Models are configured but not activated. Activate a model below: activation runs its readiness check, after which the model can be used in Chat and the Coding Workbench.",
@@ -54,46 +50,6 @@
   "settings.models.detailProbeFailed": {
     "en": "The last readiness check could not confirm this gateway. Model and agent features that need it stay unavailable until a check succeeds.",
     "de": "Die letzte Bereitschaftsprüfung konnte dieses Gateway nicht bestätigen. Modell- und Agent-Funktionen, die es benötigen, bleiben bis zu einer erfolgreichen Prüfung nicht verfügbar."
-  },
-  "settings.models.modelCount": {
-    "en": "{count} configured models",
-    "de": "{count} konfigurierte Modelle"
-  },
-  "settings.models.chatCount": {
-    "en": "{count} chat models",
-    "de": "{count} Chat-Modelle"
-  },
-  "settings.models.statusConfigured": {
-    "en": "gateway configured",
-    "de": "Gateway konfiguriert"
-  },
-  "settings.models.statusSetupRequired": {
-    "en": "setup required",
-    "de": "Einrichtung erforderlich"
-  },
-  "settings.models.statusNotVerified": {
-    "en": "gateway configured; activate models to check them",
-    "de": "Gateway konfiguriert; Modelle zur Prüfung aktivieren"
-  },
-  "settings.models.statusNotActivated": {
-    "en": "not activated; activate to run the readiness check",
-    "de": "nicht aktiviert; Aktivieren startet die Bereitschaftsprüfung"
-  },
-  "settings.models.statusProbeFailed": {
-    "en": "gateway check failed",
-    "de": "Gateway-Prüfung fehlgeschlagen"
-  },
-  "settings.models.statusConversationEligible": {
-    "en": "activated; conversation-eligible",
-    "de": "aktiviert; konversationsfähig"
-  },
-  "settings.models.statusEmbedding": {
-    "en": "available for embeddings",
-    "de": "für Embeddings verfügbar"
-  },
-  "settings.models.statusNotSelectable": {
-    "en": "not selectable for conversation",
-    "de": "nicht für Konversationen auswählbar"
   },
   "settings.models.loadError": {
     "en": "Could not load gateway settings - the local Keiko backend did not respond.",
@@ -104,72 +60,16 @@
     "de": "Erneut versuchen"
   },
   "settings.models.loading": {
-    "en": "Loading gateway models...",
-    "de": "Gateway-Modelle werden geladen…"
+    "en": "Loading models…",
+    "de": "Modelle werden geladen …"
   },
   "settings.models.emptyConfigured": {
     "en": "No conversation-capable models are currently available. Review the gateway configuration or discovered model set.",
     "de": "Aktuell sind keine dialogfähigen Modelle verfügbar. Prüfe die Gateway-Konfiguration oder die gefundenen Modelle."
   },
-  "settings.models.emptyUnconfigured": {
-    "en": "No models are configured yet. Connect the gateway to load configured model capabilities.",
-    "de": "Noch sind keine Modelle konfiguriert. Verbinde das Gateway, um konfigurierte Modellfähigkeiten zu laden."
-  },
-  "settings.models.eligibilityOk": {
-    "en": "Activated",
-    "de": "Aktiviert"
-  },
-  "settings.models.modelNotVerified": {
-    "en": "Chat model — not activated",
-    "de": "Chat-Modell — nicht aktiviert"
-  },
-  "settings.models.modelProbeFailed": {
-    "en": "Chat unavailable — check failed",
-    "de": "Chat nicht verfügbar — Prüfung fehlgeschlagen"
-  },
-  "settings.models.eligibilityPrefix": {
-    "en": "Model eligibility: {label}",
-    "de": "Modelleignung: {label}"
-  },
-  "settings.models.embeddingLabel": {
-    "en": "Embedding-ready",
-    "de": "Embedding-bereit"
-  },
-  "settings.models.embeddingAvailable": {
-    "en": "Available for embeddings; not shown in the chat model picker",
-    "de": "Für Embeddings verfügbar; nicht in der Chat-Modellauswahl sichtbar"
-  },
-  "settings.models.ineligibleEmbedding": {
-    "en": "Embedding model - not selectable for text conversation",
-    "de": "Embedding-Modell - nicht für Textkonversationen auswählbar"
-  },
-  "settings.models.ineligibleOcr": {
-    "en": "OCR/vision-only - not selectable for text conversation",
-    "de": "Nur OCR/Vision - nicht für Textkonversationen auswählbar"
-  },
-  "settings.models.ineligibleGeneric": {
-    "en": "Not a chat model - not selectable for text conversation",
-    "de": "Kein Chat-Modell - nicht für Textkonversationen auswählbar"
-  },
-  "settings.models.ineligibleShortOcr": {
-    "en": "OCR/vision-only",
-    "de": "nur OCR/Vision"
-  },
-  "settings.models.ineligibleShortGeneric": {
-    "en": "not a chat model",
-    "de": "kein Chat-Modell"
-  },
-  "settings.models.notSelectable": {
-    "en": "Not selectable - {reason}",
-    "de": "Nicht auswählbar - {reason}"
-  },
   "settings.models.voiceProviderAvailable": {
     "en": "Voice provider - available for {capabilities}{personas}",
     "de": "Sprachanbieter - verfügbar für {capabilities}{personas}"
-  },
-  "settings.models.voiceProviderBadge": {
-    "en": "Voice provider - {label}",
-    "de": "Sprachanbieter - {label}"
   },
   "settings.models.voiceNeedsOutputVoice": {
     "en": "Choose a supported output voice in Audio settings",
@@ -208,12 +108,8 @@
     "de": "Bereitschaftsprüfung fehlgeschlagen. Die Gateway-Konfiguration wurde nicht geändert."
   },
   "settings.models.copyReport": {
-    "en": "Copy report",
-    "de": "Bericht kopieren"
-  },
-  "settings.models.copied": {
-    "en": "Copied",
-    "de": "Kopiert"
+    "en": "Copy check report",
+    "de": "Prüfbericht kopieren"
   },
   "settings.models.reportCopied": {
     "en": "Readiness report copied.",
@@ -234,14 +130,6 @@
   "settings.models.readinessModeBasic": {
     "en": "basic",
     "de": "einfach"
-  },
-  "settings.models.workingToday": {
-    "en": "Working today",
-    "de": "Heute funktionsfähig"
-  },
-  "settings.models.notVerified": {
-    "en": "Not verified",
-    "de": "Nicht verifiziert"
   },
   "settings.models.verifiedCapabilities": {
     "en": "Verified capabilities",
@@ -299,10 +187,6 @@
     "en": "JSON",
     "de": "JSON"
   },
-  "settings.models.capabilityReasoning": {
-    "en": "Reasoning",
-    "de": "Reasoning"
-  },
   "settings.models.capabilityImage": {
     "en": "Image",
     "de": "Bild"
@@ -311,41 +195,29 @@
     "en": "PDF",
     "de": "PDF"
   },
-  "settings.models.contextTokensShort": {
-    "en": "{count} ctx",
-    "de": "{count} ctx"
-  },
   "settings.models.runReadiness": {
-    "en": "Run readiness check",
-    "de": "Bereitschaft prüfen"
+    "en": "Check again",
+    "de": "Erneut prüfen"
   },
   "settings.models.activate": {
     "en": "Activate",
     "de": "Aktivieren"
   },
-  "settings.models.activating": {
-    "en": "Checking readiness…",
-    "de": "Bereitschaft wird geprüft…"
-  },
   "settings.models.activateAll": {
-    "en": "Activate all",
-    "de": "Alle aktivieren"
+    "en": "Activate {count} models",
+    "de": "{count} Modelle aktivieren"
   },
   "settings.models.deactivate": {
     "en": "Deactivate",
     "de": "Deaktivieren"
   },
   "settings.models.activationHint": {
-    "en": "A model stays activated across restarts. Activate it once to run its readiness check; once it passes, the model can be used in Chat and the Coding Workbench. After an update or a changed connection (endpoint, model or credential), activate it again.",
-    "de": "Ein Modell bleibt über Neustarts hinweg aktiviert. Aktiviere es einmal, um seine Bereitschaftsprüfung auszuführen; danach ist es im Chat und in der Coding Workbench nutzbar. Nach einem Update oder einer geänderten Verbindung (Endpunkt, Modell oder Zugangsdaten) aktivierst du es erneut."
+    "en": "Activate a chat model once: Keiko checks it and remembers it across restarts. After an update or a changed connection, activate it again.",
+    "de": "Aktiviere ein Chat-Modell einmal: Keiko prüft es und merkt es sich über Neustarts hinweg. Nach einem Update oder einer geänderten Verbindung aktivierst du es erneut."
   },
   "settings.models.deepProbes": {
-    "en": "Deep probes",
-    "de": "Tiefe Prüfungen"
-  },
-  "settings.models.capabilitySummary": {
-    "en": "tools {tools} · structured {structured} · {costClass}/{latencyClass}",
-    "de": "Tools {tools} · strukturiert {structured} · {costClass}/{latencyClass}"
+    "en": "Run a deep check",
+    "de": "Gründlich prüfen"
   },
   "settings.models.toolOutcome.called-unforced": {
     "en": "Tools work: the model called the test tool on its own.",
@@ -1910,5 +1782,257 @@
   "settings.github.failure.ip-allow-list-blocked": {
     "en": "The organization only allows access from approved IP addresses, and this computer's address is not on its list. Ask the organization's GitHub administrator to allow this computer's address, then verify again.",
     "de": "Die Organisation erlaubt den Zugriff nur von freigegebenen IP-Adressen, und die Adresse dieses Rechners steht nicht auf der Liste. Bitte den GitHub-Administrator der Organisation, die Adresse dieses Rechners freizugeben, und prüfe die Verbindung erneut."
+  },
+  "settings.models.gatewayMeta": {
+    "en": "Self-hosted · {count} models · credentials stay on this computer",
+    "de": "Selbst gehostet · {count} Modelle · Zugangsdaten bleiben auf diesem Computer"
+  },
+  "settings.models.sectionConnection": {
+    "en": "Connection",
+    "de": "Verbindung"
+  },
+  "settings.models.sectionRoles": {
+    "en": "Model roles",
+    "de": "Modellrollen"
+  },
+  "settings.models.sectionRolesHint": {
+    "en": "One model per job, for every chat and every Knowledge Pod.",
+    "de": "Ein Modell pro Aufgabe, für jeden Chat und jeden Knowledge Pod."
+  },
+  "settings.models.sectionModels": {
+    "en": "Models",
+    "de": "Modelle"
+  },
+  "settings.models.roleChat": {
+    "en": "Default for new chats",
+    "de": "Standard für neue Chats"
+  },
+  "settings.models.roleChatHint": {
+    "en": "New chats start with it. Every chat can switch.",
+    "de": "Neue Chats starten damit. Jeder Chat kann wechseln."
+  },
+  "settings.models.roleChatValue": {
+    "en": "Last used chat model",
+    "de": "Zuletzt verwendetes Chat-Modell"
+  },
+  "settings.models.roleEmbedding": {
+    "en": "Embedding model",
+    "de": "Embedding-Modell"
+  },
+  "settings.models.roleEmbeddingHint": {
+    "en": "Builds the search index of every Knowledge Pod.",
+    "de": "Baut den Suchindex jedes Knowledge Pods."
+  },
+  "settings.models.roleReranker": {
+    "en": "Reranker",
+    "de": "Reranker"
+  },
+  "settings.models.roleRerankerHint": {
+    "en": "Orders found passages before Keiko answers, for every pod.",
+    "de": "Ordnet gefundene Passagen, bevor Keiko antwortet, für jeden Pod."
+  },
+  "settings.models.roleRerankerOffHint": {
+    "en": "Keiko orders found passages by its own search score.",
+    "de": "Keiko ordnet gefundene Passagen nach seiner eigenen Suchwertung."
+  },
+  "settings.models.roleNone": {
+    "en": "None",
+    "de": "Keines"
+  },
+  "settings.models.roleOff": {
+    "en": "Off",
+    "de": "Aus"
+  },
+  "settings.models.groupChat": {
+    "en": "Chat · {count}",
+    "de": "Chat · {count}"
+  },
+  "settings.models.groupEmbedding": {
+    "en": "Embedding · {count}",
+    "de": "Embedding · {count}"
+  },
+  "settings.models.groupOther": {
+    "en": "Other · {count}",
+    "de": "Weitere · {count}"
+  },
+  "settings.models.statusActive": {
+    "en": "Active",
+    "de": "Aktiv"
+  },
+  "settings.models.statusInactive": {
+    "en": "Not active",
+    "de": "Nicht aktiv"
+  },
+  "settings.models.statusChecking": {
+    "en": "Checking…",
+    "de": "Wird geprüft …"
+  },
+  "settings.models.statusCheckFailed": {
+    "en": "Check failed",
+    "de": "Prüfung fehlgeschlagen"
+  },
+  "settings.models.statusInconclusive": {
+    "en": "Check didn't finish",
+    "de": "Prüfung nicht beendet"
+  },
+  "settings.models.statusInUse": {
+    "en": "In use",
+    "de": "In Gebrauch"
+  },
+  "settings.models.statusAvailable": {
+    "en": "Available",
+    "de": "Verfügbar"
+  },
+  "settings.models.statusReady": {
+    "en": "Ready",
+    "de": "Bereit"
+  },
+  "settings.models.statusNeedsSetup": {
+    "en": "Needs setup",
+    "de": "Einrichtung nötig"
+  },
+  "settings.models.statusNotForChat": {
+    "en": "Not for chat",
+    "de": "Nicht für Chat"
+  },
+  "settings.models.metaTools": {
+    "en": "Tools",
+    "de": "Tools"
+  },
+  "settings.models.metaStructured": {
+    "en": "Structured output",
+    "de": "Strukturierte Ausgabe"
+  },
+  "settings.models.metaImages": {
+    "en": "Images",
+    "de": "Bilder"
+  },
+  "settings.models.metaPdfs": {
+    "en": "PDFs",
+    "de": "PDFs"
+  },
+  "settings.models.metaContext": {
+    "en": "{count}k context",
+    "de": "{count}k Kontext"
+  },
+  "settings.models.metaNoTools": {
+    "en": "chat only, no tools",
+    "de": "nur Chat, keine Tools"
+  },
+  "settings.models.metaEmbeddingRole": {
+    "en": "The embedding model of every Knowledge Pod",
+    "de": "Das Embedding-Modell jedes Knowledge Pods"
+  },
+  "settings.models.metaEmbeddingSpare": {
+    "en": "Embedding model, not in use",
+    "de": "Embedding-Modell, nicht in Gebrauch"
+  },
+  "settings.models.metaOcr": {
+    "en": "Reads text from scanned pages and images",
+    "de": "Liest Text aus gescannten Seiten und Bildern"
+  },
+  "settings.models.metaNotChat": {
+    "en": "A special-purpose model, not used for chat",
+    "de": "Ein Spezialmodell, nicht für Chat genutzt"
+  },
+  "settings.models.moreActions": {
+    "en": "More actions for {model}",
+    "de": "Weitere Aktionen für {model}"
+  },
+  "settings.models.probeChat": {
+    "en": "Answers a chat",
+    "de": "Antwortet im Chat"
+  },
+  "settings.models.probeStreaming": {
+    "en": "Streaming",
+    "de": "Streaming"
+  },
+  "settings.models.probeTools": {
+    "en": "Calls tools",
+    "de": "Ruft Tools auf"
+  },
+  "settings.models.probeJson": {
+    "en": "Structured output",
+    "de": "Strukturierte Ausgabe"
+  },
+  "settings.models.probeEmbedding": {
+    "en": "Embedding",
+    "de": "Embedding"
+  },
+  "settings.models.probeReranker": {
+    "en": "Reranker",
+    "de": "Reranker"
+  },
+  "settings.models.probeReasoning": {
+    "en": "Shows reasoning",
+    "de": "Zeigt Reasoning"
+  },
+  "settings.models.probeImage": {
+    "en": "Reads images",
+    "de": "Liest Bilder"
+  },
+  "settings.models.probePdf": {
+    "en": "Reads PDFs",
+    "de": "Liest PDFs"
+  },
+  "settings.models.probeLongContext": {
+    "en": "Long context",
+    "de": "Langer Kontext"
+  },
+  "settings.models.probeSkipped": {
+    "en": "{label} · not checked",
+    "de": "{label} · nicht geprüft"
+  },
+  "settings.models.probeUnsupported": {
+    "en": "{label} · not supported",
+    "de": "{label} · nicht unterstützt"
+  },
+  "settings.models.probeNotPassed": {
+    "en": "{label} · not confirmed",
+    "de": "{label} · nicht bestätigt"
+  },
+  "settings.models.checkedAt": {
+    "en": "Checked at {time}",
+    "de": "Geprüft um {time}"
+  },
+  "settings.models.checkContext": {
+    "en": "{count} tokens of context tested",
+    "de": "{count} Tokens Kontext getestet"
+  },
+  "settings.models.checkCostSpeed": {
+    "en": "cost {cost} · speed {speed}",
+    "de": "Kosten {cost} · Tempo {speed}"
+  },
+  "settings.models.cost.low": {
+    "en": "low",
+    "de": "niedrig"
+  },
+  "settings.models.cost.medium": {
+    "en": "medium",
+    "de": "mittel"
+  },
+  "settings.models.cost.high": {
+    "en": "high",
+    "de": "hoch"
+  },
+  "settings.models.latency.fast": {
+    "en": "fast",
+    "de": "schnell"
+  },
+  "settings.models.latency.standard": {
+    "en": "standard",
+    "de": "normal"
+  },
+  "settings.models.latency.slow": {
+    "en": "slow",
+    "de": "langsam"
+  },
+  "settings.models.hintConnectTitle": {
+    "en": "Connect a model gateway to start",
+    "de": "Verbinde ein Modell-Gateway, um zu starten"
+  },
+  "settings.models.hintConnectBody": {
+    "en": "Keiko works with your own models. Enter your gateway's address and key, or load a keiko.config.json. Keys stay on this computer.",
+    "de": "Keiko arbeitet mit deinen eigenen Modellen. Gib Adresse und Schlüssel deines Gateways ein oder lade eine keiko.config.json. Schlüssel bleiben auf diesem Computer."
   }
 }

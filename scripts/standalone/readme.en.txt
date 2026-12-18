@@ -13,9 +13,9 @@ Windows: double-click "Start Keiko.cmd"
 A small window shows the start. When Keiko is ready, it opens in your browser.
 The first start can take a minute.
 
-Before your first chat after each start, open Settings > Models and click
-"Activate" next to the model you want to use, or "Activate all" when it is
-shown.
+Before your first chat, open Settings > Models and click "Activate" next to
+the model you want to use. Keiko remembers it across restarts; after an
+update or a changed connection, activate it again.
 
 
 Stop

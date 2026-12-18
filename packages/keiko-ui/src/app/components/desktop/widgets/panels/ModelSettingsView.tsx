@@ -1,0 +1,1265 @@
+"use client";
+
+// Settings → Models: connection, model roles and the model list, in that order
+// (design-system/settings-models.html). The panel owns the data and the readiness ledger
+// (SettingsPanel.tsx); this view renders it with one row shape, one button size and the one
+// severity mapping (design-system/messages.html#mapping): red only when a check ran and failed.
+
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import type { GatewayVerificationState } from "@oscharko-dev/keiko-contracts";
+import { isInconclusiveReadinessProbe } from "@oscharko-dev/keiko-contracts/bff-wire";
+import {
+  gatewayVerificationContradictsReadiness,
+  gatewayVerificationFromProbeOutcome,
+  UNVERIFIED_GATEWAY,
+} from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
+import { applyGatewayVerifiedCapabilities, type VerifiedGatewayCapabilityFields } from "@/lib/api";
+import { copyTextToClipboard } from "@/lib/clipboard";
+import { formatClockTime } from "@/lib/format";
+import { useLocale, useTranslate as useGlobalTranslate } from "@/lib/i18n";
+import type {
+  GatewayReadinessProbeResult,
+  GatewayReadinessReport,
+  ModelCapability,
+  SafeGatewayConfig,
+} from "@/lib/types";
+import {
+  describeVoiceProviderAvailability,
+  isConfiguredVoiceProvider,
+  isConversationEligibleModel,
+} from "@/lib/types";
+import { Icons } from "../../Icons";
+import { SetupHint } from "../../SetupHint";
+import { useDialogTabTrap } from "../../hooks/useDialogTabTrap";
+import { ActionsMenu, type ActionsMenuItem } from "../shared/ActionsMenu";
+import { Button } from "../shared/Button";
+import { requestGatewaySetup } from "../shared/gatewaySetupBus";
+import editorStyles from "./EditorSettingsPanel.module.css";
+import styles from "./ModelSettings.module.css";
+import {
+  chatReadinessFailed,
+  chatReadinessInconclusive,
+  chatReadinessPassed,
+  firstActionableProbeMessage,
+  formatGatewayReadinessReport,
+  inactiveChatModelIds,
+  isDeactivationPending,
+  readinessErrorMessage,
+  readinessResult,
+  toolCallingNote,
+  toolCallingOutcomeOf,
+  voiceSetupIssue,
+  type ReadinessRunState,
+} from "./modelReadiness";
+import { useSettingsTranslate as useTranslate, type I18nTranslate } from "./settings-i18n";
+
+type ObservableCapabilityField = keyof VerifiedGatewayCapabilityFields;
+
+interface CapabilityDisagreement {
+  readonly field: ObservableCapabilityField;
+  readonly configured: boolean | number;
+  readonly observed: boolean | number;
+}
+
+const BOOLEAN_CAPABILITY_PROBES = [
+  ["streaming", "streaming"],
+  ["toolCalling", "tool_calling"],
+  ["structuredOutput", "json_schema"],
+  ["supportsImageInput", "image_input"],
+  ["supportsDocumentInput", "document_input"],
+] as const satisfies readonly (readonly [
+  Exclude<ObservableCapabilityField, "contextWindow">,
+  string,
+])[];
+
+function observedProbeValue(
+  report: GatewayReadinessReport,
+  probeName: string,
+): boolean | undefined {
+  const probe = report.probes.find((candidate) => candidate.name === probeName);
+  if (probe?.status === "passed") return true;
+  return probe?.capabilityObservation;
+}
+
+function capabilityDisagreements(
+  model: ModelCapability,
+  report: GatewayReadinessReport,
+): readonly CapabilityDisagreement[] {
+  const disagreements: CapabilityDisagreement[] = [];
+  for (const [field, probe] of BOOLEAN_CAPABILITY_PROBES) {
+    const observed = observedProbeValue(report, probe);
+    const configured = model[field];
+    if (observed !== undefined && configured !== observed) {
+      disagreements.push({ field, configured, observed });
+    }
+  }
+  // The long-context probe proves a lower bound: offer it only when it RAISES the stored window.
+  // A gateway that declares no token limits leaves the 4,096 setup placeholder in place, and the
+  // Coding Workbench refuses any model under 32,000 (customer report on 1.1.0).
+  const testedContextTokens = report.verifiedCapabilities.testedContextTokens;
+  if (testedContextTokens !== undefined && testedContextTokens > model.contextWindow) {
+    disagreements.push({
+      field: "contextWindow",
+      configured: model.contextWindow,
+      observed: testedContextTokens,
+    });
+  }
+  return disagreements;
+}
+
+function capabilityFieldLabel(field: ObservableCapabilityField, t: I18nTranslate): string {
+  if (field === "contextWindow") return t("settings.models.capabilityContextWindow");
+  if (field === "toolCalling") return t("settings.models.capabilityTools");
+  if (field === "structuredOutput") return t("settings.models.capabilityJson");
+  if (field === "supportsImageInput") return t("settings.models.capabilityImage");
+  if (field === "supportsDocumentInput") return t("settings.models.capabilityPdf");
+  return t("settings.models.capabilityStreaming");
+}
+
+// Numbers follow the UI language, never the host's default locale (#4068: a de-DE Windows host
+// rendered "4.096" inside English copy).
+function displayCapabilityValue(value: boolean | number, t: I18nTranslate, locale: string): string {
+  if (typeof value === "number") return new Intl.NumberFormat(locale).format(value);
+  return value ? t("settings.models.yes") : t("settings.models.no");
+}
+
+function CapabilityApplyConfirmDialog({
+  onAccept,
+  onDecline,
+}: {
+  readonly onAccept: () => void;
+  readonly onDecline: () => void;
+}): ReactNode {
+  const t = useTranslate();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const decline = useEffectEvent(onDecline);
+  useDialogTabTrap(dialogRef);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (event.key === "Escape") decline();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return (): void => {
+      document.removeEventListener("keydown", onKeyDown);
+      if (opener?.isConnected === true) opener.focus();
+    };
+  }, []);
+  return (
+    <div className={editorStyles.confirmBackdrop}>
+      <div
+        ref={dialogRef}
+        className={editorStyles.confirmDialog}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="capability-apply-confirm-title"
+        aria-describedby="capability-apply-confirm-body"
+        tabIndex={-1}
+      >
+        <h4 className={editorStyles.confirmTitle} id="capability-apply-confirm-title">
+          {t("settings.models.applyVerifiedConfirmTitle")}
+        </h4>
+        <p className={editorStyles.confirmBody} id="capability-apply-confirm-body">
+          {t("settings.models.applyVerifiedConfirm")}
+        </p>
+        <div className={editorStyles.confirmActions}>
+          <Button onClick={onDecline}>{t("settings.models.applyVerifiedDecline")}</Button>
+          <Button variant="primary" onClick={onAccept}>
+            {t("settings.models.applyVerifiedAccept")}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function useApplyVerifiedCapabilities(
+  model: ModelCapability,
+  disagreements: readonly CapabilityDisagreement[],
+  observedGeneration: number,
+  onApplied: (model: ModelCapability, observedGeneration: number) => void,
+): {
+  readonly applying: boolean;
+  readonly applyError: string | undefined;
+  readonly apply: () => Promise<void>;
+} {
+  const t = useTranslate();
+  const [applying, setApplying] = useState(false);
+  const [applyError, setApplyError] = useState<string | undefined>();
+  const apply = async (): Promise<void> => {
+    setApplying(true);
+    setApplyError(undefined);
+    try {
+      const fields = Object.fromEntries(
+        disagreements.map(({ field, observed }) => [field, observed]),
+      ) as VerifiedGatewayCapabilityFields;
+      const response = await applyGatewayVerifiedCapabilities(model.id, fields);
+      onApplied(response.model, observedGeneration);
+    } catch (error) {
+      setApplyError(readinessErrorMessage(error, t));
+    } finally {
+      setApplying(false);
+    }
+  };
+  return { applying, applyError, apply };
+}
+
+function DisagreementLines({
+  disagreements,
+}: {
+  readonly disagreements: readonly CapabilityDisagreement[];
+}): ReactNode {
+  const t = useTranslate();
+  const locale = useLocale();
+  return disagreements.map(({ field, configured, observed }) => (
+    <div className={styles.cmpModelNoteLine} key={field}>
+      {t("settings.models.capabilityDifference", {
+        field: capabilityFieldLabel(field, t),
+        configured: displayCapabilityValue(configured, t, locale),
+        observed: displayCapabilityValue(observed, t, locale),
+      })}
+    </div>
+  ));
+}
+
+function CapabilityDisagreementActions({
+  model,
+  report,
+  observedGeneration,
+  onApplied,
+}: {
+  readonly model: ModelCapability;
+  readonly report: GatewayReadinessReport;
+  readonly observedGeneration: number;
+  readonly onApplied: (model: ModelCapability, observedGeneration: number) => void;
+}): ReactNode {
+  const t = useTranslate();
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const disagreements = capabilityDisagreements(model, report);
+  const { applying, applyError, apply } = useApplyVerifiedCapabilities(
+    model,
+    disagreements,
+    observedGeneration,
+    onApplied,
+  );
+  if (disagreements.length === 0) return null;
+  return (
+    <div className={styles.cmpModelNote} data-testid="capability-disagreements">
+      <div>{t("settings.models.capabilityDisagreement")}</div>
+      <DisagreementLines disagreements={disagreements} />
+      <div>
+        <Button size="sm" disabled={applying} onClick={() => setConfirmOpen(true)}>
+          {applying
+            ? t("settings.models.applyingVerified")
+            : t("settings.models.applyVerifiedValues")}
+        </Button>
+      </div>
+      {applyError === undefined ? null : (
+        <div role="alert">
+          {t("settings.models.applyVerifiedFailed")} {applyError}
+        </div>
+      )}
+      {confirmOpen ? (
+        <CapabilityApplyConfirmDialog
+          onAccept={() => {
+            setConfirmOpen(false);
+            void apply();
+          }}
+          onDecline={() => setConfirmOpen(false)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+// What Keiko learned about this deployment (#4351), shown so an operator can see it.
+function ReasoningOnToolTurnsNote({ model }: { readonly model: ModelCapability }): ReactNode {
+  const t = useTranslate();
+  if (model.reasoningOnToolTurns !== "detected") return null;
+  return (
+    <div className={styles.cmpModelRowNote}>
+      {t("settings.models.reasoningOnToolTurnsDetected")}
+    </div>
+  );
+}
+
+// The first probe issue and, for a model admitted with a limit, the closed tool-calling note.
+function ReadinessNotes({ report }: { readonly report: GatewayReadinessReport }): ReactNode {
+  const t = useTranslate();
+  const warning = firstActionableProbeMessage(report);
+  const toolNote = toolCallingNote(report, t);
+  const outcome = toolCallingOutcomeOf(report);
+  return (
+    <>
+      {warning === undefined ? null : <div className={styles.cmpModelNote}>{warning}</div>}
+      {toolNote === undefined ? null : (
+        <div
+          className={outcome === "called-unforced" ? styles.cmpModelNoteLine : styles.cmpModelNote}
+        >
+          {toolNote}
+        </div>
+      )}
+    </>
+  );
+}
+
+const FAILED_VERIFICATION: GatewayVerificationState = "failed";
+const PARTIAL_VERIFICATION: GatewayVerificationState = "partial";
+const VERIFIED_GATEWAY: GatewayVerificationState = "verified";
+
+/**
+ * F-01: the gateway summary is the panel's own verdict, and "connected" used to mean nothing more
+ * than "a config file parsed". The readiness runs this panel already performs are the only live
+ * evidence about the gateway, so the summary is derived from them: a probe that failed (or a run
+ * whose transport threw) demotes the summary, a passing one promotes it, and a gateway nobody has
+ * checked reads as unverified. The worst outcome across the checked models wins — one reachable
+ * model does not make a gateway whose other model just failed a healthy one.
+ */
+function gatewayVerificationFromRuns(
+  runs: Record<string, ReadinessRunState>,
+  models: readonly ModelCapability[],
+): GatewayVerificationState {
+  let best = gatewayVerificationFromServerObservations(models, runs);
+  for (const run of Object.values(runs)) {
+    const result = readinessResult(run);
+    // A deactivation that could not be recorded says nothing about the gateway, and a check that
+    // did not finish (timeout, unreachable, busy) is no verdict: neither may paint the gateway red.
+    if (isDeactivationPending(run) || chatReadinessInconclusive(run)) continue;
+    if (result?.status === "error") return FAILED_VERIFICATION;
+    if (result?.status !== "done") continue;
+    const state = gatewayVerificationFromProbeOutcome(result.report.overallStatus);
+    if (best === UNVERIFIED_GATEWAY) {
+      best = state;
+    } else if (state !== UNVERIFIED_GATEWAY) {
+      best = worseGatewayVerification(best, state);
+    }
+  }
+  return best;
+}
+
+function worseGatewayVerification(
+  left: GatewayVerificationState,
+  right: GatewayVerificationState,
+): GatewayVerificationState {
+  const severity: Readonly<Record<GatewayVerificationState, number>> = {
+    verified: 0,
+    unverified: 1,
+    partial: 2,
+    failed: 3,
+  };
+  return severity[left] >= severity[right] ? left : right;
+}
+
+function gatewayVerificationFromServerObservations(
+  models: readonly ModelCapability[],
+  runs: Record<string, ReadinessRunState>,
+): GatewayVerificationState {
+  let observed: GatewayVerificationState = UNVERIFIED_GATEWAY;
+  for (const model of models) {
+    const localResult = readinessResult(runs[model.id]);
+    if (!isConversationEligibleModel(model) || localResult !== undefined) {
+      continue;
+    }
+    if (model.conversationReady === false) return FAILED_VERIFICATION;
+    if (model.conversationReady === true) observed = VERIFIED_GATEWAY;
+  }
+  return observed;
+}
+
+function computeGatewayStatusLabel(
+  gatewayConfigured: boolean,
+  hasDiscoveredModels: boolean,
+  verification: GatewayVerificationState,
+  t: I18nTranslate,
+): string {
+  if (!gatewayConfigured) return t("settings.models.setupRequired");
+  if (gatewayVerificationContradictsReadiness(verification)) {
+    return t("settings.models.probeFailed");
+  }
+  // A gateway with no discovered models keeps saying so: there is nothing for a probe to confirm,
+  // and "configured" already withholds the connection claim (uiux-fix C286's distinction).
+  if (!hasDiscoveredModels) return t("settings.models.configured");
+  // "connected" is a claim about reaching the gateway, so only a passing probe earns it.
+  if (verification === UNVERIFIED_GATEWAY) return t("settings.models.configured");
+  return t("settings.models.connected");
+}
+
+// uiux-fix C286: with models discovered but zero conversation-eligible ones
+// (e.g. embedding/OCR-only gateways) the detail must not claim chat works.
+function computeGatewayStatusDetail(
+  gatewayConfigured: boolean,
+  hasDiscoveredModels: boolean,
+  chatCount: number,
+  verification: GatewayVerificationState,
+  t: I18nTranslate,
+): string {
+  if (!gatewayConfigured) return t("settings.models.detailSetup");
+  if (!hasDiscoveredModels) return t("settings.models.detailNoModels");
+  if (chatCount === 0) return t("settings.models.detailNoChat");
+  if (gatewayVerificationContradictsReadiness(verification)) {
+    return t("settings.models.detailProbeFailed");
+  }
+  if (verification === UNVERIFIED_GATEWAY) return t("settings.models.detailNotVerified");
+  return t("settings.models.detailReady");
+}
+
+// ─── Status: one glyph and one word per row, from the one severity mapping ───────────────────────
+
+type StatusTone = "ok" | "neutral" | "info" | "danger";
+
+interface RowStatus {
+  readonly tone: StatusTone;
+  readonly label: string;
+}
+
+const STATUS_GLYPH: Readonly<Record<StatusTone, (typeof Icons)[keyof typeof Icons]>> = {
+  ok: Icons.success,
+  neutral: Icons.clock,
+  info: Icons.info,
+  danger: Icons.error,
+};
+
+function StatusLabel({
+  status,
+  testId,
+  innerTestId,
+}: {
+  readonly status: RowStatus;
+  readonly testId?: string | undefined;
+  readonly innerTestId?: string | undefined;
+}): ReactNode {
+  const Glyph = status.tone === "info" ? Icons.regenerate : STATUS_GLYPH[status.tone];
+  return (
+    <span className={styles.cmpModelStatus} data-tone={status.tone} data-testid={testId}>
+      <Glyph size={15} />
+      <span data-testid={innerTestId}>{status.label}</span>
+    </span>
+  );
+}
+
+function gatewayStatus(
+  gatewayConfigured: boolean,
+  hasDiscoveredModels: boolean,
+  verification: GatewayVerificationState,
+  t: I18nTranslate,
+): RowStatus {
+  const label = computeGatewayStatusLabel(gatewayConfigured, hasDiscoveredModels, verification, t);
+  if (gatewayVerificationContradictsReadiness(verification)) return { tone: "danger", label };
+  if (verification === VERIFIED_GATEWAY || verification === PARTIAL_VERIFICATION) {
+    return { tone: "ok", label };
+  }
+  return { tone: "neutral", label };
+}
+
+function chatModelStatus(
+  model: ModelCapability,
+  readiness: ReadinessRunState | undefined,
+  t: I18nTranslate,
+): RowStatus {
+  // A known verdict stays on screen while a re-check runs; only a model without one says "Checking".
+  // A check that did not finish (timeout, busy gateway) is not a failure, and a deactivation whose
+  // record could not be written already took the model out of use: the details say what to retry.
+  if (isDeactivationPending(readiness)) {
+    return { tone: "neutral", label: t("settings.models.statusInactive") };
+  }
+  if (chatReadinessInconclusive(readiness)) {
+    return { tone: "neutral", label: t("settings.models.statusInconclusive") };
+  }
+  if (chatReadinessFailed(readiness, model.conversationReady)) {
+    return { tone: "danger", label: t("settings.models.statusCheckFailed") };
+  }
+  if (chatReadinessPassed(readiness, model.conversationReady)) {
+    return { tone: "ok", label: t("settings.models.statusActive") };
+  }
+  if (readiness?.status === "running") {
+    return { tone: "info", label: t("settings.models.statusChecking") };
+  }
+  return { tone: "neutral", label: t("settings.models.statusInactive") };
+}
+
+function otherModelStatus(
+  model: ModelCapability,
+  embeddingModelId: string | undefined,
+  t: I18nTranslate,
+): RowStatus {
+  if (model.kind === "embedding") {
+    return model.id === embeddingModelId
+      ? { tone: "ok", label: t("settings.models.statusInUse") }
+      : { tone: "neutral", label: t("settings.models.statusAvailable") };
+  }
+  if (isConfiguredVoiceProvider(model)) {
+    return voiceSetupIssue(model) === undefined
+      ? { tone: "ok", label: t("settings.models.statusReady") }
+      : { tone: "neutral", label: t("settings.models.statusNeedsSetup") };
+  }
+  return { tone: "neutral", label: t("settings.models.statusNotForChat") };
+}
+
+// ─── Meta line: what the model can do, in words ──────────────────────────────────────────────────
+
+function contextLabel(
+  model: ModelCapability,
+  t: I18nTranslate,
+  locale: string,
+): string | undefined {
+  if (model.contextWindowAssumed === true || model.contextWindow <= 0) return undefined;
+  const thousands = new Intl.NumberFormat(locale).format(Math.round(model.contextWindow / 1000));
+  return t("settings.models.metaContext", { count: thousands });
+}
+
+function chatMeta(model: ModelCapability, t: I18nTranslate, locale: string): string {
+  const parts: string[] = [];
+  if (model.toolCalling) parts.push(t("settings.models.metaTools"));
+  if (model.structuredOutput) parts.push(t("settings.models.metaStructured"));
+  if (model.supportsImageInput) parts.push(t("settings.models.metaImages"));
+  if (model.supportsDocumentInput) parts.push(t("settings.models.metaPdfs"));
+  const context = contextLabel(model, t, locale);
+  if (context !== undefined) parts.push(context);
+  if (!model.toolCalling) parts.push(t("settings.models.metaNoTools"));
+  return parts.join(" · ");
+}
+
+// Issue #1557 (AC4, ADR-0094 D5): what a configured voice provider offers, read only from enum and
+// boolean fields, never a base URL, credential or provider voice id.
+function voiceProviderAvailabilityLabel(model: ModelCapability, t: I18nTranslate): string {
+  const availability = describeVoiceProviderAvailability(model);
+  const capabilities: string[] = [];
+  if (availability.speechToText) {
+    capabilities.push(t("settings.models.voiceCapabilitySpeechToText"));
+  }
+  if (availability.speechOutput)
+    capabilities.push(t("settings.models.voiceCapabilitySpeechOutput"));
+  if (availability.realtimeVoice) {
+    capabilities.push(t("settings.models.voiceCapabilityRealtimeDialogue"));
+  }
+  const capabilityText =
+    capabilities.length > 0 ? capabilities.join(", ") : t("settings.models.voiceCapabilityVoice");
+  const personaText =
+    availability.personas.length > 0
+      ? t("settings.models.voicePersonas", { personas: availability.personas.join(", ") })
+      : "";
+  return t("settings.models.voiceProviderAvailable", {
+    capabilities: capabilityText,
+    personas: personaText,
+  });
+}
+
+function otherMeta(
+  model: ModelCapability,
+  embeddingModelId: string | undefined,
+  t: I18nTranslate,
+): string {
+  if (model.kind === "embedding") {
+    return model.id === embeddingModelId
+      ? t("settings.models.metaEmbeddingRole")
+      : t("settings.models.metaEmbeddingSpare");
+  }
+  if (isConfiguredVoiceProvider(model)) {
+    const issue = voiceSetupIssue(model);
+    return issue === undefined ? voiceProviderAvailabilityLabel(model, t) : t(issue);
+  }
+  if (model.kind === "ocr-vision") return t("settings.models.metaOcr");
+  return t("settings.models.metaNotChat");
+}
+
+const MODEL_GLYPH: Readonly<Record<ModelCapability["kind"], (typeof Icons)[keyof typeof Icons]>> = {
+  chat: Icons.llm,
+  embedding: Icons.embedding,
+  "ocr-vision": Icons.eye,
+  voice: Icons.mic,
+};
+
+// ─── Check details ───────────────────────────────────────────────────────────────────────────────
+
+const PROBE_LABEL_KEYS = {
+  chat: "settings.models.probeChat",
+  streaming: "settings.models.probeStreaming",
+  tool_calling: "settings.models.probeTools",
+  json_schema: "settings.models.probeJson",
+  embedding: "settings.models.probeEmbedding",
+  reranker: "settings.models.probeReranker",
+  reasoning: "settings.models.probeReasoning",
+  image_input: "settings.models.probeImage",
+  document_input: "settings.models.probePdf",
+  long_context: "settings.models.probeLongContext",
+} as const satisfies Readonly<Record<GatewayReadinessProbeResult["name"], string>>;
+
+function probeOutcome(probe: GatewayReadinessProbeResult, t: I18nTranslate): RowStatus {
+  const label = t(PROBE_LABEL_KEYS[probe.name]);
+  if (probe.status === "passed") return { tone: "ok", label };
+  if (probe.status === "skipped") {
+    return { tone: "neutral", label: t("settings.models.probeSkipped", { label }) };
+  }
+  if (probe.status === "unsupported") {
+    return { tone: "neutral", label: t("settings.models.probeUnsupported", { label }) };
+  }
+  // Only the chat answer decides whether a model works; its real failure reads like the row does.
+  // A missing extra (streaming, tools, …) stays a calm "not confirmed".
+  const tone = probe.name === "chat" && !isInconclusiveReadinessProbe(probe) ? "danger" : "neutral";
+  return { tone, label: t("settings.models.probeNotPassed", { label }) };
+}
+
+function CheckFooter({
+  model,
+  report,
+}: {
+  readonly model: ModelCapability;
+  readonly report: GatewayReadinessReport;
+}): ReactNode {
+  const t = useTranslate();
+  const locale = useLocale();
+  const parts = [
+    t("settings.models.checkedAt", { time: formatClockTime(report.checkedAt, locale, true) }),
+  ];
+  const tested = report.verifiedCapabilities.testedContextTokens;
+  if (tested !== undefined) {
+    parts.push(
+      t("settings.models.checkContext", { count: new Intl.NumberFormat(locale).format(tested) }),
+    );
+  }
+  parts.push(
+    t("settings.models.checkCostSpeed", {
+      cost: t(`settings.models.cost.${model.costClass}`),
+      speed: t(`settings.models.latency.${model.latencyClass}`),
+    }),
+  );
+  return <div className={styles.cmpModelNoteLine}>{parts.join(" · ")}</div>;
+}
+
+function CheckDetails({
+  model,
+  report,
+  observedGeneration,
+  onCapabilityApplied,
+}: {
+  readonly model: ModelCapability;
+  readonly report: GatewayReadinessReport;
+  readonly observedGeneration: number;
+  readonly onCapabilityApplied: (model: ModelCapability, observedGeneration: number) => void;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <div className={styles.cmpModelDetails} data-testid={`model-check-${model.id}`}>
+      <ul className={styles.cmpModelChecks} aria-label={t("settings.models.verifiedCapabilities")}>
+        {report.probes.map((probe) => (
+          <li key={probe.name}>
+            <StatusLabel status={probeOutcome(probe, t)} />
+          </li>
+        ))}
+      </ul>
+      <ReadinessNotes report={report} />
+      <CapabilityDisagreementActions
+        model={model}
+        report={report}
+        observedGeneration={observedGeneration}
+        onApplied={onCapabilityApplied}
+      />
+      <CheckFooter model={model} report={report} />
+    </div>
+  );
+}
+
+function CheckProgress({ deep }: { readonly deep: boolean }): ReactNode {
+  const t = useTranslate();
+  return (
+    <output className={styles.cmpModelDetails}>
+      {t("settings.models.checkingReadiness", {
+        mode: deep
+          ? t("settings.models.readinessModeDeep")
+          : t("settings.models.readinessModeBasic"),
+      })}
+    </output>
+  );
+}
+
+function ReadinessDetails(props: {
+  readonly model: ModelCapability;
+  readonly readiness: ReadinessRunState | undefined;
+  readonly observedGeneration: number;
+  readonly onCapabilityApplied: (model: ModelCapability, observedGeneration: number) => void;
+}): ReactNode {
+  const { readiness } = props;
+  if (readiness === undefined || readiness.status === "idle") return null;
+  if (readiness.status === "running") return <CheckProgress deep={readiness.deep} />;
+  if (readiness.status === "error") {
+    return (
+      <div className={styles.cmpModelDetails} role="alert">
+        {readiness.message}
+      </div>
+    );
+  }
+  return <CheckDetails {...props} report={readiness.report} />;
+}
+
+// ─── Row actions: one button of one width, everything else in the row menu ──────────────────────
+
+interface ChatRowHandlers {
+  readonly onRunReadiness: (modelId: string, deep: boolean) => void;
+  readonly onDeactivate: (modelId: string) => void;
+}
+
+function useReportCopy(): {
+  readonly status: string;
+  readonly failed: boolean;
+  readonly copy: (report: GatewayReadinessReport) => void;
+} {
+  const t = useTranslate();
+  const globalT = useGlobalTranslate();
+  const [status, setStatus] = useState("");
+  const [failed, setFailed] = useState(false);
+  const copy = (report: GatewayReadinessReport): void => {
+    copyTextToClipboard(formatGatewayReadinessReport(report, globalT)).then(
+      () => {
+        setFailed(false);
+        setStatus(t("settings.models.reportCopied"));
+      },
+      () => {
+        setFailed(true);
+        setStatus(t("settings.models.reportCopyFailed"));
+      },
+    );
+  };
+  return { status, failed, copy };
+}
+
+function chatMenuItems(
+  model: ModelCapability,
+  readiness: ReadinessRunState | undefined,
+  handlers: ChatRowHandlers,
+  copyReport: (report: GatewayReadinessReport) => void,
+  t: I18nTranslate,
+): readonly ActionsMenuItem[] {
+  const running = readiness?.status === "running";
+  const items: ActionsMenuItem[] = [];
+  if (!running) {
+    items.push({
+      key: "deep",
+      label: t("settings.models.deepProbes"),
+      onSelect: () => handlers.onRunReadiness(model.id, true),
+    });
+  }
+  const result = readinessResult(readiness);
+  if (result?.status === "done") {
+    items.push({
+      key: "copy",
+      label: t("settings.models.copyReport"),
+      onSelect: () => copyReport(result.report),
+    });
+  }
+  const activated = !running && chatReadinessPassed(readiness, model.conversationReady);
+  if (activated || isDeactivationPending(readiness)) {
+    items.push({
+      key: "deactivate",
+      label: t("settings.models.deactivate"),
+      testId: `model-deactivate-${model.id}`,
+      onSelect: () => handlers.onDeactivate(model.id),
+    });
+  }
+  return items;
+}
+
+function ChatRowActions({
+  model,
+  readiness,
+  handlers,
+}: {
+  readonly model: ModelCapability;
+  readonly readiness: ReadinessRunState | undefined;
+  readonly handlers: ChatRowHandlers;
+}): ReactNode {
+  const t = useTranslate();
+  const report = useReportCopy();
+  const running = readiness?.status === "running";
+  const activated = chatReadinessPassed(readiness, model.conversationReady);
+  const failed = chatReadinessFailed(readiness, model.conversationReady);
+  const items = chatMenuItems(model, readiness, handlers, report.copy, t);
+  return (
+    <div className={styles.cmpModelActions}>
+      <Button
+        size="sm"
+        aligned
+        variant={activated || failed ? "default" : "accent"}
+        disabled={running}
+        onClick={() => handlers.onRunReadiness(model.id, false)}
+      >
+        {activated || failed ? t("settings.models.runReadiness") : t("settings.models.activate")}
+      </Button>
+      <ActionsMenu
+        size="sm"
+        label={t("settings.models.moreActions", { model: model.id })}
+        items={items}
+        disabled={items.length === 0}
+        testId={`model-menu-${model.id}`}
+      />
+      <output
+        className="visually-hidden"
+        role={report.failed ? "alert" : undefined}
+        aria-live={report.failed ? undefined : "polite"}
+      >
+        {report.status}
+      </output>
+    </div>
+  );
+}
+
+// ─── Rows ────────────────────────────────────────────────────────────────────────────────────────
+
+interface ModelRowProps {
+  readonly model: ModelCapability;
+  readonly readiness: ReadinessRunState | undefined;
+  readonly observedGeneration: number;
+  readonly embeddingModelId: string | undefined;
+  readonly handlers: ChatRowHandlers;
+  readonly onCapabilityApplied: (model: ModelCapability, observedGeneration: number) => void;
+}
+
+function RowFrame({
+  glyph: Glyph,
+  name,
+  meta,
+  status,
+  actions,
+  testId,
+  innerTestId,
+  modelId,
+  children,
+}: {
+  readonly glyph: (typeof Icons)[keyof typeof Icons];
+  readonly name: string;
+  readonly meta: string;
+  readonly status: RowStatus;
+  readonly actions?: ReactNode;
+  readonly testId?: string;
+  readonly innerTestId?: string;
+  /** Names the model a row stands for, so tools can find the row without reading its text. */
+  readonly modelId?: string;
+  readonly children?: ReactNode;
+}): ReactNode {
+  return (
+    <li className={styles.cmpModelItem} data-model-row={modelId}>
+      <div className={styles.cmpModelRow}>
+        <span className={styles.cmpModelGlyph} aria-hidden="true">
+          <Glyph size={16} />
+        </span>
+        <div className={styles.cmpModelText}>
+          <div className={styles.cmpModelName}>{name}</div>
+          <div className={styles.cmpModelMeta}>{meta}</div>
+        </div>
+        <StatusLabel status={status} testId={testId} innerTestId={innerTestId} />
+        <div className={styles.cmpModelActions}>{actions}</div>
+      </div>
+      {children}
+    </li>
+  );
+}
+
+function ChatModelRow(props: ModelRowProps): ReactNode {
+  const { model, readiness, handlers } = props;
+  const t = useTranslate();
+  const locale = useLocale();
+  return (
+    <RowFrame
+      glyph={Icons.llm}
+      name={model.id}
+      meta={chatMeta(model, t, locale)}
+      status={chatModelStatus(model, readiness, t)}
+      testId={`model-status-${model.id}`}
+      modelId={model.id}
+      innerTestId="conv-elig-ok"
+      actions={<ChatRowActions model={model} readiness={readiness} handlers={handlers} />}
+    >
+      <ReasoningOnToolTurnsNote model={model} />
+      <ReadinessDetails
+        model={model}
+        readiness={readiness}
+        observedGeneration={props.observedGeneration}
+        onCapabilityApplied={props.onCapabilityApplied}
+      />
+    </RowFrame>
+  );
+}
+
+// Stable hooks for the status word of a non-chat row; they name the kind, not the colour.
+function otherStatusTestId(model: ModelCapability): string {
+  if (model.kind === "embedding") return "embedding-elig-ok";
+  if (isConfiguredVoiceProvider(model)) {
+    return voiceSetupIssue(model) === undefined ? "voice-elig-ok" : "voice-elig-setup";
+  }
+  return "conv-elig-no";
+}
+
+function OtherModelRow({
+  model,
+  embeddingModelId,
+}: Pick<ModelRowProps, "model" | "embeddingModelId">): ReactNode {
+  const t = useTranslate();
+  const voiceIssue = isConfiguredVoiceProvider(model) && voiceSetupIssue(model) !== undefined;
+  return (
+    <RowFrame
+      glyph={MODEL_GLYPH[model.kind]}
+      name={model.id}
+      meta={otherMeta(model, embeddingModelId, t)}
+      status={otherModelStatus(model, embeddingModelId, t)}
+      testId={`model-status-${model.id}`}
+      modelId={model.id}
+      innerTestId={otherStatusTestId(model)}
+      actions={
+        voiceIssue ? (
+          <Button size="sm" aligned onClick={requestGatewaySetup}>
+            {t("settings.models.configureAudio")}
+          </Button>
+        ) : null
+      }
+    />
+  );
+}
+
+// ─── Model list, grouped by kind ─────────────────────────────────────────────────────────────────
+
+interface ModelGroups {
+  readonly chat: readonly ModelCapability[];
+  readonly embedding: readonly ModelCapability[];
+  readonly other: readonly ModelCapability[];
+}
+
+function groupModels(models: readonly ModelCapability[]): ModelGroups {
+  return {
+    chat: models.filter((model) => isConversationEligibleModel(model)),
+    embedding: models.filter(
+      (model) => !isConversationEligibleModel(model) && model.kind === "embedding",
+    ),
+    other: models.filter(
+      (model) => !isConversationEligibleModel(model) && model.kind !== "embedding",
+    ),
+  };
+}
+
+function GroupHeading({ label }: { readonly label: string }): ReactNode {
+  return <li className={styles.cmpModelGroup}>{label}</li>;
+}
+
+interface ModelListProps extends Omit<ModelRowProps, "model" | "readiness"> {
+  readonly models: readonly ModelCapability[];
+  readonly readiness: Record<string, ReadinessRunState>;
+}
+
+function ModelList(props: ModelListProps): ReactNode {
+  const t = useTranslate();
+  const groups = groupModels(props.models);
+  return (
+    <ul className={styles.cmpModelList}>
+      {groups.chat.length > 0 ? (
+        <GroupHeading label={t("settings.models.groupChat", { count: groups.chat.length })} />
+      ) : null}
+      {groups.chat.map((model) => (
+        <ChatModelRow
+          key={model.id}
+          {...props}
+          model={model}
+          readiness={props.readiness[model.id]}
+        />
+      ))}
+      {groups.embedding.length > 0 ? (
+        <GroupHeading
+          label={t("settings.models.groupEmbedding", { count: groups.embedding.length })}
+        />
+      ) : null}
+      {groups.embedding.map((model) => (
+        <OtherModelRow key={model.id} model={model} embeddingModelId={props.embeddingModelId} />
+      ))}
+      {groups.other.length > 0 ? (
+        <GroupHeading label={t("settings.models.groupOther", { count: groups.other.length })} />
+      ) : null}
+      {groups.other.map((model) => (
+        <OtherModelRow key={model.id} model={model} embeddingModelId={props.embeddingModelId} />
+      ))}
+    </ul>
+  );
+}
+
+// ─── Sections ────────────────────────────────────────────────────────────────────────────────────
+
+function SectionHead({
+  id,
+  title,
+  description,
+  action,
+}: {
+  readonly id: string;
+  readonly title: string;
+  readonly description?: string;
+  readonly action?: ReactNode;
+}): ReactNode {
+  return (
+    <div className={styles.cmpSectionHead}>
+      <div>
+        <h3 className={styles.cmpSectionTitle} id={id}>
+          {title}
+        </h3>
+        {description === undefined ? null : <p className={styles.cmpSectionText}>{description}</p>}
+      </div>
+      {action}
+    </div>
+  );
+}
+
+function ConnectionSection({
+  models,
+  readiness,
+  onOpenSetup,
+}: {
+  readonly models: readonly ModelCapability[];
+  readonly readiness: Record<string, ReadinessRunState>;
+  readonly onOpenSetup: () => void;
+}): ReactNode {
+  const t = useTranslate();
+  const headingId = useId();
+  const chatCount = models.filter(isConversationEligibleModel).length;
+  const verification = gatewayVerificationFromRuns(readiness, models);
+  const detail = computeGatewayStatusDetail(true, models.length > 0, chatCount, verification, t);
+  return (
+    <section className={styles.cmpSection} aria-labelledby={headingId}>
+      <SectionHead id={headingId} title={t("settings.models.sectionConnection")} />
+      <ul className={styles.cmpModelList}>
+        <RowFrame
+          glyph={Icons.server}
+          name={t("settings.models.gatewayTitle")}
+          meta={t("settings.models.gatewayMeta", { count: models.length })}
+          status={gatewayStatus(true, models.length > 0, verification, t)}
+          testId="gateway-status"
+          actions={
+            <Button size="sm" aligned onClick={onOpenSetup}>
+              {t("settings.models.updateCredentials")}
+            </Button>
+          }
+        >
+          <p className={styles.cmpModelRowNote}>{detail}</p>
+        </RowFrame>
+      </ul>
+    </section>
+  );
+}
+
+function RoleRow({
+  glyph: Glyph,
+  name,
+  meta,
+  value,
+  testId,
+}: {
+  readonly glyph: (typeof Icons)[keyof typeof Icons];
+  readonly name: string;
+  readonly meta: string;
+  readonly value: string;
+  readonly testId: string;
+}): ReactNode {
+  return (
+    <li className={styles.cmpModelItem}>
+      <div className={`${styles.cmpModelRow} ${styles.cmpRoleRow}`}>
+        <span className={styles.cmpModelGlyph} aria-hidden="true">
+          <Glyph size={16} />
+        </span>
+        <div className={styles.cmpModelText}>
+          <div className={styles.cmpModelName}>{name}</div>
+          <div className={styles.cmpModelMeta}>{meta}</div>
+        </div>
+        <span className={styles.cmpRoleValue} data-testid={testId}>
+          {value}
+        </span>
+      </div>
+    </li>
+  );
+}
+
+function RolesSection({
+  embeddingModelId,
+  config,
+}: {
+  readonly embeddingModelId: string | undefined;
+  readonly config: SafeGatewayConfig | null;
+}): ReactNode {
+  const t = useTranslate();
+  const headingId = useId();
+  const rerankerModelId = config?.reranker?.modelId;
+  return (
+    <section className={styles.cmpSection} aria-labelledby={headingId}>
+      <SectionHead
+        id={headingId}
+        title={t("settings.models.sectionRoles")}
+        description={t("settings.models.sectionRolesHint")}
+      />
+      <ul className={styles.cmpModelList}>
+        <RoleRow
+          glyph={Icons.llm}
+          name={t("settings.models.roleChat")}
+          meta={t("settings.models.roleChatHint")}
+          value={t("settings.models.roleChatValue")}
+          testId="model-role-chat"
+        />
+        <RoleRow
+          glyph={Icons.embedding}
+          name={t("settings.models.roleEmbedding")}
+          meta={t("settings.models.roleEmbeddingHint")}
+          value={embeddingModelId ?? t("settings.models.roleNone")}
+          testId="model-role-embedding"
+        />
+        <RoleRow
+          glyph={Icons.filter}
+          name={t("settings.models.roleReranker")}
+          meta={
+            rerankerModelId === undefined
+              ? t("settings.models.roleRerankerOffHint")
+              : t("settings.models.roleRerankerHint")
+          }
+          value={rerankerModelId ?? t("settings.models.roleOff")}
+          testId="model-role-reranker"
+        />
+      </ul>
+    </section>
+  );
+}
+
+function ActivateAllButton({
+  models,
+  readiness,
+  onActivateAll,
+}: {
+  readonly models: readonly ModelCapability[];
+  readonly readiness: Record<string, ReadinessRunState>;
+  readonly onActivateAll: (modelIds: readonly string[]) => void;
+}): ReactNode {
+  const t = useTranslate();
+  const inactive = inactiveChatModelIds(models, readiness);
+  if (inactive.length < 2) return null;
+  return (
+    <Button size="sm" data-testid="model-activation-bar" onClick={() => onActivateAll(inactive)}>
+      {t("settings.models.activateAll", { count: inactive.length })}
+    </Button>
+  );
+}
+
+// ─── The tab ─────────────────────────────────────────────────────────────────────────────────────
+
+export interface ModelsTabContentProps {
+  readonly gatewayConfigured: boolean;
+  readonly models: readonly ModelCapability[];
+  readonly embeddingModelId: string | undefined;
+  readonly modelError: string | undefined;
+  readonly loadingModels: boolean;
+  readonly readiness: Record<string, ReadinessRunState>;
+  readonly configGeneration: number;
+  readonly config: SafeGatewayConfig | null;
+  readonly onOpenSetup: () => void;
+  readonly onRetry: () => void;
+  readonly onRunReadiness: (modelId: string, deep: boolean) => void;
+  readonly onActivateAll: (modelIds: readonly string[]) => void;
+  readonly onDeactivate: (modelId: string) => void;
+  readonly onCapabilityApplied: (model: ModelCapability, observedGeneration: number) => void;
+}
+
+function LoadError({
+  message,
+  onRetry,
+}: {
+  readonly message: string;
+  readonly onRetry: () => void;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <div className={styles.cmpLoadError} role="alert">
+      <Icons.error size={16} aria-hidden="true" />
+      <span>{message}</span>
+      <Button size="sm" onClick={onRetry}>
+        {t("settings.models.retry")}
+      </Button>
+    </div>
+  );
+}
+
+function ModelsSection(props: ModelsTabContentProps): ReactNode {
+  const t = useTranslate();
+  const headingId = useId();
+  const body =
+    props.models.length === 0 ? (
+      <output className={styles.cmpModelEmpty}>
+        {props.loadingModels ? t("settings.models.loading") : t("settings.models.emptyConfigured")}
+      </output>
+    ) : (
+      <ModelList
+        models={props.models}
+        readiness={props.readiness}
+        observedGeneration={props.configGeneration}
+        embeddingModelId={props.embeddingModelId}
+        handlers={{ onRunReadiness: props.onRunReadiness, onDeactivate: props.onDeactivate }}
+        onCapabilityApplied={props.onCapabilityApplied}
+      />
+    );
+  return (
+    <section className={styles.cmpSection} aria-labelledby={headingId}>
+      <SectionHead
+        id={headingId}
+        title={t("settings.models.sectionModels")}
+        description={t("settings.models.activationHint")}
+        action={
+          <ActivateAllButton
+            models={props.models}
+            readiness={props.readiness}
+            onActivateAll={props.onActivateAll}
+          />
+        }
+      />
+      {body}
+    </section>
+  );
+}
+
+export function ModelsTabContent(props: ModelsTabContentProps): ReactNode {
+  const t = useTranslate();
+  const error =
+    props.modelError === undefined ? null : (
+      <LoadError message={props.modelError} onRetry={props.onRetry} />
+    );
+  // Until the first load answers, nothing is known: no setup hint for a gateway that may exist.
+  if (!props.gatewayConfigured && props.loadingModels && props.modelError === undefined) {
+    return (
+      <div className={styles.cmpModelSettings}>
+        <output className={styles.cmpModelEmpty}>{t("settings.models.loading")}</output>
+      </div>
+    );
+  }
+  if (!props.gatewayConfigured) {
+    return (
+      <div className={styles.cmpModelSettings}>
+        {error}
+        <SetupHint
+          mark="model"
+          flush
+          title={t("settings.models.hintConnectTitle")}
+          body={t("settings.models.hintConnectBody")}
+          testId="models-connect-hint"
+          actions={[
+            {
+              label: t("settings.models.connectGateway"),
+              primary: true,
+              onSelect: props.onOpenSetup,
+            },
+          ]}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className={styles.cmpModelSettings}>
+      {error}
+      <ConnectionSection
+        models={props.models}
+        readiness={props.readiness}
+        onOpenSetup={props.onOpenSetup}
+      />
+      <RolesSection embeddingModelId={props.embeddingModelId} config={props.config} />
+      <ModelsSection {...props} />
+    </div>
+  );
+}

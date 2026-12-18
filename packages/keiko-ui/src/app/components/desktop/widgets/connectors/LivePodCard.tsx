@@ -16,7 +16,7 @@ import type {
 } from "@/lib/atlassian-connectors-api";
 import { JiraPodWorkspaceAction } from "../cards/JiraPodWorkspaceAction";
 import { verifyStatusCopyKey, verifyStatusLabelKey, verifyStatusTone } from "./connector-labels";
-import { PodActionsMenu, type PodMenuItem } from "./PodActionsMenu";
+import { ActionsMenu, type ActionsMenuItem } from "../shared/ActionsMenu";
 import type { CardController } from "./useConnectorCard";
 import styles from "./connectors.module.css";
 
@@ -159,9 +159,9 @@ function repairAction(state: LivePodState): "verify" | "refresh" | undefined {
 function useMenuItems(
   ctrl: CardController,
   repair: "verify" | "refresh" | undefined,
-): PodMenuItem[] {
+): ActionsMenuItem[] {
   const t = useTranslate();
-  const items: PodMenuItem[] = [];
+  const items: ActionsMenuItem[] = [];
   if (repair !== "verify") {
     items.push({
       key: "verify",
@@ -232,7 +232,7 @@ export function LivePodActions({
           )}
         </button>
       )}
-      <PodActionsMenu
+      <ActionsMenu
         label={t("atlassianConnectors.live.more", { name: connector.displayName })}
         items={items}
         disabled={ctrl.busy}

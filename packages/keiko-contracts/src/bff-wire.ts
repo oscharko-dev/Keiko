@@ -2057,6 +2057,8 @@ export interface SafeRerankerConfig {
 /** Credential-free model metadata and the startup observation already in progress. */
 export interface GatewayModelsResponseWire {
   readonly models: ModelCapability[];
+  /** The embedding model every Knowledge Pod, repository search and memory binds (#4821). */
+  readonly embeddingModelId?: string;
   readonly startupReadinessPending?: true;
 }
 

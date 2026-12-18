@@ -564,6 +564,44 @@ export const Icons = {
       <circle cx="12" cy="12" r="2.8" />
     </Ico>
   ),
+  /* Lift: status and model-role glyphs from design/lift-glyphs.js (Settings → Models). */
+  success: (p: IcoProps): ReactNode => (
+    <Ico {...p}>
+      <path d="M14.51 3.78 A8.6 8.6 0 1 1 9.49 3.78" />
+      <path d="M8.1 12.2 l2.6 2.6 L16 9.2" />
+    </Ico>
+  ),
+  error: (p: IcoProps): ReactNode => (
+    <Ico {...p}>
+      <path d="M14.51 3.78 A8.6 8.6 0 1 1 9.49 3.78" />
+      <path d="M9 9 L15 15" />
+      <path d="M15 9 L9 15" />
+    </Ico>
+  ),
+  clock: (p: IcoProps): ReactNode => (
+    <Ico {...p}>
+      <path d="M13.84 4.01 A8.2 8.2 0 1 1 10.16 4.01" />
+      <path d="M12 7.4 V12 L15.4 13.8" />
+    </Ico>
+  ),
+  llm: (p: IcoProps): ReactNode => (
+    <Ico {...p}>
+      <path d="M13.50 4.50 H17.30 A3.2 3.2 0 0 1 20.50 7.70 V13.30 A3.2 3.2 0 0 1 17.30 16.50 H6.70 A3.2 3.2 0 0 1 3.50 13.30 V7.70 A3.2 3.2 0 0 1 6.70 4.50 H10.50" />
+      <path d="M8.4 16.5 L6.3 19.8 L11.1 16.5" />
+      <path d="M 12.00 7.10 L 12.81 9.39 L 15.10 10.20 L 12.81 11.01 L 12.00 13.30 L 11.19 11.01 L 8.90 10.20 L 11.19 9.39 Z" />
+    </Ico>
+  ),
+  embedding: (p: IcoProps): ReactNode => (
+    <Ico {...p}>
+      <path d="M4.8 19.2 L12 12" />
+      <path d="M11.2 15.0 L12 12 L9.0 12.8" />
+      <circle cx="12" cy="12" r="1.5" />
+      <circle cx="8.3" cy="6.8" r="1.4" />
+      <circle cx="15.7" cy="7.8" r="1.4" />
+      <circle cx="16.6" cy="14.6" r="1.4" />
+    </Ico>
+  ),
+  filter: (p: IcoProps): ReactNode => <Ico {...p} d="M4.5 6 H19.5 L14 13 V18.5 L10 16.5 V13 Z" />,
 } as const;
 
 export type IconName = keyof typeof Icons;
