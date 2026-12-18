@@ -21,17 +21,18 @@ function deps(overrides: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
 }
 
 describe("memory category denylist provisioning", () => {
-  it("provisions the health-data and identifiable-third-party defaults", () => {
+  // Owner decisions 33 and 34 (#4205, 2026-12-17): Keiko ships no built-in health or third-party
+  // phrase categories; only a deployment's own configured categories refuse a body.
+  it("ships no built-in denied categories", () => {
     const policy = memoryCapturePolicyForDeps(deps());
-    expect(memoryTextSecretEgressRejectionReason("The medical record changed.", policy)).toBe(
-      "denied-category",
-    );
-    expect(memoryTextSecretEgressRejectionReason("My colleague is moving teams.", policy)).toBe(
-      "denied-category",
-    );
+    expect(policy.deniedCategoryMatchers).toBeUndefined();
+    expect(memoryTextSecretEgressRejectionReason("The medical record changed.", policy)).toBeNull();
+    expect(
+      memoryTextSecretEgressRejectionReason("My colleague is moving teams.", policy),
+    ).toBeNull();
   });
 
-  it("adds a deployment-specific category alongside the built-in defaults, never replacing them", () => {
+  it("applies a deployment's own configured category", () => {
     const memoryDeniedCategoryMatchers = [
       { category: "deployment-specific", matchers: [/\brestricted fixture category\b/iu] },
     ];
@@ -39,29 +40,8 @@ describe("memory category denylist provisioning", () => {
     expect(
       memoryTextSecretEgressRejectionReason("A restricted fixture category is present.", policy),
     ).toBe("denied-category");
-    // The built-in health-data and identifiable-third-party protections must survive a partial
-    // deployment override — an operator adding one custom category never silently drops them.
-    expect(memoryTextSecretEgressRejectionReason("The medical record changed.", policy)).toBe(
-      "denied-category",
-    );
-    expect(memoryTextSecretEgressRejectionReason("My colleague is moving teams.", policy)).toBe(
-      "denied-category",
-    );
-  });
-
-  it("lets a deployment override a specific built-in category by reusing its category name", () => {
-    const memoryDeniedCategoryMatchers = [
-      { category: "health-data", matchers: [/\bcustom health marker\b/iu] },
-    ];
-    const policy = memoryCapturePolicyForDeps(deps({ memoryDeniedCategoryMatchers }));
-    expect(memoryTextSecretEgressRejectionReason("A custom health marker was noted.", policy)).toBe(
-      "denied-category",
-    );
-    // The default health-data matchers are superseded by the same-named deployment entry...
-    expect(memoryTextSecretEgressRejectionReason("The medical record changed.", policy)).toBeNull();
-    // ...while the untouched identifiable-third-party default is unaffected.
-    expect(memoryTextSecretEgressRejectionReason("My colleague is moving teams.", policy)).toBe(
-      "denied-category",
-    );
+    expect(
+      memoryTextSecretEgressRejectionReason("My colleague is moving teams.", policy),
+    ).toBeNull();
   });
 });

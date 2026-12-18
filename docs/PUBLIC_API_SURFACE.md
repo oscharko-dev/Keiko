@@ -1,4 +1,4 @@
-# Public API surface — 1.5.17
+# Public API surface — 1.5.18
 
 This document summarizes the current approved customer-facing surface for
 `@oscharko-dev/keiko`. It is current-state only: the heading names the product version whose surface
@@ -112,6 +112,8 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 
 ## Stability notes
 
+- 1.5.18: CLI entrypoints are unchanged. `@oscharko-dev/keiko-contracts` adds
+  `CODING_APP_SESSION_PAIRING_MAX_AGE_MS`, the shared bound of a launcher pairing link (#4801).
 - 1.5.17: CLI entrypoints and root exports are unchanged. The Coding runtime failure codes in
   `@oscharko-dev/keiko-contracts` gain `runtime-path-lookup-denied` (#4774).
 - 1.5.16: CLI entrypoints are unchanged. The root barrel only adds exports: the document port of the

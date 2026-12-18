@@ -161,7 +161,10 @@ describe("tryExtractRemember", () => {
   });
 
   it("flips requiresApproval=true when body classifies as confidential", () => {
-    const outcome = tryExtractRemember("remember that internal: deploy at midnight", ctx());
+    const outcome = tryExtractRemember(
+      "remember that my IBAN is DE89 3704 0044 0532 0130 00",
+      ctx(),
+    );
     expect(outcome?.kind).toBe("candidate");
     if (outcome?.kind !== "candidate") return;
     expect(outcome.proposal.provenance.sensitivity).toBe("confidential");

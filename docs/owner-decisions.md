@@ -406,6 +406,11 @@ Coding runs read project memory without asking. Switching **Allow memory** on in
 window is the one decision that opens it; Chat keeps its additional per-chat opt-in. Stored memories
 are kept while memory is off. The server decides this once, in `memory-enablement.ts`.
 
+Since 1.5.18 the interface offers no way to switch memory on. While it is off, no MemoriaViva entry
+point is shown: not the rail button, the Chat controls or the command. Someone whose memory is on
+keeps them, to see, correct and delete what is stored and to switch memory off. The server route
+stays for tests and labs. `useMemoryAllowed` in `keiko-ui` is the one place that decides this.
+
 ## Keiko answers in the language of the question (2026-12-17)
 
 Chat answers in the language of the person's question; before, the Chat prompt asked for German. An

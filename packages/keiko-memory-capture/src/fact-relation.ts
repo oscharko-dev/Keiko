@@ -17,9 +17,9 @@ import {
   isNumberWord,
   isPredicateWord,
   isSingleValuePredicate,
-  sameFactWord,
   spansPredicateClasses,
 } from "./fact-text.js";
+import { sameFactWord } from "./words.js";
 
 export const FACT_RELATION_LABELS = ["new", "same", "update", "contradiction"] as const;
 

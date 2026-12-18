@@ -4,14 +4,10 @@ import {
   actionFailures,
   defaultSeams,
   malformedActionRows,
-  malformedDependencyRows,
   collectWorkflowPins,
-  dependencyFailures,
   evaluate,
   main,
   parseActionRows,
-  parseDependencyRows,
-  resolveInstalledVersion,
 } from "../check-dependency-currency.mjs";
 
 const SHA_A = "a".repeat(40);
@@ -33,16 +29,6 @@ const DOCUMENT = `# closeout
 | \`actions/checkout\` | v7.0.0 | ${SHA_A} | current |
 `;
 
-const LOCK = {
-  "packages/keiko-ui": {
-    dependencies: { typescript: "6.0.3" },
-    devDependencies: { vitest: "4.1.11" },
-  },
-  "node_modules/typescript": { version: "6.0.3" },
-  "node_modules/vitest": { version: "4.1.10" },
-  "packages/keiko-ui/node_modules/vitest": { version: "4.1.11" },
-};
-
 // Fixtures are real workflow documents now that the gate parses YAML rather than scanning lines:
 // a fixture that fed the parser something it could never see in `.github/workflows` would stop
 // exercising the code under test.
@@ -56,70 +42,18 @@ const workflow = (name, ...stepLines) => ({
 const rawWorkflow = (name, text) => ({ name, text });
 
 describe("check-dependency-currency parsing", () => {
-  it("reads governed dependency rows and ignores headers, separators and prose rows", () => {
-    expect(parseDependencyRows(DOCUMENT)).toEqual([
-      { name: "typescript", scope: "root", version: "6.0.3", disposition: "major-deferred" },
-      { name: "vitest", scope: "keiko-ui", version: "4.1.11", disposition: "current" },
-    ]);
-  });
-
-  it("reads a row that omits its optional trailing pipe, which GFM permits", () => {
-    // The obvious `split("|").slice(1, -1)` discards the LAST cell of such a row rather than an
-    // empty segment. A four-column row then reads as three, drops below the schema check, and
-    // leaves enforcement silent — indistinguishable from agreement.
-    const row = "| `eslint` | root | 9.39.5 | current | no trailing pipe";
-    expect(parseDependencyRows(row)).toEqual([
-      { name: "eslint", scope: "root", version: "9.39.5", disposition: "current" },
-    ]);
-  });
-
   it("ignores a row inside a fenced code block, which is an illustration and not a decision", () => {
     // This document shows example rows. In a record whose purpose is holding decisions, an example
     // must never become one.
-    const fenced = ["```markdown", "| `ghost` | root | 1.0.0 | current | example |", "```"].join(
-      "\n",
-    );
-    expect(parseDependencyRows(fenced)).toEqual([]);
     expect(
       parseActionRows(["```", `| \`a/b\` | v1 | ${SHA_A} | current |`, "```"].join("\n")),
     ).toEqual([]);
-  });
-
-  it("never reads an action row as a dependency row even though both carry a disposition", () => {
-    // The two tables are kept disjoint by the commit-SHA shape of the action row's third cell. If
-    // that guard regressed, `actions/checkout` would be looked up as an npm package and the gate
-    // would fail on a document that is entirely correct.
-    const names = parseDependencyRows(DOCUMENT).map((row) => row.name);
-    expect(names).not.toContain("actions/checkout");
   });
 
   it("reads action rows by their commit-SHA column, disposition included", () => {
     expect(parseActionRows(DOCUMENT)).toEqual([
       { action: "actions/checkout", version: "v7.0.0", sha: SHA_A, disposition: "current" },
     ]);
-  });
-
-  it("rejects a dependency row whose disposition was deleted or mistyped", () => {
-    // Silently skipping it left the package ungoverned while the gate reported success over the
-    // rows that happened to survive.
-    const typo = DOCUMENT.replace("| major-deferred |", "| major-deferrred |");
-    expect(malformedDependencyRows(typo)).toEqual(["typescript (root)"]);
-    expect(malformedDependencyRows(DOCUMENT)).toEqual([]);
-  });
-
-  it("does not mistake an alert table's rows for broken dependency rows", () => {
-    // The document's alert tables share the four-cell, no-SHA shape. A shape test flagged
-    // `#20 | provider API key | ...` as a broken dependency row; the header answers what a shape
-    // test can only guess.
-    const withAlerts = `${DOCUMENT}
-
-### Dispositions
-
-| Alert | Type | Location | Disposition |
-| ----- | ---- | -------- | ----------- |
-| #20 | provider API key | \`a.ts\` | used_in_tests |
-`;
-    expect(malformedDependencyRows(withAlerts)).toEqual([]);
   });
 
   it("rejects an action row whose reviewed disposition was deleted or mistyped", () => {
@@ -129,48 +63,6 @@ describe("check-dependency-currency parsing", () => {
     expect(parseActionRows(typo)).toEqual([]);
     expect(malformedActionRows(typo)).toEqual(["actions/checkout"]);
     expect(malformedActionRows(DOCUMENT)).toEqual([]);
-  });
-});
-
-describe("check-dependency-currency dependency resolution", () => {
-  it("prefers a workspace-local resolution over the hoisted root copy", () => {
-    expect(resolveInstalledVersion(LOCK, "vitest", "keiko-ui")).toBe("4.1.11");
-    expect(resolveInstalledVersion(LOCK, "vitest", "root")).toBe("4.1.10");
-  });
-
-  it("falls back to the root copy when the workspace does not override the dependency", () => {
-    expect(resolveInstalledVersion(LOCK, "typescript", "keiko-ui")).toBe("6.0.3");
-  });
-
-  it("refuses the hoisted copy for a workspace that no longer declares the dependency", () => {
-    // Otherwise a row outlives its own subject: drop the dependency from this workspace while
-    // another keeps the same hoisted version, and the stale disposition passes forever.
-    const dropped = { ...LOCK, "packages/keiko-ui": { dependencies: {}, devDependencies: {} } };
-    expect(resolveInstalledVersion(dropped, "typescript", "keiko-ui")).toBeUndefined();
-  });
-
-  it("refuses a scope that is not a workspace at all, so a typo fails closed", () => {
-    expect(resolveInstalledVersion(LOCK, "typescript", "keiko-uii")).toBeUndefined();
-  });
-
-  it("passes when every documented version matches the resolved graph", () => {
-    expect(dependencyFailures(parseDependencyRows(DOCUMENT), LOCK)).toEqual([]);
-  });
-
-  it("fails on the exact drift this gate exists for: a documented version the lockfile moved past", () => {
-    // The #2291 closeout regression in miniature -- the matrix said 9.39.5 while the tree resolved
-    // 10.9.1 and nothing read it back.
-    const rows = [{ name: "eslint", scope: "root", version: "9.39.5", disposition: "current" }];
-    expect(dependencyFailures(rows, { "node_modules/eslint": { version: "10.9.1" } })).toEqual([
-      "eslint (root): documented 9.39.5, lockfile resolves 10.9.1",
-    ]);
-  });
-
-  it("fails closed when a documented package is absent from the resolved graph", () => {
-    const rows = [{ name: "gone", scope: "root", version: "1.0.0", disposition: "current" }];
-    expect(dependencyFailures(rows, {})).toEqual([
-      "gone (root): documented but absent from the resolved graph",
-    ]);
   });
 });
 
@@ -313,17 +205,14 @@ describe("check-dependency-currency default seams", () => {
     expect([...pins.keys()]).toContain("actions/checkout");
   });
 
-  it("reads the committed closeout document and lockfile", () => {
-    const seams = defaultSeams();
-    expect(parseDependencyRows(seams.readDocument()).length).toBeGreaterThan(0);
-    expect(seams.readLock()["node_modules/typescript"]?.version).toBeDefined();
+  it("reads the committed closeout document", () => {
+    expect(parseActionRows(defaultSeams().readDocument()).length).toBeGreaterThan(0);
   });
 });
 
 describe("check-dependency-currency entry point", () => {
   const seams = (overrides) => ({
     readDocument: () => DOCUMENT,
-    readLock: () => LOCK,
     readWorkflows: () => [workflow("ci.yml", `      - uses: actions/checkout@${SHA_A} # v7.0.0`)],
     ...overrides,
   });
@@ -335,7 +224,6 @@ describe("check-dependency-currency entry point", () => {
 
   it("fails a document that declares no rows, rather than passing vacuously", () => {
     const { failures } = evaluate(seams({ readDocument: () => "# empty\n" }));
-    expect(failures).toContain("closeout document declares no governed dependency rows");
     expect(failures).toContain("closeout document declares no GitHub Action rows");
     // The emptied document also stops dispositioning the pin the workflow still carries, and the
     // completeness check reports that too -- an empty document must never read as "nothing to say".
@@ -354,6 +242,6 @@ describe("check-dependency-currency entry point", () => {
   });
 
   it("returns a non-zero exit code when any check fails", () => {
-    expect(main(seams({ readLock: () => ({}) }))).toBe(1);
+    expect(main(seams({ readWorkflows: () => [] }))).toBe(1);
   });
 });

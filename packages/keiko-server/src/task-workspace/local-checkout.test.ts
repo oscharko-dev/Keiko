@@ -2,7 +2,7 @@ import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { isClientDiagnosticIngestRequest } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import type { WorkspaceLifecycleEvidenceRecord } from "./evidence.js";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import {
   chmodSync,
   mkdirSync,
@@ -44,7 +44,7 @@ import type { WorkspaceLifecycleService } from "./types.js";
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
-  return { ...actual, execFileSync: vi.fn(actual.execFileSync) };
+  return { ...actual, execFile: vi.fn(actual.execFile), execFileSync: vi.fn(actual.execFileSync) };
 });
 
 let root: string;
@@ -451,6 +451,84 @@ describe("local checkout selection", () => {
     expect(service.getActive()).toBeUndefined();
     expect(service.activeWorkspaceId()).toBeUndefined();
     expect(service.activeRepositoryRoot()).toBeUndefined();
+  });
+
+  it("selects a checkout whose Git answers slower than five seconds", async () => {
+    const { execFileSync: runGit } =
+      await vi.importActual<typeof import("node:child_process")>("node:child_process");
+    const service = fixture();
+    const slowestAnswerMs = 6_000;
+    const mock = vi.mocked(execFileSync);
+    mock.mockImplementation((...args) => {
+      const limit = args[2]?.timeout ?? 0;
+      if (limit > 0 && limit < slowestAnswerMs)
+        throw Object.assign(new Error("spawnSync git ETIMEDOUT"), { code: "ETIMEDOUT" });
+      return runGit(...args);
+    });
+    try {
+      service.selectLocal({ root, branch: "feature", requestedBy: "test" });
+      expect(git("branch", "--show-current")).toBe("feature");
+    } finally {
+      mock.mockImplementation(runGit);
+    }
+  });
+
+  it("waits for the first Git start without blocking and leaves Git's own errors to the selection", async () => {
+    const service = fixture();
+    const blocking = vi.mocked(execFileSync);
+    blocking.mockClear();
+    await expect(service.prepareLocalSelection?.(root)).resolves.toBeUndefined();
+    const plainFolder = mkdtempSync(join(tmpdir(), "keiko plain folder-"));
+    try {
+      await expect(service.prepareLocalSelection?.(plainFolder)).resolves.toBeUndefined();
+    } finally {
+      rmSync(plainFolder, { recursive: true, force: true });
+    }
+    expect(vi.mocked(execFile)).toHaveBeenCalledTimes(2);
+    expect(blocking).not.toHaveBeenCalled();
+  });
+
+  it("refuses a Git that never answers and names the timeout as its cause", async () => {
+    const killed = Object.assign(new Error("Command failed"), { killed: true, signal: "SIGKILL" });
+    vi.mocked(execFile).mockImplementationOnce(((...args: readonly unknown[]) => {
+      const options = args[2] as { readonly timeout?: number };
+      expect(options.timeout).toBeGreaterThan(0);
+      (args[3] as (error: Error) => void)(killed);
+    }) as unknown as typeof execFile);
+    await expect(fixture().prepareLocalSelection?.(root)).rejects.toMatchObject({
+      code: "REPOSITORY_UNREACHABLE",
+      message: "Git did not answer in time.",
+      cause: { name: "GitTimeoutError", cause: killed },
+    });
+  });
+
+  it("logs a selection whose Git read expired as a timeout", async () => {
+    const { execFileSync: runGit } =
+      await vi.importActual<typeof import("node:child_process")>("node:child_process");
+    const activityLog = createBufferedServerLogSink();
+    const service = fixture(activityLog);
+    const mock = vi.mocked(execFileSync);
+    mock.mockImplementation(() => {
+      throw Object.assign(new Error("spawnSync git ETIMEDOUT"), { code: "ETIMEDOUT" });
+    });
+    try {
+      expect(() =>
+        service.selectLocal({
+          root,
+          branch: "main",
+          requestedBy: "test",
+          correlationId: "slow-git",
+        }),
+      ).toThrow(expect.objectContaining({ code: "REPOSITORY_UNREACHABLE" }) as Error);
+    } finally {
+      mock.mockImplementation(runGit);
+    }
+    const failure = activityLog.events.find((event) => event.correlationId === "slow-git");
+    expect(failure).toMatchObject({
+      op: "task-workspace.lifecycle",
+      errorKind: "unavailable",
+      extra: { failureKind: "REPOSITORY_UNREACHABLE", causeChain: ["GitTimeoutError", "Error"] },
+    });
   });
 
   it("deduplicates a missing checkout while retaining the first correlated failure", () => {

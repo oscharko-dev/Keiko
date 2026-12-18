@@ -26,6 +26,7 @@ import type { UiHandlerDeps } from "../deps.js";
 import type {
   CodingAppSessionAnswerRequest,
   CodingAppSessionChannel,
+  CodingAppSessionPairDenialReason,
   CodingAppSessionToolDetailRequest,
 } from "./sessionChannel.js";
 import {
@@ -61,6 +62,7 @@ import {
   resolveCodingAppSessionDenialWindows,
   type LocalSessionDenialReason,
   type LocalSessionDenialSummary,
+  type PairingDenialSummary,
 } from "./denialWindows.js";
 import {
   APP_SESSION_ACTIVE_COOKIE_COUNT,
@@ -300,6 +302,35 @@ const LOCAL_SESSION_DENIED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+// One closed count per pairing denial reason (#4801): why a browser stayed unpaired (a link that
+// arrived after its window, a replay, a foreign claim) without one line per caller-controlled request.
+const PAIRING_DENIED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "coding-app-session.pairing.denied",
+  category: "http",
+  owner: "keiko-server",
+  emitter: "coding-app-session.codingAppSessionRoutes.writePairingDenial",
+  fields: {
+    count: DENIAL_REASON_COUNT,
+    windowClosed: WINDOW_CLOSED_FLAG,
+    malformedCount: DENIAL_REASON_COUNT,
+    clockInvalidCount: DENIAL_REASON_COUNT,
+    staleCount: DENIAL_REASON_COUNT,
+    futureSkewCount: DENIAL_REASON_COUNT,
+    replayedCount: DENIAL_REASON_COUNT,
+    capacityCount: DENIAL_REASON_COUNT,
+    claimMismatchCount: DENIAL_REASON_COUNT,
+    authorityUnavailableCount: DENIAL_REASON_COUNT,
+  },
+  causal: "correlation",
+  lifecycle: "failure",
+  analyzerProjection: "failure-cluster",
+  failureClasses: ["coding-app-session-pairing"],
+  proofIds: ["coding-app-session.pairing.denied.window"],
+  releaseImpact: "patch",
+});
+
 const LOCAL_SESSION_REFUSED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -378,28 +409,94 @@ function writeLocalSessionDenial(
   );
 }
 
-// The summary is written from a window timer, from the next denial after the window and from graph
-// disposal. None of those may let a failing sink escape as an uncaught exception, so a write that
-// throws takes the existing structured diagnostic path under the denial's correlation (#4370).
-function writeLocalSessionDenialGuarded(
+// A denial summary is written from a window timer, from the next denial after the window and from
+// graph disposal. None of those may let a failing sink escape as an uncaught exception, so a write
+// that throws takes the existing structured diagnostic path under the denial's correlation (#4370).
+// Both denial summaries (local session and pairing) pass through this one guard.
+function writeDenialSummaryGuarded(
   deps: UiHandlerDeps,
   correlationId: string,
-  summary: LocalSessionDenialSummary,
+  operation: "coding-app-session.local-session.denied" | "coding-app-session.pairing.denied",
+  write: () => void,
 ): void {
   try {
-    writeLocalSessionDenial(deps, correlationId, summary);
+    write();
   } catch (error) {
     emitServerDiagnostic(
       deps.diagnostics,
       serverDiagnosticFromError({
         correlationId,
-        operation: "coding-app-session.local-session.denied",
+        operation,
         source: "coding-app-session-routes",
         error,
         redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
       }),
     );
   }
+}
+
+function writeLocalSessionDenialGuarded(
+  deps: UiHandlerDeps,
+  correlationId: string,
+  summary: LocalSessionDenialSummary,
+): void {
+  writeDenialSummaryGuarded(deps, correlationId, "coding-app-session.local-session.denied", () => {
+    writeLocalSessionDenial(deps, correlationId, summary);
+  });
+}
+
+function writePairingDenial(
+  deps: UiHandlerDeps,
+  correlationId: string,
+  summary: PairingDenialSummary,
+): void {
+  const { histogram } = summary;
+  const level = summary.windowClosed && summary.count < DENIAL_ALERT_THRESHOLD ? "info" : "warn";
+  appSessionActivity(deps).write(
+    activityLogEvent(
+      PAIRING_DENIED_OPERATION,
+      { level, correlationId },
+      {
+        count: summary.count,
+        windowClosed: summary.windowClosed,
+        malformedCount: histogram.malformed,
+        clockInvalidCount: histogram["clock-invalid"],
+        staleCount: histogram.stale,
+        futureSkewCount: histogram["future-skew"],
+        replayedCount: histogram.replayed,
+        capacityCount: histogram.capacity,
+        claimMismatchCount: histogram["claim-mismatch"],
+        authorityUnavailableCount: histogram["authority-unavailable"],
+      },
+    ),
+  );
+}
+
+function writePairingDenialGuarded(
+  deps: UiHandlerDeps,
+  correlationId: string,
+  summary: PairingDenialSummary,
+): void {
+  writeDenialSummaryGuarded(deps, correlationId, "coding-app-session.pairing.denied", () => {
+    writePairingDenial(deps, correlationId, summary);
+  });
+}
+
+function recordPairingDenied(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  reason: CodingAppSessionPairDenialReason,
+): void {
+  const correlationId = ctx.correlationId ?? UNKNOWN_CORRELATION_ID;
+  const windows = resolveCodingAppSessionDenialWindows(deps);
+  const now = Date.now();
+  // KEIKO-0838: aggregate denials into one rate-limited, count-only diagnostic per window.
+  windows.recordPairingDenial(now, (count) => {
+    emitPairingDenialAggregate(deps, "coding-app-session.pair", count);
+  });
+  windows.recordPairingDenialReason(now, reason, (summary) => {
+    writePairingDenialGuarded(deps, correlationId, summary);
+  });
 }
 
 function localSessionDenied(
@@ -594,10 +691,7 @@ export async function handleCodingAppSessionPair(
   const attestation = await readPairingBody(ctx.req);
   const result = channel.pair(attestation, readSessionCookie(ctx.req));
   if (!result.paired) {
-    // KEIKO-0838: aggregate denials into one rate-limited, count-only diagnostic per window.
-    resolveCodingAppSessionDenialWindows(deps).recordPairingDenial(Date.now(), (count) => {
-      emitPairingDenialAggregate(deps, "coding-app-session.pair", count);
-    });
+    recordPairingDenied(ctx, deps, result.reason);
     return ackResult();
   }
   appSessionActivity(deps).write(

@@ -118,7 +118,7 @@ function scriptedIdentityRecallModel(): ModelPort {
       const system = request.messages[0]?.content ?? "";
       const latestUser = request.messages.at(-1)?.content ?? "";
       let content = "Hallo!";
-      if (system.includes("You extract few durable facts")) {
+      if (system.includes("You extract the durable facts")) {
         content = "[]";
       } else if (latestUser.includes("What is my name?")) {
         content = latestUser.includes("The user's name is Paul.") ? "Paul" : "unbekannt";
@@ -146,7 +146,7 @@ function scriptedOliverProfileMemoryModel(): ModelPort {
     call(request): Promise<NormalizedResponse> {
       seenRequests.push(request);
       const system = request.messages[0]?.content ?? "";
-      const content = system.includes("You extract few durable facts")
+      const content = system.includes("You extract the durable facts")
         ? JSON.stringify([
             {
               about: "self",
@@ -2316,7 +2316,7 @@ describe("desktop chat routes", () => {
       call(request): Promise<NormalizedResponse> {
         seenRequests.push(request);
         const system = request.messages[0]?.content ?? "";
-        if (system.includes("You extract few durable facts")) {
+        if (system.includes("You extract the durable facts")) {
           return new Promise<NormalizedResponse>((_resolve) => {
             // never settles: this case asserts the caller's own timeout, not a response
           });
@@ -2377,8 +2377,8 @@ describe("desktop chat routes", () => {
     await vi.waitFor(() => {
       expect(seenRequests).toHaveLength(2);
     });
-    expect(seenRequests[0]?.messages[0]?.content).not.toContain("You extract few durable facts");
-    expect(seenRequests[1]?.messages[0]?.content).toContain("You extract few durable facts");
+    expect(seenRequests[0]?.messages[0]?.content).not.toContain("You extract the durable facts");
+    expect(seenRequests[1]?.messages[0]?.content).toContain("You extract the durable facts");
     memoryVault.close();
   });
 
@@ -3067,7 +3067,7 @@ describe("desktop chat routes", () => {
         chatId: created.chat.id,
         projectPath: projectDir,
         modelId: CHAT_MODEL,
-        content: "remember that my private support email is developer@example.com",
+        content: "remember that my support account is DE89 3704 0044 0532 0130 00",
         memory: { enabled: true, context: {} },
       }),
     });
@@ -3120,7 +3120,7 @@ describe("desktop chat routes", () => {
         .join("\n");
     };
 
-    const refused = await send("remember that my private support email is developer@example.com");
+    const refused = await send("remember that my support account is DE89 3704 0044 0532 0130 00");
     expect(refused).toContain(CONVERSATION_REMEMBER_REFUSED_NOTICE);
     expect(listAllMemories(memoryVault, { includeExpired: true })).toEqual([]);
     const kept = await send("remember that I prefer tables for numbers");
@@ -3446,7 +3446,7 @@ describe("desktop chat routes", () => {
       expect(
         seenRequests.some(
           (request) =>
-            request.messages[0]?.content.includes("You extract few durable facts") &&
+            request.messages[0]?.content.includes("You extract the durable facts") &&
             request.messages.at(-1)?.content.includes("Oliver"),
         ),
       ).toBe(true);

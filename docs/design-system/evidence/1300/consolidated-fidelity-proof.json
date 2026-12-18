@@ -60,15 +60,11 @@
     },
     {
       "path": "docs/design-system/evidence/1300/source-inputs.json",
-      "sha256": "a7af5732f29dcad779051741cb4874a5f07c0f914db8cdb87c7ff1c910a8aee1"
+      "sha256": "d2e905b9be32eb4774300958fca3489f3d226b64b104f4a76873f6755f42f2ec"
     },
     {
       "path": "package-lock.json",
-      "sha256": "13798cdad6f6bce2bb57bc2e5ffec79f9130d385eefbe7e2865cb84415bdb8fe"
-    },
-    {
-      "path": "package.json",
-      "sha256": "b64493642b43f59def3d4c78f401f6eff3c16124a8669e94ecc8d822ae2c978c"
+      "sha256": "4ff212b42efdea64f387239c97cb6bb7909dc27015521c2b83472751a2ff40ad"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -80,7 +76,7 @@
     },
     {
       "path": "packages/keiko-ui/package.json",
-      "sha256": "fd7b77e1a4141c0bd7dee0b34f08076d27e321eb12a3f191a6576991df63c2df"
+      "sha256": "f0abc0c75281ae2d39210c599a02bc2446d265400d7cef5dcb069cb7287d9d01"
     },
     {
       "path": "packages/keiko-ui/read-stylesheet.mjs",
@@ -111,8 +107,12 @@
       "sha256": "a6b9b6b82aab0067d8cfc0c73a4338190e7a22ce06348f1efa2491d1f9d8467b"
     },
     {
+      "path": "scripts/lib/compare-strings.mjs",
+      "sha256": "08d572a01747974d1c7b142d81dee39859faca4292a9c45025e5679220795bdb"
+    },
+    {
       "path": "scripts/lib/design-evidence-sources.mjs",
-      "sha256": "764a3ba84c609808b628f1cd1468cd751aea926fecf418fc4dfd7e0b007db098"
+      "sha256": "4adf45caba94400c5d202c549057933a229040ab58e51bb4ee46ec5ebe25b612"
     },
     {
       "path": "scripts/lib/host-executable.mjs",
@@ -147,9 +147,9 @@
     "keiko-nav.css": "a84751a5e33b29484e57914c3d13bb9c165e9ea8bf2c2a5192bbb2e6db8be71b"
   },
   "run": {
-    "startedAt": "2026-12-15T07:44:49.741Z",
-    "generatedAt": "2026-12-15T07:44:53.365Z",
-    "repoHeadSha": "5e35afc5d6d7cc33f0d3fda44d333e899c750ab2"
+    "startedAt": "2026-12-17T22:27:54.417Z",
+    "generatedAt": "2026-12-17T22:27:57.599Z",
+    "repoHeadSha": "ec1486e4d3e2b73a266542534d79fb6d513fb593"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "groupR": {

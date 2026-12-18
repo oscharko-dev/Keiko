@@ -698,3 +698,156 @@ describe("releaseAutomationMain", () => {
     ).toStrictEqual([["stderr", "release-advance: gone\n"]]);
   });
 });
+
+// #4804, found publishing 1.5.17 (run 50111895016): GitHub never assigned a macOS arm64 runner to one
+// qualification job and cancelled it after 15 minutes, so the whole release waited for a human to
+// restart it. The ADR-0161 classifier decides whether a failed first attempt executed no step at all;
+// only then is it re-run, once. Every other ending still needs a new press.
+describe("a publish whose jobs never got a runner", () => {
+  const RUN_ID = 50_111_895_016;
+  const RUN_PATH = `repos/${REPO}/actions/runs/${String(RUN_ID)}`;
+  const JOBS_PATH = `${RUN_PATH}/jobs?per_page=100`;
+  const RERUN_PATH = `${RUN_PATH}/rerun-failed-jobs`;
+  // The annotation GitHub attached to job 154513801004.
+  const NOT_ACQUIRED = {
+    annotation_level: "failure",
+    message: "The job was not acquired by Runner of type hosted even after multiple attempts",
+  };
+  const ENV = {
+    GITHUB_REPOSITORY: REPO,
+    KEIKO_RELEASE_OWNER_GITHUB_LOGINS: '["oscharko"]',
+    RELEASE_REQUIRED_CHECKS: REQUIRED,
+  };
+
+  function attempt(overrides = {}) {
+    return {
+      conclusion: "failure",
+      head_branch: TAG,
+      id: RUN_ID,
+      path: ".github/workflows/release.yml",
+      run_attempt: 1,
+      run_number: 11,
+      status: "completed",
+      ...overrides,
+    };
+  }
+
+  let nextJobId = 1;
+  function job(name, overrides = {}) {
+    const id = nextJobId++;
+    return {
+      check_run_url: `https://api.github.com/repos/${REPO}/check-runs/${String(id)}`,
+      conclusion: "success",
+      id,
+      name,
+      run_attempt: 1,
+      status: "completed",
+      steps: [{ name: "Set up job", conclusion: "success" }],
+      ...overrides,
+    };
+  }
+
+  const UNACQUIRED = { conclusion: "cancelled", steps: [] };
+  const annotationsPath = (entry) =>
+    `repos/${REPO}/check-runs/${String(entry.id)}/annotations?per_page=100`;
+
+  function scenario({ jobs, annotations = NOT_ACQUIRED, listed = {}, fresh = {}, routes = {} }) {
+    const failed = jobs.filter((entry) => !["success", "skipped"].includes(entry.conclusion));
+    return fakeGithub({
+      [RUNS_PATH]: ok({ workflow_runs: [request(), attempt(listed)] }),
+      [RUN_PATH]: ok(attempt({ ...listed, ...fresh })),
+      [JOBS_PATH]: ok({ total_count: jobs.length, jobs }),
+      ...Object.fromEntries(failed.map((entry) => [annotationsPath(entry), ok([annotations])])),
+      [RERUN_PATH]: { status: 0, stdout: "", stderr: "" },
+      ...routes,
+    });
+  }
+
+  function releaseJobs(...extra) {
+    return [
+      job("Authorize the publish of this tag"),
+      job("Qualify fresh npm runtime admission on macos-arm64", UNACQUIRED),
+      job("Qualify fresh npm runtime admission on macos-x64"),
+      job("Publish to npm", { conclusion: "skipped", steps: [] }),
+      ...extra,
+    ];
+  }
+
+  function advance(fake) {
+    return runReleaseAdvance({ env: ENV, runGh: fake.runGh, runNpm: NPM_MISSING });
+  }
+
+  const mutating = (fake) => fake.calls.some((args) => args.includes("--method"));
+  const IDLE_LINE = `Release ${TAG}: idle, the publish of ${TAG} ended failure; a new press of the release button retries it.`;
+
+  it("re-runs the failed jobs of the first attempt once", () => {
+    const fake = scenario({ jobs: releaseJobs() });
+    expect(advance(fake).line).toBe(
+      `Release ${TAG}: publish re-run started, the first ${TAG} publish attempt failed only for want of runners; re-running its failed jobs once.`,
+    );
+    expect(fake.calls.at(-1)).toStrictEqual(["api", "--method", "POST", RERUN_PATH]);
+  });
+
+  it.each([
+    ["a job that ran and failed", { jobs: releaseJobs(job("Stage", { conclusion: "failure" })) }],
+    [
+      "a job cancelled after a step ran",
+      { jobs: releaseJobs(job("Boundary", { conclusion: "cancelled" })) },
+    ],
+    [
+      "a zero-step job without the runner annotation",
+      {
+        jobs: releaseJobs(),
+        annotations: { annotation_level: "failure", message: "The operation was canceled." },
+      },
+    ],
+    ["a run a person cancelled", { jobs: releaseJobs(), listed: { conclusion: "cancelled" } }],
+    [
+      "a run that is already re-running",
+      { jobs: releaseJobs(), fresh: { run_attempt: 2, status: "in_progress" } },
+    ],
+    [
+      "a provably incomplete job list",
+      { jobs: releaseJobs(), routes: { [JOBS_PATH]: ok({ total_count: 9, jobs: releaseJobs() }) } },
+    ],
+  ])("leaves the release to a new press after %s", (_label, input) => {
+    const fake = scenario(input);
+    expect(advance(fake).plan.action).toBe("idle");
+    expect(mutating(fake)).toBe(false);
+  });
+
+  it("re-runs at most once and reads nothing of a second attempt", () => {
+    const fake = scenario({ jobs: releaseJobs(), listed: { run_attempt: 2 } });
+    expect(advance(fake).line).toBe(IDLE_LINE);
+    expect(fake.calls.some((args) => args.at(-1) === RUN_PATH)).toBe(false);
+  });
+
+  it("reads nothing of a running or successful publish", () => {
+    for (const listed of [{ status: "in_progress", conclusion: null }, { conclusion: "success" }]) {
+      const fake = scenario({ jobs: releaseJobs(), listed });
+      expect(advance(fake).plan.action).toBe("idle");
+      expect(fake.calls.some((args) => args.at(-1) === RUN_PATH)).toBe(false);
+    }
+  });
+
+  it("treats unreadable evidence as no evidence", () => {
+    for (const path of [RUN_PATH, JOBS_PATH]) {
+      const fake = scenario({
+        jobs: releaseJobs(),
+        routes: { [path]: { status: 1, stdout: "", stderr: "HTTP 502" } },
+      });
+      expect(advance(fake).line).toBe(IDLE_LINE);
+      expect(mutating(fake)).toBe(false);
+    }
+  });
+
+  it("fails when GitHub refuses the re-run", () => {
+    const fake = scenario({
+      jobs: releaseJobs(),
+      routes: { [RERUN_PATH]: { status: 1, stdout: "", stderr: "HTTP 403" } },
+    });
+    expect(() => advance(fake)).toThrow(
+      `the jobs of the ${TAG} publish that never got a runner could not be re-run`,
+    );
+  });
+});

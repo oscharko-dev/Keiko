@@ -23,11 +23,11 @@ use `sudo`, and runs `scripts/testing/qualify-macos-standard-account-forms.mjs` 
 For each form, from an empty state (no `~/.keiko`, `~/.keiko-standalone` or
 `~/Library/Application Support/Keiko`):
 
-| Form               | Install                                                                                                                                  | Start and stop                                                        |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| npm package        | The Node.js commands of [README.md](../../README.md#on-a-mac-without-administrator-rights), executed line by line, then `npm install -g` | `keiko start --no-open`, `keiko stop`                                 |
-| npm folder package | Built from the release's portable archive with the repository's builder, extracted with `ditto`                                          | `Start Keiko.command`; its first start runs `npm ci --ignore-scripts` |
-| Standalone folder  | The release asset `keiko-<target>.standalone.zip`, checked against its `.sha256`, extracted with `ditto`                                 | `Start Keiko.command`, `Stop Keiko.command`                           |
+| Form               | Install                                                                                                                                                | Start and stop                                                        |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| npm package        | The Node.js commands of [Install with npm](../install-with-npm.md#on-a-mac-without-administrator-rights), executed line by line, then `npm install -g` | `keiko start --no-open`, `keiko stop`                                 |
+| npm folder package | Built from the release's portable archive with the repository's builder, extracted with `ditto`                                                        | `Start Keiko.command`; its first start runs `npm ci --ignore-scripts` |
+| Standalone folder  | The release asset `keiko-<target>.standalone.zip`, checked against its `.sha256`, extracted with `ditto`                                               | `Start Keiko.command`, `Stop Keiko.command`                           |
 
 Each form then passes, in order: the first start, health reporting the version, one coding run
 that settles `succeeded` (the model is the customer-shape LiteLLM twin on loopback; the task asks

@@ -407,7 +407,33 @@ describe("dev quality workflows", () => {
     )?.[0];
     expect(checkoutStep).toBeDefined();
     expect(checkoutStep).toContain("fetch-depth: 0");
-    expect(uiJob).toContain("npm run check:perf-evidence:editor");
+    expect(uiJob).toContain("run: npm run check:perf-evidence\n");
+  });
+
+  // #4808: a dev push reuses the pull request's `ui` evidence (ADR-0178), so the release tarball
+  // stage is the one place where every committed-evidence pin blocks.
+  it("reports performance drift nightly and blocks the release tarball on every pin", () => {
+    expect(nightlyPerfEvidence).toContain("npm run --silent check:tool-catalog-performance");
+    expect(nightlyPerfEvidence).toContain("steps.tool-catalog-drift.outcome == 'failure'");
+    expect(packageJson.scripts["arch:check"]).not.toContain("check:tool-catalog-performance");
+    for (const script of ["prepack", "prepublishOnly"]) {
+      for (const pin of [
+        "npm run check:tool-catalog-performance",
+        "npm run check:perf-evidence:editor",
+        "npm run check:perf-evidence:workspace",
+        "npm run check:perf-evidence:coding-runtime",
+      ]) {
+        expect(packageJson.scripts[script]).toContain(pin);
+      }
+    }
+    // The release judges the pins only because its tarball stage runs the whole prepack chain
+    // before npm publish; packing with --ignore-scripts there would leave every pin unenforced.
+    const release = parse(readFileSync(resolve(root, ".github/workflows/release.yml"), "utf8"), {
+      maxAliasCount: 0,
+    });
+    const stage = release.jobs["stage-npm-root"];
+    expect(stage.steps.filter((step) => step.run === "npm run prepack")).toHaveLength(1);
+    expect(release.jobs.publish.needs).toContain("stage-npm-root");
   });
 
   it("checks both committed performance documents nightly without running a hosted measurement", () => {
@@ -449,7 +475,7 @@ describe("dev quality workflows", () => {
       /- name: Refresh workspace performance evidence\n[\s\S]*?(?=\n\s+- name: Performance evidence freshness)/u,
     )?.[0];
     const freshnessStep = uiJob?.match(
-      /- name: Performance evidence freshness \+ budget gate\n[\s\S]*?(?=\n\s+- name: Build package and UI assets)/u,
+      /- name: Performance evidence freshness \+ budget gate\n[\s\S]*?(?=\n\s+# The packaged payload and its \/api\/health smoke)/u,
     )?.[0];
     expect(uiJob).toBeDefined();
     expect(uiJob).toContain("Release smoke E2E");
@@ -468,19 +494,10 @@ describe("dev quality workflows", () => {
     expect(performanceStep).not.toContain("rm -f docs/release/1209-perf-evidence.json");
     expect(performanceStep).toContain("rm -f docs/release/1580-workspace-perf-evidence.json");
     expect(performanceStep).toContain("npm run test:e2e:workspace-perf");
-    expect(evidenceStep).toContain("Validate tool-catalog performance evidence");
-    expect(evidenceStep).toContain("npm run check:tool-catalog-performance");
-    expect(evidenceStep).toContain("Validate immutable editor D12 performance evidence");
-    expect(evidenceStep).toContain(
-      "if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}",
-    );
-    expect(evidenceStep).toContain("npm run check:perf-evidence:editor");
-    expect(evidenceStep).toContain("Validate workspace performance evidence freshness");
-    expect(evidenceStep).toContain("npm run check:perf-evidence:workspace");
-    expect(evidenceStep).toContain("Validate coding runtime performance evidence");
-    expect(uiJob.indexOf("Validate tool-catalog performance evidence")).toBeLessThan(
-      uiJob.indexOf("Install Playwright browser"),
-    );
+    // #4808: no committed-evidence pin runs in this job before its functional checks; prepack
+    // blocks the release on all four instead.
+    expect(evidenceStep).not.toContain("check:tool-catalog-performance");
+    expect(evidenceStep).not.toContain("check:perf-evidence:");
     expect(freshnessStep).toContain(
       "if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}",
     );
@@ -1128,15 +1145,33 @@ describe("dev quality workflows", () => {
     }
   });
 
-  it("reuses the successful prepack only for the immediately following optional install smoke", () => {
+  // #4810: the prepack chain runs step by step, each gate once, so both smokes pack the payload
+  // those steps judged instead of re-running the chain.
+  it("judges every prepack gate once before packing the payload for both install smokes", () => {
     const job = ciWorkflow.jobs["build-scan-sbom-smoke"];
-    const ordinaryAt = job.steps.findIndex((step) => step.run === "npm run smoke:install");
-    const optionalAt = job.steps.findIndex((step) => step.run === "npm run smoke:install:optional");
+    const runs = job.steps.map((step) => step.run ?? "");
+    const at = (command) => runs.findIndex((run) => run.split("\n").includes(command));
+    const ordinaryAt = at("npm run smoke:install");
+    const optionalAt = at("npm run smoke:install:optional");
     expect(ordinaryAt).toBeGreaterThan(-1);
     expect(optionalAt).toBe(ordinaryAt + 1);
     expect(job.env?.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS).toBeUndefined();
-    expect(job.steps[ordinaryAt].env?.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS).toBeUndefined();
+    expect(job.steps[ordinaryAt].env?.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS).toBe("1");
     expect(job.steps[optionalAt].env?.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS).toBe("1");
+    const seedAt = at("npm run provision:smoke");
+    const pruneAt = at("npm run prune:package-native-optionals");
+    expect(seedAt).toBeGreaterThan(-1);
+    expect(pruneAt).toBeGreaterThan(seedAt);
+    for (const gate of [
+      "npm run check:package-surface",
+      "npm run check:shell-spawn-guardrails",
+      "npm run check:security-regression-matrix",
+      "npm run check:publish-manifests",
+      "npm run check:portable-manifest",
+    ]) {
+      expect(at(gate), gate).toBeGreaterThan(pruneAt);
+      expect(at(gate), gate).toBeLessThan(ordinaryAt);
+    }
     for (const index of [ordinaryAt, optionalAt]) {
       expect(job.steps[index].if).toBeUndefined();
       expect(job.steps[index]["continue-on-error"]).toBeUndefined();

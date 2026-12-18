@@ -269,7 +269,7 @@ import type {
 } from "@/lib/types";
 import { isConversationEligibleModel } from "@/lib/types";
 import { latestRegenerableAssistantId } from "./chat-regenerate-eligibility";
-import { useMemoryRefused } from "./hooks/useMemoryRefused";
+import { useMemoryAllowed } from "./hooks/useMemoryAllowed";
 
 // The model picker trigger: the global look plus the chip's own unbounded width.
 const MODEL_CHIP_SELECT_CLASS = `cmp-model-select ${composerParts.cmpModelChipSelect ?? ""}`;
@@ -5602,11 +5602,32 @@ function memoryDisclosureButtonLabel(
     : t("chat.memory.noneIncluded");
 }
 
+function memoryDisclosureCounts(
+  latestMemory: ConversationMemoryResultWire | undefined,
+  t: I18nTranslate,
+): Pick<
+  MemoryDisclosureState,
+  "memoryCount" | "empty" | "memoryCountLabel" | "memoryDisclosureLabel"
+> {
+  const context = latestMemory?.context;
+  const memoryCount = context?.enabled === true ? context.memories.length : 0;
+  const profileCount = context?.enabled === true ? (context.profile?.entries.length ?? 0) : 0;
+  return {
+    memoryCount,
+    empty: memoryCount === 0 && profileCount === 0,
+    memoryCountLabel: memoryCount > 99 ? "99+" : String(memoryCount),
+    memoryDisclosureLabel: memoryDisclosureButtonLabel(memoryCount, profileCount, t),
+  };
+}
+
 function useMemoryDisclosureState(
   latestMemory: ConversationMemoryResultWire | undefined,
+  memoryAllowed: boolean,
 ): MemoryDisclosureState {
   const t = useTranslate();
-  const [open, setOpen] = useState(false);
+  const [opened, setOpened] = useState(false);
+  // Its button is gone once memory is switched off, so the panel closes with it.
+  const open = opened && memoryAllowed;
   const [actionStatus, setActionStatus] = useState("");
   const generatedId = useId();
   const disclosureId = `${generatedId}-chat-memory-disclosure`;
@@ -5616,14 +5637,12 @@ function useMemoryDisclosureState(
     disclosureButtonRef.current?.focus();
   }, []);
   const toggleDisclosure = useCallback((): void => {
-    setOpen((current) => !current);
+    setOpened((current) => !current);
   }, []);
-  const context = latestMemory?.context;
-  const memoryCount = context?.enabled === true ? context.memories.length : 0;
-  const profileCount = context?.enabled === true ? (context.profile?.entries.length ?? 0) : 0;
-  const empty = memoryCount === 0 && profileCount === 0;
-  const memoryDisclosureLabel = memoryDisclosureButtonLabel(memoryCount, profileCount, t);
-  const memoryCountLabel = memoryCount > 99 ? "99+" : String(memoryCount);
+  const { memoryCount, empty, memoryCountLabel, memoryDisclosureLabel } = memoryDisclosureCounts(
+    latestMemory,
+    t,
+  );
 
   // GEN-PERF-CHAT-014 — a fresh object literal here defeated the memo on every consumer
   // (ChatScopeHeader via memoryControl, MemoryPanel via disclosure) on every ChatWindow
@@ -5683,11 +5702,6 @@ function MemoryDisclosureButton({
   );
 }
 
-const MEMORY_REFUSAL_KEYS = {
-  operator: "chat.memory.operatorOff",
-  person: "chat.memory.notAllowed",
-} as const;
-
 function MemoryActivationButton({
   enabled,
   onChange,
@@ -5696,30 +5710,20 @@ function MemoryActivationButton({
   readonly onChange: (next: boolean) => void;
 }): ReactNode {
   const t = useTranslate();
-  const refusal = useMemoryRefused(enabled);
-  const refused = refusal !== undefined;
-  const refusalId = useId();
   const label = enabled ? t("chat.memory.disableForChat") : t("chat.memory.enableForChat");
-  const hint = refusal === undefined ? label : t(MEMORY_REFUSAL_KEYS[refusal]);
   return (
     <button
       type="button"
       className={`chat-memory-activation-toggle ui-tip cmp-tip-end ${styles.memoryActivationButton}`}
       aria-label={label}
       aria-pressed={enabled}
-      aria-describedby={refused ? refusalId : undefined}
-      data-enabled={enabled && !refused ? "true" : "false"}
-      data-tip={hint}
+      data-enabled={enabled ? "true" : "false"}
+      data-tip={label}
       onClick={() => {
         onChange(!enabled);
       }}
     >
       <BrainIcon size={16} />
-      {refused ? (
-        <span id={refusalId} className="sr-only">
-          {hint}
-        </span>
-      ) : null}
     </button>
   );
 }
@@ -6535,17 +6539,19 @@ export function ChatWindow({
       workflowCompact,
       barCompact,
     );
-  const memoryDisclosure = useMemoryDisclosureState(latestMemory);
+  const memoryAllowed = useMemoryAllowed();
+  const memoryDisclosure = useMemoryDisclosureState(latestMemory, memoryAllowed);
   // GEN-PERF-CHAT-014 — a JSX literal in the header prop would hand ChatScopeHeader a
   // fresh element identity every render and defeat its memo.
   const memoryControl = useMemo(
-    () => (
-      <div className={styles.memoryControls}>
-        <MemoryActivationButton enabled={memoryEnabled} onChange={setMemoryEnabled} />
-        <MemoryDisclosureButton disclosure={memoryDisclosure} />
-      </div>
-    ),
-    [memoryDisclosure, memoryEnabled, setMemoryEnabled],
+    () =>
+      memoryAllowed ? (
+        <div className={styles.memoryControls}>
+          <MemoryActivationButton enabled={memoryEnabled} onChange={setMemoryEnabled} />
+          <MemoryDisclosureButton disclosure={memoryDisclosure} />
+        </div>
+      ) : undefined,
+    [memoryAllowed, memoryDisclosure, memoryEnabled, setMemoryEnabled],
   );
   const questionAnchorsRef = useRef(new Map<string, HTMLDivElement>());
   const [focusedQuestionId, setFocusedQuestionId] = useState<string | null>(null);

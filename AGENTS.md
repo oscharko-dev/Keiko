@@ -139,7 +139,9 @@ before you change that area.
 - **Knowledge Pods (2026-11-04):** local storage, no sharing roadmap or placeholders; the create
   dialog asks only for a name.
 - **Memory is off until a person allows it (2026-12-17):** without a stored **Allow memory** decision
-  no surface recalls or learns; `memory-enablement.ts` decides it once (ADR-0146 D4e).
+  no surface recalls or learns; `memory-enablement.ts` decides it once (ADR-0146 D4e). Since 1.5.18
+  the interface offers no way to switch it on and shows MemoriaViva only while memory is in force
+  (`useMemoryAllowed`).
 - **Keiko answers in the language of the question (2026-12-17):** every Chat answer prompt takes
   `ANSWER_LANGUAGE_RULE` from `keiko-contracts`; the interface language decides nothing (ADR-0107 D4).
 - **Memory logic stays out of the chat path (2026-12-05):** new memory logic goes into the
@@ -279,7 +281,7 @@ macOS-generated values unless the repository documents macOS as authoritative fo
 | Anything under `tests/e2e/` — including an edit | `npm run check:e2e-suite-wiring` after `npm run build:packages` — changing a title, a `@tag` or an `/api/...` literal moves reachability just as a rename does                                                                                                                                                                                                                                                                                        |
 | The ESLint toolchain or `eslint.config.*`       | `npm run check:eslint-lane` and `npm run check:dependency-hygiene`                                                                                                                                                                                                                                                                                                                                                                                    |
 | Any file under `.github/workflows/`             | **`npm run list:workflow-consumers` FIRST** (it names every gate and suite that reads that workflow), then `npm run check:zizmor-anchors` — `.github/zizmor.yml` ignores are line numbers, so a line inserted above one silently drops a reviewed risk acceptance; `-- --fix` re-pins anchors that only shifted, pairing them with steps by order. A job's `if:` also reaches `check:e2e-suite-wiring`, which reads an unknown term as "does not run" |
-| A dependency version or a pinned GitHub Action  | `npm run check:dependency-currency`                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| A pinned GitHub Action                          | `npm run check:dependency-currency`                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Package versions / release metadata             | `check:version-consistency`, `check:release-impact`                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Coverage-sensitive code                         | `npm run test:coverage:quality`                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | **Any code at all, before every pull request**  | **`npm run gates:sonar`**                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -554,7 +556,8 @@ growing this always-loaded file. Reviewers use the existing
   authorize integration: green gates and settled threads are necessary, not merge authority. No
   additional approving review is required for `dev`.
 - **The `dev` run reuses the pull request's evidence** for a byte-identical tree and fails closed on
-  any difference; coverage and the full SonarCloud analysis always run on `dev`
+  any difference; the full SonarCloud analysis always runs on `dev`, over the proving run's
+  coverage while it is still downloadable and over fresh coverage suites otherwise
   ([ADR-0178](docs/adr/ADR-0178-reuse-proven-tree-evidence-on-integration-runs.md)). Never treat a
   fast `dev` run as permission to leave a pull request unmeasured.
 - **Agent reaction SLO.** Within 10 minutes of a review finding on the current head, push one repair

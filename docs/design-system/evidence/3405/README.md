@@ -1361,9 +1361,21 @@ The shared UI API now waits longer for Git reads. No updater text or layout chan
 cases passed on macOS arm64 with Node 26.13.1, and the three records bind the new source. The macOS
 captures were not kept; the committed Linux captures stay.
 
-## Knowledge Pod search texts — 2026-12-18 (#4797)
+## Git read deadline comment — 2026-12-17 (1.5.18)
 
-The optional message catalogs gained the Chat progress label of the Knowledge Pod follow-up
-search. No updater text changed. All nine Chromium cases passed on Linux x64 with Node
-26.15.1, and the three records bind the new sources. The captures were not kept; the committed Linux
-captures stay.
+A comment in the shared UI API changed to describe the whole-read Git deadline. No updater text or
+layout changed. All nine Chromium cases passed on Linux x64 with Node 26.15.0, and the three records
+bind the new source. The captures were not kept; the committed Linux captures stay.
+
+## Memory journal text — 2026-12-17 (1.5.18)
+
+One reason text of the memory journal changed in the optional message catalogs. No updater text or
+layout changed. All nine Chromium cases passed on macOS arm64 with Node 26.13.1, and the three records
+bind the new sources. The macOS captures were not kept; the committed Linux captures stay.
+
+## Knowledge Pod search texts on 1.5.18 — 2026-12-18 (#4797)
+
+The branch carrying the Knowledge Pod follow-up search label was merged with the 1.5.18 message
+catalogs. No updater text or layout changed. All nine Chromium cases passed on Linux x64 with Node
+26.15.1, and the three records bind the merged sources. The captures were not kept; the committed
+Linux captures stay.

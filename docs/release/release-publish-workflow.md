@@ -43,7 +43,10 @@ A stable release starts from a reviewed, unpublished version already integrated 
    Merges that land on `dev` after the button was pressed do not move the tag; they belong to the next
    release. A failed tag build or required check stops the release; re-running the failed workflow
    continues it, and a fix that needs a new `dev` commit needs a new press. A failed publish is never
-   retried automatically: press the button again. The `npm-publish` environment scopes credentials but
+   retried automatically: press the button again. The only exception is a failed first publish attempt whose
+   failed jobs all executed zero steps under a pinned runner-failure annotation (ADR-0161): the
+   advance re-runs its failed jobs once (#4804). After any failure, "Re-run failed jobs" on the publish run
+   is enough; the publisher accepts the tarball staged by the earlier attempt. The `npm-publish` environment scopes credentials but
    has no reviewer rule; the owner's request is the authorization. An allowlisted owner may still
    dispatch `release.yml` directly on a tag, and cutting the tag by hand (`git tag -s v<version>` on the
    reviewed commit) remains the fallback while the App is unavailable. Do not publish packages and then
@@ -230,7 +233,10 @@ The `Portable assets` workflow (`.github/workflows/portable-assets.yml`) automat
 build-and-test half of the portable release path. On every `v*` tag push (and on manual dispatch)
 it:
 
-1. Validates the committed approved runtime inputs with `npm run check:portable-approvals`.
+1. Judges `npm run check:portable-approvals` and `npm run check:release-required-workflows` once
+   per event (#4810): a `v*` tag in `stage-linux-production`, a manual dispatch
+   (`check:portable-approvals` only) in `stage-linux-manual`, and a dev push not at all, because
+   Core quality judged that pull-request-proven tree.
 2. Downloads and digest-verifies the approved coding sidecar payloads with
    `npm run portable:prepare-sidecars` on each native target runner.
 3. Stages all four production portable targets from those approvals with
@@ -1088,7 +1094,9 @@ Set `KEIKO_NPM_RELEASE_RUN_ID` to the completed authorized tag run ID and
 `KEIKO_NPM_PRODUCT_ARTIFACT_ID` to its
 `npm-root-release-<attempt>` artifact ID. Look up both IDs in GitHub Actions. The publisher checks the
 workflow, tag, commit, authorization, successful staging attempt, the customer-shape and macOS native
-boundary results, and the three effective native job attempts. It downloads the root tarball and its matching receipts by immutable artifact ID and checks
+boundary results, and the three effective native job attempts. Each artifact is bound to the attempt
+in which its job executed: after "Re-run failed jobs" the copied successful jobs of the new attempt
+point back to that execution. It downloads the root tarball and its matching receipts by immutable artifact ID and checks
 the GitHub archive digests, exact package bytes, and runtime identities. It checks the run attempt
 again at that verification point before changing the release.
 The GitHub credential needs **Actions read** access. Any Linux host with Node, `gh`, and the

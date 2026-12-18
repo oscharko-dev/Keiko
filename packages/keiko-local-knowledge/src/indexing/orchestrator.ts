@@ -109,6 +109,7 @@ import { selectExtractionCheckpoint, upsertExtractionCheckpoint } from "./checkp
 import {
   finalizeJobRow,
   isJobCancellationRequested,
+  selectJobById,
   insertJobRow,
   updateJobCounters,
   type JobCounters,
@@ -3382,7 +3383,53 @@ export async function* runIndexingJob(options: IndexingOptions): AsyncIterable<I
   );
   persistStartedJob(state, sources);
   yield emitJobStarted(state, sources);
+  try {
+    yield* runStartedJob(state, sources, policyFailure);
+  } catch (error) {
+    // Once the job row says `running`, an escaping throw leaves it there: the next store open
+    // finalizes it as INDEXING_INTERRUPTED and the real cause is gone. Every unexpected failure
+    // after the row exists therefore closes the job HERE, with a body-free classification. A row
+    // that is already terminal (the throw came after finalize wrote it) is never rewritten.
+    if (selectJobById(state.options.store._internal.db, state.jobId)?.status !== "running") {
+      throw error;
+    }
+    const failure = cancellationRequested(state) ? undefined : unexpectedJobFailure(error);
+    if (failure !== undefined) state.lastError = failure;
+    yield* finalize(state, failure);
+  }
+}
 
+export const INDEXING_INTERNAL_ERROR_CODE = "INDEXING_INTERNAL_ERROR";
+
+const SAFE_ERROR_CODE = /^[A-Z][A-Z0-9_]{0,47}$/u;
+const SAFE_ERROR_NAME = /^[A-Za-z]{1,40}Error$/u;
+
+// Closed, content-free class of an unexpected throw: a Node/SQLite error code or a built-in
+// error name, never the message (it can carry paths, SQL or document text).
+function unexpectedErrorClass(error: unknown): string {
+  if (error instanceof Error) {
+    const code = (error as { readonly code?: unknown }).code;
+    if (typeof code === "string" && SAFE_ERROR_CODE.test(code)) return code;
+    if (SAFE_ERROR_NAME.test(error.name)) return error.name;
+  }
+  return "unclassified";
+}
+
+function unexpectedJobFailure(error: unknown): IndexingJobError {
+  return {
+    code: INDEXING_INTERNAL_ERROR_CODE,
+    message:
+      `Indexing stopped on an internal error (${unexpectedErrorClass(error)}). ` +
+      "Documents indexed before it are kept. Start indexing again; if it fails again, " +
+      "export a support report from Keiko and send it to your administrator.",
+  };
+}
+
+async function* runStartedJob(
+  state: RunState,
+  sources: readonly KnowledgeSource[],
+  policyFailure: IndexingJobError | undefined,
+): AsyncGenerator<IndexingEvent> {
   if (cancellationRequested(state)) {
     yield* finalize(state, undefined);
     return;

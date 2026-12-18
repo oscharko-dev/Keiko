@@ -12,7 +12,8 @@
 //   an AppContainer can read the browser's command line for the moment it lives, but it could read an
 //   owner-private page just as well: the page protected nothing more there, and managed browsers that
 //   refuse `file:` pages by policy could not open Keiko at all. What such a process can take is the
-//   one attestation: single-use and fresh for 30 s, and a stolen redemption leaves the person's
+//   one attestation: single-use and fresh for `CODING_APP_SESSION_PAIRING_MAX_AGE_MS`, and a stolen
+//   redemption leaves the person's
 //   window visibly unpaired (ADR-0141 F3).
 //
 // keiko-security owns it because the CLI and the server both open browsers and both import it.
@@ -29,14 +30,19 @@ import {
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { CODING_APP_SESSION_PAIRING_MAX_AGE_MS } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { emitSecurityLogEvent, securityErrorKind, type SecurityLogSink } from "./log-port.js";
 
-/** How long a page waits for its browser before it is removed. */
-export const BROWSER_HANDOFF_PAGE_TTL_MS = 60_000;
+/**
+ * How long a page waits for its browser before it is removed: exactly as long as the pairing
+ * attestation it carries stays redeemable, so a slow cold browser start finds the page as long as it
+ * could still pair (#4801).
+ */
+export const BROWSER_HANDOFF_PAGE_TTL_MS = CODING_APP_SESSION_PAIRING_MAX_AGE_MS;
 
 const PAGE_NAME = /^handoff-[0-9a-f]{32}\.html$/u;
 

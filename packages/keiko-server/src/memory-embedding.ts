@@ -54,11 +54,17 @@ import {
   memoryEffectivelyEnabled,
   type MemoryCaptureDisabledReason,
 } from "./memory-enablement.js";
+import type { CapturePolicyOptions } from "@oscharko-dev/keiko-memory-capture";
 import {
   FORGOTTEN_MEMORY_SUPPRESSION_REASON,
+  memoryCapturePolicyForDeps,
   REJECTED_MEMORY_SUPPRESSION_REASON,
   type MemoryCaptureSuppressionReason,
 } from "./memory-capture-policy.js";
+import {
+  memoryEmbeddingEgressRefusal,
+  type MemoryEmbeddingEgressRefusal,
+} from "./memory-embedding-egress.js";
 import {
   configuredEmbeddingProviders,
   selectEmbeddingModelId,
@@ -87,7 +93,12 @@ const EMBEDDING_MEMORY_UNAVAILABLE_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["no-embedding-capable-model", "provider-absent"],
+      values: [
+        "no-embedding-capable-model",
+        "provider-absent",
+        "egress-refused-secret",
+        "egress-refused-outside-tenant",
+      ],
     },
     providerCount: { type: "integer", dataClass: "count", required: true },
   },
@@ -323,12 +334,17 @@ function toEmbeddingInput(
 }
 
 // A bound embedder: embeds an arbitrary string against a fixed model/provider, returning a
-// vault-ready input or null on any failure. Never throws.
-export type MemoryEmbedder = (
-  text: string,
-  kind?: MemoryEmbeddingKind,
-  signal?: AbortSignal,
-) => Promise<MemoryEmbeddingInput | null>;
+// vault-ready input or null on any failure. Never throws. `withholds` answers, without a request,
+// whether the egress rule keeps a text from this provider, so a batch caller such as the CLI
+// backfill can tell a withheld text apart from a failed request.
+export interface MemoryEmbedder {
+  (
+    text: string,
+    kind?: MemoryEmbeddingKind,
+    signal?: AbortSignal,
+  ): Promise<MemoryEmbeddingInput | null>;
+  readonly withholds?: (text: string) => boolean;
+}
 
 // Graceful degradation is silent by design — every failure below returns `null` and the caller
 // keeps its pre-semantic behaviour. That is correct for the product and invisible to an operator
@@ -338,22 +354,33 @@ export type MemoryEmbedder = (
 // "No embedding-capable model is configured" is the default install's steady state, not a fault, so
 // it stays at debug and is there when an operator asks why memory retrieval finds nothing. A model
 // that WAS selected but whose provider is missing is an inconsistent configuration, and warns.
-type EmbeddingUnavailableReason = "no-embedding-capable-model" | "provider-absent";
+type EmbeddingUnavailableReason =
+  | "no-embedding-capable-model"
+  | "provider-absent"
+  | "egress-refused-secret"
+  | "egress-refused-outside-tenant";
 
 function logEmbeddingUnavailable(
   reason: EmbeddingUnavailableReason,
   providerCount: number,
-  faulty: boolean,
+  level: "warn" | "info" | "debug",
 ): void {
-  // A thunk in BOTH branches: the debug case must not allocate the event while the threshold is
+  // A thunk at every level: the debug case must not allocate the event while the threshold is
   // at info, and that is the case an unconfigured install reaches on every capture.
-  getServerLogger().log(faulty ? "warn" : "debug", () =>
+  getServerLogger().log(level, () =>
     activityLogEvent(EMBEDDING_MEMORY_UNAVAILABLE_OPERATION, {}, { reason, providerCount }),
   );
 }
 
+// A text the egress rule keeps from this provider is a policy outcome, not a fault, but it is the
+// answer to "why did semantic recall not find this memory", so it stays visible at info.
+function logEmbeddingEgressRefused(refusal: MemoryEmbeddingEgressRefusal): void {
+  const reason = refusal === "secret" ? "egress-refused-secret" : "egress-refused-outside-tenant";
+  logEmbeddingUnavailable(reason, 1, "info");
+}
+
 export function logMemoryEmbeddingProviderUnavailable(): void {
-  logEmbeddingUnavailable("no-embedding-capable-model", 0, false);
+  logEmbeddingUnavailable("no-embedding-capable-model", 0, "debug");
 }
 
 function closedEmbeddingErrorKind(errorKind: string): ActivityLogErrorKind {
@@ -434,6 +461,7 @@ export function createMemoryEmbedder(
   config: GatewayConfig | undefined,
   requestImpl: (request: OpenAIEmbeddingRequest) => Promise<OpenAIEmbeddingOutcome>,
   log: EmbeddingLogSink = processServerLogSink(),
+  policy: CapturePolicyOptions = {},
 ): MemoryEmbedder | null {
   const providers = configuredEmbeddingProviders(config);
   if (providers.length === 0) {
@@ -442,28 +470,33 @@ export function createMemoryEmbedder(
   }
   const provider = providers[0];
   if (provider === undefined) {
-    logEmbeddingUnavailable("provider-absent", providers.length, true);
+    logEmbeddingUnavailable("provider-absent", providers.length, "warn");
     return null;
   }
-  return bindMemoryEmbedder(provider, requestImpl, log);
+  return bindMemoryEmbedder(provider, requestImpl, log, policy);
 }
 
 function bindMemoryEmbedder(
   provider: ModelProviderConfig,
   requestImpl: (request: OpenAIEmbeddingRequest) => Promise<OpenAIEmbeddingOutcome>,
   log: EmbeddingLogSink,
+  policy: CapturePolicyOptions,
 ): MemoryEmbedder {
   const adapter = buildAdapter(provider, requestImpl, log);
   // NOT `async`: an async arrow that merely returns an inner promise adopts it, adding two
   // microtask ticks before the caller observes the result. Chat streaming interleaves cancellation
   // with this exact resolution, and those two ticks moved a cancelled turn from "retryable" to
   // "in-progress" (chat-stream-handlers: cancellation during memory preparation).
-  return (
+  const embed = (
     text: string,
     kind: MemoryEmbeddingKind = "document",
     signal?: AbortSignal,
   ): Promise<MemoryEmbeddingInput | null> =>
-    requestMemoryEmbedding(adapter, provider, text, kind, signal);
+    requestMemoryEmbedding(adapter, provider, policy, text, kind, signal);
+  return Object.assign(embed, {
+    withholds: (text: string): boolean =>
+      memoryEmbeddingEgressRefusal(text, provider.baseUrl, policy) !== null,
+  });
 }
 
 export function bindMemoryQueryEmbedding(
@@ -475,20 +508,29 @@ export function bindMemoryQueryEmbedding(
     provider,
     requestEmbeddingImpl(deps),
     deps.activityLog ?? processServerLogSink(),
+    memoryCapturePolicyForDeps(deps),
   );
   return (signal) => embed(queryText, "query", signal);
 }
 
 // Split out of the factory so the request path stays inside the function-length bar once the three
 // outcomes (refused, failed, succeeded) each carry a line.
+// Every memory embedding, document or query, passes the one egress rule here, right before its
+// request leaves Keiko (memory-embedding-egress.ts).
 async function requestMemoryEmbedding(
   adapter: OpenAIEmbeddingAdapter,
   provider: ModelProviderConfig,
+  policy: CapturePolicyOptions,
   text: string,
   kind: MemoryEmbeddingKind,
   signal?: AbortSignal,
 ): Promise<MemoryEmbeddingInput | null> {
   if (text.length === 0) return null;
+  const refusal = memoryEmbeddingEgressRefusal(text, provider.baseUrl, policy);
+  if (refusal !== null) {
+    logEmbeddingEgressRefused(refusal);
+    return null;
+  }
   const elapsed = startLogTimer();
   try {
     const outcome = await adapter.request({
@@ -526,6 +568,7 @@ export async function embedMemoryText(
     currentGatewayConfig(deps),
     requestEmbeddingImpl(deps),
     deps.activityLog ?? processServerLogSink(),
+    memoryCapturePolicyForDeps(deps),
   );
   if (embedder === null) return null;
   const embedding = await embedder(text, kind, signal);

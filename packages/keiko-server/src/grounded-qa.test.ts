@@ -5188,7 +5188,7 @@ describe("handleGroundedAsk", () => {
       );
       const model: ModelPort = {
         call: (request, signal) =>
-          (request.messages[0]?.content.includes("You extract few durable facts")
+          (request.messages[0]?.content.includes("You extract the durable facts")
             ? extracted
             : answered
           ).call(request, signal),

@@ -14,6 +14,7 @@ const NO_LAUNCHED = { open: 0, limit: 5 } as const;
 function renderRail(openTools: ReadonlySet<string> = new Set()): void {
   render(
     <LeftRail
+      memoryAllowed
       openTools={openTools}
       onTool={vi.fn()}
       onNewChat={vi.fn()}
@@ -31,6 +32,7 @@ describe("LeftRail — workspace tool buttons", () => {
   it("keeps its navigation and controls accessible", async () => {
     const { container } = render(
       <LeftRail
+        memoryAllowed
         openTools={new Set()}
         onTool={vi.fn()}
         onNewChat={vi.fn()}
@@ -51,6 +53,7 @@ describe("LeftRail — workspace tool buttons", () => {
     const onTool = vi.fn();
     render(
       <LeftRail
+        memoryAllowed
         openTools={new Set()}
         onTool={onTool}
         onNewChat={onNewChat}
@@ -197,6 +200,7 @@ describe("LeftRail — workspace tool buttons", () => {
     const user = userEvent.setup();
     render(
       <LeftRail
+        memoryAllowed
         openTools={new Set()}
         onTool={onTool}
         onNewChat={vi.fn()}
@@ -210,6 +214,25 @@ describe("LeftRail — workspace tool buttons", () => {
     );
     await user.click(screen.getByRole("button", { name }));
     expect(onTool).toHaveBeenCalledWith(tool);
+  });
+
+  it("offers no MemoriaViva button while memory is off", () => {
+    render(
+      <LeftRail
+        memoryAllowed={false}
+        openTools={new Set()}
+        onTool={vi.fn()}
+        onNewChat={vi.fn()}
+        onOpenFiles={vi.fn()}
+        onNewWorkbench={vi.fn()}
+        chatCount={NO_LAUNCHED}
+        workbenchCount={NO_LAUNCHED}
+        theme="dark"
+        onToggleTheme={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "MemoriaViva" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Quality Intelligence" })).toBeInTheDocument();
   });
 
   it("marks the MemoriaViva button pressed when its window is open", () => {
@@ -291,6 +314,7 @@ describe("LeftRail — theme-toggle aria-pressed (SH-01)", () => {
   it("sets aria-pressed=true on the theme button when light theme is active", () => {
     render(
       <LeftRail
+        memoryAllowed
         openTools={new Set()}
         onTool={vi.fn()}
         onNewChat={vi.fn()}
@@ -312,6 +336,7 @@ describe("LeftRail — theme-toggle aria-pressed (SH-01)", () => {
   it("sets aria-pressed=false on the theme button when dark theme is active", () => {
     render(
       <LeftRail
+        memoryAllowed
         openTools={new Set()}
         onTool={vi.fn()}
         onNewChat={vi.fn()}
@@ -341,6 +366,7 @@ describe("LeftRail — capped launchers", () => {
   ): ReturnType<typeof render> {
     return render(
       <LeftRail
+        memoryAllowed
         openTools={new Set(coding > 0 ? ["coding"] : [])}
         onTool={vi.fn()}
         onNewChat={handlers.onNewChat ?? vi.fn()}

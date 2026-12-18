@@ -303,6 +303,8 @@ export interface WorkspaceLifecycleService {
   readonly adoptTaskBranch?: ((request: TaskBranchAdoption) => BoundWorkspaceView) | undefined;
   // Ordinary checkout selection is available only when the production lifecycle composes the
   // registered-project Git validator. Test lifecycles and managed-only deployments omit it.
+  // Awaited before a selection reserves anything: a slow first Git start must not block the server.
+  readonly prepareLocalSelection?: ((root: string) => Promise<void>) | undefined;
   readonly verifyLocalSelection?:
     ((selection: LocalWorkspaceSelection, workspaceId?: string) => void) | undefined;
   readonly selectLocal?:

@@ -10421,6 +10421,7 @@
           "bff.route-authority.refused",
           "coding-app-session.local-session.denied",
           "coding-app-session.local-session.refused",
+          "coding-app-session.pairing.denied",
           "coding-app-session.pairing.failure-reported",
           "coding-app-session.proof.refused",
           "http.byte-stream.authority-ended"
@@ -10474,6 +10475,10 @@
         },
         {
           "op": "coding-app-session.paired",
+          "mode": "correlation"
+        },
+        {
+          "op": "coding-app-session.pairing.denied",
           "mode": "correlation"
         },
         {
@@ -11016,6 +11021,84 @@
             "causeChain": false
           },
           "proofIds": ["coding-app-session.paired.request"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "coding-app-session.pairing.denied",
+          "owner": "keiko-server",
+          "category": "http",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "authorityUnavailableCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "capacityCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "claimMismatchCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "clockInvalidCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "count",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "futureSkewCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "malformedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "replayedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "staleCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "windowClosed",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-app-session.pairing.denied.window"],
           "replayReferences": [],
           "missingObligations": []
         },
@@ -40736,6 +40819,12 @@
               "required": true
             },
             {
+              "name": "readDeadlineSpent",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "signal",
               "type": "string",
               "dataClass": "safe-platform-class",
@@ -40839,6 +40928,12 @@
               "type": "string",
               "dataClass": "error-kind",
               "required": true
+            },
+            {
+              "name": "readDeadlineSpent",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
             },
             {
               "name": "refusal",

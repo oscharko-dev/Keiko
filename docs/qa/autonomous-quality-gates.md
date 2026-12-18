@@ -83,7 +83,7 @@ for unchanged inputs. Neither provider produced dependable merge evidence.
 Actual performance merge authority stays with `npm run check:retrieval-latency`,
 `npm run check:retrieval-quality`, `npm run check:grounded-retrieval-quality`,
 `npm run check:context-quality`, `npm run check:editor-bundle-size`,
-`npm run check:editor-release-evidence`, `npm run check:perf-evidence:editor`, and
+`npm run check:editor-release-evidence`, and, after integration (#4808),
 `npm run check:perf-evidence`. The exact pull-request E2E checks are `npm run test:e2e:smoke`,
 `npm run test:e2e:smoke:firefox`, `npm run test:e2e:smoke:webkit`,
 `npm run test:e2e:editor-run-verification-2215`, `npm run test:e2e:editor-debugging-2348`, and

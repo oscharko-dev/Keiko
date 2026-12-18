@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CODING_APP_SESSION_PAIRING_MAX_AGE_MS } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 
 import {
   SESSION_PAIRING_LAUNCHER_SECRET_ENV,
@@ -7,6 +8,7 @@ import {
   mintLauncherPairingAttestation,
   resolveLauncherSessionPairingPort,
 } from "./launcherSessionPairingPort.js";
+import type { SessionPairingAttestation } from "./sessionPairingPort.js";
 
 const SECRET = "launcher-secret-that-is-long-enough-32+chars";
 
@@ -184,5 +186,52 @@ describe("resolveLauncherSessionPairingPort", () => {
       issuedAtMs: Date.now(),
     });
     expect(port?.attest(attestation).outcome).toBe("approved");
+  });
+});
+
+describe("launcher pairing on a slow cold browser start (#4801)", () => {
+  const ISSUED_AT_MS = 10_000_000;
+  const attestationAt = (requestId: string, issuedAtMs = ISSUED_AT_MS): SessionPairingAttestation =>
+    mintLauncherPairingAttestation({ secret: SECRET, requestId, issuedAtMs });
+
+  it("pairs a browser that arrives 31 s after the launcher minted its attestation, exactly once", () => {
+    const port = createLauncherSessionPairingPort({
+      secret: SECRET,
+      now: () => ISSUED_AT_MS + 31_000,
+    });
+    const attestation = attestationAt("req_cold_start");
+    expect(port.attest(attestation).outcome).toBe("approved");
+    expect(port.attest(attestation).outcome).toBe("denied");
+  });
+
+  it("pairs at the last moment of the shared bound and refuses one millisecond later", () => {
+    let nowMs = ISSUED_AT_MS + CODING_APP_SESSION_PAIRING_MAX_AGE_MS;
+    const port = createLauncherSessionPairingPort({ secret: SECRET, now: () => nowMs });
+    expect(port.attest(attestationAt("req_last_moment")).outcome).toBe("approved");
+    nowMs += 1;
+    expect(port.attest(attestationAt("req_too_late")).outcome).toBe("denied");
+  });
+
+  it("keeps a replayed id refused for as long as its attestation could still be redeemed", () => {
+    let nowMs = ISSUED_AT_MS;
+    const port = createLauncherSessionPairingPort({ secret: SECRET, now: () => nowMs });
+    const attestation = attestationAt("req_replay_late");
+    expect(port.attest(attestation).outcome).toBe("approved");
+    nowMs = ISSUED_AT_MS + CODING_APP_SESSION_PAIRING_MAX_AGE_MS;
+    expect(port.attest(attestation).outcome).toBe("denied");
+  });
+
+  it("keeps the 30 s bound for a claim from a clock ahead of the server", () => {
+    const port = createLauncherSessionPairingPort({ secret: SECRET, now: () => ISSUED_AT_MS });
+    expect(port.attest(attestationAt("req_skew_ok", ISSUED_AT_MS + 30_000)).outcome).toBe(
+      "approved",
+    );
+    expect(port.attest(attestationAt("req_skew_far", ISSUED_AT_MS + 30_001)).outcome).toBe(
+      "denied",
+    );
+  });
+
+  it("pins the shared bound at 120 s, so a change to it is a reviewed decision", () => {
+    expect(CODING_APP_SESSION_PAIRING_MAX_AGE_MS).toBe(120_000);
   });
 });

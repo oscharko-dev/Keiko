@@ -2,27 +2,33 @@
 // person's own words only. "Im Zweifel zu wenig": a check that cannot confirm a fact drops it, and
 // the reason stays a closed value.
 
-import { statedDateDots } from "./stated-validity.js";
-import { REDACTION_PLACEHOLDER } from "@oscharko-dev/keiko-security";
+import { statedDateDots } from "./intent-explicit.js";
 
 import {
   anyWordPattern,
   factWords,
-  foldWordCase,
   hasWord,
   isNegated,
   lastWord,
   isClausePunctuation,
 } from "./fact-text.js";
+import { foldWordCase } from "./words.js";
 import {
   isBareRuleAnnouncement,
   isFirstPersonTaskRequest,
-  isInsideCode,
   isOtherPersonsProposition,
   ruleAnnouncementTopic,
-  singleQuoteRole,
 } from "./fact-admission-guards.js";
 import { looksLikePersonalIdentifier } from "./secret-patterns.js";
+import {
+  EVIDENCE_MAX_CHARS,
+  isInsideCode,
+  isInsideQuotes,
+  isOnQuotedLine,
+  isQuote,
+  singleQuoteRole,
+  verbatimEvidenceDropReason,
+} from "./evidence.js";
 
 export const FACT_DROP_REASONS = [
   "no-evidence",
@@ -86,12 +92,8 @@ export type FactAdmission =
     }
   | { readonly admitted: false; readonly reason: FactDropReason };
 
-const EVIDENCE_MAX_CHARS = 400;
 // A bracket opens an aside: "Ich mag Tee (aber Anna mag Kaffee)".
 const BRACKET_OPENERS = new Set(["(", "["]);
-const QUOTE_OPENERS = new Set(["„", "«", "‚"]);
-const QUOTE_CLOSERS = new Set(["”", "»"]);
-const QUOTE_TOGGLES = new Set(['"', "“"]);
 const SENTENCE_END_RE = /[.!?…\n]/u;
 const DIGIT_RE = /\p{N}/u;
 const INNER_SENTENCE_RE = /[.!?…](?=\s+\p{Lu})/gu;
@@ -910,7 +912,6 @@ const SELF_SPEECH_BETWEEN = new Set([
 // ("Übersetze:", "Schreibe einen Dialog:"). A lead-in reaches back to the previous sentence end and
 // introduces the rest of the message. Only a named material followed by a single value on its line
 // ("Meine Mail: a@b.de") is that line alone; a mail header or a task always covers the rest.
-const QUOTED_LINE_RE = /^[ \t]*(?:>|&gt;)/u;
 const LEAD_IN_RE = /[^.!?\n:]{1,80}:/gu;
 const MATERIAL_NOUN_RE = anyWordPattern([
   "mail",
@@ -980,44 +981,13 @@ function endsAtClause(text: string, end: number): boolean {
   return CLAUSE_FOLLOWER_RE.test(rest);
 }
 
-function isQuote(char: string): boolean {
-  return QUOTE_OPENERS.has(char) || QUOTE_CLOSERS.has(char) || QUOTE_TOGGLES.has(char);
-}
-
-function isInsideQuotes(text: string, end: number): boolean {
-  let open = false;
-  for (let at = 0; at < end; at += 1) {
-    const char = text.charAt(at);
-    const single = singleQuoteRole(text, at);
-    if (QUOTE_OPENERS.has(char) || single === "open") open = true;
-    else if (QUOTE_CLOSERS.has(char) || single === "close") open = false;
-    else if (QUOTE_TOGGLES.has(char)) open = !open;
-  }
-  return open;
-}
-
-/**
- * Whether words at this position stand inside quotation marks, a code block or a quoted ("> ")
- * line: the marks of material the person copied, read from punctuation alone, no word list
- * (#4697).
- */
-export function isMarkedAsQuoted(text: string, start: number): boolean {
-  const lineStart = text.lastIndexOf("\n", start - 1) + 1;
-  return (
-    isInsideQuotes(text, start) ||
-    isInsideCode(text, start) ||
-    QUOTED_LINE_RE.test(text.slice(lineStart))
-  );
-}
-
 // Quoted, pasted as code or passed on for a task: material the person did not state as their own.
 function isForeignMaterial(text: string, start: number): boolean {
   return isInsideQuotes(text, start) || isInsideCode(text, start) || isPassedOn(text, start);
 }
 
 function isPassedOn(text: string, start: number): boolean {
-  const lineStart = text.lastIndexOf("\n", start - 1) + 1;
-  if (QUOTED_LINE_RE.test(text.slice(lineStart))) return true;
+  if (isOnQuotedLine(text, start)) return true;
   return [...text.slice(0, start).matchAll(LEAD_IN_RE)].some((match) => {
     const lead = match[0].slice(0, -1).trim();
     if (MAIL_HEADER_RE.test(lead) || asksForTextWork(lead)) return true;
@@ -1539,135 +1509,9 @@ function derivedConfidence(body: string, evidence: string, subjectless: boolean)
   return 0.4 + subjectBonus + coverageBonus;
 }
 
-// The model's answer reaches the learner through the strict projection, which masks an identifier
-// such as an IBAN (under KEIKO_CONTENT_REDACTION=on the model's input is masked too). The quote then
-// holds the placeholder where the person wrote the identifier and is not verbatim, though what the
-// person said was an identifier Keiko never keeps (#4206). The quote's other parts are found in
-// order in the person's words; a masked span between them that is an identifier names the real
-// reason. A span stays inside its own sentence and is short, so a quote the model made up cannot
-// borrow an identifier from elsewhere in the message. No pattern is built from the quote.
-//
-// The projection reads a JSON answer by its values and masks a value holding an identifier whole,
-// so the quote can also be the bare placeholder. Nothing of it can be located then; the identifier
-// in the person's own message is the reason the value was masked. This only names the reason of a
-// quote that is dropped anyway; it never admits one.
-const MASKED_SPAN_MAX_CHARS = 64;
-const MASK_SENTENCE_END_RE = /[.!?](?=\s|$)/u;
-const MASK_SENTENCE_ENDS_RE = /[.!?](?=\s|$)/gu;
-
-function sentenceHead(text: string, to: number): string {
-  const head = text.slice(0, to);
-  let from = 0;
-  for (const end of head.matchAll(MASK_SENTENCE_ENDS_RE)) from = end.index + 1;
-  return head.slice(from).trimStart();
-}
-
-function sentenceTail(text: string, from: number): string {
-  const tail = text.slice(from);
-  const end = MASK_SENTENCE_END_RE.exec(tail);
-  return end === null ? tail : tail.slice(0, end.index);
-}
-
-function middleSpans(parts: readonly string[], text: string, end: number): string[] | null {
-  const spans: string[] = [];
-  let cursor = end;
-  for (const [index, part] of parts.entries()) {
-    if (part.length === 0) {
-      if (index !== parts.length - 1) return null;
-      spans.push(sentenceTail(text, cursor));
-      continue;
-    }
-    const start = text.indexOf(part, cursor + 1);
-    if (start === -1) return null;
-    spans.push(text.slice(cursor, start));
-    cursor = start + part.length;
-  }
-  return spans;
-}
-
-function maskedSpans(evidence: string, text: string): readonly string[] {
-  const [first = "", second = "", ...rest] = evidence.split(REDACTION_PLACEHOLDER);
-  const anchor = first.length > 0 ? first : second;
-  const at = text.indexOf(anchor);
-  if (anchor.length === 0 || at === -1) return [];
-  const head = first.length > 0 ? [] : [sentenceHead(text, at)];
-  const tail = first.length > 0 ? [second, ...rest] : rest;
-  const spans = middleSpans(tail, text, at + anchor.length);
-  if (spans === null) return [];
-  const all = [...head, ...spans];
-  const bounded = all.every(
-    (span) =>
-      span.trim().length > 0 &&
-      span.length <= MASKED_SPAN_MAX_CHARS &&
-      !MASK_SENTENCE_END_RE.test(span),
-  );
-  return bounded ? all : [];
-}
-
-function quotesMaskedIdentifier(evidence: string, text: string): boolean {
-  if (!evidence.includes(REDACTION_PLACEHOLDER)) return false;
-  if (evidence === REDACTION_PLACEHOLDER) return looksLikePersonalIdentifier(text);
-  return maskedSpans(evidence, text).some((span) => looksLikePersonalIdentifier(span));
-}
-
-// Where the model's quote stands in the person's words (#4697, #4787). Quotes are compared after NFC
-// and whitespace normalisation, so a model that writes one space where the person typed two still
-// quotes them. A model may also end its quote with a full stop where the person went on: that one
-// stop may be missing from the person's words, and nothing else may differ. The span returned is
-// always the person's own, and where it ends is still judged by admission.
-const MAX_SPAN_WORDS = 200;
-
-function hasWords(text: string): boolean {
-  return /[\p{L}\p{N}]/u.test(text);
-}
-
-function afterWhitespace(text: string, at: number): number {
-  let next = at;
-  while (next < text.length && /\s/u.test(text.charAt(next))) next += 1;
-  return next;
-}
-
-// Where the words, one after the other from this place on, end in the text.
-function endOfWords(text: string, start: number, words: readonly string[]): number | undefined {
-  let at = start;
-  for (const [index, word] of words.entries()) {
-    const next = index === 0 ? at : afterWhitespace(text, at);
-    if ((index > 0 && next === at) || !text.startsWith(word, next)) return undefined;
-    at = next + word.length;
-  }
-  return at;
-}
-
-function placeOf(text: string, quoted: string): readonly [number, number] | undefined {
-  const exact = text.indexOf(quoted);
-  if (exact !== -1) return [exact, exact + quoted.length];
-  const words = quoted.split(/\s+/u);
-  const first = words[0] ?? "";
-  if (words.length > MAX_SPAN_WORDS) return undefined;
-  for (let at = text.indexOf(first); at !== -1; at = text.indexOf(first, at + 1)) {
-    const end = endOfWords(text, at, words);
-    if (end !== undefined) return [at, end];
-  }
-  return undefined;
-}
-
-/** The person's own words a model quote stands for; a quote they did not say comes back unchanged. */
-export function originalSpan(userText: string, evidence: string): string {
-  const text = userText.normalize("NFC");
-  const quoted = evidence.normalize("NFC").trim();
-  if (!hasWords(quoted)) return evidence;
-  const place =
-    placeOf(text, quoted) ??
-    (quoted.endsWith(".") ? placeOf(text, quoted.slice(0, -1)) : undefined);
-  return place === undefined ? evidence : text.slice(...place);
-}
-
 function spanDropReason(evidence: string, text: string): FactDropReason | null {
-  if (!hasWords(evidence)) return "no-evidence";
-  if (evidence.length > EVIDENCE_MAX_CHARS) return "evidence-too-long";
-  if (!text.includes(evidence)) {
-    return quotesMaskedIdentifier(evidence, text) ? "personal-identifier" : "evidence-not-verbatim";
-  }
+  const verbatimReason = verbatimEvidenceDropReason(evidence, text);
+  if (verbatimReason !== null) return verbatimReason;
   const dateDots = statedDateDots(evidence);
   for (const stop of evidence.matchAll(INNER_SENTENCE_RE)) {
     if (!dateDots.has(stop.index)) return "not-clause-boundary";

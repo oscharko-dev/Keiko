@@ -193,8 +193,9 @@ function validateCiWorkflow(source) {
       "npm run check:external-quality-config",
       "required ci must execute check:external-quality-config",
     ],
+    // Judged once, by verified-tree, on the pull-request event (#4810).
     [
-      "npm run check:review-bot-suppression",
+      "run: node scripts/check-review-bot-suppression.mjs",
       "required ci must reject pull-request metadata that suppresses CodeRabbit",
     ],
   ];

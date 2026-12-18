@@ -27,6 +27,7 @@ import {
   type CodingAppSessionToolDetailResponse,
 } from "./channelContract.js";
 import {
+  SESSION_PAIRING_DENIAL_REASONS,
   isWellFormedSessionPairingAttestation,
   type SessionPairingPort,
 } from "./sessionPairingPort.js";
@@ -102,6 +103,17 @@ export function classifyReconnect(standing: SessionProofStanding): SessionReconn
   }
 }
 
+/**
+ * Why a pairing was refused, for the server's own Activity Log only: the port's closed reasons, plus
+ * `authority-unavailable` when this process has no pairing authority at all (#4801).
+ */
+export const CODING_APP_SESSION_PAIR_DENIAL_REASONS = [
+  ...SESSION_PAIRING_DENIAL_REASONS,
+  "authority-unavailable",
+] as const;
+export type CodingAppSessionPairDenialReason =
+  (typeof CODING_APP_SESSION_PAIR_DENIAL_REASONS)[number];
+
 export type CodingAppSessionPairResult =
   | {
       readonly paired: true;
@@ -109,7 +121,7 @@ export type CodingAppSessionPairResult =
       readonly capacityDecision?: SessionMint["capacityDecision"];
       readonly reconnect: SessionReconnectKind;
     }
-  | { readonly paired: false };
+  | { readonly paired: false; readonly reason: CodingAppSessionPairDenialReason };
 
 export type CodingAppSessionRotateResult =
   | {
@@ -577,10 +589,11 @@ function pairSession(
   attestation: unknown,
   presentedProof: string | undefined,
 ): CodingAppSessionPairResult {
-  if (pairingPort === undefined) return { paired: false };
-  if (!isWellFormedSessionPairingAttestation(attestation)) return { paired: false };
+  if (pairingPort === undefined) return { paired: false, reason: "authority-unavailable" };
+  if (!isWellFormedSessionPairingAttestation(attestation))
+    return { paired: false, reason: "malformed" };
   const decision = pairingPort.attest(attestation);
-  if (decision.outcome !== "approved") return { paired: false };
+  if (decision.outcome !== "approved") return { paired: false, reason: decision.reason };
   // Classified before the mint: the mint itself counts as the process's first issuance.
   const reconnect = classifyReconnect(registry.proofStanding(presentedProof));
   const mint = registry.mint(decision.principalLabel);

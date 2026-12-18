@@ -7,18 +7,7 @@
     "fallow",
     "ws"
   ],
-  "ignoreBinaries": [
-    "pwsh",
-    "mkfifo",
-    "ldd",
-    "sqlite3",
-    "ssh-keygen",
-    "ditto",
-    "attrib",
-    "icacls",
-    "pgrep",
-    "sandbox-exec"
-  ],
+  "ignoreBinaries": ["pwsh", "ldd", "sqlite3", "attrib", "icacls", "sandbox-exec"],
   "workspaces": {
     ".": {
       "playwright": false,
