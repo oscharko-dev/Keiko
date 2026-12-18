@@ -2556,17 +2556,19 @@ describe("searchVectorsForScope — citation fields", () => {
         fixedQueryVectorOutcome(request, new Float32Array(vectorBlob(1, 0).buffer)),
     });
 
-    const outcome = await searchVectorsForScope(
-      store,
-      adapter,
-      { capsuleIds: [target.capsuleId] },
-      "which release checklist deployment review approval covers QX7731",
-      { topK: 10 },
-    );
-
-    expect(outcome.references.map((reference) => reference.citation.documentId)).toContain(
-      "doc-identifier",
-    );
+    const ranked = async (question: string): Promise<readonly string[]> => {
+      const outcome = await searchVectorsForScope(
+        store,
+        adapter,
+        { capsuleIds: [target.capsuleId] },
+        question,
+        { topK: 10 },
+      );
+      return outcome.references.map((reference) => String(reference.citation.documentId));
+    };
+    // Every word of the question is in the pod: only the identifier tells the passages apart.
+    const ranks = await ranked("release checklist deployment review approval for QX7731");
+    expect(ranks[0]).toBe("doc-identifier");
   });
 
   // #4781: exact-term hits are ordered by how much of the question they cover, not by length.

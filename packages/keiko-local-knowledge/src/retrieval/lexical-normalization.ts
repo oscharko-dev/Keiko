@@ -283,9 +283,9 @@ function ftsTokens(text: string): readonly string[] {
 // The share of a query's term groups that a passage contains, in [0, 1] (#4798). A group counts
 // when any of its alternatives is one of the passage's own index terms or one of the tokens the
 // keyword index makes of the passage's text, the same terms keyword search matched. With weights
-// (see `lexicalGroupWeight`), a passage holding the question's specific terms covers their weighted
-// share when that is more than its share of groups, so a rare identifier is never outvoted by common
-// words; it never lowers the share of groups. A query without term groups gives 1.
+// (see `lexicalGroupWeight`), a passage covers the weighted share of the groups it holds when that
+// is more than its share of groups, so a rare identifier is never outvoted by common words. A query
+// without term groups gives 1.
 export function lexicalGroupCoverage(
   text: string,
   groups: readonly LexicalQueryTermGroup[],
@@ -304,19 +304,21 @@ export function lexicalGroupCoverage(
     matchedWeight += weight;
   });
   const share = matchedGroups / groups.length;
-  // Specificity only ever raises a passage's coverage: one equal vote per group stays its floor.
+  // Specificity only ever raises coverage: one equal vote per group stays its floor, so a passage
+  // holding most of the question's words keeps the share the reviewed ranking gives it (#4798).
   return totalWeight > 0 ? Math.max(share, matchedWeight / totalWeight) : share;
 }
 
 /**
  * How much one term group says about a passage in a scope of `rowCount` passages, `matchCount` of
  * which hold it: the BM25 inverse document frequency. A word every passage shares weighs almost
- * nothing, an identifier only one passage holds weighs more, and a word no passage holds weighs
- * most: every passage is still missing it.
+ * nothing, an identifier only one passage holds weighs most. A word no passage holds weighs like
+ * one only a single passage holds: every passage still misses it, so it stays in the question's
+ * whole, but it never outweighs a specific term a passage does hold.
  */
 export function lexicalGroupWeight(matchCount: number, rowCount: number): number {
-  const rows = Math.max(0, rowCount);
-  const held = Math.min(Math.max(0, matchCount), rows);
+  const rows = Math.max(1, rowCount);
+  const held = Math.min(Math.max(1, matchCount), rows);
   return Math.log(1 + (rows - held + 0.5) / (held + 0.5));
 }
 

@@ -1127,32 +1127,47 @@ function buildFtsOrFallbackQuery(profile: QueryProfile): string | undefined {
 // How much of the query a passage's text covers; see `lexicalGroupCoverage`.
 type CoverageOf = (text: string) => number;
 
-// Each term group's specificity in the searched scope (#4797): coverage weighs a rare identifier
-// above words most passages share, so a passage holding the one specific term of a long question
-// is not ranked as if it held one word in many. A group query the index refuses fails the lexical
-// pass like the keyword query itself would.
+// Each term group's specificity in the whole searched scope (#4797): coverage weighs a rare
+// identifier above words most passages share, so a passage holding the one specific term of a long
+// question is not ranked as if it held one word in many. The statistics pool every admitted capsule
+// of the scope, so coverages from different capsules compare on one scale, and they are counted
+// once per search, on first use: a strict match that covers every group never counts them. A group
+// query the index refuses fails the lexical pass like the keyword query itself would.
 function coverageForScope(
   store: KnowledgeStore,
-  capsuleId: KnowledgeCapsuleId,
-  sourceFilter: readonly KnowledgeSourceId[] | undefined,
+  capsules: readonly KnowledgeCapsule[],
+  scope: RetrievalScopeInput,
   chunkFilter: readonly string[] | undefined,
   profile: QueryProfile,
-  rowCount: number,
 ): CoverageOf {
   const groups = profile.lexicalRecallTerms;
-  const weights = groups.map((group) => {
-    const query = ftsGroupQuery(group);
-    if (query.length === 0) return 1;
-    const held = countLexicalRowsForCapsuleScope(
-      store,
-      capsuleId,
-      sourceFilter,
-      chunkFilter,
-      query,
-    );
-    return lexicalGroupWeight(held, rowCount);
-  });
-  return (text) => lexicalGroupCoverage(text, groups, weights);
+  let weights: readonly number[] | undefined;
+  const scopeRows = (matchQuery?: string): number =>
+    capsules
+      .filter(isRawContentReleaseAllowed)
+      .reduce(
+        (total, capsule) =>
+          total +
+          countLexicalRowsForCapsuleScope(
+            store,
+            capsule.id,
+            sourceFilterForCapsule(scope.sourceFilter, capsule),
+            chunkFilter,
+            matchQuery,
+          ),
+        0,
+      );
+  const weigh = (): readonly number[] => {
+    const rows = scopeRows();
+    return groups.map((group) => {
+      const query = ftsGroupQuery(group);
+      return query.length === 0 ? 1 : lexicalGroupWeight(scopeRows(query), rows);
+    });
+  };
+  return (text) => {
+    weights ??= weigh();
+    return lexicalGroupCoverage(text, groups, weights);
+  };
 }
 
 function readFtsCandidatesForCapsule(
@@ -1386,13 +1401,15 @@ function mergeExactLexicalCandidates(
 interface LexicalMatch {
   readonly query: string | undefined;
   readonly requiresAllGroups: boolean;
+  /** The question's coverage in this search's scope; shared by every pass of the search. */
+  readonly coverageOf: CoverageOf;
 }
 
 // A strict AND match contains every term group by construction, so it covers the whole query
 // even where the index tokenizer and the query analysis split an identifier differently.
-function lexicalMatchCoverage(match: LexicalMatch, coverageOf: CoverageOf): CoverageOf {
+function lexicalMatchCoverage(match: LexicalMatch): CoverageOf {
   if (match.requiresAllGroups) return () => 1;
-  return coverageOf;
+  return match.coverageOf;
 }
 
 function readMatchedCandidates(
@@ -1402,7 +1419,6 @@ function readMatchedCandidates(
   chunkFilter: readonly string[] | undefined,
   limit: number,
   match: LexicalMatch,
-  coverageOf: CoverageOf,
 ): Map<string, LexicalCandidate> {
   if (match.query === undefined) return new Map();
   const candidates = readFtsCandidatesForCapsule(
@@ -1412,7 +1428,7 @@ function readMatchedCandidates(
     chunkFilter,
     match.query,
     limit,
-    lexicalMatchCoverage(match, coverageOf),
+    lexicalMatchCoverage(match),
   );
   return new Map(
     candidates.map((candidate) => [
@@ -1425,7 +1441,6 @@ function readMatchedCandidates(
 interface CapsuleLexicalScope {
   readonly sourceFilter: readonly KnowledgeSourceId[] | undefined;
   readonly chunkFilter: readonly string[] | undefined;
-  readonly indexedRowCount: number;
 }
 
 // The keyword and exact-term candidates of one capsule, each with its specificity-weighted
@@ -1439,23 +1454,7 @@ function readCapsuleCandidates(
   match: LexicalMatch,
 ): readonly LexicalCandidate[] {
   const { sourceFilter, chunkFilter } = scope;
-  const coverageOf = coverageForScope(
-    store,
-    capsule.id,
-    sourceFilter,
-    chunkFilter,
-    profile,
-    scope.indexedRowCount,
-  );
-  const byKey = readMatchedCandidates(
-    store,
-    capsule.id,
-    sourceFilter,
-    chunkFilter,
-    limit,
-    match,
-    coverageOf,
-  );
+  const byKey = readMatchedCandidates(store, capsule.id, sourceFilter, chunkFilter, limit, match);
   mergeExactLexicalCandidates(
     byKey,
     store,
@@ -1464,7 +1463,7 @@ function readCapsuleCandidates(
     chunkFilter,
     profile,
     limit,
-    coverageOf,
+    match.coverageOf,
   );
   return [...byKey.values()].sort(lexicalCandidateAsc).slice(0, limit);
 }
@@ -1495,7 +1494,7 @@ function collectLexicalCandidatesForCapsule(
     candidates: readCapsuleCandidates(
       store,
       capsule,
-      { sourceFilter, chunkFilter, indexedRowCount },
+      { sourceFilter, chunkFilter },
       profile,
       limit,
       match,
@@ -1513,13 +1512,18 @@ function collectLexicalCandidates(
   topK: number,
   chunkFilter: readonly string[] | undefined,
 ): LexicalCollection {
+  const coverageOf = coverageForScope(store, capsules, scope, chunkFilter, profile);
   const strict = collectLexicalCandidatesPass(
     store,
     capsules,
     scope,
     profile,
     topK,
-    { query: buildFtsMatchQuery(profile), requiresAllGroups: profile.strategy !== "broad" },
+    {
+      query: buildFtsMatchQuery(profile),
+      requiresAllGroups: profile.strategy !== "broad",
+      coverageOf,
+    },
     chunkFilter,
   );
   // Whole-lane OR fallback: only when the strict AND pass found NOTHING across every in-scope
@@ -1542,7 +1546,7 @@ function collectLexicalCandidates(
     scope,
     profile,
     topK,
-    { query: fallbackQuery, requiresAllGroups: false },
+    { query: fallbackQuery, requiresAllGroups: false, coverageOf },
     chunkFilter,
   );
   return {

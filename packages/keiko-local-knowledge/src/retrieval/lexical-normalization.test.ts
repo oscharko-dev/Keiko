@@ -122,11 +122,12 @@ describe("lexicalGroupCoverage", () => {
     const rows = 1000;
     expect(lexicalGroupWeight(1, rows)).toBeGreaterThan(lexicalGroupWeight(10, rows));
     expect(lexicalGroupWeight(10, rows)).toBeGreaterThan(lexicalGroupWeight(rows, rows));
-    expect(lexicalGroupWeight(0, rows)).toBeGreaterThan(lexicalGroupWeight(1, rows));
+    // A word no passage holds weighs like one only a single passage holds.
+    expect(lexicalGroupWeight(0, rows)).toBe(lexicalGroupWeight(1, rows));
     expect(lexicalGroupWeight(rows, rows)).toBeGreaterThan(0);
     // Out-of-range counts are clamped, never negative or NaN.
     expect(lexicalGroupWeight(rows + 5, rows)).toBe(lexicalGroupWeight(rows, rows));
-    expect(lexicalGroupWeight(-3, rows)).toBe(lexicalGroupWeight(0, rows));
+    expect(lexicalGroupWeight(-3, rows)).toBe(lexicalGroupWeight(1, rows));
     expect(Number.isFinite(lexicalGroupWeight(0, 0))).toBe(true);
     for (let held = 1; held < rows; held += 37) {
       expect(lexicalGroupWeight(held, rows)).toBeGreaterThan(lexicalGroupWeight(held + 1, rows));
