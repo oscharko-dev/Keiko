@@ -138,6 +138,15 @@ const chatCatalogMock = vi.hoisted(() => ({
 // PR #3625 review: whether the latest catalog refresh settled, so a test can tell an empty list
 // published mid-refresh from one a successful refresh settled on.
 const catalogRefreshMock = vi.hoisted(() => ({ settled: false }));
+
+// MemoriaViva is hidden from the interface (#4846); memory requests are tested as if it were
+// offered, and the hidden case is proven explicitly.
+const interfaceOffer = vi.hoisted(() => ({ memory: true }));
+vi.mock("../../windows/interfaceOffer", async (original) => ({
+  ...(await original<typeof import("../../windows/interfaceOffer")>()),
+  isMemoryInterfaceOffered: (): boolean => interfaceOffer.memory,
+}));
+
 vi.mock("@/lib/chat-draft-api", () => ({
   readChatDraft: vi.fn(),
   writeChatDraft: vi.fn(),
@@ -633,6 +642,7 @@ function trustStatus(
 // results (#3381 review). A suite that needs a different default overrides it in its own
 // `beforeEach`, which runs after this one.
 beforeEach(() => {
+  interfaceOffer.memory = true;
   taskSessionHookMock.mockReturnValue(defaultTaskSession());
   chatCatalogMock.activeProject = undefined;
   chatCatalogMock.projects = [];
@@ -1541,6 +1551,24 @@ describe("CodingWorkbenchWindow", () => {
     await user.click(screen.getByRole("button", { name: "Start coding run" }));
     expect(liveActions.start).toHaveBeenCalledWith("Investigate the failing test", {
       projectMemoryEnabled: true,
+      expectedWorkspaceRoot: "/repo",
+      expectedWorkspaceBranch: "main",
+    });
+  });
+
+  it("starts a new run with memory off while the interface does not offer MemoriaViva (#4846)", async () => {
+    interfaceOffer.memory = false;
+    const user = userEvent.setup();
+    const liveActions = renderWorkbench(
+      liveState(),
+      actions(),
+      undefined,
+      activeWorkspaceWithBinding("/repo", "/repo", { taskBranch: "main" }),
+    );
+    await user.type(screen.getByLabelText("Task instructions"), "Investigate the failing test");
+    await user.click(screen.getByRole("button", { name: "Start coding run" }));
+    expect(liveActions.start).toHaveBeenCalledWith("Investigate the failing test", {
+      projectMemoryEnabled: false,
       expectedWorkspaceRoot: "/repo",
       expectedWorkspaceBranch: "main",
     });

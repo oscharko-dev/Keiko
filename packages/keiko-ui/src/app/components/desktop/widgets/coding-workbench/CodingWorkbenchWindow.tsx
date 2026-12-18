@@ -1,5 +1,6 @@
 "use client";
 
+import { isMemoryInterfaceOffered } from "../../windows/interfaceOffer";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
@@ -2867,8 +2868,9 @@ function WorkbenchColumns(
     expectedBranch,
     promptDelivery,
     // The global Memory switch is the only Memory control (owner decision 2026-12-14): a new run
-    // states memory on, and a Retry takes its run's own choice (`createRetryMutation`).
-    projectMemoryEnabled: true,
+    // states memory on, and a Retry takes its run's own choice (`createRetryMutation`). While the
+    // interface hides MemoriaViva (#4846) a new run states it off: nobody could see it working.
+    projectMemoryEnabled: isMemoryInterfaceOffered(),
     jiraPodId: connectors.jiraPodId,
     githubPodId: connectors.githubPodId,
     knowledgeScopes: connectors.knowledgeScopes,

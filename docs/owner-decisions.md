@@ -409,7 +409,9 @@ are kept while memory is off. The server decides this once, in `memory-enablemen
 Since 1.5.18 the interface offers no way to switch memory on. While it is off, no MemoriaViva entry
 point is shown: not the rail button, the Chat controls or the command. The server route stays for
 tests and labs. Since 1.5.19 MemoriaViva is one of the hidden surfaces below, so no entry point is
-shown even where memory is on.
+shown even where memory is on, and the interface asks for no memory: a Chat turn states memory off
+and a new Coding run states project memory off, because nobody could see it working or switch it
+off.
 
 ## MemoriaViva, Prompt Enhancer, Quality Intelligence and Figma Snapshot are hidden (2026-12-18)
 

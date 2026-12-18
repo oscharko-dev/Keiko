@@ -215,7 +215,7 @@ function RailLaunchers({
   );
 }
 
-// Shown only while memory is in force: nothing in the interface switches it on (useMemoryAllowed).
+// MemoriaViva is shown only while memory is in force and the interface offers it (useMemoryAllowed).
 function LeftRailImpl({
   memoryAllowed,
   openTools,
