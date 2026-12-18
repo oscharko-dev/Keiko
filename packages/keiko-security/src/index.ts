@@ -203,6 +203,7 @@ export type { WindowsProcessIdentityOptions } from "./windows-process-identity.j
 export { WINDOWS_URL_OPENER_TIMEOUT_MS, resolveWindowsUrlOpener } from "./windows-url-opener.js";
 export {
   BROWSER_HANDOFF_DIRECTORY_NAME,
+  browserHandoffUrl,
   BROWSER_HANDOFF_PAGE_TTL_MS,
   isBrowserHandoffPageName,
   startBrowserHandoffSweeper,

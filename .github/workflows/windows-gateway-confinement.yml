@@ -4,7 +4,7 @@ name: Windows gateway confinement development proof
 # Development proof only; this does not qualify the production runtime.
 on:
   push:
-    branches: [fix/3666-windows-coding-runtime, feature/4068-windows-workbench]
+    branches: [feature/4068-windows-workbench]
   workflow_dispatch:
 
 permissions: {}

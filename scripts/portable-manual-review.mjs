@@ -33,6 +33,7 @@ import {
   runtimeActivationManifest,
 } from "./runtime-activation-manifest.mjs";
 import { sha256, sha256File } from "./lib/digest.mjs";
+import { windowsStdinOpener } from "./lib/windows-stdin-opener.mjs";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const rootPackage = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
@@ -1679,18 +1680,21 @@ async function listenScenario(server, input) {
 }
 
 /**
- * Writes the one-shot handoff page and opens it. When the opener cannot start or reports a
- * failure, the page is retired at once and the failure is raised, so no ready instructions are
- * printed for a browser that never opened. Returns the page's path for retirement on shutdown.
+ * Opens the paired review URL through the installed launcher's handoff rule (ADR-0141). Where that
+ * rule writes a one-shot page (macOS, Linux) and the opener cannot start or reports a failure, the
+ * page is retired at once and the failure is raised, so no ready instructions are printed for a
+ * browser that never opened. Returns the page's path for retirement on shutdown, or `undefined`
+ * where no page was written (Windows, whose opener reads the URL from standard input).
  */
 export async function openPairedReview(
   url,
   pairingSecret,
   stateDir,
   opener = openBrowserIfRequested,
+  platform = process.platform,
 ) {
-  const handoffUrl = await pairedReviewHandoff(url, pairingSecret, stateDir);
-  const handoffPage = fileURLToPath(handoffUrl);
+  const handoffUrl = await pairedReviewHandoff(url, pairingSecret, stateDir, platform);
+  const handoffPage = handoffUrl.startsWith("file:") ? fileURLToPath(handoffUrl) : undefined;
   try {
     opener(handoffUrl, true);
   } catch (error) {
@@ -1746,10 +1750,16 @@ function writeScenarioReceipt(root, input, url) {
 }
 
 /**
- * The pairing URL travels only inside a one-shot owner-only handoff page, never in the opener's
- * argument list, as the installed launcher and `dev:start` do (ADR-0141); returns the page's URL.
+ * The pairing URL never travels in the opener's argument list. What the opener gets instead is the
+ * installed launcher's own rule, `browserHandoffUrl` (ADR-0141), as for `dev:start`: a one-shot
+ * owner-only page's URL on macOS and Linux, the loopback URL on Windows.
  */
-export async function pairedReviewHandoff(url, pairingSecret, stateDir) {
+export async function pairedReviewHandoff(
+  url,
+  pairingSecret,
+  stateDir,
+  platform = process.platform,
+) {
   const dist = (pkg, file) =>
     import(pathToFileURL(join(repoRoot, "packages", pkg, "dist", file)).href);
   const server = await dist("keiko-server", "coding-app-session/launcherSessionPairingPort.js");
@@ -1761,16 +1771,27 @@ export async function pairedReviewHandoff(url, pairingSecret, stateDir) {
     issuedAtMs: Date.now(),
   });
   const pairingUrl = `${url}/${contracts.encodeCodingAppSessionPairingFragment(attestation)}`;
-  return security.writeBrowserHandoffPage(join(stateDir, "browser-handoff"), pairingUrl, {
+  return security.browserHandoffUrl(join(stateDir, "browser-handoff"), pairingUrl, {
+    platform,
     securityLogSink: security.unwiredSecurityLogSink(),
   });
 }
 
+/** The platform opener for `url`: its arguments, and what it reads from standard input, if anything. */
+export function browserOpener(url, platform = process.platform) {
+  const command = browserOpenCommand(platform);
+  if (platform !== "win32") return { command, args: [url] };
+  const { args, stdin } = windowsStdinOpener(url);
+  return { command, args, input: stdin };
+}
+
 export function openBrowserIfRequested(url, open) {
   if (!open) return;
-  const command = browserOpenCommand(process.platform);
-  const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
-  const result = spawnSync(command, args, { stdio: "ignore", detached: true });
+  const { command, args, input } = browserOpener(url);
+  const result =
+    input === undefined
+      ? spawnSync(command, args, { stdio: "ignore", detached: true })
+      : spawnSync(command, args, { input, stdio: ["pipe", "ignore", "ignore"] });
   if (result.error !== undefined) {
     throw new Error(`portable-manual-review: the browser opener could not start (${command})`, {
       cause: result.error,
@@ -1784,7 +1805,9 @@ export function openBrowserIfRequested(url, open) {
 
 export function browserOpenCommand(platform) {
   if (platform === "darwin") return "/usr/bin/open";
-  if (platform === "win32") return String.raw`C:\Windows\System32\cmd.exe`;
+  if (platform === "win32") {
+    return String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`;
+  }
   return "/usr/bin/xdg-open";
 }
 

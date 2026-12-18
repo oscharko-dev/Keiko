@@ -11,19 +11,35 @@ Do not include API keys, customer data, private screenshots, internal model endp
 ```markdown
 ## Keiko version
 
-<!-- Enter the installed Keiko version, for example 1.0.0. -->
+<!-- Shown in the footer of the Keiko window, or run `keiko --version`. -->
 
-## Platform
+## Installation
 
-<!-- macOS, Windows, Linux, or other. Include architecture if relevant. -->
+<!-- One of: npm package (npm install -g @oscharko-dev/keiko); Portable archive (.zip); Windows setup (.exe); Standalone folder package; npm folder package; Built from source; Not sure. -->
 
-## Browser
+## Operating system
 
-<!-- Enter the browser and version if the UI is involved, for example Chrome 137. -->
+<!-- One of: macOS (Apple silicon); macOS (Intel); Windows; Linux (community tier). -->
 
-## Summary
+## Operating system version
 
-<!-- Describe the problem in one or two sentences. -->
+<!-- e.g. macOS 26.1, Windows 11 24H2 -->
+
+## Area
+
+<!-- One of: Chat; Coding Workbench; Files and Editor; Knowledge Pods; Jira, Confluence or GitHub Pods; Memory; Voice; Settings, models or MCP servers; Installation, start or update; Other. -->
+
+## Model and gateway type
+
+<!-- Only when a model is involved: the type and model, never an endpoint address or key. -->
+
+## Coding mode
+
+<!-- Only for problems in a coding run. One of: Ask for approval; Supervised workspace; Full access. -->
+
+## What happened
+
+<!-- One or two sentences, with the exact error text if one was shown. -->
 
 ## Steps to reproduce
 
@@ -33,53 +49,29 @@ Do not include API keys, customer data, private screenshots, internal model endp
 
 ## Expected result
 
-<!-- What should have happened? -->
-
 ## Actual result
 
-<!-- What happened instead? Include exact error text if visible. -->
+## How often does it happen?
 
-## Evidence
+<!-- One of: Every time; Sometimes; Once so far. -->
 
-<!-- Add redacted screenshots, console output, or logs if available. -->
+## Screenshots or recordings
 
-## User impact
+<!-- Attach the files. Crop or blur anything confidential first. -->
 
-<!-- Choose one:
-- Blocks installation or startup
-- Blocks model or credential setup
-- Blocks core workflow
-- Degrades core workflow
-- Visual or usability issue
-- Unknown
--->
+## Diagnostic report (optional)
 
-## Submission safety
+<!-- Helps us rebuild the problem without access to your computer. Choose **Create error report** on a visible error message, then **Download report**. Without such a message, list the problems Keiko already recorded with `keiko support incident list` and export one with `keiko support export --incident <incident-id>`. For a problem Keiko did not record, run `keiko support export` without a selector: it records the problem as a new incident and writes its report ([support guide](observability/support-workspace.md)). Keiko never sends a report anywhere by itself. By design the report holds no prompts, chat or file contents, paths, endpoints, credentials or personal data. It does hold technical metadata: versions, platform, process and correlation identifiers, timings, error classes, Keiko stack frames and fingerprints (hashes). That metadata can still reveal details about your setup. Issues are public: attach a report to an issue only if you may publish it, and otherwise send it through your Keiko support or pilot contact. -->
 
-- [ ] I have removed secrets, API keys, customer data, private endpoints, and private logs from this report.
+## Impact
+
+<!-- One of: Blocks installation or startup; Blocks a core workflow; Degrades a core workflow; Degrades a secondary workflow; Cosmetic or minor. -->
+
+## Before you submit
+
+- [ ] This report contains no secrets, API keys, customer data, internal endpoints or confidential content, and it does not describe a suspected security vulnerability.
 ```
 
 ## Maintainer Handoff
 
-Maintainers should copy the completed report into the tracked [GitHub User-Finding issue form](https://github.com/oscharko-dev/Keiko/issues/new?template=user_finding.yml) and keep the public issue redacted.
-
-### User-impact option mapping
-
-The standalone template above accepts six user-impact values that predate the GitHub issue form; the
-GitHub form uses four normalized values. When transferring a standalone report, map the reporter's
-selection to the closest GitHub-form value using the table below:
-
-| Standalone report option         | GitHub issue-form value     |
-| -------------------------------- | --------------------------- |
-| Blocks installation or startup   | Degrades core workflow      |
-| Blocks model or credential setup | Degrades core workflow      |
-| Blocks core workflow             | Degrades core workflow      |
-| Degrades core workflow           | Degrades core workflow      |
-| Visual or usability issue        | Cosmetic or minor           |
-| Unknown                          | Degrades secondary workflow |
-
-`Data loss or security concern` is reserved for reports whose security relevance is what makes them
-severe (a leak, a bypass, corrupted or lost data) — not for a routine setup or startup outage. If a
-startup or setup failure exposes a secret or corrupts state, promote it to `Data loss or security
-concern`; otherwise it belongs in `Degrades core workflow`. If the mapping is uncertain, prefer the
-more severe GitHub-form value and note the reporter's original wording in the issue body.
+Maintainers copy the completed report into the tracked [GitHub User-Finding issue form](https://github.com/oscharko-dev/Keiko/issues/new?template=user_finding.yml), keep the public issue redacted, and keep a diagnostic report private unless the reporter agreed to publish it. Both forms use the same fields, in the same order, with the same labels and values, so each section maps to the form field of the same name. The screenshots and recordings go into their own field; the diagnostic report follows its own publication rule above. A suspected vulnerability or data-loss issue goes to [private vulnerability reporting](https://github.com/oscharko-dev/Keiko/security/advisories/new) instead.

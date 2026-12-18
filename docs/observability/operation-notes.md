@@ -2433,12 +2433,36 @@ accessory policy was refused, activation still requested) or `failed` (the AppKi
 returned or failed. `unknown` means no report (Windows). A complaint that the picker "selects nothing" is read from
 this line first (#4596).
 
+## Pairing denials
+
+`coding-app-session.pairing.denied` summarizes the refused `POST /pair` requests of one minute, like
+`coding-app-session.local-session.denied`: once at `warn` when the window reaches the alert
+threshold and once when it closes (`info` below the threshold), never one line per request. It
+counts each closed reason: `staleCount` (the link arrived after `CODING_APP_SESSION_PAIRING_MAX_AGE_MS`,
+120 s after the launcher minted it, for example after a very slow cold browser start),
+`futureSkewCount` (more than 30 s ahead of the server's clock), `replayedCount` (the link was already
+used once), `clockInvalidCount` (the server's clock went backwards or is invalid), `capacityCount`,
+`claimMismatchCount`, `malformedCount` and `authorityUnavailableCount` (this process has no pairing
+authority). It never carries the request id, the claim or the time. Its `correlationId` is that of
+the last denied request of the window, while the counts cover the whole window, as on
+`coding-app-session.local-session.denied`. The browser always receives the same content-free answer
+(#4801).
+
 ## Failed first pairing
 
 `coding-app-session.pairing.failure-reported` is written when a browser whose first pairing failed
 reports it through the public pairing-failure route: one line under the pairing request's own
 correlation id with the closed `reportedErrorKind`, never anything else from the request. The route
 admits at most eight reports a minute; the rest are refused with 429 and record nothing.
+
+## Browser handoff delivery
+
+`security.browser-handoff.delivery` is written by `browserHandoffUrl`, the one rule that decides what
+a browser opener receives in place of a pairing URL (ADR-0141 F3): `handoff-page` where a one-shot
+owner-only `file:` page in Keiko's state is written (macOS, Linux), `opener-stdin` where the opener
+reads the loopback URL from its standard input (Windows). It records the decision before the opener
+starts, never the URL, the page or its directory; whether the browser then opened is the outcome of
+`cli.lifecycle.browser-handoff` or of the server's Connect browser request.
 
 ## Operator capability
 

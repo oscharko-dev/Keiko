@@ -87,7 +87,7 @@ describe("external quality integration configuration", () => {
         "types: [opened, reopened, synchronize, ready_for_review]",
       )
       .replace("npm run check:external-quality-config", "node --version")
-      .replace("npm run check:review-bot-suppression", "node --version")
+      .replace("run: node scripts/check-review-bot-suppression.mjs", "run: node --version")
       .replace("      - secret-scan", "")
       .replace("      - semantic-duplication", "");
     expect(findings({ ciWorkflow: weakened })).toEqual(

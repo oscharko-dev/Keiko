@@ -20,11 +20,11 @@ import type { CodingAppSessionChannelContent } from "./channelContract.js";
 import { APP_SESSION_COOKIE_NAME } from "./sessionCookie.js";
 import type { CodingAppSessionContentSource } from "./sessionChannel.js";
 import {
-  SESSION_PAIRING_DENIED,
   isWellFormedSessionPairingAttestation,
   type SessionPairingAttestation,
   type SessionPairingDecision,
   type SessionPairingPort,
+  sessionPairingDenied,
 } from "./sessionPairingPort.js";
 import type { LauncherBrowser } from "./launcherBrowser.js";
 import type { AppSession } from "./sessionRegistry.js";
@@ -46,10 +46,11 @@ export function createFakeSessionPairingPort(
   const shouldApprove = options.shouldApprove ?? ((): boolean => true);
   return {
     attest: (attestation: SessionPairingAttestation): SessionPairingDecision => {
-      if (!isWellFormedSessionPairingAttestation(attestation)) return SESSION_PAIRING_DENIED;
+      if (!isWellFormedSessionPairingAttestation(attestation))
+        return sessionPairingDenied("malformed");
       return shouldApprove(attestation)
         ? { outcome: "approved", principalLabel }
-        : SESSION_PAIRING_DENIED;
+        : sessionPairingDenied("claim-mismatch");
     },
   };
 }

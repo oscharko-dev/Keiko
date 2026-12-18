@@ -1860,6 +1860,11 @@ export function buildAppShellCommands(
   ];
 }
 
+/** MemoriaViva is offered only while memory is in force: the interface never switches it on. */
+export function withoutMemoria(commands: readonly Command[]): readonly Command[] {
+  return commands.filter((command) => command.id !== "open-memoria");
+}
+
 export function openModelSettingsPanel(api: WorkspaceApi): void {
   // add is the existing singleton-aware open/focus operation and records window lifecycle evidence.
   api.add("settings", { initialTab: "models" });
@@ -1888,9 +1893,16 @@ export function focusedModalOpener(): HTMLElement | null {
     : null;
 }
 
+// The memory switch is read after the first page; MemoriaViva stays hidden until it reports.
+const MemoryAllowedProbe = dynamic(
+  () => import("./MemoryAllowedProbe").then((mod) => mod.MemoryAllowedProbe),
+  { ssr: false },
+);
+
 function AppShellInner(): ReactNode {
   const t = useTranslate();
   const { theme, toggle: toggleTheme } = useTheme();
+  const [memoryAllowed, setMemoryAllowed] = useState(false);
   const session = useChatSession({ autoCreate: false });
   const currentChatSessionRef = useRef(session);
   currentChatSessionRef.current = session;
@@ -3340,10 +3352,10 @@ function AppShellInner(): ReactNode {
     };
   }, []);
 
-  const commands = useMemo(
-    () => buildAppShellCommands(ws.api, onTool, pick, theme, toggleTheme, undoStack, t),
-    [ws.api, onTool, pick, t, theme, toggleTheme, undoStack],
-  );
+  const commands = useMemo(() => {
+    const all = buildAppShellCommands(ws.api, onTool, pick, theme, toggleTheme, undoStack, t);
+    return memoryAllowed ? all : withoutMemoria(all);
+  }, [ws.api, onTool, pick, t, theme, toggleTheme, undoStack, memoryAllowed]);
   const activeEditorHost =
     active?.type === "editor" && active.id.length > 0 ? (editorHosts.get(active.id) ?? null) : null;
   const configuredModelsAvailable = session.configuredModelsAvailable ?? session.models.length > 0;
@@ -3402,8 +3414,10 @@ function AppShellInner(): ReactNode {
                         onCascade={ws.api.cascade}
                       />
                       <div className="mid">
+                        <MemoryAllowedProbe onChange={setMemoryAllowed} />
                         {needsGatewaySetup ? null : (
                           <LeftRail
+                            memoryAllowed={memoryAllowed}
                             openTools={openTools}
                             onTool={onTool}
                             onNewChat={onNewChat}

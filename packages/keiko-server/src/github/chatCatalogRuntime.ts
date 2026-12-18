@@ -1,3 +1,4 @@
+import { ANSWER_LANGUAGE_RULE } from "@oscharko-dev/keiko-contracts/runtime/answer-language";
 import {
   recordEverydayGitHubWrite,
   recordGitHubReviewAudit,
@@ -74,17 +75,12 @@ const GITHUB_CHAT_GUIDANCE = [
 
 export function gitHubChatGuidance(language: GitHubReviewLanguage): string {
   const languageName = language === "de" ? "German" : "English";
-  const directRequest =
-    language === "de"
-      ? "Formuliere die gewünschte GitHub-Änderung als direkte Anweisung."
-      : "State the GitHub change you want as a direct instruction.";
   return [
     GITHUB_CHAT_GUIDANCE,
-    `If the person wants a change and the request is not a direct instruction, say this when github_write is unavailable: ${directRequest}`,
+    "If the person wants a change and the request is not a direct instruction, ask them to state the GitHub change as a direct instruction when github_write is unavailable.",
     "Write the review summary, all authored sections, risks, findings, and inline comments in the selected template's language. Its language is part of the template result.",
-    "Write the plain-language Chat summary in " +
-      languageName +
-      ", the selected Chat language. Without a template, use that same language throughout the review, even when the general conversation defaults to another language.",
+    `For the plain-language Chat summary: ${ANSWER_LANGUAGE_RULE}`,
+    `Without a template, write the review itself in ${languageName}, the selected Chat language.`,
   ].join(" ");
 }
 

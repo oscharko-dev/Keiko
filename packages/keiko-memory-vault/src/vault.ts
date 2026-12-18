@@ -379,7 +379,7 @@ function snapshotEmbeddedMemoryIdsFromDb(db: DatabaseSync): ReadonlyMap<MemoryId
 function replaceAllEmbeddingRowsAtomically(
   db: DatabaseSync,
   opts: ResolvedOptions,
-  pairs: readonly { readonly memoryId: MemoryId; readonly input: MemoryEmbeddingInput }[],
+  pairs: readonly { readonly memoryId: MemoryId; readonly input: MemoryEmbeddingInput | null }[],
   expectedSnapshot: ReadonlyMap<MemoryId, number> | undefined,
   expectedMemoryVersions: ReadonlyMap<MemoryId, number> | undefined,
   expectedAcceptedIds: ReadonlySet<MemoryId> | undefined,
@@ -389,7 +389,7 @@ function replaceAllEmbeddingRowsAtomically(
   // (or with a non-finite element, empty vector, unknown metric, etc.) could be persisted
   // via upsertEmbeddingRow. Validate every pair up front so the vault-wide swap enforces
   // the same input bounds the single-row upsert does.
-  for (const pair of pairs) gateEmbeddingInput(pair.input);
+  for (const pair of pairs) if (pair.input !== null) gateEmbeddingInput(pair.input);
   const stagedIds = new Set<MemoryId>(pairs.map((pair) => pair.memoryId));
   db.exec("BEGIN IMMEDIATE");
   let existing: readonly EmbeddingRowSnapshot[];
@@ -404,7 +404,9 @@ function replaceAllEmbeddingRowsAtomically(
       deleteEmbeddingRow(db, row.memory_id as MemoryId);
     }
     for (const pair of pairs) {
-      upsertEmbeddingRow(db, pair.memoryId, pair.input, opts.now(), opts.cipher);
+      if (pair.input !== null) {
+        upsertEmbeddingRow(db, pair.memoryId, pair.input, opts.now(), opts.cipher);
+      }
     }
     db.exec("COMMIT");
   } catch (error) {
@@ -415,6 +417,7 @@ function replaceAllEmbeddingRowsAtomically(
     opts.emit({ kind: "embedding:deleted", memoryId: row.memory_id as MemoryId });
   }
   for (const pair of pairs) {
+    if (pair.input === null) continue;
     opts.emit({
       kind: "embedding:upserted",
       memoryId: pair.memoryId,
@@ -1270,6 +1273,7 @@ function listAcceptedMemoryIdsMissingEmbeddingFromDb(
       `SELECT m.id FROM memories AS m
        WHERE m.status = 'accepted'
          AND NOT EXISTS (SELECT 1 FROM memory_embeddings e WHERE e.memory_id = m.id)
+       ORDER BY m.id
        LIMIT ?`,
     )
     .all(limit) as { readonly id: string }[];
@@ -1415,7 +1419,10 @@ function buildEmbeddingOps(db: DatabaseSync, opts: ResolvedOptions): EmbeddingOp
         replaceEmbeddingForMemoryBody(db, opts, memoryId, expectedBody, embedding),
       ),
     replaceAllEmbeddings: (
-      pairs: readonly { readonly memoryId: MemoryId; readonly input: MemoryEmbeddingInput }[],
+      pairs: readonly {
+        readonly memoryId: MemoryId;
+        readonly input: MemoryEmbeddingInput | null;
+      }[],
       expectedSnapshot?: ReadonlyMap<MemoryId, number>,
       expectedMemoryVersions?: ReadonlyMap<MemoryId, number>,
       expectedAcceptedIds?: ReadonlySet<MemoryId>,

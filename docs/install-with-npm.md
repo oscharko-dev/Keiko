@@ -1,0 +1,54 @@
+# Install Keiko with npm
+
+Install Keiko into a folder of its own and start it from there:
+
+```bash
+mkdir keiko && cd keiko && npm init -y
+```
+
+```bash
+npm install @oscharko-dev/keiko
+```
+
+```bash
+npx keiko start
+```
+
+Or install globally, then start Keiko from any folder:
+
+```bash
+npm install -g @oscharko-dev/keiko
+keiko start
+```
+
+## On a Mac without administrator rights
+
+The Node.js installer from nodejs.org needs an administrator, and a global npm install into a system folder needs `sudo`. Neither is needed: unpack the Node.js archive from nodejs.org into your own folder, and npm installs Keiko there too. Use `NODE_ARCH=arm64` on Apple silicon and `NODE_ARCH=x64` on an Intel Mac, and any Node.js 26 release from 26.13.1 on. The download is checked against the checksum file nodejs.org publishes, and nothing after that check runs when it does not match; `curl` sets no download mark.
+
+```bash
+cd "$HOME/Downloads"
+NODE_VERSION=26.13.1
+NODE_ARCH=arm64
+curl -fsSLO "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-darwin-$NODE_ARCH.tar.gz"
+curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/SHASUMS256.txt" | grep " node-v$NODE_VERSION-darwin-$NODE_ARCH.tar.gz" | shasum -a 256 -c - &&
+  mkdir -p "$HOME/.local/nodejs" &&
+  tar -xzf "node-v$NODE_VERSION-darwin-$NODE_ARCH.tar.gz" -C "$HOME/.local/nodejs" --strip-components 1 &&
+  echo 'export PATH="$HOME/.local/nodejs/bin:$PATH"' >> "$HOME/.zprofile" &&
+  export PATH="$HOME/.local/nodejs/bin:$PATH" &&
+  npm install -g @oscharko-dev/keiko
+```
+
+Then start Keiko with `keiko start`. New Terminal windows find `node`, `npm` and `keiko` through the line added to `~/.zprofile`. A hosted macOS job runs these lines as a standard account it creates, starts Keiko and completes a coding run ([macOS delivery forms without administrator rights](https://github.com/oscharko-dev/Keiko/blob/dev/docs/qa/macos-delivery-forms-standard-account.md)).
+
+Connected folders do not need Git metadata or a `package.json`. Run `npx keiko init` only if you want to add optional commands to an existing Node.js project. `npx keiko start` and `npx keiko restart`, including the generated `keiko:start` project script, open an authenticated browser session at `http://127.0.0.1:1983` by default. Use `--no-open` for a headless start. `npx keiko stop` shuts it down, and `npx keiko start --port <n>` picks another port. Requires Node.js `>=26.13.1 <27`; the desktop packages bring their own runtime. On macOS (Apple Silicon or Intel) and on Windows x64, npm selects the optional coding-runtime package for the computer, and Keiko verifies its contents before use. A missing or unsupported runtime is reported as unavailable; installing Keiko does not bypass platform checks. Update an npm installation with `keiko update apply`, then `keiko restart`.
+
+Keiko includes the Jira and GitHub connectors. To use the connectors from another local MCP
+client, see the [standalone connector guide](https://github.com/oscharko-dev/Keiko/blob/dev/docs/standalone-connector-mcp.md).
+
+## How the npm installation behaves
+
+- The CLI, the UI and the SDK share one product. Surface coverage is intentionally not identical. `keiko gen-tests` and `keiko investigate` print a reviewable report but do not persist an evidence manifest. Manifest-producing surfaces emit redacted evidence for audit.
+- The UI can create a local runtime config during first-run setup. To list models, Keiko calls the gateway model list endpoint you configured — credentials stay in your local config.
+- Keiko serves loopback only: `npx keiko start` and the UI validate a loopback host value, and the server always binds `127.0.0.1`. `npx keiko start --port <n>` sets the Port to bind (default: 1983).
+
+The [operator runbook](https://github.com/oscharko-dev/Keiko/blob/dev/docs/ui-runbook.md) is the full operator reference.

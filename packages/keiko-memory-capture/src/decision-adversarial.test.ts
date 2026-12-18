@@ -1001,27 +1001,31 @@ describe("what a reason may carry", () => {
     expect(candidates(out).map((c) => c.proposal.type)).toEqual(["preference"]);
   });
 
-  it("E14 a confidential reason makes the decision need a person's approval", async () => {
-    const t = `${ev}.\nMein Grund ist vertraulich: Es dämpft Geräusche.`;
+  it("E14 a reason holding a secret-floor identifier is never learned", async () => {
+    const t = `${ev}.\nMein Grund ist IBAN DE89 3704 0044 0532 0130 00: Es dämpft Geräusche.`;
     const [learned] = decisions(
       await learn(t, [
-        fact(ev, ev, { type: "decision", ...chose("Kork", "vertraulich: Es dämpft Geräusche") }),
+        fact(ev, ev, {
+          type: "decision",
+          ...chose("Kork", "IBAN DE89 3704 0044 0532 0130 00: Es dämpft Geräusche"),
+        }),
       ]),
     );
     // The reason stands in another sentence than the choice, so it voids the answer; the same reason
     // in the choice's own sentence is classified with it.
     expect(learned).toBeUndefined();
-    const same = `${ev}, vertraulich: weil es Geräusche dämpft.`;
+    const same = `${ev}, IBAN DE89 3704 0044 0532 0130 00: weil es Geräusche dämpft.`;
     const [kept] = decisions(
       await learn(same, [
         fact(ev, ev, {
           type: "decision",
-          ...chose("Kork", "vertraulich: weil es Geräusche dämpft"),
+          ...chose("Kork", "IBAN DE89 3704 0044 0532 0130 00: weil es Geräusche dämpft"),
         }),
       ]),
     );
-    expect(kept?.requiresApproval).toBe(true);
-    expect(kept?.proposal.provenance.sensitivity).toBe("confidential");
+    // Owner decisions 33 and 34 (#4205): marker words no longer route a reason to approval; an
+    // identifier of the secret floor in the choice's own sentence refuses the decision outright.
+    expect(kept).toBeUndefined();
   });
 
   it("E15 a quote with other spacing than the person's still finds their span", async () => {

@@ -1,3 +1,4 @@
+import { ANSWER_LANGUAGE_RULE } from "@oscharko-dev/keiko-contracts/runtime/answer-language";
 import { Buffer } from "node:buffer";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -682,10 +683,8 @@ it("keeps the person's three-part question in prose while the card supplies the 
     .filter(({ role }) => role === "system")
     .map(({ content }) => content)
     .join("\n");
-  expect(guidance).toContain("Answer in German by default");
-  expect(guidance).toContain(
-    "Write the plain-language Chat summary in English, the selected Chat language.",
-  );
+  expect(guidance).not.toContain("German");
+  expect(guidance).toContain(`For the plain-language Chat summary: ${ANSWER_LANGUAGE_RULE}`);
   expect(guidance).toContain(
     "Write the review summary, all authored sections, risks, findings, and inline comments in the selected template's language.",
   );

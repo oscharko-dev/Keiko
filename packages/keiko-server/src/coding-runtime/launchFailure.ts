@@ -282,6 +282,8 @@ export function classifyManagerStartFailure(
 ): CodingWorkbenchRuntimeFailureCode {
   if (failureCode === "workspace-unqualified") return failureCode;
   if (isNativeRuntimeResourceLimitReason(failureCode)) return failureCode;
+  // #4774: Windows refused the confined runtime's first path lookup.
+  if (failureCode === "runtime-path-lookup-denied") return failureCode;
   // #4068: a launch the Windows supervisor refused keeps the refusing step's name.
   return isSupervisorRefusalFailureCode(failureCode) ? failureCode : "runtime-failed";
 }

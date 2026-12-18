@@ -22,6 +22,7 @@ import { GIT_HISTORY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtim
 import { GIT_REPOSITORY_SUMMARY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/git-repository-summary";
 import {
   classifyFailure,
+  gitHttpReadOptions,
   optionsWithDefaults,
   operationStateReporter,
   readOperationInProgress,
@@ -398,7 +399,7 @@ export async function handleGitSummary(
   rawOptions?: GitRouteOptions,
 ): Promise<RouteResult> {
   return runFilesHandler(async () => {
-    const options = optionsWithDefaults(rawOptions ?? deps.gitRouteOptions, ctx.correlationId);
+    const options = optionsWithDefaults(gitHttpReadOptions(rawOptions, deps), ctx.correlationId);
     const cacheKey = gitSummaryCacheKey(ctx, deps, options);
     const cached = cachedGitSummary(deps, cacheKey);
     if (cached !== undefined) return cached.value;
@@ -424,6 +425,17 @@ export function readGitSummary(
     sink: (rawOptions ?? deps.gitRouteOptions)?.activityLog ?? processServerLogSink(),
     correlationId: ctx.correlationId,
   });
+}
+
+function unavailableSummaryResult(
+  deps: UiHandlerDeps,
+  repo: RepositoryContext,
+  reason: ReturnType<typeof classifyFailure>,
+): RouteResult {
+  return {
+    status: 200,
+    body: redacted(deps, unavailableSummary(repo.root, repo.repositoryRoot, reason)),
+  };
 }
 
 async function computeGitSummary(
@@ -458,13 +470,11 @@ async function computeGitSummary(
     maxBytes: options.maxStatusBytes,
     log,
   });
-  if (status.exitCode !== 0) {
-    const reason = classifyFailure(status);
-    return {
-      status: 200,
-      body: redacted(deps, unavailableSummary(repo.root, repo.repositoryRoot, reason)),
-    };
-  }
+  if (status.exitCode !== 0) return unavailableSummaryResult(deps, repo, classifyFailure(status));
+  // A remote list the deadline or the caller cut is not an empty list: answering one would cache a
+  // repository without remotes until the summary expires (#4795).
+  if (remotesResult.timedOut === true || remotesResult.aborted === true)
+    return unavailableSummaryResult(deps, repo, classifyFailure(remotesResult));
   const remotes = remotesResult.exitCode === 0 ? parseRemotes(remotesResult.stdout) : [];
   return {
     status: 200,

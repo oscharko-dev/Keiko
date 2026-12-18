@@ -701,8 +701,6 @@ export const DE_MESSAGES = {
   "workspace.windowLimitReached":
     "Im Arbeitsbereich sind bereits {limit} Fenster geöffnet. Schließe ein Fenster und versuche es erneut.",
   "workspace.empty.description": "Der Workspace ist leer. Öffne ein Fenster, um zu beginnen.",
-  "workspace.empty.title": "Leerer Workspace",
-  "workspace.empty.subtitle": "Fenster öffnen und loslegen",
   "scope.pill.connectedFolder": "Verbundener Ordner",
   "scope.pill.folder": "Ordner: {name}",
   "scope.pill.repositoryScope": "Verbundener Stammordner",

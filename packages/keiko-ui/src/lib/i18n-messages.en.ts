@@ -679,8 +679,6 @@ export const EN_MESSAGES = {
   "workspace.windowLimitReached":
     "The workspace already has {limit} open windows. Close a window and try again.",
   "workspace.empty.description": "Empty workspace. Open a window to start working.",
-  "workspace.empty.title": "Empty workspace",
-  "workspace.empty.subtitle": "Open a window to start working",
   "scope.pill.connectedFolder": "Connected folder",
   "scope.pill.folder": "Folder: {name}",
   "scope.pill.repositoryScope": "Connected root folder",

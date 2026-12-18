@@ -13,7 +13,8 @@
 import { MEMORY_BODY_MAX_CHARS_DEFAULT } from "./_constants.js";
 import { buildProposal } from "./_envelopes.js";
 import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
-import { admitProposedFact, isMarkedAsQuoted, mayResolvePreviousTurn } from "./fact-admission.js";
+import { admitProposedFact, mayResolvePreviousTurn } from "./fact-admission.js";
+import { isMarkedAsQuoted, originalSpan } from "./evidence.js";
 import {
   compareFacts,
   decideFactRelation,
@@ -27,8 +28,7 @@ import {
 import { applyPolicy, type PolicyDecision } from "./policy.js";
 import { inferScopeFromContext } from "./scope-inference.js";
 import { looksLikePersonalIdentifier } from "./secret-patterns.js";
-import { startsWithStatedPreference } from "./fact-text.js";
-import { statedDateDots, statedDateEnd } from "./stated-validity.js";
+import { startsWithStatedPreference, statedDateDots, statedDateEnd } from "./intent-explicit.js";
 import {
   DECISION_STATUSES,
   hasExactKeys,
@@ -61,8 +61,6 @@ import {
   type MemoryType,
 } from "@oscharko-dev/keiko-contracts/memory";
 
-// Few durable facts per message: the bar is high by owner decision.
-const MAX_CANDIDATES = 3;
 // How many known facts the model sees for one message, the ones that read most like it.
 const MAX_KNOWN_FACTS_SHOWN = 8;
 // Provenance string surfaced in the MemoriaViva detail view (decision 2). Salience reuses the
@@ -79,6 +77,8 @@ interface RawSalienceItem {
   readonly type: string;
   readonly relation: FactRelationLabel;
   readonly related: number | null;
+  // What is true now when the person told of something they did or reached, else null (#4792).
+  readonly state: string | null;
   // How the person stands to a choice, verified before a decision is learned (#4697).
   // "invalid" when the model gave a decision that does not match the schema exactly.
   readonly decision: RawDecision | null | "invalid";
@@ -97,17 +97,18 @@ export const SALIENCE_FACT_TYPES = [
 const factTypeChoices = SALIENCE_FACT_TYPES.map((type) => JSON.stringify(type)).join("|");
 const decisionStatusChoices = DECISION_STATUSES.map((status) => JSON.stringify(status)).join("|");
 
-export const SALIENCE_SYSTEM_PROMPT = `You extract few durable facts about the person from their chat message.
+export const SALIENCE_SYSTEM_PROMPT = `You extract the durable facts about the person from their chat message.
 
-Return only JSON: {"items":[{"body":string,"evidence":string,"about":"self"|"team"|"other"|"unclear","type":${factTypeChoices},"relation":"new"|"same"|"update"|"contradiction","related":number|null,"decision":null|{"status":${decisionStatusChoices},"option":string,"reason":null|{"text":string,"by":"self"|"other","mood":"stated"|"asked"|"supposed","polarity":"affirmed"|"negated"}}}]}
+Return only JSON: {"items":[{"body":string,"evidence":string,"about":"self"|"team"|"other"|"unclear","type":${factTypeChoices},"relation":"new"|"same"|"update"|"contradiction","related":number|null,"state":string|null,"decision":null|{"status":${decisionStatusChoices},"option":string,"reason":null|{"text":string,"by":"self"|"other","mood":"stated"|"asked"|"supposed","polarity":"affirmed"|"negated"}}}]}
 
 evidence: the person's exact words for this one fact, copied character for character, one clause only.
 body: one short statement of that fact in the person's language, using their words, without filler; name what a leading pronoun stands for.
 about: whose words these are, not their topic: "self" for the person's own first-person statement ("I chose X for project Y"), "team" for "we" or their team as a whole, "other" for anyone else, also what the person heard, read or saw of others, else "unclear".
 relation and related: how the fact relates to the numbered known facts, with the number of that fact, or "new" and null.
+state: when the person tells what they did or reached and it still holds, what is true now, in the words of the known fact it updates ("I moved to X" gives "I live in X"), else null.
 decision: for any choice the person names (any type), else null. status "chosen" only for their own firm choice, else "negated", "retracted" (taken back or corrected), "hypothetical", "question" or "one-off". option, reason text: copied exactly, the reason from the choice's own sentence; reason null if none. by "other" for a quote or someone else's reason; mood "asked" or "supposed" unless stated; polarity "negated" if denied. Reason for a numbered known decision: relation "update" or "same", related its number, option from it.
 
-Leave out questions, requests, hypotheticals, quotes, jokes, statements about other people or other groups, anything the assistant said, secrets, and anything you are unsure of. If nothing qualifies, return {"items":[]}.`;
+If the message states no durable fact, return {"items":[]}.`;
 
 function buildLegacyUserPrompt(messages: readonly SalienceModelMessage[]): string {
   return messages
@@ -258,7 +259,10 @@ function stringField(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-const ITEM_KEYS = ["about", "body", "decision", "evidence", "related", "relation", "type"];
+const ITEM_KEYS = ["about", "body", "decision", "evidence", "related", "relation", "state", "type"];
+// A model that only reads the schema in the prompt may leave the state out; the fact is then read by
+// its words alone.
+const STATELESS_ITEM_KEYS = ITEM_KEYS.filter((key) => key !== "state");
 const ABOUT_VALUES: ReadonlySet<unknown> = new Set(["self", "team", "other", "unclear"]);
 const RELATION_VALUES: ReadonlySet<unknown> = new Set(FACT_RELATION_LABELS);
 
@@ -281,9 +285,14 @@ function isNonEmptyString(value: unknown): boolean {
   return typeof value === "string" && value.length > 0;
 }
 
+function hasItemKeys(item: Record<string, unknown>): boolean {
+  if (hasExactKeys(item, STATELESS_ITEM_KEYS)) return true;
+  return hasExactKeys(item, ITEM_KEYS) && (item.state === null || typeof item.state === "string");
+}
+
 function isSchemaItem(item: Record<string, unknown>): boolean {
   return (
-    hasExactKeys(item, ITEM_KEYS) &&
+    hasItemKeys(item) &&
     isNonEmptyString(item.body) &&
     isNonEmptyString(item.evidence) &&
     SCHEMA_TYPES.has(item.type) &&
@@ -311,6 +320,7 @@ function rawSalienceItem(value: unknown, exact: boolean): RawSalienceItem | null
     about: stringField(value.about),
     relation: relationLabel(value.relation),
     related: typeof value.related === "number" ? value.related : null,
+    state: typeof value.state === "string" ? value.state : null,
     decision: schemaDecision(value, exact),
   };
 }
@@ -416,10 +426,50 @@ interface SalienceAnswer {
   readonly unreadChoices: readonly string[];
 }
 
-function parseSalienceAnswer(raw: string): SalienceAnswer {
+// Every quote of the answer is resolved to the person's own words as it enters, so learning a fact,
+// verifying a decision and blocking a rejected choice all read the same span (#4787).
+function parseSalienceAnswer(
+  raw: string,
+  userText: string,
+  learned: readonly string[],
+): SalienceAnswer {
   const unreadChoices: string[] = [];
-  const items = parseSalienceItems(raw, (evidence) => unreadChoices.push(evidence));
-  return { items, unreadChoices };
+  const items = parseSalienceItems(raw, (evidence) =>
+    unreadChoices.push(originalSpan(userText, evidence)),
+  );
+  return { items: items.map((item) => inOwnWords(item, userText, learned)), unreadChoices };
+}
+
+function inOwnWords(
+  item: RawSalienceItem,
+  userText: string,
+  learned: readonly string[],
+): RawSalienceItem {
+  const evidence = originalSpan(userText, item.evidence);
+  const { decision } = item;
+  if (decision === null || decision === "invalid") return { ...item, evidence };
+  const { option, reason } = decision;
+  return {
+    ...item,
+    evidence,
+    decision: {
+      ...decision,
+      // An option stands in the decision's words: this message's, or those of a learned decision.
+      option: quotedWords(option, [evidence, ...learned]),
+      reason:
+        reason === null
+          ? null
+          : { ...reason, text: quotedWords(reason.text, [evidence, userText]) },
+    },
+  };
+}
+
+function quotedWords(quote: string, sources: readonly string[]): string {
+  for (const source of sources) {
+    const words = originalSpan(source, quote);
+    if (isQuotedFrom(words, [source])) return words;
+  }
+  return quote;
 }
 
 // A choice that names a fact the model was not shown is no structured answer: every choice of that
@@ -645,29 +695,6 @@ function admittedType(item: RawSalienceItem, turn: LearningTurn): MemoryType | n
   return type;
 }
 
-// Quotes are compared after NFC and whitespace normalisation (#4697), so a model that writes one space
-// where the person typed two still quotes them; admission then works on the person's original span.
-const MAX_SPAN_WORDS = 200;
-
-function escapedPattern(word: string): string {
-  return word.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
-}
-
-function originalSpan(userText: string, evidence: string): string {
-  const text = userText.normalize("NFC");
-  const quoted = evidence.normalize("NFC").trim();
-  if (quoted.length === 0 || text.includes(quoted)) return evidence;
-  const words = quoted.split(/\s+/u);
-  if (words.length > MAX_SPAN_WORDS) return evidence;
-  const span = new RegExp(words.map(escapedPattern).join(String.raw`\s+`), "u").exec(text);
-  return span?.[0] ?? evidence;
-}
-
-function withOriginalSpan(item: RawSalienceItem, userText: string): RawSalienceItem {
-  const evidence = originalSpan(userText, item.evidence);
-  return evidence === item.evidence ? item : { ...item, evidence };
-}
-
 function admitItem(
   item: RawSalienceItem,
   index: number,
@@ -676,7 +703,7 @@ function admitItem(
   const type = admittedType(item, turn);
   if (type === null) return null;
   const { userText, previousUserText } = turn.input;
-  const admission = admitProposedFact(withOriginalSpan(item, userText), userText, {
+  const admission = admitProposedFact(item, userText, {
     previousUserText,
   });
   if (!admission.admitted) {
@@ -876,7 +903,7 @@ function statedDecisionEnd(
   turn: LearningTurn,
 ): number | null {
   const { userText, previousUserText } = turn.input;
-  const admission = admitProposedFact(withOriginalSpan(item, userText), userText, {
+  const admission = admitProposedFact(item, userText, {
     previousUserText,
   });
   if (!admission.admitted) return null;
@@ -1001,7 +1028,7 @@ function markedSpanDrop(
   sentence: string,
 ): SalienceDropReason | null {
   const text = userText.normalize("NFC");
-  const span = originalSpan(text, evidence).normalize("NFC").trim();
+  const span = evidence.normalize("NFC").trim();
   const at = text.indexOf(span);
   if (at !== -1 && isMarkedAsQuoted(text, at)) return "quoted";
   const asked =
@@ -1040,7 +1067,7 @@ function reasonedDecision(later: LaterReason, turn: LearningTurn): SalienceOutco
     turn.drop("decision-reason-kept");
     return null;
   }
-  const evidence = originalSpan(turn.input.userText, item.evidence).trim();
+  const evidence = item.evidence.trim();
   const payload = checkedDecisionPayload(known.body, reason, turn.policy);
   // A reason the Vault would not keep, or one that needs a person's review, changes nothing.
   const policy = policyFor([evidence, reason], turn.policy);
@@ -1344,6 +1371,8 @@ function admittedOutcome(
     ...(comparable ? { related } : {}),
     known: turn.known.filter((known) => comparableFact(fact, known)),
     remark: sentenceBefore(turn.sentences, fact.evidence),
+    sentence: fact.sentence,
+    state: item.state,
   });
   if (fact.subjectless && decision.kind !== "supersede") {
     turn.drop("no-first-person");
@@ -1379,7 +1408,6 @@ function collectOutcomes(
 ): readonly SalienceOutcome[] {
   const accepted: SalienceOutcome[] = [];
   for (const [index, item] of items.entries()) {
-    if (accepted.length >= MAX_CANDIDATES) break;
     const outcome = outcomeForItem(item, index, turn, accepted);
     if (outcome === null) continue;
     // The words as admission settled them, which may be wider than the model's quote.
@@ -1556,6 +1584,7 @@ function statedPreferenceItems(
       type: "preference",
       relation: "new",
       related: null,
+      state: null,
       decision: null,
     }));
 }
@@ -1615,7 +1644,11 @@ export async function extractSalientMemories(
   }
   const shown = shownFacts(input);
   const raw = await callSalienceModel(input, shown, deps);
-  const parsed = parseSalienceAnswer(raw);
+  const parsed = parseSalienceAnswer(
+    raw,
+    input.userText,
+    shown.map((fact) => fact.body),
+  );
   const answer = { ...parsed, items: withResolvedReferences(parsed.items, shown) };
   const { items } = answer;
   const droppedByReason = new Map<SalienceDropReason, number>();

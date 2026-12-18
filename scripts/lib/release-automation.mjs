@@ -21,6 +21,7 @@ import {
   parseRequiredChecks,
   resolveSkippedWithTreeEvidence,
 } from "../verify-release-required-checks.mjs";
+import { classifyRunJobs, collectObservation } from "../check-infra-failure-signature.mjs";
 import { readFound, readGithub } from "./github-api.mjs";
 import {
   isOwnerReleaseRequest,
@@ -98,6 +99,41 @@ function publishAttemptState(attempt) {
     : "is running";
 }
 
+// A first publish attempt that GitHub finished as failed. A run a person cancelled ends `cancelled`.
+function failedFirstAttempt(run) {
+  return (
+    run?.status === "completed" &&
+    run.conclusion === "failure" &&
+    run.run_attempt === 1 &&
+    Number.isSafeInteger(run.id)
+  );
+}
+
+/**
+ * Whether a failed first publish attempt failed only because its jobs never executed a step, judged
+ * by the ADR-0161 classifier on a fresh read of that run: every failed job ran zero steps and carries
+ * a pinned runner-failure annotation. No code of such an attempt ran, so re-running its failed jobs
+ * once repeats nothing that could have failed (#4804). Anything else still needs a new press.
+ */
+function failedOnlyForWantOfRunners(attempt, observation) {
+  return (
+    failedFirstAttempt(attempt) &&
+    failedFirstAttempt(observation?.run) &&
+    observation.run.id === attempt.id &&
+    classifyRunJobs(observation).decision === "rerun"
+  );
+}
+
+function publishAttemptPlan(publishAttempt, publishObservation, tag) {
+  if (!failedOnlyForWantOfRunners(publishAttempt, publishObservation)) {
+    return idle(`the publish of ${tag} ${publishAttemptState(publishAttempt)}`);
+  }
+  return {
+    action: "rerun",
+    reason: `the first ${tag} publish attempt failed only for want of runners; re-running its failed jobs once`,
+  };
+}
+
 function buildState(build, tag) {
   if (build === undefined) return { action: "wait", reason: `the ${tag} build has not started` };
   if (build.status !== "completed")
@@ -132,14 +168,16 @@ function checksState(checks) {
  * @param published       npm or a GitHub release already carries the version
  * @param remoteTagSha    the commit the tag points at now
  * @param publishAttempt  a release.yml run on the tag started after the request, or undefined
+ * @param publishObservation  a fresh ADR-0161 observation of a failed first publishAttempt, or undefined
  * @param build           newestStableBuild() for the tag at the requested commit
  * @param checks          evaluateRequiredChecks() for the requested commit
- * @returns {{ action: "dispatch" | "wait" | "blocked" | "idle", reason: string }}
+ * @returns {{ action: "dispatch" | "rerun" | "wait" | "blocked" | "idle", reason: string }}
  */
 export function releaseAdvancePlan({
   build,
   checks,
   publishAttempt,
+  publishObservation,
   published,
   remoteTagSha,
   request,
@@ -153,7 +191,7 @@ export function releaseAdvancePlan({
     );
   }
   if (publishAttempt !== undefined) {
-    return idle(`the publish of ${tag} ${publishAttemptState(publishAttempt)}`);
+    return publishAttemptPlan(publishAttempt, publishObservation, tag);
   }
   return (
     buildState(build, tag) ??
@@ -320,6 +358,20 @@ function publishAttemptAfter(releaseRuns, request, tag) {
   )[0];
 }
 
+/** The run, jobs and annotations of a failed first publish attempt, or undefined. */
+function readFailedFirstAttempt(runGh, repository, attempt) {
+  if (!failedFirstAttempt(attempt)) return undefined;
+  try {
+    return collectObservation(attempt.id, {
+      repository,
+      request: (path) => readFound(runGh, path, "the failed publish attempt"),
+    });
+  } catch {
+    // Evidence that cannot be read completely is no evidence: the publish waits for a new press.
+    return undefined;
+  }
+}
+
 /** Reads every fact releaseAdvancePlan() needs, stopping at the first one that decides. */
 export function gatherAdvanceFacts({ owners, repository, requiredChecks, runGh, runNpm }) {
   const releaseRuns = readReleaseDispatchRuns(runGh, repository);
@@ -332,6 +384,7 @@ export function gatherAdvanceFacts({ owners, repository, requiredChecks, runGh, 
     npmHasVersion(runNpm, rootPackage.name, rootPackage.version) ||
     releaseExists(runGh, repository, tag);
   if (published) return { published, request, tag };
+  const publishAttempt = publishAttemptAfter(releaseRuns, request, tag);
   return {
     build: newestStableBuild(
       readBuildRuns(runGh, repository, request.head_sha),
@@ -339,7 +392,8 @@ export function gatherAdvanceFacts({ owners, repository, requiredChecks, runGh, 
       request.head_sha,
     ),
     checks: requiredChecksVerdict(runGh, repository, request.head_sha, requiredChecks),
-    publishAttempt: publishAttemptAfter(releaseRuns, request, tag),
+    publishAttempt,
+    publishObservation: readFailedFirstAttempt(runGh, repository, publishAttempt),
     published,
     remoteTagSha: remoteTagCommit(runGh, repository, tag),
     request,
@@ -361,6 +415,20 @@ function dispatchPublish(runGh, repository, tag) {
   }
 }
 
+function rerunFailedPublishJobs(runGh, repository, attempt, tag) {
+  const result = runGh([
+    "api",
+    "--method",
+    "POST",
+    `repos/${repository}/actions/runs/${String(attempt.id)}/rerun-failed-jobs`,
+  ]);
+  if (result?.error !== undefined || result?.status !== 0) {
+    fail(`the jobs of the ${tag} publish that never got a runner could not be re-run.`);
+  }
+}
+
+const PLAN_VERBS = { dispatch: "publish started", rerun: "publish re-run started" };
+
 /**
  * The whole run behind scripts/release-advance.mjs: decide, and dispatch the publish when ready.
  *
@@ -380,8 +448,10 @@ export function runReleaseAdvance({ env, runGh, runNpm }) {
   });
   const plan = releaseAdvancePlan(facts);
   if (plan.action === "dispatch") dispatchPublish(runGh, repository, facts.tag);
+  if (plan.action === "rerun")
+    rerunFailedPublishJobs(runGh, repository, facts.publishAttempt, facts.tag);
   const subject = facts.tag === undefined ? "Release" : `Release ${facts.tag}`;
-  const verb = plan.action === "dispatch" ? "publish started" : plan.action;
+  const verb = PLAN_VERBS[plan.action] ?? plan.action;
   return { line: `${subject}: ${verb}, ${plan.reason}.`, plan };
 }
 

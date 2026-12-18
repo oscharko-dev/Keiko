@@ -762,17 +762,13 @@ function collectConsumerVisibleTypeExports(specifier, fromDirectory) {
 }
 
 export function packRoot() {
-  // BEHAVIOURAL BRANCH (env-gated, opt-in): default behaviour is unchanged — the gating Linux
-  // `build-scan-sbom-smoke` job's first smoke leaves the flag unset and packs with the full
-  // `prepack` chain (clean + build + every release gate). Its following optional-dependency
-  // smoke and the cross-platform runtime smoke (#284 AC4) opt in with
-  // KEIKO_SMOKE_PACK_IGNORE_SCRIPTS=1, which packs the
-  // ALREADY-BUILT dist (assembled by the job's explicit build / prepare:bin / build:ui steps)
-  // WITHOUT re-running that chain: the prepack gates (arch-check, package-surface, supply-chain)
-  // are the Linux publish gate — they run on the gating `build-scan-sbom-smoke` job and several
-  // shell out to `npx`/`npm` in ways that are not Windows-portable, which is a separate concern from
-  // verifying that the PACKED ARTIFACT runs cross-platform. On Linux the gate keeps the full
-  // first prepack pack (flag unset), so its coverage is unchanged.
+  // BEHAVIOURAL BRANCH (env-gated, opt-in): without the flag the smoke runs the full `prepack`
+  // chain (clean + build + every release gate) before it packs. CI sets
+  // KEIKO_SMOKE_PACK_IGNORE_SCRIPTS=1 on every smoke (#4810): the gating Linux
+  // `build-scan-sbom-smoke` job runs each prepack gate once as its own step, and the cross-platform
+  // smoke verifies that the PACKED ARTIFACT runs on macOS and Windows, where several prepack gates
+  // shell out to `npx`/`npm` in ways that are not Windows-portable. With the flag the smoke packs the
+  // ALREADY-BUILT dist (assembled by the job's explicit build / prepare:bin / build:ui steps).
   if (process.env.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS !== "1") {
     const gateResult = run("npm", ["run", "prepack"], { cwd: repoRoot });
     if (gateResult.status !== 0) {

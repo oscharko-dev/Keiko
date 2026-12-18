@@ -144,6 +144,19 @@ const DOC_ONLY_CLAUSE = "needs.change-scope.outputs.documentation-only != 'true'
 const DEV_PUSH_CLAUSE = "(github.event_name == 'push' && github.ref == 'refs/heads/dev')";
 const COND_OR_DEV_PUSH = () =>
   "${{ !cancelled() && " + LIVE_PR + " && (" + GUARD + " || " + DEV_PUSH_CLAUSE + ") }}";
+// The coverage suites themselves take that escape only while the proving run's coverage cannot be
+// reused (ADR-0178 D1, amended for #4796): on a proven `dev` tree whose every coverage artifact is
+// still there, `Coverage and SonarCloud` merges those blobs and the ten suites do not run again.
+const DEV_PUSH_WITHOUT_REUSABLE_COVERAGE =
+  "(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.coverage-reusable != 'true')";
+const COND_OR_UNREUSED_DEV_PUSH = () =>
+  "${{ !cancelled() && " +
+  LIVE_PR +
+  " && (" +
+  GUARD +
+  " || " +
+  DEV_PUSH_WITHOUT_REUSABLE_COVERAGE +
+  ") }}";
 
 /**
  * The EXACT condition each gated job must carry. A substring check would also accept a
@@ -154,9 +167,9 @@ const EXPECTED_CONDITIONS = Object.freeze({
   "semantic-duplication": COND(),
   "core-quality": COND(),
   "sonar-rules-engine": COND(),
-  "coverage-packages": COND_OR_DEV_PUSH(),
-  "coverage-ui": COND_OR_DEV_PUSH(),
-  "coverage-scripts": COND_OR_DEV_PUSH(),
+  "coverage-packages": COND_OR_UNREUSED_DEV_PUSH(),
+  "coverage-ui": COND_OR_UNREUSED_DEV_PUSH(),
+  "coverage-scripts": COND_OR_UNREUSED_DEV_PUSH(),
   "coverage-sonar": COND_OR_DEV_PUSH(),
   "build-scan-sbom-smoke": COND(EDITOR_CLAUSE),
   "cross-platform-smoke": COND(DOC_ONLY_CLAUSE),
@@ -385,8 +398,11 @@ describe.each(BROWSER_SMOKE_JOBS)("complete $browser smoke shards", (browser) =>
     expect(job.strategy).toEqual({ "fail-fast": false, matrix: { shard: [1, 2] } });
     expect(job.permissions).toEqual({ contents: "read" });
     const smoke = job.steps.find((step) => step.name === browser.step);
+    // #4810: the smoke runs whenever the fail-open classifier cannot prove that no changed path
+    // reaches a browser engine; the job itself always runs, so ADR-0178 reuse keeps its evidence.
     expect(smoke).toEqual({
       name: browser.step,
+      if: "${{ needs.change-scope.outputs.browser-engines-relevant != 'false' }}",
       "timeout-minutes": 20,
       run: `npm run ${browser.script} -- --shard=\${{ matrix.shard }}/2`,
     });
@@ -734,6 +750,89 @@ describe("protected checks on a reused pull-request edit", () => {
       { EVIDENCE_TREE_SHA: "abc" },
     ]) {
       expect(run({ ...verified, ...broken }).status, JSON.stringify(broken)).toBe(1);
+    }
+  });
+});
+
+// ADR-0178 D1 (#4796): a proven `dev` tree merges the proving run's coverage. The analysis job must
+// download from exactly that run only when reuse was established, download its own run's blobs in
+// every other case, and accept skipped suites only under the same claim.
+describe("Coverage and SonarCloud reuses the proving run's coverage only when it was established", () => {
+  const REUSED =
+    "github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true'";
+  const steps = jobs["coverage-sonar"].steps;
+  const downloads = steps.filter((step) =>
+    String(step.uses ?? "").startsWith("actions/download-artifact@"),
+  );
+
+  it("publishes coverage-reusable from the verified-tree job, resolved only on a proven dev push", () => {
+    expect(jobs["verified-tree"].outputs["coverage-reusable"]).toBe(
+      "${{ steps.coverage.outputs.coverage-reusable }}",
+    );
+    const step = jobs["verified-tree"].steps.find((candidate) => candidate.id === "coverage");
+    expect(step.run).toBe("node scripts/resolve-reusable-coverage.mjs");
+    // An unreadable answer means "run the suites"; it must never turn a proven merge red.
+    expect(step["continue-on-error"]).toBe(true);
+    expect(step.if).toBe(
+      "${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.resolve.outputs.tree-verified == 'true' }}",
+    );
+  });
+
+  it("pairs every download with a twin from the proving run under the exact reuse claim", () => {
+    const fromRun = downloads.filter((step) => step.with?.["run-id"] !== undefined);
+    const local = downloads.filter((step) => step.with?.["run-id"] === undefined);
+    expect(fromRun).toHaveLength(3);
+    expect(local).toHaveLength(3);
+    for (const step of fromRun) {
+      expect(step.if).toBe("${{ " + REUSED + " }}");
+      expect(step.with["run-id"]).toBe("${{ needs.verified-tree.outputs.evidence-run-id }}");
+      expect(step.with.repository).toBe("${{ github.repository }}");
+    }
+    for (const step of local)
+      expect(step.if).toBe("${{ " + EDITOR_CLAUSE + " && !(" + REUSED + ") }}");
+    expect(jobs["coverage-sonar"].permissions).toEqual({ actions: "read", contents: "read" });
+  });
+
+  it("accepts skipped suites only under the reuse claim, and then nothing but skipped", () => {
+    const gate = steps.find(
+      (step) => step.name === "Require every coverage suite to have executed",
+    );
+    expect(gate.env.COVERAGE_REUSED).toBe("${{ " + REUSED + " }}");
+    const run = (env) =>
+      spawnSync("bash", ["-c", gate.run], {
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, ...env },
+      }).status;
+    const reused = {
+      COVERAGE_REUSED: "true",
+      EVIDENCE_RUN_ID: "44954604344",
+      PACKAGES_RESULT: "skipped",
+      SCRIPTS_RESULT: "skipped",
+      UI_RESULT: "skipped",
+      VERIFIED_TREE_RESULT: "success",
+    };
+    expect(run(reused)).toBe(0);
+    for (const broken of [
+      { PACKAGES_RESULT: "success" },
+      { UI_RESULT: "failure" },
+      { SCRIPTS_RESULT: "cancelled" },
+      { VERIFIED_TREE_RESULT: "failure" },
+      { EVIDENCE_RUN_ID: "" },
+      { EVIDENCE_RUN_ID: "12; echo" },
+      { COVERAGE_REUSED: "false" },
+    ]) {
+      expect(run({ ...reused, ...broken }), JSON.stringify(broken)).toBe(1);
+    }
+    const executed = {
+      ...reused,
+      COVERAGE_REUSED: "false",
+      PACKAGES_RESULT: "success",
+      SCRIPTS_RESULT: "success",
+      UI_RESULT: "success",
+    };
+    expect(run(executed)).toBe(0);
+    for (const result of ["skipped", "failure", "cancelled"]) {
+      expect(run({ ...executed, SCRIPTS_RESULT: result }), result).toBe(1);
     }
   });
 });

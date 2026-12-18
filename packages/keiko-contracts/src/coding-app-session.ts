@@ -97,6 +97,13 @@ export const CODING_APP_SESSION_CHANNEL_MAX_UTF8_BYTES = 64 * 1_024;
 export const CODING_APP_SESSION_LAUNCHER_SECRET_ENV = "KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET";
 /** Minimum launcher-secret length before the server-side pairing port resolves (fail-closed). */
 export const CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS = 32;
+/**
+ * How long a launcher pairing attestation may wait for its browser after the launcher minted it
+ * (ADR-0141 F3). The launcher mints before the browser starts, so the bound has to cover a slow cold
+ * browser start on a slow or busy machine (#4801). Redemption stays single-use; the server that
+ * redeems the attestation and the handoff page that carries it both read this one value.
+ */
+export const CODING_APP_SESSION_PAIRING_MAX_AGE_MS = 120_000;
 /** Maximum launcher-secret size, in UTF-8 bytes, on every channel and at both ends. */
 export const CODING_APP_SESSION_LAUNCHER_SECRET_MAX_BYTES = 512;
 

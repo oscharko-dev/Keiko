@@ -98,6 +98,7 @@ import { stoppedPullReport } from "./syncPullRecovery.js";
 import { ignoredFileWouldBeWritten } from "./syncIntegration.js";
 import { persistGitSyncResult } from "./syncEvidence.js";
 import {
+  DEFAULT_SYNC_TIMEOUT_MS,
   buildSyncPreview,
   connectedSyncAddress,
   runSyncExecute,
@@ -530,7 +531,7 @@ async function resolveCommit(
     {
       cwd: root,
       maxBytes: 1_024,
-      timeoutMs: 5_000,
+      timeoutMs: DEFAULT_SYNC_TIMEOUT_MS,
       abortSignal: context.signal,
       // A name that is no commit exits 1: the answer, not a failed run.
       expectedExitCodes: [1],
@@ -1099,7 +1100,7 @@ async function reviewedPullUpstream(
   const read = observedGitRunner(createGitProcessRunner(networkGitEnv), log, context.correlationId);
   const live = await readPullUpstream(read, remoteAlias, preview.branch, {
     cwd: context.workspace.root,
-    timeoutMs: 5_000,
+    timeoutMs: DEFAULT_SYNC_TIMEOUT_MS,
     maxBytes: 16_384,
     abortSignal: context.signal,
   });

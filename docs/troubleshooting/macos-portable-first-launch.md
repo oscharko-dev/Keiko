@@ -70,4 +70,4 @@ identity — a genuinely refused state, not this entry's bug.
 
 Without administrator rights, `Keiko.app` cannot be set up: its setup copies Keiko to
 `/Applications`. Use the npm package or a folder package instead
-([On a Mac without administrator rights](../../README.md#on-a-mac-without-administrator-rights)).
+([On a Mac without administrator rights](../install-with-npm.md#on-a-mac-without-administrator-rights)).

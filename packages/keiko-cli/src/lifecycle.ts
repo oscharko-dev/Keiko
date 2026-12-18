@@ -12,7 +12,7 @@ import { isProcessAlive } from "@oscharko-dev/keiko-security/process-scope";
 import {
   resolveWindowsUrlOpener,
   BROWSER_HANDOFF_DIRECTORY_NAME,
-  writeBrowserHandoffPage,
+  browserHandoffUrl,
   securityErrorKind,
   bindSecurityLogCorrelation,
   unwiredSecurityLogSink,
@@ -742,7 +742,13 @@ export function resolveExternalOpener(
   url: string,
   platform: NodeJS.Platform = process.platform,
   env: EnvSource = process.env,
-): { readonly command: string; readonly args: readonly string[]; readonly timeoutMs?: number } {
+): {
+  readonly command: string;
+  readonly args: readonly string[];
+  /** Written to the opener's standard input, then closed: the Windows opener reads the URL there. */
+  readonly stdin?: string;
+  readonly timeoutMs?: number;
+} {
   if (platform === "darwin") return { command: "open", args: [url] };
   if (platform === "win32") return resolveWindowsUrlOpener(url, env);
   return { command: "xdg-open", args: [url] };
@@ -805,14 +811,29 @@ function waitForExternalOpener(child: ChildProcess, timeoutMs: number): Promise<
  * How the platform opener is started. On Windows it starts through the shared visible-helper start,
  * attached with a hidden window: a detached PowerShell host owns no console, exited 0 and opened no
  * browser on the Windows guest (#4358). The opener is bounded and awaited, so it never needed to
- * outlive `keiko start`; every other platform keeps the detached start.
+ * outlive `keiko start`; every other platform keeps the detached start. An opener that reads its URL
+ * from standard input gets a pipe there and nothing else.
  */
 function browserOpenerSpawnOptions(
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv,
+  readsStdin: boolean,
 ): SpawnOptions {
-  if (platform === "win32") return visibleWindowsHelperSpawnOptions(env);
-  return { detached: true, stdio: "ignore", env };
+  const base: SpawnOptions =
+    platform === "win32"
+      ? visibleWindowsHelperSpawnOptions(env)
+      : { detached: true, stdio: "ignore", env };
+  return readsStdin ? { ...base, stdio: ["pipe", "ignore", "ignore"] } : base;
+}
+
+/** Hands `input` to the opener's standard input and closes it; a broken pipe fails the opener. */
+function writeOpenerInput(child: ChildProcess, input: string | undefined): void {
+  if (input === undefined) return;
+  const stdin = child.stdin;
+  if (stdin === null) throw new TypeError("browser-opener-stdin-unavailable");
+  // An opener that exits before reading reports its own failure through its exit code.
+  stdin.on("error", () => undefined);
+  stdin.end(input);
 }
 
 export async function defaultOpenExternal(
@@ -823,12 +844,12 @@ export async function defaultOpenExternal(
   securityLogSink?: SecurityLogSink,
 ): Promise<void> {
   const { buildSandboxEnv } = await import("@oscharko-dev/keiko-tools");
-  // A process's argument list is readable by every process of the same user: a pairing URL never
-  // goes there, only the `file:` URL of a one-shot page that forwards to it (ADR-0141).
+  // A pairing URL never goes into an opener's argument list: what the opener gets instead is
+  // decided in one place, `browserHandoffUrl` (ADR-0141).
   const opened =
     handoffDirectory === undefined
       ? url
-      : writeBrowserHandoffPage(handoffDirectory, url, {
+      : browserHandoffUrl(handoffDirectory, url, {
           platform,
           securityLogSink: securityLogSink ?? unwiredSecurityLogSink(),
         });
@@ -836,8 +857,13 @@ export async function defaultOpenExternal(
   const child = spawn(
     opener.command,
     [...opener.args],
-    browserOpenerSpawnOptions(platform, buildSandboxEnv(env, BROWSER_OPENER_ENVIRONMENT)),
+    browserOpenerSpawnOptions(
+      platform,
+      buildSandboxEnv(env, BROWSER_OPENER_ENVIRONMENT),
+      opener.stdin !== undefined,
+    ),
   );
+  writeOpenerInput(child, opener.stdin);
   await waitForExternalOpener(child, opener.timeoutMs ?? EXTERNAL_OPENER_RESULT_TIMEOUT_MS);
 }
 

@@ -249,6 +249,7 @@ describe("Coding Workbench translations", () => {
     "codingWorkbench.event.failure.runtime-supervisor-no-desktop",
     "codingWorkbench.event.failure.runtime-supervisor-image-path",
     "codingWorkbench.event.failure.runtime-supervisor-refused",
+    "codingWorkbench.event.failure.runtime-path-lookup-denied",
     "codingWorkbench.repository.folderModeUnsupported",
   ] as const)("localizes %s in both catalogs", (key) => {
     const en = translateCodingWorkbench("en", key, { name: "n", count: 1, position: 1, total: 1 });
@@ -284,6 +285,7 @@ describe("Coding Workbench translations", () => {
     "codingWorkbench.event.failure.runtime-supervisor-no-desktop",
     "codingWorkbench.event.failure.runtime-supervisor-image-path",
     "codingWorkbench.event.failure.runtime-supervisor-refused",
+    "codingWorkbench.event.failure.runtime-path-lookup-denied",
   ] as const)("words %s in plain language without install or jargon", (key) => {
     for (const locale of ["en", "de"] as const) {
       const text = translateCodingWorkbench(locale, key);

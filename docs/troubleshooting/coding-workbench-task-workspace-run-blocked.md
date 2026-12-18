@@ -465,12 +465,13 @@ is handed back to that inherited DACL, so it stays private and the tree's grant 
 
 ---
 
-## Every run on one Windows machine fails `runtime-failed` before it is ready, with `EPERM` on `realpath`
+## Every run on one Windows machine fails `runtime-path-lookup-denied` before it is ready, with `EPERM` on `realpath`
 
 **Symptom**
 
 Runs are accepted and then end within seconds, before any model request. Every repository and every
-model is affected, on this machine only.
+model is affected, on this machine only. The Workbench says that Windows denied the protected coding
+environment a folder lookup. Keiko 1.5.16 and earlier show the general `runtime-failed` message.
 
 **Root Cause**
 
@@ -494,8 +495,7 @@ access"). Other missing file system permissions give the same three fields.
 
 **Resolution**
 
-For the mount manager cause there is no setting in Keiko that repairs it yet. The fix and a product
-diagnostic that names the cause are tracked in
+For the mount manager cause there is no setting in Keiko that repairs it yet. The fix is tracked in
 [#4774](https://github.com/oscharko-dev/Keiko/issues/4774). Do not turn off Keiko's confinement.
 
 ## A run fails `runtime-failed` right after a long model turn, with `GATEWAY_MALFORMED_TOOL_CALL`

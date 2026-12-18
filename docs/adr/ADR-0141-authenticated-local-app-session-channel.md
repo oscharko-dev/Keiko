@@ -670,8 +670,10 @@ desktop shell redeems it against the pair endpoint on boot and immediately strip
 address bar and history entry, whether or not it was well-formed. Accepted residual risk, named
 precisely: during the browser hand-off the fragment URL is transiently visible in local process
 arguments (`open`/`xdg-open`), so a same-user process racing the browser could redeem the
-attestation first. The exposure is bounded by single-use redemption, the ±30 s freshness window,
-and — decisively — the honest re-pair state: a stolen redemption leaves the legitimate window
+attestation first. The exposure is bounded by single-use redemption, the freshness window
+(`CODING_APP_SESSION_PAIRING_MAX_AGE_MS`, 120 s after minting, sized for a slow cold browser start
+because the launcher mints before the browser starts, #4801; at most 30 s for a claim from a clock
+ahead of the server; the handoff page lives at least as long), and — decisively — the honest re-pair state: a stolen redemption leaves the legitimate window
 visibly unpaired instead of silently compromised. Relatedly, and made explicit here: the
 launcher secret never enters an exec environment. Process environments are same-user-readable on
 common platforms (`/proc/<pid>/environ`, `ps -E`), and on macOS `sysctl(KERN_PROCARGS2)` answers
@@ -708,6 +710,26 @@ perform the authenticated browser hand-off without a script migration. The launc
 project working directory, state directory, and gateway configuration environment during this hand-off.
 Platform browser openers receive only the allowlisted OS session environment. The launcher secret,
 launch identity, and provider credentials never enter the browser process tree.
+
+**Opener delivery (amended 2026-12-17).** No browser opener receives the pairing URL as an
+argument. One rule, `browserHandoffUrl` in keiko-security, decides what it receives instead, for
+`keiko start`/`restart`, the running UI's browser request, the server's Connect browser action,
+`dev:start` and the portable review harness alike. On macOS and Linux it is the `file:` URL of a
+one-shot owner-only page in Keiko's state that forwards to the pairing URL, because a confined run
+there can read other processes' arguments (`KERN_PROCARGS2`) but not that directory. On Windows it
+is the loopback URL itself, read by the fixed PowerShell opener from its standard input: managed
+browsers commonly refuse `file:` pages by policy, which left Keiko impossible to open, and the page
+added no protection there. A Windows Coding run is confined in an AppContainer without a network
+capability (ADR-0043 D21), which cannot open another process of the user to read its command line
+and cannot reach the human port (`scripts/testing/test-windows-relay-confinement.mjs` proves both
+against a canary, with an unconfined positive control). Accepted residual risk, named precisely: on
+Windows the URL is in the browser's own command line while that process starts, where a process of
+the same user running outside an AppContainer (a language server, a Git hook, a verification step
+without the step supervisor) could read it, exactly as it could read an owner-private page. Such a
+process obtains at most the one attestation, single-use and fresh for 120 s, and a stolen redemption
+leaves the person's window visibly unpaired. The opener itself still starts the inbox PowerShell
+host as since #4358; script-host restrictions of hardened hosts are measured in the hardened-browser
+lab. `security.browser-handoff.delivery` records the decision (`handoff-page` or `opener-stdin`).
 
 `cli.lifecycle.browser-handoff` records the headless/requested/delegated/failed/refused/restart-required
 outcome and whether the hand-off

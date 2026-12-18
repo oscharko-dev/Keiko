@@ -91,7 +91,8 @@ import {
 } from "./syncDestinationPin.js";
 
 const DEFAULT_SYNC_MAX_BYTES = 128 * 1024;
-const DEFAULT_SYNC_TIMEOUT_MS = 30_000;
+/** The time a sync has; each local Git read around it has as long. */
+export const DEFAULT_SYNC_TIMEOUT_MS = 30_000;
 
 export interface GitDeliverySyncSeams {
   readonly runner?: GitProcessRunner | undefined;

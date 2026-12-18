@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "b2dcdc0013f688480accb203ed4c6adef69a189a37025e09553742132bd22322"
+    "catalogDigest": "0ab2b0e39b26338c54c5987f86391a2cd043c5f3e12056ea4461db5f7afbb2be"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 837,
-    "proofCount": 863,
-    "resolvedProofCount": 863,
-    "failureClassCount": 450,
+    "operationCount": 838,
+    "proofCount": 864,
+    "resolvedProofCount": 864,
+    "failureClassCount": 449,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -207,7 +207,6 @@
         "github.transport.write",
         "github.update-issue",
         "github.update-pull-request",
-        "help.answer.completed",
         "http.byte-stream.authority-ended",
         "http.request.body.cancelled",
         "http.request.body.failed",
@@ -452,6 +451,7 @@
         "coding-app-session.local-session.refused",
         "coding-app-session.operation.state",
         "coding-app-session.paired",
+        "coding-app-session.pairing.denied",
         "coding-app-session.pairing.failure-reported",
         "coding-app-session.proof.refused",
         "coding-app-session.rotated",
@@ -968,6 +968,7 @@
         "portable.normal-startup-recovery.required",
         "portable.windows-authenticode.system-binary-refused",
         "security.browser-handoff.cleanup-failed",
+        "security.browser-handoff.delivery",
         "security.fs.atomic-rename-failed",
         "security.fs.atomic-rename-retried",
         "security.java-parser.unavailable",
@@ -1044,11 +1045,10 @@
     "chat-creation-intent": ["bff.dependency-failure"],
     "chat-draft-persistence": ["bff.dependency-failure"],
     "attachment-text-extraction": ["bff.dependency-failure"],
-    "help-answer": ["bff.dependency-failure"],
     "markdown-skill-library": ["bff.dependency-failure"],
     "client-scope-notice": ["client-diagnostics.dependency-failure"],
     "client-evidence-inspection": ["client-diagnostics.dependency-failure"],
-    "browser-handoff": ["ui.dependency-failure"],
+    "browser-handoff": ["runtime-packages.dependency-failure", "ui.dependency-failure"],
     "chat-context-management": ["bff.dependency-failure"],
     "gateway-alias-intersection": ["model-gateway.dependency-failure"],
     "gateway-setup-target": ["model-gateway.dependency-failure"],
@@ -1928,6 +1928,9 @@
       "packages/keiko-server/src/coding-app-session/codingRunSessionLease.test.ts"
     ],
     "coding-app-session.paired.request": [
+      "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.test.ts"
+    ],
+    "coding-app-session.pairing.denied.window": [
       "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.test.ts"
     ],
     "coding-app-session.pairing.failure-reported.kind": [
@@ -3160,7 +3163,6 @@
     "harness.context.compacted.line": [
       "packages/keiko-server/src/harness-context-compactor.test.ts"
     ],
-    "help.answer.completed.emitted-line": ["packages/keiko-server/src/help-answer-routes.test.ts"],
     "http.byte-stream.authority-ended.line": [
       "packages/keiko-server/src/voice-handlers.speak.test.ts"
     ],
@@ -3668,6 +3670,9 @@
       "packages/keiko-server/src/grounded-symbol-read-failure.test.ts"
     ],
     "security.browser-handoff.cleanup-failed.phase": [
+      "packages/keiko-security/src/browser-handoff-page.test.ts"
+    ],
+    "security.browser-handoff.delivery.line": [
       "packages/keiko-security/src/browser-handoff-page.test.ts"
     ],
     "security.fs.atomic-rename-failed.attempts": [
