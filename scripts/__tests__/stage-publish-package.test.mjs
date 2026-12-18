@@ -19,6 +19,7 @@ import {
   assertWorkspacePack,
   physicalBundleManifest,
   createStagedPublishPackage,
+  findRelativeReadmeTargets,
   stagedVendorDirectory,
   workspacePackInvocation,
 } from "../stage-publish-package.mjs";
@@ -414,6 +415,46 @@ describe("staged publish package", () => {
     expect(() => createStagedPublishPackage({ repoRoot: root })).toThrow(
       /root publish file is missing or unsafe/u,
     );
+  });
+
+  it.each([
+    ['<img src="img/avatar.png" alt="" />', "img/avatar.png"],
+    ["[guide](docs/guide.md)", "docs/guide.md"],
+    ["![logo](./logo.png)", "./logo.png"],
+    ["[plain](http://example.com/a)", "http://example.com/a"],
+    ["[guide]: docs/guide.md", "docs/guide.md"],
+    ["<img SRC=img/a.png>", "img/a.png"],
+    ['<img srcset="img/a@2x.png 2x" alt="" />', "img/a@2x.png"],
+  ])("refuses a README whose target npmjs.com cannot render: %s", (markdown, target) => {
+    const root = fixture();
+    writeFileSync(join(root, "README.md"), `${markdown}\n`, "utf8");
+
+    expect(() => createStagedPublishPackage({ repoRoot: root })).toThrow(
+      `cannot render: ${target}`,
+    );
+  });
+
+  it("stages a README whose targets are all absolute or in-page", () => {
+    const root = fixture();
+    writeFileSync(
+      join(root, "README.md"),
+      [
+        '<img src="https://raw.githubusercontent.com/o/r/dev/a.png" alt="" />',
+        "[docs](https://github.com/o/r/blob/dev/docs/a.md) [top](#top)",
+        "[mail](mailto:security@example.com)",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const staged = createStagedPublishPackage({ repoRoot: root });
+    roots.push(staged.packageDir);
+    expect(existsSync(join(staged.packageDir, "README.md"))).toBe(true);
+  });
+
+  it("finds no relative target in the repository README that npm publishes", () => {
+    const readme = readFileSync(join(import.meta.dirname, "..", "..", "README.md"), "utf8");
+    expect(findRelativeReadmeTargets(readme)).toEqual([]);
   });
 
   it.each([

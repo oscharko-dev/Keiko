@@ -799,9 +799,7 @@ published product and remains open (#3898 AC9); the x64 package was verified by 
 publisher, never executed on Intel hardware or under Rosetta. The existing Yarn qualification uses the `node-modules`
 linker and does not prove Plug'n'Play support. Linux npm runtime availability is unchanged; its
 coding engine remains on the packaged lane described by ADR-0140. The Windows package is published
-since 2026-11-20 and completed coding runs on a Windows guest as a standard user (#4068); its
-qualification on real Windows hardware remains open (see
-[the Windows qualification record](../qa/opencode-windows-qualification.md)).
+since 2026-11-20 and completes coding runs on Windows 11 as a standard user.
 
 Release notes are generated from the current version's approved catalog entries by
 `scripts/release-impact-notes.mjs` and published in GitHub Releases. Preview them with

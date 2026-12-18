@@ -76,6 +76,30 @@ export function stagedVendorDirectory(workspaceName) {
   return directory;
 }
 
+// npmjs.com renders the packed README.md without the repository around it, so a relative image or
+// link target shows as broken there although GitHub resolves it. The root README is the one source
+// for both pages; publishing refuses it while any target is relative.
+const ABSOLUTE_README_TARGET = /^(?:https:\/\/|mailto:|#)/u;
+const MARKDOWN_TARGET = /\]\(\s*<?([^)\s>]+)/gu;
+const REFERENCE_TARGET = /^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)/gmu;
+const HTML_TARGET = /\b(?:src|srcset|href)\s*=\s*["']?([^"'\s>]+)/giu;
+
+export function findRelativeReadmeTargets(markdown) {
+  const targets = [MARKDOWN_TARGET, REFERENCE_TARGET, HTML_TARGET]
+    .flatMap((pattern) => [...markdown.matchAll(pattern)])
+    .map((match) => match[1] ?? "");
+  return [...new Set(targets.filter((target) => !ABSOLUTE_README_TARGET.test(target)))];
+}
+
+function assertPublishableReadme(path) {
+  const relativeTargets = findRelativeReadmeTargets(readFileSync(path, "utf8"));
+  if (relativeTargets.length > 0) {
+    throw new Error(
+      `README.md has relative targets that npmjs.com cannot render: ${relativeTargets.join(", ")}`,
+    );
+  }
+}
+
 function copyRootSurface(repoRoot, stageRoot, rootManifest) {
   for (const relativePath of rootManifest.files ?? []) {
     if (relativePath === "vendor") continue;
@@ -85,6 +109,7 @@ function copyRootSurface(repoRoot, stageRoot, rootManifest) {
     }
     const destination = join(stageRoot, relativePath);
     mkdirSync(dirname(destination), { recursive: true });
+    if (relativePath === "README.md") assertPublishableReadme(source);
     cpSync(source, destination, { recursive: true });
   }
 }

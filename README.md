@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="img/keiko-avatar.png" alt="Keiko avatar" width="200" />
+  <img src="https://raw.githubusercontent.com/oscharko-dev/Keiko/dev/img/keiko-avatar.png" alt="Keiko avatar" width="200" />
 </p>
 
 <h1 align="center">Keiko</h1>
