@@ -71,7 +71,8 @@ describe("gh output ceiling of the release chain", () => {
   const RELEASE_CHAIN_SCRIPTS = [
     "release-candidate.mjs",
     "release-advance.mjs",
-    "release-authorize.mjs",
+    // release-authorize.mjs and release-tree-proof.mjs spawn gh through this shared wiring.
+    "lib/release-automation-cli.mjs",
     "resolve-release-portable-assets.mjs",
     "verify-release-required-checks.mjs",
     "release-publish.mjs",
