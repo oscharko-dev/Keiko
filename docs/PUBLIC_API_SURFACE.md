@@ -103,6 +103,13 @@ existing `runtime/coding-app-session` path re-exports the same functions and con
 fragments still return `undefined`; unexpected decoder faults reach the existing body-free client
 diagnostic boundary. This internal leaf is not a new root product API or a pairing authority grant.
 
+In the same way, `runtime/task-workspace-primitives` carries the caller-facing
+`WorkspaceFailureClass` vocabulary with `isWorkspaceFailureClass` and the in-place workspace id
+namespaces with `isInPlaceWorkspaceId`, so desktop startup reads them without loading the
+task-workspace lifecycle, binding and reconciliation validators. The existing
+`runtime/task-workspace` path re-exports the same functions and constants. This internal leaf
+grants no workspace authority and adds no root product API.
+
 ## Version ownership
 
 The single authoritative product version constant is `KEIKO_PRODUCT_VERSION` in

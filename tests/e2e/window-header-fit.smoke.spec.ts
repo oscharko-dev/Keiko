@@ -267,6 +267,14 @@ for (const name of ["Chat History", "Coding History"]) {
     await minimize.focus();
     const viewport = page.viewportSize();
     await page.setViewportSize({ width: 400, height: viewport?.height ?? 900 });
+    // The window scales with the workspace (#4756) one frame after the browser narrowed. Measured
+    // before that, the header still has its old width and its minimize button.
+    await expect
+      .poll(
+        () => frame.evaluate((node) => node.getBoundingClientRect().right <= window.innerWidth),
+        { message: `${name} reflow in a 400px browser` },
+      )
+      .toBe(true);
     await expect(reset(percent)).toBeVisible();
     expect(await inside(reset(percent)), `${name} reset in a 400px browser`).toBe(true);
     expect(await inside(close), `${name} Close in a 400px browser`).toBe(true);

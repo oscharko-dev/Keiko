@@ -90,7 +90,6 @@ function initialWindowCfg(type: WindowType, cfg: AppWindow["cfg"] | undefined): 
 }
 
 interface MutateArgs {
-  readonly onWindowAllocated?: ((window: AppWindow) => void) | undefined;
   readonly onWindowLimitReached?: ((limit: number) => void) | undefined;
   readonly onWindowTypeLimitReached?:
     ((type: WindowType, limit: number, cfg?: AppWindow["cfg"]) => void) | undefined;
@@ -318,7 +317,7 @@ function makeRestore({ setWins, zc, worldVP }: MutateArgs): WorkspaceApi["restor
     });
 }
 
-export function fitInitialWindowSize(
+function fitInitialWindowSize(
   size: { readonly w: number; readonly h: number; readonly min: { w: number; h: number } },
   vp: ViewportWorld,
 ): { readonly w: number; readonly h: number } {
@@ -383,7 +382,7 @@ function makeMaximize(args: MutateArgs): WorkspaceApi["maximize"] {
 
 interface NewWindowAllocationArgs extends Pick<
   MutateArgs,
-  "onWindowAllocated" | "parallelSessionLimit" | "windowCapacity"
+  "parallelSessionLimit" | "windowCapacity"
 > {
   readonly cfg: AppWindow["cfg"] | undefined;
   readonly defaultH: number;
@@ -489,7 +488,6 @@ function allocateNewWindow(args: NewWindowAllocationArgs): WindowAllocation {
     max: false,
     zoom: 1,
   };
-  args.onWindowAllocated?.(window);
   return {
     id,
     windows: [...args.list, window],
@@ -661,7 +659,6 @@ function makeAdd(args: MutateArgs): WorkspaceApi["add"] {
         return focused.windows;
       }
       const allocation = allocateNewWindow({
-        onWindowAllocated: args.onWindowAllocated,
         parallelSessionLimit: args.parallelSessionLimit,
         windowCapacity: args.windowCapacity,
         cfg,
@@ -783,7 +780,6 @@ function makeOpenEditorFile(args: MutateArgs): WorkspaceApi["openEditorFile"] {
         max: false,
         zoom: 1,
       };
-      args.onWindowAllocated?.(window);
       return [...list, window];
     });
     return result;
@@ -893,7 +889,6 @@ function makeToolMutation(args: MutateArgs, mode: ToolMode): WorkspaceApi["toggl
         max: false,
         zoom: 1,
       };
-      args.onWindowAllocated?.(window);
       if (currentWins === undefined) outcome = "open";
       return [...list, window];
     });

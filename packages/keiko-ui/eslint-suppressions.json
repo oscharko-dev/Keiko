@@ -346,10 +346,10 @@
   },
   "src/app/components/desktop/hooks/useWorkspace.ts": {
     "@typescript-eslint/explicit-function-return-type": {
-      "count": 10
+      "count": 9
     },
     "complexity": {
-      "count": 3
+      "count": 2
     },
     "max-lines-per-function": {
       "count": 4

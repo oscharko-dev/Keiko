@@ -173,17 +173,12 @@ describe("useDisplayFittedWindows", () => {
     expect(result.current?.[0]).toBe(stored);
   });
 
-  it("shows a stranded window within reach on a narrower workspace and restores it later", () => {
+  it("shows a restored stranded window within reach and follows its frame on a resize", () => {
     const diagnostic = vi.fn();
     setClientDiagnosticWriter(diagnostic);
     const stored = chat({ x: 980, y: 40, w: 300, h: 240 });
-    const { result } = render([stored]);
-    act(() => {
-      fireResize();
-    });
-    expect(result.current?.[0]).toBe(stored);
-
     width = 640;
+    const { result } = render([stored]);
     act(() => {
       fireResize();
     });
@@ -199,6 +194,22 @@ describe("useDisplayFittedWindows", () => {
       fireResize();
     });
     expect(result.current?.[0]).toBe(stored);
+  });
+
+  // #4756: the arrangement scales as a whole. Correcting one window would push it over another.
+  it("never corrects a single window because the workspace became smaller", () => {
+    const stored = [chat({ x: 980, y: 40, w: 300, h: 240 }), chat({ id: "chat-2", y: 4 })];
+    const { result } = render(stored);
+    act(() => {
+      fireResize();
+    });
+    expect(result.current).toBe(stored);
+    width = 640;
+    height = 360;
+    act(() => {
+      fireResize();
+    });
+    expect(result.current).toBe(stored);
   });
 
   it("fits a window again when it is un-minimized, but not a window the person left alone", () => {
