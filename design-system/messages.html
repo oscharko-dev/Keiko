@@ -62,25 +62,26 @@
         place-items: center;
         border-radius: 7px;
       }
+      .sev-ic.d,
+      .sev-ic.w,
+      .sev-ic.i,
+      .sev-ic.o {
+        background: var(--message-icon-surface);
+        border: 1px solid var(--message-border);
+      }
       .sev-ic.d {
-        color: var(--danger);
-        background: color-mix(in oklch, var(--danger) 12%, var(--card));
-        border: 1px solid color-mix(in oklch, var(--danger) 38%, transparent);
+        color: var(--feedback-danger);
+        background: var(--message-danger-icon-surface);
+        border-color: var(--message-danger-border);
       }
       .sev-ic.w {
-        color: var(--warn);
-        background: color-mix(in oklch, var(--warn) 12%, var(--card));
-        border: 1px solid color-mix(in oklch, var(--warn) 38%, transparent);
+        color: var(--feedback-warning);
       }
       .sev-ic.i {
-        color: var(--info);
-        background: color-mix(in oklch, var(--info) 12%, var(--card));
-        border: 1px solid color-mix(in oklch, var(--info) 38%, transparent);
+        color: var(--feedback-info);
       }
       .sev-ic.o {
-        color: var(--accent-text);
-        background: var(--accent-dim);
-        border: 1px solid var(--accent-line);
+        color: var(--feedback-success);
       }
       .sev-tok {
         font-family: var(--font-mono);
@@ -121,7 +122,7 @@
         color: var(--accent-text);
       }
       .vt-dont .vt-tag {
-        color: var(--danger);
+        color: var(--fg-muted);
       }
       .vt-row {
         padding: 11px 0;
@@ -142,10 +143,178 @@
       .vt-dont .vt-ex {
         color: var(--fg-muted);
         text-decoration: line-through;
-        text-decoration-color: color-mix(in oklch, var(--danger) 60%, transparent);
+        text-decoration-color: var(--fg-faint);
+      }
+      .sev-ic.h {
+        color: var(--feedback-hint);
+        background: var(--message-icon-surface);
+        border: 1px solid var(--message-border);
+      }
+      .sev-swatch {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12.5px;
+        color: var(--fg);
+      }
+      .sev-swatch i {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        flex: none;
+        background: var(--sev-c);
+      }
+      .sev-swatch.calm i {
+        background: transparent;
+        border: 1.5px solid var(--feedback-hint);
+      }
+      .map-table td:first-child {
+        color: var(--fg);
+        font-weight: 500;
+      }
+      .map-table .ex {
+        font-size: 12px;
+        color: var(--fg-muted);
+      }
+      .rule-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+        margin-top: 16px;
+      }
+      .mock-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 18px;
+      }
+      .mock {
+        display: flex;
+        flex-direction: column;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--card);
+        overflow: hidden;
+        box-shadow: var(--shadow-card);
+        flex: 1;
+      }
+      .mock-fig {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        margin: 0;
+      }
+      .mock-hd {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 9px 13px;
+        border-bottom: 1px solid var(--line-soft);
+        font: 600 12.5px var(--font-ui);
+        color: var(--fg);
+      }
+      .mock-hd .ico {
+        color: var(--fg-muted);
+      }
+      .mock-hd .st {
+        margin-left: auto;
+        font: 500 10.5px var(--font-mono);
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--fg-faint);
+      }
+      .mock-bd {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 13px;
+      }
+      .mock-bd > .mock-comp {
+        margin-top: auto;
+      }
+      .mock-empty {
+        flex: 1;
+        display: grid;
+        place-items: center;
+        min-height: 54px;
+        font: 600 15px var(--font-ui);
+        color: var(--fg-muted);
+      }
+      .mock-comp {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 10px 10px 13px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: var(--surface-primary);
+        font-size: 12.5px;
+        color: var(--fg-faint);
+      }
+      .mock-comp .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 9px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        font: 500 11.5px var(--font-ui);
+        color: var(--fg-muted);
+        white-space: nowrap;
+      }
+      .mock-comp .ph {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .mock-comp .send {
+        flex: none;
+        width: 26px;
+        height: 26px;
+        border-radius: 8px;
+        background: var(--inset);
+        display: grid;
+        place-items: center;
+        color: var(--fg-faint);
+      }
+      .mock-cap {
+        margin-top: 8px;
+        font-size: 12px;
+        color: var(--fg-muted);
+      }
+      .mock-cap b {
+        color: var(--fg);
+        font-weight: 600;
+      }
+      .lang-switch {
+        display: inline-flex;
+        gap: 4px;
+        margin-top: 12px;
+        padding: 3px;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        background: var(--inset);
+      }
+      .lang-switch button {
+        border: 0;
+        padding: 4px 11px;
+        border-radius: 7px;
+        background: transparent;
+        color: var(--fg-muted);
+        font: 600 11.5px var(--font-mono);
+        cursor: pointer;
+      }
+      .lang-switch button[aria-pressed="true"] {
+        background: var(--card);
+        color: var(--fg);
+        box-shadow: var(--shadow-card);
       }
       @media (max-width: 900px) {
-        .vt {
+        .vt,
+        .rule-grid,
+        .mock-grid {
           grid-template-columns: 1fr;
         }
       }
@@ -162,21 +331,22 @@
         <div class="ey">Guidelines · 08</div>
         <h1>Messages &amp; feedback</h1>
         <p class="lead">
-          How Keiko tells you something went wrong, needs care, or simply happened. Four severities,
-          each with its own <b style="color: var(--fg)">icon shape</b> — never colour alone —
-          wrapped in the calm, precise voice from the content guide. Inline messages, banners,
-          toasts and field errors all share one severity system. Toggle the theme; every level holds
-          its contrast in both.
+          How Keiko tells you that something failed, needs your care, needs setting up, or simply
+          happened. Five levels, one mapping from state to colour, and one rule above all:
+          <b style="color: var(--fg)">red means a real error</b> — something failed, data is lost or
+          at risk, or security is at risk. Everything else is calm: a neutral card where the icon
+          carries the level, in the precise voice from the content guide.
         </p>
       </header>
 
       <section class="sec" id="severities">
         <div class="sec-head">
-          <div class="num">01 — SEVERITY</div>
-          <h2>Four levels</h2>
+          <div class="num">01 — LEVELS</div>
+          <h2>Five levels</h2>
           <p>
             Pick by consequence, not by drama. The icon shape carries the meaning so the message
-            still works in greyscale, for colour-blind users, and under glare.
+            still works in greyscale, for colour-blind users, and under glare. Like the lights in a
+            car: green is go, amber asks for attention, red is a real stop.
           </p>
         </div>
         <div class="card" style="padding: 8px 24px">
@@ -198,9 +368,12 @@
                     >Error</span
                   >
                 </td>
-                <td class="sev-tok">--danger</td>
-                <td>Something failed or is blocked.</td>
-                <td>An action couldn't complete; data is at risk. Needs a fix or a decision.</td>
+                <td class="sev-tok">--feedback-danger</td>
+                <td>Something failed, data is lost or at risk, or security is at risk.</td>
+                <td>
+                  An action couldn't complete, work could be lost, or a secret or integrity check is
+                  at stake. Nothing else is red.
+                </td>
               </tr>
               <tr>
                 <td>
@@ -210,9 +383,27 @@
                     >Warning</span
                   >
                 </td>
-                <td class="sev-tok">--warn</td>
-                <td>Proceed with care.</td>
-                <td>Allowed, but with a consequence — a limit near, an irreversible step ahead.</td>
+                <td class="sev-tok">--feedback-warning</td>
+                <td>Needs your attention.</td>
+                <td>
+                  A to-do or a step with a consequence: waiting for your decision, a limit near, an
+                  irreversible step ahead, an entry to correct.
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <span class="sev-name"
+                    ><span class="sev-ic h"
+                      ><span class="ico" data-licon="llm" data-size="20"></span></span
+                    >Hint</span
+                  >
+                </td>
+                <td class="sev-tok">--feedback-hint</td>
+                <td>Not set up yet — here is the next step.</td>
+                <td>
+                  A setup, configuration or usage state: why something doesn't work yet and what to
+                  do. Calm, never a status colour.
+                </td>
               </tr>
               <tr>
                 <td>
@@ -222,9 +413,9 @@
                     >Info</span
                   >
                 </td>
-                <td class="sev-tok">--info</td>
+                <td class="sev-tok">--feedback-info</td>
                 <td>Worth knowing, nothing required.</td>
-                <td>Context, scope, a tip, a neutral state change.</td>
+                <td>Context, scope, progress, a neutral state change, a limit set by policy.</td>
               </tr>
               <tr>
                 <td>
@@ -234,7 +425,7 @@
                     >Success</span
                   >
                 </td>
-                <td class="sev-tok">--accent-text</td>
+                <td class="sev-tok">--feedback-success</td>
                 <td>It worked.</td>
                 <td>
                   Confirm a completed action — quietly. Routine success often needs no message at
@@ -248,20 +439,171 @@
           <span class="tag" style="color: var(--fg-faint)">Shape, not colour</span>
           <div>
             Error is an <b>X-in-circle</b>, warning a <b>triangle</b>, info an <b>i-in-circle</b>,
-            success a <b>check</b>. Each is a Lift glyph with the one-seam signature, so severity
-            reads without relying on red/amber/green alone — satisfying WCAG 1.4.1.
+            success a <b>check</b>. A hint shows the glyph of what needs setting up — a model, a
+            folder, a connection — in the calm tone, and reads as a hint through its title, which
+            names the goal, and its one action. Severity never relies on red, amber or green alone
+            (WCAG 1.4.1).
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="mapping">
+        <div class="sec-head">
+          <div class="num">02 — MAPPING</div>
+          <h2>From state to level</h2>
+          <p>
+            One table decides the level of every message, banner, toast and badge. Find the state,
+            take its level. A component never picks a colour on its own.
+          </p>
+        </div>
+        <div class="card" style="padding: 8px 24px">
+          <table class="sev-table map-table">
+            <thead>
+              <tr>
+                <th>When the state is…</th>
+                <th>Level</th>
+                <th>Tone</th>
+                <th>For example</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Failed — an action could not complete</td>
+                <td>Error</td>
+                <td>
+                  <span class="sev-swatch" style="--sev-c: var(--feedback-danger)"><i></i>Red</span>
+                </td>
+                <td class="ex">
+                  A run or a save failed, a connection dropped mid-answer, a check could not start.
+                </td>
+              </tr>
+              <tr>
+                <td>Data lost or at risk</td>
+                <td>Error</td>
+                <td>
+                  <span class="sev-swatch" style="--sev-c: var(--feedback-danger)"><i></i>Red</span>
+                </td>
+                <td class="ex">
+                  A write stopped halfway, unsaved changes would be discarded, a delete is final.
+                </td>
+              </tr>
+              <tr>
+                <td>Security at risk</td>
+                <td>Error</td>
+                <td>
+                  <span class="sev-swatch" style="--sev-c: var(--feedback-danger)"><i></i>Red</span>
+                </td>
+                <td class="ex">
+                  A secret in output, a failed integrity check, a certificate Keiko can't trust.
+                </td>
+              </tr>
+              <tr>
+                <td>Waiting on you, or blocked until you act</td>
+                <td>Warning</td>
+                <td>
+                  <span class="sev-swatch" style="--sev-c: var(--feedback-warning)"
+                    ><i></i>Amber</span
+                  >
+                </td>
+                <td class="ex">
+                  An approval to give, a merge conflict, a limit near, the context almost full.
+                </td>
+              </tr>
+              <tr>
+                <td>An entry in a field Keiko can't use</td>
+                <td>Warning</td>
+                <td>
+                  <span class="sev-swatch" style="--sev-c: var(--feedback-warning)"
+                    ><i></i>Amber</span
+                  >
+                </td>
+                <td class="ex">
+                  A URL without a scheme, a name with spaces — on the field's border and glyph only.
+                </td>
+              </tr>
+              <tr>
+                <td>Not set up yet, or used in a way that can't work</td>
+                <td>Hint</td>
+                <td>
+                  <span class="sev-swatch calm"><i></i>Calm</span>
+                </td>
+                <td class="ex">
+                  No model active, no model that can use tools, no folder chosen, a connection not
+                  configured, the development runtime off.
+                </td>
+              </tr>
+              <tr>
+                <td>Denied by design</td>
+                <td>Info</td>
+                <td>
+                  <span class="sev-swatch" style="--sev-c: var(--feedback-info)"><i></i>Blue</span>
+                </td>
+                <td class="ex">
+                  A step outside the chosen mode or the deployment's ceiling — say why, and who can
+                  change it.
+                </td>
+              </tr>
+              <tr>
+                <td>Running, waiting, syncing, or stopped by you</td>
+                <td>Info</td>
+                <td>
+                  <span class="sev-swatch" style="--sev-c: var(--feedback-info)"><i></i>Blue</span>
+                </td>
+                <td class="ex">
+                  Indexing, a slow model still answering, a run you stopped. Progress, not alarm.
+                </td>
+              </tr>
+              <tr>
+                <td>Done, passed, ready</td>
+                <td>Success</td>
+                <td>
+                  <span class="sev-swatch" style="--sev-c: var(--feedback-success)"
+                    ><i></i>Green</span
+                  >
+                </td>
+                <td class="ex">Checks passed, connected, saved, ready to go.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="rule-grid">
+          <div class="note">
+            <span class="tag" style="color: var(--danger)">Red is earned</span>
+            <div>
+              Before you choose the error level, name what failed, what is lost or what is at risk.
+              If you can't name one of the three, it isn't red.
+            </div>
+          </div>
+          <div class="note">
+            <span class="tag" style="color: var(--warn)">Blocked isn't an error</span>
+            <div>
+              A blocked step waits on a person, a setting or a policy. It is a warning when the
+              person can act now, a hint when something needs setting up, and info when it is denied
+              by design.
+            </div>
+          </div>
+        </div>
+        <div class="note" style="margin-top: 16px">
+          <span class="tag" style="color: var(--fg-faint)">One place</span>
+          <div>
+            The reference keeps this mapping in one block of
+            <span class="cls">components.css</span> (the severity map), on the
+            <span class="cls">--feedback-*</span> and <span class="cls">--message-*</span> tokens.
+            The product follows the same shape: one module turns a state into a level, and every
+            component takes the level, never a colour.
           </div>
         </div>
       </section>
 
       <section class="sec" id="inline">
         <div class="sec-head">
-          <div class="num">02 — INLINE MESSAGES</div>
+          <div class="num">03 — INLINE MESSAGES</div>
           <h2>Inline messages</h2>
           <p>
             The workhorse: an icon, a title, one calm line, and at most two actions. Sits in context
-            — in a panel, under a section, inside a window.
-            <span class="cls">.c-msg--danger / --warn / --info / --ok</span>.
+            — in a panel, under a section, inside a window. Every level is the same neutral card;
+            only the icon carries the tone, and only an error tints its card.
+            <span class="cls">.c-msg--danger / --warn / --hint / --info / --ok</span>.
           </p>
         </div>
         <div class="card demo-card">
@@ -271,19 +613,15 @@
                 ><span class="ico" data-licon="error" data-size="26"></span
               ></span>
               <div class="c-msg-bd">
-                <div class="c-msg-tt">Couldn't connect to <code>release/0.2.0</code></div>
+                <div class="c-msg-tt">Couldn't save the workspace layout</div>
                 <div class="c-msg-tx">
-                  The branch is private or the token expired. Reconnect to continue grounding
-                  answers in this source.
+                  The disk is full, so your last two window moves weren't stored. Free some space,
+                  then save again.
                 </div>
                 <div class="c-msg-act">
-                  <button class="c-btn c-btn--sm c-btn--primary">Reconnect</button
-                  ><button class="c-btn c-btn--sm c-btn--ghost">Use model only</button>
+                  <button class="c-btn c-btn--sm c-btn--primary">Save again</button>
                 </div>
               </div>
-              <button class="c-msg-close" aria-label="Dismiss">
-                <span class="ico" data-licon="close" data-size="16"></span>
-              </button>
             </div>
             <div class="c-msg c-msg--warn">
               <span class="c-msg-ico"
@@ -300,7 +638,22 @@
                 <span class="ico" data-licon="close" data-size="16"></span>
               </button>
             </div>
-            <div class="c-msg c-msg--info">
+            <div class="c-msg c-msg--hint">
+              <span class="c-msg-ico"
+                ><span class="ico" data-licon="plug" data-size="24"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Connect GitHub to see pull requests here</div>
+                <div class="c-msg-tx">
+                  This pod has no GitHub connection yet. Add one in Knowledge Pods, and its pull
+                  requests appear in this list.
+                </div>
+                <div class="c-msg-act">
+                  <button class="c-btn c-btn--sm c-btn--primary">Open Knowledge Pods</button>
+                </div>
+              </div>
+            </div>
+            <output class="c-msg c-msg--info">
               <span class="c-msg-ico"
                 ><span class="ico" data-licon="info" data-size="26"></span
               ></span>
@@ -311,7 +664,7 @@
                   from.
                 </div>
               </div>
-            </div>
+            </output>
             <output class="c-msg c-msg--ok">
               <span class="c-msg-ico"
                 ><span class="ico" data-licon="success" data-size="26"></span
@@ -324,21 +677,391 @@
           </div>
           <p class="muted-cap" style="margin-top: 18px">
             <span class="cls">.c-msg</span> +
-            <span class="cls">.c-msg-ico / -tt / -tx / -act / -close</span> · title is
-            <span class="cls">--fg</span>, body <span class="cls">--fg-muted</span>; only the icon
-            &amp; border carry the severity tone.
+            <span class="cls">.c-msg-ico / -tt / -tx / -act / -close</span> ·
+            <span class="cls">.c-msg--compact</span> inside a window · card
+            <span class="cls">--message-surface</span>, border
+            <span class="cls">--message-border</span>, icon chip
+            <span class="cls">--message-icon-surface</span>; the error level alone uses
+            <span class="cls">--message-danger-*</span>.
           </p>
+        </div>
+      </section>
+
+      <section class="sec" id="hints">
+        <div class="sec-head">
+          <div class="num">04 — HINTS</div>
+          <h2>Hints — the next step</h2>
+          <p>
+            When something doesn't work yet because it isn't set up, or because it was used in a way
+            that can't work, Keiko explains why and shows the way forward. Nothing failed, so
+            nothing is red and nothing is tinted. <span class="cls">.c-msg--hint</span>.
+          </p>
+        </div>
+        <div class="card" style="padding: 8px 24px">
+          <table class="tbl">
+            <tbody>
+              <tr>
+                <th scope="row" class="fgw">Icon</th>
+                <td>
+                  The glyph of what needs setting up — <span class="cls">llm</span> for a model,
+                  <span class="cls">folder</span> for a folder, <span class="cls">plug</span> for a
+                  connection, <span class="cls">terminal</span> for a runtime — in
+                  <span class="cls">--feedback-hint</span>. Never a status shape.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" class="fgw">Title</th>
+                <td>
+                  The goal, as the step to take: “Activate a model to chat”. Not the problem (“No
+                  model”) and not a verdict (“Model unavailable”).
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" class="fgw">Line</th>
+                <td>
+                  Why it doesn't work yet and where to fix it, in one or two sentences. Name the
+                  place in the words the interface uses.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" class="fgw">Action</th>
+                <td>
+                  One primary action that takes the person there, and at most one quiet secondary.
+                  When the fix lies outside Keiko, there is no button and the line says what to do.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" class="fgw">Lifetime</th>
+                <td>
+                  Stays while the condition holds and has no dismiss; disappears by itself once the
+                  condition is met. Never auto-dismissed, never a toast.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" class="fgw">One at a time</th>
+                <td>
+                  A window shows one hint: the first unmet step in the order model → a model that
+                  can use tools → folder or repository → runtime. The next one appears when that
+                  step is done.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" class="fgw">Place</th>
+                <td>
+                  At the top of the window's content, above the empty state, as a
+                  <span class="cls">.c-msg--compact</span>. The composer keeps its own short notices
+                  under the input; while a hint blocks sending, send is disabled and the model chip
+                  names the same next step.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" class="fgw">Announce</th>
+                <td>
+                  Never <span class="cls">role="alert"</span>. A hint that appears after an action
+                  is an <span class="cls">&lt;output&gt;</span>, announced politely; one present on
+                  load is plain content.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="vt" style="margin-top: 16px">
+          <div class="card vt-col vt-do">
+            <div class="vt-tag">
+              <span class="ico" data-licon="success" data-size="15"></span>Do
+            </div>
+            <div class="vt-row">
+              <div class="vt-ex">Activate a model to chat</div>
+              <div class="vt-why">The goal is the title. The person knows the next step.</div>
+            </div>
+            <div class="vt-row">
+              <div class="vt-ex">Choose a model that can call tools</div>
+              <div class="vt-why">Says what to pick, not what the check refused.</div>
+            </div>
+          </div>
+          <div class="card vt-col vt-dont">
+            <div class="vt-tag">
+              <span class="ico" data-licon="close" data-size="15"></span>Don't
+            </div>
+            <div class="vt-row">
+              <div class="vt-ex">No model is ready yet. (in a red box)</div>
+              <div class="vt-why">
+                A setup step dressed as a failure. Nothing broke — keep it calm.
+              </div>
+            </div>
+            <div class="vt-row">
+              <div class="vt-ex">
+                The automatic tool-calling check confirmed no compatible coding model.
+              </div>
+              <div class="vt-why">The system's verdict instead of the person's next step.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="in-product">
+        <div class="sec-head">
+          <div class="num">05 — IN CHAT AND WORKBENCH</div>
+          <h2>The same states, in the windows</h2>
+          <p>
+            How each level looks where people meet it most. The examples are illustrative, written
+            in the product's English and German voice; switch the language to read both.
+          </p>
+          <div class="lang-switch" role="group" aria-label="Example language">
+            <button type="button" data-lang-set="en" aria-pressed="true">EN</button
+            ><button type="button" data-lang-set="de" aria-pressed="false">DE</button>
+          </div>
+        </div>
+        <div class="mock-grid">
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-chat-model">
+              <div class="mock-hd">
+                <span class="ico" data-licon="compose" data-size="15"></span
+                ><span data-copy="win.chat">Chat</span>
+              </div>
+              <div class="mock-bd">
+                <div class="c-msg c-msg--hint c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="llm" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <div class="c-msg-tt" data-copy="hint.model.tt">Activate a model to chat</div>
+                    <div class="c-msg-tx" data-copy="hint.model.tx">
+                      No model is active yet. Choose one in Settings → Models, and Keiko is ready.
+                    </div>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.models">
+                        Open models
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-empty" data-copy="chat.empty">How can I help you today?</div>
+                <div class="mock-comp">
+                  <span class="ph" data-copy="chat.ph">Ask Keiko…</span
+                  ><span class="chip"
+                    ><span class="ico" data-licon="llm" data-size="13"></span
+                    ><span data-copy="chip.activate">Activate model</span></span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap"><b>Hint</b> · no model active.</figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-wb-tools">
+              <div class="mock-hd">
+                <span class="ico" data-licon="terminal" data-size="15"></span
+                ><span data-copy="win.wb">Coding Workbench</span
+                ><span class="st" data-copy="st.idle">Ready</span>
+              </div>
+              <div class="mock-bd">
+                <div class="c-msg c-msg--hint c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="llm" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <div class="c-msg-tt" data-copy="hint.tools.tt">
+                      Choose a model that can call tools
+                    </div>
+                    <div class="c-msg-tx" data-copy="hint.tools.tx">
+                      Coding needs a model that passed the tool-calling check. None of your active
+                      models has passed it yet.
+                    </div>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.models">
+                        Open models</button
+                      ><button class="c-btn c-btn--sm c-btn--ghost" data-copy="act.recheck">
+                        Check again
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-comp">
+                  <span class="ph" data-copy="wb.ph"
+                    >Ask Keiko to check something in this project…</span
+                  ><span class="chip"
+                    ><span class="ico" data-licon="llm" data-size="13"></span
+                    ><span data-copy="chip.coding">Choose coding model</span></span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Hint</b> · no model passed the tool-calling check.
+            </figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-wb-dev">
+              <div class="mock-hd">
+                <span class="ico" data-licon="terminal" data-size="15"></span
+                ><span data-copy="win.wb">Coding Workbench</span
+                ><span class="st" data-copy="st.idle">Ready</span>
+              </div>
+              <div class="mock-bd">
+                <div class="c-msg c-msg--hint c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="terminal" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <div class="c-msg-tt" data-copy="hint.dev.tt">
+                      Development runtime is off for this checkout
+                    </div>
+                    <div class="c-msg-tx" data-copy="hint.dev.tx">
+                      Coding in a source checkout needs the development runtime. The Activity Log
+                      names the reason. Fix the development setup, then restart Keiko.
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-comp">
+                  <span class="ph" data-copy="wb.ph"
+                    >Ask Keiko to check something in this project…</span
+                  ><span class="chip"
+                    ><span class="ico" data-licon="llm" data-size="13"></span
+                    ><span data-copy="chip.model">Model</span></span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Hint</b> without a button · the fix lies outside Keiko.
+            </figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-chat-pods">
+              <div class="mock-hd">
+                <span class="ico" data-licon="compose" data-size="15"></span
+                ><span data-copy="win.chat">Chat</span>
+              </div>
+              <div class="mock-bd">
+                <div class="c-msg c-msg--info c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="info" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <div class="c-msg-tt" data-copy="info.pods.tt">
+                      Answers come from the model only
+                    </div>
+                    <div class="c-msg-tx" data-copy="info.pods.tx">
+                      No Knowledge Pod is ready yet, so this chat doesn't cite your files.
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-empty" data-copy="chat.empty">How can I help you today?</div>
+                <div class="mock-comp">
+                  <span class="ph" data-copy="chat.ph">Ask Keiko…</span
+                  ><span class="chip"
+                    ><span class="ico" data-licon="llm" data-size="13"></span
+                    ><span data-copy="chip.model">Model</span></span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap"><b>Info</b> · worth knowing, nothing required.</figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-wb-warn">
+              <div class="mock-hd">
+                <span class="ico" data-licon="terminal" data-size="15"></span
+                ><span data-copy="win.wb">Coding Workbench</span
+                ><span class="st" data-copy="st.run">Running</span>
+              </div>
+              <div class="mock-bd">
+                <div class="c-msg c-msg--warn c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="alert" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <div class="c-msg-tt" data-copy="warn.ctx.tt">Context almost full</div>
+                    <div class="c-msg-tx" data-copy="warn.ctx.tx">
+                      Keiko will summarize the oldest steps of this run to keep going. The summary
+                      appears in the transcript.
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-comp">
+                  <span class="ph" data-copy="wb.ph"
+                    >Ask Keiko to check something in this project…</span
+                  ><span class="chip"
+                    ><span class="ico" data-licon="llm" data-size="13"></span
+                    ><span data-copy="chip.model">Model</span></span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Warning</b> · a consequence ahead. Neutral card, amber triangle.
+            </figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-wb-error">
+              <div class="mock-hd">
+                <span class="ico" data-licon="terminal" data-size="15"></span
+                ><span data-copy="win.wb">Coding Workbench</span
+                ><span class="st" data-copy="st.run">Running</span>
+              </div>
+              <div class="mock-bd">
+                <div class="c-msg c-msg--danger c-msg--compact" role="alert">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="error" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <div class="c-msg-tt" data-copy="err.run.tt">Run failed</div>
+                    <div class="c-msg-tx" data-copy="err.run.tx">
+                      The model connection dropped after step 3 of 5. Changes made so far stay in
+                      your workspace.
+                    </div>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.retry">
+                        Retry</button
+                      ><button class="c-btn c-btn--sm c-btn--ghost" data-copy="act.details">
+                        Details
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-comp">
+                  <span class="ph" data-copy="wb.ph"
+                    >Ask Keiko to check something in this project…</span
+                  ><span class="chip"
+                    ><span class="ico" data-licon="llm" data-size="13"></span
+                    ><span data-copy="chip.model">Model</span></span
+                  ><span class="send"
+                    ><span class="ico" data-licon="send" data-size="13"></span
+                  ></span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Error</b> · something failed. The only level that tints its card.
+            </figcaption>
+          </figure>
         </div>
       </section>
 
       <section class="sec" id="banners">
         <div class="sec-head">
-          <div class="num">03 — BANNERS</div>
+          <div class="num">06 — BANNERS</div>
           <h2>Banners</h2>
           <p>
             System-level state that affects the whole surface, pinned to the top of a window.
-            Full-width, one line, dismissible only if non-blocking.
-            <span class="cls">.c-banner--*</span>.
+            Full-width, one line, dismissible only if non-blocking. Same rule as inline messages:
+            neutral unless something failed. <span class="cls">.c-banner--*</span>.
           </p>
         </div>
         <div class="card demo-card">
@@ -367,14 +1090,14 @@
               </div>
             </div>
             <div class="demo-win">
-              <div class="c-banner c-banner--warn">
+              <div class="c-banner c-banner--info">
                 <span class="c-msg-ico"
-                  ><span class="ico" data-licon="alert" data-size="17"></span
+                  ><span class="ico" data-licon="lock" data-size="17"></span
                 ></span>
-                <span class="gw">Read-only — you don't have write access to this workspace.</span>
-                <button class="c-msg-close" aria-label="Dismiss">
-                  <span class="ico" data-licon="close" data-size="16"></span>
-                </button>
+                <span class="gw"
+                  >Read-only — you can read this workspace. Ask its owner for write access to change
+                  it.</span
+                >
               </div>
               <div class="wb">
                 <div
@@ -393,20 +1116,20 @@
             </div>
           </div>
           <p class="muted-cap" style="margin-top: 18px">
-            <span class="cls">.c-banner</span> attaches under the window header; blocking banners
-            (error) keep a primary action and no dismiss.
+            <span class="cls">.c-banner</span> attaches under the window header; an error banner
+            keeps a primary action and no dismiss.
           </p>
         </div>
       </section>
 
       <section class="sec" id="toasts">
         <div class="sec-head">
-          <div class="num">04 — TOASTS</div>
+          <div class="num">07 — TOASTS</div>
           <h2>Toasts</h2>
           <p>
             Transient confirmation for a thing that just happened and needs no decision.
             Auto-dismiss (≈ 5s), bottom of the surface, one at a time. Never use a toast for an
-            error the user must act on — that's an inline message or banner.
+            error the person must act on, or for a hint — those are inline messages or banners.
           </p>
         </div>
         <div class="card demo-card">
@@ -436,20 +1159,22 @@
             </div>
           </div>
           <p class="muted-cap" style="margin-top: 18px">
-            <span class="cls">.c-toast--ok / --info / --warn / --danger</span> — the chip tints to
-            the severity; copy stays calm.
+            <span class="cls">.c-toast--ok / --info / --warn / --danger</span> — the chip stays
+            neutral and the glyph carries the level; only an error tints its chip.
           </p>
         </div>
       </section>
 
       <section class="sec" id="validation">
         <div class="sec-head">
-          <div class="num">05 — FORM VALIDATION</div>
-          <h2>Inline field errors</h2>
+          <div class="num">08 — FORM VALIDATION</div>
+          <h2>Inline field messages</h2>
           <p>
-            Validate on blur or submit, never on every keystroke. The error sits <em>under</em> the
-            field it belongs to, tied with <span class="cls">aria-describedby</span>, and the field
-            border turns danger. Keep a neutral hint in the same slot when valid.
+            Validate on blur or submit, never on every keystroke. An entry Keiko can't use is a
+            to-do, not a failure: the field's border and glyph take the warning tone, the text stays
+            calm, and the message sits <em>under</em> the field, tied with
+            <span class="cls">aria-describedby</span>. Keep a neutral hint in the same slot when
+            valid.
           </p>
         </div>
         <div class="card demo-card">
@@ -464,7 +1189,7 @@
                 aria-describedby="v1e"
               />
               <div class="c-field-error" id="v1e">
-                <span class="ico" data-licon="error" data-size="15"></span>Use letters, numbers and
+                <span class="ico" data-licon="alert" data-size="15"></span>Use letters, numbers and
                 dashes only.
               </div>
             </div>
@@ -481,15 +1206,16 @@
           </div>
           <p class="muted-cap" style="margin-top: 18px">
             <span class="cls">.c-field--invalid</span> + <span class="cls">.c-field-error</span> ·
-            <span class="cls">.c-field-hint</span> for the resting helper. Error text is
-            <span class="cls">--danger</span> (AA) and always carries the error glyph.
+            <span class="cls">.c-field-hint</span> for the resting helper. The message text is
+            <span class="cls">--text-primary</span>, its triangle
+            <span class="cls">--feedback-warning</span>.
           </p>
         </div>
       </section>
 
       <section class="sec" id="voice">
         <div class="sec-head">
-          <div class="num">06 — VOICE</div>
+          <div class="num">09 — VOICE</div>
           <h2>Write the message</h2>
           <p>
             Same rules as the content guide, sharpened for trouble: say what happened, why, and the
@@ -506,7 +1232,7 @@
               <div class="vt-ex">
                 Couldn't connect to release/0.2.0. The token expired — reconnect to continue.
               </div>
-              <div class="vt-why">Fact, cause, way out. The user knows exactly what to do.</div>
+              <div class="vt-why">Fact, cause, way out. The person knows exactly what to do.</div>
             </div>
             <div class="vt-row">
               <div class="vt-ex">7 of 8 sources connected. One more drops the oldest.</div>
@@ -515,7 +1241,7 @@
             <div class="vt-row">
               <div class="vt-ex">Retrying automatically…</div>
               <div class="vt-why">
-                Tells the user the system is handling it; no action demanded.
+                Tells the person the system is handling it; no action demanded.
               </div>
             </div>
           </div>
@@ -532,13 +1258,13 @@
             <div class="vt-row">
               <div class="vt-ex">Error 500: ECONNREFUSED at socket.js:44</div>
               <div class="vt-why">
-                Raw, blaming, unreadable. Log the trace; tell the human the outcome.
+                Raw, blaming, unreadable. Log the trace; tell the person the outcome.
               </div>
             </div>
             <div class="vt-row">
               <div class="vt-ex">You entered an invalid name!!!</div>
               <div class="vt-why">
-                Accusatory and shouty. Describe the rule, not the user's mistake.
+                Accusatory and shouty. Describe the rule, not the person's mistake.
               </div>
             </div>
           </div>
@@ -547,7 +1273,7 @@
 
       <section class="sec" id="a11y">
         <div class="sec-head">
-          <div class="num">07 — ACCESSIBILITY</div>
+          <div class="num">10 — ACCESSIBILITY</div>
           <h2>So everyone gets the message</h2>
         </div>
         <div class="card" style="padding: 8px 24px">
@@ -556,46 +1282,51 @@
               <tr>
                 <th scope="row" class="fgw">Live regions</th>
                 <td>
-                  Blocking errors use <span class="cls">role="alert"</span> (assertive); info &amp;
-                  success announce through <span class="cls">&lt;output&gt;</span>, the native
-                  element that already carries <span class="cls">role="status"</span> /
+                  Errors that block use <span class="cls">role="alert"</span> (assertive); warnings,
+                  info, success and hints that appear after an action announce through
+                  <span class="cls">&lt;output&gt;</span>, the native element that already carries
+                  <span class="cls">role="status"</span> /
                   <span class="cls">aria-live="polite"</span>, so a screen reader announces them
-                  without stealing focus.
+                  without stealing focus. A hint is never an alert.
                 </td>
               </tr>
               <tr>
                 <th scope="row" class="fgw">Shape + text</th>
                 <td>
-                  Severity is icon + word + tone — never colour alone (1.4.1). Each level owns a
-                  distinct glyph.
+                  Severity is icon + words + tone — never colour alone (1.4.1). Each status level
+                  owns a distinct glyph; a hint names its goal in the title.
                 </td>
               </tr>
               <tr>
-                <th scope="row" class="fgw">Field errors</th>
+                <th scope="row" class="fgw">Field messages</th>
                 <td>
-                  <span class="cls">aria-invalid="true"</span> on the input, error text linked via
-                  <span class="cls">aria-describedby</span>; focus moves to the first invalid field
-                  on submit.
+                  <span class="cls">aria-invalid="true"</span> on the input, the message linked via
+                  <span class="cls">aria-describedby</span>; focus moves to the first field to
+                  correct on submit.
                 </td>
               </tr>
               <tr>
                 <th scope="row" class="fgw">Contrast</th>
                 <td>
-                  Icon &amp; border tones clear 3:1 in both themes; success uses
-                  <span class="cls">--accent-text</span> so green holds up on white. Body text is
-                  <span class="cls">--fg-muted</span> (AA+).
+                  Icon tones clear 3:1 against the neutral icon chip in every theme; titles are
+                  <span class="cls">--text-primary</span> and body text
+                  <span class="cls">--text-secondary</span> (AA+). Forced colours keep the border,
+                  the glyph and the words.
                 </td>
               </tr>
               <tr>
                 <th scope="row" class="fgw">Dismiss</th>
                 <td>
                   Every close control has an <span class="cls">aria-label</span> and a ≥ 24px
-                  target; dismissing is never the only way to act on a blocking error.
+                  target; dismissing is never the only way to act on an error, and a hint has no
+                  dismiss.
                 </td>
               </tr>
               <tr>
                 <th scope="row" class="fgw">Persistence</th>
-                <td>Errors that need action don't auto-dismiss. Only confirmations time out.</td>
+                <td>
+                  Errors and hints that need action don't auto-dismiss. Only confirmations time out.
+                </td>
               </tr>
             </tbody>
           </table>
@@ -611,6 +1342,71 @@
           if (host) host.style.display = "none";
         }
       });
+
+      // The Chat and Workbench examples carry their product copy in English and German.
+      // ?lang=de opens them in German; the switch changes them in place.
+      (function () {
+        var COPY = {
+          de: {
+            "win.chat": "Chat",
+            "win.wb": "Coding Workbench",
+            "st.idle": "Bereit",
+            "st.run": "Läuft",
+            "chat.empty": "Wie kann ich dir heute helfen?",
+            "chat.ph": "Frag Keiko …",
+            "wb.ph": "Lass Keiko etwas in diesem Projekt prüfen …",
+            "chip.activate": "Modell aktivieren",
+            "chip.model": "Modell",
+            "chip.coding": "Coding-Modell wählen",
+            "hint.model.tt": "Aktiviere ein Modell, um zu chatten",
+            "hint.model.tx":
+              "Noch ist kein Modell aktiv. Wähle eins unter Einstellungen → Modelle, dann ist Keiko bereit.",
+            "act.models": "Modelle öffnen",
+            "hint.tools.tt": "Wähle ein Modell mit Tool-Calling",
+            "hint.tools.tx":
+              "Für Coding braucht Keiko ein Modell, das die Tool-Calling-Prüfung bestanden hat. Das hat noch keins deiner aktiven Modelle.",
+            "act.recheck": "Erneut prüfen",
+            "hint.dev.tt": "Entwicklungs-Runtime ist für diesen Checkout aus",
+            "hint.dev.tx":
+              "Coding in einem Quell-Checkout braucht die Entwicklungs-Runtime. Das Aktivitätsprotokoll nennt den Grund. Richte das Dev-Setup ein und starte Keiko neu.",
+            "info.pods.tt": "Antworten kommen nur vom Modell",
+            "info.pods.tx":
+              "Noch ist kein Knowledge Pod bereit, deshalb zitiert dieser Chat keine deiner Dateien.",
+            "warn.ctx.tt": "Kontext fast voll",
+            "warn.ctx.tx":
+              "Keiko fasst die ältesten Schritte dieses Laufs zusammen, um weiterzuarbeiten. Die Zusammenfassung steht im Verlauf.",
+            "err.run.tt": "Lauf fehlgeschlagen",
+            "err.run.tx":
+              "Die Modellverbindung ist nach Schritt 3 von 5 abgebrochen. Bisherige Änderungen bleiben in deinem Workspace.",
+            "act.retry": "Erneut versuchen",
+            "act.details": "Details",
+          },
+        };
+        var nodes = Array.prototype.slice.call(document.querySelectorAll("[data-copy]"));
+        nodes.forEach(function (n) {
+          n.dataset.en = n.textContent;
+        });
+        var mocks = Array.prototype.slice.call(document.querySelectorAll(".mock"));
+        var buttons = Array.prototype.slice.call(document.querySelectorAll("[data-lang-set]"));
+        function apply(lang) {
+          var table = COPY[lang];
+          nodes.forEach(function (n) {
+            n.textContent = table ? table[n.dataset.copy] || n.dataset.en : n.dataset.en;
+          });
+          mocks.forEach(function (m) {
+            m.setAttribute("lang", table ? lang : "en");
+          });
+          buttons.forEach(function (b) {
+            b.setAttribute("aria-pressed", String(b.dataset.langSet === (table ? lang : "en")));
+          });
+        }
+        buttons.forEach(function (b) {
+          b.addEventListener("click", function () {
+            apply(b.dataset.langSet);
+          });
+        });
+        apply(new URLSearchParams(location.search).get("lang") === "de" ? "de" : "en");
+      })();
     </script>
     <script src="theme-control.js"></script>
   </body>

@@ -407,6 +407,19 @@ per-run control again is removed, not retained. A private window mode for Chat a
 Workbench, in which Memory neither reads nor learns, may later reuse the per-run selection
 (ADR-0146 D4e).
 
+## Red only for real errors (2026-12-18)
+
+Keiko's colours follow a car's lights: green means it works or may go, amber means attention or a
+to-do, and red means a real error: something failed, data is lost or at risk, or security is at
+risk. A blocked step is not an error. A setup, configuration or usage state (no model active, a
+model that cannot use tools, no folder chosen, an entry Keiko cannot use) is a calm hint that says
+why something does not work yet and what to do; it is never red and never a coloured block. Only the
+error level tints its card; warning, hint, info and success are neutral cards whose icon carries the
+level. One mapping decides the level of every state, kept in the design system's
+[`messages.html`](../design-system/messages.html#mapping) and the severity map of
+`design-system/components.css`; the product follows it with one module that turns a state into a
+level, and no component picks a colour on its own.
+
 ## Memory is off until a person allows it (2026-12-17)
 
 An installation without a stored **Allow memory** decision runs without MemoriaViva on every surface:
