@@ -418,7 +418,8 @@ error level tints its card; warning, hint, info and success are neutral cards wh
 level. One mapping decides the level of every state, kept in the design system's
 [`messages.html`](../design-system/messages.html#mapping) and the severity map of
 `design-system/components.css`; the product follows it with one module that turns a state into a
-level, and no component picks a colour on its own.
+level, and no component picks a colour on its own. The one exception is the model speed gauge
+in the composer (see the slow-gateways decision): a reading on a scale, where red means slow.
 
 ## Memory is off until a person allows it (2026-12-17)
 
@@ -521,6 +522,15 @@ connection is alive; slowness alone never ends a Chat turn, a Coding run or a to
   redaction holds a paragraph back, and the turn's stream carries those counts per model step as
   `model-progress` frames (counts only, at most twice a second), so one long paragraph or a tool
   round that publishes only at its end still shows the model's speed.
+- **The speed indicator lives in the composer (2026-12-18).** It replaces the pill beside the Chat
+  answer and below the Workbench run and becomes a permanent, quiet gauge
+  directly right of the model chip in the Chat and Coding Workbench composer: a dial whose needle and
+  fill show the level in green, amber or red, grey at rest. Hover or keyboard focus opens the
+  details (level, estimated rate with unit, time to the first text, bounds; at rest the last answer's
+  rate in that window, kept in memory only); it never blinks, pulses or opens
+  by itself, and the rate is not printed in the bar. Spec:
+  [`components.html#speed`](../design-system/components.html#speed). This is the one place red
+  stands for "slow" rather than an error, because it is a reading on a scale, not a message.
 
 ## Keiko never works in its own folders (2026-12-18)
 
