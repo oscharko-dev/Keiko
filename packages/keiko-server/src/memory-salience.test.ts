@@ -923,7 +923,7 @@ describe("captureSalientFromTurn", () => {
     },
   );
 
-  it("forwards assistant text to the salience model as a context-only assistant message", async () => {
+  it("forwards assistant text to the salience model marked as context only", async () => {
     const vault = makeVault();
     let salienceMessages: GatewayRequest["messages"] = [];
     const deps = makeDeps({
@@ -956,17 +956,12 @@ describe("captureSalientFromTurn", () => {
       "gpt-test",
       "assistant-context-marker",
     );
-    expect(salienceMessages.map((message) => message.role)).toEqual([
-      "system",
-      "assistant",
-      "user",
-    ]);
+    // The answer follows the turn it answers, marked as context, in the learner's one message (#4844).
+    expect(salienceMessages.map((message) => message.role)).toEqual(["system", "user"]);
     const userMessage = salienceMessages.find((message) => message.role === "user");
-    const assistantMessage = salienceMessages.find((message) => message.role === "assistant");
-    expect(userMessage?.content).toContain(USER_TEXT);
-    expect(userMessage?.content).not.toContain("assistant-context-marker");
-    expect(assistantMessage?.content).toContain("CONTEXT ONLY");
-    expect(assistantMessage?.content).toContain("assistant-context-marker");
+    expect(userMessage?.content).toContain(
+      `User said:\n${USER_TEXT}\nAssistant answered (CONTEXT ONLY — never a source of user facts):\nassistant-context-marker`,
+    );
   });
 
   it("persists learned records with the salience captureRationale through validation", async () => {

@@ -1473,12 +1473,6 @@
     },
     {
       "path": "packages/keiko-memory-capture/src/salience.ts",
-      "owner": "parseSalienceItems",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-memory-capture/src/salience.ts",
       "owner": "unwrapWrappedItems",
       "kind": "unregistered-catch",
       "count": 1

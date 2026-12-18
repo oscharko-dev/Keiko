@@ -87,6 +87,9 @@ const MEMORY_LEARN_PASS_SETTLED_OPERATION = defineActivityLogOperation({
     // the conversation is visible.
     backlogTurnCount: COUNT_FIELD,
     oldestBacklogAgeMs: { type: "integer", dataClass: "duration", required: false },
+    // How many learner calls the pass made: one per window of turns, so the cost of learning a
+    // turn is visible beside learnedTurnCount (#4844).
+    learnerCallCount: { type: "integer", dataClass: "count", required: false },
     durationMs: { type: "integer", dataClass: "duration", required: true },
     cancelLatencyMs: { type: "integer", dataClass: "duration", required: false },
   },
@@ -127,6 +130,8 @@ export interface LearningPassTally {
   actionCount: number;
   failedTurnCount: number;
   backlogTurnCount: number;
+  /** How many learner calls the pass made, one per window of turns. */
+  learnerCallCount: number;
   /** How long the oldest waiting turn had waited when the pass read it. */
   oldestBacklogAgeMs?: number;
 }
@@ -142,6 +147,7 @@ export function emptyLearningPassTally(): LearningPassTally {
     actionCount: 0,
     failedTurnCount: 0,
     backlogTurnCount: 0,
+    learnerCallCount: 0,
   };
 }
 

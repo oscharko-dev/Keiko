@@ -956,15 +956,15 @@ describe("what a pronoun and a team's decision become", () => {
       );
       const prompt = call.mock.calls[0]?.[0].messages.find(({ role }) => role === "user")?.content;
       expect(liveBodies(vault, ctx)).toEqual([body]);
-      expect([
-        read.mock.calls.length,
-        typeof prompt === "string" ? Buffer.byteLength(prompt) : 0,
-      ]).toEqual([
-        1,
-        Buffer.byteLength(
-          `The person said before (context for pronouns, not a source):\n${earlier.content}\n\nUser said:\n${content}`,
+      // The previous message is read once and shown whole, before the turn (#4844 window form).
+      expect(read).toHaveBeenCalledOnce();
+      expect(prompt).toMatch(
+        new RegExp(
+          `^The person said before \\(context for pronouns, not a source\\):\\n${earlier.content}\\n\\nTurn 1[^\\n]*\\nUser said:\\n`,
+          "u",
         ),
-      ]);
+      );
+      expect(prompt).toContain(`User said:\n${content}\nAssistant answered`);
     },
   );
 

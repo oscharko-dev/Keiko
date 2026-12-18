@@ -519,7 +519,8 @@ relevance at consolidation.)
 
 Learning from conversation no longer runs after each turn (Issue #4213). A turn written with memory
 on marks its stored message; a learning pass later reads a Chat's messages after its monotonic
-learned position, in Chat order, and runs the D4c capture on the person's words. Passes start after
+learned position, in Chat order, and runs the D4c capture on the person's words, up to eight
+consecutive turns in one learner call (#4844). Passes start after
 a measured pause without Chat work (default 15 s, `KEIKO_MEMORY_LEARNING_IDLE_MS`), when the person
 opens another Chat, at startup, on a backoff retry when the model was unavailable, and as a
 continuation when a pass reached its bounds. Every serialized Chat turn is foreground work: a pass

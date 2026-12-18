@@ -48735,6 +48735,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "duration",
         required: false,
       },
+      learnerCallCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       durationMs: {
         type: "integer",
         dataClass: "duration",

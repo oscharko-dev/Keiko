@@ -61,7 +61,9 @@ affected candidate. The cancelled turn stays pending for the next pass.
 - **Unavailable**: the model is unavailable or a pending forget could not commit because of an audit
   or storage failure. The turn stays pending and a `retry` pass follows.
 - **Failed**: other extraction errors are recorded as body-free diagnostics and retried. After three
-  attempts the turn is skipped so it cannot hold the Chat back.
+  attempts the turn is skipped so it cannot hold the Chat back. An answer that holds no item list at
+  all is such an error for every turn of its learner call: the turns stay pending, and the third
+  failure lets go of the turn that opened the call, never of all of them.
 
 A forget that names a fact ("Vergiss, dass …") is noted for the pass whatever the switch said when
 the person wrote it: an invalid `KEIKO_MEMORY` value, memory off or a Chat that opted out only keep
@@ -100,15 +102,27 @@ beyond two minutes, where most turns wait for the next pause or for a change of 
 
 ## Cost per turn
 
-Each turn is one learner call today; several turns per call come with the schema v2 extraction
-(#4205 step 2, #4844). The call asks for `reasoningEffort: "low"` where the model's capability
-lists that effort, and otherwise for the gateway's `reasoningPreference: "low"`: few gateways declare
-their efforts, so the preference is what reaches most installations. The gateway sends that
-preference only to a deployment it has seen reasoning by default and stops asking a deployment
-that rejected it while that gateway configuration lives, so the learner never switches reasoning on for a model that answers without
-it (`salienceReasoningEffortFor`, `openai-adapter.ts`). A turn
-without a letter or digit in any script ("?!", "👍") costs no call. Every worded turn, a question
-too, reaches the model: whether it states a fact is the model's to read, not a rule's.
+One learner call reads a window of up to eight consecutive waiting turns of a Chat
+(`MAX_WINDOW_TURNS`), at most 24,000 characters of their words (`MAX_WINDOW_TEXT_CHARS`), so a
+backlog no longer costs one serial model call per turn (#4844). A window holds only turns that may
+reach the model on their own: a turn written with memory off, a clear statement (D4b) or a turn the
+secret floor keeps back ends the window and is handled alone, so a window never carries words a
+single-turn call would not. Each turn is shown with its date; the assistant's answer is marked as
+context only, never as a source of the person's facts. The known facts shown are the union of each
+turn's most similar facts, at most 24, numbered once for the whole window. Each item the model
+returns names its turn; a fact that updates one an earlier turn of the same window stated names that
+item's position (`earlier`), which resolves to the stored fact when the later turn is learned. The
+answer is split per turn and every turn passes the same checks as before: verbatim evidence from its
+own words, the secret floor and the structural relation check.
+
+The call asks for `reasoningEffort: "low"` where the model's capability lists that effort, and
+otherwise for the gateway's `reasoningPreference: "low"`: few gateways declare their efforts, so the
+preference is what reaches most installations. The gateway sends that preference only to a
+deployment it has seen reasoning by default and stops asking a deployment that rejected it while
+that gateway configuration lives, so the learner never switches reasoning on for a model that
+answers without it (`salienceReasoningEffortFor`, `openai-adapter.ts`). A turn without a letter or
+digit in any script ("?!", "👍") costs no call. Every worded turn, a question too, reaches the model:
+whether it states a fact is the model's to read, not a rule's.
 
 ## Evidence
 
@@ -117,7 +131,7 @@ triggering request (or `UNKNOWN_CORRELATION_ID` for a timer) as parent. The sett
 closed trigger and outcome, Chat, turn, learned, skipped, memory-off, forgotten and failed counts,
 the capture action count, the Chats still pending, the backlog it found (`backlogTurnCount`, the
 turns waiting in the Chats it read, at most one page each, and `oldestBacklogAgeMs`, how long the
-oldest of them had waited; #4844), the duration and, for a cancelled pass, the cancellation
+oldest of them had waited; #4844), the learner calls it made (`learnerCallCount`), the duration and, for a cancelled pass, the cancellation
 latency. The learning model call carries the pass id as its parent correlation, and the
 existing `memory.learn.extraction`, `memory.learn.dropped` and `memory.learn.relation` lines carry
 the turn's correlation. No words of the person or of a fact enter the Activity Log.

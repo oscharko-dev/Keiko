@@ -83,24 +83,40 @@ function updatedFact(fact: string, content: string): number | null {
   return match === undefined ? null : Number(match[1]);
 }
 
+// The turns of a learner call: each turn's number and the person's words (#4844).
+function windowTurns(content: string): readonly { readonly turn: number; readonly said: string }[] {
+  const blocks = content.matchAll(
+    /^Turn (\d+)[^\n]*\nUser said:\n([\s\S]*?)(?=\nAssistant answered|\n\nTurn \d+|$(?![\s\S]))/gmu,
+  );
+  return [...blocks].map(([, turn, said]) => ({ turn: Number(turn), said: said ?? "" }));
+}
+
 function salienceAnswer(content: string): string {
-  const start = content.lastIndexOf(USER_SAID);
-  const said = start === -1 ? "" : content.slice(start + USER_SAID.length);
-  const facts = said
-    .split(/(?<=[.!?])\s+/u)
-    .filter((sentence) => sentence.startsWith("I "))
-    .map((fact) => {
-      const related = updatedFact(fact, content.slice(0, Math.max(start, 0)));
-      return {
+  const firstTurn = content.search(/^Turn 1\b/mu);
+  const known = content.slice(0, Math.max(firstTurn, 0));
+  const items: { readonly body: string; readonly [key: string]: unknown }[] = [];
+  for (const { turn, said } of windowTurns(content)) {
+    for (const fact of said.split(/(?<=[.!?])\s+/u).filter((line) => line.startsWith("I "))) {
+      const related = updatedFact(fact, known);
+      // A fact an earlier turn of the same call stated is named by its place in the answer.
+      const earlierAt =
+        related === null
+          ? items.findIndex((item) => updatedFact(fact, `1. ${item.body}`) !== null)
+          : -1;
+      const changes = related !== null || earlierAt !== -1;
+      items.push({
+        turn,
         body: fact,
         evidence: fact,
         about: "self",
         type: "fact",
-        relation: related === null ? "new" : "update",
+        relation: changes ? "update" : "new",
         related,
-      };
-    });
-  return JSON.stringify({ items: facts });
+        earlier: earlierAt === -1 ? null : earlierAt + 1,
+      });
+    }
+  }
+  return JSON.stringify({ items });
 }
 
 function response(modelId: string, content: string): NormalizedResponse {
@@ -557,7 +573,8 @@ describe("memory learning passes", () => {
 
     unreadable.mockRestore();
     await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("completed");
-    expect(learner.calls()).toBe(2);
+    // Both waiting turns are read in one learner call (#4844).
+    expect(learner.calls()).toBe(1);
     expect(bodies(deps, chat)).toEqual(["I live in Hamburg.", "I write Atlas in Rust."]);
   });
 
@@ -708,7 +725,8 @@ describe("memory learning passes", () => {
         expect(pending).toHaveBeenCalledOnce();
         expect(learning.readPosition(chat.chatId)).toEqual(position);
         expect(learning.hasPendingMarkedUser(chat.chatId)).toBe(true);
-        expect(learner.calls()).toBe(2);
+        // Only the first pass asked the learner, once for both of its turns (#4844).
+        expect(learner.calls()).toBe(1);
 
         const ordinaryReads = pending.mock.calls.length;
         await vi.advanceTimersByTimeAsync(120_000);
@@ -895,7 +913,7 @@ describe("memory learning passes", () => {
         const prompt = request.messages.at(-1)?.content;
         const text = typeof prompt === "string" ? prompt : "";
         prompts.push(text);
-        const items = text.endsWith(`${evidence}.`)
+        const items = text.includes(`${USER_SAID}${evidence}.\n`)
           ? [{ body, evidence, about: "self", type: "procedural", relation: "new", related: null }]
           : [];
         return Promise.resolve(response(request.modelId, JSON.stringify({ items })));
@@ -911,7 +929,11 @@ describe("memory learning passes", () => {
     expect(await runtime.runPass("inactivity", undefined)).toBe("completed");
 
     expect(prompts).toHaveLength(2);
-    expect(prompts.at(-1)).toBe(`${USER_SAID}${evidence}.`);
+    // The prompt holds the turn and nothing before it: no known fact, no previous message.
+    expect(prompts.at(-1)).toMatch(
+      new RegExp(`^Turn 1[^\\n]*\\n${USER_SAID}${evidence}\\.\\n`, "u"),
+    );
+    expect(prompts.at(-1)).not.toContain("Orion");
     // The person's own words are stored (#4205 L2); nothing of the memory-off turn reaches them.
     expect(bodies(deps, chat)).toEqual([evidence]);
     expect(JSON.stringify(bodies(deps, chat))).not.toContain("Orion");
@@ -1001,6 +1023,135 @@ describe("memory learning passes", () => {
     await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("completed");
     expect(bodies(deps, chat)).toEqual(["I use Vim."]);
     expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
+  });
+
+  // #4844: a pass reads a Chat's waiting turns in learner calls of up to MAX_WINDOW_TURNS turns.
+  function promptLearner(answer: (prompt: string) => string = salienceAnswer): {
+    readonly port: ModelPort;
+    readonly prompts: string[];
+  } {
+    const prompts: string[] = [];
+    return {
+      prompts,
+      port: {
+        call(request): Promise<NormalizedResponse> {
+          const user = request.messages.at(-1)?.content;
+          const prompt = typeof user === "string" ? user : "";
+          prompts.push(prompt);
+          return Promise.resolve(response(request.modelId, answer(prompt)));
+        },
+      },
+    };
+  }
+
+  it("learns the waiting turns of a Chat in one learner call and logs the call count", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const learner = promptLearner();
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    writeTurn(deps, chat, "I live in Berlin.");
+    writeTurn(deps, chat, "I use Vim.");
+    await expect(memoryLearningRuntime(deps).runPass("inactivity", undefined)).resolves.toBe(
+      "completed",
+    );
+    expect(learner.prompts).toHaveLength(1);
+    expect(learner.prompts[0]).toMatch(/Turn 1[^\n]*\nUser said:\nI write Atlas[\s\S]*Turn 3/u);
+    expect(bodies(deps, chat)).toEqual([
+      "I live in Berlin.",
+      "I use Vim.",
+      "I write Atlas in Rust.",
+    ]);
+    const settled = sink.events.find((event) => event.op === "memory.learn.pass.settled");
+    expect(settled?.extra).toMatchObject({ learnedTurnCount: 3, learnerCallCount: 1 });
+  });
+
+  it("reads at most eight turns in one learner call", async () => {
+    const learner = promptLearner();
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    const said = [
+      "I write Atlas in Rust.",
+      "I live in Berlin.",
+      "I use Vim.",
+      "I drink green tea.",
+      "I play chess on Sundays.",
+      "I ride a red bike.",
+      "I read crime novels.",
+      "I swim every morning.",
+      "I keep two cats.",
+    ];
+    for (const text of said) writeTurn(deps, chat, text);
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(learner.prompts.map((prompt) => (prompt.match(/^Turn \d+/gmu) ?? []).length)).toEqual([
+      8, 1,
+    ]);
+    expect(learned(deps, chat)).toHaveLength(9);
+  });
+
+  it("never sends a memory-off turn or one the secret floor keeps back in a window", async () => {
+    const learner = promptLearner();
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    writeTurn(deps, chat, "I keep the staging login as password=FAKE-TEST-PLACEHOLDER-VALUE.");
+    writeTurn(deps, chat, "I live in Berlin.");
+    writeTurn(deps, chat, "I moved here from Orion City.", false);
+    writeTurn(deps, chat, "I use Vim.");
+    await expect(memoryLearningRuntime(deps).runPass("inactivity", undefined)).resolves.toBe(
+      "completed",
+    );
+    const sent = learner.prompts.join("\n");
+    expect(sent).not.toContain("FAKE-TEST-PLACEHOLDER-VALUE");
+    expect(sent).not.toContain("Orion");
+    expect(learner.prompts).toHaveLength(3);
+    expect(bodies(deps, chat)).toEqual([
+      "I live in Berlin.",
+      "I use Vim.",
+      "I write Atlas in Rust.",
+    ]);
+    expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
+  });
+
+  it("keeps a window's turns pending when the answer holds no item list, then lets go", async () => {
+    const learner = promptLearner(() => "I could not read that.");
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    writeTurn(deps, chat, "I use Vim.");
+    const runtime = memoryLearningRuntime(deps);
+    await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("unavailable");
+    expect(bodies(deps, chat)).toEqual([]);
+    expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([chat.chatId]);
+    await runtime.runPass("inactivity", undefined);
+    // The third failed answer gives up on the turn that opened the window, never silently on
+    // all: the next turn is asked on its own and stays pending when that answer fails too.
+    await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("unavailable");
+    expect(learner.prompts).toHaveLength(4);
+    // Atlas may still be shown as the earlier context, never as a turn to learn from.
+    expect(windowTurns(learner.prompts.at(-1) ?? "").map((turn) => turn.said)).toEqual([
+      "I use Vim.",
+    ]);
+    expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([chat.chatId]);
+  });
+
+  it("keeps a window's turns pending when no item of the answer names one of its turns", async () => {
+    // Turns counted from 0, or not named at all: nothing can be told about any turn.
+    const learner = promptLearner(() =>
+      JSON.stringify({
+        items: [{ turn: 0, body: "Writes Atlas in Rust", evidence: "I write Atlas in Rust" }],
+      }),
+    );
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    writeTurn(deps, chat, "I use Vim.");
+    await expect(memoryLearningRuntime(deps).runPass("inactivity", undefined)).resolves.toBe(
+      "unavailable",
+    );
+    expect(bodies(deps, chat)).toEqual([]);
+    expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([chat.chatId]);
   });
 
   it("records the backlog a pass found: every waiting turn and the oldest one's age", async () => {
@@ -1517,6 +1668,9 @@ describe("memory learning passes", () => {
     let deps = makeDeps({ store, memoryVault: vault, modelPortFactory: () => dying });
     const chat = makeChat(deps);
     writeTurn(deps, chat, "I write Atlas in Rust.");
+    // A turn written with memory off ends the first learner call's window (#4844), so the second
+    // call reads the last two turns.
+    writeTurn(deps, chat, "Something I keep to myself.", false);
     writeTurn(deps, chat, "I live in Hamburg.");
     writeTurn(deps, chat, "I drink tea.");
     const pass = memoryLearningRuntime(deps).runPass("inactivity", undefined);
@@ -1635,12 +1789,13 @@ describe("memory learning passes", () => {
     const runtime = memoryLearningRuntime(deps);
     await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("unavailable");
     expect(unavailableAttempts).toBe(8);
+    // A pass reads 16 turns of a Chat, in learner calls of up to 8 turns each (#4844).
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(learner.calls()).toBe(16);
+    expect(learner.calls()).toBe(2);
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(learner.calls()).toBe(32);
+    expect(learner.calls()).toBe(4);
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(learner.calls()).toBe(33);
+    expect(learner.calls()).toBe(5);
     const [record] = learned(deps, healthy);
     if (record === undefined) throw new Error("expected the learned fact");
     expect(bodies(deps, healthy)).toEqual(["I use Vim."]);

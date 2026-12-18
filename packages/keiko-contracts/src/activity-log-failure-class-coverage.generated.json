@@ -49436,6 +49436,12 @@
               "required": true
             },
             {
+              "name": "learnerCallCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "memoryOffTurnCount",
               "type": "integer",
               "dataClass": "count",
