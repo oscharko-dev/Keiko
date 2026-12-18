@@ -69,7 +69,7 @@ describe("release lab commands", () => {
       mkdirSync(foreign);
       // A file of the same name as the lab's result does not make a directory the lab's.
       writeFileSync(join(foreign, "artifact.json"), "{}");
-      expect(() => claimOutputDirectory(foreign)).toThrow(/not written by the release lab/u);
+      expect(() => claimOutputDirectory(foreign)).toThrow(/not claimed by this release lab/u);
       expect(existsSync(join(foreign, "artifact.json"))).toBe(true);
 
       const out = join(dir, "out");

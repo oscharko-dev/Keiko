@@ -13,7 +13,15 @@
 // script. The result is `<dir>/artifact.json`, read by the Playwright config
 // (KEIKO_E2E_ARTIFACT=<dir>/artifact.json).
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertCmdQuotable, hostCommand } from "./windows-command.mjs";
@@ -117,16 +125,30 @@ function ownedByReleaseLab(out) {
  * before (it holds the owner record). Anything else is refused rather than deleted.
  */
 export function claimOutputDirectory(out) {
-  if (existsSync(out)) {
-    if (readdirSync(out).length > 0 && !ownedByReleaseLab(out)) {
+  if (existsSync(out) || lstatExists(out)) {
+    if (lstatSync(out).isSymbolicLink()) {
+      throw new Error(`${out} is a symbolic link; choose a real directory as --out`);
+    }
+    const empty = readdirSync(out).length === 0;
+    if (!empty && !ownedByReleaseLab(out)) {
       throw new Error(
-        `${out} is not empty and was not written by the release lab; choose another --out`,
+        `${out} is not empty and was not claimed by this release lab version; ` +
+          "delete it yourself or choose another --out",
       );
     }
-    rmSync(out, { recursive: true, force: true });
+    if (!empty) rmSync(out, { recursive: true, force: true });
   }
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, OWNER_MARKER), OWNER_RECORD);
+}
+
+function lstatExists(path) {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function stageTarball(options, workDir) {
