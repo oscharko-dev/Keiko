@@ -422,6 +422,14 @@ Enhancer engine. A restored or synced layout drops their windows. `INTERFACE_HID
 command palette, the workspace's `add` and `toggleTool`, layout restoration and the workspace
 clipboard. Each surface is re-decided before 2.0 and offered again only after it is verified (#4846).
 
+## A ceiling that only the host moved needs no separate decision (2026-12-18)
+
+When a performance ceiling fails while the code is not slower, a paired baseline of the previous
+release and the head on the same quiet host settles the change under the standing release mandate
+(#4852). The conditions, how the new ceiling is derived and what the pull request records are in
+[the performance evidence runbook](qa/perf-evidence.md). A head with a worse median or tail stays a
+regression to profile.
+
 ## Keiko answers in the language of the question (2026-12-17)
 
 Chat answers in the language of the person's question; before, the Chat prompt asked for German. An

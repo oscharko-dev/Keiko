@@ -482,11 +482,17 @@ decision; it falls under the owner's standing release mandate. The baseline must
    each, on the same host, in the same session, with the same measuring functions.
 2. The host is quiet before and during the runs: no model loaded, no virtual machine or container
    doing work, no benchmark queue.
-3. The medians agree, and the previous release fails the old ceiling about as often as the head.
+3. At least one run of the previous release itself exceeds the old ceiling.
+4. The head's median is within 2 % of the previous release's, and the mean of the head's p95 values
+   is not above the mean of the previous release's p95 values. Equal medians alone do not settle it:
+   a worse tail is a regression.
 
-The pull request records the old and new ceilings, the measured p95, both paired series and the
-host state in a dated entry below, like the other entries. Every other ceiling stays unchanged, and
-a head that is slower than its predecessor is still a regression to profile, never a ceiling to move.
+The new ceiling is the highest p95 of all paired runs, rounded up to the next 100 ms, and never above
+the fresh calibration ceiling. After the shrink-only `--recalibrate`, only that metric's value in
+`maximumP95Ms` of `scripts/coding-runtime-performance-budget.json` changes; the judge reads that file.
+The pull request records the old and new ceilings, the measured p95, both paired series and the host
+state in a dated entry below, like the other entries. Every other ceiling stays unchanged, and a head
+that fails these conditions is a regression to profile, never a ceiling to move.
 
 **Reference re-established, 2026-10-07 (owner decision, PR #3876).** The functional test support
 (`productionOpenCodeBackend.functional/_support.ts`, a ruler input) moved to the replacement edit

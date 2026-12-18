@@ -585,6 +585,12 @@ describe("CI test/gate wiring guard", () => {
       (step) => step.run === "npm run typecheck",
     );
     expect(coreTypecheck).toHaveLength(1);
+    // #4855: the typecheck runs once per OS, on the full leg only.
+    const smokeTypecheck = parse(ci).jobs["cross-platform-smoke"].steps.filter(
+      (step) => step.run === "npm run typecheck",
+    );
+    expect(smokeTypecheck).toHaveLength(1);
+    expect(smokeTypecheck[0].if).toBe("matrix.leg == 'full'");
     expect(crossPlatform).toContain("- name: Build");
     expect(crossPlatform).toContain("Installable-package smoke with native optional dependencies");
     expect(crossPlatform).toContain("Verify productive native sources on macOS");
