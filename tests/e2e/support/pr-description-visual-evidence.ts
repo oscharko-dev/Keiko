@@ -136,7 +136,8 @@ export async function capturePrDescriptionState(
 
 /** Measures rendered text/background contrast through the design system's canonical WCAG ruler. */
 export async function measureRenderedTextContrast(page: Page, selector: string): Promise<number> {
-  await page.addScriptTag({ content: A11Y_MEASURE_SOURCE });
+  // Through the DevTools protocol, so the product's Content-Security-Policy stays enforced (#4857).
+  await page.evaluate(A11Y_MEASURE_SOURCE);
   return page.locator(selector).evaluate((element) => {
     const measure = (
       window as unknown as {

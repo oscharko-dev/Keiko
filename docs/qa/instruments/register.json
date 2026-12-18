@@ -248,6 +248,97 @@
         "lastVerified": null,
         "intervalDays": 30
       }
+    },
+    {
+      "id": "release-lab-tier1",
+      "title": "All-round release lab, Tier 1: every catalogued journey against the installed artifact",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": [
+        "scripts/testing/release-lab/run.mjs",
+        "scripts/testing/release-lab/prepare-artifact.mjs",
+        "tests/e2e/journeys/catalogue.json"
+      ],
+      "versionSource": "labVersion in result.json: the catalogue's labVersion number plus a digest of the tracked sources under tests/e2e/ and scripts/testing/release-lab/; productVersion and install source next to it",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "provisional",
+      "statusReason": "Calibrated once (uf-4757 red on 1.5.15, green on 1.5.18); not yet a release precondition; repeatability rests on two consecutive identical full runs. Of 38 catalogued journeys, 23 have a Tier 1 case, 7 run only in other lanes and 8 have no case yet.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": "npm 1.5.18: uf-4757 passes (exit 0)",
+        "knownBad": "npm 1.5.15, the last release before the #4757 fix: uf-4757 fails (exit 1)",
+        "evidence": "docs/qa/release-lab.md"
+      },
+      "msa": {
+        "repeatability": "Zero-flake rule: repeated runs on one artifact must give identical case outcomes. Two consecutive full runs on npm 1.5.18 on an idle machine gave identical outcomes (157 of 157); recorded in docs/qa/release-lab.md.",
+        "minimalDetectableEffect": "One case: every case is a binary verdict, and a single changed outcome is a finding.",
+        "stability": null,
+        "agreement": null,
+        "evidence": "docs/qa/release-lab.md"
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-tier2",
+      "title": "All-round release lab, Tier 2: nightly real model, limits and chaos",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": ["docs/qa/release-lab.md"],
+      "versionSource": "Same lab version as Tier 1 plus the model and gateway identity",
+      "releaseCritical": false,
+      "judgedByModel": false,
+      "status": "blocked",
+      "statusReason": "Not built yet; designed in #4857.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
+    },
+    {
+      "id": "release-lab-explorer",
+      "title": "All-round release lab, Tier 3: agent testers through the real interface",
+      "kind": "release-lab",
+      "repository": "oscharko-dev/Keiko",
+      "entryPoints": ["docs/qa/release-lab.md"],
+      "versionSource": "Lab version, tester prompt and persona versions, model identity",
+      "releaseCritical": false,
+      "judgedByModel": true,
+      "status": "blocked",
+      "statusReason": "Not built yet; designed in #4857. Its measurement system analysis needs a finding-reproducibility measure rather than run-to-run repeatability.",
+      "trackingIssue": 4857,
+      "reference": {
+        "knownGood": null,
+        "knownBad": null,
+        "evidence": null
+      },
+      "msa": {
+        "repeatability": null,
+        "minimalDetectableEffect": null,
+        "stability": null,
+        "agreement": null,
+        "evidence": null
+      },
+      "verification": {
+        "lastVerified": null,
+        "intervalDays": 30
+      }
     }
   ]
 }

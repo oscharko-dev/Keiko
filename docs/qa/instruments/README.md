@@ -74,4 +74,4 @@ repeatable than its entry says:
 ## Reserved ids
 
 `release-lab-tier1`, `release-lab-tier2` and `release-lab-explorer` belong to the all-round release
-lab (#4857); its pull request adds their entries.
+lab (#4857); see [`../release-lab.md`](../release-lab.md).
