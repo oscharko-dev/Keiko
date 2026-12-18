@@ -2960,7 +2960,9 @@ export async function assertPackagedUi(tmp) {
   const pairingSecret = randomBytes(32).toString("hex");
   // The packaged checks prove the defaults: Keiko's data in the launch folder and no operator
   // memory value, whatever the shell running the smoke has set.
-  const { KEIKO_MEMORY: _memory, KEIKO_STATE_DIR: _stateDir, ...inherited } = process.env;
+  const inherited = { ...process.env };
+  delete inherited.KEIKO_MEMORY;
+  delete inherited.KEIKO_STATE_DIR;
   const child = spawn(process.execPath, [bin, "ui", "--port", String(port)], {
     cwd: tmp,
     env: {
