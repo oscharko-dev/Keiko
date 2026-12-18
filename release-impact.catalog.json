@@ -5586,7 +5586,7 @@
       "releaseNoteCategory": "fixes",
       "releaseNotePriority": "normal",
       "userVisibleChange": "behavioral",
-      "userVisibleSummary": "Keiko opens signed in even when the browser needs more than half a minute for its first start. A Git read ends after one minute in total instead of several minutes, and the Files window then reads the status again. Dependency updates close two denial-of-service advisories in the WebSocket dependency.",
+      "userVisibleSummary": "Keiko opens signed in even when the browser needs more than half a minute for its first start. Git reads end after one minute in total. Documents whose PDF headings repeat are indexed again. The interface no longer offers a way to switch memory on. Dependency updates close two denial-of-service advisories in the WebSocket dependency.",
       "internalOnly": false,
       "observableImpact": true,
       "defaultPatchNotes": true,
@@ -5596,10 +5596,14 @@
       "remediation": "no-action-required",
       "oneClickEligible": true,
       "releaseNoteBullets": [
-        "Opening Keiko: a browser that takes longer than half a minute to start for the first time still opens Keiko signed in. Before, a second keiko start was needed. #4801",
-        "Git: a status, history, branch, diff or summary read ends after one minute in total, however many Git commands it runs; before, each command had its own 30-second limit. The Files window starts a fresh status read after a stalled one. #4795",
-        "Git: choosing a local checkout waits up to one minute for a slow first Git start, and each Git read after it has 30 seconds instead of five. #4805",
-        "Dependencies: ws 8.23.2 closes GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr; sigstore, corepack, vite, marked, prosemirror and build tools move to their reviewed versions. #4777 #4782"
+        "Opening Keiko: Keiko now opens signed in on the first try, even when the browser needs more than half a minute to start for the first time. Before, a second keiko start was needed. #4801",
+        "Git in Files: a status, history, branch, diff or summary read now ends after one minute in total, however many Git commands it runs. Before, each command had its own 30-second limit. After a stalled read, the Files window starts a fresh status read. #4795",
+        "Git checkouts: choosing a local checkout waits up to one minute for a slow first Git start instead of refusing it, and each later Git read gets 30 seconds instead of five. #4805",
+        "Documents: a PDF whose headings repeat, for example the same section title on several pages, is indexed again. Before, indexing stopped with 'Indexing stopped unexpectedly'; an unexpected error now ends the job with its own reason. #4834",
+        "Memory: the interface no longer offers a way to switch MemoriaViva on, and it stays off by default. While memory is off, its sidebar button, the Chat memory controls and its command are hidden. If memory was already on, nothing is switched off: the controls stay, and switching memory off hides them. The 1.5.17 advice to switch memory on after updating no longer applies. #4205",
+        "Trust overview: the README links to the trust pages and is written for decision makers; the npm install steps moved to their own guide.",
+        "Dependencies: ws 8.23.2 closes GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr; Vite, Marked, ProseMirror, Corepack, Sigstore and the build tools move to their reviewed versions. #4777 #4782",
+        "Releases: a release publishes even when only some of its jobs had to be re-run, and a publish job that never got a build machine is retried once. #4804"
       ],
       "review": {
         "status": "reviewed",
@@ -5607,7 +5611,7 @@
         "reviewedAt": "2026-12-17",
         "humanApproved": true,
         "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4795#7812644072",
-        "rationale": "On 2026-12-17 the repository owner ordered 1.5.18 as the dependency bundle together with the non-memory findings of #4795, the slow cold start pairing fix #4801, the slow first Git start #4805 and the release recovery #4804. The entry is approved under the owner's standing release mandate of the same day; the owner did not read it line by line. The WMI client proof of #4795 stays open for a real Windows run. The release pull request merges only after the required checks pass on its exact head with no open review conversation; the protected dev checks and the exact-commit release workflow govern publication."
+        "rationale": "On 2026-12-17 the repository owner ordered 1.5.18 as the dependency bundle together with the non-memory findings of #4795, the slow cold start pairing fix #4801, the slow first Git start #4805 and the release recovery #4804. Later the same day the owner added the PDF indexing fix #4834 and ordered that the interface no longer offer a way to switch memory on. The entry is approved under the owner's standing release mandate of the same day; the owner did not read it line by line. The WMI client proof of #4795 stays open for a real Windows run. The release pull request merges only after the required checks pass on its exact head with no open review conversation; the protected dev checks and the exact-commit release workflow govern publication."
       }
     }
   ]

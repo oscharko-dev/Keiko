@@ -507,9 +507,9 @@ export function deadlineBoundGitRunner(
   now: () => number = (): number => performance.now(),
 ): GitProcessRunner {
   const deadline = now() + deadlineMs;
-  return async (args, options): Promise<GitProcessResult> => {
+  return (args, options): Promise<GitProcessResult> => {
     const remaining = Math.floor(deadline - now());
-    if (remaining <= 0) return DEADLINE_SPENT_RESULT;
+    if (remaining <= 0) return Promise.resolve(DEADLINE_SPENT_RESULT);
     // A silence-bounded run ignores `timeoutMs`; a read never uses one, and none may outlive it.
     return runner(args, {
       ...options,

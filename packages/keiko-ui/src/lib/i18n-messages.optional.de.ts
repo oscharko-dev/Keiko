@@ -5831,9 +5831,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.memory.panel": "Konversationsspeicher",
   "chat.memory.enableForChat": "MemoriaViva für diesen Chat aktivieren",
   "chat.memory.disableForChat": "MemoriaViva für diesen Chat deaktivieren",
-  "chat.memory.notAllowed":
-    "Das Gedächtnis ist aus. Schalte im MemoriaViva-Fenster „Gedächtnis erlauben“ ein, um es hier zu nutzen.",
-  "chat.memory.operatorOff": "Das Gedächtnis ist wegen einer Betreibereinstellung aus.",
   "chat.memory.included": "{count} Erinnerungen einbezogen",
   "chat.memory.noneIncluded": "Keine Erinnerungen einbezogen",
   "chat.memory.profileIncluded": "Profilfakten im Kontext ({count})",
@@ -5891,6 +5888,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.enablement.operatorInvalid": "Das Gedächtnis ist wegen einer Betreibereinstellung aus.",
   "memoria.enablement.personUnreadable":
     "Deine Einstellung konnte nicht gelesen werden. Das Gedächtnis ist aus.",
+  "memoria.enablement.off":
+    "Das Gedächtnis ist aus und lässt sich in dieser Version nicht einschalten.",
   "memoria.enablement.retry": "Gedächtniseinstellung neu laden",
   "memoria.enablement.runningTasks":
     "Gilt ab der nächsten Nachricht. Eine Coding-Aufgabe, die schon läuft, behält bis zum Ende ihres Laufs, was sie bereits erhalten hat.",

@@ -1366,3 +1366,9 @@ captures were not kept; the committed Linux captures stay.
 A comment in the shared UI API changed to describe the whole-read Git deadline. No updater text or
 layout changed. All nine Chromium cases passed on Linux x64 with Node 26.15.0, and the three records
 bind the new source. The captures were not kept; the committed Linux captures stay.
+
+## Memory journal text — 2026-12-17 (1.5.18)
+
+One reason text of the memory journal changed in the optional message catalogs. No updater text or
+layout changed. All nine Chromium cases passed on macOS arm64 with Node 26.13.1, and the three records
+bind the new sources. The macOS captures were not kept; the committed Linux captures stay.

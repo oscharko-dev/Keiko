@@ -483,6 +483,57 @@ export function insertPageRow(
   });
 }
 
+// A document may repeat a heading path: a multilingual leaflet sets the same title over each
+// language version, a manual repeats "Notes" under one parent. The store keeps one row per
+// (document, section path) — the hashed unique index that survives randomized label encryption —
+// so a repeated path used to abort the whole file's transaction with a raw SQLite constraint
+// error. Every parser's sections reach the store through this one function, so the repeat is
+// resolved here, once, for every format: the first occurrence keeps its path and each later one
+// gets an ordinal suffix on its innermost title (never one a real heading already holds).
+function sectionPathKey(sectionPath: readonly string[]): string {
+  return JSON.stringify(sectionPath);
+}
+
+function withOrdinal(sectionPath: readonly string[], ordinal: number): readonly string[] {
+  const suffix = `(${String(ordinal)})`;
+  const last = sectionPath.at(-1);
+  return last === undefined ? [suffix] : [...sectionPath.slice(0, -1), `${last} ${suffix}`];
+}
+
+export function disambiguateSectionPaths(
+  sections: readonly SectionRecord[],
+): readonly SectionRecord[] {
+  const taken = new Set(sections.map((section) => sectionPathKey(section.sectionPath)));
+  const seen = new Set<string>();
+  return sections.map((section) => {
+    const key = sectionPathKey(section.sectionPath);
+    if (!seen.has(key)) {
+      seen.add(key);
+      return section;
+    }
+    let ordinal = 2;
+    let candidate = withOrdinal(section.sectionPath, ordinal);
+    while (taken.has(sectionPathKey(candidate))) {
+      ordinal += 1;
+      candidate = withOrdinal(section.sectionPath, ordinal);
+    }
+    taken.add(sectionPathKey(candidate));
+    seen.add(sectionPathKey(candidate));
+    return { ...section, sectionPath: candidate };
+  });
+}
+
+export function insertSectionRows(
+  db: DatabaseSync,
+  cipher: StoreContentCipher,
+  capsuleId: KnowledgeCapsuleId,
+  sections: readonly SectionRecord[],
+): void {
+  for (const section of disambiguateSectionPaths(sections)) {
+    insertSectionRow(db, cipher, capsuleId, section);
+  }
+}
+
 export function insertSectionRow(
   db: DatabaseSync,
   cipher: StoreContentCipher,

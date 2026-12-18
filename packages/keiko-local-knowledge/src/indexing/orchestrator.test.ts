@@ -56,6 +56,7 @@ import { LEXICAL_ANALYZER_KEY } from "../retrieval/lexical-normalization.js";
 import {
   CONSECUTIVE_TRANSIENT_FAILURE_LIMIT,
   EMBEDDING_GATEWAY_UNAVAILABLE_CODE,
+  INDEXING_INTERNAL_ERROR_CODE,
   runIndexingJob,
 } from "./orchestrator.js";
 import {
@@ -2537,13 +2538,21 @@ describe("runIndexingJob — document snapshot restore atomicity", () => {
         },
       ]);
 
-      await expect(
-        drain(
-          runIndexingJob(
-            buildOptions(fixture, { embeddingAdapter: failingAdapter, workspaceFs: changedFs }),
-          ),
+      // The restore failure still aborts the run, but it now closes the job with its class
+      // instead of escaping and leaving the row `running` (field regression, job closure).
+      const events = await drain(
+        runIndexingJob(
+          buildOptions(fixture, {
+            embeddingAdapter: failingAdapter,
+            workspaceFs: changedFs,
+            idSource: () => "job-restore-failure",
+          }),
         ),
-      ).rejects.toBeDefined();
+      );
+      expect(events.at(-1)?.kind).toBe("job-failed");
+      const row = selectJobById(db, "job-restore-failure");
+      expect(row?.status).toBe("failed");
+      expect(row?.last_error_code).toBe(INDEXING_INTERNAL_ERROR_CODE);
       expect(beforeRestore).toBeDefined();
       expect(persistenceState()).toStrictEqual(beforeRestore);
     } finally {

@@ -723,6 +723,34 @@ none tightened.
 | `sseFirstByteMs`      | 0.817                         | 1.404                     | 0.817             | 0.671        |
 | `boundedThroughputMs` | 138.4                         | 227.8                     | 138.4             | 137.4        |
 
+**Cold-start ceiling widened, 2026-12-18 (owner decision, PR #4818).** The measurement toolchain
+and the lockfile moved with the 1.5.18 dependency updates and the gate changes, so the ruler was
+recalibrated on the release tree `c658be4e6` with the shrink-only `--recalibrate`, followed by an
+independent measurement and the freshness check. The cold-start ceiling of 1744.0 ms no longer held
+on this host: a measurement of the release tree on 2026-12-17 on a quiet host (no model loaded, no
+benchmark queue) measured a cold-start p95 of 2014.2 ms at a median of 1601 ms. The owner decided to
+widen only the cold-start ceiling, to 2100 ms. The other three ceilings are unchanged.
+
+| Metric                | Previous ceiling (2026-12-12) | Fresh calibration ceiling | Committed ceiling | Measured p95 |
+| --------------------- | ----------------------------- | ------------------------- | ----------------- | ------------ |
+| `coldStartMs`         | 1744.0                        | 2564.8                    | 2100.0            | 1779.2       |
+| `readinessMs`         | 0.695                         | 1.205                     | 0.695             | 0.648        |
+| `sseFirstByteMs`      | 0.817                         | 0.863                     | 0.817             | 0.593        |
+| `boundedThroughputMs` | 138.4                         | 176.0                     | 138.4             | 133.8        |
+
+The widening comes from the host, not the code. The same measuring functions ran alternately, three
+times each, at 1.5.17 (`608aa39f1`) and at the release tree, in two checkouts that Spotlight does not
+index:
+
+| Window (2026-12-17)         | 1.5.17 p50 / p95 (ms)                 | 1.5.18 p50 / p95 (ms)                 |
+| --------------------------- | ------------------------------------- | ------------------------------------- |
+| 21:44 to 21:51, `48603f981` | 1595 / 1628, 1606 / 1629, 1602 / 1734 | 1601 / 1674, 1597 / 1675, 1601 / 1682 |
+| 23:45 to 23:53, `212abe599` | 1606 / 1903, 1596 / 2018, 1613 / 1970 | 1604 / 2047, 1594 / 1898, 1606 / 1797 |
+
+The medians are equal in both windows. In the later window 1.5.17 exceeds the old ceiling as often
+as 1.5.18 does; in the earlier window both stay below it. A paired gate that compares a release with
+its predecessor on the same host, instead of an absolute ceiling, is tracked in #4838.
+
 Homebrew Git 2.56.0 precedes Apple Git on this host's default `PATH`, and the producer records the
 Git it finds first. Put `/usr/bin` ahead of `/opt/homebrew/bin` with the pinned Node, or the
 environment no longer matches the reference.

@@ -90,6 +90,7 @@ describe("Workspace shell accessibility", () => {
         />
         <div className="mid">
           <LeftRail
+            memoryAllowed
             openTools={new Set(["project", "inspector"])}
             onTool={vi.fn()}
             onNewChat={vi.fn()}
@@ -152,6 +153,7 @@ describe("Workspace shell accessibility", () => {
           />
           <div className="mid">
             <LeftRail
+              memoryAllowed
               openTools={new Set(["project", "inspector"])}
               onTool={vi.fn()}
               onNewChat={vi.fn()}
@@ -260,6 +262,7 @@ describe("Workspace shell accessibility", () => {
         />
         <div className="mid">
           <LeftRail
+            memoryAllowed
             openTools={new Set(["chatHistory"])}
             onTool={onTool}
             onNewChat={onNewChat}
