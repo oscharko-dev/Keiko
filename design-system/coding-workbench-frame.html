@@ -365,6 +365,13 @@
         color: var(--fg);
         font-weight: 500;
       }
+      /* A check that did not run is a warning (#4878): never a calm hint, never hidden in grey. */
+      .wf-hint.wf-warn {
+        color: var(--fg);
+        padding: 8px 10px;
+        border-left: 2px solid var(--warn);
+        border-radius: 2px;
+      }
       .wf-jump {
         position: sticky;
         bottom: 8px;
@@ -656,7 +663,9 @@
                 ><span data-de="Wartet auf dich">Waiting for you</span></span
               >
               <span class="st wf-hidden" data-only="done"
-                ><span data-de="Fertig · 2 Min. 40 s">Done · 2 min 40 s</span></span
+                ><span data-de="Fertig, nicht vollständig geprüft · 2 Min. 40 s"
+                  >Done, not fully verified · 2 min 40 s</span
+                ></span
               >
               <span class="act">
                 <span class="wf-btn ghost"
@@ -779,7 +788,7 @@
                     >
                   </div>
                 </div>
-                <div class="wf-hint wf-hidden" data-only="done">
+                <div class="wf-hint wf-warn wf-hidden" data-only="done" role="status">
                   <span
                     class="ico wf-todo"
                     data-licon="alert"
@@ -787,24 +796,26 @@
                     aria-hidden="true"
                   ></span>
                   <span>
-                    <b data-de="Nicht geprüft: Typprüfung">Not checked: type check</b><br />
+                    <b data-de="Nicht geprüft: Typprüfung – diese Änderung ist nicht verifiziert"
+                      >Not checked: type check – this change is not verified</b
+                    ><br />
                     <span
-                      data-de="Keiko konnte deinen Code nicht automatisch prüfen, weil auf diesem Rechner Docker (oder Podman) nicht läuft. Deine Änderung ist gespeichert. Prüfe sie selbst, oder starte Docker und lass Keiko erneut prüfen."
-                      >Keiko could not check your code automatically, because Docker (or Podman) is
-                      not running on this computer. Your change is saved. Check it yourself, or
-                      start Docker and let Keiko check again.</span
+                      data-de="Keiko konnte die Typprüfung in seinem geschützten Bereich auf diesem Rechner nicht starten. Deine Änderung ist gespeichert, aber niemand hat geprüft, ob sie kompiliert. Prüfe erneut; startet die Prüfung wieder nicht, zeigen die Details den Grund und den nächsten Schritt."
+                      >Keiko could not start the type check in its protected area on this computer.
+                      Your change is saved, but nothing has proven that it compiles. Check again; if
+                      the check still cannot start, Details names the reason and the next
+                      step.</span
                     ><br />
                     <span class="wf-btn" data-de="Erneut prüfen">Check again</span>
-                    <span class="wf-btn ghost" data-de="Docker einrichten (Anleitung)"
-                      >Set up Docker (guide)</span
-                    >
+                    <span class="wf-btn ghost" data-de="Details">Details</span>
                   </span>
                 </div>
                 <div class="wf-prose wf-hidden" data-only="done">
                   <span
-                    data-de="Fertig. formatDuration zeigt unter 10 s eine Nachkommastelle und für ungültige Werte einen Strich. Alle 7 Tests laufen durch."
-                    >Done. formatDuration shows one decimal below 10 s and a dash for invalid input.
-                    All 7 tests pass.</span
+                    data-de="Fertig, aber nicht vollständig geprüft: Die Typprüfung konnte nicht laufen. formatDuration zeigt unter 10 s eine Nachkommastelle und für ungültige Werte einen Strich. Alle 7 Tests laufen durch."
+                    >Done, but not fully verified: the type check could not run. formatDuration
+                    shows one decimal below 10 s and a dash for invalid input. All 7 tests
+                    pass.</span
                   >
                 </div>
                 <div class="wf-turn wf-hidden" data-only="done">
@@ -891,9 +902,9 @@
                     ></span
                   >
                   <span class="wf-hidden" data-only="done"
-                    ><b data-de="Fertig">Done</b> ·
-                    <span data-de="schreib eine Folgeaufgabe oder prüfe die Änderungen"
-                      >write a follow-up or review the changes</span
+                    ><b data-de="Fertig, nicht vollständig geprüft">Done, not fully verified</b> ·
+                    <span data-de="prüfe erneut oder prüfe die Änderungen selbst"
+                      >check again or review the changes yourself</span
                     ></span
                   >
                   <span class="right" data-only-not="done" data-de="Esc: anhalten">Esc stops</span>
@@ -1225,7 +1236,10 @@
             <h3>Turn summary shows</h3>
             <ul>
               <li>"N files changed" with +added −removed, each file one line, opening its diff.</li>
-              <li>Checks: passed, failed, skipped; a skipped check names why in words.</li>
+              <li>
+                Checks: passed, failed, not checked; a check that did not run is a warning that
+                names why in words, and the turn is never called verified.
+              </li>
               <li>The duration from the run's own start and settle times.</li>
               <li>Actions: Review changes (primary), Prepare commit, Undo this turn.</li>
               <li>Only what the run reported: no file appears that the changes snapshot lacks.</li>
@@ -1296,7 +1310,10 @@
             <tr>
               <td>Governed verification</td>
               <td>Run check · Prüfung ausführen, subject = the check's name</td>
-              <td>The command it ran, its exit status and output; skipped: one calm reason</td>
+              <td>
+                The command it ran, its exit status and output; did not run: a warning with the
+                reason and Check again
+              </td>
             </tr>
             <tr>
               <td><code>grep</code>, <code>glob</code>, <code>list</code></td>
@@ -1451,14 +1468,19 @@
       <section class="sec" id="calm">
         <div class="sec-head">
           <div class="num">08 — CALM STATES</div>
-          <h2>Skipped is not failed, waiting is not broken</h2>
+          <h2>A check that did not run is a warning; waiting is not broken</h2>
           <p>
             1.5.19 shows a check that could not run as amber "Cannot run here" with a four-line
-            paragraph and the raw input. The target says in plain words what was not checked, why,
-            that the change is saved and what the person can do, with an amber to-do icon (never a
-            block) and the actions Check again and Set up Docker. Red is for a failed command the
-            run could not recover from, a refused action and lost data; it follows
-            <a href="messages.html">Messages &amp; Feedback</a>.
+            paragraph and the raw input. A check that did not run is never a calm hint (owner
+            decision 2026-12-18, #4878): since #4878 Keiko runs every check in its own protected
+            area on macOS and Windows without Docker, so a check that still does not run is a defect
+            the person must see. The target shows it as a warning row: what was not checked, that
+            the change is therefore not verified, why, and what to do (Check again, Details with the
+            reason and the next step). The turn summary and the closing sentence never call such a
+            turn verified. Red stays for a failed command the run could not recover from, a refused
+            action and lost data; it follows
+            <a href="messages.html">Messages &amp; Feedback</a>. In every test lab a check that did
+            not run fails the run.
           </p>
         </div>
         <table class="wf-tbl">
@@ -1471,14 +1493,15 @@
           </thead>
           <tbody>
             <tr>
-              <td>Check not run (no Docker or Podman)</td>
+              <td>Check did not run (protected area could not start)</td>
               <td>
-                To-do row: "Not checked: type check", what was not checked, why, that the change is
-                saved, what the person can do; actions Check again and Set up Docker (a step-by-step
-                guide that a non-developer can follow). The turn summary counts it as "1 not
-                checked" with the same to-do icon.
+                Warning row: "Not checked: type check – this change is not verified", why in plain
+                words, that the change is saved, what to do; actions Check again and Details (the
+                reason and the next step, readable for a non-developer). The turn summary counts it
+                as "1 not checked" with the warning icon, and the closing sentence says "not fully
+                verified". It is never shown as passed, never as a calm hint.
               </td>
-              <td>Amber icon only (to-do), never a block, never red</td>
+              <td>Amber warning (icon and a thin amber rule), never red, never grey</td>
             </tr>
             <tr>
               <td>Command exited non-zero, run continues</td>
@@ -1629,7 +1652,10 @@
               <td>G8</td>
               <td><span class="wf-sev medium">Medium</span></td>
               <td>Skipped check reads amber "Cannot run here" plus a paragraph and raw input.</td>
-              <td><a href="#calm">08</a>: neutral hint row.</td>
+              <td>
+                <a href="#calm">08</a>: warning row "not verified" with reason and actions; the
+                cause is removed by #4878.
+              </td>
             </tr>
             <tr>
               <td>G9</td>
