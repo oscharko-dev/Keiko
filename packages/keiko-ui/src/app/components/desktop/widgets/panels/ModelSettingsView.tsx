@@ -805,7 +805,6 @@ interface ModelRowProps {
   readonly model: ModelCapability;
   readonly readiness: ReadinessRunState | undefined;
   readonly observedGeneration: number;
-  readonly embeddingModelId: string | undefined;
   readonly handlers: ChatRowHandlers;
   readonly onCapabilityApplied: (model: ModelCapability, observedGeneration: number) => void;
 }
@@ -891,7 +890,10 @@ function otherStatusTestId(model: ModelCapability): string {
 function OtherModelRow({
   model,
   embeddingModelId,
-}: Pick<ModelRowProps, "model" | "embeddingModelId">): ReactNode {
+}: {
+  readonly model: ModelCapability;
+  readonly embeddingModelId: string | undefined;
+}): ReactNode {
   const t = useTranslate();
   const voiceIssue = isConfiguredVoiceProvider(model) && voiceSetupIssue(model) !== undefined;
   return (
@@ -941,6 +943,7 @@ function GroupHeading({ label }: { readonly label: string }): ReactNode {
 interface ModelListProps extends Omit<ModelRowProps, "model" | "readiness"> {
   readonly models: readonly ModelCapability[];
   readonly readiness: Record<string, ReadinessRunState>;
+  readonly embeddingModelId: string | undefined;
 }
 
 function ModelList(props: ModelListProps): ReactNode {
