@@ -46590,12 +46590,6 @@
               "required": false
             },
             {
-              "name": "lexicalCoverageWeightsDegraded",
-              "type": "boolean",
-              "dataClass": "closed-enum",
-              "required": false
-            },
-            {
               "name": "lexicalPartialCoverageCount",
               "type": "integer",
               "dataClass": "count",

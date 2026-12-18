@@ -7,7 +7,7 @@
 //   * dim mismatch on adapter response → noEvidenceReason: "incompatible-embedding-identity"
 //   * citation fields (pageNumber / sectionPath / characterStart / characterEnd) carry through
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type {
   CapsuleSetId,
@@ -2685,48 +2685,6 @@ describe("searchVectorsForScope — citation fields", () => {
       { topK: 1 },
     );
     expect(outcome.references[0]?.citation.documentId).toBe("doc-whole-question");
-  });
-
-  // Audit of #4831: a refused statistics query silently dropped the whole keyword lane.
-  it("keeps the keyword lane and reports equal votes when the scope's term statistics cannot be read", async () => {
-    const { store } = getFixture();
-    const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
-    const seeded = await seedCapsuleWithVectors(store, {
-      capsuleId: "cap-weights-degraded",
-      sourceId: "src-weights-degraded",
-      documentId: "doc-partial",
-      text: "alpha appears here once",
-      chunkingOptions: flat,
-    });
-    const chunk = seeded.chunkIds[0];
-    if (chunk === undefined) throw new Error("expected a seeded chunk");
-    setChunkVector(store, seeded.capsuleId, chunk, vectorBlob(0, 1));
-    const adapter = scriptedAdapter({
-      responder: (request): OpenAIEmbeddingOutcome =>
-        fixedQueryVectorOutcome(request, new Float32Array(vectorBlob(1, 0).buffer)),
-    });
-    const db = store._internal.db;
-    const prepare = db.prepare.bind(db);
-    const spy = vi.spyOn(db, "prepare").mockImplementation((sql: string) => {
-      if (sql.startsWith("SELECT COUNT(*) AS n FROM chunk_lexical_fts")) {
-        throw new Error("statistics query refused");
-      }
-      return prepare(sql);
-    });
-    try {
-      const outcome = await searchVectorsForScope(
-        store,
-        adapter,
-        { capsuleIds: [seeded.capsuleId] },
-        "alpha bravo charlie delta echo foxtrot golf hotel",
-        { topK: 1 },
-      );
-      expect(outcome.diagnostics.lexicalIndex).toBe("available");
-      expect(outcome.diagnostics.lexicalCandidateCount).toBeGreaterThan(0);
-      expect(outcome.diagnostics.lexicalCoverageWeightsDegraded).toBe(true);
-    } finally {
-      spy.mockRestore();
-    }
   });
 
   // #4781: exact-term hits are ordered by how much of the question they cover, not by length.

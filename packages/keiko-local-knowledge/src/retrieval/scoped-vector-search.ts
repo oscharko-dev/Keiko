@@ -1128,12 +1128,6 @@ function buildFtsOrFallbackQuery(profile: QueryProfile): string | undefined {
 // How much of the query a passage's text covers; see `lexicalGroupCoverage`.
 type CoverageOf = (text: string) => number;
 
-interface ScopeCoverage {
-  readonly of: CoverageOf;
-  /** True once the scope's term statistics could not be read and coverage fell back to equal votes. */
-  readonly degraded: () => boolean;
-}
-
 // The keyword rows of every admitted capsule of the scope, or those matching `matchQuery`.
 function countLexicalRowsForScope(
   store: KnowledgeStore,
@@ -1162,18 +1156,17 @@ function countLexicalRowsForScope(
 // identifier above words most passages share, so a passage holding the one specific term of a long
 // question is not ranked as if it held one word in many. The statistics pool every admitted capsule
 // of the scope, so coverages from different capsules compare on one scale, and they are counted
-// once per search, on first use: a strict match that covers every group never counts them. When the
-// index refuses a statistics query, coverage falls back to one equal vote per group and the search
-// reports it (`lexicalCoverageWeightsDegraded`): the keyword lane keeps answering, never silently.
+// once per search, on first use: a strict match that covers every group never counts them. A group
+// query the index refuses fails the lexical pass like the keyword query itself would.
 function coverageForScope(
   store: KnowledgeStore,
   capsules: readonly KnowledgeCapsule[],
   scope: RetrievalScopeInput,
   chunkFilter: readonly string[] | undefined,
   profile: QueryProfile,
-): ScopeCoverage {
+): CoverageOf {
   const groups = profile.lexicalRecallTerms;
-  let weights: LexicalCoverageWeights | null | undefined;
+  let weights: LexicalCoverageWeights | undefined;
   const scopeRows = (matchQuery?: string): number =>
     countLexicalRowsForScope(store, capsules, scope, chunkFilter, matchQuery);
   const weigh = (): LexicalCoverageWeights => {
@@ -1189,19 +1182,9 @@ function coverageForScope(
     });
     return { groups: weighed, identifying: lexicalGroupWeight(1, rows), absent };
   };
-  const weighOrDegrade = (): LexicalCoverageWeights | null => {
-    try {
-      return weigh();
-    } catch {
-      return null;
-    }
-  };
-  return {
-    of: (text): number => {
-      if (weights === undefined) weights = weighOrDegrade();
-      return lexicalGroupCoverage(text, groups, weights ?? undefined);
-    },
-    degraded: () => weights === null,
+  return (text): number => {
+    weights ??= weigh();
+    return lexicalGroupCoverage(text, groups, weights);
   };
 }
 
@@ -1352,8 +1335,6 @@ interface LexicalCollection {
   // strategy query. Fallback matches are weaker evidence (they can match a single term), so
   // fusion discounts their reciprocal-rank contribution — see LEXICAL_OR_FALLBACK_RRF_WEIGHT.
   readonly usedOrFallback: boolean;
-  // True when coverage fell back to equal votes per term group; see `coverageForScope`.
-  readonly coverageWeightsDegraded: boolean;
 }
 
 function boundedCandidateBudget(topK: number, multiplier: number, extraCap: number): number {
@@ -1549,8 +1530,7 @@ function collectLexicalCandidates(
   topK: number,
   chunkFilter: readonly string[] | undefined,
 ): LexicalCollection {
-  const coverage = coverageForScope(store, capsules, scope, chunkFilter, profile);
-  const coverageOf = coverage.of;
+  const coverageOf = coverageForScope(store, capsules, scope, chunkFilter, profile);
   const strict = collectLexicalCandidatesPass(
     store,
     capsules,
@@ -1575,10 +1555,9 @@ function collectLexicalCandidates(
   // A row that covers none of the question never enters fusion, so only covering rows count as
   // found: an exact phrase of stop words alone must not suppress the recovery below.
   if (strict.queryError || strict.candidates.some((candidate) => candidate.coverage > 0))
-    return { ...strict, coverageWeightsDegraded: coverage.degraded() };
+    return strict;
   const fallbackQuery = buildFtsOrFallbackQuery(profile);
-  if (fallbackQuery === undefined)
-    return { ...strict, coverageWeightsDegraded: coverage.degraded() };
+  if (fallbackQuery === undefined) return strict;
   const fallback = collectLexicalCandidatesPass(
     store,
     capsules,
@@ -1595,7 +1574,6 @@ function collectLexicalCandidates(
     // lexical evidence — never a different chained-question leg's strict match merged in later.
     candidates: fallback.candidates.map((candidate) => ({ ...candidate, viaOrFallback: true })),
     usedOrFallback: fallback.candidates.length > 0,
-    coverageWeightsDegraded: coverage.degraded(),
   };
 }
 
@@ -1636,7 +1614,6 @@ function collectLexicalCandidatesPass(
       queryError: true,
       policyDenied,
       usedOrFallback: false,
-      coverageWeightsDegraded: false,
     };
   }
   return {
@@ -1645,7 +1622,6 @@ function collectLexicalCandidatesPass(
     policyDenied,
     queryError: false,
     usedOrFallback: false,
-    coverageWeightsDegraded: false,
   };
 }
 
@@ -1888,14 +1864,12 @@ function mergeLexicalCollections(collections: readonly LexicalCollection[]): Lex
   let queryError = false;
   let policyDenied = false;
   let usedOrFallback = false;
-  let coverageWeightsDegraded = false;
   const candidates: LexicalCandidate[] = [];
   for (const collection of collections) {
     indexedRowCount = Math.max(indexedRowCount, collection.indexedRowCount);
     queryError ||= collection.queryError;
     policyDenied ||= collection.policyDenied;
     usedOrFallback ||= collection.usedOrFallback;
-    coverageWeightsDegraded ||= collection.coverageWeightsDegraded;
     candidates.push(...collection.candidates);
   }
   return {
@@ -1904,7 +1878,6 @@ function mergeLexicalCollections(collections: readonly LexicalCollection[]): Lex
     queryError,
     policyDenied,
     usedOrFallback,
-    coverageWeightsDegraded,
   };
 }
 
@@ -2600,7 +2573,6 @@ function retrievalDiagnostics(
     fusedCandidateBudget: budgets.fusedCandidateBudget,
     queryVariantCount,
     lexicalOrFallbackUsed: lexical.usedOrFallback,
-    lexicalCoverageWeightsDegraded: lexical.coverageWeightsDegraded,
     lexicalPartialCoverageCount: lexical.candidates.filter((candidate) => candidate.coverage < 1)
       .length,
     denseIndex: denseIndexState(state),
@@ -2637,7 +2609,6 @@ export async function searchVectorsForScope(
         fusedCandidateBudget: budgets.fusedCandidateBudget,
         queryVariantCount: 0,
         lexicalOrFallbackUsed: false,
-        lexicalCoverageWeightsDegraded: false,
         lexicalPartialCoverageCount: 0,
         denseIndex: "missing",
         lexicalIndex: "missing",

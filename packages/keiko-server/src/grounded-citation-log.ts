@@ -105,9 +105,6 @@ const SEARCH_CITATIONS_RECONCILED_OPERATION = defineActivityLogOperation({
     // and how many of them covered only part of the question. Counts only, never the terms.
     lexicalCandidateCount: { type: "integer", dataClass: "count", required: false },
     lexicalPartialCoverageCount: { type: "integer", dataClass: "count", required: false },
-    // True when keyword coverage counted each term group as an equal vote because the scope's term
-    // statistics could not be read (#4797).
-    lexicalCoverageWeightsDegraded: { type: "boolean", dataClass: "closed-enum", required: false },
     followUpSearchAddedReferenceCount: { type: "integer", dataClass: "count", required: false },
     followUpSearchOutcome: {
       type: "string",
@@ -167,7 +164,6 @@ export interface CitationReconciliationMetadata {
   readonly followUpSearchOutcome?: FollowUpSearchOutcome | undefined;
   readonly lexicalCandidateCount?: number | undefined;
   readonly lexicalPartialCoverageCount?: number | undefined;
-  readonly lexicalCoverageWeightsDegraded?: boolean | undefined;
   readonly insufficiencyDeclaredCount?: number | undefined;
   readonly declaredInScopeCount?: number | undefined;
   readonly declaredUnreadInScopeCount?: number | undefined;
@@ -193,7 +189,6 @@ const DEFINED_CITATION_METADATA_KEYS = [
   "scopeIdentitySha256",
   "queryIdentitySha256",
   "followUpSearchOutcome",
-  "lexicalCoverageWeightsDegraded",
 ] as const satisfies readonly (keyof CitationReconciliationMetadata)[];
 
 const CITATION_COUNT_KEYS = [
