@@ -363,3 +363,12 @@ paths = ['''^packages/keiko-server/src/local-knowledge-pdf-pod\.test\.ts$''']
 targetRules = ["generic-api-key"]
 regexTarget = "line"
 regexes = ['''^\n?[ \t]*apiKey: "test-api-k[e]y-[0-9]{10}",[ \t]*$''']
+
+[[allowlists]]
+description = "PR #4831: a made-up credential the retrieve-view test's own redactor removes, in this immutable checkpoint. It was never a credential; later commits assemble a plain placeholder at runtime. Only this commit, this test file and this one line shape are exempt; the pattern names the shape, never the value."
+condition = "AND"
+commits = ["a5b28ccd5e56a996a387734b2ff8c75dcf333271"]
+paths = ['''^packages/keiko-server/src/knowledge-retrieve-view\.test\.ts$''']
+targetRules = ["generic-api-key"]
+regexTarget = "line"
+regexes = ['''^\n?const S[E]CRET = "[A-Za-z0-9]{24}";[ \t]*$''']

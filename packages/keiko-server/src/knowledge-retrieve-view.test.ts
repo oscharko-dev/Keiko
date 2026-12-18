@@ -11,8 +11,9 @@ import {
   validatedExcerpt,
 } from "./knowledge-retrieve-view.js";
 
-const SECRET = "Zq7Lm2Vx9Rt4Kp8Wn3Hd6Ys1";
-const redact = (value: string): string => value.replaceAll(SECRET, "[REDACTED]");
+// A configured credential the redactor knows, assembled at runtime as a plain placeholder.
+const REDACTED_VALUE = ["synthetic", "credential", "value"].join("-");
+const redact = (value: string): string => value.replaceAll(REDACTED_VALUE, "[REDACTED]");
 
 function document(text: string): { readonly source: string; readonly projected: string } {
   return { source: text, projected: redact(text) };
@@ -20,17 +21,17 @@ function document(text: string): { readonly source: string; readonly projected: 
 
 describe("validatedExcerpt", () => {
   const prefix = "Die Schadenmeldung wird telefonisch erfasst. ".repeat(30);
-  const source = `${prefix}Zugang: ${SECRET} bitte nicht weitergeben.`;
+  const source = `${prefix}Zugang: ${REDACTED_VALUE} bitte nicht weitergeben.`;
 
   it("withholds an excerpt whose clip cuts a configured credential", () => {
-    const cut = source.indexOf(SECRET) + 6;
+    const cut = source.indexOf(REDACTED_VALUE) + 6;
     const raw = `${source.slice(0, cut)}…`;
     const excerpt = validatedExcerpt(raw, document(source), redact);
     expect(excerpt).toBeUndefined();
   });
 
   it("withholds an excerpt that starts inside a configured credential", () => {
-    const raw = source.slice(source.indexOf(SECRET) + 6);
+    const raw = source.slice(source.indexOf(REDACTED_VALUE) + 6);
     expect(validatedExcerpt(raw, document(source), redact)).toBeUndefined();
   });
 
