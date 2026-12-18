@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const CODERABBIT_POLICY_DIGEST = "f6163d519117bf1cd183e26b53210c586cc78f6021630dcac689707183e81e6e";
+const CODERABBIT_POLICY_DIGEST = "3658e3444f9e43a5817276754ad388a9c9209f603da8371ff51ede57b105786b";
 const CODERABBIT_TEXT_CHECKS = [
   ['profile: "assertive"', "CodeRabbit must keep its assertive review profile"],
   [

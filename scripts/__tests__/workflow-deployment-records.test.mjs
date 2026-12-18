@@ -16,7 +16,6 @@ const PUBLISHING_ENVIRONMENTS = new Map([
   ["npm-folder-publish.yml#publish", "npm-folder-publish"],
   ["coding-runtime-publish.yml#publish", "npm-runtime-publish"],
 ]);
-const STABLE_TAG_ONLY_DEPLOYMENT = "${{ github.ref != 'refs/heads/dev' }}";
 
 const workflowsDirectory = resolve(import.meta.dirname, "../../.github/workflows");
 
@@ -48,9 +47,6 @@ describe("workflow deployment records", () => {
       if (publishing !== undefined) {
         // The plain string form keeps GitHub's deployment record; alignment reads npm-publish.
         expect(environment, key).toBe(publishing);
-      } else if (key === "portable-assets.yml#stage-linux-production") {
-        // The stable tag signs and ships the Linux asset; a dev push only rehearses it.
-        expect(environment.deployment, key).toBe(STABLE_TAG_ONLY_DEPLOYMENT);
       } else {
         expect(environment, `${key}: set deployment: false or list it as publishing`).toMatchObject(
           {

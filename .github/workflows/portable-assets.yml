@@ -180,8 +180,9 @@ jobs:
     runs-on: ubuntu-latest
     # A stable tag enters the protected release environment here, as the retired Linux release job
     # did until #4851, so every protection rule configured on it still gates assemble. The job
-    # requests no credential from it. A manual dispatch never entered it and still does not.
-    environment: ${{ github.event_name == 'push' && 'portable-release-signing' || '' }}
+    # requests no credential from it and publishes nothing, so it records no GitHub Deployment. A manual
+    # dispatch never entered it and still does not.
+    environment: { name: "${{ github.event_name == 'push' && 'portable-release-signing' || '' }}", deployment: false }
     permissions:
       contents: read
     timeout-minutes: 15
