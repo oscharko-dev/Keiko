@@ -17,6 +17,8 @@ import {
   type CodingWorkbenchTimelineProps as TimelineProps,
 } from "./CodingWorkbenchTimeline";
 import { failedCommandCount } from "./CodingWorkbenchToolDetail";
+import { ModelSpeedGauge } from "../../model-speed/ModelSpeedGauge";
+import { ModelSpeedReadingProvider } from "../../model-speed/ModelSpeedReadingContext";
 
 const AT = "2026-07-19T12:00:00.000Z";
 
@@ -70,6 +72,15 @@ function feedOf(
   };
 }
 
+// The run's speed shows on the composer's gauge (owner decision 2026-12-18).
+function speedButton(): HTMLElement {
+  return screen.getByRole("button", { name: /model speed/iu });
+}
+
+function speedLevel(): string | null {
+  return document.querySelector("[data-model-speed]")?.getAttribute("data-level") ?? null;
+}
+
 function TimelineOf({
   feed,
   active = false,
@@ -85,19 +96,22 @@ function TimelineOf({
 }): ReactNode {
   return (
     <I18nProvider>
-      <Timeline
-        active={active}
-        modelHeld={modelHeld}
-        events={events}
-        activity={{
-          status: "live",
-          feed,
-          errorCode: null,
-          retry: vi.fn(),
-          ...(reasoning === undefined ? {} : { reasoning }),
-        }}
-        questions={IDLE_QUESTIONS}
-      />
+      <ModelSpeedReadingProvider modelKey="model-1">
+        <Timeline
+          active={active}
+          modelHeld={modelHeld}
+          events={events}
+          activity={{
+            status: "live",
+            feed,
+            errorCode: null,
+            retry: vi.fn(),
+            ...(reasoning === undefined ? {} : { reasoning }),
+          }}
+          questions={IDLE_QUESTIONS}
+        />
+        <ModelSpeedGauge />
+      </ModelSpeedReadingProvider>
     </I18nProvider>
   );
 }
@@ -343,7 +357,7 @@ describe("the model's speed in a run", () => {
     expect(screen.getByRole("status")).toHaveTextContent("slow to answer.42 s");
   });
 
-  it("shows the speed while the answer streams and hides it once the model is quiet", () => {
+  it("shows the speed while the answer streams, holds it through a pause and rests after the run", () => {
     vi.useFakeTimers();
     let text = "";
     const feed = (): AvailableCodingSafeActivityFeed =>
@@ -356,12 +370,22 @@ describe("the model's speed in a run", () => {
         vi.advanceTimersByTime(1_000);
       });
     }
-    const pill = screen.getByRole("img", { name: /model speed/iu });
-    expect(pill).toHaveAttribute("data-level", "fast");
+    // 160 characters a second are 40 tokens a second on the composer's gauge.
+    expect(speedLevel()).toBe("fast");
+    expect(speedButton()).toHaveAccessibleName(/about 40 tokens per second/u);
     act(() => {
       vi.advanceTimersByTime(7_000);
     });
-    expect(screen.queryByRole("img", { name: /model speed/iu })).toBeNull();
+    // A tool call or a thinking pause holds the needle still (design-system/components.html#speed).
+    expect(speedLevel()).toBe("fast");
+    rerender(<TimelineOf feed={feed()} />);
+    act(() => {
+      vi.advanceTimersByTime(1_500);
+    });
+    expect(speedLevel()).toBeNull();
+    expect(speedButton()).toHaveAccessibleName(
+      "Model speed. Last answer: about 40 tokens per second.",
+    );
   });
 
   it("times the first text of a step from the tool result it follows", () => {
@@ -380,15 +404,14 @@ describe("the model's speed in a run", () => {
     act(() => {
       vi.advanceTimersByTime(3_000);
     });
-    for (let second = 0; second < 3; second += 1) {
+    for (let second = 0; second < 4; second += 1) {
       text += "x".repeat(160);
       rerender(<TimelineOf feed={feed("succeeded")} active />);
       act(() => {
         vi.advanceTimersByTime(1_000);
       });
     }
-    const pill = screen.getByRole("img", { name: /model speed/iu });
-    expect(pill.getAttribute("aria-label")).toMatch(/First text after 3 s/u);
+    expect(speedButton()).toHaveAccessibleName(/First output after 3 s/u);
   });
 
   it("does not read a long reasoning fetched on opening it as new model text", () => {
@@ -422,12 +445,13 @@ describe("the model's speed in a run", () => {
         vi.advanceTimersByTime(500);
       });
     }
-    expect(screen.queryByRole("img", { name: /model speed/iu })).toBeNull();
+    expect(speedLevel()).toBeNull();
+    expect(speedButton()).toHaveAccessibleName("Model speed. No answer measured yet.");
   });
 
   it("shows no speed for a run that no longer generates", () => {
     render(<TimelineOf feed={feedOf([], [userMessage("msg-1"), answer("Done.")])} />);
-    expect(screen.queryByRole("img", { name: /model speed/iu })).toBeNull();
+    expect(speedLevel()).toBeNull();
   });
 });
 

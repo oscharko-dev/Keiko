@@ -7644,10 +7644,20 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "modelSpeed.level.fast": "Zügig",
   "modelSpeed.level.moderate": "Mäßig",
   "modelSpeed.level.slow": "Langsam",
-  "modelSpeed.rate": "{rate} Token/s",
   "modelSpeed.details": "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde.",
   "modelSpeed.detailsWithFirst":
-    "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde. Erster Text nach {firstToken}.",
+    "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde. Erste Ausgabe nach {firstToken}.",
+  "modelSpeed.gauge.title": "Modellgeschwindigkeit",
+  "modelSpeed.gauge.rate": "{rate} Token/s",
+  "modelSpeed.gauge.firstText": "Erste Ausgabe nach {time}",
+  "modelSpeed.gauge.bounds":
+    "Grün ab {fast} Token/s, Gelb ab {slow}, Rot unter {slow}. Geschätzt aus dem Text, den das Modell streamt.",
+  "modelSpeed.gauge.last": "Letzte Antwort: {rate} Token/s",
+  "modelSpeed.gauge.none": "Noch keine Antwort gemessen.",
+  "modelSpeed.gauge.live": "Live, während das Modell antwortet.",
+  "modelSpeed.gauge.restLabel":
+    "Modellgeschwindigkeit. Letzte Antwort: etwa {rate} Token pro Sekunde.",
+  "modelSpeed.gauge.noneLabel": "Modellgeschwindigkeit. Noch keine Antwort gemessen.",
   "modelWait.slow": "Das Modell antwortet gerade langsam. Keiko wartet weiter.",
   "modelWait.retrying": "Der Modelldienst ist gerade ausgelastet. Keiko versucht es weiter.",
   "modelWait.elapsed": "wartet seit {elapsed}",

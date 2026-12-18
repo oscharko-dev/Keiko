@@ -1,5 +1,5 @@
-// Owner decision 2026-12-12: a subtle speed indicator per Chat and Workbench while the model
-// answers, and calm wait notices that say Keiko keeps waiting for a slow model or tool call.
+// Owner decision 2026-12-12: calm wait notices that say Keiko keeps waiting for a slow model or
+// tool call. The speed itself shows on the composer's gauge (2026-12-18, ModelSpeedGauge.test.tsx).
 import { act, render, renderHook, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,12 +9,7 @@ import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import type { ChatMessage } from "@/lib/types";
 import { MODEL_SPEED_CHARS_PER_TOKEN } from "@/lib/model-speed";
-import {
-  ChatModelProgressNotice,
-  ModelSpeedIndicator,
-  ModelWaitNotice,
-  ToolWaitNotice,
-} from "./ModelSpeedIndicator";
+import { ChatModelProgressNotice, ModelWaitNotice, ToolWaitNotice } from "./ModelSpeedIndicator";
 import { ModelSpeedThresholdsContext } from "./ModelSpeedThresholdsContext";
 import { useModelSpeed, type ModelSpeedView } from "./useModelSpeed";
 import {
@@ -30,7 +25,6 @@ function view(overrides: Partial<ModelSpeedView>): ModelSpeedView {
     firstTokenMs: 4_200,
     tokensPerSecond: 24,
     level: "fast",
-    lastTextAt: 0,
     now: 0,
     ...overrides,
   };
@@ -53,41 +47,6 @@ beforeEach(async () => {
 afterEach(() => {
   window.localStorage.removeItem(I18N_STORAGE_KEY);
   vi.useRealTimers();
-});
-
-describe("ModelSpeedIndicator", () => {
-  it("shows the rate with its level, and the details as its accessible name", async () => {
-    const { container } = inLocale("en", <ModelSpeedIndicator view={view({})} />);
-    const pill = screen.getByRole("img");
-    expect(pill).toHaveAttribute("data-level", "fast");
-    expect(pill).toHaveTextContent("Fast · 24 tok/s");
-    expect(pill.getAttribute("aria-label")).toContain("Fast");
-    expect(pill.getAttribute("aria-label")).toContain("24");
-    expect(pill.getAttribute("aria-label")).toContain("4.2 s");
-    expect(pill).toHaveAttribute("title", pill.getAttribute("aria-label"));
-    expect(await axe(container)).toHaveNoViolations();
-  });
-
-  it("speaks German with a German number format", () => {
-    inLocale("de", <ModelSpeedIndicator view={view({ tokensPerSecond: 3.25, level: "slow" })} />);
-    const pill = screen.getByRole("img");
-    expect(pill).toHaveAttribute("data-level", "slow");
-    expect(pill).toHaveTextContent("Langsam · 3,3 Token/s");
-    expect(pill.getAttribute("aria-label")).toContain("Langsam");
-  });
-
-  it("shows nothing while the model waits or before a rate is known", () => {
-    const { container } = inLocale(
-      "en",
-      <>
-        <ModelSpeedIndicator view={undefined} />
-        <ModelSpeedIndicator view={view({ phase: "waiting" })} />
-        <ModelSpeedIndicator view={view({ tokensPerSecond: undefined, level: undefined })} />
-        <ModelSpeedIndicator view={view({ lastTextAt: 0, now: 4_001 })} />
-      </>,
-    );
-    expect(container).toBeEmptyDOMElement();
-  });
 });
 
 describe("ModelWaitNotice", () => {
@@ -130,9 +89,12 @@ describe("ModelWaitNotice", () => {
 });
 
 describe("ChatModelProgressNotice", () => {
-  it("shows the model's speed while produced text is still held back", () => {
-    inLocale("en", <ChatModelProgressNotice view={view({})} retrying={false} />);
-    expect(screen.getByRole("img")).toHaveAttribute("data-level", "fast");
+  it("leaves the turn row empty while the answer streams: its speed is on the composer's gauge", () => {
+    const { container } = inLocale(
+      "en",
+      <ChatModelProgressNotice view={view({})} retrying={false} />,
+    );
+    expect(container).toBeEmptyDOMElement();
   });
 
   // Adversarial review 2026-12-12: reasoning a failed attempt produced was counted as speed, so a
@@ -147,14 +109,14 @@ describe("ChatModelProgressNotice", () => {
   });
 
   // CodeRabbit review 2026-12-12: progress 0 -> 64 that never reached the browser, then a retry,
-  // then recovery. The retry notice must win while retrying and the pill must come back after.
-  it("keeps the retry notice over earlier progress and shows the speed again after recovery", () => {
+  // then recovery. The retry notice must win while retrying and leave again after.
+  it("keeps the retry notice over earlier progress and clears it after recovery", () => {
     const streamed = view({ phase: "streaming", elapsedMs: 12_000 });
     const { container, rerender } = inLocale(
       "en",
       <ChatModelProgressNotice view={streamed} retrying={false} />,
     );
-    expect(screen.getByRole("img")).toHaveAttribute("data-level", "fast");
+    expect(container).toBeEmptyDOMElement();
     rerender(
       <I18nProvider>
         <ChatModelProgressNotice view={streamed} retrying />
@@ -167,8 +129,7 @@ describe("ChatModelProgressNotice", () => {
         <ChatModelProgressNotice view={streamed} retrying={false} />
       </I18nProvider>,
     );
-    expect(screen.getByRole("img")).toHaveAttribute("data-level", "fast");
-    expect(container).not.toHaveTextContent("Keiko keeps trying.");
+    expect(container).toBeEmptyDOMElement();
   });
 
   it("says Keiko keeps trying before the step's measurement started", () => {
