@@ -42,13 +42,26 @@
 
 A person chooses the task and one of three modes:
 
-| Mode                     | What an agent may do without asking                              |
-| ------------------------ | ---------------------------------------------------------------- |
-| **Ask for approval**     | Read and plan. Every change, command or internet use asks first. |
-| **Supervised workspace** | Routine changes and checks inside the opened folder.             |
-| **Full access**          | File and internet work inside the granted authority.             |
+| Mode                     | What an agent may do without asking                  |
+| ------------------------ | ---------------------------------------------------- |
+| **Ask for approval**     | Read and plan. Every change or command asks first.   |
+| **Supervised workspace** | Routine changes and checks inside the opened folder. |
+| **Full access**          | File and internet work inside the granted authority. |
 
 Some limits hold in every mode: no access outside the opened folder, no access to sensitive files such as keys, and no sending of secrets. An administrator can cap the highest mode for the whole installation.
+
+## OpenCode, bounded
+
+The Coding Workbench runs [OpenCode](https://opencode.ai) under tighter limits than OpenCode has on its own. With its default permissions, standalone OpenCode lets the agent edit files, run shell commands with all the rights of your account and use the internet without asking ([OpenCode permissions](https://opencode.ai/docs/permissions/)). In Keiko:
+
+- OpenCode and every command it starts run inside an operating-system boundary: a Seatbelt profile on macOS, an AppContainer without network access on Windows. Without that boundary the run does not start.
+- The run's shell writes only inside the opened folder and the run's own working area.
+- Below **Full access** the run's shell has no internet connection. The model and Keiko's governed tools are reached through Keiko.
+- In **Ask for approval**, the mode a new installation starts in, edits, shell commands and new task worktrees wait for a person's approval.
+- `git commit`, `git push` and `gh pr create` typed into a shell are refused in every mode. Delivery goes through Keiko's governed tools.
+- On macOS the run's shell cannot read `.env` files, the account's SSH keys, its AWS credentials, Git's stored credentials, the Keychain or the clipboard.
+
+Each macOS statement and its test: [the macOS coding boundary](https://github.com/oscharko-dev/Keiko/blob/dev/docs/coding-runtime/macos-native-boundary.md). The boundary on every platform: [security boundaries](https://github.com/oscharko-dev/Keiko/blob/dev/docs/security-and-audit-boundaries.md#coding-run-confinement).
 
 ## Trust
 
