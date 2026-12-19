@@ -18,7 +18,7 @@ import type {
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
-import { captureSalientFromTurn } from "./memory-salience.js";
+import { actionsForStoredTurn } from "./test-support/salience-turn.js";
 import {
   conversationMemoryScopes,
   type ConversationMemoryRuntimeContext,
@@ -132,7 +132,7 @@ async function learn(
   sentence: string,
   mode: CodingWorkbenchMode,
 ): Promise<void> {
-  await captureSalientFromTurn(
+  await actionsForStoredTurn(
     deps,
     { content: sentence, memory: { enabled: true, mode } },
     context,

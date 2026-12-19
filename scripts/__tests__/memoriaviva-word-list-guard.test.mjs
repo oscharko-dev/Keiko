@@ -28,8 +28,21 @@ describe("the MemoriaViva word-rule guard", () => {
     expect(files).toContain("packages/keiko-server/src/memory-answer-use.ts");
     expect(files).toContain("packages/keiko-contracts/src/memory-text.ts");
     for (const file of WORD_RULE_ALLOWLIST.keys()) {
+      expect(files).toContain(file);
       expect(existsSync(join(repoRoot, file)), file).toBe(true);
     }
+  });
+
+  it("limits the temporary exceptions to the three removals in S7", () => {
+    const temporary = [
+      "packages/keiko-memory-capture/src/intent-explicit.ts",
+      "packages/keiko-server/src/memory-target-resolver.ts",
+      "packages/keiko-security/src/rule-override-request.ts",
+    ];
+    expect([...WORD_RULE_ALLOWLIST.keys()].sort()).toEqual(
+      ["packages/keiko-memory-capture/src/secret-patterns.ts", ...temporary].sort(),
+    );
+    for (const file of temporary) expect(WORD_RULE_ALLOWLIST.get(file)).toContain("step 7");
   });
 
   // Positive control on the real tree: an allowlisted file is caught when the allowlist is ignored,

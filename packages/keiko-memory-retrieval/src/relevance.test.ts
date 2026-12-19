@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  commonWordsOf,
   hasInformativeWord,
   poolWordsOf,
   lexicalRelevance,
-  sharedInformativeWordCount,
   sharedInformativeWordCountInText,
   tokenize,
 } from "./relevance.js";
@@ -305,16 +303,16 @@ describe("the strict Coding topic floor", () => {
 });
 
 // #4205 L5: which words name no topic is read from the memories weighed together, never a list.
-describe("commonWordsOf", () => {
+describe("poolWordsOf", () => {
   it("names a word common once more than half of the memories, and at least three, state it", () => {
     const others = ["Er wohnt in Bonn.", "Sie mag Jazz.", "Er fährt Rad."];
     const five = ["Ich trinke Tee.", "Ich koche gern.", "Ich laufe.", "Ich male.", "Ich lese."];
-    expect(commonWordsOf([...five, ...others])("ich")).toBe(true);
-    expect(commonWordsOf([...five.slice(1), "Du liest.", ...others])("ich")).toBe(false);
-    expect(commonWordsOf([...five, ...others])("tee")).toBe(false);
-    expect(commonWordsOf([...five, ...others])("unknown")).toBe(false);
-    expect(commonWordsOf(["Ich trinke Tee.", "Ich fahre Rad."])("ich")).toBe(false);
-    expect(commonWordsOf([])("ich")).toBe(false);
+    expect(poolWordsOf([...five, ...others]).isCommon("ich")).toBe(true);
+    expect(poolWordsOf([...five.slice(1), "Du liest.", ...others]).isCommon("ich")).toBe(false);
+    expect(poolWordsOf([...five, ...others]).isCommon("tee")).toBe(false);
+    expect(poolWordsOf([...five, ...others]).isCommon("unknown")).toBe(false);
+    expect(poolWordsOf(["Ich trinke Tee.", "Ich fahre Rad."]).isCommon("ich")).toBe(false);
+    expect(poolWordsOf([]).isCommon("ich")).toBe(false);
   });
 
   // Review of #4205 L5: no statistic over the store tells "mir" from "Postgres", so a topic stays
@@ -330,12 +328,12 @@ describe("commonWordsOf", () => {
     const pool = Array.from({ length: size }, (_, index) =>
       index < topic ? `Postgres Knoten ${String(index)}.` : `Ablage ${String(index)} zorlek.`,
     );
-    expect(commonWordsOf(pool)("postgres")).toBe(false);
+    expect(poolWordsOf(pool).isCommon("postgres")).toBe(false);
   });
 
   it("calls a topic common once it outnumbers the rest of the store (the known loss)", () => {
     const pool = ["Postgres 16.", "Postgres Cluster.", "Postgres Backup.", "Ich trinke Tee."];
-    expect(commonWordsOf(pool)("postgres")).toBe(true);
+    expect(poolWordsOf(pool).isCommon("postgres")).toBe(true);
   });
 
   it("counts each memory once and reports how many state a word", () => {
@@ -349,14 +347,14 @@ describe("commonWordsOf", () => {
   it("keeps a topic many memories of a large store state", () => {
     const filler = Array.from({ length: 470 }, (_, index) => `Ablage ${String(index)} zorlek.`);
     const java = Array.from({ length: 30 }, (_, index) => `Java Modul ${String(index)}.`);
-    const common = commonWordsOf([...filler, ...java]);
+    const common = poolWordsOf([...filler, ...java]).isCommon;
     expect(common("java")).toBe(false);
     expect(common("ablage")).toBe(true);
   });
 
   it("never counts a word below three characters", () => {
     const pool = Array.from({ length: 8 }, (_, index) => `Es ist ${String(index)}.`);
-    expect(commonWordsOf(pool)("es")).toBe(false);
+    expect(poolWordsOf(pool).isCommon("es")).toBe(false);
   });
 });
 
@@ -373,7 +371,7 @@ describe("lexicalRelevance with the store's common words", () => {
     "Er fährt Rad.",
     "Sie liest viel.",
   ];
-  const common = commonWordsOf(pool);
+  const common = poolWordsOf(pool).isCommon;
 
   it("scores a memory sharing only a common word at zero", () => {
     const record = buildRecord({ body: "Ich trinke Tee." });
@@ -403,7 +401,9 @@ describe("memoryWordsText", () => {
 
   it("reads the statement and the person's words that prove it", () => {
     expect(memoryWordsText(learned)).toBe("Prefers plain text.\nI actually like plain text");
-    expect(sharedInformativeWordCount("How do I like my answers?", learned)).toBeGreaterThan(0);
+    expect(
+      sharedInformativeWordCountInText("How do I like my answers?", memoryWordsText(learned)),
+    ).toBeGreaterThan(0);
     expect(lexicalRelevance("like answers", learned)).toBeGreaterThan(0);
   });
 

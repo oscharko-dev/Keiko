@@ -352,11 +352,3 @@ export function scanDuplicateClusters(
     canceled,
   };
 }
-
-export function findDuplicateClusters(
-  records: readonly MemoryRecord[],
-  jaccardThreshold: number,
-  options: DuplicateClusterScanOptions = {},
-): readonly DuplicateCluster[] {
-  return scanDuplicateClusters(records, jaccardThreshold, options).clusters;
-}

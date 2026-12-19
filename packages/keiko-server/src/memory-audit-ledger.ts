@@ -664,11 +664,6 @@ export function assertMemoryAuditDayWritable(store: EvidenceStore, dayRunId: str
   });
 }
 
-/** A day's segment IDs, with contiguous membership and its committed tail present. */
-export function memoryAuditDaySegments(store: EvidenceStore, dayRunId: string): readonly string[] {
-  return memoryAuditDaySnapshot(openAuditDayForRead(store, dayRunId), dayRunId).runIds;
-}
-
 function verifyDayMembership(
   indices: readonly number[],
   tail: MemoryAuditDayTail | undefined,

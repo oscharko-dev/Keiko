@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import type { MemoryEdge, MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
+import {
+  memoryWordsText,
+  type MemoryEdge,
+  type MemoryRecord,
+} from "@oscharko-dev/keiko-contracts/memory";
 
 import { RetrievalError } from "./errors.js";
-import { MIN_BACKGROUND_DOCUMENTS, sharedInformativeWordCount } from "./relevance.js";
+import { MIN_BACKGROUND_DOCUMENTS, sharedInformativeWordCountInText } from "./relevance.js";
 import { retrieveMemoryContext } from "./retrieve.js";
 import type { MemoryQueryPort, MemoryRetrievalRequest, MemoryWordBackground } from "./types.js";
 import {
@@ -70,21 +74,25 @@ const PAIRS: readonly (readonly [string, string, boolean])[] = [
   ["Erkläre mir Docker.", "Ich nutze immer Numbers für Tabellen.", false],
 ];
 
-describe("sharedInformativeWordCount", () => {
+describe("sharedInformativeWordCountInText", () => {
   it.each(PAIRS)("%s / %s → related=%s", (question, body, related) => {
-    const shared = sharedInformativeWordCount(question, record("m", body));
+    const shared = sharedInformativeWordCountInText(question, memoryWordsText(record("m", body)));
     if (related) expect(shared).toBeGreaterThanOrEqual(1);
     else expect(shared).toBe(0);
   });
 
   it("does not read the record's tags", () => {
     const tagged = record("m", "Er bevorzugt Tabellen.", { tags: ["kafka"] });
-    expect(sharedInformativeWordCount("Wie konfiguriere ich Kafka?", tagged)).toBe(0);
+    expect(
+      sharedInformativeWordCountInText("Wie konfiguriere ich Kafka?", memoryWordsText(tagged)),
+    ).toBe(0);
   });
 
   it("returns zero without a question", () => {
-    expect(sharedInformativeWordCount(undefined, record("m", "Tabellen"))).toBe(0);
-    expect(sharedInformativeWordCount("", record("m", "Tabellen"))).toBe(0);
+    expect(
+      sharedInformativeWordCountInText(undefined, memoryWordsText(record("m", "Tabellen"))),
+    ).toBe(0);
+    expect(sharedInformativeWordCountInText("", memoryWordsText(record("m", "Tabellen")))).toBe(0);
   });
 });
 
@@ -105,7 +113,7 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
   });
   const dog = record("dog", "Mein Hund heißt Bello.");
   // Words most of the memories state ("mir", "mein") name no topic in this vault (relevance.ts
-  // commonWordsOf); how a store where they are a minority behaves is pinned below.
+  // poolWordsOf); how a store where they are a minority behaves is pinned below.
   const brief = record("brief", "Schreib mir kurz und knapp.");
   const holiday = record("holiday", "Mein Urlaub beginnt im Juli.");
   const food = record("food", "Mein Lieblingsessen ist Pasta, schick mir Rezepte.");
