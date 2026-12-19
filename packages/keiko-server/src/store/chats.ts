@@ -64,6 +64,7 @@ const SELECTED_SCOPE_KIND_SET: ReadonlySet<SelectedScopeKind> = new Set(SELECTED
 // A chat title is a short human label for a conversation. The only previous bound was the
 // 256 KB request-body cap, which is not a title bound at all.
 export const MAX_CHAT_TITLE_LEN = 256;
+export const MAX_CHAT_LIST_LIMIT = 200;
 
 const MAX_SELECTED_MODEL_LEN = 160;
 // A registry id may end in a gateway region qualifier. Keep email domains, URLs and
@@ -674,17 +675,23 @@ export function listChatHistory(
   limit: number,
   cursor?: number,
 ): ChatHistoryPage {
-  if (!Number.isSafeInteger(limit) || limit <= 0 || limit >= Number.MAX_SAFE_INTEGER)
-    throw invalidRequest("History requires a positive page size.");
+  if (!Number.isSafeInteger(limit) || limit <= 0 || limit > MAX_CHAT_LIST_LIMIT)
+    throw invalidRequest("History requires a bounded positive page size.");
   if (cursor !== undefined && (!Number.isSafeInteger(cursor) || cursor <= 0))
     throw invalidRequest("History requires a positive cursor.");
   const rows = (
     cursor === undefined
       ? db.prepare(SQL_HISTORY + SQL_HISTORY_ORDER).all(projectPath, limit + 1)
-      : db.prepare(SQL_HISTORY + "AND rowid < ? " + SQL_HISTORY_ORDER).all(projectPath, cursor, limit + 1)
+      : db
+          .prepare(SQL_HISTORY + "AND rowid < ? " + SQL_HISTORY_ORDER)
+          .all(projectPath, cursor, limit + 1)
   ) as unknown as (ChatRow & { position: number })[];
-  const chats = rows.slice(0, limit).map(rowToChat);
-  return rows.length > limit ? { chats, nextCursor: String(rows[limit - 1]?.position) } : { chats };
+  const page = rows.slice(0, limit);
+  const chats = page.map(rowToChat);
+  const last = page.at(-1);
+  return last !== undefined && rows.length > limit
+    ? { chats, nextCursor: String(last.position) }
+    : { chats };
 }
 
 export function findChatById(db: DatabaseSync, id: string): Chat | undefined {

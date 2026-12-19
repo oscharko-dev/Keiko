@@ -74,6 +74,7 @@ import {
   type WorkflowStatus,
 } from "./store/index.js";
 import {
+  MAX_CHAT_LIST_LIMIT,
   MAX_GIT_CHANGE_SCOPES,
   parseChatGitChangeScope,
   previewChatScopeUpdate,
@@ -137,7 +138,6 @@ import {
 const MAX_STORE_BODY_BYTES = 256_000;
 const SELECTED_SCOPE_KIND_SET: ReadonlySet<SelectedScopeKind> = new Set(SELECTED_SCOPE_KINDS);
 export const DEFAULT_CHAT_LIST_LIMIT = 100;
-const MAX_CHAT_LIST_LIMIT = 200;
 const DEFAULT_MESSAGE_LIST_LIMIT = 200;
 const MAX_MESSAGE_LIST_LIMIT = 500;
 
@@ -455,6 +455,10 @@ function optionalBoundedQueryInteger(
 ): number {
   const raw = ctx.url.searchParams.get(name);
   if (raw === null || raw.length === 0) return fallback;
+  return boundedQueryInteger(raw, name, max);
+}
+
+function boundedQueryInteger(raw: string, name: string, max: number): number {
   if (!/^\d+$/.test(raw)) {
     throw new InvalidRequest(`Query "${name}" must be a positive integer.`);
   }
@@ -1210,7 +1214,7 @@ export function handleListChats(ctx: RouteContext, deps: UiHandlerDeps): RouteRe
       return { status: 200, body: { chats } };
     }
     const cursor = params.has("cursor")
-      ? optionalBoundedQueryInteger(ctx, "cursor", 0, Number.MAX_SAFE_INTEGER)
+      ? boundedQueryInteger(requireQuery(ctx, "cursor"), "cursor", Number.MAX_SAFE_INTEGER)
       : undefined;
     const page = params.has("history")
       ? deps.store.listChatHistory(projectPath, limit, cursor)

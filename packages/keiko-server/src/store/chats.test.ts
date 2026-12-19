@@ -156,11 +156,50 @@ describe("project path separators", () => {
 });
 
 describe("listChats — limited page window", () => {
+  it("bounds history at the store even when the caller skips HTTP validation", () => {
+    expect(() => {
+      Reflect.apply(store.listChatHistory, store, [proj, undefined, 1]);
+    }).toThrow(UiStoreError);
+    for (const limit of [0, -1, 0.5, 201]) {
+      expect(() => store.listChatHistory(proj, limit)).toThrow(UiStoreError);
+    }
+    for (const cursor of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => store.listChatHistory(proj, 1, cursor)).toThrow(UiStoreError);
+    }
+  });
+
+  it("seeks only ordinary chats of the selected project, including after an update", () => {
+    const other = join(tmp, "another");
+    mkdirSync(other);
+    store.createProject(other);
+    const oldest = store.createChat(proj, "First", "m1");
+    store.createChat(other, "Elsewhere", "m1");
+    const latest = store.createChat(proj, "Second", "m1");
+    const history = store.codingHistory;
+    if (history === undefined) throw new Error("Missing coding history");
+    history.create({
+      projectPath: proj,
+      title: "Coding task",
+      modelId: "m1",
+      workspaceId: "ws_parser",
+      taskId: "task_parser",
+      branch: "keiko/task/parser",
+      operatorDigest: "a".repeat(64),
+    });
+    store.updateChat(oldest.id, { title: "Now recent" });
+    expect(store.listChats(proj, 1)[0]?.id).toBe(oldest.id);
+    const page = store.listChatHistory(proj, 1);
+    expect(page.chats.map((chat) => chat.id)).toEqual([latest.id]);
+    const earlier = store.listChatHistory(proj, 1, Number(page.nextCursor));
+    expect(earlier.chats.map((chat) => chat.id)).toEqual([oldest.id]);
+    expect(earlier.nextCursor).toBeUndefined();
+  });
+
   it("rejects a page boundary without a limit instead of listing all chats", () => {
     const chat = store.createChat(proj, "Boundary", "m1");
-    expect(() => Reflect.apply(store.listChats, store, [proj, undefined, { id: chat.id }])).toThrow(
-      UiStoreError,
-    );
+    expect(() => {
+      Reflect.apply(store.listChats, store, [proj, undefined, { id: chat.id }]);
+    }).toThrow(UiStoreError);
   });
 
   it("returns the most recently updated chats, not the oldest", () => {

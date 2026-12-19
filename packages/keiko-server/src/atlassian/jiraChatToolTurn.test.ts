@@ -5226,7 +5226,7 @@ it.each([false, true])(
         : answer;
     };
     const model: ModelPort = { call, callStream: (...args) => syntheticStream(call(...args)) };
-    const deps = { ...f.deps, modelPortFactory: () => model };
+    const deps = { ...f.deps, modelPortFactory: (): ModelPort => model };
     const response = mockResponse({ captureBody: true });
     const ctx = { ...sendContext(f, "truncated-synthesis"), res: response.res };
     const result = stream

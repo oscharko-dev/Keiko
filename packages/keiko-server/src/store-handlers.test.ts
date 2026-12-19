@@ -2875,7 +2875,7 @@ describe("GET /api/chats", () => {
     store.createChat(projDir, "Inserted between pages", "m1");
     const older = await browser.fetch(url(`${path}&cursor=${page.nextCursor}`));
     expect(older.status).toBe(200);
-    const final = await older.json();
+    const final: unknown = await older.json();
     expect(final).toMatchObject({
       chats: [{ id: second.id }, { id: first.id, title: "Now recent" }],
     });
@@ -2946,7 +2946,10 @@ describe("GET /api/chats", () => {
     for (let i = 0; i < DEFAULT_CHAT_LIST_PAGE; i++)
       store.createChat(projDir, `Recent ${String(i)}`, "m1");
     const path = `/api/chats?projectPath=${encodeURIComponent(projDir)}&history=1`;
-    type Page = { chats: { id: string; status?: string }[]; nextCursor?: string };
+    interface Page {
+      chats: { id: string; status?: string }[];
+      nextCursor?: string;
+    }
     const list = async (suffix: string): Promise<Page> => {
       const result = await browser.fetch(url(path + suffix));
       expect(result.status).toBe(200);
