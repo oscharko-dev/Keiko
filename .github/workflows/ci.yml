@@ -2215,6 +2215,15 @@ jobs:
       - name: Performance evidence freshness + budget gate
         if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
         run: npm run check:perf-evidence
+      # Owner decision 2026-12-18 (#4808 follow-up): every check that otherwise first runs in the
+      # release path (`prepack`) is judged on the release-cut pull request, the one that changes the
+      # root package version, and fails there on the same checks the release runs. Other pull requests run
+      # the same deterministic checks for a warning only, so evidence is renewed before the cut.
+      - name: Release-only checks (blocking on the release-cut pull request)
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          KEIKO_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/check-release-pr-evidence.mjs
       # Upload only metric documents that passed the redaction-closing schema and canonical-byte
       # gate above. Raw traces can contain workspace fixture text and remain outside this boundary.
       - name: Upload redacted performance evidence

@@ -34,6 +34,7 @@ import {
   type EvidenceStore,
 } from "@oscharko-dev/keiko-evidence";
 import { probeVerifiedGatewayConfig } from "./_support.js";
+import { selectEmbeddingModelId } from "./local-knowledge-handlers.js";
 
 function ctx(path: string, params: Record<string, string> = {}): RouteContext {
   return {
@@ -203,6 +204,44 @@ describe("GET /api/config", () => {
 });
 
 describe("GET /api/models", () => {
+  // #4821: Settings → Models names the one embedding model in use. The expectation comes from the
+  // resolver every pod, search and memory path binds, never a restated preference order.
+  it("names the embedding model the shared resolver binds, and none without one", () => {
+    const [chat] = SAMPLE_CONFIG.capabilities ?? [];
+    const [chatProvider] = SAMPLE_CONFIG.providers;
+    if (chat === undefined || chatProvider === undefined) throw new Error("fixture changed");
+    type Capability = NonNullable<GatewayConfig["capabilities"]>[number];
+    type Provider = GatewayConfig["providers"][number];
+    const embeddingCapability = (id: string, costClass: "low" | "medium"): Capability => ({
+      ...chat,
+      id,
+      kind: "embedding",
+      toolCalling: false,
+      structuredOutput: false,
+      streaming: false,
+      costClass,
+    });
+    const provider = (modelId: string): Provider => ({ ...chatProvider, modelId });
+    const withEmbeddings: GatewayConfig = {
+      ...SAMPLE_CONFIG,
+      providers: [chatProvider, provider("embed-medium"), provider("embed-low")],
+      capabilities: [
+        chat,
+        embeddingCapability("embed-medium", "medium"),
+        embeddingCapability("embed-low", "low"),
+      ],
+    };
+    const expected = selectEmbeddingModelId(withEmbeddings);
+    expect(expected).toBeDefined();
+    const body = handleModels(ctx("/api/models"), depsWith({ config: withEmbeddings }))
+      .body as Record<string, unknown>;
+    expect(body).toHaveProperty("embeddingModelId", expected);
+
+    const chatOnly = handleModels(ctx("/api/models"), depsWith({ config: SAMPLE_CONFIG }))
+      .body as Record<string, unknown>;
+    expect(chatOnly).not.toHaveProperty("embeddingModelId");
+  });
+
   it("retains checked readiness while a reload returns its local catalog synchronously", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-10-08T12:00:00.000Z"));

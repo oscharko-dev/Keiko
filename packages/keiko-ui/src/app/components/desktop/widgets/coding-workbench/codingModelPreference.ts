@@ -1,19 +1,38 @@
+import { useEffect, useSyncExternalStore } from "react";
 import type { ModelCapability } from "@oscharko-dev/keiko-contracts";
 import { CODING_WORKBENCH_RUNTIME_MODEL_ID_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import { fetchCodingModelChoice, saveCodingModelChoice } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 
 // #3873 live review: after a run with "gemma-4-31b-it" the composer fell back to the first offered
-// model ("gpt-5.4") on the next visit. The coding model now persists the way the run authority does
-// (ADR-0124 D2, ADR-0163 D7): only an explicit human choice is saved — never the default the
-// Workbench elects by itself — and a saved choice is honoured only while the gateway still offers
-// it; otherwise the current default stands. The run authority lives in the server's memory autonomy
-// policy (`/api/memory/autonomy-policy`), whose wire carries the requested mode alone, so until that
-// policy also carries a coding model the choice is kept per installation in this browser, like the
-// operator's other preferences (`keiko.theme`, `keiko.locale`).
+// model ("gpt-5.4") on the next visit. Only an explicit human choice is saved, never the default the
+// Workbench elects by itself, and a saved choice is honoured only while the gateway still offers
+// it; otherwise the current default stands.
+//
+// #4849 (owner decision 2026-12-18): the choice lives on the server
+// (`/api/coding-workbench/model-choice`), so another browser, another port or a cleared profile
+// still offers it; only a new installation forgets it. A choice an older Keiko kept in this
+// browser's storage is handed to the server once and then removed here.
 export const CODING_MODEL_STORAGE_KEY = "keiko.codingWorkbench.model";
 
-type PreferenceOperation = "read" | "write";
+type PreferenceOperation = "read" | "write" | "migrate";
+
+export interface SavedCodingModelState {
+  /** False until the server answered (or could not): no default is elected before that. */
+  readonly loaded: boolean;
+  readonly modelId: string | null;
+}
+
+const UNLOADED: SavedCodingModelState = { loaded: false, modelId: null };
+let current: SavedCodingModelState = UNLOADED;
+let loading: Promise<void> | null = null;
+const listeners = new Set<() => void>();
+
+function publish(next: SavedCodingModelState): void {
+  current = next;
+  for (const listener of listeners) listener();
+}
 
 function reportPreferenceFailure(operation: PreferenceOperation, error: unknown): void {
   reportClientDiagnostic(`[keiko] coding workbench model preference ${operation} failed`, {
@@ -31,38 +50,122 @@ function hasControlCharacter(value: string): boolean {
   return false;
 }
 
-// Browser storage is outside Keiko's control: only a bounded, plain model identifier is accepted.
-function storedModelId(value: string | null): string | null {
+// Browser storage and the wire are outside Keiko's control: only a bounded, plain model
+// identifier is accepted.
+function plainModelId(value: string | null): string | null {
   if (value === null || value.length > CODING_WORKBENCH_RUNTIME_MODEL_ID_MAX_CHARS) return null;
   if (value.trim() !== value || value.length === 0 || hasControlCharacter(value)) return null;
   return value;
 }
 
-/** The coding model the operator chose last, or null when none was saved or storage is unusable. */
-export function savedCodingModel(): string | null {
+// The choice an older Keiko kept in this browser, or null.
+function legacyChoice(): string | null {
   if (typeof window === "undefined") return null;
   try {
-    return storedModelId(window.localStorage.getItem(CODING_MODEL_STORAGE_KEY));
+    return plainModelId(window.localStorage.getItem(CODING_MODEL_STORAGE_KEY));
   } catch (error) {
     reportPreferenceFailure("read", error);
     return null;
   }
 }
 
+function forgetLegacyChoice(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(CODING_MODEL_STORAGE_KEY);
+  } catch (error) {
+    reportPreferenceFailure("migrate", error);
+  }
+}
+
+// A browser choice reaches the server only when the server has none; it then leaves the browser.
+async function migrateLegacyChoice(serverChoice: string | null): Promise<string | null> {
+  const legacy = legacyChoice();
+  if (legacy === null) return serverChoice;
+  if (serverChoice !== null) {
+    forgetLegacyChoice();
+    return serverChoice;
+  }
+  try {
+    await saveCodingModelChoice(legacy);
+    forgetLegacyChoice();
+    return legacy;
+  } catch (error) {
+    // A model the server does not know stays in the browser until a later start can hand it over.
+    reportPreferenceFailure("migrate", error);
+    return null;
+  }
+}
+
+async function load(): Promise<void> {
+  let serverChoice: string | null;
+  try {
+    serverChoice = plainModelId(await fetchCodingModelChoice());
+  } catch (error) {
+    // An unreachable server is no proof that it has no choice: nothing is handed over now.
+    reportPreferenceFailure("read", error);
+    if (!current.loaded) publish({ loaded: true, modelId: null });
+    return;
+  }
+  // A pick made while the read was in flight is newer than both the server and the browser copy.
+  if (current.loaded) {
+    forgetLegacyChoice();
+    return;
+  }
+  const modelId = await migrateLegacyChoice(serverChoice);
+  publish({ loaded: true, modelId: current.loaded ? current.modelId : modelId });
+}
+
+/** Reads the saved choice from the server once per page; later calls share that read. */
+export function loadSavedCodingModel(): Promise<void> {
+  loading ??= load();
+  return loading;
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function snapshot(): SavedCodingModelState {
+  return current;
+}
+
+/** The saved choice as React state; the first use starts the one server read of this page. */
+export function useSavedCodingModel(): SavedCodingModelState {
+  const state = useSyncExternalStore(subscribe, snapshot, () => UNLOADED);
+  useEffect(() => {
+    void loadSavedCodingModel();
+  }, []);
+  return state;
+}
+
+/** The coding model the operator chose last, or null when none is known yet. */
+export function savedCodingModel(): string | null {
+  return current.modelId;
+}
+
 /** Saves an explicit human model choice. Never call it for a default the Workbench elected. */
 export function rememberCodingModel(modelId: string | null): void {
-  if (modelId === null || storedModelId(modelId) === null || typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(CODING_MODEL_STORAGE_KEY, modelId);
-  } catch (error) {
+  const accepted = plainModelId(modelId);
+  if (accepted === null) return;
+  publish({ loaded: true, modelId: accepted });
+  saveCodingModelChoice(accepted).catch((error: unknown) => {
     reportPreferenceFailure("write", error);
-  }
+  });
 }
 
 /** The saved model while the gateway still offers it; otherwise nothing, and the default stands. */
 export function offeredSavedCodingModel(
   models: readonly ModelCapability[],
+  saved: string | null = savedCodingModel(),
 ): ModelCapability | undefined {
-  const saved = savedCodingModel();
   return saved === null ? undefined : models.find((model) => model.id === saved);
+}
+
+/** Test seam: forgets what this page loaded, so each test starts like a fresh page. */
+export function resetSavedCodingModelForTests(): void {
+  current = UNLOADED;
+  loading = null;
+  listeners.clear();
 }

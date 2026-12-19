@@ -50,21 +50,75 @@ describe("model speed trace", () => {
     expect(observeModelText(startModelSpeedTrace(0), 0, 100).firstTokenAt).toBeUndefined();
   });
 
-  it("names no rate in the first second after the first token", () => {
-    const trace = observeModelText(startModelSpeedTrace(0), 400, 1_000);
-    expect(rawTokensPerSecond(trace, 1_500)).toBeUndefined();
+  it("names no rate before two observed lengths after the first output lie two seconds apart", () => {
+    let trace = observeModelText(startModelSpeedTrace(0), 400, 1_000);
+    expect(rawTokensPerSecond(trace, 5_000)).toBeUndefined();
+    trace = observeModelText(trace, 440, 1_500);
+    trace = observeModelText(trace, 580, 3_400);
+    expect(rawTokensPerSecond(trace, 5_000)).toBeUndefined();
+    trace = observeModelText(trace, 600, 3_500);
+    expect(rawTokensPerSecond(trace, 3_500)).toBe(20);
     expect(rawTokensPerSecond(startModelSpeedTrace(0), 5_000)).toBeUndefined();
   });
 
-  it("measures a steady stream close to its real rate", () => {
+  it("measures a steady stream at its real rate", () => {
     const trace = stream(startModelSpeedTrace(0), 30, 2_000, 10_000);
-    expect(rawTokensPerSecond(trace, 10_000)).toBeGreaterThan(27);
-    expect(rawTokensPerSecond(trace, 10_000)).toBeLessThan(33);
+    expect(rawTokensPerSecond(trace, 10_000)).toBeCloseTo(30, 6);
   });
 
-  it("falls towards zero while the stream stalls", () => {
+  // Audit 2026-12-18: the rate ran to the clock while the newest text arrived up to half a second
+  // earlier, so the gauge read 2.4 for a provider at 3 tok/s, 18 for one at exactly 20.
+  it("reads the real rate from the first reading on, whenever the clock ticks", () => {
+    for (const tokensPerSecond of [3, 10, 20, 40]) {
+      // Text arrives every 500 ms, the clock ticks out of phase with it.
+      let trace = startModelSpeedTrace(0);
+      for (let at = 1_030; at <= 4_030; at += 500) {
+        trace = observeModelText(trace, ((at - 1_030) / 1000 + 0.5) * tokensPerSecond * 4, at);
+      }
+      expect(rawTokensPerSecond(trace, 4_990)).toBeCloseTo(tokensPerSecond, 6);
+    }
+  });
+
+  // Audit 2026-12-18, measured in the real Chat against a provider streaming 40 characters a
+  // second: the first output is written at once (10 at 1,575 ms), every later count a slice behind
+  // its text on the 500 ms interval. Measured from the first output, the gauge read 7.5, not 10.
+  it("does not measure from the first output, which arrives out of step with later counts", () => {
+    const frames: readonly (readonly [number, number])[] = [
+      [1_575, 10],
+      [2_077, 28],
+      [2_577, 40],
+      [3_080, 60],
+      [3_578, 80],
+      [4_077, 100],
+      [4_578, 120],
+      [5_077, 140],
+      [5_577, 160],
+      [6_078, 180],
+      [6_578, 200],
+      [7_080, 220],
+      [7_579, 240],
+      [8_080, 260],
+    ];
+    let trace = startModelSpeedTrace(0);
+    const readings: number[] = [];
+    for (const [at, chars] of frames) {
+      trace = observeModelText(trace, chars, at);
+      const rate = rawTokensPerSecond(trace, at);
+      if (rate !== undefined) readings.push(rate);
+    }
+    // The first reading is within a tenth of the truth, every reading once the window is full exact.
+    expect(readings[0]).toBeGreaterThanOrEqual(9);
+    expect(readings.at(-1)).toBeCloseTo(10, 1);
+    for (const rate of readings) expect(rate).toBeLessThanOrEqual(10.01);
+  });
+
+  // Supersedes the pin "falls towards zero while the stream stalls" (audit 2026-12-18): a pause is
+  // no slow model, so the rate no longer sinks with the clock; `tickModelSpeed` holds the shown rate
+  // still during a pause ("holds the shown rate still while the text pauses" below).
+  it("never lowers the rate while the stream pauses or after it ended", () => {
     const trace = stream(startModelSpeedTrace(0), 30, 0, 6_000);
-    expect(rawTokensPerSecond(trace, 20_000)).toBe(0);
+    expect(rawTokensPerSecond(trace, 20_000)).toBeCloseTo(30, 6);
+    expect(rawTokensPerSecond(trace, 5_000)).toBeUndefined();
   });
 
   it("eases a sudden change instead of jumping to it", () => {
@@ -80,10 +134,17 @@ describe("model speed trace", () => {
     expect(after).toBeGreaterThan(2);
   });
 
+  it("measures afresh after a pause instead of spreading the text over it", () => {
+    let trace = stream(startModelSpeedTrace(0), 30, 0, 3_000);
+    // A tool call: six seconds without text, then the model streams 10 tok/s.
+    trace = stream(trace, 10, 9_000, 12_000, trace.samples.at(-1)?.chars ?? 0);
+    expect(rawTokensPerSecond(trace, 12_000)).toBeCloseTo(10, 6);
+  });
+
   it("counts from a baseline of text already shown", () => {
     const trace = stream(startModelSpeedTrace(0, 8_000), 3, 0, 6_000, 8_000);
     expect(trace.firstTokenAt).toBe(0);
-    expect(rawTokensPerSecond(trace, 6_000)).toBeLessThan(4);
+    expect(rawTokensPerSecond(trace, 6_000)).toBeCloseTo(3, 6);
     expect(observeModelText(startModelSpeedTrace(0, 100), 100, 50).firstTokenAt).toBeUndefined();
   });
 
@@ -91,8 +152,10 @@ describe("model speed trace", () => {
     let trace = observeModelText(startModelSpeedTrace(0), 4_000, 1_000);
     trace = observeModelText(trace, 4_004, 12_000);
     expect(trace.firstTokenAt).toBe(1_000);
-    // One token arrived after an eleven-second pause: a slow rate, not thousands per second.
-    expect(rawTokensPerSecond(trace, 13_000)).toBeLessThan(2);
+    // One token arrived after an eleven-second pause: no rate yet, never thousands per second.
+    expect(rawTokensPerSecond(trace, 13_000)).toBeUndefined();
+    trace = observeModelText(trace, 4_044, 14_000);
+    expect(rawTokensPerSecond(trace, 14_000)).toBeCloseTo(5, 6);
   });
 
   it("holds the shown rate still while the text pauses", () => {
@@ -120,14 +183,14 @@ describe("modelSpeedLevel", () => {
   });
 
   it("keeps a shown level until the rate is clearly past the threshold", () => {
-    expect(modelSpeedLevel(19, thresholds, "fast")).toBe("fast");
-    expect(modelSpeedLevel(18, thresholds, "fast")).toBe("moderate");
-    expect(modelSpeedLevel(21, thresholds, "moderate")).toBe("moderate");
-    expect(modelSpeedLevel(22.5, thresholds, "moderate")).toBe("fast");
+    expect(modelSpeedLevel(19.2, thresholds, "fast")).toBe("fast");
+    expect(modelSpeedLevel(18.9, thresholds, "fast")).toBe("moderate");
+    expect(modelSpeedLevel(20.9, thresholds, "moderate")).toBe("moderate");
+    expect(modelSpeedLevel(21, thresholds, "moderate")).toBe("fast");
     expect(modelSpeedLevel(5.2, thresholds, "slow")).toBe("slow");
-    expect(modelSpeedLevel(5.6, thresholds, "slow")).toBe("moderate");
+    expect(modelSpeedLevel(5.3, thresholds, "slow")).toBe("moderate");
     expect(modelSpeedLevel(4.8, thresholds, "moderate")).toBe("moderate");
-    expect(modelSpeedLevel(4.4, thresholds, "moderate")).toBe("slow");
+    expect(modelSpeedLevel(4.7, thresholds, "moderate")).toBe("slow");
   });
 
   it("does not blink for a rate hovering around a threshold", () => {

@@ -23,7 +23,7 @@ import { githubFailureMessage } from "../panels/githubFailureMessage";
 import { useSettingsTranslate } from "../panels/settings-i18n";
 import { verifyStatusTone } from "./connector-labels";
 import { repositoryLabel } from "./GitHubRepositoryPicker";
-import { PodActionsMenu, type PodMenuItem } from "./PodActionsMenu";
+import { ActionsMenu, type ActionsMenuItem } from "../shared/ActionsMenu";
 import { TextField } from "./TextField";
 import {
   useGitHubPodCard,
@@ -143,7 +143,7 @@ function tokenItem(
   state: GitHubPodState,
   rotation: GitHubPodView["rotation"],
   t: ReturnType<typeof useOptionalWidgetTranslate>,
-): PodMenuItem | undefined {
+): ActionsMenuItem | undefined {
   if (rotation !== undefined && rotation.moved > 0)
     return { key: "end", label: t("githubPods.endReplacement"), onSelect: ctrl.end };
   if (state !== "ready" && state !== "update") return undefined;
@@ -160,9 +160,9 @@ function useMenuItems(
   onEdit: () => void,
   connected: boolean,
   rotation: GitHubPodView["rotation"],
-): PodMenuItem[] {
+): ActionsMenuItem[] {
   const t = useOptionalWidgetTranslate();
-  const items: PodMenuItem[] = [];
+  const items: ActionsMenuItem[] = [];
   if (connected && state === "ready") {
     items.push({
       key: "verify",
@@ -238,7 +238,7 @@ function PodActions({
           {t(repair.label)}
         </button>
       )}
-      <PodActionsMenu
+      <ActionsMenu
         label={t("atlassianConnectors.live.more", { name: pod.displayName })}
         items={items}
         disabled={ctrl.busy}

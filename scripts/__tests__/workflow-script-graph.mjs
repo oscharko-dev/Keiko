@@ -30,7 +30,7 @@ export function rootPackageScripts(root = process.cwd()) {
   return JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts ?? {};
 }
 
-export function repositoryScriptsIn(command, scripts = rootPackageScripts()) {
+function repositoryScriptsIn(command, scripts = rootPackageScripts()) {
   const found = [...String(command).matchAll(/\bnode ((?:scripts|native)\/[\w./-]+\.mjs)/gu)].map(
     (match) => match[1],
   );

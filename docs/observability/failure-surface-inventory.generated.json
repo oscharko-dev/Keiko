@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "7b688d7edd292cf76c7f38623037ec76b775a846c5217adf8b506edbe231d36d"
+    "catalogDigest": "7958fd8eb1a9af5d8d31a68b0bfc8caa33c5582efe55c3d41220c982d2dfed10"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 838,
-    "proofCount": 864,
-    "resolvedProofCount": 864,
+    "operationCount": 839,
+    "proofCount": 865,
+    "resolvedProofCount": 865,
     "failureClassCount": 449,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -361,6 +361,7 @@
         "gateway.instance.reused",
         "gateway.instance.unavailable",
         "gateway.log.sink-failed",
+        "gateway.model-choice.persistence",
         "gateway.prompt.admission",
         "gateway.prompt.admission-failed",
         "gateway.prompt.counter-cooldown",
@@ -2693,6 +2694,7 @@
     "gateway.log.sink-failed.emitted-line": [
       "packages/keiko-model-gateway/src/observability.test.ts"
     ],
+    "gateway.model-choice.persistence.line": ["packages/keiko-server/src/model-choice.test.ts"],
     "gateway.prompt.admission.bounds": [
       "packages/keiko-model-gateway/src/gateway-prompt-admission.test.ts",
       "packages/keiko-model-gateway/src/gateway.test.ts",

@@ -3,7 +3,7 @@ import type { ChatSessionCatalog } from "../../context/ChatSessionContext";
 import { useModelActivation, type ModelActivation } from "@/lib/useModelActivation";
 import { catalogVerdicts, classifySetup, type SetupCondition } from "@/lib/setup-condition";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
-import { savedCodingModel } from "./codingModelPreference";
+import { useSavedCodingModel } from "./codingModelPreference";
 import { visibleAlert } from "./codingWorkbenchLabels";
 import {
   configuredCatalogModels,
@@ -44,10 +44,11 @@ export function useWorkbenchModelNotice(input: {
 }): WorkbenchModelNotice {
   const { state, t } = input;
   const modelActivation = useModelActivation("coding-workbench");
+  const saved = useSavedCodingModel();
   const modelReadiness = workbenchModelReadiness({
     state,
     models: configuredCatalogModels(input.catalog),
-    savedModelId: savedCodingModel(),
+    savedModelId: saved.modelId,
     activation: modelActivation.state,
   });
   const setup = classifySetup({

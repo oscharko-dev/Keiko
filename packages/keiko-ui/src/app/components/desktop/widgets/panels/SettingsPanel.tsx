@@ -1,45 +1,21 @@
 "use client";
 
-import { formatClockTime } from "@/lib/format";
 import dynamic from "next/dynamic";
 const McpSettingsPanel = dynamic(() =>
   import("./McpSettingsPanel").then((module) => module.McpSettingsPanel),
 );
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import type { GatewayVerificationState } from "@oscharko-dev/keiko-contracts";
+import { VOICE_PERSONAS } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import {
-  gatewayVerificationContradictsReadiness,
-  gatewayVerificationFromProbeOutcome,
-  UNVERIFIED_GATEWAY,
-} from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
-import {
-  isCompleteRealtimeVoiceCapability,
-  VOICE_PERSONAS,
-} from "@oscharko-dev/keiko-contracts/runtime/gateway";
-import {
-  applyGatewayVerifiedCapabilities,
   deactivateChatModel,
   fetchConfig,
   fetchModels,
   resetModelRequestCache,
   runGatewayReadiness,
-  type VerifiedGatewayCapabilityFields,
 } from "@/lib/api";
-import { copyTextToClipboard } from "@/lib/clipboard";
-import {
-  LOCALE_LABELS,
-  translate,
-  type I18nTranslate as GlobalI18nTranslate,
-  useLocale,
-  useSetLocale,
-  useTranslate as useGlobalTranslate,
-} from "@/lib/i18n";
-import {
-  useSettingsTranslate as useTranslate,
-  type I18nTranslate,
-  type SettingsMessageKey,
-} from "./settings-i18n";
+import { LOCALE_LABELS, useLocale, useSetLocale } from "@/lib/i18n";
+import { useSettingsTranslate as useTranslate, type I18nTranslate } from "./settings-i18n";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { DynamicChunkLoadFailure } from "../../DynamicChunkLoadFailure";
 import { DebuggingSettings } from "./DebuggingSettings";
@@ -48,22 +24,9 @@ import { ManagedLanguageSettings } from "./ManagedLanguageSettings";
 import { AutonomySettings } from "./AutonomySettings";
 import { BrowserApprovalSettings } from "../../browser/BrowserApprovalSettings";
 import { OPEN_EDITOR_SETTINGS_EVENT } from "./settingsPanelEvents";
-import type {
-  ConversationIneligibilityReason,
-  GatewayReadinessProbeResult,
-  GatewayReadinessReport,
-  ModelCapability,
-  SafeGatewayConfig,
-  VoicePersona,
-} from "@/lib/types";
-import {
-  describeVoiceProviderAvailability,
-  explainConversationIneligibility,
-  isConfiguredVoiceProvider,
-  isConversationEligibleModel,
-} from "@/lib/types";
+import type { ModelCapability, SafeGatewayConfig, VoicePersona } from "@/lib/types";
+import { describeVoiceProviderAvailability } from "@/lib/types";
 import { Icons } from "../../Icons";
-import styles from "./SettingsPanel.module.css";
 
 import KeikoSelect from "../../KeikoSelect";
 import { personaLabel } from "../../VoiceDialogMode";
@@ -81,7 +44,6 @@ import {
   consumePendingGatewaySetup,
   notifyGatewayConfigUpdated,
   notifyGatewayModelReadinessUpdated,
-  requestGatewaySetup,
 } from "../shared/gatewaySetupBus";
 import {
   WALLPAPER_ENABLED_EVENT,
@@ -110,9 +72,8 @@ import {
   readWorkspaceCameraSmoothness,
   readWorkspaceGridStrength,
 } from "../../workspace-appearance";
-import { NATIVE_BLOCK_STYLE } from "../../native-element-styles";
-import { useDialogTabTrap } from "../../hooks/useDialogTabTrap";
-import editorStyles from "./EditorSettingsPanel.module.css";
+import { ModelsTabContent } from "./ModelSettingsView";
+import { readinessErrorMessage, readinessResult, type ReadinessRunState } from "./modelReadiness";
 
 // The gateway setup dialog is reached only by an explicit gesture (`setupOpen`), exactly like the
 // shell's own gesture-only modals (ADR-0042 D3.6) — a static import here pulled the whole dialog
@@ -125,81 +86,11 @@ const GatewaySetupDialog = dynamic(
 );
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
-const CopyIcon = Icons.copy;
 const ActivityIcon = Icons.activity;
 const BrowserIcon = Icons.browser;
 const MicIcon = Icons.mic;
-const PlusIcon = Icons.plus;
-const CubeIcon = Icons.cube;
 
 const SettingsIcon = Icons.settings;
-
-function kindLabel(kind: ModelCapability["kind"]): string {
-  if (kind === "ocr-vision") return "OCR";
-  return kind;
-}
-
-// Issue #144 AC #3: returns the human-readable explanation for an
-// ineligibility reason. Pure function of the typed reason — never reads
-// model.baseUrl / model.apiKey / anything credential-shaped (those fields do
-// not exist on ModelCapability by design; this comment pins the invariant).
-function conversationIneligibilityLabel(
-  reason: ConversationIneligibilityReason,
-  t: I18nTranslate,
-): string {
-  if (reason === "embedding-only") return t("settings.models.ineligibleEmbedding");
-  if (reason === "ocr-vision-only") return t("settings.models.ineligibleOcr");
-  return t("settings.models.ineligibleGeneric");
-}
-
-function embeddingAvailabilityLabel(t: I18nTranslate): string {
-  return t("settings.models.embeddingAvailable");
-}
-
-// Issue #1557 (AC4, ADR-0094 D5): a content-free, human-readable description of a configured voice
-// provider's availability, so the model list presents it as available (with its voice capabilities
-// and the personas it offers) rather than a chat-ineligibility warning. Reads only enum/boolean
-// fields — never a base URL, credential, or provider voice id.
-function voiceProviderAvailabilityLabel(model: ModelCapability, t: I18nTranslate): string {
-  const availability = describeVoiceProviderAvailability(model);
-  const capabilities: string[] = [];
-  if (availability.speechToText)
-    capabilities.push(t("settings.models.voiceCapabilitySpeechToText"));
-  if (availability.speechOutput)
-    capabilities.push(t("settings.models.voiceCapabilitySpeechOutput"));
-  if (availability.realtimeVoice) {
-    capabilities.push(t("settings.models.voiceCapabilityRealtimeDialogue"));
-  }
-  const capabilityText =
-    capabilities.length > 0 ? capabilities.join(", ") : t("settings.models.voiceCapabilityVoice");
-  const personaText =
-    availability.personas.length > 0
-      ? t("settings.models.voicePersonas", { personas: availability.personas.join(", ") })
-      : "";
-  return t("settings.models.voiceProviderAvailable", {
-    capabilities: capabilityText,
-    personas: personaText,
-  });
-}
-
-// Short visible badge copy for a configured voice provider (the long form stays in aria-label/title).
-function voiceProviderShortLabel(model: ModelCapability, t: I18nTranslate): string {
-  const availability = describeVoiceProviderAvailability(model);
-  if (availability.realtimeVoice) return t("settings.models.voiceCapabilityRealtimeDialogue");
-  if (availability.speechOutput) return t("settings.models.voiceCapabilitySpeechOutput");
-  if (availability.speechToText) return t("settings.models.voiceCapabilitySpeechToText");
-  return t("settings.models.voiceCapabilityVoice");
-}
-
-function voiceSetupIssue(model: ModelCapability): SettingsMessageKey | undefined {
-  if (model.supportsSpeechOutput === true && (model.supportedVoicePersonas?.length ?? 0) === 0) {
-    return "settings.models.voiceNeedsOutputVoice";
-  }
-  if (model.supportsRealtimeVoice === true && !isCompleteRealtimeVoiceCapability(model)) {
-    return "settings.models.voiceNeedsRealtimeTranscription";
-  }
-  return undefined;
-}
 
 function voicePersonasFromModels(models: readonly ModelCapability[]): readonly VoicePersona[] {
   const present = new Set<VoicePersona>();
@@ -210,183 +101,6 @@ function voicePersonasFromModels(models: readonly ModelCapability[]): readonly V
   }
   return VOICE_PERSONAS.filter((persona) => present.has(persona));
 }
-
-// uiux-fix C359/C057: short visible badge copy — the long form stays in
-// aria-label/title so the model list does not read like a transport warning.
-function conversationIneligibilityShortLabel(
-  reason: ConversationIneligibilityReason,
-  t: I18nTranslate,
-): string {
-  if (reason === "ocr-vision-only") return t("settings.models.ineligibleShortOcr");
-  return t("settings.models.ineligibleShortGeneric");
-}
-
-type ReadinessRunState =
-  | { readonly status: "idle" }
-  | {
-      readonly status: "running";
-      readonly deep: boolean;
-      readonly previous?: ReadinessResultState | undefined;
-    }
-  | { readonly status: "done"; readonly report: GatewayReadinessReport }
-  | {
-      readonly status: "error";
-      readonly message: string;
-      /** The server deactivated the model but could not update its record: Deactivate retries it. */
-      readonly deactivationPending?: true;
-    };
-
-type ReadinessResultState = Extract<ReadinessRunState, { readonly status: "done" | "error" }>;
-
-function readinessResult(
-  readiness: ReadinessRunState | undefined,
-): ReadinessResultState | undefined {
-  if (readiness?.status === "running") return readiness.previous;
-  return readiness?.status === "done" || readiness?.status === "error" ? readiness : undefined;
-}
-
-function serverReadinessFallback(
-  readiness: ReadinessRunState | undefined,
-  conversationReady: boolean | undefined,
-): boolean | undefined {
-  return readinessResult(readiness) === undefined ? conversationReady : undefined;
-}
-
-function chatReadinessPassed(
-  readiness: ReadinessRunState | undefined,
-  conversationReady?: boolean,
-): boolean {
-  const result = readinessResult(readiness);
-  if (result?.status === "done") {
-    return result.report.probes.some((probe) => probe.name === "chat" && probe.status === "passed");
-  }
-  return serverReadinessFallback(readiness, conversationReady) === true;
-}
-
-function chatReadinessFailed(
-  readiness: ReadinessRunState | undefined,
-  conversationReady?: boolean,
-): boolean {
-  const result = readinessResult(readiness);
-  if (result?.status === "error") return true;
-  if (result?.status === "done") {
-    return !result.report.probes.some(
-      (probe) => probe.name === "chat" && probe.status === "passed",
-    );
-  }
-  return serverReadinessFallback(readiness, conversationReady) === false;
-}
-
-function conversationBadgePresentation(
-  readiness: ReadinessRunState | undefined,
-  conversationReady: boolean | undefined,
-  t: I18nTranslate,
-): { readonly className: string; readonly label: string } {
-  if (chatReadinessFailed(readiness, conversationReady)) {
-    return { className: "ml-elig-no", label: t("settings.models.modelProbeFailed") };
-  }
-  if (chatReadinessPassed(readiness, conversationReady)) {
-    return { className: "ml-elig-ok", label: t("settings.models.eligibilityOk") };
-  }
-  return { className: "ml-type", label: t("settings.models.modelNotVerified") };
-}
-
-function VoiceEligibilityBadge({
-  model,
-  t,
-}: {
-  readonly model: ModelCapability;
-  readonly t: I18nTranslate;
-}): ReactNode {
-  const issue = voiceSetupIssue(model);
-  if (issue !== undefined) {
-    const issueLabel = t(issue);
-    return (
-      <output
-        className={`ml-elig ${styles.cmpVoiceSetupBadge}`}
-        data-testid="voice-elig-setup"
-        title={issueLabel}
-      >
-        {issueLabel}
-      </output>
-    );
-  }
-  const label = voiceProviderAvailabilityLabel(model, t);
-  return (
-    <output
-      className="ml-elig ml-elig-voice"
-      data-testid="voice-elig-ok"
-      aria-label={t("settings.models.eligibilityPrefix", { label })}
-      title={label}
-    >
-      {t("settings.models.voiceProviderBadge", { label: voiceProviderShortLabel(model, t) })}
-    </output>
-  );
-}
-
-function EligibleChatBadge({
-  model,
-  readiness,
-  t,
-}: {
-  readonly model: ModelCapability;
-  readonly readiness: ReadinessRunState | undefined;
-  readonly t: I18nTranslate;
-}): ReactNode {
-  const presentation = conversationBadgePresentation(readiness, model.conversationReady, t);
-  return (
-    <output
-      className={`ml-elig ${presentation.className}`}
-      data-testid="conv-elig-ok"
-      aria-label={t("settings.models.eligibilityPrefix", { label: presentation.label })}
-    >
-      {presentation.label}
-    </output>
-  );
-}
-
-function ConversationEligibilityBadge({
-  model,
-  readiness,
-}: {
-  readonly model: ModelCapability;
-  readonly readiness: ReadinessRunState | undefined;
-}): ReactNode {
-  const t = useTranslate();
-  const reason = explainConversationIneligibility(model);
-  if (isConfiguredVoiceProvider(model)) return <VoiceEligibilityBadge model={model} t={t} />;
-  if (reason === undefined) {
-    return <EligibleChatBadge model={model} readiness={readiness} t={t} />;
-  }
-  if (reason === "embedding-only") {
-    const label = embeddingAvailabilityLabel(t);
-    return (
-      <output
-        className="ml-elig ml-elig-embed"
-        data-testid="embedding-elig-ok"
-        aria-label={t("settings.models.eligibilityPrefix", { label })}
-        title={label}
-      >
-        {t("settings.models.embeddingLabel")}
-      </output>
-    );
-  }
-  const label = conversationIneligibilityLabel(reason, t);
-  return (
-    <output
-      className="ml-elig ml-elig-no"
-      data-testid="conv-elig-no"
-      aria-label={t("settings.models.eligibilityPrefix", { label })}
-      title={label}
-    >
-      {t("settings.models.notSelectable", {
-        reason: conversationIneligibilityShortLabel(reason, t),
-      })}
-    </output>
-  );
-}
-
-type ReportCopyState = "idle" | "copied" | "failed";
 
 /**
  * F-02 (review of #2847): a readiness run is live evidence about ONE gateway configuration, so the
@@ -464,711 +178,9 @@ function invalidateServerReadinessObservations(
   );
 }
 
-function isDeactivationPending(readiness: ReadinessRunState | undefined): boolean {
-  return readiness?.status === "error" && readiness.deactivationPending === true;
-}
-
 function isRecordFailure(error: unknown): boolean {
   return (
     typeof error === "object" && error !== null && "code" in error && error.code === "RECORD_FAILED"
-  );
-}
-
-function readinessErrorMessage(error: unknown, t: I18nTranslate): string {
-  if (error instanceof Error && error.message.trim().length > 0) {
-    return error.message;
-  }
-  return t("settings.models.readinessError");
-}
-
-function capabilityLine(report: GatewayReadinessReport): string {
-  const capabilities = report.verifiedCapabilities;
-  const values = [
-    ["streaming", capabilities.streaming],
-    ["toolCalling", capabilities.toolCalling],
-    ["structuredOutput", capabilities.structuredOutput],
-    ["reasoningOutput", capabilities.reasoningOutput],
-    ["imageInput", capabilities.imageInput],
-    ["documentInput", capabilities.documentInput],
-  ] as const;
-  const rendered = values.map(([name, enabled]) => `${name}=${enabled === true ? "yes" : "no"}`);
-  if (capabilities.testedContextTokens !== undefined) {
-    rendered.push(`testedContextTokens=${capabilities.testedContextTokens.toString()}`);
-  }
-  return rendered.join(", ");
-}
-
-function probeLine(probe: GatewayReadinessProbeResult): string {
-  const warning = probe.warning === undefined ? "" : ` Warning: ${probe.warning}`;
-  const model = probe.modelId === undefined ? "" : ` Probe model: ${probe.modelId}.`;
-  return `- ${probe.name}: ${probe.status} (${probe.latencyMs.toString()} ms) ${probe.evidence}${model}${warning}`;
-}
-
-function retrievalEmbeddingLines(
-  report: GatewayReadinessReport,
-  t: GlobalI18nTranslate,
-): readonly string[] {
-  const capabilities = report.verifiedCapabilities;
-  if (capabilities.embedding !== true) return [];
-  if (capabilities.embeddingModelId === undefined) {
-    return [t("settings.models.retrievalEmbeddingUnavailable")];
-  }
-  const dimensions = capabilities.embeddingDimensions;
-  const shape =
-    dimensions === undefined
-      ? ""
-      : t("settings.models.retrievalEmbeddingDimensions", { dimensions });
-  return [
-    t("settings.models.retrievalEmbeddingIdentity", {
-      modelId: capabilities.embeddingModelId,
-      shape,
-    }),
-  ];
-}
-
-const englishReadinessTranslate: GlobalI18nTranslate = (key, values): string =>
-  translate("en", key, values);
-
-export function formatGatewayReadinessReport(
-  report: GatewayReadinessReport,
-  t: GlobalI18nTranslate = englishReadinessTranslate,
-): string {
-  return [
-    "Keiko Gateway Readiness Report",
-    `Model: ${report.modelId}`,
-    `Checked at: ${report.checkedAt}`,
-    `Overall status: ${report.overallStatus}`,
-    `Verified capabilities: ${capabilityLine(report)}`,
-    ...retrievalEmbeddingLines(report, t),
-    "",
-    "Probes:",
-    ...report.probes.map(probeLine),
-    "",
-    "Raw JSON:",
-    JSON.stringify(report, null, 2),
-  ].join("\n");
-}
-
-function probePassed(report: GatewayReadinessReport, name: string): boolean {
-  return report.probes.some((probe) => probe.name === name && probe.status === "passed");
-}
-
-// The tool-calling check ends in one closed outcome (#4351); each has one plain sentence in the
-// person's language that says what it was and what to do next. The key is derived from the closed
-// value, so an outcome without a sentence does not compile and fails the catalog test.
-function toolCallingOutcomeOf(
-  report: GatewayReadinessReport,
-): GatewayReadinessProbeResult["toolCallingOutcome"] {
-  return report.probes.find((probe) => probe.name === "tool_calling")?.toolCallingOutcome;
-}
-
-function toolCallingNote(report: GatewayReadinessReport, t: I18nTranslate): string | undefined {
-  const outcome = toolCallingOutcomeOf(report);
-  return outcome === undefined ? undefined : t(`settings.models.toolOutcome.${outcome}`);
-}
-
-function firstActionableProbeMessage(report: GatewayReadinessReport): string | undefined {
-  // The tool-calling probe with a closed outcome is worded by `toolCallingNote`, in the person's
-  // language, not by the server's English evidence.
-  const issue = report.probes.find(
-    (probe) =>
-      probe.status !== "passed" &&
-      probe.status !== "skipped" &&
-      !(probe.name === "tool_calling" && probe.toolCallingOutcome !== undefined),
-  );
-  return issue?.warning ?? issue?.evidence;
-}
-
-type ObservableCapabilityField = keyof VerifiedGatewayCapabilityFields;
-
-interface CapabilityDisagreement {
-  readonly field: ObservableCapabilityField;
-  readonly configured: boolean | number;
-  readonly observed: boolean | number;
-}
-
-const BOOLEAN_CAPABILITY_PROBES = [
-  ["streaming", "streaming"],
-  ["toolCalling", "tool_calling"],
-  ["structuredOutput", "json_schema"],
-  ["supportsImageInput", "image_input"],
-  ["supportsDocumentInput", "document_input"],
-] as const satisfies readonly (readonly [
-  Exclude<ObservableCapabilityField, "contextWindow">,
-  string,
-])[];
-
-function observedProbeValue(
-  report: GatewayReadinessReport,
-  probeName: string,
-): boolean | undefined {
-  const probe = report.probes.find((candidate) => candidate.name === probeName);
-  if (probe?.status === "passed") return true;
-  return probe?.capabilityObservation;
-}
-
-function capabilityDisagreements(
-  model: ModelCapability,
-  report: GatewayReadinessReport,
-): readonly CapabilityDisagreement[] {
-  const disagreements: CapabilityDisagreement[] = [];
-  for (const [field, probe] of BOOLEAN_CAPABILITY_PROBES) {
-    const observed = observedProbeValue(report, probe);
-    const configured = model[field];
-    if (observed !== undefined && configured !== observed) {
-      disagreements.push({ field, configured, observed });
-    }
-  }
-  // The long-context probe proves a lower bound: offer it only when it RAISES the stored window.
-  // A gateway that declares no token limits leaves the 4,096 setup placeholder in place, and the
-  // Coding Workbench refuses any model under 32,000 (customer report on 1.1.0).
-  const testedContextTokens = report.verifiedCapabilities.testedContextTokens;
-  if (testedContextTokens !== undefined && testedContextTokens > model.contextWindow) {
-    disagreements.push({
-      field: "contextWindow",
-      configured: model.contextWindow,
-      observed: testedContextTokens,
-    });
-  }
-  return disagreements;
-}
-
-function capabilityFieldLabel(field: ObservableCapabilityField, t: I18nTranslate): string {
-  if (field === "contextWindow") return t("settings.models.capabilityContextWindow");
-  if (field === "toolCalling") return t("settings.models.capabilityTools");
-  if (field === "structuredOutput") return t("settings.models.capabilityJson");
-  if (field === "supportsImageInput") return t("settings.models.capabilityImage");
-  if (field === "supportsDocumentInput") return t("settings.models.capabilityPdf");
-  return t("settings.models.capabilityStreaming");
-}
-
-// Numbers follow the UI language, never the host's default locale (#4068: a de-DE Windows host
-// rendered "4.096" inside English copy).
-function displayCapabilityValue(value: boolean | number, t: I18nTranslate, locale: string): string {
-  if (typeof value === "number") return new Intl.NumberFormat(locale).format(value);
-  return value ? t("settings.models.yes") : t("settings.models.no");
-}
-
-function CapabilityApplyConfirmDialog({
-  onAccept,
-  onDecline,
-}: {
-  readonly onAccept: () => void;
-  readonly onDecline: () => void;
-}): ReactNode {
-  const t = useTranslate();
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const decline = useEffectEvent(onDecline);
-  useDialogTabTrap(dialogRef);
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
-    dialogRef.current?.focus();
-    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
-      if (event.key === "Escape") decline();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return (): void => {
-      document.removeEventListener("keydown", onKeyDown);
-      if (opener?.isConnected === true) opener.focus();
-    };
-  }, []);
-  return (
-    <div className={editorStyles.confirmBackdrop}>
-      <div
-        ref={dialogRef}
-        className={editorStyles.confirmDialog}
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="capability-apply-confirm-title"
-        aria-describedby="capability-apply-confirm-body"
-        tabIndex={-1}
-      >
-        <h4 className={editorStyles.confirmTitle} id="capability-apply-confirm-title">
-          {t("settings.models.applyVerifiedConfirmTitle")}
-        </h4>
-        <p className={editorStyles.confirmBody} id="capability-apply-confirm-body">
-          {t("settings.models.applyVerifiedConfirm")}
-        </p>
-        <div className={editorStyles.confirmActions}>
-          <button type="button" className={editorStyles.button} onClick={onDecline}>
-            {t("settings.models.applyVerifiedDecline")}
-          </button>
-          <button type="button" className={editorStyles.button} onClick={onAccept}>
-            {t("settings.models.applyVerifiedAccept")}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function CapabilityDisagreementActions({
-  model,
-  report,
-  observedGeneration,
-  onApplied,
-}: {
-  readonly model: ModelCapability;
-  readonly report: GatewayReadinessReport;
-  readonly observedGeneration: number;
-  readonly onApplied: (model: ModelCapability, observedGeneration: number) => void;
-}): ReactNode {
-  const t = useTranslate();
-  const locale = useLocale();
-  const [applying, setApplying] = useState(false);
-  const [applyError, setApplyError] = useState<string | undefined>();
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const disagreements = capabilityDisagreements(model, report);
-  if (disagreements.length === 0) return null;
-  const apply = async (): Promise<void> => {
-    setApplying(true);
-    setApplyError(undefined);
-    try {
-      const fields = Object.fromEntries(
-        disagreements.map(({ field, observed }) => [field, observed]),
-      ) as VerifiedGatewayCapabilityFields;
-      const response = await applyGatewayVerifiedCapabilities(model.id, fields);
-      onApplied(response.model, observedGeneration);
-    } catch (error) {
-      setApplyError(readinessErrorMessage(error, t));
-    } finally {
-      setApplying(false);
-    }
-  };
-  return (
-    <div className="ml-rwarn" data-testid="capability-disagreements">
-      <div>{t("settings.models.capabilityDisagreement")}</div>
-      {disagreements.map(({ field, configured, observed }) => (
-        <div className="mono" key={field}>
-          {t("settings.models.capabilityDifference", {
-            field: capabilityFieldLabel(field, t),
-            configured: displayCapabilityValue(configured, t, locale),
-            observed: displayCapabilityValue(observed, t, locale),
-          })}
-        </div>
-      ))}
-      <button
-        type="button"
-        className="ml-check secondary"
-        disabled={applying}
-        onClick={() => setConfirmOpen(true)}
-      >
-        {applying
-          ? t("settings.models.applyingVerified")
-          : t("settings.models.applyVerifiedValues")}
-      </button>
-      {applyError === undefined ? null : (
-        <div role="alert">
-          {t("settings.models.applyVerifiedFailed")} {applyError}
-        </div>
-      )}
-      {confirmOpen ? (
-        <CapabilityApplyConfirmDialog
-          onAccept={() => {
-            setConfirmOpen(false);
-            void apply();
-          }}
-          onDecline={() => setConfirmOpen(false)}
-        />
-      ) : null}
-    </div>
-  );
-}
-
-function ReadinessReportCopyButton({
-  report,
-}: {
-  readonly report: GatewayReadinessReport;
-}): ReactNode {
-  const t = useTranslate();
-  const globalT = useGlobalTranslate();
-  const [copyState, setCopyState] = useState<ReportCopyState>("idle");
-  const [status, setStatus] = useState("");
-
-  async function handleCopy(): Promise<void> {
-    try {
-      await copyTextToClipboard(formatGatewayReadinessReport(report, globalT));
-      setCopyState("copied");
-      setStatus(t("settings.models.reportCopied"));
-    } catch {
-      setCopyState("failed");
-      setStatus(t("settings.models.reportCopyFailed"));
-    }
-  }
-
-  return (
-    <>
-      <button
-        type="button"
-        className="ml-check secondary"
-        data-copied={copyState === "copied" ? "true" : "false"}
-        data-failed={copyState === "failed" ? "true" : "false"}
-        onClick={() => {
-          void handleCopy();
-        }}
-      >
-        <CopyIcon size={12} aria-hidden="true" />
-        {copyState === "copied" ? t("settings.models.copied") : t("settings.models.copyReport")}
-      </button>
-      {/* <output> already carries role=status; only the failure branch overrides it. role=alert
-          is implicitly assertive, so aria-live is dropped on that branch — the two together are
-          a conflicting live-region declaration that screen readers resolve inconsistently. */}
-      <output
-        className="ml-url mono"
-        role={copyState === "failed" ? "alert" : undefined}
-        aria-live={copyState === "failed" ? undefined : "polite"}
-      >
-        {status}
-      </output>
-    </>
-  );
-}
-
-// What Keiko learned about this deployment (#4351), shown so an operator can see it.
-function ReasoningOnToolTurnsNote({ model }: { readonly model: ModelCapability }): ReactNode {
-  const t = useTranslate();
-  if (model.reasoningOnToolTurns !== "detected") return null;
-  return <div className="ml-url mono">{t("settings.models.reasoningOnToolTurnsDetected")}</div>;
-}
-
-// The first probe issue and, for a model admitted with a limit, the closed tool-calling note.
-function ReadinessNotes({ report }: { readonly report: GatewayReadinessReport }): ReactNode {
-  const t = useTranslate();
-  const warning = firstActionableProbeMessage(report);
-  const toolNote = toolCallingNote(report, t);
-  const outcome = toolCallingOutcomeOf(report);
-  return (
-    <>
-      {warning === undefined ? null : <div className="ml-rwarn">{warning}</div>}
-      {toolNote === undefined ? null : (
-        <div className={outcome === "called-unforced" ? "ml-url mono" : "ml-rwarn"}>{toolNote}</div>
-      )}
-    </>
-  );
-}
-
-function ReadinessSummary({
-  model,
-  state,
-  observedGeneration,
-  onCapabilityApplied,
-}: {
-  readonly model: ModelCapability;
-  readonly state: ReadinessRunState | undefined;
-  readonly observedGeneration: number;
-  readonly onCapabilityApplied: (model: ModelCapability, observedGeneration: number) => void;
-}): ReactNode {
-  const t = useTranslate();
-  const locale = useLocale();
-  if (state === undefined || state.status === "idle") return null;
-  if (state.status === "running") {
-    return (
-      <output className="ml-readiness" style={NATIVE_BLOCK_STYLE}>
-        {t("settings.models.checkingReadiness", {
-          mode: state.deep
-            ? t("settings.models.readinessModeDeep")
-            : t("settings.models.readinessModeBasic"),
-        })}
-      </output>
-    );
-  }
-  if (state.status === "error") {
-    return (
-      <div className="ml-readiness ml-readiness-error" role="alert">
-        {state.message}
-      </div>
-    );
-  }
-  const report = state.report;
-  const workingToday = probePassed(report, "chat");
-  return (
-    <div className="ml-readiness">
-      <div className="ml-rrow">
-        <div className="ml-rsummary">
-          <div className="ml-rhead">
-            {/* The live region is the concise status line, not the summary subtree around it:
-                <output> is phrasing content and cannot wrap these blocks, and announcing every
-                badge on each re-check floods the reader. <output> already carries role=status;
-                only the failure branch overrides it (#2721). */}
-            <output
-              className={"ml-rstatus " + report.overallStatus}
-              role={report.overallStatus === "failed" ? "alert" : undefined}
-            >
-              {workingToday ? t("settings.models.workingToday") : t("settings.models.notVerified")}
-            </output>
-            <span className="ml-rtime mono">{formatClockTime(report.checkedAt, locale, true)}</span>
-          </div>
-          <div className="ml-rbadges" aria-label={t("settings.models.verifiedCapabilities")}>
-            {probePassed(report, "streaming") ? (
-              <span>{t("settings.models.capabilityStreaming")}</span>
-            ) : null}
-            {probePassed(report, "tool_calling") ? (
-              <span>{t("settings.models.capabilityTools")}</span>
-            ) : null}
-            {probePassed(report, "json_schema") ? (
-              <span>{t("settings.models.capabilityJson")}</span>
-            ) : null}
-            {probePassed(report, "reasoning") ? (
-              <span>{t("settings.models.capabilityReasoning")}</span>
-            ) : null}
-            {probePassed(report, "image_input") ? (
-              <span>{t("settings.models.capabilityImage")}</span>
-            ) : null}
-            {probePassed(report, "document_input") ? (
-              <span>{t("settings.models.capabilityPdf")}</span>
-            ) : null}
-            {report.verifiedCapabilities.testedContextTokens !== undefined ? (
-              <span>
-                {t("settings.models.contextTokensShort", {
-                  count: new Intl.NumberFormat(locale).format(
-                    report.verifiedCapabilities.testedContextTokens,
-                  ),
-                })}
-              </span>
-            ) : null}
-          </div>
-          <ReadinessNotes report={report} />
-          <CapabilityDisagreementActions
-            model={model}
-            report={report}
-            observedGeneration={observedGeneration}
-            onApplied={onCapabilityApplied}
-          />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// Chat models start inactive in every server process: the person activates each one here, and
-// that activation is the readiness check (ADR-0171 D2, amended 2026-11-16).
-function primaryReadinessLabel(
-  readiness: ReadinessRunState | undefined,
-  conversationReady: boolean | undefined,
-  t: I18nTranslate,
-): string {
-  if (readiness?.status === "running") return t("settings.models.activating");
-  return chatReadinessPassed(readiness, conversationReady)
-    ? t("settings.models.runReadiness")
-    : t("settings.models.activate");
-}
-
-function inactiveChatModelIds(
-  models: readonly ModelCapability[],
-  readiness: Record<string, ReadinessRunState>,
-): readonly string[] {
-  return models
-    .filter(
-      (model) =>
-        isConversationEligibleModel(model) &&
-        readiness[model.id]?.status !== "running" &&
-        !chatReadinessPassed(readiness[model.id], model.conversationReady),
-    )
-    .map((model) => model.id);
-}
-
-function ModelActivationBar({
-  models,
-  readiness,
-  onActivateAll,
-}: {
-  readonly models: readonly ModelCapability[];
-  readonly readiness: Record<string, ReadinessRunState>;
-  readonly onActivateAll: (modelIds: readonly string[]) => void;
-}): ReactNode {
-  const t = useTranslate();
-  if (!models.some((model) => isConversationEligibleModel(model))) return null;
-  const inactive = inactiveChatModelIds(models, readiness);
-  return (
-    <div className="set-sec-h" data-testid="model-activation-bar">
-      <div className="set-sec-d">{t("settings.models.activationHint")}</div>
-      {inactive.length > 1 ? (
-        <div className="set-sec-actions">
-          <button type="button" className="ml-check" onClick={() => onActivateAll(inactive)}>
-            <ActivityIcon size={13} />
-            {t("settings.models.activateAll")}
-          </button>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-// #2723 (S3358): the row status title was a nested ternary (conversationEligible ? … :
-// embeddingReady ? … : voiceReady ? … : …); extracted to a named if/else-if chain.
-function modelStatusTitle(
-  model: ModelCapability,
-  conversationEligible: boolean,
-  embeddingReady: boolean,
-  voiceReady: boolean,
-  readiness: ReadinessRunState | undefined,
-  t: I18nTranslate,
-): string {
-  if (conversationEligible && chatReadinessFailed(readiness, model.conversationReady)) {
-    return t("settings.models.statusProbeFailed");
-  }
-  if (conversationEligible && chatReadinessPassed(readiness, model.conversationReady)) {
-    return t("settings.models.statusConversationEligible");
-  }
-  if (conversationEligible) return t("settings.models.statusNotActivated");
-  if (embeddingReady) return t("settings.models.statusEmbedding");
-  const voiceIssue = voiceSetupIssue(model);
-  if (voiceReady && voiceIssue !== undefined) return t(voiceIssue);
-  if (voiceReady) return voiceProviderAvailabilityLabel(model, t);
-  return t("settings.models.statusNotSelectable");
-}
-
-function modelStatusClass(
-  model: ModelCapability,
-  conversationEligible: boolean,
-  embeddingReady: boolean,
-  voiceReady: boolean,
-  readiness: ReadinessRunState | undefined,
-): string {
-  if (conversationEligible && chatReadinessFailed(readiness, model.conversationReady))
-    return "error";
-  if (conversationEligible && chatReadinessPassed(readiness, model.conversationReady)) {
-    return "connected";
-  }
-  if (conversationEligible) return "untested";
-  if (voiceReady && voiceSetupIssue(model) !== undefined) return "ineligible";
-  return embeddingReady || voiceReady ? "connected" : "ineligible";
-}
-
-// The actions of a chat model's row. An activated model can be deactivated again: it then leaves the
-// Chat picker and is refused until it is activated anew (ADR-0171 D2, amended 2026-11-16).
-function ModelRowActions({
-  model,
-  readiness,
-  onRunReadiness,
-  onDeactivate,
-}: {
-  readonly model: ModelCapability;
-  readonly readiness: ReadinessRunState | undefined;
-  readonly onRunReadiness: (modelId: string, deep: boolean) => void;
-  readonly onDeactivate: (modelId: string) => void;
-}): ReactNode {
-  const t = useTranslate();
-  const running = readiness?.status === "running";
-  const activated = !running && chatReadinessPassed(readiness, model.conversationReady);
-  return (
-    <div className="ml-actions">
-      <button
-        type="button"
-        className="ml-check"
-        disabled={running}
-        onClick={() => onRunReadiness(model.id, false)}
-      >
-        <ActivityIcon size={13} />
-        {primaryReadinessLabel(readiness, model.conversationReady, t)}
-      </button>
-      <button
-        type="button"
-        className="ml-check secondary"
-        disabled={running}
-        onClick={() => onRunReadiness(model.id, true)}
-      >
-        {t("settings.models.deepProbes")}
-      </button>
-      {activated || isDeactivationPending(readiness) ? (
-        <button
-          type="button"
-          className="ml-check secondary"
-          data-testid={"model-deactivate-" + model.id}
-          onClick={() => onDeactivate(model.id)}
-        >
-          {t("settings.models.deactivate")}
-        </button>
-      ) : null}
-      {readiness?.status === "done" ? (
-        <ReadinessReportCopyButton report={readiness.report} />
-      ) : null}
-    </div>
-  );
-}
-
-function ModelCapabilityRow({
-  model,
-  readiness,
-  observedGeneration,
-  onRunReadiness,
-  onDeactivate,
-  onCapabilityApplied,
-}: {
-  readonly model: ModelCapability;
-  readonly readiness: ReadinessRunState | undefined;
-  readonly observedGeneration: number;
-  readonly onRunReadiness: (modelId: string, deep: boolean) => void;
-  readonly onDeactivate: (modelId: string) => void;
-  readonly onCapabilityApplied: (model: ModelCapability, observedGeneration: number) => void;
-}): ReactNode {
-  const t = useTranslate();
-  const conversationEligible = isConversationEligibleModel(model);
-  const embeddingReady = model.kind === "embedding";
-  const voiceReady = isConfiguredVoiceProvider(model);
-  const statusClass = modelStatusClass(
-    model,
-    conversationEligible,
-    embeddingReady,
-    voiceReady,
-    readiness,
-  );
-  const statusTitle = modelStatusTitle(
-    model,
-    conversationEligible,
-    embeddingReady,
-    voiceReady,
-    readiness,
-    t,
-  );
-  const RowIcon = model.kind === "voice" ? Icons.mic : Icons.cube;
-  return (
-    <div className="ml-row">
-      <span className="ml-ico">
-        <RowIcon size={16} />
-      </span>
-      <div className="ml-info">
-        <div className="ml-top">
-          <span className="ml-name">{model.id}</span>
-          <span className="ml-type mono">{kindLabel(model.kind)}</span>
-          <ConversationEligibilityBadge model={model} readiness={readiness} />
-        </div>
-        <div className="ml-url mono">
-          {t("settings.models.capabilitySummary", {
-            tools: model.toolCalling ? t("settings.models.yes") : t("settings.models.no"),
-            structured: model.structuredOutput ? t("settings.models.yes") : t("settings.models.no"),
-            costClass: model.costClass,
-            latencyClass: model.latencyClass,
-          })}
-        </div>
-        <ReasoningOnToolTurnsNote model={model} />
-        <ReadinessSummary
-          model={model}
-          state={readiness}
-          observedGeneration={observedGeneration}
-          onCapabilityApplied={onCapabilityApplied}
-        />
-        {voiceSetupIssue(model) !== undefined ? (
-          <button type="button" className="ml-check" onClick={requestGatewaySetup}>
-            {t("settings.models.configureAudio")}
-          </button>
-        ) : null}
-      </div>
-      {conversationEligible ? (
-        <ModelRowActions
-          model={model}
-          readiness={readiness}
-          onRunReadiness={onRunReadiness}
-          onDeactivate={onDeactivate}
-        />
-      ) : null}
-      <span
-        className={"ml-status " + statusClass}
-        title={statusTitle}
-        data-testid={`model-status-${model.id}`}
-        aria-hidden="true"
-      />
-    </div>
   );
 }
 
@@ -1605,126 +617,6 @@ function describeSettingsLoadError(error: unknown, t: I18nTranslate): string {
   return message;
 }
 
-const FAILED_VERIFICATION: GatewayVerificationState = "failed";
-const PARTIAL_VERIFICATION: GatewayVerificationState = "partial";
-const VERIFIED_GATEWAY: GatewayVerificationState = "verified";
-
-/**
- * F-01: the gateway summary is the panel's own verdict, and "connected" used to mean nothing more
- * than "a config file parsed". The readiness runs this panel already performs are the only live
- * evidence about the gateway, so the summary is derived from them: a probe that failed (or a run
- * whose transport threw) demotes the summary, a passing one promotes it, and a gateway nobody has
- * checked reads as unverified. The worst outcome across the checked models wins — one reachable
- * model does not make a gateway whose other model just failed a healthy one.
- */
-function gatewayVerificationFromRuns(
-  runs: Record<string, ReadinessRunState>,
-  models: readonly ModelCapability[],
-): GatewayVerificationState {
-  let best = gatewayVerificationFromServerObservations(models, runs);
-  for (const run of Object.values(runs)) {
-    const result = readinessResult(run);
-    if (result?.status === "error") return FAILED_VERIFICATION;
-    if (result?.status !== "done") continue;
-    const state = gatewayVerificationFromProbeOutcome(result.report.overallStatus);
-    if (best === UNVERIFIED_GATEWAY) {
-      best = state;
-    } else if (state !== UNVERIFIED_GATEWAY) {
-      best = worseGatewayVerification(best, state);
-    }
-  }
-  return best;
-}
-
-function worseGatewayVerification(
-  left: GatewayVerificationState,
-  right: GatewayVerificationState,
-): GatewayVerificationState {
-  const severity: Readonly<Record<GatewayVerificationState, number>> = {
-    verified: 0,
-    unverified: 1,
-    partial: 2,
-    failed: 3,
-  };
-  return severity[left] >= severity[right] ? left : right;
-}
-
-function gatewayVerificationFromServerObservations(
-  models: readonly ModelCapability[],
-  runs: Record<string, ReadinessRunState>,
-): GatewayVerificationState {
-  let observed: GatewayVerificationState = UNVERIFIED_GATEWAY;
-  for (const model of models) {
-    const localResult = readinessResult(runs[model.id]);
-    if (!isConversationEligibleModel(model) || localResult !== undefined) {
-      continue;
-    }
-    if (model.conversationReady === false) return FAILED_VERIFICATION;
-    if (model.conversationReady === true) observed = VERIFIED_GATEWAY;
-  }
-  return observed;
-}
-
-function computeGatewayStatusLabel(
-  gatewayConfigured: boolean,
-  hasDiscoveredModels: boolean,
-  verification: GatewayVerificationState,
-  t: I18nTranslate,
-): string {
-  if (!gatewayConfigured) return t("settings.models.setupRequired");
-  if (gatewayVerificationContradictsReadiness(verification)) {
-    return t("settings.models.probeFailed");
-  }
-  // A gateway with no discovered models keeps saying so: there is nothing for a probe to confirm,
-  // and "configured" already withholds the connection claim (uiux-fix C286's distinction).
-  if (!hasDiscoveredModels) return t("settings.models.configured");
-  // "connected" is a claim about reaching the gateway, so only a passing probe earns it.
-  if (verification === UNVERIFIED_GATEWAY) return t("settings.models.configured");
-  return t("settings.models.connected");
-}
-
-// uiux-fix C286: with models discovered but zero conversation-eligible ones
-// (e.g. embedding/OCR-only gateways) the detail must not claim chat works.
-function computeGatewayStatusDetail(
-  gatewayConfigured: boolean,
-  hasDiscoveredModels: boolean,
-  chatCount: number,
-  verification: GatewayVerificationState,
-  t: I18nTranslate,
-): string {
-  if (!gatewayConfigured) return t("settings.models.detailSetup");
-  if (!hasDiscoveredModels) return t("settings.models.detailNoModels");
-  if (chatCount === 0) return t("settings.models.detailNoChat");
-  if (gatewayVerificationContradictsReadiness(verification)) {
-    return t("settings.models.detailProbeFailed");
-  }
-  if (verification === UNVERIFIED_GATEWAY) return t("settings.models.detailNotVerified");
-  return t("settings.models.detailReady");
-}
-
-function gatewayStatusTone(
-  gatewayConfigured: boolean,
-  verification: GatewayVerificationState,
-): string {
-  if (!gatewayConfigured) return "untested";
-  if (gatewayVerificationContradictsReadiness(verification)) return "error";
-  if (verification === PARTIAL_VERIFICATION) return "ineligible";
-  return verification === VERIFIED_GATEWAY ? "connected" : "untested";
-}
-
-function gatewayStatusTitle(
-  gatewayConfigured: boolean,
-  verification: GatewayVerificationState,
-  t: I18nTranslate,
-): string {
-  if (!gatewayConfigured) return t("settings.models.statusSetupRequired");
-  if (gatewayVerificationContradictsReadiness(verification)) {
-    return t("settings.models.statusProbeFailed");
-  }
-  if (verification === UNVERIFIED_GATEWAY) return t("settings.models.statusNotVerified");
-  return t("settings.models.statusConfigured");
-}
-
 // Issue #1399: receive gateway-setup deep-link requests. The latch covers "Settings was just
 // opened" (read on mount), the event covers "Settings already open" (live listener). Both paths
 // gate on consuming the latch so exactly ONE of them claims a given request (the bus invariant).
@@ -1745,6 +637,7 @@ interface SettingsLoadHandlers {
   // is what let a readiness run started in the same commit be attributed to the previous generation.
   readonly applyConfig: (config: SafeGatewayConfig | null, present: boolean) => void;
   readonly setModels: (models: readonly ModelCapability[]) => void;
+  readonly setEmbeddingModelId: (modelId: string | undefined) => void;
   readonly setModelError: (message: string | undefined) => void;
   readonly setLoadingModels: (loading: boolean) => void;
   readonly isCancelled: () => boolean;
@@ -1760,6 +653,7 @@ async function loadSettingsData(handlers: SettingsLoadHandlers, t: I18nTranslate
     if (handlers.isCancelled()) return;
     handlers.applyConfig(configPayload.config, configPayload.configPresent);
     handlers.setModels(modelPayload.models);
+    handlers.setEmbeddingModelId(modelPayload.embeddingModelId);
   } catch (error) {
     if (handlers.isCancelled()) return;
     handlers.setModelError(describeSettingsLoadError(error, t));
@@ -1799,202 +693,7 @@ async function runModelReadinessCheck(
   }
 }
 
-interface ModelsTabContentProps {
-  readonly gatewayConfigured: boolean;
-  readonly models: readonly ModelCapability[];
-  readonly modelError: string | undefined;
-  readonly loadingModels: boolean;
-  readonly readiness: Record<string, ReadinessRunState>;
-  readonly configGeneration: number;
-  readonly setupOpen: boolean;
-  readonly config: SafeGatewayConfig | null;
-  readonly onOpenSetup: () => void;
-  readonly onCloseSetup: () => void;
-  readonly onRetry: () => void;
-  readonly onRunReadiness: (modelId: string, deep: boolean) => void;
-  readonly onActivateAll: (modelIds: readonly string[]) => void;
-  readonly onDeactivate: (modelId: string) => void;
-  readonly onCapabilityApplied: (model: ModelCapability, observedGeneration: number) => void;
-}
-
-function emptyModelsListText(
-  loadingModels: boolean,
-  gatewayConfigured: boolean,
-  t: I18nTranslate,
-): string {
-  if (loadingModels) return t("settings.models.loading");
-  return gatewayConfigured
-    ? t("settings.models.emptyConfigured")
-    : t("settings.models.emptyUnconfigured");
-}
-
-// #2723 (S3358): the models-list body was a nested ternary (loadingModels ? … :
-// models.length === 0 ? … : …); extracted to a named render function with early returns.
-function renderModelsListBody({
-  loadingModels,
-  models,
-  gatewayConfigured,
-  readiness,
-  configGeneration,
-  onRunReadiness,
-  onDeactivate,
-  onCapabilityApplied,
-  t,
-}: {
-  readonly loadingModels: boolean;
-  readonly models: readonly ModelCapability[];
-  readonly gatewayConfigured: boolean;
-  readonly readiness: Record<string, ReadinessRunState>;
-  readonly configGeneration: number;
-  readonly onRunReadiness: (modelId: string, deep: boolean) => void;
-  readonly onDeactivate: (modelId: string) => void;
-  readonly onCapabilityApplied: (model: ModelCapability, observedGeneration: number) => void;
-  readonly t: I18nTranslate;
-}): ReactNode {
-  if (models.length === 0) {
-    return (
-      <output className="set-placeholder" style={NATIVE_BLOCK_STYLE}>
-        {emptyModelsListText(loadingModels, gatewayConfigured, t)}
-      </output>
-    );
-  }
-  return (
-    <div className="set-list">
-      {models.map((model) => (
-        <ModelCapabilityRow
-          key={model.id}
-          model={model}
-          readiness={readiness[model.id]}
-          observedGeneration={configGeneration}
-          onRunReadiness={onRunReadiness}
-          onDeactivate={onDeactivate}
-          onCapabilityApplied={onCapabilityApplied}
-        />
-      ))}
-    </div>
-  );
-}
-
-// uiux-fix C147/C285/C287: the "models" tab body, mirrored after GeneralPrefs — its own
-// component instead of an inline nested-ternary block in SettingsPanel's return.
-function ModelsTabContent({
-  gatewayConfigured,
-  models,
-  modelError,
-  loadingModels,
-  readiness,
-  configGeneration,
-  setupOpen,
-  config,
-  onOpenSetup,
-  onCloseSetup,
-  onRetry,
-  onRunReadiness,
-  onActivateAll,
-  onDeactivate,
-  onCapabilityApplied,
-}: ModelsTabContentProps): ReactNode {
-  const t = useTranslate();
-  // Issue #144: source of truth is the helper, not an inline kind check.
-  const chatCount = models.filter(isConversationEligibleModel).length;
-  const hasDiscoveredModels = models.length > 0;
-  const verification = gatewayVerificationFromRuns(readiness, models);
-  const gatewayStatusLabel = computeGatewayStatusLabel(
-    gatewayConfigured,
-    hasDiscoveredModels,
-    verification,
-    t,
-  );
-  const gatewayStatusDetail = computeGatewayStatusDetail(
-    gatewayConfigured,
-    hasDiscoveredModels,
-    chatCount,
-    verification,
-    t,
-  );
-  const statusTone = gatewayStatusTone(gatewayConfigured, verification);
-  return (
-    <>
-      <div className="set-sec-h">
-        <div>
-          <div className="set-sec-t">{t("settings.models.gatewayTitle")}</div>
-          <div className="set-sec-d">{t("settings.models.gatewayDescription")}</div>
-        </div>
-        <div className="set-sec-actions">
-          <button type="button" className="set-add" onClick={onOpenSetup}>
-            <PlusIcon size={14} />
-            {gatewayConfigured
-              ? t("settings.models.updateCredentials")
-              : t("settings.models.connectGateway")}
-          </button>
-          <span className="set-onprem set-onprem-gateway" title={t("settings.selfHostedTitle")}>
-            <span className="dot" style={{ background: "var(--accent)" }} />{" "}
-            {t("settings.selfHosted")}
-          </span>
-        </div>
-      </div>
-
-      <div className="ml-row">
-        <span className="ml-ico">
-          <CubeIcon size={16} />
-        </span>
-        <div className="ml-info">
-          <div className="ml-top">
-            <span className="ml-name">{gatewayStatusLabel}</span>
-            <span className="ml-type mono">
-              {t("settings.models.modelCount", { count: models.length })}
-            </span>
-            <span className="ml-type mono">
-              {t("settings.models.chatCount", { count: chatCount })}
-            </span>
-          </div>
-          <div className="ml-url mono">{gatewayStatusDetail}</div>
-        </div>
-        <span
-          className={"ml-status " + statusTone}
-          title={gatewayStatusTitle(gatewayConfigured, verification, t)}
-          aria-hidden="true"
-        />
-      </div>
-
-      {/* uiux-fix C285/C287: async failure is announced (role=alert) and
-          recoverable in place via Retry — fetchModels drops its cached
-          promise on rejection, so a retry really re-fetches. */}
-      {modelError !== undefined ? (
-        <div className="gw-error" role="alert">
-          {modelError}
-          <button type="button" className="gw-error-retry" onClick={onRetry}>
-            {t("settings.models.retry")}
-          </button>
-        </div>
-      ) : null}
-
-      <ModelActivationBar models={models} readiness={readiness} onActivateAll={onActivateAll} />
-
-      {/* uiux-fix C285: loading -> result transition is announced */}
-      {renderModelsListBody({
-        loadingModels,
-        models,
-        gatewayConfigured,
-        readiness,
-        configGeneration,
-        onRunReadiness,
-        onDeactivate,
-        onCapabilityApplied,
-        t,
-      })}
-
-      {setupOpen ? (
-        <GatewaySetupDialog
-          onCancel={onCloseSetup}
-          preserveExisting={gatewayConfigured}
-          storedApiKeyHeaderName={config?.providers[0]?.credentialHeaderName}
-          storedModels={models}
-        />
-      ) : null}
-    </>
-  );
-}
+export { formatGatewayReadinessReport } from "./modelReadiness";
 
 export function SettingsPanel({
   openUpdatesWindow,
@@ -2019,6 +718,7 @@ export function SettingsPanel({
     }
   }, [initialTab, onInitialTabHandled]);
   const [models, setModels] = useState<readonly ModelCapability[]>([]);
+  const [embeddingModelId, setEmbeddingModelId] = useState<string | undefined>();
   const [config, setConfig] = useState<SafeGatewayConfig | null>(null);
   const [configPresent, setConfigPresent] = useState(false);
   const [loadingModels, setLoadingModels] = useState(true);
@@ -2099,6 +799,7 @@ export function SettingsPanel({
       {
         applyConfig,
         setModels,
+        setEmbeddingModelId,
         setModelError,
         setLoadingModels,
         isCancelled: () => cancelled,
@@ -2142,24 +843,6 @@ export function SettingsPanel({
 
   async function handleRunReadiness(modelId: string, deep: boolean): Promise<void> {
     await runModelReadinessCheck(modelId, deep, configGeneration, setReadinessLedger, t);
-  }
-
-  // One model after another: an activation that persists a tool-calling proof advances the server
-  // generation, and a check started under the superseded generation would be discarded as stale.
-  // Each check starts only after the previous one settled, as a tail call rather than a loop.
-  async function activateFrom(
-    modelIds: readonly string[],
-    index: number,
-    generation: number,
-  ): Promise<void> {
-    const modelId = modelIds[index];
-    if (modelId === undefined || configGenerationRef.current !== generation) return;
-    await runModelReadinessCheck(modelId, false, generation, setReadinessLedger, t);
-    await activateFrom(modelIds, index + 1, generation);
-  }
-
-  async function handleActivateAll(modelIds: readonly string[]): Promise<void> {
-    await activateFrom(modelIds, 0, configGenerationRef.current);
   }
 
   // Deactivation sends nothing to the provider. The remembered activation of this generation is
@@ -2225,20 +908,16 @@ export function SettingsPanel({
           <ModelsTabContent
             gatewayConfigured={gatewayConfigured}
             models={models}
+            embeddingModelId={embeddingModelId}
             modelError={modelError}
             loadingModels={loadingModels}
             readiness={readiness}
             configGeneration={configGeneration}
-            setupOpen={setupOpen}
             config={config}
             onOpenSetup={() => setSetupOpen(true)}
-            onCloseSetup={() => setSetupOpen(false)}
             onRetry={() => setReloadTick((tick) => tick + 1)}
             onRunReadiness={(modelId, deep) => {
               void handleRunReadiness(modelId, deep);
-            }}
-            onActivateAll={(modelIds) => {
-              void handleActivateAll(modelIds);
             }}
             onDeactivate={(modelId) => {
               void handleDeactivate(modelId);
@@ -2256,6 +935,14 @@ export function SettingsPanel({
             }}
           />
         )}
+        {tab === "models" && setupOpen ? (
+          <GatewaySetupDialog
+            onCancel={() => setSetupOpen(false)}
+            preserveExisting={gatewayConfigured}
+            storedApiKeyHeaderName={config?.providers[0]?.credentialHeaderName}
+            storedModels={models}
+          />
+        ) : null}
         {tab === "general" && (
           <GeneralPrefs voicePersonas={voicePersonas} openUpdatesWindow={openUpdatesWindow} />
         )}

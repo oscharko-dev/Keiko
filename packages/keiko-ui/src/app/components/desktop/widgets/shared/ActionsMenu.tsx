@@ -1,23 +1,30 @@
 "use client";
-// Secondary Knowledge Pod actions behind a single "…" button:
-// the card keeps one visible primary action and a status chip instead of a row of buttons.
+// Secondary actions behind a single "⋯" button: a card or row keeps one visible action and moves
+// the rest here (Knowledge Pod cards, Settings → Models rows; design-system/settings-models.html).
 
 import {
   useEffect,
   useId,
   useRef,
   useState,
+  type Dispatch,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
+  type SetStateAction,
 } from "react";
-import styles from "./connectors.module.css";
+import { Icons } from "../../Icons";
+import { Button } from "./Button";
+import styles from "./ActionsMenu.module.css";
 
-export interface PodMenuItem {
+const DotsIcon = Icons.dots;
+
+export interface ActionsMenuItem {
   readonly key: string;
   readonly label: string;
   readonly ariaLabel?: string;
   readonly danger?: boolean;
+  readonly testId?: string;
   readonly onSelect: () => void;
 }
 
@@ -81,7 +88,7 @@ function MenuList({
 }: {
   readonly id: string;
   readonly label: string;
-  readonly items: readonly PodMenuItem[];
+  readonly items: readonly ActionsMenuItem[];
   readonly menu: RefObject<HTMLDivElement | null>;
   readonly onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
   readonly close: () => void;
@@ -94,7 +101,7 @@ function MenuList({
       role="menu"
       aria-label={label}
       tabIndex={-1}
-      className={styles.cmpPodMenuList}
+      className={styles.cmpActionsMenuList}
       onKeyDown={onKeyDown}
     >
       {items.map((item) => (
@@ -103,8 +110,9 @@ function MenuList({
           type="button"
           role="menuitem"
           aria-label={item.ariaLabel}
+          data-testid={item.testId}
           tabIndex={-1}
-          className={styles.cmpPodMenuItem}
+          className={styles.cmpActionsMenuItem}
           data-danger={item.danger === true ? "true" : undefined}
           onClick={() => {
             close();
@@ -119,15 +127,16 @@ function MenuList({
   );
 }
 
-export function PodActionsMenu({
-  label,
-  items,
-  disabled,
-}: {
-  readonly label: string;
-  readonly items: readonly PodMenuItem[];
-  readonly disabled: boolean;
-}): ReactNode {
+function useActionsMenuState(): {
+  readonly id: string;
+  readonly open: boolean;
+  readonly setOpen: Dispatch<SetStateAction<boolean>>;
+  readonly root: RefObject<HTMLDivElement | null>;
+  readonly trigger: RefObject<HTMLButtonElement | null>;
+  readonly menu: RefObject<HTMLDivElement | null>;
+  readonly close: () => void;
+  readonly onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
+} {
   const id = useId();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement | null>(null);
@@ -139,32 +148,51 @@ export function PodActionsMenu({
     if (open) menuItems(menu.current)[0]?.focus();
   }, [open]);
   const onKeyDown = useMenuKeys(menu, trigger, close);
+  return { id, open, setOpen, root, trigger, menu, close, onKeyDown };
+}
+
+/** The row menu. It has one size, the small control, so it never makes its row taller. */
+export function ActionsMenu({
+  label,
+  items,
+  disabled,
+  testId,
+}: {
+  readonly label: string;
+  readonly items: readonly ActionsMenuItem[];
+  readonly disabled: boolean;
+  readonly testId?: string;
+}): ReactNode {
+  const { id, open, setOpen, root, trigger, menu, close, onKeyDown } = useActionsMenuState();
+  const list = open ? (
+    <MenuList
+      id={id}
+      label={label}
+      items={items}
+      menu={menu}
+      onKeyDown={onKeyDown}
+      close={close}
+      trigger={trigger}
+    />
+  ) : null;
   return (
-    <div ref={root} className={styles.cmpPodMenu}>
-      <button
+    <div ref={root} className={styles.cmpActionsMenu}>
+      <Button
         ref={trigger}
-        type="button"
-        className={`lk-btn lk-btn-ghost ${styles.cmpPodMenuTrigger}`}
+        variant="ghost"
+        size="sm"
+        iconOnly
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         disabled={disabled}
+        data-testid={testId}
         onClick={() => setOpen((value) => !value)}
       >
-        <span aria-hidden="true">⋯</span>
-      </button>
-      {open ? (
-        <MenuList
-          id={id}
-          label={label}
-          items={items}
-          menu={menu}
-          onKeyDown={onKeyDown}
-          close={close}
-          trigger={trigger}
-        />
-      ) : null}
+        <DotsIcon size={16} />
+      </Button>
+      {list}
     </div>
   );
 }

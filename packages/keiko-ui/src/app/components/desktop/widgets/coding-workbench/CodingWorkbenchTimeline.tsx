@@ -76,7 +76,7 @@ import { Icons } from "../../Icons";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
 import { useSecondClock } from "./useSecondClock";
-import { ModelSpeedIndicator, modelSpeedShown } from "../../model-speed/ModelSpeedIndicator";
+import { useReportModelSpeed } from "../../model-speed/ModelSpeedReadingContext";
 import { useModelSpeed, type ModelSpeedView } from "../../model-speed/useModelSpeed";
 import { formatWaitDuration } from "@/lib/model-speed";
 import {
@@ -645,10 +645,12 @@ function useRunModelSpeed(
     answerKey: stepKey,
     chars: openMessageChars(feed, openMessageId(feed, generating), texts),
   });
+  // The run's speed shows on the composer's gauge (owner decision 2026-12-18).
+  useReportModelSpeed(generating ? (feed?.runId ?? "run") : undefined, modelSpeed);
   return { waitKey, modelSpeed };
 }
 
-// Below the rows: the wait for the model's first step, then its speed while its text streams in.
+// Below the rows: the wait for the model's first step; its speed shows on the composer's gauge.
 function RunModelProgress({
   activity,
   events,
@@ -671,12 +673,7 @@ function RunModelProgress({
   );
   if (waitKey !== undefined && startingMcp > 0)
     return <StartingMcpWait count={startingMcp} t={t} />;
-  return (
-    <>
-      <FirstStepWait waitKey={waitKey} speed={modelSpeed} t={t} />
-      <RunModelSpeed view={modelSpeed} />
-    </>
-  );
+  return <FirstStepWait waitKey={waitKey} speed={modelSpeed} t={t} />;
 }
 
 // While the run's first prompt waits for the selected MCP servers to start, the wait says so: the
@@ -695,16 +692,6 @@ function StartingMcpWait({
         ? t("codingWorkbench.runStatus.phase.mcp.one")
         : t("codingWorkbench.runStatus.phase.mcp", { count })}
     </output>
-  );
-}
-
-// The model's speed while its text streams in; the indicator hides itself while the model is quiet.
-function RunModelSpeed({ view }: { readonly view: ModelSpeedView | undefined }): ReactNode {
-  if (!modelSpeedShown(view)) return null;
-  return (
-    <div className={styles.cmpModelSpeedRow}>
-      <ModelSpeedIndicator view={view} />
-    </div>
   );
 }
 

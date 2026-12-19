@@ -21,23 +21,25 @@ One name per state, used everywhere. The first six are **interaction** states; t
 **data &amp; sync** states, which the agentic surfaces lean on. A component is not done until every
 state the matrix marks for it is implemented and screenshotted in Dark, Light, and High Contrast.
 
-| #   | State    | Group           | Resolves from                                     |
-| --- | -------- | --------------- | ------------------------------------------------- |
-| 1   | Default  | Interaction     | the component's base surface/text tokens          |
-| 2   | Hover    | Interaction     | the component's `*-hover` surface tokens          |
-| 3   | Focus    | Interaction     | `--focus-ring` at `--focus-w` (`:focus-visible`)  |
-| 4   | Active   | Interaction     | the component's pressed/active treatment          |
-| 5   | Selected | Interaction     | the accent family / component `*-selected` tokens |
-| 6   | Disabled | Interaction     | the component disabled tokens (never colour-only) |
-| 7   | Loading  | Data &amp; sync | the skeleton tokens                               |
-| 8   | Error    | Data &amp; sync | `--feedback-danger`                               |
-| 9   | Empty    | Data &amp; sync | base surface + guidance copy                      |
-| 10  | Syncing  | Data &amp; sync | `--feedback-info`                                 |
-| 11  | Conflict | Data &amp; sync | `--feedback-warning`                              |
+| #   | State    | Group           | Resolves from                                                  |
+| --- | -------- | --------------- | -------------------------------------------------------------- |
+| 1   | Default  | Interaction     | the component's base surface/text tokens                       |
+| 2   | Hover    | Interaction     | the component's `*-hover` surface tokens                       |
+| 3   | Focus    | Interaction     | `--focus-ring` at `--focus-w` (`:focus-visible`)               |
+| 4   | Active   | Interaction     | the component's pressed/active treatment                       |
+| 5   | Selected | Interaction     | the accent family / component `*-selected` tokens              |
+| 6   | Disabled | Interaction     | the component disabled tokens (never colour-only)              |
+| 7   | Loading  | Data &amp; sync | the skeleton tokens                                            |
+| 8   | Error    | Data &amp; sync | `--feedback-danger` (failure, data loss or security risk only) |
+| 9   | Empty    | Data &amp; sync | base surface + guidance copy                                   |
+| 10  | Syncing  | Data &amp; sync | `--feedback-info`                                              |
+| 11  | Conflict | Data &amp; sync | `--feedback-warning`                                           |
 
 **State-token rule (verbatim, from `states.html`):** _"Loading uses the skeleton tokens; error uses
-`--feedback-danger`; syncing uses `--feedback-info`; conflict uses `--feedback-warning` — always
-paired with an icon and a word."_ The data &amp; sync states (Loading, Error, Empty, Syncing,
+`--feedback-danger` and means only a failure, data loss or a security risk; syncing uses
+`--feedback-info`; conflict uses `--feedback-warning` — always paired with an icon and a word. A
+blocked or not-yet-set-up state is never an error: take its level from the severity mapping."_ The
+mapping lives in [`messages.html#mapping`](../../design-system/messages.html#mapping). The data &amp; sync states (Loading, Error, Empty, Syncing,
 Conflict) are never encoded by colour alone (WCAG 1.4.1 Use of Color): every one carries a glyph and a
 label in addition to its tone, so it survives High Contrast, forced-colors, and colour-blind viewing.
 

@@ -44,7 +44,6 @@ describe("built workspace packages in every workflow job", () => {
     for (const script of [
       "scripts/assemble-portable-release-assets.mjs",
       "scripts/release-publish.mjs",
-      "scripts/linux-portable-signing.mjs",
       "scripts/run-code-task-real-binary.mjs",
     ]) {
       expect(importGraphReachesDist(script), script).toBe(true);

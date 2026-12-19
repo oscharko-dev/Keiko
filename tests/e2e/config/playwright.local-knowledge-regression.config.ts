@@ -60,7 +60,7 @@ export default defineConfig({
   reporter: process.env.CI ? [["github"], ["line"]] : "line",
   use: {
     storageState: pairedBrowserStorageState(),
-    baseURL: `http://127.0.0.1:${String(publicPort)}`,
+    baseURL: `http://localhost:${String(publicPort)}`,
     trace: "retain-on-failure",
     video: "retain-on-failure",
   },

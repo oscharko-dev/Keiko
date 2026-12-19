@@ -14,9 +14,10 @@ Windows: Doppelklick auf "Start Keiko.cmd"
 Ein kleines Fenster zeigt den Start. Sobald Keiko bereit ist, öffnet es sich in
 deinem Browser. Der erste Start kann eine Minute dauern.
 
-Öffne vor deinem ersten Chat nach jedem Start Einstellungen > Modelle und
-klicke beim gewünschten Modell auf "Aktivieren" oder, falls angezeigt, auf
-"Alle aktivieren".
+Öffne vor deinem ersten Chat Einstellungen > Modelle und klicke beim
+gewünschten Modell auf "Aktivieren". Keiko merkt es sich über Neustarts
+hinweg; nach einem Update oder einer geänderten Verbindung aktivierst du es
+erneut.
 
 
 Beenden

@@ -114,12 +114,12 @@ signs the evidence, uploads it, and checks every asset by name, size, and GitHub
 while it is still a draft; it re-reads the tag and publishes the draft only then. An already
 published release is verified, never uploaded into; one that lacks its downloads stops the run,
 because only the next patch version can repair it (v1.0.0 was lost to a create-then-upload publish
-on 2026-09-14). A production stable `latest` publish must end with all five downloads
-(`keiko-linux-x64.zip`, `keiko-windows-x64.zip`, `keiko-macos-arm64.zip`,
-`keiko-macos-x64.zip`, and `keiko-windows-x64-setup.exe`) present on the GitHub Release; the publisher
+on 2026-09-14). A production stable `latest` publish must end with all four downloads
+(`keiko-windows-x64.zip`, `keiko-macos-arm64.zip`, `keiko-macos-x64.zip`, and
+`keiko-windows-x64-setup.exe`; no Linux archive since #4851) present on the GitHub Release; the publisher
 verifies that against the release itself and fails closed **before** npm learns the dist-tag. A
 production run must supply `--portable-assets-manifest` / `KEIKO_PORTABLE_ASSETS_MANIFEST` and
-uploads that exact-four archive set plus the Windows companion; prepublished evaluation assets are
+uploads that exact three-archive set plus the Windows companion; prepublished evaluation assets are
 not release-trust inputs. Beta, next, plan-only, and dry-run executions do not require real portable
 files unless a manifest is supplied. When supplied, the manifest is validated before npm publish
 starts: for stable `latest`,
@@ -160,11 +160,6 @@ The portable assets manifest is a content-free operator input:
 {
   "schemaVersion": 1,
   "artifacts": [
-    {
-      "platformTarget": "linux-x64",
-      "archivePath": "artifacts/linux-x64/keiko-linux-x64.zip",
-      "manifestPath": "artifacts/linux-x64/manifest/portable-manifest.json"
-    },
     {
       "platformTarget": "windows-x64",
       "archivePath": "artifacts/windows-x64/keiko-windows-x64.zip",
@@ -234,14 +229,14 @@ build-and-test half of the portable release path. On every `v*` tag push (and on
 it:
 
 1. Judges `npm run check:portable-approvals` and `npm run check:release-required-workflows` once
-   per event (#4810): a `v*` tag in `stage-linux-production`, a manual dispatch
-   (`check:portable-approvals` only) in `stage-linux-manual`, and a dev push not at all, because
-   Core quality judged that pull-request-proven tree.
+   per event (#4810) in its `release-inputs` job: a `v*` tag judges both, a manual dispatch
+   `check:portable-approvals` only, and a dev push neither, because Core quality judged that
+   pull-request-proven tree.
 2. Downloads and digest-verifies the approved coding sidecar payloads with
    `npm run portable:prepare-sidecars` on each native target runner.
-3. Stages all four production portable targets from those approvals with
-   `scripts/run-portable-assets-stage.mjs` (Linux x64 on Linux, Windows x64 on Windows, and both
-   macOS targets on native runners, with each native launcher compiled in place). The Windows
+3. Stages the three released portable targets from those approvals with
+   `scripts/run-portable-assets-stage.mjs` (Windows x64 on Windows and both macOS targets on native
+   runners, with each native launcher compiled in place; `linux-x64` is no longer released, #4851). The Windows
    payload also carries the patched step Node.js `runtime/step-node/node.exe` (#4492): the stage
    downloads the reviewed `win32-x64` runtime package of the newest catalog release for the approved
    OpenCode from its transport prerelease `coding-runtime-<version>` (public, unauthenticated, no
@@ -270,9 +265,7 @@ A push to `dev` uses the shared release-candidate planner
 `stable-tag` build; an already-published version may run the full `dev-rehearsal`; stale,
 unapproved, or publish-blocked SHAs run no expensive portable jobs. A rehearsal runs every step
 above for `v<package.json version>` except tag identity and tagged-commit required-check
-verification. Its Linux job runs in the `portable-release-rehearsal` environment and signs
-the qualification receipt as `portable-assets.yml@refs/heads/dev`, an identity production discovery
-never accepts, and its bundle is uploaded as `portable-rehearsal-assets`, which the Release workflow
+verification. Its bundle is uploaded as `portable-rehearsal-assets`, which the Release workflow
 refuses. A newer `dev` push cancels an older rehearsal; tag runs and manual dispatches are never
 cancelled.
 
@@ -803,9 +796,10 @@ since 2026-11-20 and completes coding runs on Windows 11 as a standard user.
 
 Release notes are generated from the current version's approved catalog entries by
 `scripts/release-impact-notes.mjs` and published in GitHub Releases. Preview them with
-`npm run release:plan -- --tag latest`; do not create a second root `CHANGELOG.md`. Preserve source
-issue/PR references in the catalog, deduplicate equivalent user outcomes, and exclude unfinished
-work. Describe platform and update eligibility only as far as the release evidence supports.
+`npm run release:plan -- --tag latest`. From 1.6.0 on, the release-cut pull request also writes the
+curated `CHANGELOG.md` entry from the same approved catalog rows and checks that the GitHub Release
+notes say the same ([release policy](release-policy.md)). Preserve source issue/PR references in
+the catalog, deduplicate equivalent user outcomes, and exclude unfinished work. Describe platform and update eligibility only as far as the release evidence supports.
 
 ## Triggering
 
@@ -968,11 +962,10 @@ The script:
   check through the `check:workspace-supply-chain` gate in `prepack`,
 - checks release-impact metadata for the current package version,
 - requires portable production artifacts to carry valid Keiko release trust and truthful native
-  platform-evidence status, plus Linux runtime qualification, before they may be treated as
+  platform-evidence status, plus macOS runtime qualification for a production macOS artifact, before they may be treated as
   portable-complete release assets,
-- requires production stable `latest` publishes to attach exactly four first-class portable GitHub
-  Release Assets: `keiko-linux-x64.zip`, `keiko-windows-x64.zip`, `keiko-macos-arm64.zip`, and
-  `keiko-macos-x64.zip`,
+- requires production stable `latest` publishes to attach exactly three first-class portable GitHub
+  Release Assets: `keiko-windows-x64.zip`, `keiko-macos-arm64.zip`, and `keiko-macos-x64.zip`,
 - uploads the standalone folder packages the stable-tag run built into the bundle's
   `folder-packages/` (`keiko-<target>.standalone.zip` and its `.sha256` file for `macos-arm64`,
   `macos-x64` and `windows-x64`) into the same draft as the archives, and refuses a bundle without
