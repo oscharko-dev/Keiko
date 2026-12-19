@@ -1837,7 +1837,7 @@ function chatBelongsToSessionCatalog(previous: SessionState, chat: Chat): boolea
 async function completeCreatedHistory(
   created: Awaited<ReturnType<typeof createDesktopChat>>,
   known: readonly Chat[],
-): Promise<typeof created> {
+): Promise<typeof created & { readonly removed?: boolean }> {
   if (created.chats.length < 100) return created;
   const path = created.project.path;
   const load = startSharedChatListLoad(path);
@@ -1850,8 +1850,8 @@ async function completeCreatedHistory(
       ? history.chats
       : [created.chat, ...history.chats];
     const chats = catalog.reconcile(snapshot);
-    const chat = chats.find((row) => row.id === created.chat.id) ?? created.chat;
-    return { ...created, chat, chats };
+    const chat = chats.find((row) => row.id === created.chat.id);
+    return { ...created, chat: chat ?? created.chat, chats, removed: chat === undefined };
   } catch (error) {
     // A disconnected refresh must not turn a committed creation into a failed create request.
     reportClientDiagnostic("Chat history refresh after creation failed.", {
@@ -1860,7 +1860,8 @@ async function completeCreatedHistory(
       errorKind: bffRequestErrorKind(error),
       errorEvidence: clientErrorEvidence(error),
     });
-    return { ...created, chats: catalog.reconcile(historyAfterCreation(known, created)) };
+    const chats = catalog.reconcile(historyAfterCreation(known, created));
+    return { ...created, chats, removed: !chats.some((chat) => chat.id === created.chat.id) };
   } finally {
     catalog.close();
   }
@@ -2684,6 +2685,15 @@ async function bootstrapSession(autoCreate: boolean): Promise<Partial<SessionSta
     ),
     sortedChats,
   );
+  if (created.removed === true)
+    return {
+      ...catalog,
+      projects: Array.from(created.projects),
+      activeProject: created.project,
+      chats: Array.from(created.chats),
+      activeChat: undefined,
+      messages: [],
+    };
   notifyChatUpsert(created.chat);
   return {
     ...catalog,
@@ -3290,7 +3300,8 @@ function canonicalTurnPresentation(
   return messages.filter(
     (message): boolean =>
       message.canonicalTurnRef !== canonicalTurnRef ||
-      (message.role === "user" && canonicalUser === "preserve"),
+      (message.role === "user" &&
+        (canonicalUser === "preserve" || message.turnState === "pending")),
   );
 }
 
@@ -3340,11 +3351,18 @@ function visibleDraft(
 }
 
 interface TranscriptRead {
+  readonly controller: AbortController;
+  reading: boolean;
   readonly chatId: string;
   readonly projectPath: string;
   readonly navigation: number;
   readonly turn:
-    | { readonly kind: "completed"; readonly assistantId: string; readonly optimisticId?: string }
+    | {
+        readonly kind: "completed";
+        readonly assistantId: string;
+        readonly optimisticId?: string;
+        readonly draftRevision?: number | undefined;
+      }
     | {
         readonly kind: "uncertain";
         readonly optimisticId: string;
@@ -3355,7 +3373,7 @@ interface TranscriptRead {
 
 interface TypedDraftRecovery {
   readonly pending?: boolean | undefined;
-  readonly confirmed?: boolean | undefined;
+  readonly confirmedAssistantId?: string | undefined;
   readonly failedCanonicalTurn?: boolean | undefined;
   readonly terminal: SendAttemptOutcome;
   readonly persistence: UserPersistenceProof;
@@ -3385,6 +3403,16 @@ function markUnconfirmedQuestion(
   };
 }
 
+function unconfirmedQuestion(row: ChatMessage): boolean {
+  return (
+    row.id.startsWith("local-") && row.canonicalTurnRef !== undefined && row.turnState !== "failed"
+  );
+}
+
+function markDraftRestored(row: ChatMessage): ChatMessage {
+  return unconfirmedQuestion(row) ? { ...row, turnState: "failed" } : row;
+}
+
 // Preserve a still-unconfirmed local question in its original position until a matching durable
 // row exists or the draft controller has taken it back. Matching identical text would lose turns.
 function retainUnconfirmedQuestions(
@@ -3394,18 +3422,13 @@ function retainUnconfirmedQuestions(
   excluded: ReadonlySet<string>,
 ): ChatMessage[] {
   const result = Array.from(messages);
-  if (!previous.some((row) => row.id.startsWith("local-") && row.canonicalTurnRef !== undefined))
-    return result;
+  if (!previous.some(unconfirmedQuestion)) return result;
   const positions = new Map(messages.map((row, index) => [row.id, index]));
   const admitted = new Set(messages.map((row) => row.canonicalTurnRef));
   let next = result.length;
   for (const row of previous.toReversed()) {
     if (row.chatId !== chatId || excluded.has(row.id)) continue;
-    if (
-      row.id.startsWith("local-") &&
-      row.canonicalTurnRef !== undefined &&
-      !admitted.has(row.canonicalTurnRef)
-    ) {
+    if (unconfirmedQuestion(row) && !admitted.has(row.canonicalTurnRef)) {
       result.splice(next, 0, row);
     } else {
       const index = positions.get(row.id);
@@ -3413,6 +3436,34 @@ function retainUnconfirmedQuestions(
     }
   }
   return result;
+}
+
+function previousUnconfirmedText(
+  previous: readonly ChatMessage[],
+  chatId: string,
+  messages: readonly ChatMessage[],
+): string {
+  const admitted = new Set(messages.map((row) => row.canonicalTurnRef));
+  return previous
+    .filter(
+      (row) =>
+        row.chatId === chatId && unconfirmedQuestion(row) && !admitted.has(row.canonicalTurnRef),
+    )
+    .map((row) => row.content)
+    .join("\n\n");
+}
+
+function stillLocal(
+  row: ChatMessage,
+  optimisticId: string,
+  messages: readonly ChatMessage[],
+): boolean {
+  return (
+    row.id.startsWith("local-") &&
+    row.id !== optimisticId &&
+    (row.canonicalTurnRef === undefined ||
+      !hasExactCanonicalUserMessage(messages, row.canonicalTurnRef))
+  );
 }
 
 function excludedTranscriptRows(turn: TranscriptRead["turn"], revision: number): string[] {
@@ -3424,14 +3475,15 @@ function transcriptPayload(
   read: TranscriptRead,
   current: () => boolean,
 ): Promise<Awaited<ReturnType<typeof fetchChatMessages>>> {
-  if (read.turn.kind === "completed") return fetchChatMessages(read.chatId, read.projectPath);
+  if (read.turn.kind === "completed")
+    return fetchChatMessages(read.chatId, read.projectPath, read.controller.signal);
   return canonicalReconciliationPayload({
     chatId: read.chatId,
     projectPath: read.projectPath,
     current,
     canonicalTurnRef: read.turn.reference,
     waitForTerminal: true,
-    signal: AbortSignal.timeout(CANONICAL_USER_RECONCILIATION_TIMEOUT_MS),
+    signal: read.controller.signal,
   });
 }
 
@@ -4142,7 +4194,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   // Single update site so the ref + state never drift. The ref is the source
   // for concurrent-call gating; the state is the source for renders.
   const updateSendStatus = useCallback((next: SendStatus) => {
-    if (next === "queued") transcriptRead.current = undefined;
+    if (next === "queued") {
+      transcriptRead.current?.controller.abort();
+      transcriptRead.current = undefined;
+    }
     const wasInFlight = isInFlight(sendStatusRef.current);
     sendStatusRef.current = next;
     setSendStatus(next);
@@ -4291,8 +4346,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
               ...(persistence === "missing" && presentation.missingOptimistic === "preserve"
                 ? [optimistic]
                 : []),
-              ...previous.messages.filter(
-                (message) => message.id.startsWith("local-") && message.id !== optimistic.id,
+              ...previous.messages.filter((message) =>
+                stillLocal(message, optimistic.id, payload.messages),
               ),
             ],
           }));
@@ -4511,6 +4566,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       sendControllerRef.current = null;
       sendControllerOwnerRef.current = null;
       latestSendSignalRef.current = null;
+      transcriptRead.current?.controller.abort();
       for (const [controller, timer] of reconciliationControllers) {
         clearTimeout(timer);
         controller.abort();
@@ -4666,6 +4722,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         });
         notifyChatUpsert(created.chat);
         const complete = await completeCreatedHistory(created, sessionStateRef.current.chats);
+        if (complete.removed === true) return undefined;
         if (!current()) {
           reportSupersededChatNavigation();
           return created.chat;
@@ -5359,13 +5416,31 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     ],
   );
 
+  const acceptCommittedTranscript = useCallback(
+    (
+      turn: Extract<TranscriptRead["turn"], { kind: "completed" }>,
+      messages: readonly ChatMessage[],
+    ): boolean => {
+      const answer = messages.find(
+        (row) => row.role === "assistant" && row.id === turn.assistantId,
+      );
+      if (answer === undefined) return false;
+      if (turn.draftRevision === draftRevisionRef.current) {
+        const earlier = previousUnconfirmedText(
+          sessionStateRef.current.messages,
+          answer.chatId,
+          messages,
+        );
+        setDraft(earlier);
+      }
+      return true;
+    },
+    [setDraft],
+  );
+
   const acceptTranscript = useCallback(
     (turn: TranscriptRead["turn"], messages: readonly ChatMessage[]): boolean => {
-      if (turn.kind === "completed") {
-        return messages.some(
-          (message) => message.role === "assistant" && message.id === turn.assistantId,
-        );
-      }
+      if (turn.kind === "completed") return acceptCommittedTranscript(turn, messages);
       const user = messages.find((message) => isExactCanonicalUserMessage(message, turn.reference));
       const answer = exactCanonicalAssistant(messages, turn.reference);
       if (user?.turnState === "pending") return false;
@@ -5379,7 +5454,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }
       return true;
     },
-    [setDraft, updateSendStatus],
+    [acceptCommittedTranscript, setDraft, updateSendStatus],
   );
 
   // The response contains just this turn. Only a fresh read taken after its commit can show
@@ -5392,27 +5467,34 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         navigationOwnerRef.current.generation === read.navigation &&
         activeChatIdRef.current === read.chatId &&
         activeProjectPathRef.current === read.projectPath;
-      if (!current()) return;
-      const { messages } = await transcriptPayload(read, current);
-      if (!current()) return;
+      if (!current() || read.reading) return;
+      read.reading = true;
+      const payload = await transcriptPayload(read, current)
+        .catch((error: unknown) => {
+          if (current()) throw error;
+          return undefined;
+        })
+        .finally((): void => {
+          read.reading = false;
+        });
+      if (!current() || payload === undefined) return;
+      const { messages } = payload;
       const { turn } = read;
+      const restored = turn.kind === "completed" && turn.draftRevision === draftRevisionRef.current;
       if (!acceptTranscript(turn, messages)) return;
       transcriptRead.current = undefined;
       const excluded = excludedTranscriptRows(turn, draftRevisionRef.current);
-      setState((previous) =>
-        previous.activeChat?.id !== read.chatId
-          ? previous
-          : {
-              ...previous,
-              messages: mergeCanonicalVoiceProjections(
-                messages,
-                read.chatId,
-                canonicalVoiceProjectionRef.current,
-                excluded,
-                previous.messages,
-              ),
-            },
-      );
+      setState((previous) => {
+        if (previous.activeChat?.id !== read.chatId) return previous;
+        const transcript = mergeCanonicalVoiceProjections(
+          messages,
+          read.chatId,
+          canonicalVoiceProjectionRef.current,
+          excluded,
+          previous.messages,
+        );
+        return { ...previous, messages: restored ? transcript.map(markDraftRestored) : transcript };
+      });
     },
     [acceptTranscript, canonicalVoiceProjectionRef],
   );
@@ -5420,7 +5502,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const observeTranscript = useCallback(
     (chat: Chat, turn: TranscriptRead["turn"], pending = false): void => {
       if (activeChatIdRef.current !== chat.id || !mountedRef.current) return;
+      transcriptRead.current?.controller.abort();
       const read = {
+        reading: false,
+        controller: new AbortController(),
         chatId: chat.id,
         projectPath: chat.projectPath,
         navigation: navigationOwnerRef.current.generation,
@@ -5734,7 +5819,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const ownsSubmittedTurn = useCallback(
     (input: TypedDraftRecovery): boolean =>
       mountedRef.current &&
-      (!input.signal.aborted || input.confirmed === true) &&
+      (!input.signal.aborted || input.confirmedAssistantId !== undefined) &&
       activeChatIdRef.current === input.chatId &&
       activeProjectPathRef.current === input.projectPath &&
       latestSendSignalRef.current === input.signal,
@@ -5792,6 +5877,26 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     [releaseProvisionalDraft, setDraft, ownsSubmittedTurn],
   );
 
+  // Keep the older question in private draft storage until a post-commit read establishes
+  // whether it reached Chat. Only the submitted revision can take that slot back.
+  const settleSubmittedDraft = useCallback(
+    (input: TypedDraftRecovery): number | undefined => {
+      if (
+        input.persistence !== "persisted" ||
+        input.pending === true ||
+        input.failedCanonicalTurn === true ||
+        input.draftRevision !== draftRevisionRef.current
+      )
+        return undefined;
+      const previous = previousUnconfirmedText(sessionStateRef.current.messages, input.chatId, []);
+      const revision = setDraft(previous);
+      if (previous === "") return undefined;
+      setSubmittedDraft({ chatId: input.chatId, revision });
+      return revision;
+    },
+    [setDraft],
+  );
+
   const finishSubmittedTurn = useCallback(
     (
       input: TypedDraftRecovery,
@@ -5801,24 +5906,25 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       voice: boolean,
     ): void => {
       if (!ownsSubmittedTurn(input)) return;
-      if (
-        input.persistence === "persisted" &&
-        input.pending !== true &&
-        input.failedCanonicalTurn !== true &&
-        input.draftRevision === draftRevisionRef.current
-      )
-        setDraft("");
-      if (input.terminal.status === "completed") {
-        // Grounded turns already load the committed transcript in sendGrounded.
-        if (!hasGroundedRouteScope(chat))
+      const draftRevision = settleSubmittedDraft(input);
+      if (input.confirmedAssistantId !== undefined) {
+        // Grounded and reconciled turns already loaded the committed transcript.
+        if (
+          draftRevision !== undefined ||
+          (input.terminal.status === "completed" && !hasGroundedRouteScope(chat))
+        )
           observeTranscript(chat, {
             kind: "completed",
-            assistantId: input.terminal.assistantMessageId,
+            draftRevision,
+            assistantId: input.confirmedAssistantId,
             optimisticId,
           });
       } else if (needsTranscriptRecovery(input, voice)) {
         const reference = canonicalReference(chat.id, clientTurnId);
-        setState((previous) => markUnconfirmedQuestion(previous, chat.id, optimisticId, reference));
+        if (input.draftRevision !== undefined)
+          setState((previous) =>
+            markUnconfirmedQuestion(previous, chat.id, optimisticId, reference),
+          );
         observeTranscript(
           chat,
           {
@@ -5831,7 +5937,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         );
       }
     },
-    [observeTranscript, ownsSubmittedTurn, setDraft],
+    [observeTranscript, ownsSubmittedTurn, settleSubmittedDraft],
   );
 
   const presentSendAdmissionRefusal = useCallback(
@@ -5937,7 +6043,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           preserveUserOnMissing: options?.clientTurnId !== undefined,
         });
         const recovery: TypedDraftRecovery = {
-          confirmed: settled.status === "completed",
+          confirmedAssistantId:
+            settled.status === "completed" ? settled.assistantMessageId : undefined,
           pending,
           failedCanonicalTurn,
           terminal,
