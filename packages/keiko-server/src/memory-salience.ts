@@ -764,13 +764,11 @@ function addReasonToKnownDecision(
       (id) => !(current.provenance.sourceMessageIds ?? []).includes(id),
     ),
   ];
-  const { technicalName } = current.payload ?? {};
   vault.updateMemories([
     {
       id: current.id,
       patch: {
-        payload:
-          technicalName === undefined ? outcome.payload : { ...outcome.payload, technicalName },
+        payload: preserveTechnicalName(outcome.payload, current.payload),
         provenance: {
           ...current.provenance,
           ...(sources.length === 0 ? {} : { sourceMessageIds: sources }),
@@ -783,6 +781,14 @@ function addReasonToKnownDecision(
   ]);
   recordRelation(outcome, "reason-added", trace);
   return { action: null, disposition: "merged", reasonAdded: true };
+}
+
+function preserveTechnicalName(
+  payload: MemoryStructuredPayload,
+  previous: MemoryStructuredPayload | undefined,
+): MemoryStructuredPayload {
+  const technicalName = previous?.technicalName;
+  return technicalName === undefined ? payload : { ...payload, technicalName };
 }
 
 // A replaceable decision of this conversation whose validity has not ended, checked against the

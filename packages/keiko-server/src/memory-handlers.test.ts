@@ -138,7 +138,7 @@ function bindTechnicalRecall(
       evidenceStore,
       vault,
       redactString: (value) => value,
-      wordBackground: () => ({ documentCount: 0, documentsStating: () => 0 }),
+      wordBackground: () => ({ documentCount: 0, documentsStating: (): number => 0 }),
     }),
   );
   const binding = recall.resolve(scopes);
