@@ -3,51 +3,7 @@
 // platform is confirmed; unsupported platforms keep manual path entry as the only input.
 
 import { useEffect, useState } from "react";
-import type { NativeFileDialogCapability, NativeFileDialogMode } from "../../../../lib/types";
-import {
-  nativeFileDialogCapability,
-  nativeFileDialogSupported,
-} from "../../../../lib/native-file-dialog";
-
-const UNKNOWN: NativeFileDialogCapability = { supported: false, modes: [] };
-const SEPARATE_DIALOGS: readonly NativeFileDialogMode[] = [
-  "open-file",
-  "open-files",
-  "open-directory",
-];
-
-// Both answers come from the same memoized capability fetch. A supported host whose mode list is
-// unknown opens the three separate dialogs, the set every supported platform has.
-async function loadModes(): Promise<NativeFileDialogCapability> {
-  if (!(await nativeFileDialogSupported())) return UNKNOWN;
-  const capability = await nativeFileDialogCapability();
-  return { supported: true, modes: capability.supported ? capability.modes : SEPARATE_DIALOGS };
-}
-
-/** The capability, and whether the server has answered yet: before that it reads unsupported. */
-export interface NativeFileDialogModes extends NativeFileDialogCapability {
-  readonly loaded: boolean;
-}
-
-/** What the server can open: no dialog at all, the separate dialogs, or also the combined one. */
-export function useNativeFileDialogModes(): NativeFileDialogModes {
-  const [capability, setCapability] = useState<NativeFileDialogModes>({
-    ...UNKNOWN,
-    loaded: false,
-  });
-
-  useEffect(() => {
-    let alive = true;
-    void loadModes().then((value) => {
-      if (alive) setCapability({ ...value, loaded: true });
-    });
-    return (): void => {
-      alive = false;
-    };
-  }, []);
-
-  return capability;
-}
+import { nativeFileDialogSupported } from "../../../../lib/native-file-dialog";
 
 export function useNativeFileDialogCapability(): boolean {
   const [supported, setSupported] = useState(false);
