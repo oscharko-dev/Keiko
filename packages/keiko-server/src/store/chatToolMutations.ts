@@ -120,6 +120,7 @@ export function createChatToolMutationStore(
     settleManagedNonEffect: mapError(store.settleManagedNonEffect.bind(store)),
     acknowledgeManagedReadback: mapError(store.acknowledgeManagedReadback.bind(store)),
     gitHubCreationReceipt: mapError(store.gitHubCreationReceipt.bind(store)),
+    findJiraDraftRecord: mapError(store.findJiraDraftRecord.bind(store)),
     jiraDraftIssueReceipt: (invocationId): JiraDraftIssueReceipt | undefined => {
       const row = db
         .prepare(

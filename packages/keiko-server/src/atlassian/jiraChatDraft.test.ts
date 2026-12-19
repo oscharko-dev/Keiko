@@ -562,6 +562,41 @@ describe("executeJiraChatDraft (#4178)", () => {
     },
   );
 
+  it("reads the original child receipts for the same draft under a new call ID", async () => {
+    const jira = syntheticJira();
+    const input = execution(jira, { items: tree("root") });
+    const first = await executeJiraChatDraft(input);
+    const intent = { ...input.intent, invocationId: "another-call" };
+    let initial: CatalogJsonObject | undefined;
+    const retainProgress = (snapshot: () => CatalogJsonObject): void => {
+      initial = snapshot();
+    };
+    const replay = await executeJiraChatDraft({ ...input, intent, retainProgress });
+    expect(initial).toMatchObject({ createdCount: 2, pendingCount: 0 });
+    expect(replay.data.outcome).toBe("succeeded");
+    expect(itemsOf(replay)).toEqual(itemsOf(first));
+    expect(observedJiraDraftOutcome(input.journal, intent, input.arguments)).toBe("succeeded");
+    expect(jira.posts()).toHaveLength(2);
+  });
+
+  it.each([
+    { userMessageId: "different" },
+    { actorId: "different" },
+    { bindingGeneration: 2 },
+    { credentialGeneration: 2 },
+    { authorityDigest: "a1".repeat(32) },
+  ])("keeps another call outside the original draft settlement for %o", async (change) => {
+    const jira = syntheticJira();
+    const input = execution(jira, { items: tree("root") });
+    await executeJiraChatDraft(input);
+    const intent = { ...input.intent, invocationId: "another-call", ...change };
+    expect(observedJiraDraftOutcome(input.journal, intent, input.arguments)).toBeUndefined();
+    const result = await executeJiraChatDraft({ ...input, intent });
+    expect(result.data.createdCount).toBe(0);
+    expect(result.isError).toBe(true);
+    expect(jira.posts()).toHaveLength(2);
+  });
+
   it("reports only exact child settlements in the replay progress snapshot", async () => {
     const jira = syntheticJira();
     const input = execution(jira, { items: tree("root") });

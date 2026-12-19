@@ -28,6 +28,7 @@ import type {
   ChatToolMutationLocalRefusal,
   ChatToolMutationSettleEvidence,
   ChatToolMutationStore,
+  JiraChatToolMutationIntent,
   JiraDraftIssueReceipt,
   McpChatToolMutationIntent,
 } from "./chatToolMutationTypes.js";
@@ -426,6 +427,15 @@ class MutationStore implements ChatToolMutationStore {
   prepareRetryableEffect(intent: McpChatToolMutationIntent): ChatToolMutationPreparation {
     if (!supportsRetryableEffect(intent)) throw journalConflict();
     return this.prepareIntent(intent, true);
+  }
+  findJiraDraftRecord(intent: JiraChatToolMutationIntent): ChatToolMutationRecord | undefined {
+    if (intent.operation !== "jira.create" || intent.batchDigest === undefined) return undefined;
+    // Preparation replays by action within the turn, even when the new call has another ID.
+    // Read only that original record, with its own receipt, for the same user message.
+    const prior = this.findTurnEffect(intent);
+    return prior?.userMessageId === intent.userMessageId && sameMutationIdentity(prior, intent)
+      ? prior
+      : undefined;
   }
   private findTurnEffect(intent: ChatToolMutationIntent): ChatToolMutationRecord | undefined {
     return rowRecord(

@@ -37,6 +37,7 @@ import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
 import { observedChatToolMutationOutcome } from "../store/chatToolMutationState.js";
 import type {
+  ChatToolMutationRecord,
   ChatToolMutationStore,
   JiraChatToolMutationIntent,
 } from "../store/chatToolMutationTypes.js";
@@ -340,19 +341,30 @@ function historicalItem(ref: string, state: "created" | "existing"): DraftItemRe
   return { ref, state, recovery: "identity", detail: { replayed: true } };
 }
 
+function draftRecord(
+  journal: ChatToolMutationStore | undefined,
+  child: JiraChatToolMutationIntent,
+): ChatToolMutationRecord | undefined {
+  if (!journal) return undefined;
+  const direct = journal.find(child.invocationId);
+  return direct === undefined
+    ? journal.findJiraDraftRecord?.(child)
+    : exactJiraMutationRecord(direct, child);
+}
+
 /** A past write is a fact even when its parent cannot be verified now. Never dispatch
  * from this projection. A no-write result alone cannot establish that the issue existed. */
-function priorSettlement(input: JiraChatDraftExecution, ref: string): DraftItemResult | undefined {
-  const { journal } = input;
-  if (!journal) return undefined;
-  const intent = jiraDraftChildIntent(input.intent, ref);
-  const record = exactJiraMutationRecord(journal.find(intent.invocationId), intent);
+function priorSettlement(
+  input: JiraChatDraftExecution,
+  ref: string,
+  record = draftRecord(input.journal, jiraDraftChildIntent(input.intent, ref)),
+): DraftItemResult | undefined {
   if (!record) return undefined;
   const outcome = observedChatToolMutationOutcome(record);
   if (isUncertainOutcome(outcome)) return { ref, state: "uncertain", detail: { replayed: true } };
   if (outcome === "rejected") return { ref, state: "failed", detail: { replayed: true } };
   if (outcome === "succeeded") return historicalItem(ref, "created");
-  if (outcome === "not-dispatched" && journal.jiraDraftIssueReceipt?.(intent.invocationId))
+  if (outcome === "not-dispatched" && input.journal?.jiraDraftIssueReceipt?.(record.invocationId))
     return historicalItem(ref, "existing");
   return undefined;
 }
@@ -392,11 +404,12 @@ async function recoveredKey(
   const fallback: DraftItemResult =
     state === "created" ? { ref: item.ref, state: "uncertain" } : settled;
   try {
-    const child = jiraDraftChildIntent(input.intent, item.ref);
-    const prior = priorSettlement(input, item.ref);
+    const record = draftRecord(input.journal, jiraDraftChildIntent(input.intent, item.ref));
+    if (!record) return fallback;
+    const prior = priorSettlement(input, item.ref, record);
     if (prior?.state !== state) return fallback;
     verified = prior;
-    const receipt = input.journal?.jiraDraftIssueReceipt?.(child.invocationId);
+    const receipt = input.journal?.jiraDraftIssueReceipt?.(record.invocationId);
     if (!receipt) return prior;
     const http = input.httpPortFactory({
       beforeDispatch: (request) => request.method === "GET" && input.beforeEffect(),
@@ -1129,7 +1142,7 @@ export function observedJiraDraftOutcome(
   if (draft === undefined || journal === undefined) return undefined;
   const records = draft.items
     .map((item) => jiraDraftChildIntent(intent, item.ref))
-    .map((child) => exactJiraMutationRecord(journal.find(child.invocationId), child))
+    .map((child) => draftRecord(journal, child))
     .filter((record) => record !== undefined);
   if (records.length === 0) return undefined;
   return jiraDraftOutcome(records.map((record) => observedChatToolMutationOutcome(record)));

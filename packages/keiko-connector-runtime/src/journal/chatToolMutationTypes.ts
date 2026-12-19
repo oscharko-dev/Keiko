@@ -131,6 +131,10 @@ export interface ChatToolMutationStore {
     receipt?: GitHubCreationReceipt,
   ) => void;
   readonly gitHubCreationReceipt: (invocationId: string) => GitHubCreationReceipt | undefined;
+  /** Read the original item across retries of the same approved draft in this user turn. */
+  readonly findJiraDraftRecord?: (
+    intent: JiraChatToolMutationIntent,
+  ) => ChatToolMutationRecord | undefined;
   readonly jiraDraftIssueReceipt?: (invocationId: string) => JiraDraftIssueReceipt | undefined;
   readonly gitHubNativeEffectId: (invocationId: string) => number | undefined;
   readonly beginDispatch: (invocationId: string, guard: () => boolean) => boolean;
