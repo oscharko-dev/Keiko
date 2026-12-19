@@ -1,14 +1,27 @@
-// The design library requests originals only on demand.
+// Only catalogue entries supply file locations. Markup selects an entry and
+// describes the artwork, but never supplies a browser or download URL.
+const portraitStill = "assets/avatars/portrait.jpeg";
+const portraitMotion = "assets/avatars/portrait.gif";
+const illustrations = [
+  "assets/avatars/planning.png",
+  "assets/avatars/planning-compact.png",
+  "assets/avatars/desk-motto.png",
+  "assets/avatars/desk.png",
+  portraitStill,
+  "assets/avatars/guide.png",
+  "assets/avatars/peek.png",
+];
+
 (() => {
   // A file URL can navigate to a looping GIF instead of downloading it.
   if (!["http:", "https:"].includes(window.location.protocol)) return;
-  for (const item of document.querySelectorAll("code[data-original]")) {
-    const href = item.getAttribute("data-original");
-    if (!href) continue;
+  for (const href of [...illustrations, portraitMotion]) {
+    const item = document.querySelector('code[data-original="' + href + '"]');
+    if (!item) continue;
     const link = document.createElement("a");
     link.href = href;
     link.download = "";
-    link.textContent = "Download " + item.textContent;
+    link.textContent = "Download " + href.slice(href.lastIndexOf("/") + 1);
     item.after(link);
     item.setAttribute("hidden", "");
   }
@@ -27,10 +40,13 @@
   ))
     return;
 
-  for (const button of document.querySelectorAll("button[data-art]")) {
-    const source = button.nextElementSibling?.getAttribute("data-original");
+  for (const source of illustrations) {
+    const button = document.querySelector(
+      'button[data-art]:has(+ code[data-original="' + source + '"])',
+    );
+    if (!button) continue;
     const heading = button.closest("article")?.querySelector("h3");
-    if (!source || !heading) continue;
+    if (!heading) continue;
     button.removeAttribute("hidden");
     button.addEventListener("click", () => {
       title.textContent = heading.textContent;
@@ -68,7 +84,7 @@
 (() => {
   const portrait = document.querySelector("#portrait");
   const play = document.querySelector("#play-avatar");
-  const file = document.querySelector("#motion-file")?.getAttribute("data-original");
+  const file = document.querySelector('#motion-file[data-original="' + portraitMotion + '"]');
   const status = document.querySelector("#motion-status");
   if (!(
     portrait instanceof window.HTMLImageElement &&
@@ -78,7 +94,7 @@
     "IntersectionObserver" in window
   ))
     return;
-  const still = portrait.src;
+
   const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
   let timer = 0;
   let playing = false;
@@ -102,7 +118,7 @@
     const moveFocus = motion.matches && document.activeElement === play;
     play.hidden = motion.matches;
     play.textContent = "Play preview";
-    if (portrait.src !== still) portrait.src = still;
+    if (portrait.getAttribute("src") !== portraitStill) portrait.src = portraitStill;
     status.textContent = motion.matches
       ? "Reduced motion is on. Showing the still portrait."
       : message;
@@ -129,7 +145,7 @@
     observer.observe(portrait);
     observer.observe(play);
     status.textContent = "Loading the animation…";
-    portrait.src = file;
+    portrait.src = portraitMotion;
   });
   portrait.addEventListener("load", () => {
     if (!playing) return;

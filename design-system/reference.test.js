@@ -1752,3 +1752,40 @@ test("editor lines, workspace diagrams and contrast tables survive text spacing 
     });
   }
 });
+
+test("avatar downloads and previews only use the published artwork catalogue", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ reducedMotion: "no-preference" });
+  const base = "https://reference.test/";
+  await page.route("**/*", (route) => {
+    const url = route.request().url();
+    if (url === base)
+      return route.fulfill({
+        contentType: "text/html",
+        body: read("avatars.html")
+          .replace(
+            'data-original="assets/avatars/planning.png"',
+            'data-original="assets/avatars/draft.png"',
+          )
+          .replace(
+            'data-original="assets/avatars/portrait.gif"',
+            'data-original="assets/avatars/revision.gif"',
+          ),
+      });
+    if (url === base + "avatars.js") return route.fulfill({ path: here + "/avatars.js" });
+    return route.abort();
+  });
+  await page.goto(base);
+  const links = page.locator("a[download]");
+  const expected = await page
+    .locator("code[data-original]")
+    .evaluateAll((files) => files.slice(1, -1).map((file) => file.getAttribute("data-original")));
+  assert.equal(expected.length, 6);
+  assert.deepEqual(
+    await links.evaluateAll((items) => items.map((item) => item.getAttribute("href"))),
+    expected,
+  );
+  assert.ok(await page.locator("[data-art]").first().isHidden());
+  assert.ok(await page.locator("#play-avatar").isHidden());
+});
