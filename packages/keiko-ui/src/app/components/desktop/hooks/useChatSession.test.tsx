@@ -1294,6 +1294,42 @@ describe("useChatSession bootstrap", () => {
     expect(result.current.chats).toHaveLength(103);
   });
 
+  it("prefers acknowledged catalog changes during a full-page creation", async () => {
+    const created = chat({ id: "created", updatedAt: 200 });
+    const earlier = Array.from({ length: 102 }, (_, index) =>
+      chat({ id: `older-${String(index)}`, updatedAt: 150 - index, status: "closed" }),
+    );
+    const load = deferred<{ chats: readonly Chat[] }>();
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model()] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project()] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: earlier });
+    vi.mocked(createDesktopChat).mockResolvedValue({
+      chat: created,
+      project: project(),
+      projects: [project()],
+      chats: [created, ...earlier.slice(0, 99)],
+      messages: [],
+    });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    vi.mocked(fetchChats).mockReturnValueOnce(load.promise);
+    let creation: Promise<Chat | undefined> | undefined;
+    act(() => {
+      creation = result.current.openNewChat();
+    });
+    await waitFor(() => expect(fetchChats).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      notifyChatDeleted("older-1");
+      notifyChatUpsert(chat({ id: "older-2", title: "Acknowledged", updatedAt: 222 }));
+      load.resolve({ chats: [created, ...earlier.slice(1)] });
+      await creation;
+    });
+    expect(result.current.chats.some((row) => row.id === "older-0" || row.id === "older-1")).toBe(
+      false,
+    );
+    expect(result.current.chats.find((row) => row.id === "older-2")?.title).toBe("Acknowledged");
+  });
+
   it("creates the first chat when auto-create is enabled and no chats exist", async () => {
     const created = chat({ id: "chat-created", title: "New chat", updatedAt: 30 });
     const upsertListener = vi.fn();
@@ -6054,6 +6090,109 @@ describe("Chat transcript recovery across browser tabs", () => {
     });
     expect(result.current.messages).toEqual(messages);
     expect(result.current.draft).toBe("New draft");
+  });
+
+  it.each(["completed", "failed"] as const)(
+    "reconciles an admitted pending turn that later becomes %s",
+    async (turnState) => {
+      const { result } = await mountChat(false);
+      const text = "Pick a flower";
+      const [user, answer] = await pair("pending", text, "An orchid.");
+      const final = [{ ...user, turnState }, ...(turnState === "completed" ? [answer] : [])];
+      vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("disconnected"));
+      vi.mocked(fetchChatMessages)
+        .mockResolvedValueOnce({ messages: [{ ...user, turnState: "pending" }] })
+        .mockResolvedValue({ messages: final });
+      act(() => result.current.setDraft(text));
+      vi.useFakeTimers();
+      try {
+        await act(async () => {
+          const sending = result.current.sendMessage({ clientTurnId: "pending" });
+          await vi.advanceTimersByTimeAsync(2000);
+          await sending;
+        });
+        if (turnState === "completed") expect(result.current.messages).toEqual(final);
+        expect(result.current.draft).toBe(turnState === "completed" ? "" : text);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("keeps observing when the first successful reconnect read sees pending", async () => {
+    const { result } = await mountChat(false);
+    const messages = await pair("pending", "Choose", "Blue");
+    vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("disconnected"));
+    vi.mocked(fetchChatMessages)
+      .mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValueOnce({ messages: [{ ...messages[0], turnState: "pending" }] })
+      .mockResolvedValue({ messages });
+    act(() => result.current.setDraft("Choose"));
+    await act(async () => {
+      await result.current.sendMessage({ clientTurnId: "pending" });
+    });
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(result.current.messages).toEqual(messages);
+      expect(result.current.draft).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps an unconfirmed typed question visible after a newer send", async () => {
+    const { result } = await mountChat(false);
+    vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("offline"));
+    vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
+    act(() => result.current.setDraft("Earlier offline draft"));
+    await act(async () => {
+      await result.current.sendMessage();
+    });
+    const latest = await pair("current", "Later", "Received");
+    complete(false, latest);
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: latest });
+    act(() => result.current.setDraft("Later"));
+    await act(async () => {
+      await result.current.sendMessage({ clientTurnId: "current" });
+    });
+    expect(result.current.messages.map((row) => row.content)).toEqual([
+      "Earlier offline draft",
+      "Later",
+      "Received",
+    ]);
+  });
+
+  it("clears the original saved revision when Stop races a committed answer", async () => {
+    const saved = { text: "Committed", revision: 5 };
+    vi.mocked(readChatDraft).mockResolvedValueOnce(saved);
+    const { result } = await mountChat(false);
+    await waitFor(() => expect(result.current.draft).toBe(saved.text));
+    const messages = await pair("done", saved.text, "Finished");
+    const completion = deferred<Awaited<ReturnType<typeof sendDesktopChat>>>();
+    vi.mocked(sendDesktopChat).mockReturnValueOnce(completion.promise);
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages });
+    let sent: Promise<void> | undefined;
+    act(() => {
+      sent = result.current.sendMessage({ clientTurnId: "done" });
+    });
+    await waitFor(() => expect(sendDesktopChat).toHaveBeenCalledOnce());
+    await act(async () => {
+      result.current.cancelSend();
+      completion.reject(new DOMException("cancelled", "AbortError"));
+      await sent;
+    });
+    expect(result.current.messages).toEqual(messages);
+    await act(async () => {
+      await result.current.draftPersistence?.prepareClose();
+    });
+    expect(writeChatDraft).toHaveBeenCalledWith(
+      "chat-1",
+      expect.objectContaining({ text: "", expectedRevision: 5 }),
+    );
   });
 
   it("preserves the saved draft through an offline send and a reconnect with no row", async () => {

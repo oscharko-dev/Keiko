@@ -1302,15 +1302,23 @@ export async function fetchChats(
   // History filters by title and status locally. Walk the server's recency order for both tabs.
   const limit = 100;
   const chats = new Map<string, ChatsResponse["chats"][number]>();
-  const seen = new Set<string>();
-  let cursor = "";
+  // A deleted boundary can replay a whole timestamp group. Keep each preceding row available
+  // as a one-use fallback cursor, so a replay cannot terminate the walk or repeat forever.
+  const boundaries: ChatsResponse["chats"][number][] = [];
+  let before: ChatsResponse["chats"][number] | undefined;
   for (;;) {
+    const cursor =
+      before === undefined
+        ? ""
+        : `&before=${encodeURIComponent(before.id)}&beforeUpdatedAt=${String(before.updatedAt)}`;
     const page = await load(`&limit=${String(limit)}${cursor}`);
-    for (const chat of page.chats) chats.set(chat.id, chat);
-    const last = page.chats.at(-1);
-    if (page.chats.length < limit || last === undefined || seen.has(last.id)) break;
-    seen.add(last.id);
-    cursor = `&before=${encodeURIComponent(last.id)}&beforeUpdatedAt=${String(last.updatedAt)}`;
+    for (const chat of page.chats) {
+      if (!chats.has(chat.id)) boundaries.push(chat);
+      chats.set(chat.id, chat);
+    }
+    if (page.chats.length < limit || page.chats.some((chat) => chat.id === before?.id)) break;
+    before = boundaries.pop();
+    if (before === undefined) break;
   }
   return { chats: Array.from(chats.values()) };
 }

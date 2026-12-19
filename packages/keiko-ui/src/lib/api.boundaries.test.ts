@@ -109,6 +109,23 @@ describe("API BFF boundary helpers", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it("advances through a repeated timestamp group when a later boundary was deleted", async () => {
+    const rows = Array.from({ length: 202 }, (_, i) => ({
+      ...(okBody().chat as object),
+      id: String(i),
+      updatedAt: 1,
+    }));
+    const request = vi.fn<typeof fetch>((input) => {
+      const before = new URL(String(input), "https://example.invalid").searchParams.get("before");
+      if (before === "199") rows.splice(199, 1);
+      const offset = rows.findIndex((row) => row.id === before) + 1;
+      return Promise.resolve(jsonResponse({ chats: rows.slice(offset, offset + 100) }));
+    });
+    vi.stubGlobal("fetch", request);
+    const result = await fetchChats("/repo");
+    expect(result.chats.slice(-2).map((row) => row.id)).toEqual(["200", "201"]);
+  });
+
   it("selects a chat by encoded identity without requesting a larger list page", async () => {
     const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(jsonResponse({ chats: [] })));
     vi.stubGlobal("fetch", fetchMock);
