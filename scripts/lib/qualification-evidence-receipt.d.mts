@@ -1,5 +1,5 @@
 // Declaration for the shared #3390 qualification-evidence receipt writer. Kept next to the .mjs
-// source (mirrors scripts/lib/package-coverage-gate-scripts.d.mts) so a strict-TypeScript consumer
+// source so a strict-TypeScript consumer
 // outside scripts/ -- currently the coding-issue-journey live Playwright harness under tests/e2e/,
 // which is part of the root tsconfig.json program and cannot `allowJs` an untyped .mjs -- can import
 // the SAME writer the macOS/Windows platform qualification drivers already use, instead of growing
