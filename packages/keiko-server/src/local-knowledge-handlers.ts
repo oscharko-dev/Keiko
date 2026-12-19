@@ -3521,6 +3521,8 @@ function derivedSourceDisplayName(scope: KnowledgeSourceScope): string {
 function parseConnectSourceInput(body: Record<string, unknown>): {
   readonly scope: KnowledgeSourceScope;
   readonly displayName: string;
+  /** False when the request named no source: the name was derived from the path. */
+  readonly displayNameExplicit: boolean;
   readonly confirmBroadFolder: boolean;
 } {
   const scopeRaw = body.scope;
@@ -3533,6 +3535,7 @@ function parseConnectSourceInput(body: Record<string, unknown>): {
   return {
     scope,
     displayName: explicitDisplayName ?? derivedSourceDisplayName(scope),
+    displayNameExplicit: explicitDisplayName !== undefined,
     confirmBroadFolder: body.confirmBroadFolder === true,
   };
 }
@@ -3684,11 +3687,11 @@ function guardedConnectInput(input: ReturnType<typeof parseConnectSourceInput>):
   readonly confirmBroadFolder: boolean;
 } {
   const typed = typedFileAsFilesScope(input.scope);
-  const derivedName = input.displayName === derivedSourceDisplayName(input.scope);
+  // A typed file path is named after its folder, unless the request named the source itself.
+  const rename = typed !== input.scope && !input.displayNameExplicit;
   return {
     guarded: guardConnectorSourcePath(typed),
-    displayName:
-      typed !== input.scope && derivedName ? derivedSourceDisplayName(typed) : input.displayName,
+    displayName: rename ? derivedSourceDisplayName(typed) : input.displayName,
     confirmBroadFolder: input.confirmBroadFolder,
   };
 }

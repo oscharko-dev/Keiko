@@ -2,7 +2,7 @@
 // busy/unsupported/error outcomes) with no dedicated test coverage. These tests mirror the
 // pattern already used for the sibling ConnectSourceForm in capsule-actions.test.tsx.
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
@@ -196,5 +196,71 @@ describe("SourceRebindControl", () => {
 
     expect(rebindImpl).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: /rebind/i })).toBeInTheDocument();
+  });
+
+  it("asks once with the file count before moving a source to a broad folder", async () => {
+    const user = userEvent.setup();
+    const rebindImpl = vi
+      .fn()
+      .mockResolvedValueOnce({
+        confirmationRequired: { reason: "location", fileCount: 40, capped: false },
+      })
+      .mockResolvedValueOnce({});
+    const onRebound = vi.fn();
+    render(
+      <SourceRebindControl
+        capsuleId={CAPSULE_ID}
+        source={folderSource()}
+        onRebound={onRebound}
+        rebindImpl={rebindImpl}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /rebind/i }));
+    const input = screen.getByLabelText(/replacement folder root/i);
+    await user.clear(input);
+    await user.type(input, "/Users/olli/Desktop");
+    await user.click(screen.getByRole("button", { name: /save root/i }));
+
+    const question = await screen.findByRole("region", {
+      name: "“Desktop” is a whole user or drive folder",
+    });
+    expect(question).toHaveTextContent("With all its subfolders that is 40 files.");
+    // The editor stays open and nothing reports a move until the server saved the new root.
+    expect(onRebound).not.toHaveBeenCalled();
+    expect(screen.getByLabelText(/replacement folder root/i)).toBeInTheDocument();
+    expect(within(question).getByRole("button", { name: "Cancel" })).toHaveFocus();
+
+    await user.click(within(question).getByRole("button", { name: "Add this folder" }));
+
+    await waitFor(() => expect(onRebound).toHaveBeenCalledTimes(1));
+    expect(rebindImpl).toHaveBeenLastCalledWith(CAPSULE_ID, "src-1", "/Users/olli/Desktop", {
+      confirmBroadFolder: true,
+    });
+  });
+
+  it("says the count is unknown when the folder was too large to count before its first file", async () => {
+    const user = userEvent.setup();
+    const rebindImpl = vi.fn().mockResolvedValue({
+      confirmationRequired: { reason: "file-count", fileCount: 0, capped: true },
+    });
+    render(
+      <SourceRebindControl
+        capsuleId={CAPSULE_ID}
+        source={folderSource()}
+        onRebound={vi.fn()}
+        rebindImpl={rebindImpl}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /rebind/i }));
+    const input = screen.getByLabelText(/replacement folder root/i);
+    await user.clear(input);
+    await user.type(input, "/srv/export");
+    await user.click(screen.getByRole("button", { name: /save root/i }));
+
+    const question = await screen.findByRole("region", {
+      name: "“export” holds a great many files",
+    });
+    expect(question).toHaveTextContent("too large to count its files quickly");
+    expect(question).not.toHaveTextContent("more than 0 files");
   });
 });

@@ -916,6 +916,26 @@ describe("local-knowledge handlers", () => {
       expect(body.sources[0]?.displayName).toBe("docs");
     });
 
+    it("keeps a name the request gave, even when it reads like the derived one", async () => {
+      const { tmp, docsRoot } = seeded();
+      const typedPath = join(docsRoot, "alpha.md");
+      // What the server would derive from this path, sent explicitly by the person.
+      const explicitName = "alpha md";
+      const result = await handleConnectLocalKnowledgeCapsule(
+        {
+          ...baseCtx(tmp, "POST", {
+            scope: { kind: "folder", rootPath: typedPath, recursive: true },
+            displayName: explicitName,
+          }),
+          params: { capsuleId: "cap-1" },
+        },
+        depsFor(tmp),
+      );
+      expect(result.status, JSON.stringify(result.body)).toBe(201);
+      const body = result.body as { readonly sources: readonly { readonly displayName: string }[] };
+      expect(body.sources[0]?.displayName).toBe(explicitName);
+    });
+
     it("refuses a credential file in an ordinary folder, typed or picked", async () => {
       const { tmp, docsRoot } = seeded();
       writeFileSync(join(docsRoot, ".env"), "TOKEN=x\n", "utf8");

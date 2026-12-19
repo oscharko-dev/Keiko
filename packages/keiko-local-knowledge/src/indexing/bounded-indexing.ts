@@ -92,11 +92,17 @@ interface ChunkUnitContext {
 // The large-document resource policy owns the chunk bound of a bounded (large-document) run. The
 // standard per-document default (50,000) is for full-buffer documents; applying it here ended a
 // healthy 1 GB document at a fifth of its pages (owner decision 2026-11-24, work-ending limits).
+// Only that implicit default gives way: a cap the caller set explicitly still holds, as it does in
+// the standard lane.
 export function boundedMaxChunks(
   options: ChunkingOptions | undefined,
   policy: LargeDocumentResourcePolicy | undefined,
 ): number {
-  return policy?.maxChunkCount ?? resolveChunkingOptions(options).maxChunks;
+  const policyBound = policy?.maxChunkCount;
+  if (options?.maxChunks === undefined || policyBound === undefined) {
+    return policyBound ?? resolveChunkingOptions(options).maxChunks;
+  }
+  return Math.min(resolveChunkingOptions(options).maxChunks, policyBound);
 }
 
 function assertChunkingCanContinue(

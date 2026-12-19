@@ -275,6 +275,8 @@ function persistFailureRow(
 // NON-failed row exists, skip persistence so a momentary lock / NFS hiccup / permission flap
 // preserves retrievable content (the orchestrator then reports a non-destructive skip). Permanent
 // failures (MALFORMED_INPUT, PARSER_FAILED, OVERSIZED_FILE, …) and first-time failures still persist.
+// A `failed` row that still holds its text is a failed UPDATE whose previous version was restored
+// (#4885 FU-1219-11): it answers from that text, so a transient failure must not delete it either.
 function shouldPersistFailureRow(
   deps: ExtractDocumentDeps,
   params: ExtractDocumentParams,
@@ -285,8 +287,26 @@ function shouldPersistFailureRow(
   if (!optionPersist) return false;
   const isTransient = error.code === "READ_FAILED" || error.code === "STAT_FAILED";
   if (!isTransient) return true;
-  const existing = readExistingDocumentRow(deps.store._internal.db, params.capsuleId, documentId);
-  return existing === undefined || existing.status === "failed";
+  const db = deps.store._internal.db;
+  const existing = readExistingDocumentRow(db, params.capsuleId, documentId);
+  if (existing === undefined) return true;
+  return existing.status === "failed" && !hasRetainedText(db, params.capsuleId, documentId);
+}
+
+// Text or passages: a large document keeps its text in bounded windows, never in document_texts.
+const RETAINED_CONTENT_SQL = [
+  "SELECT 1 AS present FROM document_texts WHERE capsule_id = :c AND document_id = :d",
+  "UNION ALL SELECT 1 FROM chunks WHERE capsule_id = :c AND document_id = :d",
+  "LIMIT 1",
+].join(" ");
+
+function hasRetainedText(
+  db: ExtractDocumentDeps["store"]["_internal"]["db"],
+  capsuleId: KnowledgeCapsuleId,
+  documentId: DocumentId,
+): boolean {
+  const row = db.prepare(RETAINED_CONTENT_SQL).get({ c: capsuleId, d: documentId });
+  return row !== undefined;
 }
 
 const DEFAULT_BUILD_FAILURE_RESULT_OPTIONS = Object.freeze({ persist: true });

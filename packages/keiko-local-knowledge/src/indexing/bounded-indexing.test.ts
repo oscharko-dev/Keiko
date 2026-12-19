@@ -331,6 +331,11 @@ describe("boundedMaxChunks", () => {
     );
   });
 
+  it("keeps a chunk cap the caller set explicitly below the large-document policy", () => {
+    expect(boundedMaxChunks({ maxChunks: 1 }, DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY)).toBe(1);
+    expect(boundedMaxChunks({ maxChunks: 1 }, undefined)).toBe(1);
+  });
+
   it("keeps the standard default when no large-document policy applies", () => {
     expect(boundedMaxChunks(undefined, undefined)).toBe(
       resolveChunkingOptions(undefined).maxChunks,

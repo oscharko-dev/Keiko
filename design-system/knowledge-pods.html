@@ -838,6 +838,12 @@
         color: var(--fg);
         box-shadow: var(--shadow-card);
       }
+      /* The selected button's card shadow replaces the shared two-tone ring, so the keyboard
+         focus draws its own ring as an outline, which no shadow can cover. */
+      .lang-switch button:focus-visible {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 1px;
+      }
       .kp-rules td,
       .kp-rules th {
         text-align: left;
@@ -2043,7 +2049,7 @@
               </div>
               <div>
                 <b data-copy="tech.limits">Limits</b
-                ><span data-copy="tech.limits.v">1 GB per file · 1 h per document</span>
+                ><span data-copy="tech.limits.v">1 GB per file · 1 h per reading step</span>
               </div>
               <div>
                 <b data-copy="tech.privacy">Privacy</b
@@ -2761,8 +2767,8 @@
             behaviour (processing that starts by itself, Use in chat) ships its own body-free
             Activity Log lines. Before merge every flow in this table runs end to end through the
             real UI in Playwright, for documents, Jira and GitHub, so nothing is left unconnected.
-            Limits shown (1 GB per file, 1 h per document) come from the product's large-document
-            policy, never from copy.
+            Limits shown (1 GB per file, 1 h per reading step of a large document, never for the
+            whole document) come from the product's large-document policy, never from copy.
           </div>
         </div>
       </section>
@@ -2901,7 +2907,7 @@
             "tech.diag": "Dateihinweise",
             "tech.diag.v": "2 Hinweise",
             "tech.limits": "Grenzen",
-            "tech.limits.v": "1 GB je Datei · 1 h je Dokument",
+            "tech.limits.v": "1 GB je Datei · 1 h je Leseschritt",
             "tech.privacy": "Datenschutz",
             "tech.privacy.v": "Bleibt auf diesem Computer",
             "del.t": "„Kreditrichtlinien“ löschen?",

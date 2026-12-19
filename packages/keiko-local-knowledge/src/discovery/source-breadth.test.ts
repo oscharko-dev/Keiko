@@ -70,6 +70,51 @@ describe("assessSourceBreadth", () => {
     expect(breadth).toEqual({ broad: false, fileCount: 6 });
   });
 
+  it("asks first when a directory holds more entries than the walk reads, before any file", () => {
+    const root = `${HOME}/Documents/Export`;
+    const breadth = assessSourceBreadth(filesIn(root, 10_001), folderScope(root), {
+      homeDir: HOME,
+      maxQuietFiles: 20_000,
+    });
+    expect(breadth).toEqual({ broad: true, reason: "file-count", fileCount: 0, capped: true });
+  });
+
+  it("stops after its directory budget and asks first with the files seen so far", () => {
+    const root = `${HOME}/Documents/Tiefe`;
+    const fs = memoryFs(
+      root,
+      Array.from({ length: 30 }, (_, index) => ({
+        relativePath: `ordner-${String(index).padStart(2, "0")}/doc.md`,
+        content: "text",
+      })),
+    );
+    const breadth = assessSourceBreadth(fs, folderScope(root), {
+      homeDir: HOME,
+      maxDirectoryReads: 5,
+    });
+    expect(breadth.broad).toBe(true);
+    if (!breadth.broad) return;
+    expect(breadth.reason).toBe("file-count");
+    expect(breadth.capped).toBe(true);
+    expect(breadth.fileCount).toBeLessThan(30);
+  });
+
+  it("counts a folder exactly when the walk finishes inside the directory budget", () => {
+    const root = `${HOME}/Documents/Kredit`;
+    const fs = memoryFs(
+      root,
+      Array.from({ length: 4 }, (_, index) => ({
+        relativePath: `teil-${String(index)}/doc.md`,
+        content: "text",
+      })),
+    );
+    const breadth = assessSourceBreadth(fs, folderScope(root), {
+      homeDir: HOME,
+      maxDirectoryReads: 5,
+    });
+    expect(breadth).toEqual({ broad: false, fileCount: 4 });
+  });
+
   it("never asks for files the person picked one by one", () => {
     const breadth = assessSourceBreadth(
       filesIn(HOME, 2),

@@ -6,7 +6,10 @@
 // filesystem or volume root, or it holds more files than a pod usually needs.
 //
 // The count reuses the indexing walk (same filters, same containment) and stops one past the bound,
-// so assessing a home folder reads only as far as it must.
+// so assessing a home folder reads only as far as it must. Directories cost work too, even empty
+// ones, so the walk also stops after a fixed number of directory reads. A walk that stopped early
+// (that budget, a directory with too many entries, the depth limit) never counts as complete: the
+// folder then asks first, with "more than" the files seen so far.
 
 import { dirname, parse, resolve } from "node:path";
 import type { KnowledgeSourceScope } from "@oscharko-dev/keiko-contracts";
@@ -16,6 +19,9 @@ import { walkSource } from "./walk.js";
 
 /** More files than this ask first, wherever the folder is. */
 export const BROAD_SOURCE_FILE_COUNT = 500;
+
+/** Directory reads one assessment may spend before it stops and asks first. */
+export const BROAD_SOURCE_DIRECTORY_BUDGET = 2_000;
 
 export type SourceBreadthReason = "location" | "file-count";
 
@@ -34,6 +40,7 @@ export interface SourceBreadthOptions {
   /** The person's home folder (`os.homedir()`). */
   readonly homeDir: string;
   readonly maxQuietFiles?: number;
+  readonly maxDirectoryReads?: number;
 }
 
 function sourceRoot(scope: KnowledgeSourceScope): string | undefined {
@@ -62,13 +69,45 @@ export function isBroadSourceLocation(
   return dirname(root) === pathKey("/Volumes", platform) || root === dirname(home);
 }
 
-function countFiles(fs: WorkspaceFs, scope: KnowledgeSourceScope, bound: number): number {
+interface FileCount {
+  readonly count: number;
+  /** False when the walk stopped before it saw every file. */
+  readonly complete: boolean;
+}
+
+/** The same file system, whose directory reads end the walk once the budget is spent. */
+function budgetedFs(fs: WorkspaceFs, budget: number, stop: AbortController): WorkspaceFs {
+  let reads = 0;
+  return {
+    ...fs,
+    readDir: (path, maxEntries) => {
+      reads += 1;
+      if (reads > budget) stop.abort();
+      return fs.readDir(path, maxEntries);
+    },
+  };
+}
+
+function countFiles(
+  fs: WorkspaceFs,
+  scope: KnowledgeSourceScope,
+  bound: number,
+  directoryBudget: number,
+): FileCount {
+  const stop = new AbortController();
+  const options = { ...DEFAULT_DISCOVERY_OPTIONS, signal: stop.signal };
   let count = 0;
-  for (const item of walkSource(fs, scope, DEFAULT_DISCOVERY_OPTIONS)) {
+  for (const item of walkSource(budgetedFs(fs, directoryBudget, stop), scope, options)) {
     if (item.kind === "file") count += 1;
-    if (count > bound) break;
+    if (count > bound) return { count, complete: true };
+    if (item.kind === "error" && isWalkStop(item.error.code)) return { count, complete: false };
   }
-  return count;
+  return { count, complete: !stop.signal.aborted };
+}
+
+// A limit or an abort means files went unseen; a single unreadable file or folder does not.
+function isWalkStop(code: string): boolean {
+  return code === "LIMIT_REACHED" || code === "CANCELLED";
 }
 
 /**
@@ -84,11 +123,17 @@ export function assessSourceBreadth(
   if (root === undefined)
     return { broad: false, fileCount: scope.kind === "files" ? scope.files.length : 0 };
   const bound = options.maxQuietFiles ?? BROAD_SOURCE_FILE_COUNT;
-  const fileCount = countFiles(fs, scope, bound);
-  const capped = fileCount > bound;
+  const counted = countFiles(
+    fs,
+    scope,
+    bound,
+    options.maxDirectoryReads ?? BROAD_SOURCE_DIRECTORY_BUDGET,
+  );
+  const fileCount = Math.min(counted.count, bound);
+  const capped = counted.count > bound || !counted.complete;
   if (isBroadSourceLocation(root, options.homeDir)) {
-    return { broad: true, reason: "location", fileCount: Math.min(fileCount, bound), capped };
+    return { broad: true, reason: "location", fileCount, capped };
   }
-  if (capped) return { broad: true, reason: "file-count", fileCount: bound, capped };
+  if (capped) return { broad: true, reason: "file-count", fileCount, capped };
   return { broad: false, fileCount };
 }
