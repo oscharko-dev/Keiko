@@ -901,9 +901,9 @@ test("design reference navigation preserves context on small screens", async (t)
     for (const width of [320, 1280]) {
       await page.setViewportSize({ width, height: 640 });
       assert.ok(
-        await page.locator(".nav .tc-label").evaluateAll((labels) =>
-          labels.every((el) => el.scrollWidth <= el.clientWidth),
-        ),
+        await page
+          .locator(".nav .tc-label")
+          .evaluateAll((labels) => labels.every((el) => el.scrollWidth <= el.clientWidth)),
       );
     }
     await spacing.evaluate((el) => el.parentNode?.removeChild(el));
@@ -929,6 +929,100 @@ test("design reference navigation preserves context on small screens", async (t)
     await page.keyboard.press("Enter");
     await page.waitForURL("**/workspace.html");
     assert.equal(await page.locator(".nav [aria-current]").getAttribute("href"), "workspace.html");
+    await page.close();
+  }
+});
+
+test("Browse retains keyboard context across reflow in both directions", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const theme of ["dark", "light"]) {
+    const page = await visit(browser, "index", theme, true);
+    const resize = async (/** @type {number} */ width) => {
+      await page.setViewportSize({ width, height: 720 });
+      await page.evaluate(
+        () =>
+          new Promise((done) =>
+            window.requestAnimationFrame(() => window.requestAnimationFrame(done)),
+          ),
+      );
+    };
+    const menu = page.getByRole("button", { name: "Browse" });
+    const search = page.getByRole("searchbox", { name: "Find a page" });
+    await resize(901);
+    await search.fill("gutter");
+    await search.press("Tab");
+    await resize(900);
+    assert.equal(await page.locator(":focus").getAttribute("href"), "editor-gutter.html");
+    assert.equal(await menu.getAttribute("aria-expanded"), "true");
+    await page.keyboard.press("Escape");
+    assert.ok(await menu.evaluate((el) => el.matches(":focus")));
+    await resize(901);
+    assert.ok(await search.evaluate((el) => el.matches(":focus")));
+    assert.equal(await search.inputValue(), "gutter");
+    await resize(900);
+    assert.ok(await search.evaluate((el) => el.matches(":focus")));
+    const external = page.locator("main a").first();
+    await external.focus();
+    await resize(901);
+    await resize(900);
+    assert.ok(await external.evaluate((el) => el.matches(":focus")));
+    await page.close();
+  }
+});
+
+test("forced colours identify the current reference after focus leaves navigation", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const colorScheme of /** @type {const} */ (["light", "dark"])) {
+    const page = await visit(browser, "index", colorScheme);
+    await page.emulateMedia({ forcedColors: "active", colorScheme });
+    for (const width of [1280, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      if (width === 320) await page.getByRole("button", { name: "Browse" }).press("Enter");
+      await page.locator("main a").first().focus();
+      const current = page.locator(".nav [aria-current=page]");
+      assert.ok(await current.isVisible());
+      assert.equal(
+        await current.evaluate((el) => getComputedStyle(el).textDecorationLine),
+        "underline",
+      );
+    }
+    await page.close();
+  }
+});
+
+test("avatar previews select a local rendition by pixel density and keep masters off the network", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const density of [1, 2]) {
+    const page = await browser.newPage({ deviceScaleFactor: density, reducedMotion: "reduce" });
+    /** @type {string[]} */
+    const originals = [];
+    page.on("request", (request) => {
+      if (/avatars\/[^/]+[.](?:gif|png)$/u.test(request.url())) originals.push(request.url());
+    });
+    await page.goto(new globalThis.URL("avatars.html", import.meta.url).href);
+    const suffix = density === 2 ? /@2x[.]webp$/u : /[a-z][.]webp$/u;
+    for (const scene of await page.locator("#scenes img").all()) {
+      const src = await scene.evaluate(async (el) => {
+        if (!(el instanceof window.HTMLImageElement)) throw new Error("Missing scene");
+        await el.decode();
+        return el.currentSrc;
+      });
+      assert.ok(suffix.test(src), src);
+    }
+    for (const button of await page.locator("[data-art]").all()) {
+      await button.press("Enter");
+      const src = await page.locator("#art").evaluate(async (el) => {
+        if (!(el instanceof window.HTMLImageElement)) throw new Error("Missing illustration");
+        await el.decode();
+        return el.currentSrc;
+      });
+      assert.ok(suffix.test(src) || src.endsWith("portrait.jpeg"), src);
+      await page.keyboard.press("Escape");
+    }
+    assert.deepEqual(originals, []);
     await page.close();
   }
 });

@@ -37,5 +37,25 @@ Start from the [surface guide](guide.html) and the [state matrix](controls.html#
 Use the [reference navigation](index.html) for the design library. Keep theme and contrast controls above the page list, and keep texture behind illustrations and workspace previews only. Paragraphs need a quiet surface. Use the reading measure for instructions. Keep the wider area for comparisons, editor panes and tables.
 
 - **Find a page** filters names and topics locally. Keep group labels with matching links. Announce the count or a recovery hint. Tab to a result, then press Enter. In the search field, Escape clears the query. On a result or in the empty field, Escape closes the small-screen menu and returns focus to Browse. Never make a global shortcut intercept typing in another example.
+- **Responsive navigation** keeps the focused result, query and current page during zoom or reflow. Widening with Browse focused transfers focus to search. Never move focus away from the document. Underline the current page in forced colours.
 - **Guide links** can address one disclosure, such as [Knowledge Pods](guide.html#pods). Open that disclosure on arrival and on browser Back. Preserve other open examples. Leave focus and scrolling to the browser.
 - **Motion previews** need an accessible alternative at rest. For the [avatar preview](avatars.html#motion), keep both the portrait and the entire Stop target visible throughout playback. Return to the still on clipping, tab hiding or a reduced-motion request. Move focus to the status only if its control disappears while focused.
+
+### Avatar delivery
+
+Keep the original downloads separate from [display assets](avatars.html). Supply both native densities of the shipping desk and whiteboard as lossless WebP. Preserve the full frame and transparency. The dialog chooses a preview only after the person asks. Use the small JPEG for the portrait and load the original animation only on explicit play. Keep the original file names and sizes on the download controls.
+
+Regenerate the WebP files from the repository root with libwebp. The four product assets retain their exact pixel dimensions. Dialog previews fit 720 × 544 and 1440 × 1088 boxes. Encode the resized pixels losslessly. Verify the 1× and 2× choices with the avatar reference tests.
+
+```sh
+out=design-system/assets/avatars/preview
+for name in desk desk@2x whiteboard whiteboard@2x; do
+  cwebp -lossless -m 5 "packages/keiko-ui/public/avatar/keiko-avatar-$name.png" -o "$out/scene-$name.webp"
+done
+for name in planning planning-compact desk desk-motto peek guide; do
+  case $name in peek|guide) height=544;; *) height=540;; esac
+  original="design-system/assets/avatars/$name.png"
+  cwebp -lossless -m 5 -resize 0 "$height" "$original" -o "$out/$name.webp"
+  cwebp -lossless -m 5 -resize 0 "$((height*2))" "$original" -o "$out/$name@2x.webp"
+done
+```

@@ -123,11 +123,22 @@
       else if (!count) status.textContent = "No pages found. Try a shorter name.";
       else status.textContent = count === 1 ? "1 page" : count + " pages";
     }
+    const pages = nav.querySelector("#ds-pages");
+    const compact = window.matchMedia("(max-width: 900px)");
+    compact.addEventListener("change", () => {
+      if (compact.matches && pages.contains(document.activeElement)) {
+        menu.setAttribute("aria-expanded", "true");
+        document.activeElement.scrollIntoView({ block: "nearest" });
+      } else if (!compact.matches && document.activeElement === menu) {
+        search.focus();
+      }
+    });
     search.addEventListener("input", filter);
     menu.addEventListener("click", () => {
       const open = menu.getAttribute("aria-expanded") !== "true";
       menu.setAttribute("aria-expanded", String(open));
       if (open) search.focus();
+      else menu.focus();
     });
     nav.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;

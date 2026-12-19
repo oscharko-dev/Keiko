@@ -36,6 +36,14 @@
       title.textContent = heading.textContent;
       status.textContent = "Loading artwork…";
       art.alt = button.getAttribute("data-art") ?? "";
+      // Set density candidates first so the browser never speculatively fetches a PNG master.
+      if (source.endsWith(".png")) {
+        const name = source.slice(source.lastIndexOf("/") + 1, -4);
+        const base = "assets/avatars/preview/" + name;
+        art.srcset = base + ".webp 1x, " + base + "@2x.webp 2x";
+      } else {
+        art.srcset = source + " 1x";
+      }
       art.src = source;
       preview.showModal();
     });
@@ -50,7 +58,10 @@
   });
   preview.addEventListener("close", () => {
     // A close event from the previous choice can arrive after the next showModal.
-    if (!preview.open) art.removeAttribute("src");
+    if (!preview.open) {
+      art.removeAttribute("src");
+      art.removeAttribute("srcset");
+    }
   });
 })();
 

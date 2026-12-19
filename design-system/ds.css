@@ -915,6 +915,10 @@ a {
   border-radius: var(--radius-control);
   min-block-size: var(--control-height);
 }
+/* Keep keyboard focus alive until the media query transfers it on reflow. */
+.nav-browse:focus {
+  display: block;
+}
 .nav-browse {
   cursor: pointer;
 }
@@ -955,7 +959,7 @@ a {
   .ds .nav-browse {
     display: block;
   }
-  .nav-browse[aria-expanded="false"] + #ds-pages {
+  .nav-browse[aria-expanded="false"] + #ds-pages:not(:focus-within) {
     display: none;
   }
   #ds-pages {
@@ -969,6 +973,11 @@ a {
   }
 }
 @media (forced-colors: active) {
+  .ds .nav [aria-current="page"] {
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.2em;
+  }
   .ds :focus-visible {
     outline-color: Highlight;
   }

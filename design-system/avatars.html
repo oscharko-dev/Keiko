@@ -49,8 +49,9 @@
       <section class="stack" id="scenes">
         <h2>Two places to start</h2>
         <p>
-          Switch the page theme to inspect each scene. The examples below use the shipping 1× and 2×
-          images. Keep the proportions and shrink both dimensions when space is tight.
+          Switch the page theme to inspect each scene. These 1× and 2× WebP renditions preserve the
+          pixels of the shipping images. Keep the proportions and shrink both dimensions when space
+          is tight.
         </p>
         <div class="pair">
           <figure class="box stack">
@@ -58,7 +59,10 @@
               <a href="workspace.html#compose" aria-label="Open the new chat example"
                 ><img
                   src="../packages/keiko-ui/public/avatar/keiko-avatar-whiteboard.png"
-                  srcset="../packages/keiko-ui/public/avatar/keiko-avatar-whiteboard@2x.png 2x"
+                  srcset="
+                    assets/avatars/preview/scene-whiteboard.webp    1x,
+                    assets/avatars/preview/scene-whiteboard@2x.webp 2x
+                  "
                   width="320"
                   height="240"
                   alt=""
@@ -77,7 +81,10 @@
             <div class="avatar-stage desk">
               <img
                 src="../packages/keiko-ui/public/avatar/keiko-avatar-desk.png"
-                srcset="../packages/keiko-ui/public/avatar/keiko-avatar-desk@2x.png 2x"
+                srcset="
+                  assets/avatars/preview/scene-desk.webp    1x,
+                  assets/avatars/preview/scene-desk@2x.webp 2x
+                "
                 width="208"
                 height="154"
                 alt=""
@@ -103,9 +110,9 @@
       <section class="stack" id="library">
         <h2>Original artwork</h2>
         <p>
-          Choose a preview to inspect one original at a time. These files are for design work. Use
-          the small product assets above in the application. Keep text, icons and focus rings
-          outside the image. In a local checkout, copy the named file from
+          Preview a web rendition or download the original. These files are for design work. Use the
+          small product assets above in the application. Keep text, icons and focus rings outside
+          the image. In a local checkout, copy the named file from
           <code>design-system/assets/avatars/</code>.
         </p>
         <article class="box compact-stack">
@@ -281,6 +288,8 @@
           <div class="avatar-stage portrait">
             <img
               id="portrait"
+              loading="lazy"
+              decoding="async"
               src="assets/avatars/portrait.jpeg"
               width="700"
               height="900"
