@@ -632,6 +632,13 @@ const STATIC_API_BODIES = {
   },
   "/api/local-knowledge/capsules": { capsules: [] },
   "/api/local-knowledge/capsule-sets": { capsuleSets: [] },
+  // The connector graph asks whether the central embedding model is changing (#4821); nothing is.
+  "/api/local-knowledge/embedding-migration": {
+    activeConfigured: true,
+    needed: false,
+    running: false,
+    pods: [],
+  },
   "/api/editor/language/capabilities": {
     schemaVersion: "1",
     providers: [
