@@ -158,14 +158,14 @@ export function fixtureRead(path: string, state: SyntheticJira): AtlassianHttpBo
   if (routed !== undefined) return routed;
   if (path.endsWith("assignable/search"))
     return response([{ name: "synthetic-user", active: true }]);
-  // A draft item's identity search: the synthetic project holds the one issue SYN-1, found by its
-  // summary (the connector keeps only an exact summary match).
+  // Jira returns null for an unset description. Draft reconciliation needs the actual stored
+  // fields, including any parent and labels, even when the summary is unchanged.
   if (path.endsWith("/search"))
     return response({
       startAt: 0,
       maxResults: 50,
       total: 1,
-      issues: [{ key: "SYN-1", id: "10001", fields: { summary: state.fields.summary } }],
+      issues: [{ key: "SYN-1", id: "10001", fields: { description: null, ...state.fields } }],
     });
   if (path.endsWith("/comment/10002")) return response({ id: "10002", body: state.comment });
   const issueNumber = /\/issue\/SYN-(\d{1,3})$/u.exec(path)?.[1];

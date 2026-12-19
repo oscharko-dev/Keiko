@@ -25,6 +25,19 @@ import {
   type SyntheticJira,
 } from "../../../tests/support/jira-managed-remote.js";
 
+it("keeps the stored Jira work and parent visible to draft searches", () => {
+  const state: SyntheticJira = { fields: { summary: "Task" }, comment: "" };
+  const search = (): unknown => {
+    const result = fixtureRead("/rest/api/2/search", state);
+    if (result.kind !== "response") throw new Error("Expected a Jira search response");
+    return JSON.parse(result.bodyText);
+  };
+  expect(search()).toMatchObject({ issues: [{ fields: { description: null } }] });
+  const fields = { description: "Different work", parent: { key: "SYN-2" }, labels: ["tracked"] };
+  fixtureWrite("/rest/api/2/issue/SYN-1", JSON.stringify({ fields }), state);
+  expect(search()).toMatchObject({ issues: [{ fields }] });
+});
+
 const ALREADY_HELD = {
   ok: false,
   reason: "conflict",
