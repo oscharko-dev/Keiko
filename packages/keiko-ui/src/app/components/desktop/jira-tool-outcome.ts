@@ -874,10 +874,17 @@ function compactKeys(data: UnknownRecord | undefined): ListedKeys {
     count: created.count + found.count + (count(data.unlistedKeyCount) ?? 0),
   };
 }
+function unconfirmedDraftLinks(data: UnknownRecord | undefined): boolean {
+  return data?.linksUnconfirmed === true && text(data.issueKey) !== undefined;
+}
 function problemsOf(
   data: UnknownRecord | undefined,
   item?: JiraOutcomeItemName,
 ): JiraOutcomeProblem[] {
+  // An unreadable link list does not prove a missing link. Show the existing localized
+  // read failure instead of the model's retry instructions on a draft item.
+  if (item && unconfirmedDraftLinks(data))
+    return [{ item, message: "", messageKey: "chat.jira.outcome.failure.unavailable" }];
   const fieldErrors = Array.isArray(data?.fieldErrors) ? data.fieldErrors : [];
   // `messages` of a refusal Keiko's own field check made are the model's instructions, never the
   // person's text; Jira's own field errors stay (#4357).

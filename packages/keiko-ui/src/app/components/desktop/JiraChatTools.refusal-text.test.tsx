@@ -131,7 +131,7 @@ describe("a refusal of Keiko's own field check names the field, never a paramete
 // #4357: a draft item that already exists without every requested link tells the person what to do,
 // not the model's instruction to call jira.edit.
 describe("an existing draft item that lacks a requested link", () => {
-  function row(): ChatToolExchange {
+  function row(unconfirmed = false): ChatToolExchange {
     const base = refused("jira_draft", "required-field", undefined);
     const result = base.result as NonNullable<ChatToolExchange["result"]>;
     return {
@@ -146,13 +146,37 @@ describe("an existing draft item that lacks a requested link", () => {
               ref: "one",
               state: "failed",
               reason: "conflict",
-              messages: [JIRA_EXISTING_LINKS_MISSING_MESSAGE],
+              ...(unconfirmed
+                ? {
+                    linksUnconfirmed: true,
+                    issueKey: "SYN-1",
+                    messages: ["Retry the read before changing any links."],
+                  }
+                : { messages: [JIRA_EXISTING_LINKS_MISSING_MESSAGE] }),
             },
           ],
         },
       } as NonNullable<ChatToolExchange["result"]>,
     };
   }
+  it.each([
+    [
+      "de",
+      "Das Jira-Ergebnis ist nicht verfügbar. Prüfe die Verbindung und den Stand in Jira vor einer weiteren Anfrage.",
+    ],
+    [
+      "en",
+      "The Jira result is unavailable. Check the connection and the remote state before making another request.",
+    ],
+  ] as const)(
+    "shows a localized read failure instead of recommending edits in %s",
+    async (locale, sentence) => {
+      const container = await show(row(true), locale);
+      expect(screen.getByText(sentence)).toBeVisible();
+      expect(document.body.textContent).not.toContain("Retry the read");
+      expect(await axe(container)).toHaveNoViolations();
+    },
+  );
   it("says it in English without the model's text", async () => {
     await show(row(), "en");
     expect(
