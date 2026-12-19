@@ -916,11 +916,11 @@ jobs:
     # The first step below turns every non-success shard result — failure, cancelled AND skipped —
     # into a red context. ADR-0135 D3 is unaffected: this job is not itself a required check; it is
     # the dependency the required `ci` aggregate already observes (Issue #2704).
-    # On a push to `dev` this analysis runs even for a proven tree (ADR-0178 D1, 2026-09-25):
-    # SonarCloud files an analysis under the branch or pull request the scanner names, so five days
-    # of reused pull-request evidence had left `dev`'s overview, new-code period and version events
-    # at the last full run. The `ci` aggregate treats its `success` as an always-on gate that ran
-    # and fails closed on any other state, so a red `dev` analysis turns the run red.
+    # On a push to `dev` this job runs even for a proven tree (ADR-0178 D1, 2026-09-25), so that
+    # `dev`'s SonarCloud overview, new-code period and version events follow every merge. Since
+    # #4812 (owner decision 2026-12-17) it only merges the coverage and hands it on: the
+    # whole-project analysis runs in `sonar-dev-analysis.yml` after this workflow completes and is a
+    # signal, not a release gate. Pull requests keep their blocking changed-file analysis here.
     # Since #4796 (ADR-0178 D1, 2026-12-17) it merges the proving pull-request run's coverage on a
     # proven `dev` tree while `Verified tree` finds every coverage artifact still there; otherwise
     # the coverage suites run here as before.
@@ -1159,7 +1159,8 @@ jobs:
       # ADR-0131 amendment (2026-11-21): the full SonarCloud analysis runs after integration only, on
       # every push to `dev` and on a manual dispatch, never on a pull request. The whole-project scan
       # needs most of a hosted runner's memory and was the one gate whose verdict depended on the
-      # runner rather than on the change.
+      # runner rather than on the change. Since #4812 it runs in `sonar-dev-analysis.yml` after this
+      # workflow completes; the scan steps below serve pull requests only.
       # ADR-0131 amendment (2026-12-05): of the 18 red `dev` runs between 2026-11-15 and 2026-12-05,
       # 11 failed on something only the SonarCloud scanner reports (a scanner warning, a finding of
       # a rule the local analyzer lacks, the new-code coverage) and none of them was visible on the
@@ -1186,22 +1187,11 @@ jobs:
           --head "$HEAD_SHA"
           --directory "$RUNNER_TEMP/sonar-pull-request-scope"
       - name: Resolve project version for SonarCloud
-        if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true') }}
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true' }}
         id: sonar-version
         run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
-      - name: Verify manual analysis is bound to remote dev
-        if: ${{ github.event_name == 'workflow_dispatch' }}
-        id: sonar-head
-        run: |
-          actual="$(git rev-parse HEAD)"
-          expected="$(git rev-parse refs/remotes/origin/dev)"
-          if [ "$actual" != "$expected" ]; then
-            echo "Manual Sonar analysis checkout is not the fetched remote dev revision."
-            exit 1
-          fi
-          echo "sha=$actual" >> "$GITHUB_OUTPUT"
       - name: Restore the pinned Sonar Scanner CLI archive
-        if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true') }}
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # Keyed on the archive's own pinned digest, so a new scanner version or a corrected
@@ -1213,7 +1203,7 @@ jobs:
       - name: Download Sonar Scanner CLI
         # Downloaded and checksum-verified directly rather than through a marketplace action whose
         # license is denied by the repository dependency-review policy.
-        if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true') }}
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true' }}
         run: |
           set -euo pipefail
           scanner_zip="$RUNNER_TEMP/sonar-scanner-cli.zip"
@@ -1227,7 +1217,7 @@ jobs:
           unzip -q "$scanner_zip" -d "$RUNNER_TEMP"
           echo "SONAR_SCANNER_HOME=$RUNNER_TEMP/sonar-scanner-8.1.0.6389-linux-x64" >> "$GITHUB_ENV"
       - name: SonarCloud CI-based analysis (ADR-0131 / ADR-0134)
-        if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true') }}
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true' }}
         id: sonar-scan
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -1235,8 +1225,8 @@ jobs:
           # Pull-request runs analyze the GitHub-provided merge ref (refs/pull/N/merge), whose commit
           # SHA differs from the pull-request head. Pin the analysis revision to the head commit so the
           # SonarCloud SCM sensor attributes changed lines to the real head instead of warning "detected
-          # as changed but without having changed lines". Push/dispatch runs analyze their own head.
-          SONAR_HEAD_SHA: ${{ github.event.pull_request.head.sha || steps.sonar-head.outputs.sha || github.sha }}
+          # as changed but without having changed lines".
+          SONAR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           # Two JVMs run here. SONAR_SCANNER_OPTS sizes only the CLI bootstrapper; the provisioned
           # scanner engine that holds the analysis reads SONAR_SCANNER_JAVA_OPTS
           # (sonar.scanner.javaOpts). Uncapped, the engine took a quarter of the runner (3996 MB)
@@ -1306,17 +1296,10 @@ jobs:
             fi
           done
           exit "$scanner_status"
-      - name: Verify Sonar full-analysis evidence
-        if: ${{ always() && steps.sonar-scan.outcome != 'skipped' && github.event_name != 'pull_request' }}
-        run: >-
-          node scripts/check-sonar-analysis-log.mjs
-          --log "$RUNNER_TEMP/sonar-scanner.log"
-          --require-full-analysis
-          --require-runner-memory-budget
-          --runner-swap-mb "$(awk '/^SwapTotal:/ { print int($2 / 1024) }' /proc/meminfo)"
       # The pull-request log is held to the same rule as dev's: every scanner warning fails. It
       # cannot prove a full analysis (it is deliberately not one) and carries no memory receipt
-      # when the change holds no JavaScript or TypeScript, so those two proofs stay with dev.
+      # when the change holds no JavaScript or TypeScript, so those two proofs stay with the dev
+      # analysis in `sonar-dev-analysis.yml`.
       - name: Verify Sonar changed-file analysis log
         if: ${{ always() && steps.sonar-scan.outcome != 'skipped' && github.event_name == 'pull_request' }}
         run: node scripts/check-sonar-analysis-log.mjs --log "$RUNNER_TEMP/sonar-scanner.log"
@@ -1328,12 +1311,21 @@ jobs:
           SONAR_PULL_REQUEST: ${{ github.event.pull_request.number }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: node scripts/check-sonar-pr-quality-gate.mjs
-      - name: Verify SonarCloud Banking Grade dev evidence
-        if: ${{ always() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}
-        env:
-          SONAR_HEAD_SHA: ${{ steps.sonar-head.outputs.sha || github.sha }}
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-        run: node scripts/check-sonar-main-quality-gate.mjs
+      # #4812 (owner decision 2026-12-17): the whole-project analysis of `dev` is a signal, not a
+      # release gate. This job hands the merged coverage to `sonar-dev-analysis.yml`, which scans
+      # after the CI run has completed, so neither the required `ci` aggregate nor the release waits
+      # for the scan.
+      - name: Hand the merged coverage to the dev SonarCloud analysis
+        if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sonar-dev-coverage
+          path: |
+            coverage/packages/lcov.info
+            coverage/scripts/lcov.info
+            packages/keiko-ui/coverage/lcov.info
+          if-no-files-found: error
+          retention-days: 7
 
   portable-secure-read:
     name: Portable secure-read smoke (${{ matrix.platform_target }})
