@@ -947,11 +947,53 @@ async function gitPatchNavigation(page, touch) {
       return rect.top >= 0 && rect.bottom <= window.innerHeight;
     }),
   );
+  await checkVisiblePatchLine(patch);
   if (touch) await page.locator(".gw-back").tap();
   else await page.keyboard.press("Escape");
   assert.ok(await file.evaluate((el) => el.matches(":focus")));
   await gitSpokenStatus(page);
-  await page.locator(".gw-file").first().press("Enter");
+  await gitPatchWithExplanation(page, touch);
+  await page.setViewportSize({ width: 320, height: 640 });
+}
+
+/** @param {import("@playwright/test").Locator} patch */
+async function checkVisiblePatchLine(patch) {
+  const visible = await patch
+    .locator(".gw-code")
+    .first()
+    .evaluate((el) => {
+      const pane = el.closest(".gw-diff")?.getBoundingClientRect();
+      const line = el.getBoundingClientRect();
+      return (
+        pane !== undefined &&
+        line.top >= Math.max(0, pane.top) &&
+        line.bottom <= Math.min(window.innerHeight, pane.bottom)
+      );
+    });
+  assert.ok(visible, "The focused patch shows a readable first line");
+}
+
+/** @param {import("@playwright/test").Page} page
+ * @param {boolean} touch */
+async function gitPatchWithExplanation(page, touch) {
+  const file = page.locator(".gw-file").first();
+  const patch = page.locator(".gw-diff");
+  for (const [width, height] of [
+    [320, 285],
+    [375, 320],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await file.press("Enter");
+    await page.locator(".gw-explain").press("Enter");
+    assert.ok(await page.locator(".gw-agent").isVisible());
+    if (touch) await page.locator(".gw-jump").tap();
+    else await file.press("ArrowRight");
+    assert.ok(await patch.evaluate((el) => el.matches(":focus")));
+    await checkVisiblePatchLine(patch);
+    if (touch) await page.locator(".gw-back").tap();
+    else await page.keyboard.press("Escape");
+    assert.ok(await file.evaluate((el) => el.matches(":focus")));
+  }
 }
 
 /** @param {import("@playwright/test").Page} page
@@ -1035,12 +1077,51 @@ async function checkCommitDetails(page) {
   );
 }
 
+/** @param {import("@playwright/test").Locator} diff
+ * @param {import("@playwright/test").Locator} citation */
+async function checkPatchLines(diff, citation) {
+  const rows = await diff.locator(".gw-drow").evaluateAll((items) =>
+    items.map((row) => ({
+      header: row.querySelector(".gw-hunk")?.textContent.trim(),
+      old: row.querySelector(".gw-gut")?.textContent.trim() ?? "",
+      new: row.querySelector(".gw-gut.new")?.textContent.trim() ?? "",
+      added: row.classList.contains("add"),
+      removed: row.classList.contains("del"),
+    })),
+  );
+  /** @type {string[]} */
+  const addedLines = [];
+  let old = 0;
+  let next = 0;
+  let end = [0, 0];
+  for (const row of rows) {
+    if (row.header) {
+      assert.deepEqual([old, next], end, "Previous hunk has the advertised line counts");
+      const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/u.exec(row.header);
+      assert.ok(match, row.header);
+      old = Number(match[1]);
+      next = Number(match[3]);
+      end = [old + Number(match[2] ?? 1), next + Number(match[4] ?? 1)];
+      continue;
+    }
+    assert.equal(row.old, row.added ? "" : String(old++));
+    assert.equal(row.new, row.removed ? "" : String(next++));
+    if (row.added) addedLines.push("L" + row.new);
+  }
+  assert.deepEqual([old, next], end, "Final hunk has the advertised line counts");
+  const citedLine = (await citation.innerText()).split(" · ").at(-1) ?? "";
+  assert.ok(addedLines.includes(citedLine), "The explanation cites a rendered added line");
+}
+
 /** @param {import("@playwright/test").Page} page */
 async function checkChangeSelection(page) {
   const files = page.locator(".gw-file");
   const diff = page.getByRole("region", { name: "Selected file changes" });
   const first = await diff.innerText();
   assert.match(first, /diff-helpers/u);
+  const citation = page.locator(".gw-location");
+  if (!(await citation.isVisible())) await page.locator(".gw-explain").press("Enter");
+  await checkPatchLines(diff, citation);
   for (const file of (await files.all()).slice(1)) {
     await file.press("Enter");
     const path = await file.locator(".gw-fname").innerText();
@@ -1052,7 +1133,8 @@ async function checkChangeSelection(page) {
     await checkTextBounds(diff.locator(".gw-code"));
     assert.equal(await page.locator(".gw-agent:visible").count(), 0);
     await page.locator(".gw-explain").press("Enter");
-    assert.ok((await page.locator(".gw-location").innerText()).includes(path));
+    assert.ok((await citation.innerText()).includes(path));
+    await checkPatchLines(diff, citation);
   }
   assert.match(
     await page.locator(".gw-scope").innerText(),
