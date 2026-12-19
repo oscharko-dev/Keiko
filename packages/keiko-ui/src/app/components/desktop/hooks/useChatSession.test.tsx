@@ -5914,6 +5914,175 @@ describe("useChatSession sendMessage — explicit text option (Issue #1561)", ()
   });
 });
 
+describe("Chat transcript recovery across browser tabs", () => {
+  async function mountChat(
+    streaming: boolean,
+    messages: readonly ChatMessage[] = [],
+  ): Promise<ReturnType<typeof renderHook<ReturnType<typeof useChatSession>, never>>> {
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ streaming })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project()] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat()] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages });
+    const mounted = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(mounted.result.current.loading).toBe(false));
+    return mounted;
+  }
+
+  async function pair(
+    id: string,
+    question: string,
+    answer: string,
+  ): Promise<[ChatMessage, ChatMessage]> {
+    return [
+      await canonicalMessage(id, { id: id + "-user", content: question }),
+      await canonicalMessage(id, { id: id + "-answer", role: "assistant", content: answer }),
+    ];
+  }
+
+  function complete(streaming: boolean, messages: [ChatMessage, ChatMessage]): void {
+    const response = { chat: chat(), messages };
+    if (streaming) {
+      vi.mocked(sendDesktopChatStream).mockImplementationOnce((_input, _signal, handlers) => {
+        handlers.onDone(response);
+        return Promise.resolve();
+      });
+    } else vi.mocked(sendDesktopChat).mockResolvedValueOnce(response);
+  }
+
+  it.each([false, true])(
+    "shows the intervening turn and regenerated version used by the reply (streaming %s)",
+    async (streaming) => {
+      const initial = await pair("initial", "Choose", "old");
+      const { result } = await mountChat(streaming, initial);
+      const latest = await pair("current", "Which label?", "blue");
+      const messages = [
+        initial[0],
+        { ...initial[1], content: "amber" },
+        ...(await pair("other-tab", "Set blue", "Done")),
+        ...latest,
+      ];
+      complete(streaming, latest);
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages });
+      await act(async () => {
+        await result.current.sendMessage({ text: "Which label?", clientTurnId: "current" });
+      });
+      expect(result.current.messages).toEqual(messages);
+    },
+  );
+
+  it.each([false, true])(
+    "recovers a lost reply on focus after a failed lookup (streaming %s)",
+    async (streaming) => {
+      const { result } = await mountChat(streaming);
+      if (streaming)
+        vi.mocked(sendDesktopChatStream).mockRejectedValueOnce(new TypeError("disconnected"));
+      else vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("disconnected"));
+      vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
+      act(() => result.current.setDraft("Pick a flower"));
+      await act(async () => {
+        await result.current.sendMessage({ clientTurnId: "lost" });
+      });
+      expect(result.current.sendStatus).toBe("failed");
+      const prior = await pair("lost", "Pick a flower", "An orchid.");
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages: prior });
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      expect(result.current.messages).toEqual(prior);
+      expect(result.current.draft).toBe("");
+      const next = await pair("next", "Repeat", "orchid");
+      complete(streaming, next);
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [...prior, ...next] });
+      await act(async () => {
+        await result.current.sendMessage({ text: "Repeat", clientTurnId: "next" });
+      });
+      expect(result.current.messages).toEqual([...prior, ...next]);
+    },
+  );
+
+  it("does not hide an unconfirmed saved draft when returning to the offline chat", async () => {
+    const saved = { text: "Offline note", revision: 3 };
+    vi.mocked(readChatDraft).mockResolvedValueOnce(saved);
+    const { result } = await mountChat(false);
+    await waitFor(() => expect(result.current.draft).toBe(saved.text));
+    vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("offline"));
+    vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
+    await act(async () => {
+      await result.current.sendMessage();
+    });
+    await act(() => result.current.openChat(chat({ id: "another" })));
+    vi.mocked(readChatDraft).mockResolvedValueOnce(saved);
+    await act(() => result.current.openChat(chat()));
+    expect(result.current.draft).toBe(saved.text);
+  });
+
+  it("drops a late transcript read once a later turn has completed", async () => {
+    const { result } = await mountChat(false);
+    const first = await pair("first", "First", "One");
+    const next = await pair("next", "Next", "Two");
+    const stale = deferred<{ messages: readonly ChatMessage[] }>();
+    vi.mocked(fetchChatMessages)
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValue({ messages: [...first, ...next] });
+    complete(false, first);
+    await act(async () => {
+      await result.current.sendMessage({ text: "First" });
+    });
+    complete(false, next);
+    await act(async () => {
+      await result.current.sendMessage({ text: "Next" });
+    });
+    await act(async () => {
+      stale.resolve({ messages: first });
+    });
+    expect(result.current.messages).toEqual([...first, ...next]);
+  });
+
+  it("retains a newer edit when a lost reply is confirmed on reconnect", async () => {
+    const { result } = await mountChat(false);
+    vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("offline"));
+    vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
+    act(() => result.current.setDraft("Pick a flower"));
+    await act(async () => {
+      await result.current.sendMessage({ clientTurnId: "lost" });
+    });
+    act(() => result.current.setDraft("New draft"));
+    const messages = await pair("lost", "Pick a flower", "An orchid.");
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages });
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(result.current.messages).toEqual(messages);
+    expect(result.current.draft).toBe("New draft");
+  });
+
+  it("preserves the saved draft through an offline send and a reconnect with no row", async () => {
+    const saved = { text: "Offline note", revision: 3 };
+    vi.mocked(readChatDraft).mockResolvedValueOnce(saved);
+    const { result } = await mountChat(false);
+    await waitFor(() => expect(result.current.draft).toBe(saved.text));
+    vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("offline"));
+    vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
+    await act(async () => {
+      await result.current.sendMessage();
+    });
+    expect(result.current.sendStatus).toBe("failed");
+    vi.mocked(readChatDraft).mockResolvedValueOnce(saved);
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await act(async () => {
+      await result.current.draftPersistence?.prepareClose();
+    });
+    expect(result.current.draft).toBe(saved.text);
+    expect(result.current.messages).toEqual([]);
+    expect(writeChatDraft).not.toHaveBeenCalledWith(
+      "chat-1",
+      expect.objectContaining({ text: "" }),
+    );
+  });
+});
+
 describe("useChatSession canonical Voice FIFO", () => {
   async function setupVoiceQueueSession(
     chats: readonly Chat[] = [chat()],

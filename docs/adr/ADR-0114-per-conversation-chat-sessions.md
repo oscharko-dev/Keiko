@@ -177,7 +177,12 @@ windows.
    wired client-side). Memory actions and grounded answers already ride per-`chatId` requests.
    The draft repair adds only a private, chat-bound text record and its monotonic revision to the
    existing UiStore; it does not admit a turn or alter the model request. Clearing a sent draft
-   keeps its revision tombstone so stale clients cannot resurrect the previous text.
+   keeps its revision tombstone so stale clients cannot resurrect the previous text. Submission
+   hides the current composer revision while the private draft waits for admission evidence.
+   If a response and its immediate lookup are both unavailable, reconnect or focus retries the
+   read for the same turn. Only that revision may be cleared or restored. A completed response
+   refreshes the transcript from storage, including intervening turns and regenerated messages
+   committed in another tab. Newer sends and navigation invalidate a pending refresh.
 6. **D6 — Voice stays a process-wide singleton.** Exactly one active voice dialogue
    across all chat windows (one microphone, one realtime session), bound to the
    conversation it was started in; other windows render a "voice busy elsewhere"
