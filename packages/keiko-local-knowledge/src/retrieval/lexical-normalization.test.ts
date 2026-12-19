@@ -5,6 +5,8 @@ import {
   analyzeLexicalText,
   lexicalExactTerms,
   lexicalExactText,
+  lexicalGroupCoverage,
+  lexicalGroupWeight,
   lexicalIndexedText,
   lexicalQueryTermGroups,
   lexicalQueryTerms,
@@ -103,5 +105,99 @@ describe("lexical analyzer", () => {
     const elapsedMs = Date.now() - start;
     expect(elapsedMs).toBeLessThan(1500);
     expect(terms).toEqual([]);
+  });
+});
+
+describe("lexicalGroupCoverage", () => {
+  // A dotted identifier is one index term, but the keyword index's tokenizer also splits the
+  // passage text at the dot and matches either part (CodeRabbit on #4831).
+  it("counts a question word the keyword index matched inside a dotted identifier", () => {
+    const groups = lexicalQueryTermGroups(lexicalTextTokens("rollout zebra"));
+    expect(lexicalGroupCoverage("Set rollout.config before deploying.", groups)).toBe(0.5);
+    expect(lexicalGroupCoverage("Set rollout config before deploying.", groups)).toBe(0.5);
+    expect(lexicalGroupCoverage("Nothing related here.", groups)).toBe(0);
+  });
+
+  // CodeRabbit on #4831: the keyword index folds Greek final sigma, so `μαιοσ` matched `ΜΑΙΟΣ`
+  // there while coverage compared `μαιοσ` with JavaScript's `μαιος` and counted nothing.
+  it("counts a word the keyword index matched across Greek final sigma", () => {
+    for (const spelling of ["μαιος", "μαιοσ", "ΜΑΙΟΣ"]) {
+      const groups = lexicalQueryTermGroups(lexicalTextTokens(spelling));
+      expect(lexicalGroupCoverage("Ο ΜΑΙΟΣ ήρθε.", groups)).toBe(1);
+      expect(lexicalGroupCoverage("ο μαιοσ ήρθε", groups)).toBe(1);
+    }
+  });
+
+  it("weighs a group by how few passages of the scope hold it", () => {
+    const rows = 1000;
+    expect(lexicalGroupWeight(1, rows)).toBeGreaterThan(lexicalGroupWeight(10, rows));
+    expect(lexicalGroupWeight(10, rows)).toBeGreaterThan(lexicalGroupWeight(rows, rows));
+    // A word no passage holds weighs like one only a single passage holds.
+    expect(lexicalGroupWeight(0, rows)).toBe(lexicalGroupWeight(1, rows));
+    expect(lexicalGroupWeight(rows, rows)).toBeGreaterThan(0);
+    // Out-of-range counts are clamped, never negative or NaN.
+    expect(lexicalGroupWeight(rows + 5, rows)).toBe(lexicalGroupWeight(rows, rows));
+    expect(lexicalGroupWeight(-3, rows)).toBe(lexicalGroupWeight(1, rows));
+    expect(Number.isFinite(lexicalGroupWeight(0, 0))).toBe(true);
+    for (let held = 1; held < rows; held += 37) {
+      expect(lexicalGroupWeight(held, rows)).toBeGreaterThan(lexicalGroupWeight(held + 1, rows));
+    }
+  });
+
+  it("lets a rare identifier carry most of a question's coverage", () => {
+    const groups = lexicalQueryTermGroups(["release", "checklist", "QX7731"]);
+    const weights = {
+      groups: [
+        lexicalGroupWeight(900, 1000),
+        lexicalGroupWeight(800, 1000),
+        lexicalGroupWeight(1, 1000),
+      ],
+      identifying: lexicalGroupWeight(1, 1000),
+      absent: 0,
+    };
+    // The identifier singles its passage out of the scope: complete keyword evidence.
+    expect(lexicalGroupCoverage("QX7731 signed off", groups, weights)).toBe(1);
+    // Common words keep their share of the question: specificity never lowers coverage.
+    expect(lexicalGroupCoverage("release checklist only", groups, weights)).toBeCloseTo(2 / 3);
+    expect(lexicalGroupCoverage("QX7731 signed off", groups)).toBeCloseTo(1 / 3);
+    const none = { groups: [0, 0, 0], identifying: 0, absent: 0 };
+    expect(lexicalGroupCoverage("anything", groups, none)).toBe(0);
+    expect(lexicalGroupCoverage("QX7731 signed off", groups, none)).toBeCloseTo(1 / 3);
+  });
+
+  // #4831 measurement: the long question around an identifier must not dilute it.
+  it("keeps an identifier complete inside a long question of moderately common words", () => {
+    const words = ["which", "release", "checklist", "deployment", "review", "approval", "QX7731"];
+    const groups = lexicalQueryTermGroups(words);
+    const rows = 5000;
+    const weights = {
+      groups: groups.map((group) =>
+        group.terms.includes("qx7731")
+          ? lexicalGroupWeight(1, rows)
+          : lexicalGroupWeight(1200, rows),
+      ),
+      identifying: lexicalGroupWeight(1, rows),
+      absent: 0,
+    };
+    expect(lexicalGroupCoverage("QX7731 signed off by finance", groups, weights)).toBe(1);
+    // One shared common word of the question stays a small part of it.
+    expect(lexicalGroupCoverage("a release note", groups, weights)).toBeLessThan(0.3);
+    // Moderately rare words that together single a passage out reach the same bar.
+    const rare = {
+      groups: groups.map(() => lexicalGroupWeight(250, rows)),
+      identifying: lexicalGroupWeight(1, rows),
+      absent: 0,
+    };
+    expect(lexicalGroupCoverage("release checklist deployment review", groups, rare)).toBe(1);
+    expect(lexicalGroupCoverage("release", groups, rare)).toBeLessThan(0.5);
+    // Words of the question that no passage holds are a part of it no passage explains.
+    const unlike = {
+      groups: groups.map(() => lexicalGroupWeight(1, rows)),
+      identifying: lexicalGroupWeight(1, rows),
+      absent: lexicalGroupWeight(1, rows) * (groups.length - 1),
+    };
+    expect(lexicalGroupCoverage("QX7731 signed off", groups, unlike)).toBeCloseTo(
+      1 / groups.length,
+    );
   });
 });

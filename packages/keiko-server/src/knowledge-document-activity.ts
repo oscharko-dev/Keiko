@@ -45,8 +45,15 @@ export interface KnowledgeReviewObservation {
   readonly reviewActualCount?: number;
 }
 
-export interface KnowledgeDocumentActivity extends KnowledgeReviewObservation {
-  readonly operation: "inventory" | "search" | "read" | "review" | "coverage";
+/** Follow-up search of one `retrieve` call (#4799): what it added and what the turn has left. */
+export interface KnowledgeRetrieveObservation {
+  readonly newPassageCount?: number;
+  readonly remainingSearchCount?: number;
+}
+
+export interface KnowledgeDocumentActivity
+  extends KnowledgeReviewObservation, KnowledgeRetrieveObservation {
+  readonly operation: "inventory" | "search" | "read" | "retrieve" | "review" | "coverage";
   readonly disposition: "served" | "refused" | "unavailable";
   readonly documentCount: number;
   readonly returnedCount: number;
@@ -74,7 +81,7 @@ const OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["inventory", "search", "read", "review", "coverage"],
+      values: ["inventory", "search", "read", "retrieve", "review", "coverage"],
     },
     disposition: {
       type: "string",
@@ -98,6 +105,8 @@ const OPERATION = defineActivityLogOperation({
     reviewedDocumentCount: { ...COUNT, required: false },
     pendingPageCount: { ...COUNT, required: false },
     draftBatchCoveredRequirementCount: { ...COUNT, required: false },
+    newPassageCount: { ...COUNT, required: false },
+    remainingSearchCount: { ...COUNT, required: false },
     reviewFailureStage: {
       type: "string",
       dataClass: "closed-enum",

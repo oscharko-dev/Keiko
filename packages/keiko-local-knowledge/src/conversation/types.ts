@@ -88,6 +88,26 @@ export interface ConversationGroundedAnswer {
   readonly ownAssessmentNeutralized?: true | undefined;
   // What became of the citation repair; absent when the model was not asked.
   readonly citationRepair?: GroundedCitationRepair | undefined;
+  // What became of the prompt-only follow-up search (#4799); absent when it was not offered.
+  readonly followUpSearch?: FollowUpSearchSummary | undefined;
+}
+
+// How a prompt-only follow-up search ended: the model answered at once although it could search
+// ("not-used"), answered after at least one search that found new passages, or asked for a search
+// that found nothing new (or repeated an earlier one), failed, or carried unusable words
+// ("search-rejected": empty, too short or too long) and was then asked to answer.
+export type FollowUpSearchOutcome =
+  | "not-used"
+  | "answered-after-search"
+  | "stopped-no-new-evidence"
+  | "search-failed"
+  | "search-rejected"
+  | "unanswered";
+
+export interface FollowUpSearchSummary {
+  readonly searchCount: number;
+  readonly addedReferenceCount: number;
+  readonly outcome: FollowUpSearchOutcome;
 }
 
 // A `[n]` marker the answer text uses, paired with the citation it points at. `marker`
@@ -114,6 +134,9 @@ export interface AnswerGeneratorInput {
   readonly pack: LocalKnowledgeGroundedContextPack;
   readonly references: readonly RetrievalReference[];
   readonly citationRepair?: boolean | undefined;
+  // Set while the model may still ask for one more search instead of answering (#4799). A
+  // generator that can, adds this text to its prompt; one that ignores it simply always answers.
+  readonly followUpSearchInstruction?: string | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -129,6 +152,12 @@ export interface AnswerGenerator {
    * given reference was sent.
    */
   readonly promptReferences?: () => readonly RetrievalReference[];
+  /**
+   * The references the answer's markers resolve against: the prompt's references, then every
+   * passage an in-turn follow-up search returned to the model under the next numbers. Absent means
+   * the prompt's references only.
+   */
+  readonly citableReferences?: () => readonly RetrievalReference[];
   /**
    * Whether a citation-repair call can still be admitted. A generator with a bounded number of
    * model calls answers false once they are spent; the completed answer is then kept as it is

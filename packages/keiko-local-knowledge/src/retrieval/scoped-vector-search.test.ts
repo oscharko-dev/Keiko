@@ -35,6 +35,7 @@ import {
   type RetrievalScopeInput,
 } from "./scoped-vector-search.js";
 import type { VectorIndexAdapter } from "./vector-index.js";
+import { embeddingIdentityMatchesCentralModel } from "./central-embedding-model.js";
 import { QWEN3_QUERY_INSTRUCTION_TASK } from "./embedding-query-shaping.js";
 import {
   deterministicVector,
@@ -2365,6 +2366,43 @@ describe("searchVectorsForScope — citation fields", () => {
     expect(outcome.references.some((ref) => seededChunkIds.has(String(ref.chunkId)))).toBe(true);
   });
 
+  // A strict exact-phrase row that covers none of the question cannot enter fusion, so it must
+  // not suppress the OR recovery either (CodeRabbit on #4831).
+  it("still recovers through OR fallback when the strict pass found only non-covering rows", async () => {
+    const { store } = getFixture();
+    await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-phrase-only",
+      sourceId: "src-phrase-only",
+      documentId: "doc-phrase-only",
+      text: "Flowers grow in the garden all summer.",
+      chunkingOptions: { maxTokens: 400, minTokens: 0, overlapTokens: 0 },
+    });
+    const procedure = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-procedure",
+      sourceId: "src-procedure",
+      documentId: "doc-procedure",
+      text: "The rollout procedure starts on Monday.",
+      chunkingOptions: { maxTokens: 400, minTokens: 0, overlapTokens: 0 },
+    });
+    const failing = scriptedAdapter({
+      responder: (): OpenAIEmbeddingOutcome => ({ ok: false, kind: "rate-limited" }),
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      failing,
+      {
+        capsuleIds: ["cap-phrase-only" as KnowledgeCapsuleId, procedure.capsuleId],
+      },
+      '"in the" rollout zebra',
+      { topK: 3 },
+    );
+
+    expect(outcome.references.map((ref) => String(ref.capsuleId))).toContain(
+      String(procedure.capsuleId),
+    );
+  });
+
   it("keeps weak OR fallback overlap from overriding dense rank order", async () => {
     const { store } = getFixture();
     const target = await seedCapsuleWithVectors(store, {
@@ -2412,6 +2450,292 @@ describe("searchVectorsForScope — citation fields", () => {
 
     expect(outcome.diagnostics.lexicalOrFallbackUsed).toBe(true);
     expect(outcome.references[0]?.citation.documentId).toBe("doc-semantic-target");
+  });
+
+  // #4798: one shared word of a long question must not count like a passage that answers it.
+  it("keeps a keyword-only passage that shares one word of a long question behind the best semantic hit", async () => {
+    const { store } = getFixture();
+    const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
+    const target = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-coverage",
+      sourceId: "src-coverage",
+      documentId: "doc-semantic-target",
+      text: "semantic evidence in other words",
+      chunkingOptions: flat,
+    });
+    // Twelve passages closer to the question than the competitor keep it out of the dense lane.
+    const fillers = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-coverage",
+      sourceId: "src-coverage",
+      documentId: "doc-fillers",
+      text: "kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu kappa lambda sigma omega theta iota epsilon gamma",
+      skipCapsule: true,
+      skipSource: true,
+      unitId: "unit-fillers",
+      contentHash: "5".repeat(64),
+    });
+    const competitor = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-coverage",
+      sourceId: "src-coverage",
+      documentId: "doc-one-word",
+      text: "alpha appears here once",
+      skipCapsule: true,
+      skipSource: true,
+      unitId: "unit-one-word",
+      contentHash: "6".repeat(64),
+      chunkingOptions: flat,
+    });
+    const targetChunk = target.chunkIds[0];
+    const competitorChunk = competitor.chunkIds[0];
+    if (targetChunk === undefined || competitorChunk === undefined) {
+      throw new Error("expected seeded chunks");
+    }
+    expect(fillers.chunkIds.length).toBeGreaterThanOrEqual(12);
+    setChunkVector(store, target.capsuleId, targetChunk, vectorBlob(1, 0));
+    for (const chunk of fillers.chunkIds) {
+      setChunkVector(store, target.capsuleId, chunk, vectorBlob(0.9, Math.sqrt(1 - 0.81)));
+    }
+    setChunkVector(store, target.capsuleId, competitorChunk, vectorBlob(0, 1));
+    const adapter = scriptedAdapter({
+      responder: (request): OpenAIEmbeddingOutcome =>
+        fixedQueryVectorOutcome(request, new Float32Array(vectorBlob(1, 0).buffer)),
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: [target.capsuleId] },
+      "alpha bravo charlie delta echo foxtrot golf hotel",
+      { topK: 1 },
+    );
+
+    expect(outcome.diagnostics.strategy).toBe("broad");
+    expect(outcome.diagnostics.lexicalPartialCoverageCount).toBeGreaterThan(0);
+    expect(outcome.references[0]?.citation.documentId).toBe("doc-semantic-target");
+  });
+
+  // #4797 measurement: an exact identifier inside a whole question must keep its passage near the
+  // top. A group's share of the question is its specificity in the pod, not one equal vote: words
+  // every passage shares say little, the identifier only one passage holds says most.
+  it("keeps the passage holding a rare identifier on top when the question also has common words", async () => {
+    const { store } = getFixture();
+    const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
+    const target = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-identifier",
+      sourceId: "src-identifier",
+      documentId: "doc-identifier",
+      text: "QX7731 signed off by finance",
+      chunkingOptions: flat,
+    });
+    const commonIds: string[] = [];
+    for (let index = 0; index < 30; index += 1) {
+      const common = await seedCapsuleWithVectors(store, {
+        capsuleId: "cap-identifier",
+        sourceId: "src-identifier",
+        documentId: `doc-common-${String(index)}`,
+        text: `release checklist deployment review approval team note ${String(index)}`,
+        skipCapsule: true,
+        skipSource: true,
+        unitId: `unit-common-${String(index)}`,
+        contentHash: (index % 10).toString().repeat(63) + String(Math.floor(index / 10)),
+        chunkingOptions: flat,
+      });
+      const chunk = common.chunkIds[0];
+      if (chunk === undefined) throw new Error("expected a seeded chunk");
+      commonIds.push(chunk);
+    }
+    const targetChunk = target.chunkIds[0];
+    if (targetChunk === undefined) throw new Error("expected a seeded chunk");
+    // Every common passage is closer to the question than the identifier passage.
+    setChunkVector(store, target.capsuleId, targetChunk, vectorBlob(0, 1));
+    for (const chunk of commonIds) {
+      setChunkVector(store, target.capsuleId, chunk, vectorBlob(0.8, 0.6));
+    }
+    const adapter = scriptedAdapter({
+      responder: (request): OpenAIEmbeddingOutcome =>
+        fixedQueryVectorOutcome(request, new Float32Array(vectorBlob(1, 0).buffer)),
+    });
+
+    const ranked = async (question: string): Promise<readonly string[]> => {
+      const outcome = await searchVectorsForScope(
+        store,
+        adapter,
+        { capsuleIds: [target.capsuleId] },
+        question,
+        { topK: 10 },
+      );
+      return outcome.references.map((reference) => String(reference.citation.documentId));
+    };
+    // Every word of the question is in the pod: only the identifier tells the passages apart.
+    const ranks = await ranked("release checklist deployment review approval for QX7731");
+    expect(ranks[0]).toBe("doc-identifier");
+  });
+
+  // Mac measurement of #4831: an identifier inside a whole question lost to passages holding a
+  // quarter of the pod's topical words, because its share of the question scaled its keyword
+  // evidence down to a third while dense search did not find it at all.
+  it("keeps a passage that an identifier singles out on top when other passages share the question's topical words", async () => {
+    const { store } = getFixture();
+    const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
+    const target = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-identifier-topical",
+      sourceId: "src-identifier-topical",
+      documentId: "doc-identifier",
+      text: "QX7731 signed off by finance",
+      chunkingOptions: flat,
+    });
+    const others: { readonly id: string; readonly topical: boolean }[] = [];
+    for (let index = 0; index < 80; index += 1) {
+      const topical = index < 20;
+      const seeded = await seedCapsuleWithVectors(store, {
+        capsuleId: "cap-identifier-topical",
+        sourceId: "src-identifier-topical",
+        documentId: `doc-other-${String(index)}`,
+        text: topical
+          ? `release checklist deployment review approval note ${String(index)}`
+          : `quarterly cafeteria menu and parking schedule ${String(index)}`,
+        skipCapsule: true,
+        skipSource: true,
+        unitId: `unit-other-${String(index)}`,
+        contentHash: (index % 10).toString().repeat(62) + String(index).padStart(2, "0"),
+        chunkingOptions: flat,
+      });
+      const chunk = seeded.chunkIds[0];
+      if (chunk === undefined) throw new Error("expected a seeded chunk");
+      others.push({ id: chunk, topical });
+    }
+    const targetChunk = target.chunkIds[0];
+    if (targetChunk === undefined) throw new Error("expected a seeded chunk");
+    // Dense search ranks every other passage above the identifier passage.
+    setChunkVector(store, target.capsuleId, targetChunk, vectorBlob(-1, 0));
+    for (const other of others) {
+      setChunkVector(
+        store,
+        target.capsuleId,
+        other.id,
+        other.topical ? vectorBlob(0.9, Math.sqrt(0.19)) : vectorBlob(0.5, Math.sqrt(0.75)),
+      );
+    }
+    const adapter = scriptedAdapter({
+      responder: (request): OpenAIEmbeddingOutcome =>
+        fixedQueryVectorOutcome(request, new Float32Array(vectorBlob(1, 0).buffer)),
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: [target.capsuleId] },
+      "which release checklist deployment review approval belongs to QX7731",
+      { topK: 10 },
+    );
+    const ranks = outcome.references.map((reference) => String(reference.citation.documentId));
+    expect(ranks.slice(0, 3)).toContain("doc-identifier");
+  });
+
+  // Audit of #4831: the keyword lane stopped reading pods once the first pods filled its budget, so
+  // a later pod's passage covering the whole question never reached the ranking.
+  it("reads every pod of the scope before it keeps the best keyword candidates", async () => {
+    const { store } = getFixture();
+    const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
+    const first = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-budget-first",
+      sourceId: "src-budget-first",
+      documentId: "doc-first-0",
+      text: "alpha note 0",
+      chunkingOptions: flat,
+    });
+    const firstChunks = [...first.chunkIds];
+    for (let index = 1; index < 20; index += 1) {
+      const seeded = await seedCapsuleWithVectors(store, {
+        capsuleId: "cap-budget-first",
+        sourceId: "src-budget-first",
+        documentId: `doc-first-${String(index)}`,
+        text: `alpha note ${String(index)}`,
+        skipCapsule: true,
+        skipSource: true,
+        unitId: `unit-first-${String(index)}`,
+        contentHash: (index % 10).toString().repeat(62) + String(index).padStart(2, "0"),
+        chunkingOptions: flat,
+      });
+      firstChunks.push(...seeded.chunkIds);
+    }
+    const second = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-budget-second",
+      sourceId: "src-budget-second",
+      documentId: "doc-whole-question",
+      text: "alpha bravo charlie delta echo foxtrot golf hotel together",
+      chunkingOptions: flat,
+    });
+    for (const chunk of firstChunks) {
+      setChunkVector(store, first.capsuleId, chunk, vectorBlob(0.9, Math.sqrt(0.19)));
+    }
+    const secondChunk = second.chunkIds[0];
+    if (secondChunk === undefined) throw new Error("expected a seeded chunk");
+    setChunkVector(store, second.capsuleId, secondChunk, vectorBlob(0, 1));
+    const adapter = scriptedAdapter({
+      responder: (request): OpenAIEmbeddingOutcome =>
+        fixedQueryVectorOutcome(request, new Float32Array(vectorBlob(1, 0).buffer)),
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: [first.capsuleId, second.capsuleId] },
+      "alpha bravo charlie delta echo foxtrot golf hotel",
+      { topK: 1 },
+    );
+    expect(outcome.references[0]?.citation.documentId).toBe("doc-whole-question");
+  });
+
+  // #4781: exact-term hits are ordered by how much of the question they cover, not by length.
+  it("orders exact-term passages by the share of the question they contain, not by their length", async () => {
+    const { store } = getFixture();
+    const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
+    const short = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-exact-order",
+      sourceId: "src-exact-order",
+      documentId: "doc-short",
+      text: "ABC-123 noted",
+      chunkingOptions: flat,
+    });
+    const long = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-exact-order",
+      sourceId: "src-exact-order",
+      documentId: "doc-long",
+      text: "ABC-123 rollout steps for the regional data centres and their owners",
+      skipCapsule: true,
+      skipSource: true,
+      unitId: "unit-long",
+      contentHash: "7".repeat(64),
+      chunkingOptions: flat,
+    });
+    const shortChunk = short.chunkIds[0];
+    const longChunk = long.chunkIds[0];
+    if (shortChunk === undefined || longChunk === undefined) {
+      throw new Error("expected seeded chunks");
+    }
+    // The short passage is marginally closer, so only the keyword side can put the long one first.
+    setChunkVector(store, short.capsuleId, shortChunk, vectorBlob(0.6, 0.8));
+    setChunkVector(store, short.capsuleId, longChunk, vectorBlob(0.59, Math.sqrt(1 - 0.59 * 0.59)));
+    const adapter = scriptedAdapter({
+      responder: (request): OpenAIEmbeddingOutcome =>
+        fixedQueryVectorOutcome(request, new Float32Array(vectorBlob(1, 0).buffer)),
+    });
+
+    // "zebra" is in neither passage, so neither is a strict keyword match.
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: [short.capsuleId] },
+      "ABC-123 rollout zebra",
+      { topK: 2 },
+    );
+
+    expect(outcome.diagnostics.strategy).toBe("exact");
+    expect(outcome.references.map((reference) => reference.citation.documentId)).toEqual([
+      "doc-long",
+      "doc-short",
+    ]);
   });
 
   it("does not discount a strict lexical match when a different chained-question leg needed the OR fallback", async () => {
@@ -2507,6 +2831,118 @@ describe("searchVectorsForScope — citation fields", () => {
     expect(outcome.diagnostics.lexicalOrFallbackUsed).toBe(true);
     expect(outcome.references).toHaveLength(1);
     expect(outcome.references[0]?.citation.documentId).toBe("doc-exact-leg");
+  });
+
+  // CodeRabbit on #4831: when one leg's OR fallback recovered a passage another leg had matched
+  // strictly, the higher-coverage fallback copy won the deduplication and, the passage being a
+  // dense hit too, added nothing, so the exact identifier match lost its keyword credit.
+  it("keeps a strict leg's keyword credit when another leg recovers the same passage via OR", async () => {
+    const { store } = getFixture();
+    const identifier = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-strict-copy",
+      sourceId: "src-strict-copy",
+      documentId: "doc-identifier",
+      safeDisplayName: "identifier.md",
+      text: "ABC123 rollout",
+      chunkingOptions: { maxTokens: 400, minTokens: 0, overlapTokens: 0 },
+    });
+    const leader = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-strict-copy",
+      sourceId: "src-strict-copy",
+      documentId: "doc-leader",
+      safeDisplayName: "leader.md",
+      text: "unrelated filler content about a completely different topic",
+      skipCapsule: true,
+      skipSource: true,
+      unitId: "unit-leader",
+      contentHash: "4".repeat(64),
+      chunkingOptions: { maxTokens: 400, minTokens: 0, overlapTokens: 0 },
+    });
+    const identifierChunk = identifier.chunkIds[0];
+    const leaderChunk = leader.chunkIds[0];
+    if (identifierChunk === undefined || leaderChunk === undefined) {
+      throw new Error("expected seeded chunks");
+    }
+    // The identifier passage is the second dense hit, behind an unrelated leader.
+    setChunkVector(store, leader.capsuleId, leaderChunk, vectorBlob(1, 0));
+    setChunkVector(
+      store,
+      identifier.capsuleId,
+      identifierChunk,
+      vectorBlob(0.9, Math.sqrt(1 - 0.9 * 0.9)),
+    );
+    const adapter = scriptedAdapter({
+      responder: (req): OpenAIEmbeddingOutcome =>
+        fixedQueryVectorOutcome(req, new Float32Array(vectorBlob(1, 0).buffer)),
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: [identifier.capsuleId] },
+      "ABC123 zebra yellow unicorn; rollout owner schedule",
+      { topK: 1 },
+    );
+
+    expect(outcome.diagnostics.queryVariantCount).toBeGreaterThan(1);
+    expect(outcome.references[0]?.citation.documentId).toBe("doc-identifier");
+  });
+
+  // CodeRabbit on #4831: an identifier past the keyword group limit was found by the exact-term
+  // reader but measured against the limited groups, so it counted as no coverage and fusion dropped
+  // the verified match.
+  it("credits a verified identifier match past the keyword group limit", async () => {
+    const { store } = getFixture();
+    const identifier = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-many-ids",
+      sourceId: "src-many-ids",
+      documentId: "doc-abc013",
+      safeDisplayName: "abc013.md",
+      text: "Ticket ABC013 tracks the migration.",
+      chunkingOptions: { maxTokens: 400, minTokens: 0, overlapTokens: 0 },
+    });
+    const leader = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-many-ids",
+      sourceId: "src-many-ids",
+      documentId: "doc-filler",
+      safeDisplayName: "filler.md",
+      text: "unrelated filler content about a completely different topic",
+      skipCapsule: true,
+      skipSource: true,
+      unitId: "unit-filler",
+      contentHash: "5".repeat(64),
+      chunkingOptions: { maxTokens: 400, minTokens: 0, overlapTokens: 0 },
+    });
+    const identifierChunk = identifier.chunkIds[0];
+    const leaderChunk = leader.chunkIds[0];
+    if (identifierChunk === undefined || leaderChunk === undefined) {
+      throw new Error("expected seeded chunks");
+    }
+    setChunkVector(store, leader.capsuleId, leaderChunk, vectorBlob(1, 0));
+    setChunkVector(
+      store,
+      identifier.capsuleId,
+      identifierChunk,
+      vectorBlob(0.9, Math.sqrt(1 - 0.9 * 0.9)),
+    );
+    const adapter = scriptedAdapter({
+      responder: (req): OpenAIEmbeddingOutcome =>
+        fixedQueryVectorOutcome(req, new Float32Array(vectorBlob(1, 0).buffer)),
+    });
+    const ids = Array.from(
+      { length: 13 },
+      (_, index) => `ABC${String(index + 1).padStart(3, "0")}`,
+    );
+
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: [identifier.capsuleId] },
+      ids.join(" "),
+      { topK: 1 },
+    );
+
+    expect(outcome.references[0]?.citation.documentId).toBe("doc-abc013");
   });
 
   it("keeps hostile lexical input scoped and redacted in diagnostics", async () => {
@@ -3065,5 +3501,299 @@ describe("toScopeInput — single capsule sugar", () => {
     expect(input.sourceFilter).toEqual(["src-a"]);
     // GEN-PERF-LK-001 — the pre-loaded member metadata rides along by identity.
     expect(input.capsules).toBe(threadedCapsules);
+  });
+});
+
+describe("searchVectorsForScope — one central embedding model (#4821)", () => {
+  const CENTRAL = { modelId: "central-model", provider: "openai-compatible:central" } as const;
+  const centralIdentity: EmbeddingModelIdentity = {
+    ...DEFAULT_EMBEDDING,
+    modelId: CENTRAL.modelId,
+    provider: CENTRAL.provider,
+  };
+  const foreignIdentity: EmbeddingModelIdentity = {
+    ...DEFAULT_EMBEDDING,
+    modelId: "earlier-model",
+    provider: CENTRAL.provider,
+  };
+
+  async function seedPair(store: KnowledgeStore): Promise<void> {
+    await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-central",
+      sourceId: "src-central",
+      documentId: "doc-central",
+      identity: centralIdentity,
+      text: "The quarterly travel policy covers rail tickets.",
+    });
+    await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-foreign",
+      sourceId: "src-foreign",
+      documentId: "doc-foreign",
+      identity: foreignIdentity,
+      text: "Zebra rollout checklist names the zebra rollout owner.",
+    });
+  }
+
+  it("never answers from, or embeds for, a pod indexed with another model", async () => {
+    const { store } = getFixture();
+    await seedPair(store);
+    const embeddedModels: string[] = [];
+    const adapter = scriptedAdapter({
+      responder: (req): OpenAIEmbeddingOutcome => {
+        embeddedModels.push(req.modelId);
+        return fixedQueryVectorOutcome(req, deterministicVector(req.input, 1536));
+      },
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: ["cap-central" as KnowledgeCapsuleId, "cap-foreign" as KnowledgeCapsuleId] },
+      "zebra rollout owner",
+      { topK: 5, centralEmbeddingModel: CENTRAL },
+    );
+
+    expect(outcome.references.map((ref) => String(ref.capsuleId))).not.toContain("cap-foreign");
+    expect(embeddedModels).not.toContain("earlier-model");
+    expect(outcome.embeddingDegraded).toBe(true);
+    const foreignLane = outcome.diagnostics.embeddingLanes?.find((lane) =>
+      lane.capsuleIds.map(String).includes("cap-foreign"),
+    );
+    expect(foreignLane?.status).toBe("identity-incompatible");
+    expect(foreignLane?.queryEmbeddingRequested).toBe(false);
+  });
+
+  it("refuses a question to foreign pods alone with the re-index reason", async () => {
+    const { store } = getFixture();
+    await seedPair(store);
+
+    const outcome = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      { capsuleIds: ["cap-foreign" as KnowledgeCapsuleId] },
+      "zebra rollout owner",
+      { topK: 5, centralEmbeddingModel: CENTRAL },
+    );
+
+    expect(outcome.references).toEqual([]);
+    expect(outcome.noEvidenceReason).toBe("incompatible-embedding-identity");
+  });
+
+  it("keeps the admitted pod's own failure ahead of the refused pod's re-index reason", async () => {
+    const { store } = getFixture();
+    await seedPair(store);
+    const failing = scriptedAdapter({
+      responder: (): OpenAIEmbeddingOutcome => ({ ok: false, kind: "rate-limited" }),
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      failing,
+      { capsuleIds: ["cap-central" as KnowledgeCapsuleId, "cap-foreign" as KnowledgeCapsuleId] },
+      "unrelated words nobody wrote",
+      { topK: 5, centralEmbeddingModel: CENTRAL },
+    );
+
+    expect(outcome.references).toEqual([]);
+    expect(outcome.noEvidenceReason).not.toBe("incompatible-embedding-identity");
+  });
+
+  it("names re-indexing when the admitted pod has nothing in scope and a refused pod does", async () => {
+    const { store } = getFixture();
+    await seedPair(store);
+
+    const outcome = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      {
+        capsuleIds: ["cap-central" as KnowledgeCapsuleId, "cap-foreign" as KnowledgeCapsuleId],
+        sourceFilter: ["src-foreign" as KnowledgeSourceId],
+      },
+      "zebra rollout owner",
+      { topK: 5, centralEmbeddingModel: CENTRAL },
+    );
+
+    expect(outcome.references).toEqual([]);
+    expect(outcome.noEvidenceReason).toBe("incompatible-embedding-identity");
+  });
+
+  it("does not name re-indexing for a refused pod the source filter leaves out", async () => {
+    const { store } = getFixture();
+    await seedPair(store);
+
+    const outcome = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      {
+        capsuleIds: ["cap-central" as KnowledgeCapsuleId, "cap-foreign" as KnowledgeCapsuleId],
+        sourceFilter: ["src-elsewhere" as KnowledgeSourceId],
+      },
+      "zebra rollout owner",
+      { topK: 5, centralEmbeddingModel: CENTRAL },
+    );
+
+    expect(outcome.references).toEqual([]);
+    expect(outcome.noEvidenceReason).not.toBe("incompatible-embedding-identity");
+  });
+
+  // CodeRabbit on #4831: an explicitly empty chunk scope reaches no pod, so a refused pod in it
+  // must not name re-indexing either.
+  it("does not name re-indexing for a refused pod an empty chunk scope leaves out", async () => {
+    const { store } = getFixture();
+    await seedPair(store);
+
+    const outcome = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      {
+        capsuleIds: ["cap-central" as KnowledgeCapsuleId, "cap-foreign" as KnowledgeCapsuleId],
+      },
+      "zebra rollout owner",
+      { topK: 5, centralEmbeddingModel: CENTRAL, chunkFilter: [] },
+    );
+
+    expect(outcome.references).toEqual([]);
+    expect(outcome.noEvidenceReason).not.toBe("incompatible-embedding-identity");
+  });
+
+  // CodeRabbit on #4831: a chunk filter that names only the central pod's chunks still counted the
+  // refused pod, so a below-threshold search named re-indexing instead of the threshold.
+  it("does not name re-indexing for a refused pod the chunk filter does not reach", async () => {
+    const { store } = getFixture();
+    const central = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-central",
+      sourceId: "src-central",
+      documentId: "doc-central",
+      identity: centralIdentity,
+      text: "The quarterly travel policy covers rail tickets.",
+    });
+    await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-foreign",
+      sourceId: "src-foreign",
+      documentId: "doc-foreign",
+      identity: foreignIdentity,
+      text: "Zebra rollout checklist names the zebra rollout owner.",
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      {
+        capsuleIds: ["cap-central" as KnowledgeCapsuleId, "cap-foreign" as KnowledgeCapsuleId],
+      },
+      "zebra rollout owner",
+      {
+        topK: 5,
+        minScore: 2,
+        centralEmbeddingModel: CENTRAL,
+        chunkFilter: central.chunkIds.map(String),
+      },
+    );
+
+    expect(outcome.references).toEqual([]);
+    expect(outcome.noEvidenceReason).toBe("below-min-score");
+  });
+
+  it("names re-indexing for a refused pod the chunk filter reaches", async () => {
+    const { store } = getFixture();
+    await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-central",
+      sourceId: "src-central",
+      documentId: "doc-central",
+      identity: centralIdentity,
+      text: "The quarterly travel policy covers rail tickets.",
+    });
+    const foreign = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-foreign",
+      sourceId: "src-foreign",
+      documentId: "doc-foreign",
+      identity: foreignIdentity,
+      text: "Zebra rollout checklist names the zebra rollout owner.",
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      {
+        capsuleIds: ["cap-central" as KnowledgeCapsuleId, "cap-foreign" as KnowledgeCapsuleId],
+      },
+      "zebra rollout owner",
+      { topK: 5, centralEmbeddingModel: CENTRAL, chunkFilter: foreign.chunkIds.map(String) },
+    );
+
+    expect(outcome.references).toEqual([]);
+    expect(outcome.noEvidenceReason).toBe("incompatible-embedding-identity");
+  });
+
+  it("keeps the refused pod out of the keyword lane even when its text matches best", async () => {
+    const { store } = getFixture();
+    await seedPair(store);
+    const transformed: string[] = [];
+
+    const outcome = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      { capsuleIds: ["cap-foreign" as KnowledgeCapsuleId] },
+      "zebra rollout owner",
+      {
+        topK: 5,
+        strategy: "broad",
+        centralEmbeddingModel: CENTRAL,
+        queryTransformer: {
+          rewrite: ({ query }) => {
+            transformed.push(query);
+            return Promise.resolve([query]);
+          },
+        },
+      },
+    );
+
+    expect(outcome.diagnostics.lexicalCandidateCount).toBe(0);
+    expect(transformed).toEqual([]);
+  });
+
+  it("refuses a pod indexed through another endpoint with the same model name", async () => {
+    const { store } = getFixture();
+    await seedPair(store);
+
+    const outcome = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      { capsuleIds: ["cap-central" as KnowledgeCapsuleId] },
+      "travel policy rail tickets",
+      {
+        topK: 5,
+        centralEmbeddingModel: { ...CENTRAL, provider: "openai-compatible:elsewhere" },
+      },
+    );
+
+    expect(outcome.noEvidenceReason).toBe("incompatible-embedding-identity");
+  });
+
+  it("keeps answering from a pod of the central model, and from legacy-labelled pods", async () => {
+    const { store } = getFixture();
+    await seedPair(store);
+
+    const central = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      { capsuleIds: ["cap-central" as KnowledgeCapsuleId] },
+      "travel policy rail tickets",
+      { topK: 5, centralEmbeddingModel: CENTRAL },
+    );
+    expect(central.references.map((ref) => String(ref.capsuleId))).toContain("cap-central");
+
+    expect(
+      embeddingIdentityMatchesCentralModel(
+        { modelId: CENTRAL.modelId, provider: "openai" },
+        CENTRAL,
+      ),
+    ).toBe(true);
+    expect(
+      embeddingIdentityMatchesCentralModel(
+        { modelId: "earlier-model", provider: "openai" },
+        CENTRAL,
+      ),
+    ).toBe(false);
   });
 });

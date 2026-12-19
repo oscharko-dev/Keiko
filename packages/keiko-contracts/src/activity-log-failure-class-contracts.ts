@@ -5844,7 +5844,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredProofOperations: ["indexing.document.embedding-started"],
     requiredReplayProofIds: [],
     requiredResourceOperations: ["indexing.document.embedding-started"],
-    requiredEvidenceClasses: ["completeness-state", "count", "digest", "loss-state"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "count", "digest", "loss-state"],
     requiredFrameOperations: [],
     requiredCauseOperations: [],
   },

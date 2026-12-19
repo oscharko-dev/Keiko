@@ -43287,6 +43287,21 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      flushDocumentCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      flushChunkCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      isolationRetry: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
     },
     causal: "correlation",
     lifecycle: "start",
@@ -46461,7 +46476,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["inventory", "search", "read", "review", "coverage"],
+        values: ["inventory", "search", "read", "retrieve", "review", "coverage"],
       },
       disposition: {
         type: "string",
@@ -46526,6 +46541,16 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       draftBatchCoveredRequirementCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      newPassageCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      remainingSearchCount: {
         type: "integer",
         dataClass: "count",
         required: false,
@@ -51782,6 +51807,39 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "integer",
         dataClass: "count",
         required: false,
+      },
+      followUpSearchCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      lexicalCandidateCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      lexicalPartialCoverageCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      followUpSearchAddedReferenceCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      followUpSearchOutcome: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: [
+          "not-used",
+          "answered-after-search",
+          "stopped-no-new-evidence",
+          "search-failed",
+          "search-rejected",
+          "unanswered",
+        ],
       },
       insufficiencyDeclaredCount: {
         type: "integer",

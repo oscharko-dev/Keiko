@@ -11,7 +11,7 @@ import {
   type OutboundHttpEgressErrorCode,
 } from "./http.js";
 import { GATEWAY_RETRIEVAL_TIMEOUT_FLOOR_MS } from "./resilience.js";
-import type { OutboundHttpEgressConfig } from "./types.js";
+import type { OutboundHttpEgressConfig, RerankApiDialect } from "./types.js";
 
 export interface RerankRequest {
   readonly modelId: string;
@@ -23,6 +23,8 @@ export interface RerankRequest {
 
 export interface LiteLLMRerankRequest extends RerankRequest {
   readonly endpoint: string;
+  // Absent means `cohere`, the shape every client spoke before #4821.
+  readonly api?: RerankApiDialect | undefined;
   readonly apiKey: string;
   readonly apiKeyHeaderName?: string;
   readonly timeoutMs?: number;
@@ -98,18 +100,28 @@ function joinUrl(endpoint: string): string {
   return `${trimmed}/rerank`;
 }
 
+function rerankBody(request: LiteLLMRerankRequest): Record<string, unknown> {
+  if (request.api === "tei") {
+    // TEI serves one model per endpoint and returns every text ranked; `topN` is applied by the
+    // caller's selection, exactly as for a provider that returns more than `top_n`.
+    // `truncate` cuts an over-long passage to the model's window instead of failing the batch.
+    return { query: request.query, texts: request.documents, truncate: true };
+  }
+  return {
+    model: request.modelId,
+    query: request.query,
+    documents: request.documents,
+    top_n: request.topN,
+  };
+}
+
 function buildRequest(request: LiteLLMRerankRequest): BuiltRequest {
   const name = headerName(request.apiKeyHeaderName);
   const headers: Record<string, string> = {
     "content-type": "application/json",
     [name]: apiKeyHeaderValue(name, request.apiKey),
   };
-  const body = JSON.stringify({
-    model: request.modelId,
-    query: request.query,
-    documents: request.documents,
-    top_n: request.topN,
-  });
+  const body = JSON.stringify(rerankBody(request));
   // #3591: per-call floor — a slow gateway's rerank call is not a broken one, so the actual
   // outbound deadline never goes below this regardless of a smaller configured value.
   const timeoutSignal = AbortSignal.timeout(
@@ -221,21 +233,32 @@ function parseResultArray(payload: Record<string, unknown>): readonly unknown[] 
   return Array.isArray(results) ? results : null;
 }
 
+function resultArrayOf(
+  payload: unknown,
+  api: RerankApiDialect | undefined,
+): readonly unknown[] | null {
+  if (api === "tei") return Array.isArray(payload) ? payload : null;
+  return isRecord(payload) ? parseResultArray(payload) : null;
+}
+
 function parseRerankResults(
   payload: unknown,
   documents: readonly string[],
+  api: RerankApiDialect | undefined,
 ): readonly RerankResult[] | null {
-  if (!isRecord(payload)) return null;
-  const rawResults = parseResultArray(payload);
+  const rawResults = resultArrayOf(payload, api);
   if (rawResults === null) return null;
   const used = new Set<number>();
   const parsed: RerankResult[] = [];
   for (const raw of rawResults) {
-    const result = resultFrom(raw, documents);
+    const result =
+      api === "tei" ? teiBatchResult(raw, documents.length) : resultFrom(raw, documents);
     if (result === null || used.has(result.index)) return null;
     used.add(result.index);
     parsed.push(result);
   }
+  // TEI scores every text it was sent; a shorter answer would silently drop passages from the merge.
+  if (api === "tei" && parsed.length !== documents.length) return null;
   return parsed;
 }
 
@@ -249,7 +272,7 @@ async function decodeSuccess(
   } catch {
     return { ok: false, kind: "invalid-response" };
   }
-  const results = parseRerankResults(payload, request.documents);
+  const results = parseRerankResults(payload, request.documents, request.api);
   if (results === null) return { ok: false, kind: "invalid-response" };
   return {
     ok: true,
@@ -260,7 +283,53 @@ async function decodeSuccess(
   };
 }
 
+// TEI's default `--max-client-batch-size`. A larger pool is judged in consecutive batches of this
+// size; a cross-encoder's scores are absolute per query and passage, so the batches merge by score.
+const TEI_CLIENT_BATCH_SIZE = 32;
+
+function teiBatchResult(item: unknown, documentCount: number): RerankResult | null {
+  if (!isRecord(item)) return null;
+  const { index, score } = item;
+  if (typeof index !== "number" || !Number.isInteger(index)) return null;
+  if (index < 0 || index >= documentCount) return null;
+  if (typeof score !== "number" || !Number.isFinite(score)) return null;
+  return { index, relevanceScore: score };
+}
+
+function byScoreDesc(left: RerankResult, right: RerankResult): number {
+  const scoreOrder = (right.relevanceScore ?? 0) - (left.relevanceScore ?? 0);
+  return scoreOrder !== 0 ? scoreOrder : left.index - right.index;
+}
+
+async function requestTeiRerankInBatches(request: LiteLLMRerankRequest): Promise<RerankOutcome> {
+  const merged: RerankResult[] = [];
+  for (let offset = 0; offset < request.documents.length; offset += TEI_CLIENT_BATCH_SIZE) {
+    const documents = request.documents.slice(offset, offset + TEI_CLIENT_BATCH_SIZE);
+    const outcome = await requestSingleRerank({ ...request, documents, topN: documents.length });
+    if (!outcome.ok) return outcome;
+    for (const result of outcome.value.results) {
+      // Merging batches needs a score on every result; a scoreless answer cannot be ordered.
+      if (result.relevanceScore === undefined) return { ok: false, kind: "invalid-response" };
+      merged.push({ index: result.index + offset, relevanceScore: result.relevanceScore });
+    }
+  }
+  merged.sort(byScoreDesc);
+  return { ok: true, value: { modelId: request.modelId, results: merged.slice(0, request.topN) } };
+}
+
 export async function requestLiteLLMRerank(request: LiteLLMRerankRequest): Promise<RerankOutcome> {
+  if (
+    request.api === "tei" &&
+    request.documents.length > TEI_CLIENT_BATCH_SIZE &&
+    Number.isInteger(request.topN) &&
+    request.topN > 0
+  ) {
+    return requestTeiRerankInBatches(request);
+  }
+  return requestSingleRerank(request);
+}
+
+async function requestSingleRerank(request: LiteLLMRerankRequest): Promise<RerankOutcome> {
   if (request.documents.length === 0) {
     return { ok: true, value: { modelId: request.modelId, results: [] } };
   }

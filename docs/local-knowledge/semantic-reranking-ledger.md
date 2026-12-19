@@ -53,7 +53,8 @@ Post-merge audit note on 2026-07-06:
   member denies it. Keiko ships no local reranker, so the honest current behavior is a redacted no-op that
   preserves fused order; `localReranking` is reserved forward-compat surface (now documented and commented).
 - **#1925 — candidate budgets + failure/degradation controls.** SATISFIED. Reranker input is bounded by
-  `maxPromptReferences` (count) and `maxExcerptChars` (per-excerpt), both clamped by `resolveGroundingLimits`.
+  `maxRerankCandidates` (count, never below `maxPromptReferences`; since #4821) and `maxExcerptChars`
+  (per-excerpt), both clamped by `resolveGroundingLimits`; the answer keeps `maxPromptReferences`.
   All 14 `GROUNDED_RERANKER_FAILURE_KINDS` resolve to `fallbackReferenceSelection` (fused order). Duplicate,
   out-of-range, and non-integer provider indices are rejected to a safe fallback — now unit-tested on both
   the Knowledge Pod (`applyReferenceRerankResults`) and hybrid (`applyModelRerankResults`) paths.

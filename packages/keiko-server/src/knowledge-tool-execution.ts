@@ -1,7 +1,7 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { ManagedMcpToolResult } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { knowledgeStaleSourceReason } from "@oscharko-dev/keiko-contracts/runtime/knowledge-turn-coverage";
-import type { KnowledgeStore } from "@oscharko-dev/keiko-local-knowledge";
+import type { KnowledgeStore, VectorIndexOptions } from "@oscharko-dev/keiko-local-knowledge";
 import type { UiHandlerDeps } from "./deps.js";
 import { correlationIdOrUnknown } from "./correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
@@ -16,6 +16,7 @@ import {
 import {
   logKnowledgeDocumentOperation,
   type KnowledgeDocumentActivity,
+  type KnowledgeRetrieveObservation,
   type KnowledgeReviewObservation,
 } from "./knowledge-document-activity.js";
 import type { RequirementsToolContext } from "./requirementsTool.js";
@@ -25,6 +26,7 @@ export const KNOWLEDGE_TOOL_PAYLOAD_BYTES_MAX = KNOWLEDGE_TOOL_RESULT_BYTES_MAX 
 export interface KnowledgeToolEnvironment {
   readonly deps: UiHandlerDeps;
   readonly store: KnowledgeStore;
+  readonly vectorIndex: VectorIndexOptions | undefined;
   readonly snapshot: KnowledgeDocumentSnapshot;
   readonly context: RequirementsToolContext;
   readonly redact: (value: string) => string;
@@ -35,9 +37,12 @@ export interface KnowledgeToolRead {
   readonly cached?: boolean;
   readonly documentReadProof?: KnowledgeDocumentReadProof;
   readonly reviewObservation?: KnowledgeReviewObservation;
+  /** Follow-up search counts of a `retrieve` view (#4799); body-free. */
+  readonly retrieveObservation?: KnowledgeRetrieveObservation;
   /** Kept inside the owner until its existing redacted diagnostic boundary; never tool data. */
   readonly diagnosticError?: unknown;
-  /** A parsed model result becomes orchestration only after the final source/result guards. */
+  /** Runs only after the final source/result guards: a parsed model result becomes orchestration,
+   * a follow-up search counts against its turn (#4799). */
   readonly confirmModelOperation?: () => void;
 }
 
@@ -79,6 +84,7 @@ function logRead(
     hasNextPage: typeof read.data.nextCursor === "string",
     ...(sourceRefusal === undefined ? {} : { sourceRefusal }),
     ...read.reviewObservation,
+    ...read.retrieveObservation,
   });
 }
 
@@ -147,6 +153,7 @@ export async function executeKnowledgeTool(
         {
           deps,
           store: session.store,
+          vectorIndex: session.vectorIndex,
           snapshot,
           context,
           redact: contentRedact(deps),

@@ -29039,9 +29039,27 @@
               "type": "string",
               "dataClass": "digest",
               "required": true
+            },
+            {
+              "name": "flushChunkCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "flushDocumentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "isolationRetry",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
-          "evidenceClasses": ["completeness-state", "count", "digest", "loss-state"],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "digest", "loss-state"],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false
@@ -46673,6 +46691,24 @@
               "required": false
             },
             {
+              "name": "followUpSearchAddedReferenceCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "followUpSearchCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "followUpSearchOutcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "groupedMarkerCount",
               "type": "integer",
               "dataClass": "count",
@@ -46680,6 +46716,18 @@
             },
             {
               "name": "insufficiencyDeclaredCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "lexicalCandidateCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "lexicalPartialCoverageCount",
               "type": "integer",
               "dataClass": "count",
               "required": false
@@ -53059,6 +53107,12 @@
               "required": true
             },
             {
+              "name": "newPassageCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "operation",
               "type": "string",
               "dataClass": "closed-enum",
@@ -53072,6 +53126,12 @@
             },
             {
               "name": "readRequirementCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "remainingSearchCount",
               "type": "integer",
               "dataClass": "count",
               "required": false

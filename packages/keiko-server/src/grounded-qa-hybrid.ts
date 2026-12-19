@@ -134,6 +134,7 @@ import {
   LOCAL_KNOWLEDGE_RETRIEVAL_CANDIDATES,
   activityDisplayName,
   buildSelectedScopeSourceLookup,
+  centralEmbeddingModelOption,
   createEmbeddingAdapter,
   openStoreForDeps,
   projectLocalKnowledgeCitation,
@@ -834,6 +835,7 @@ function defaultConnectorRetrieve(
         embeddingAdapter,
         signal,
         vectorIndex,
+        ...centralEmbeddingModelOption(ctx.deps),
         ...(ctx.correlationId !== undefined
           ? { logContext: { correlationId: ctx.correlationId } }
           : {}),

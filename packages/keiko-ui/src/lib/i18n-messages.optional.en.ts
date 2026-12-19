@@ -2576,6 +2576,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.processing.documents": "Read document inventory",
   "chat.processing.source": "Read source",
   "chat.processing.search": "Search source",
+  "chat.processing.retrieve": "Search documents",
   "chat.processing.folder": "Look in folder",
   "chat.processing.folderList": "List folder",
   "chat.processing.folderSearch": "Search folder",

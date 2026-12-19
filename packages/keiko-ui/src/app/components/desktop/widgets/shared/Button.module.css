@@ -113,4 +113,11 @@
   .cmpButton {
     border-color: ButtonText;
   }
+
+  /* The accent fill and its dark ink are theme colours; name the person's own system pair. */
+  .cmpButton_primary,
+  .cmpButton_primary:hover:not(:disabled) {
+    color: ButtonText;
+    background: ButtonFace;
+  }
 }

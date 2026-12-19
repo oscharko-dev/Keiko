@@ -124,6 +124,9 @@ export interface RetrievalDiagnostics {
   // fallback (see `LEXICAL_OR_FALLBACK_RRF_WEIGHT`) rather than a strict AND/exact match. A
   // count/mode-only signal — never which variant or which terms triggered it.
   readonly lexicalOrFallbackUsed: boolean;
+  // How many keyword candidates contain only part of the question's term groups, so fusion weighs
+  // them by that share (#4798). A count only — never which terms matched.
+  readonly lexicalPartialCoverageCount: number;
   readonly denseIndex: "available" | "guided" | "ann" | "missing" | "skipped-too-large";
   readonly lexicalIndex: "available" | "missing" | "query-error";
   readonly vectorIndex: RetrievalVectorIndexDiagnostics;

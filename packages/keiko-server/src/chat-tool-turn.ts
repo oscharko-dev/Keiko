@@ -137,6 +137,11 @@ import {
   type ChatToolTurnEnd,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ToolConsumerContext } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
+import {
+  createKnowledgeRetrievalTurn,
+  knowledgeCitationReadout,
+  type KnowledgeCitationReadout,
+} from "./knowledge-retrieval-turn.js";
 import type {
   CatalogJsonObject,
   ToolResultEnvelope,
@@ -513,6 +518,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
   private bound: CatalogToolBinder | undefined;
   private managed: ChatRoundCatalog;
   private readonly invocationRegistry = createCodingToolInvocationRegistry({ now: Date.now });
+  private readonly retrievalTurn = createKnowledgeRetrievalTurn();
   private selectedCatalog: ChatToolCatalogSelection<Context> | undefined;
   /** Identities of the latest settled additional selection, which the next describe replaces. */
   private jiraSelection: readonly string[] = [];
@@ -631,6 +637,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
         call: (request, signal): Promise<NormalizedResponse> =>
           this.callNestedModel(request, signal),
       }),
+      knowledgeRetrievalTurn: this.retrievalTurn,
     };
     this.limits = chatToolTurnLimits(options.budget);
     this.budget = createHarnessCatalogBudget({
@@ -1674,6 +1681,11 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     return reportEvidenceLines(this.settledExchanges);
   }
 
+  /** The follow-up search passages of this turn, numbered after the grounded prompt's references. */
+  public get knowledgeCitations(): KnowledgeCitationReadout {
+    return knowledgeCitationReadout(this.retrievalTurn);
+  }
+
   /** True once the turn answered from its transcript; callers must deliver, not cancel, it. */
   public get endedEarly(): boolean {
     return this.endedAnswer !== undefined;
@@ -2472,6 +2484,8 @@ export type ChatToolTurnPort = Pick<
   | "settleRetryFailure"
   | "bindEvidenceSources"
 > & {
+  /** Absent on a turn double; a real turn numbers follow-up search passages for citation. */
+  readonly knowledgeCitations?: KnowledgeCitationReadout | undefined;
   /** Present only on a turn whose source is the connected-folder tool. */
   readonly connectedFolder?: ConnectedFolderTurnReadout | undefined;
 };
