@@ -952,7 +952,6 @@ a {
   }
   .ds .nav-browse {
     display: block;
-    min-block-size: var(--target-touch);
   }
   .nav-browse[aria-expanded="false"] + #ds-pages {
     display: none;
@@ -968,10 +967,6 @@ a {
   }
   .ds .nav-item.on::before {
     left: 0;
-  }
-  .ds .nav-item,
-  .ds .tc-opt {
-    min-block-size: var(--target-touch);
   }
 }
 @media (forced-colors: active) {
@@ -1014,6 +1009,15 @@ a {
 .ds :is(button, input:not([type="checkbox"], [type="radio"]), select, summary) {
   min-block-size: var(--target-floor);
   min-inline-size: var(--target-floor);
+}
+.ds .nav :is(button, input) {
+  min-block-size: var(--control-height);
+}
+@media (max-width: 900px), (any-pointer: coarse) {
+  .ds .nav :is(a, button, input) {
+    min-block-size: var(--target-touch);
+    min-inline-size: var(--target-touch);
+  }
 }
 .ds .main {
   overflow-wrap: anywhere;

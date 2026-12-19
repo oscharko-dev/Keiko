@@ -883,11 +883,18 @@ test("design reference navigation preserves context on small screens", async (t)
   const browser = await chromium.launch();
   t.after(() => browser.close());
   for (const theme of ["dark", "light"]) {
-    const page = await visit(browser, "index", theme);
+    const page = await visit(browser, "index", theme, true);
     await page.setViewportSize({ width: 320, height: 640 });
     const menu = page.getByRole("button", { name: "Browse" });
     assert.ok(await menu.isVisible());
     await menu.press("Enter");
+    const small = await page.locator(".nav :is(a, button, input):visible").evaluateAll((nodes) =>
+      nodes.flatMap((node) => {
+        const { width, height } = node.getBoundingClientRect();
+        return width < 44 || height < 44 ? [[node.className, width, height]] : [];
+      }),
+    );
+    assert.deepEqual(small, []);
     const search = page.getByRole("searchbox", { name: "Find a page" });
     await search.fill("gutter");
     const matches = page.locator(".nav-item:visible");
