@@ -20,7 +20,7 @@ import type {
 //    empty "no ready pods" catalog, and it is reported through the client diagnostic sink.
 //  - Every diagnostic is body-free: counts and closed identifiers, never a pod name or a path.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ActivityLogErrorKind, CapsuleLifecycleState } from "@oscharko-dev/keiko-contracts";
 import type { ClientKnowledgeCatalogRefresh } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -85,6 +85,19 @@ const EMPTY_KNOWLEDGE_CATALOG: KnowledgeCatalogSnapshot = {
   loadedAt: 0,
 };
 const NO_BOUND_SCOPES: BoundScopeAvailability = { bound: 0, missing: 0, notReady: 0 };
+const UNBOUND_SCOPES: readonly ChatLocalKnowledgeScope[] = [];
+
+interface SelectionRead {
+  readonly snapshot: KnowledgeCatalogSnapshot;
+  readonly loading: boolean;
+  readonly loadError: unknown;
+}
+
+const EMPTY_SELECTION_READ: SelectionRead = {
+  snapshot: EMPTY_KNOWLEDGE_CATALOG,
+  loading: true,
+  loadError: null,
+};
 
 export const KNOWLEDGE_CATALOG_TTL_MS = 30_000;
 const KNOWLEDGE_CATALOG_ERROR_TTL_MS = 5_000;
@@ -108,6 +121,24 @@ let pendingLoad:
   { readonly promise: Promise<KnowledgeCatalogSnapshot>; readonly startedAt: number } | undefined;
 // A cleared cache must not be repopulated by a request that started before the clear.
 let cacheEpoch = 0;
+const selectionListeners = new Set<() => void>();
+let selectionRead = EMPTY_SELECTION_READ;
+
+function subscribeToSelectionReads(listener: () => void): () => void {
+  selectionListeners.add(listener);
+  return (): void => {
+    selectionListeners.delete(listener);
+  };
+}
+
+function publishSelectionRead(): void {
+  selectionRead = {
+    snapshot: lastGoodSnapshot ?? EMPTY_KNOWLEDGE_CATALOG,
+    loading: pendingLoad !== undefined || cachedSnapshot === undefined,
+    loadError: pendingLoad === undefined ? (cachedSnapshot?.loadError ?? null) : null,
+  };
+  for (const listener of selectionListeners) listener();
+}
 
 function freshnessMs(snapshot: KnowledgeCatalogSnapshot): number {
   return snapshot.loadError === null ? KNOWLEDGE_CATALOG_TTL_MS : KNOWLEDGE_CATALOG_ERROR_TTL_MS;
@@ -116,7 +147,9 @@ function freshnessMs(snapshot: KnowledgeCatalogSnapshot): number {
 function reusableSnapshot(now: number, maxAgeMs: number): KnowledgeCatalogSnapshot | undefined {
   if (cachedSnapshot === undefined) return undefined;
   const age = now - cachedSnapshot.loadedAt;
-  return age < Math.min(freshnessMs(cachedSnapshot), maxAgeMs) ? cachedSnapshot : undefined;
+  return age >= 0 && age < Math.min(freshnessMs(cachedSnapshot), maxAgeMs)
+    ? cachedSnapshot
+    : undefined;
 }
 
 // `catalog` is a failure that escaped the per-list handling (a request that could not even be made).
@@ -149,7 +182,7 @@ function settleCatalogList<Response, Entry>(
 ): CatalogListOutcome<Entry> {
   if (result.status !== "fulfilled") {
     reportCatalogLoadFailure(list, result.reason);
-    return { failed: true, reason: result.reason };
+    return { failed: true, reason: result.reason ?? new Error("Knowledge catalog list failed") };
   }
   try {
     return { failed: false, entries: toEntries(result.value) };
@@ -195,7 +228,11 @@ async function fetchKnowledgeCatalogSnapshot(
 // retryable error snapshot, so a caller's `loading` always settles.
 function failedCatalogSnapshot(reason: unknown): KnowledgeCatalogSnapshot {
   reportCatalogLoadFailure("catalog", reason);
-  return { ...EMPTY_KNOWLEDGE_CATALOG, loadError: reason, loadedAt: Date.now() };
+  return {
+    ...EMPTY_KNOWLEDGE_CATALOG,
+    loadError: reason ?? new Error("Knowledge catalog load failed"),
+    loadedAt: Date.now(),
+  };
 }
 
 function timeoutError(): DOMException {
@@ -222,9 +259,7 @@ function boundedCatalogLoad(): Promise<KnowledgeCatalogSnapshot> {
 }
 
 function cacheSnapshot(snapshot: KnowledgeCatalogSnapshot): void {
-  if (cachedSnapshot === undefined || snapshot.loadedAt >= cachedSnapshot.loadedAt) {
-    cachedSnapshot = snapshot;
-  }
+  cachedSnapshot = snapshot;
   if (snapshot.loadError === null) lastGoodSnapshot = snapshot;
 }
 
@@ -245,15 +280,16 @@ export function loadKnowledgeCatalog(
     return pendingLoad.promise;
   }
   const epoch = cacheEpoch;
-  const promise: Promise<KnowledgeCatalogSnapshot> = boundedCatalogLoad()
-    .then((snapshot) => {
-      if (epoch === cacheEpoch) cacheSnapshot(snapshot);
-      return snapshot;
-    })
-    .finally(() => {
-      if (epoch === cacheEpoch && pendingLoad?.promise === promise) pendingLoad = undefined;
-    });
+  const promise: Promise<KnowledgeCatalogSnapshot> = boundedCatalogLoad().then((snapshot) => {
+    if (epoch === cacheEpoch && pendingLoad?.promise === promise) {
+      cacheSnapshot(snapshot);
+      pendingLoad = undefined;
+      publishSelectionRead();
+    }
+    return snapshot;
+  });
   pendingLoad = { promise, startedAt: Date.now() };
+  publishSelectionRead();
   return promise;
 }
 
@@ -271,6 +307,7 @@ function discardKnowledgeCatalogCache(): void {
   cachedSnapshot = undefined;
   lastGoodSnapshot = undefined;
   pendingLoad = undefined;
+  publishSelectionRead();
 }
 
 export function clearKnowledgeCatalogCacheForTests(): void {
@@ -426,7 +463,8 @@ function usePickerOpenRefresh(loadedAt: number, refresh: () => void): () => void
   return useCallback((): void => {
     const firstOpen = !pickerOpenedRef.current;
     pickerOpenedRef.current = true;
-    if (firstOpen && loadedAt > 0 && Date.now() - loadedAt < FIRST_OPEN_REUSE_MS) return;
+    const age = Date.now() - loadedAt;
+    if (firstOpen && loadedAt > 0 && age >= 0 && age < FIRST_OPEN_REUSE_MS) return;
     refresh();
   }, [loadedAt, refresh]);
 }
@@ -678,5 +716,28 @@ export function useKnowledgeCatalog(
     loaded: snapshot.loadedAt > 0 && snapshot.loadError === null,
     refresh,
     refreshOnPickerOpen,
+  };
+}
+
+/** Workbench windows display the same read and only pick from its latest successful result. */
+export function useKnowledgeCatalogForSelection(): Omit<KnowledgeCatalog, "refreshing"> & {
+  readonly isCurrentForSelection: () => boolean;
+} {
+  const { refresh, refreshOnPickerOpen } = useKnowledgeCatalog(UNBOUND_SCOPES);
+  const read = useSyncExternalStore(
+    subscribeToSelectionReads,
+    () => selectionRead,
+    () => EMPTY_SELECTION_READ,
+  );
+  const loaded = !read.loading && read.loadError === null;
+  return {
+    capsules: read.snapshot.capsules,
+    capsuleSets: read.snapshot.capsuleSets,
+    loading: read.loading,
+    loadError: read.loadError,
+    loaded,
+    refresh,
+    refreshOnPickerOpen,
+    isCurrentForSelection: (): boolean => loaded && read === selectionRead,
   };
 }

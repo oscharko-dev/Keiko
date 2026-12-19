@@ -2,9 +2,16 @@
 // pod is not ready, retryable failures, and body-free diagnostics (1.1.13 "Indexed in the panel,
 // unavailable in the chat").
 
+import { deferred } from "@/app/memoriaviva/components/__tests__/test-support";
 import { act, renderHook } from "@testing-library/react";
+import { useCodingWorkbenchKnowledgePods } from "./widgets/coding-workbench/useCodingWorkbenchKnowledgePods";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
+import { LOCAL_KNOWLEDGE_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge";
+import {
+  resolveKnowledgePodModelUsePolicy,
+  standardPodModelUsePolicy,
+} from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 import {
   resetClientDiagnosticWriter,
   setClientDiagnosticWriter,
@@ -109,6 +116,99 @@ async function advance(ms: number): Promise<void> {
 function setVisibility(state: "visible" | "hidden"): void {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
 }
+
+const readyPod = wireCapsule("cap-current", "Current Pod", "ready");
+const readyPodResponse: CapsulesResponse = {
+  capsules: [readyPod],
+  knowledgePods: [
+    {
+      schemaVersion: "1",
+      id: readyPod.id,
+      kind: "pod",
+      displayName: readyPod.displayName,
+      tags: [],
+      readiness: "ready",
+      counts: {
+        capsuleCount: 1,
+        sourceCount: 1,
+        documentCount: 1,
+        chunkCount: 1,
+        vectorCount: 0,
+      },
+      sourceKinds: [],
+      retrieval: {
+        lexicalIndex: true,
+        vectorIndex: false,
+        hybridGrounding: false,
+        crossSpaceScoreMixing: false,
+      },
+      privacy: {
+        localFirst: true,
+        modelOpen: true,
+        rawContentExposed: false,
+        privatePathsExposed: false,
+        evidenceMode: "counts-hashes-and-status",
+        storageLocation: "local-runtime-state",
+      },
+      governance: {
+        locationKind: "local",
+        sealingPosture: "local-store-policy",
+        policyPosture: "not-declared",
+        managedServiceDependency: false,
+      },
+      modelUsePolicy: resolveKnowledgePodModelUsePolicy(standardPodModelUsePolicy()),
+      compatibility: {
+        backingKind: "knowledge-capsule",
+        capsuleIds: [readyPod.id],
+        sourceIds: [],
+        localKnowledgeSchemaVersion: LOCAL_KNOWLEDGE_SCHEMA_VERSION,
+        migrationRequired: false,
+        persistedStateRenamed: false,
+      },
+      updatedAt: 1,
+      degradationReasons: [],
+    },
+  ],
+};
+
+it("blocks a new Workbench pick while a sibling refreshes and after the Pod is removed", async () => {
+  fetchCapsulesMock.mockResolvedValueOnce(readyPodResponse);
+  await loadKnowledgeCatalog();
+  const first = renderHook(() => useCodingWorkbenchKnowledgePods());
+  const sibling = renderHook(() => useCodingWorkbenchKnowledgePods());
+  const id = "capsule:cap-current";
+  act(() => first.result.current.menu.onToggle(id, true));
+  expect(first.result.current.knowledgeScopes).toHaveLength(1);
+  const listing = deferred<CapsulesResponse>();
+  fetchCapsulesMock.mockReturnValueOnce(listing.promise);
+  act(() => first.result.current.reload());
+  const oldToggle = sibling.result.current.menu.onToggle;
+  act(() => {
+    first.result.current.reload();
+    oldToggle(id, true);
+  });
+  expect(sibling.result.current.menu.loading).toBe(true);
+  expect(sibling.result.current.knowledgeScopes).toBeUndefined();
+  expect(first.result.current.knowledgeScopes).toHaveLength(1);
+  await act(async () => listing.resolve({ capsules: [] }));
+  expect(sibling.result.current.menu.pods).toEqual([]);
+  act(() => oldToggle(id, true));
+  expect(sibling.result.current.knowledgeScopes).toBeUndefined();
+});
+
+it("keeps a failed refresh authoritative after clock rollback and without a rejection reason", async () => {
+  vi.useFakeTimers();
+  fetchCapsulesMock.mockResolvedValueOnce(readyPodResponse);
+  await loadKnowledgeCatalog();
+  const { result } = renderHook(() => useCodingWorkbenchKnowledgePods());
+  vi.setSystemTime(Date.now() - 1_000);
+  fetchCapsulesMock.mockRejectedValueOnce(undefined);
+  await act(async () => result.current.reload());
+  expect(result.current.menu.failed).toBe(true);
+  expect(result.current.menu.pods).toHaveLength(1);
+  act(() => result.current.menu.onToggle("capsule:cap-current", true));
+  expect(result.current.knowledgeScopes).toBeUndefined();
+});
 
 describe("loadKnowledgeCatalog", () => {
   it("keeps every lifecycle state so a bound pod keeps its name and state", async () => {

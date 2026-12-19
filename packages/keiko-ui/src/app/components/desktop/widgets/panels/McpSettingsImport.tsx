@@ -10,6 +10,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { ApiError } from "@/lib/api";
 import { bffFetchJson } from "@/lib/http";
+import { writeMcpSettings } from "@/lib/mcp-settings-catalog";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { useSettingsTranslate as useTranslate, type SettingsMessageKey } from "./settings-i18n";
 import styles from "./McpSettingsPanel.module.css";
@@ -61,7 +62,8 @@ async function requestImport(
   revision: string | undefined,
 ): Promise<McpSettingsImportResponse | { readonly kind: "conflict" }> {
   try {
-    return await bffFetchJson<McpSettingsImportResponse>(path, {
+    const request = revision === undefined ? bffFetchJson : writeMcpSettings;
+    return await request<McpSettingsImportResponse>(path, {
       method: "POST",
       body: JSON.stringify({ text, revision }),
     });

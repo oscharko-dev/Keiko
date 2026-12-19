@@ -1,11 +1,24 @@
 "use client";
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { McpSettingsSnapshot } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import {
   gatewayMappedMcpServerEligibility,
   type GatewayMappedMcpServerEligibility,
 } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import { bffFetchJson } from "@/lib/http";
+import {
+  initialMcpSettingsMutationState,
+  mcpSettingsMutationState,
+  subscribeToMcpSettingsChanges,
+} from "@/lib/mcp-settings-catalog";
 import {
   codingAppSessionPairingSettled,
   useCodingAppSessionRedemptions,
@@ -40,7 +53,11 @@ function readMcpServers(signal: AbortSignal): Promise<McpSettingsSnapshot> {
   return bffFetchJson<McpSettingsSnapshot>("/api/mcp/servers", { signal });
 }
 
-type McpCatalogRequest = { readonly version: number; readonly redemptions: number };
+type McpCatalogRequest = {
+  readonly version: number;
+  readonly redemptions: number;
+  readonly mutation: ReturnType<typeof mcpSettingsMutationState>;
+};
 
 interface McpCatalogRead {
   readonly servers?: readonly McpServerChoice[];
@@ -63,22 +80,35 @@ function catalogStatus(
   read: McpCatalogRead,
   request: McpCatalogRequest | null,
 ): McpServerCatalogStatus {
-  if (request === null || request !== read.request) return "checking";
+  if (request === null || request !== read.request || !canReadCatalog(request)) return "checking";
   return read.failed === true ? "failed" : "confirmed";
 }
 
+function canReadCatalog(request: McpCatalogRequest): boolean {
+  return request.mutation.pending === 0 && request.mutation === mcpSettingsMutationState();
+}
+
+function useMcpCatalogRequest(version: number): McpCatalogRequest {
+  const redemptions = useCodingAppSessionRedemptions();
+  const mutation = useSyncExternalStore(
+    subscribeToMcpSettingsChanges,
+    mcpSettingsMutationState,
+    initialMcpSettingsMutationState,
+  );
+  return useMemo(
+    (): McpCatalogRequest => ({ version, redemptions, mutation }),
+    [version, redemptions, mutation],
+  );
+}
+
 /**
- * The central MCP owner's enabled servers, read once per mount and again on reload. The mapped
+ * The central MCP owner's enabled servers, read on mount, reload and after Settings writes. The mapped
  * chooser grants a new pick from the current request only. Prior rows remain in view during a read.
  */
 export function useMcpServerChoices(fetchSnapshot = readMcpServers): McpServerChoices {
   const [state, setState] = useState<McpCatalogRead>({});
   const [version, setVersion] = useState(0);
-  const redemptions = useCodingAppSessionRedemptions();
-  const request = useMemo(
-    (): McpCatalogRequest => ({ version, redemptions }),
-    [version, redemptions],
-  );
+  const request = useMcpCatalogRequest(version);
   const active = useRef<McpCatalogRequest | null>(null);
   const latest = useRef(state);
   useLayoutEffect(() => {
@@ -90,15 +120,20 @@ export function useMcpServerChoices(fetchSnapshot = readMcpServers): McpServerCh
 
   const read = useEffectEvent((signal: AbortSignal) => fetchSnapshot(signal));
   useEffect(() => {
+    if (!canReadCatalog(request)) return;
     const controller = new AbortController();
     const publish = (next: McpCatalogRead): void => {
-      if (controller.signal.aborted || active.current !== request) return;
+      if (controller.signal.aborted || active.current !== request || !canReadCatalog(request))
+        return;
       latest.current = next;
       setState(next);
     };
     void codingAppSessionPairingSettled(controller.signal)
-      .then(() => read(controller.signal))
-      .then((snapshot) => publish({ servers: serverChoices(snapshot), request }))
+      .then(async () => {
+        if (controller.signal.aborted || !canReadCatalog(request)) return;
+        const snapshot = await read(controller.signal);
+        publish({ servers: serverChoices(snapshot), request });
+      })
       .catch(() => publish({ ...latest.current, request, failed: true }));
     return (): void => controller.abort();
   }, [request]);

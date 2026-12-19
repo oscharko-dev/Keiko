@@ -901,6 +901,64 @@ describe("ConnectorsMenu catalog states (#4698 review)", () => {
     ...overrides,
   });
 
+  it.each(["GitHub", "Knowledge"] as const)(
+    "keeps focus on a %s switch through a refresh and blocks its activation until confirmed",
+    async (provider) => {
+      const user = userEvent.setup();
+      const pick = vi.fn();
+      const choices = (loading: boolean, failed = false): ConnectorsMenuProps =>
+        props({
+          github: {
+            pods: [{ id: "github-pod", name: "App repo", ready: true }],
+            boundPodId: undefined,
+            loading,
+            failed,
+            onChange: pick,
+            onRetry: vi.fn(),
+          },
+          knowledge: knowledgeMenu({ loading, failed, onToggle: pick, onRetry: vi.fn() }),
+        });
+      const { rerender } = render(<ConnectorsMenu {...choices(false)} />);
+      const panel = await openMenu(user);
+      const toggle = within(panel).getByRole("switch", {
+        name: provider === "GitHub" ? /App repo/ : /Product specs/,
+      });
+      toggle.focus();
+      rerender(<ConnectorsMenu {...choices(true)} />);
+      expect(toggle).toHaveFocus();
+      expect(toggle).toHaveAttribute("aria-disabled", "true");
+      await user.keyboard("[Space]");
+      expect(pick).not.toHaveBeenCalled();
+      rerender(<ConnectorsMenu {...choices(false)} />);
+      expect(toggle).toHaveFocus();
+      expect(toggle).not.toHaveAttribute("aria-disabled");
+      await user.keyboard("[Space]");
+      expect(pick).toHaveBeenCalledTimes(1);
+      rerender(<ConnectorsMenu {...choices(true)} />);
+      rerender(<ConnectorsMenu {...choices(false, true)} />);
+      const section = within(panel).getByRole("region", { name: `${provider} Pods` });
+      expect(within(section).getByRole("button", { name: "Load again" })).toHaveFocus();
+    },
+  );
+
+  it("moves focus to Manage when the last Knowledge row leaves after a reload", async () => {
+    const user = userEvent.setup();
+    const onManagePods = vi.fn();
+    const { rerender } = render(
+      <ConnectorsMenu {...props({ knowledge: knowledgeMenu(), onManagePods })} />,
+    );
+    const panel = await openMenu(user);
+    const section = within(panel).getByRole("region", { name: "Knowledge Pods" });
+    within(section).getByRole("switch", { name: "Product specs" }).focus();
+    rerender(
+      <ConnectorsMenu {...props({ knowledge: knowledgeMenu({ loading: true }), onManagePods })} />,
+    );
+    rerender(
+      <ConnectorsMenu {...props({ knowledge: knowledgeMenu({ pods: [] }), onManagePods })} />,
+    );
+    expect(within(section).getByRole("button", { name: "Knowledge Pods: Manage" })).toHaveFocus();
+  });
+
   it("names a failed GitHub read beside the rows it kept, offers a new read and blocks new picks", async () => {
     const user = userEvent.setup();
     const onRetry = vi.fn();

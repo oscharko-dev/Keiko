@@ -1,3 +1,4 @@
+import { deferred } from "@/app/memoriaviva/components/__tests__/test-support";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +11,11 @@ import type {
 import { activityLogOperationSchema } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { GITHUB_WRITE_LABELS, gitHubResultView } from "./github-result-view";
 import { ApiError } from "@/lib/api-shared-primitives";
-import { addGitHubPodRepository, listGitHubPods } from "@/lib/github-pods-api";
+import {
+  addGitHubPodRepository,
+  GITHUB_CONNECTORS_CHANGED_EVENT,
+  listGitHubPods,
+} from "@/lib/github-pods-api";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import { OPTIONAL_WIDGET_DE_MESSAGES } from "@/lib/i18n-messages.optional.de";
@@ -1662,6 +1667,49 @@ describe("GitHub tool receipts in Chat history", () => {
       { id: POD_ID, revision: 5 },
       "synthetic/outside",
     );
+  });
+
+  it("keeps a scope add pending while reconciling a lost acknowledgement", async () => {
+    const listing = deferred<Awaited<ReturnType<typeof listGitHubPods>>>();
+    vi.mocked(addGitHubPodRepository).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    vi.mocked(listGitHubPods).mockReturnValueOnce(listing.promise);
+    const changed = vi.fn();
+    window.addEventListener(GITHUB_CONNECTORS_CHANGED_EVENT, changed, { once: true });
+    try {
+      renderTranscript(refusalExchange(OUTSIDE_SCOPE), POD_ID);
+      const action = screen.getByRole("button", { name: /Add synthetic\/outside/u });
+      await userEvent.click(action);
+      expect(listGitHubPods).toHaveBeenCalledExactlyOnceWith(undefined, { repairSession: false });
+      expect(action).toBeDisabled();
+      expect(changed).not.toHaveBeenCalled();
+      await act(async () => {
+        listing.resolve([
+          {
+            ...CURRENT_POD,
+            repositories: [
+              {
+                id: 2,
+                owner: "synthetic",
+                name: "outside",
+                permissions: {
+                  metadata: "verified-read",
+                  pull_requests: "verified-read",
+                  contents: "not-yet-verified",
+                  checks: "not-yet-verified",
+                  statuses: "not-yet-verified",
+                  pullRequestWrite: "not-yet-verified",
+                },
+              },
+            ],
+          },
+        ]);
+      });
+      expect(screen.getByText(/Repository added/u)).toBeVisible();
+      expect(changed).toHaveBeenCalledTimes(1);
+      expect(addGitHubPodRepository).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener(GITHUB_CONNECTORS_CHANGED_EVENT, changed);
+    }
   });
 
   it.each([

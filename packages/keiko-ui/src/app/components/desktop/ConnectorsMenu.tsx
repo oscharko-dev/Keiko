@@ -205,17 +205,21 @@ function SwitchRow({
   label,
   checked,
   disabled,
+  checking,
   hint,
   tone,
   describedBy,
+  onFocus,
   onToggle,
 }: {
   readonly label: string;
   readonly checked: boolean;
   readonly disabled: boolean;
+  readonly checking?: boolean | undefined;
   readonly hint?: string | undefined;
   readonly tone?: McpServerChoice["state"] | undefined;
   readonly describedBy?: string | undefined;
+  readonly onFocus?: ((row: HTMLButtonElement) => void) | undefined;
   readonly onToggle: (next: boolean, row: HTMLButtonElement) => void;
 }): ReactNode {
   return (
@@ -223,10 +227,14 @@ function SwitchRow({
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-disabled={checking || undefined}
       aria-describedby={describedBy}
       className={styles.cmpRow}
       disabled={disabled}
-      onClick={(event) => onToggle(!checked, event.currentTarget)}
+      onFocus={onFocus === undefined ? undefined : (event): void => onFocus(event.currentTarget)}
+      onClick={(event) => {
+        if (!checking) onToggle(!checked, event.currentTarget);
+      }}
     >
       <span className={styles.cmpDot} data-tone={tone ?? "connected"} aria-hidden="true" />
       <span className={styles.cmpLabel}>{label}</span>
@@ -414,6 +422,7 @@ interface PodSwitchesProps {
   readonly failedLabel: string;
   readonly repairHint: string;
   readonly canPick?: (pod: PodChoice | undefined) => boolean;
+  readonly trackFocus?: (row: HTMLButtonElement) => void;
   readonly onChange: (id: string | null) => void;
   readonly onRetry?: (() => void) | undefined;
 }
@@ -424,6 +433,16 @@ function podRows(props: PodSwitchesProps): readonly (PodChoice | { readonly id: 
   const { boundPodId, pods } = props;
   const unlisted = boundPodId !== undefined && !pods.some((pod) => pod.id === boundPodId);
   return unlisted ? [...pods, { id: boundPodId }] : pods;
+}
+
+function podSwitchAvailability(
+  props: PodSwitchesProps,
+  bound: boolean,
+  canPick: boolean,
+  checking: boolean,
+): { readonly disabled: boolean; readonly checking: boolean } {
+  const keepFocus = !bound && checking && props.trackFocus !== undefined;
+  return { disabled: props.busy || (!bound && !canPick && !keepFocus), checking: keepFocus };
 }
 
 function PodSwitches(props: PodSwitchesProps): ReactNode {
@@ -453,7 +472,8 @@ function PodSwitches(props: PodSwitchesProps): ReactNode {
             key={row.id}
             label={pod?.name ?? props.unavailableLabel}
             checked={bound}
-            disabled={props.busy || (!bound && !canPick)}
+            {...podSwitchAvailability(props, bound, canPick, checking)}
+            onFocus={props.trackFocus}
             tone={confirmed ? tone : undefined}
             hint={checking ? t("chat.connectors.checking") : podRowHint(pod, props, t)}
             onToggle={(on, from) => {
@@ -542,8 +562,14 @@ function GitHubPodSection({
   readonly onManage: (() => void) | undefined;
 }): ReactNode {
   const t = useTranslate();
+  const focus = useFocusFallback<HTMLElement>();
   return (
-    <section className={styles.cmpSection} aria-label={t("chat.connectors.github")}>
+    <section
+      ref={focus.ref}
+      tabIndex={-1}
+      className={styles.cmpSection}
+      aria-label={t("chat.connectors.github")}
+    >
       <SectionHeader
         title={t("chat.connectors.github")}
         manageLabel={t("chat.connectors.manage")}
@@ -556,6 +582,8 @@ function GitHubPodSection({
         emptyLabel={t("githubPods.empty")}
         failedLabel={t("githubPods.loadFailed")}
         repairHint={t("chat.connectors.githubVerify")}
+        canPick={(pod) => !menu.loading && !menu.failed && pod?.ready === true}
+        trackFocus={focus.leaving}
       />
     </section>
   );
@@ -629,6 +657,7 @@ function unlistedKnowledgeRows(
       label={unlisted.length === 1 ? unavailable : `${unavailable} ${String(index + 1)}`}
       checked
       disabled={busy}
+      onFocus={leaving}
       tone="attention"
       hint={menu.loading ? t("chat.connectors.checking") : undefined}
       onToggle={(_on, from) => {
@@ -667,9 +696,11 @@ function knowledgeSwitchRows({
           key={pod.id}
           label={pod.name}
           checked={on}
-          disabled={busy || (!on && (menu.failed || !pod.ready || atLimit))}
+          disabled={busy || (!on && !menu.loading && (menu.failed || !pod.ready || atLimit))}
+          checking={!on && menu.loading}
+          onFocus={leaving}
           tone={pod.ready ? "connected" : "attention"}
-          hint={knowledgePodHint(pod, t)}
+          hint={menu.loading ? t("chat.connectors.checking") : knowledgePodHint(pod, t)}
           describedBy={helpId}
           onToggle={(next, from) => {
             if (!next) leaving(from);
@@ -692,19 +723,16 @@ function KnowledgePodSection({
   readonly onManage: (() => void) | undefined;
 }): ReactNode {
   const t = useTranslate();
+  const title = t("chat.connectors.knowledge");
   const helpId = useId();
-  const focus = useFocusFallback();
+  const focus = useFocusFallback<HTMLElement>();
   const chosen = new Set([...menu.selected, ...(menu.held ?? [])]);
   const atLimit = chosen.size >= menu.limit;
   const { listed, unlisted } = knowledgeRows(menu, chosen);
   return (
-    <section className={styles.cmpSection} aria-label={t("chat.connectors.knowledge")}>
-      <SectionHeader
-        title={t("chat.connectors.knowledge")}
-        manageLabel={t("chat.connectors.manage")}
-        onManage={onManage}
-      />
-      <div ref={focus.ref} className={styles.cmpRows}>
+    <section ref={focus.ref} tabIndex={-1} className={styles.cmpSection} aria-label={title}>
+      <SectionHeader title={title} manageLabel={t("chat.connectors.manage")} onManage={onManage} />
+      <div className={styles.cmpRows}>
         {menu.failed ? (
           <CatalogFailure text={t("chat.connectors.knowledgeLoadFailed")} onRetry={menu.onRetry} />
         ) : null}

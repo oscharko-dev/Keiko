@@ -12,6 +12,7 @@ import {
   type McpSettingsUpdate,
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { bffFetchJson, isDeniedError } from "@/lib/http";
+import { withMcpSettingsChange, writeMcpSettings } from "@/lib/mcp-settings-catalog";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
@@ -299,7 +300,7 @@ async function save(
   if (snapshot === undefined) throw new Error("MCP settings are unavailable");
   model.readEpoch.current += 1;
   model.patch({ statusStale: true });
-  const value = await bffFetchJson<McpSettingsSnapshot>(MCP_SETTINGS_PATH, {
+  const value = await writeMcpSettings<McpSettingsSnapshot>(MCP_SETTINGS_PATH, {
     method: "PUT",
     body: JSON.stringify({
       expectedRevision: snapshot.revision,
@@ -315,7 +316,7 @@ async function save(
 export async function connect(model: Model, name: string): Promise<void> {
   model.readEpoch.current += 1;
   model.patch({ statusStale: true });
-  const result = await bffFetchJson<{ snapshot: McpSettingsSnapshot; toolCount: number }>(
+  const result = await writeMcpSettings<{ snapshot: McpSettingsSnapshot; toolCount: number }>(
     `${MCP_SETTINGS_PATH}/${encodeURIComponent(name)}/connect`,
     { method: "POST" },
   );
@@ -436,11 +437,13 @@ export async function submit(model: Model): Promise<void> {
     model.patch({ formProblem: "invalid" });
     return;
   }
-  const committed = await save(model, update.servers, update.secrets, update.environmentFiles);
-  clearForm(model);
-  const saved = committed.servers.find((server) => server.name === form.name);
-  if (saved?.enabled === true && (form.kind === "local" || !form.oauth))
-    await checkSavedConnection(model, form.name);
+  await withMcpSettingsChange(async () => {
+    const committed = await save(model, update.servers, update.secrets, update.environmentFiles);
+    clearForm(model);
+    const saved = committed.servers.find((server) => server.name === form.name);
+    if (saved?.enabled === true && (form.kind === "local" || !form.oauth))
+      await checkSavedConnection(model, form.name);
+  });
 }
 
 export function edit(model: Model, server: McpServerDefinition): void {

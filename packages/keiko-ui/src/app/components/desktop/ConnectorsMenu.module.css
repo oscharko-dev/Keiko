@@ -110,16 +110,16 @@
   background: transparent;
   cursor: pointer;
 }
-.cmpRow:hover:not(:disabled) {
+.cmpRow:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--menu-item-surface-hover);
 }
 /* A disabled row mutes only its switch affordance: the Pod name and the hint explaining why it
    cannot be switched stay at full contrast (#4698 review). */
-.cmpRow:disabled {
+.cmpRow:is(:disabled, [aria-disabled="true"]) {
   cursor: default;
 }
-.cmpRow:disabled .cmpSwitch,
-.cmpRow:disabled .cmpDot {
+.cmpRow:is(:disabled, [aria-disabled="true"]) .cmpSwitch,
+.cmpRow:is(:disabled, [aria-disabled="true"]) .cmpDot {
   opacity: 0.55;
 }
 .cmpDot {
@@ -256,10 +256,10 @@
   .cmpRow[aria-checked="true"] .cmpSwitch::after {
     background: HighlightText;
   }
-  .cmpRow:disabled .cmpSwitch {
+  .cmpRow:is(:disabled, [aria-disabled="true"]) .cmpSwitch {
     border-color: GrayText;
   }
-  .cmpRow:disabled .cmpSwitch::after {
+  .cmpRow:is(:disabled, [aria-disabled="true"]) .cmpSwitch::after {
     background: GrayText;
   }
   .cmpMode {

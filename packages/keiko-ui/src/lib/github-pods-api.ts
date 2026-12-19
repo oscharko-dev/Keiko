@@ -13,10 +13,14 @@ const CONNECTORS = "/api/github-connectors";
 const PODS = `${CONNECTORS}/pods`;
 export const GITHUB_CONNECTORS_CHANGED_EVENT = "keiko:github-connectors-changed";
 
-export async function listGitHubPods(signal?: AbortSignal): Promise<readonly GitHubPodView[]> {
+export async function listGitHubPods(
+  signal?: AbortSignal,
+  options?: { readonly repairSession: false },
+): Promise<readonly GitHubPodView[]> {
   const { pods } = await bffFetchJson<{ readonly pods?: unknown }>(
     PODS,
     signal === undefined ? undefined : { signal },
+    options,
   );
   // An answer without a list is a failed read, never an empty one: the Workbench reads this list
   // as soon as it opens (#4698), and only a list read without failure may drop a chosen Pod.

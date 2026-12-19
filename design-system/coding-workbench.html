@@ -718,13 +718,20 @@
             switches. The menu says “This runtime cannot use configured MCP servers.” Each server
             switch follows its Settings eligibility for this runtime. Ineligible servers show the
             Settings change needed. A server already picked stays visible and can be removed. New
-            picks wait for the current Settings read. A failed read offers Load again.
+            picks wait while a Settings change is pending and until the next Settings read confirms
+            the choices. A failed read offers Load again.
           </p>
           <p>
             Chat and Coding Workbench keep the last Jira rows visible while the list reloads. A
             successful read that shows a ready Pod enables switching it on. After a read fails, Load
             again retries the list. An existing Jira Pod pick or administration grant stays visible
             and can still be switched off throughout.
+          </p>
+          <p>
+            The Knowledge Pod list refreshes across Workbench windows. When a GitHub Pod changes,
+            its list is checked again. Existing picks can be switched off during these checks. New
+            picks wait for a successful read, and a failed read offers Load again. A switch that is
+            waiting for a read can keep keyboard focus.
           </p>
         </div>
       </section>

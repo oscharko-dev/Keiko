@@ -9,11 +9,11 @@ import { useLayoutEffect, useRef, type RefObject } from "react";
  * hand-off is settled on the render that actually takes the row away or disables it, never on a
  * fixed frame that can come before it.
  */
-export function useFocusFallback(): {
-  readonly ref: RefObject<HTMLDivElement | null>;
+export function useFocusFallback<T extends HTMLElement = HTMLDivElement>(): {
+  readonly ref: RefObject<T | null>;
   readonly leaving: (from: Element) => void;
 } {
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useRef<T>(null);
   const pending = useRef<{ readonly from: HTMLElement; readonly index: number } | undefined>(
     undefined,
   );
@@ -53,7 +53,8 @@ function settleFocus(root: HTMLElement, from: HTMLElement, index: number): boole
   const active = document.activeElement;
   if (active === from && controls.includes(from)) return false;
   const takenAway = active === null || active === document.body || active === from;
-  if (takenAway) controls[Math.min(index, controls.length - 1)]?.focus();
+  const next = controls[Math.min(index, controls.length - 1)];
+  if (takenAway) (next ?? root).focus();
   return true;
 }
 
