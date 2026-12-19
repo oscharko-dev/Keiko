@@ -63,30 +63,56 @@
     portrait instanceof window.HTMLImageElement &&
     play instanceof window.HTMLButtonElement &&
     file &&
-    status
+    status instanceof window.HTMLElement &&
+    "IntersectionObserver" in window
   ))
     return;
   const still = portrait.src;
   const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
   let timer = 0;
   let playing = false;
+  // Check visibility synchronously before requesting the GIF.
+  const revealPreview = () => {
+    const top = portrait.getBoundingClientRect().top;
+    const bottom = play.getBoundingClientRect().bottom;
+    const height = document.documentElement.clientHeight;
+    if (top < 0 || bottom > height) {
+      window.scrollBy({ top: (top + bottom - height) / 2, behavior: "instant" });
+    }
+    return (
+      portrait.getBoundingClientRect().top >= 0 && play.getBoundingClientRect().bottom <= height
+    );
+  };
   const reset = (message = "Still portrait. The 6.5 MiB original GIF loops.") => {
     window.clearTimeout(timer);
+    observer.disconnect();
+    observer.takeRecords();
     playing = false;
+    const moveFocus = motion.matches && document.activeElement === play;
     play.hidden = motion.matches;
     play.textContent = "Play preview";
     if (portrait.src !== still) portrait.src = still;
     status.textContent = motion.matches
       ? "Reduced motion is on. Showing the still portrait."
       : message;
+    if (moveFocus) status.focus();
   };
+  // Start each preview with a fresh observation, even if the still was offscreen.
+  const observer = new window.IntersectionObserver((entries) => {
+    if (!entries.at(-1)?.isIntersecting && playing) reset();
+  });
   play.addEventListener("click", () => {
     if (playing || motion.matches) {
       reset();
       return;
     }
-    playing = true;
     play.textContent = "Stop preview";
+    if (!revealPreview()) {
+      reset("Make the window taller to see the portrait and Stop button together.");
+      return;
+    }
+    playing = true;
+    observer.observe(portrait);
     status.textContent = "Loading the animation…";
     portrait.src = file;
   });
@@ -104,10 +130,5 @@
     if (document.hidden) reset();
   });
   window.addEventListener("pagehide", () => reset());
-  if ("IntersectionObserver" in window) {
-    new window.IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting && playing) reset();
-    }).observe(portrait);
-  }
   reset();
 })();

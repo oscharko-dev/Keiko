@@ -768,6 +768,78 @@ async function translatedStatus(page) {
   await page.locator('[data-lang-set="en"]').click();
 }
 /** @param {import("@playwright/test").Page} page */
+async function avatarFocus(page) {
+  await page.setViewportSize({ width: 320, height: 285 });
+  const play = page.locator("#play-avatar");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await play.waitFor();
+  await play.press("Enter");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await play.waitFor({ state: "hidden" });
+  assert.match((await page.locator("#portrait").getAttribute("src")) ?? "", /portrait[.]jpeg$/u);
+  assert.equal(await page.evaluate(() => document.activeElement?.id), "motion-status");
+  await page.keyboard.press("Tab");
+  assert.equal(await page.locator(":focus").getAttribute("href"), "#library");
+
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await play.waitFor();
+  const other = page.locator("[data-art]").first();
+  await other.focus();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await play.waitFor({ state: "hidden" });
+  assert.ok(await other.evaluate((el) => el.matches(":focus")));
+}
+
+/** @param {import("@playwright/test").Page} page */
+async function shortAvatarPreview(page) {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const play = page.locator("#play-avatar");
+  const portrait = page.locator("#portrait");
+  await play.waitFor();
+  for (const height of [256, 150]) {
+    await page.setViewportSize({ width: 320, height });
+    await play.focus();
+    await play.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top));
+    // Let the offscreen observation settle before activation.
+    const visible = await portrait.evaluate(
+      (el) =>
+        new Promise((resolve) => {
+          const observer = new window.IntersectionObserver(([entry]) => {
+            observer.disconnect();
+            resolve(entry.isIntersecting);
+          });
+          observer.observe(el);
+        }),
+    );
+    assert.equal(visible, false);
+    assert.ok(await portrait.evaluate((el) => el.getBoundingClientRect().bottom < 0));
+    await page.keyboard.press("Enter");
+    await page.locator("#portrait[src$='.gif']").waitFor();
+    for (const target of [portrait, play]) {
+      const rect = await target.boundingBox();
+      assert.ok(rect && rect.y >= 0 && rect.y + rect.height <= height, JSON.stringify(rect));
+    }
+    if (height === 150) await page.evaluate(() => window.scrollTo(0, 0));
+    else await page.keyboard.press("Space");
+    await page.locator("#portrait[src$='.jpeg']").waitFor();
+  }
+}
+
+test("avatar motion preference and short viewport playback", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const theme of ["dark", "light"]) {
+    for (const check of [avatarFocus, shortAvatarPreview]) {
+      await t.test(check.name + " " + theme, async (subtest) => {
+        const page = await visit(browser, "avatars", theme);
+        subtest.after(() => page.close());
+        await check(page);
+      });
+    }
+  }
+});
+
+/** @param {import("@playwright/test").Page} page */
 async function exerciseAvatars(page) {
   assert.equal(await page.locator("main a[download], a[href$='.gif']").count(), 0);
   const links = page.locator("main [data-original]");
