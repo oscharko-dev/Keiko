@@ -5742,7 +5742,7 @@
       "releaseNoteCategory": "new-additions",
       "releaseNotePriority": "normal",
       "userVisibleChange": "behavioral",
-      "userVisibleSummary": "Chat and the Coding Workbench show the model speed in a small gauge. Settings > Models is calmer and self-explaining, and red appears only for real errors. Knowledge Pod answers find the right passage more reliably, can search again while answering, and use one central embedding model; pods indexed with another model need a full re-embed. Activated models and the chosen Coding and Chat models are remembered across updates, browsers and ports. Keiko no longer publishes a Linux download; Linux installs from the npm package.",
+      "userVisibleSummary": "Chat and the Coding Workbench show the model speed in a small gauge. Settings > Models is calmer and self-explaining, and red appears only for real errors. Knowledge Pod answers find the right passage more reliably, can search again while answering, and use one central embedding model; pods indexed with another model need a re-index. Activated models and the chosen Coding and Chat models are remembered across updates, browsers and ports. Keiko no longer publishes a Linux download; Linux installs from the npm package.",
       "internalOnly": false,
       "observableImpact": true,
       "defaultPatchNotes": true,
@@ -5756,8 +5756,8 @@
         },
         {
           "store": "local-knowledge",
-          "description": "Knowledge schema 34 to 35 adds the active embedding model, a shadow vector table and migration records. A store with pods adopts the model most of its pods were indexed with, so the usual case needs no re-index. Retrieval refuses a pod indexed with another embedding model or endpoint until it is re-indexed; the Knowledge Pods page names it. Pod content, text and policies carry forward. Restore the matching pre-update backup before downgrading.",
-          "remediation": "local-knowledge-reindex-required",
+          "description": "Knowledge schema 34 to 35 adds the active embedding model, a shadow vector table and migration records. A store with pods adopts the model most of its pods were indexed with, so the usual case needs no re-index; only an installation with several embedding models may have pods to re-index. Retrieval refuses a pod indexed with another embedding model or endpoint until it is re-indexed; the Knowledge Pods page names it. Pod content, text and policies carry forward. Restore the matching pre-update backup before downgrading.",
+          "remediation": "no-action-required",
           "userActionRequired": false
         },
         {
@@ -5776,8 +5776,8 @@
         "New: Chat and the Coding Workbench show the model speed in a small gauge next to the model name, coloured while the model answers and grey afterwards, measured exactly in tokens per second. #4868",
         "New: the model can search the Knowledge Pods again with other words while it answers, before it says that the documents do not cover the question. #4831",
         "New: when the configured embedding model changes, the Knowledge Pods page asks first, and for each pod you choose to re-index it, delete it or leave it. Re-indexed pods keep answering with the old model until all of them are ready, then switch together. #4821",
-        "Improved: a Knowledge Pod passage that shares only a single word with the question no longer outranks one that answers it, and a configured reranker judges more passages before Keiko picks the best ones. #4831",
-        "Improved: Keiko indexes Knowledge Pods with many short documents in fewer model requests. #4831",
+        "Improved: Knowledge Pod search ranks a passage by how much of the question it covers, so a single shared word counts for little, and a configured reranker judges more passages before Keiko picks the best ones. #4831",
+        "Improved: Keiko indexes Knowledge Pods with many short documents in fewer model requests when the embedding model accepts several texts at once. #4831",
         "Improved: Settings > Models shows the gateway connection, the model roles and the models grouped by kind, with one status word and the same buttons and menu on every row. You activate models one at a time, from their own row. #4821",
         "Improved: messages are calmer. Red appears only for a real error, a risk of data loss or a security risk; setup steps appear as hints with a next step. #4821",
         "Improved: an activated model stays activated after an update. Keiko forgets it on a new installation, a changed connection or credentials, Deactivate, or a check that proves it fails. #4849",

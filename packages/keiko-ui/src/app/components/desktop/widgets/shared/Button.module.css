@@ -117,7 +117,13 @@
   /* The accent fill and its dark ink are theme colours; name the person's own system pair. */
   .cmpButton_primary,
   .cmpButton_primary:hover:not(:disabled) {
+    border-color: ButtonText;
     color: ButtonText;
     background: ButtonFace;
+  }
+
+  .cmpButton:disabled {
+    border-color: GrayText;
+    color: GrayText;
   }
 }

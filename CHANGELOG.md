@@ -10,15 +10,15 @@ described in the [release policy](docs/release/release-policy.md).
 ### Before you update
 
 - Keiko no longer publishes a Linux download. On Linux, install Keiko from the npm package. An
-  installed Linux archive from an earlier release keeps working, but it no longer updates itself
-  and tells you to install the npm package with `npm install -g @oscharko-dev/keiko`. macOS and
-  Windows downloads are unchanged. #4851
+  installed Linux archive from an earlier release keeps working, but it no longer updates itself and
+  tells you to install the npm package with `npm install -g @oscharko-dev/keiko`. macOS and Windows
+  downloads are unchanged. #4851
 - If you use more than one embedding model, some Knowledge Pods may need a re-index after the
   update. Keiko now answers every Knowledge Pod question with one central embedding model, so
   answers never mix two embedding spaces. After the update, Keiko keeps the model most of your pods
-  already use. Pods indexed with another model do not answer until they are re-indexed. The Knowledge
-  Pods page names them; choose "Re-index these pods" and then "Start re-indexing". Until then, a question to such
-  a pod says that it needs a re-index. #4821
+  already use. Pods indexed with another model do not answer until they are re-indexed. The
+  Knowledge Pods page names them; choose "Re-index these pods" and then "Start re-indexing". Until
+  then, a question to such a pod says that it needs a re-index. #4821
 
 ### New
 
@@ -36,18 +36,19 @@ described in the [release policy](docs/release/release-policy.md).
 
 ### Improved
 
-- Knowledge Pod answers find the right passage more reliably. A passage that only shares a single
-  word with your question no longer outranks one that answers it. If you use a reranker, it now
+- Knowledge Pod answers find the right passage more reliably. Keiko ranks a passage by how much of
+  your question it covers, so a single shared word counts for little. If you use a reranker, it now
   judges more passages before Keiko picks the best ones. #4831
-- Keiko indexes Knowledge Pods with many short documents in fewer model requests. #4831
+- Keiko indexes Knowledge Pods with many short documents in fewer model requests when the embedding
+  model accepts several texts at once. #4831
 - Settings > Models is easier to read. It shows the gateway connection, the model roles and the
   models grouped by kind. Each model has one status word, and every row uses the same buttons and
   menu. You activate models one at a time, from their own row. #4821
 - Messages are calmer. Red appears only for a real error, a risk of data loss or a security risk.
   Setup steps and things that still need doing appear as hints with a next step. #4821
 - Keiko remembers your models. An activated model stays activated after an update. Keiko forgets it
-  when you install Keiko anew, change the connection or its credentials, deactivate it, or a
-  check proves that it fails. #4849
+  when you install Keiko anew, change the connection or its credentials, deactivate it, or a check
+  proves that it fails. #4849
 - The Coding Workbench remembers the model you chose, also in another browser, on another port and
   after an update. A new Chat starts with the chat model you used last. #4849
 
