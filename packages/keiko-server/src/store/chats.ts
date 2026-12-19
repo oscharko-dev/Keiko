@@ -576,6 +576,8 @@ const SQL_LIST = `SELECT ${SELECT_COLUMNS} FROM chats WHERE project_path = ? AND
 // would order the tie at random.
 const SQL_LIST_LIMITED =
   `SELECT ${SELECT_COLUMNS} FROM chats WHERE project_path = ? AND ${ORDINARY_CHAT} ` +
+  `AND (? IS NULL OR (updated_at, rowid) < (SELECT updated_at, rowid FROM chats ` +
+  `WHERE project_path = ? AND id = ? AND ${ORDINARY_CHAT})) ` +
   "ORDER BY updated_at DESC, rowid DESC LIMIT ?";
 // Epic #177 audit: grounded-ask and chat PATCH paths used a project-scan + chat-scan helper that
 // fired O(projects × chats) row fetches per request. The chat id is unique across projects (the
@@ -652,13 +654,16 @@ export function listChatsLimited(
   db: DatabaseSync,
   projectPath: string,
   limit: number,
+  before?: string,
 ): readonly Chat[] {
   if (!Number.isInteger(limit) || limit <= 0) {
     throw invalidRequest("limit must be a positive integer.");
   }
-  return (db.prepare(SQL_LIST_LIMITED).all(projectPath, limit) as unknown as ChatRow[]).map(
-    rowToChat,
-  );
+  return (
+    db
+      .prepare(SQL_LIST_LIMITED)
+      .all(projectPath, before ?? null, projectPath, before ?? null, limit) as unknown as ChatRow[]
+  ).map(rowToChat);
 }
 
 export function findChatById(db: DatabaseSync, id: string): Chat | undefined {

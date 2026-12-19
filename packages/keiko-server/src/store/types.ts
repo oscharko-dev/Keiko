@@ -201,7 +201,7 @@ export interface UiStore {
     cleanup?: ProjectRemovalCleanup,
   ) => void;
 
-  readonly listChats: (projectPath: string, limit?: number) => readonly Chat[];
+  readonly listChats: (projectPath: string, limit?: number, before?: string) => readonly Chat[];
   readonly findChatById: (id: string) => Chat | undefined;
   readonly replayChatCreation: (intent: ChatCreationIntent) => Chat | undefined;
   readonly readChatDraft: (id: string) => ChatDraft;

@@ -1186,14 +1186,16 @@ export function handleListChats(ctx: RouteContext, deps: UiHandlerDeps): RouteRe
       DEFAULT_CHAT_LIST_LIMIT,
       MAX_CHAT_LIST_LIMIT,
     );
+    const before = ctx.url.searchParams.has("before") ? requireQuery(ctx, "before") : undefined;
     if (ctx.url.searchParams.has("id")) {
+      if (before !== undefined) throw new InvalidRequest("Choose a chat or a page boundary.");
       const selected = findChatById(deps, requireQuery(ctx, "id"));
       const chats =
         selected?.projectPath === projectPath ? [chatWithToolModePolicy(selected, deps)] : [];
       return { status: 200, body: { chats } };
     }
     const chats = deps.store
-      .listChats(projectPath, limit)
+      .listChats(projectPath, limit, before)
       .map((chat) => chatWithToolModePolicy(chat, deps));
     return { status: 200, body: { chats } };
   });

@@ -1294,13 +1294,25 @@ export async function fetchChats(
   correlationId?: string,
   chatId?: string,
 ): Promise<ChatsResponse> {
-  const selected = chatId === undefined ? "" : `&id=${encodeURIComponent(chatId)}`;
-  return fetchJson(
-    `/api/chats?projectPath=${encodeURIComponent(projectPath)}${selected}`,
-    undefined,
-    undefined,
-    correlationId,
-  );
+  const path = `/api/chats?projectPath=${encodeURIComponent(projectPath)}`;
+  const load = (query: string): Promise<ChatsResponse> =>
+    fetchJson(path + query, undefined, undefined, correlationId);
+  if (chatId !== undefined) return load(`&id=${encodeURIComponent(chatId)}`);
+
+  // History filters by title and status locally. Walk the server's recency order for both tabs.
+  const limit = 100;
+  const chats = new Map<string, ChatsResponse["chats"][number]>();
+  const seen = new Set<string>();
+  let cursor = "";
+  for (;;) {
+    const page = await load(`&limit=${String(limit)}${cursor}`);
+    for (const chat of page.chats) chats.set(chat.id, chat);
+    const last = page.chats.at(-1);
+    if (page.chats.length < limit || last === undefined || seen.has(last.id)) break;
+    seen.add(last.id);
+    cursor = `&before=${encodeURIComponent(last.id)}`;
+  }
+  return { chats: Array.from(chats.values()) };
 }
 
 export interface CreateChatInput {

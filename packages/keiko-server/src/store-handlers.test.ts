@@ -2860,6 +2860,30 @@ describe("GET /api/chats", () => {
     expect(body.chats.map((chat) => chat.title)).toEqual(["Chat 2", "Chat 1"]);
   });
 
+  it("pages past the default history window to older active and deleted chats", async () => {
+    store.createProject(projDir);
+    const active = store.createChat(projDir, "Earlier active", "m1");
+    const deleted = store.createChat(projDir, "Earlier deleted", "m1");
+    store.updateChat(deleted.id, { status: "closed" });
+    for (let i = 0; i < DEFAULT_CHAT_LIST_PAGE; i++)
+      store.createChat(projDir, `Recent ${String(i)}`, "m1");
+    const path = `/api/chats?projectPath=${encodeURIComponent(projDir)}`;
+    const list = async (suffix: string): Promise<{ id: string; status?: string }[]> => {
+      const result = await browser.fetch(url(path + suffix));
+      expect(result.status).toBe(200);
+      return ((await result.json()) as { chats: { id: string; status?: string }[] }).chats;
+    };
+    const recent = await list("");
+    const last = recent.at(-1);
+    if (last === undefined) throw new Error("Missing recent chats");
+    expect(recent).toHaveLength(DEFAULT_CHAT_LIST_PAGE);
+    const earlier = await list(`&before=${encodeURIComponent(last.id)}`);
+    expect(earlier.map((entry) => entry.id)).toEqual([deleted.id, active.id]);
+    expect(earlier[0]?.status).toBe("closed");
+    expect(await list(`&before=${encodeURIComponent(active.id)}`)).toEqual([]);
+    expect(await list("&before=missing")).toEqual([]);
+  });
+
   it("keeps a newly created chat in the default page once the limit is exceeded", async () => {
     store.createProject(projDir);
     for (let i = 0; i < DEFAULT_CHAT_LIST_PAGE; i++) {
