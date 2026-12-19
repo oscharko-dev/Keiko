@@ -331,16 +331,21 @@ async function reembedPendingPods(
       return false;
     }
     attempted.add(String(pod.capsuleId));
-    const settled = await reembedPodIntoShadow(store, pod.capsuleId, {
-      adapter: localKnowledgeEmbeddingAdapterForProvider(deps, provider),
-      batchSize: DEFAULT_INDEXING_BATCH_SIZE,
-      concurrency: DEFAULT_INDEXING_CONCURRENCY,
-      now: Date.now,
-      idSource: randomUUID,
-      signal,
-      logSink: processServerLogSink(),
-      logContext: { jobId: correlationId, capsuleIdDigest: capsuleLogDigest(pod.capsuleId) },
-    });
+    const settled =
+      await /* NOSONAR typescript:S9382 -- one verified pod at a time. */ reembedPodIntoShadow(
+        store,
+        pod.capsuleId,
+        {
+          adapter: localKnowledgeEmbeddingAdapterForProvider(deps, provider),
+          batchSize: DEFAULT_INDEXING_BATCH_SIZE,
+          concurrency: DEFAULT_INDEXING_CONCURRENCY,
+          now: Date.now,
+          idSource: randomUUID,
+          signal,
+          logSink: processServerLogSink(),
+          logContext: { jobId: correlationId, capsuleIdDigest: capsuleLogDigest(pod.capsuleId) },
+        },
+      );
     if (settled !== undefined) logPodSettled(correlationId, settled);
   }
 }

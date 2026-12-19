@@ -493,9 +493,7 @@ describe("central embedding-model migration (#4821)", () => {
       )
       .all({ c: String(POD_A), k: "chunk" });
 
-    expect(plan.map((row) => String(row.detail)).join(" ")).toContain(
-      "idx_vectors_shadow_chunk",
-    );
+    expect(plan.map((row) => String(row.detail)).join(" ")).toContain("idx_vectors_shadow_chunk");
   });
 
   // CodeRabbit on #4888: a change whose pods were all deleted and whose run was interrupted before

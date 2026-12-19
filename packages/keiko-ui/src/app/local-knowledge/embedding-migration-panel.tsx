@@ -409,9 +409,7 @@ function MigrationBanner({
         {t("localKnowledge.migration.title")}
       </h2>
       <p className={styles.cmpMigrationText}>{bannerText(status, mode, t)}</p>
-      <p role="status" className="visually-hidden">
-        {progressSummary(status, t)}
-      </p>
+      <output className="visually-hidden">{progressSummary(status, t)}</output>
       {hasPodResults(status) ? (
         <>
           <h3 id={progressId} className="visually-hidden">

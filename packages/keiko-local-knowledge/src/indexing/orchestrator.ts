@@ -1238,7 +1238,7 @@ async function settleFailedFlush(
       });
       sharedCallCounted ||= shared;
     } else {
-      const result = await retryAlone(state, entry, flush, outage);
+      const result = await retryAlone(state, entry, flush, outage); // NOSONAR typescript:S9382 -- a batch-wide error of one document stops the calls for the rest
       results.push(result);
       fatal = result.errors.filter(isBatchWideError);
     }

@@ -564,7 +564,7 @@ async function freshPodDocuments(
   let unavailableFileCount = 0;
   for (const document of documents) {
     if (semanticOperationStopped(ctx)) break;
-    const state = await podDocumentFreshness(ctx, pod, document);
+    const state = await podDocumentFreshness(ctx, pod, document); // NOSONAR typescript:S9382 -- the stop check runs before every read
     if (state === "fresh") fresh.push(document);
     else if (state === "stale") stale.push(document);
     else if (state === "unavailable") unavailableFileCount += 1;
@@ -1115,7 +1115,7 @@ async function refreshedSemanticHits(
     if (query === undefined) return [];
     for (const document of stale.slice(0, limit)) {
       if (refreshStopped(ctx, prepared.signal, deadlineAtMs)) break;
-      const hit = await refreshedDocumentHit(ctx, prepared, document, query, deadlineAtMs);
+      const hit = await refreshedDocumentHit(ctx, prepared, document, query, deadlineAtMs); // NOSONAR typescript:S9382 -- the deadline and stop check run before every request
       if (hit !== undefined) hits.push(hit);
     }
   } catch {

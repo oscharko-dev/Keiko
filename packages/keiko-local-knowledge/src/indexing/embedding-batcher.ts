@@ -199,7 +199,7 @@ async function runBounded<T, R>(
       const i = nextIndex;
       nextIndex += 1;
       const input = inputs[i] as T;
-      outputs[i] = await work(input, i);
+      outputs[i] = await work(input, i); // NOSONAR typescript:S9382 -- each worker takes the next input only after its last one finished, which bounds concurrency
     }
   }
   const workers: Promise<void>[] = [];
@@ -345,7 +345,7 @@ async function embedChunkWithRetry(
     } catch {
       return attempted.outcome; // aborted mid-backoff; the abort gate converts this to CANCELLED
     }
-    attempted = await attemptOnce();
+    attempted = await attemptOnce(); // NOSONAR typescript:S9382 -- the backoff must end before the next attempt
   }
   logEmbeddingRetry(
     options,
@@ -569,7 +569,7 @@ async function embedArrayBatchWithRetry(
     } catch {
       break; // aborted mid-backoff; the abort gate converts this to CANCELLED
     }
-    attempted = await attemptOnce();
+    attempted = await attemptOnce(); // NOSONAR typescript:S9382 -- the backoff must end before the next attempt
   }
   return mergeCompletedPrefix(state.completed, attempted.outcome);
 }

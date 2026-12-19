@@ -222,14 +222,14 @@ describe("EmbeddingMigrationPanel", () => {
     await screen.findByRole("button", { name: "Choose what happens to each pod" });
     const before = fetchMock.mock.calls.length;
     const user = await openDialog();
-    await waitFor(() => expect(fetchMock.mock.calls.length).toBe(before + 1));
+    await waitFor(() => expect(fetchMock.mock.calls).toHaveLength(before + 1));
     await user.click(screen.getByRole("button", { name: "Continue" }));
     const all = screen.getByRole("group", { name: "For all pods" });
     await user.click(within(all).getByRole("radio", { name: "Leave as is" }));
     await user.click(screen.getByRole("button", { name: "Start re-indexing" }));
 
     await screen.findByRole("alert");
-    await waitFor(() => expect(fetchMock.mock.calls.length).toBe(before + 2));
+    await waitFor(() => expect(fetchMock.mock.calls).toHaveLength(before + 2));
   });
 
   it("asks again for the acknowledgement when a different pod is chosen for deletion", async () => {
