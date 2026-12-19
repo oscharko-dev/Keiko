@@ -1211,8 +1211,11 @@ function expectedGroundedScopeIdentity(
   return { expectedGroundingScopeIdentity: chat.groundingScopeIdentity };
 }
 
-interface SendAttemptExecution {
+interface SendAttemptExecution extends SentAttachmentContext {
   readonly terminal: SendAttemptOutcome;
+}
+
+interface SentAttachmentContext {
   readonly disclosures: readonly SentDocumentDisclosure[];
   // #2843 — the staged attachments this attempt actually put on the wire. A settled send releases
   // exactly these, so files staged while the send was in flight (the composer stays editable, F041,
@@ -3376,15 +3379,14 @@ interface TranscriptRead {
       }
     | {
         readonly kind: "uncertain";
-        readonly consumedAttachmentIds: readonly string[];
+        readonly attachments: SentAttachmentContext;
         readonly optimisticId: string;
         readonly reference: string;
         readonly draftRevision: number | undefined;
       };
 }
 
-interface TypedDraftRecovery {
-  readonly consumedAttachmentIds: readonly string[];
+interface TypedDraftRecovery extends SentAttachmentContext {
   readonly pending?: boolean | undefined;
   readonly confirmedAssistantId?: string | undefined;
   readonly failedCanonicalTurn?: boolean | undefined;
@@ -5446,6 +5448,29 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     ],
   );
 
+  // Every confirmed send releases exactly what it submitted. Only the current turn can
+  // replace the visible context note. A transcript confirms the reply and the submitted
+  // document context but does not attest to individual image deliveries.
+  const presentCompletedSend = useCallback(
+    (
+      attachments: SentAttachmentContext,
+      ownsDisclosure: boolean,
+      deliveredImageIds: readonly string[] = [],
+    ): void => {
+      if (!mountedRef.current) return;
+      releasePendingAttachments(attachments.consumedAttachmentIds);
+      if (!ownsDisclosure) return;
+      setLastSentDocuments(attachments.disclosures);
+      const delivered = new Set(deliveredImageIds);
+      setLastSentImages(
+        pendingAttachmentsRef.current
+          .filter((attachment) => delivered.has(attachment.id))
+          .map((attachment) => ({ id: attachment.id, displayName: attachment.name })),
+      );
+    },
+    [releasePendingAttachments],
+  );
+
   // The same server evidence settles a direct completion and a reply recovered after reconnect.
   // Keep the earlier unadmitted questions in the private draft even when this answer arrived late.
   const acceptTranscript = useCallback(
@@ -5462,12 +5487,13 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }
       if (decision === "confirmed" && turn.kind === "uncertain") {
         setError(undefined);
-        releasePendingAttachments(turn.consumedAttachmentIds);
+        // refreshTranscript verified this read still owns the active chat and navigation.
+        presentCompletedSend(turn.attachments, true);
         updateSendStatus("completed");
       }
       return true;
     },
-    [releasePendingAttachments, setDraft, updateSendStatus],
+    [presentCompletedSend, setDraft, updateSendStatus],
   );
 
   // The response contains just this turn. Only a fresh read taken after its commit can show
@@ -5587,41 +5613,6 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       return { settled, persistence };
     },
     [reconcileCanonicalUserPersistence],
-  );
-
-  // #2843 — a spoken turn settles here too. It used to return early for a canonical target, which
-  // left the staged chips claiming to be unsent and left `lastSentDocuments` holding the PREVIOUS
-  // turn's disclosure list, so a "documents included as context" note could sit on screen next to a
-  // spoken answer that carried different documents (or none). Typed and spoken turns now settle
-  // identically here; only the visible chat's own latest settled turn may rewrite the disclosure note.
-  const presentCompletedSend = useCallback(
-    (input: {
-      readonly settled: SendAttemptOutcome;
-      readonly chatId: string;
-      readonly signal: AbortSignal;
-      readonly disclosures: readonly SentDocumentDisclosure[];
-      readonly consumedAttachmentIds: readonly string[];
-    }): void => {
-      if (input.settled.status !== "completed" || !mountedRef.current) return;
-      // The consumed files are on the wire, so they are released whichever chat is visible now:
-      // leaving a chip staged after its turn sent it claims the opposite and would re-send the same
-      // document on the next turn. Only the disclosure note is chat- and supersession-scoped.
-      releasePendingAttachments(input.consumedAttachmentIds);
-      if (
-        activeChatIdRef.current !== input.chatId ||
-        latestSendSignalRef.current !== input.signal
-      ) {
-        return;
-      }
-      setLastSentDocuments(input.disclosures);
-      const delivered = new Set(input.settled.deliveredImageIds ?? []);
-      setLastSentImages(
-        pendingAttachmentsRef.current
-          .filter((attachment) => delivered.has(attachment.id))
-          .map((attachment) => ({ id: attachment.id, displayName: attachment.name })),
-      );
-    },
-    [releasePendingAttachments],
   );
 
   // Issue #152 — unified cancel that aborts any in-flight send (grounded OR
@@ -5944,7 +5935,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           chat,
           {
             kind: "uncertain",
-            consumedAttachmentIds: input.consumedAttachmentIds,
+            attachments: {
+              consumedAttachmentIds: input.consumedAttachmentIds,
+              disclosures: input.disclosures,
+            },
             optimisticId,
             reference,
             draftRevision: input.draftRevision,
@@ -6060,6 +6054,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         });
         const recovery: TypedDraftRecovery = {
           consumedAttachmentIds,
+          disclosures,
           confirmedAssistantId:
             settled.status === "completed" ? settled.assistantMessageId : undefined,
           pending,
@@ -6084,13 +6079,13 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         // as owner until settlement; an immediate replacement installs a different signal and cannot
         // be clobbered by this continuation.
         updateOwnedSendStatus(controller.signal, settled.status);
-        presentCompletedSend({
-          settled,
-          chatId: chat.id,
-          signal: controller.signal,
-          disclosures,
-          consumedAttachmentIds,
-        });
+        if (settled.status === "completed")
+          presentCompletedSend(
+            recovery,
+            activeChatIdRef.current === chat.id &&
+              latestSendSignalRef.current === controller.signal,
+            settled.deliveredImageIds,
+          );
         return settledSendMessageOutcome({
           settled,
           terminal,

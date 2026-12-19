@@ -5538,38 +5538,64 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
     expect(result.current.error).toBeUndefined();
   });
 
-  it("releases only the delivered attachments when reconnect confirms a lost reply", async () => {
-    const { result } = await setupUngroundedAttachmentSession();
-    vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("disconnected"));
-    vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
-    const stage = async (name: string): Promise<void> => {
-      await act(async () => {
-        expect(
+  it.each([true, false])(
+    "shows only the confirmed attachment context after reconnect (document: %s)",
+    async (withDocument) => {
+      const { result } = await setupUngroundedAttachmentSession();
+      const stage = async (name: string): Promise<void> => {
+        await act(async () => {
+          expect(
+            await result.current.addPendingAttachment(
+              new File(["text"], name, { type: "text/plain" }),
+            ),
+          ).toEqual({ ok: true });
+        });
+      };
+      if (withDocument) {
+        await stage("delivered.txt");
+      } else {
+        await stage("previous.txt");
+        await act(async () => {
           await result.current.addPendingAttachment(
-            new File(["text"], name, { type: "text/plain" }),
-          ),
-        ).toEqual({ ok: true });
+            new File(["image"], "previous.png", { type: "image/png" }),
+          );
+        });
+        act(() => result.current.setDraft("Use the attached context."));
+        await act(async () => {
+          await result.current.sendMessage();
+        });
+        expect(result.current.lastSentDocuments).toHaveLength(1);
+        expect(result.current.lastSentImages).toHaveLength(1);
+      }
+      vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("disconnected"));
+      vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
+      act(() => result.current.setDraft("Review"));
+      await act(async () => {
+        await result.current.sendMessage({ clientTurnId: "lost-document" });
       });
-    };
-    await stage("delivered.txt");
-    act(() => result.current.setDraft("Review"));
-    await act(async () => {
-      await result.current.sendMessage({ clientTurnId: "lost-document" });
-    });
-    expect(result.current.sendStatus).toBe("failed");
-    await stage("later.txt");
-    vi.mocked(fetchChatMessages).mockResolvedValue({
-      messages: [
-        await canonicalMessage("lost-document", { id: "question", content: "Review" }),
-        await canonicalMessage("lost-document", { id: "reply", role: "assistant", content: "OK" }),
-      ],
-    });
-    await act(async () => {
-      window.dispatchEvent(new Event("online"));
-    });
-    expect(result.current.sendStatus).toBe("completed");
-    expect(result.current.pendingAttachments.map(({ name }) => name)).toEqual(["later.txt"]);
-  });
+      expect(result.current.sendStatus).toBe("failed");
+      await stage("later.txt");
+      vi.mocked(fetchChatMessages).mockResolvedValue({
+        messages: [
+          await canonicalMessage("lost-document", { id: "question", content: "Review" }),
+          await canonicalMessage("lost-document", {
+            id: "reply",
+            role: "assistant",
+            content: "OK",
+          }),
+        ],
+      });
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(result.current.sendStatus).toBe("completed");
+      expect(result.current.pendingAttachments.map(({ name }) => name)).toEqual(["later.txt"]);
+      expect(result.current.lastSentDocuments.map(({ displayName }) => displayName)).toEqual(
+        withDocument ? ["delivered.txt"] : [],
+      );
+      expect(result.current.lastSentImages).toEqual([]);
+    },
+  );
 
   it("clears attachments after reconciliation proves a lost response completed", async (): Promise<void> => {
     const { result } = await setupUngroundedAttachmentSession();
