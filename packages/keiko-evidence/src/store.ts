@@ -16,6 +16,7 @@ import {
   readdirSync,
   readFileSync,
   openSync,
+  opendirSync,
   lstatSync,
   mkdirSync,
   rmSync,
@@ -49,6 +50,8 @@ const MANIFEST_SUFFIX = ".json";
 const MANIFEST_LOCK_SUFFIX = ".lock";
 const MANIFEST_LOCK_TIMEOUT_MS = 5_000;
 const MANIFEST_LOCK_POLL_MS = 25;
+const STAGED_MANIFEST_LOCK_DIRECTORY = "manifest-lock-staging";
+const STAGED_MANIFEST_LOCK_NAME = /^\.[\da-f-]{36}\.pidtmp$/u;
 const MANIFEST_RECLAIM_GUARD = ".manifest-reclaim.sqlite";
 const RECLAIM_UNAVAILABLE = "evidence update lock recovery is unavailable";
 const SQLITE_LOCK_CONTENTION = new Set([5, 6]);
@@ -67,6 +70,8 @@ const queuedManifestLockReleases = new Set<string>();
 // in bounded batches by the next updates to the same evidence directory.
 const deferredStagedManifestReleases = new Map<string, Map<string, string>>();
 const MANIFEST_RELEASES_PER_BATCH = 8;
+const MAX_DEFERRED_STAGING_DIRECTORIES = 32;
+const MAX_DEFERRED_STAGES_PER_DIRECTORY = 32;
 let manifestReleaseTimer: NodeJS.Timeout | undefined;
 
 // POSIX limits filenames to 255 bytes. Exceeding this causes an ENAMETOOLONG error whose message
@@ -363,10 +368,10 @@ function discardStagedManifestLock(staged: string, stamp: string | undefined): v
   }
 }
 
-function tryPublishManifestLock(realBase: string, lockPath: string): string | undefined {
+function tryPublishManifestLock(staging: string, lockPath: string): string | undefined {
   const nonce = randomUUID();
   // The fixed-length staged basename also fits when the canonical run id uses the entire limit.
-  const staged = resolveWithinWorkspace(realBase, `.${nonce}.pidtmp`);
+  const staged = resolveWithinWorkspace(staging, `.${nonce}.pidtmp`);
   try {
     const fd = openSync(staged, "wx", 0o600);
     let stamp: string | undefined;
@@ -381,22 +386,40 @@ function tryPublishManifestLock(realBase: string, lockPath: string): string | un
   }
 }
 
+function prepareManifestLockStaging(realBase: string): string {
+  const label = "evidence update lock staging directory";
+  const internal = prepareOwnedDirectory(join(realBase, ".keiko"), nodeWorkspaceFs, label, {
+    parentReal: realBase,
+  });
+  assertPrivateReclaimParent(internal);
+  const staging = prepareOwnedDirectory(
+    join(internal, STAGED_MANIFEST_LOCK_DIRECTORY),
+    nodeWorkspaceFs,
+    label,
+    { parentReal: internal },
+  );
+  assertPrivateReclaimParent(staging);
+  return staging;
+}
+
 function acquireManifestLock(realBase: string, runId: string): () => void {
   assertValidRunId(runId);
   assertLockFilenameFits(runId);
   const lockPath = resolveWithinWorkspace(realBase, `${runId}${MANIFEST_LOCK_SUFFIX}`);
   const pendingReleaseFailure = retryOwnedManifestLockRelease(lockPath);
   if (pendingReleaseFailure !== undefined) throw pendingReleaseFailure;
-  retryDeferredStagedManifestReleases(realBase);
+  const staging = prepareManifestLockStaging(realBase);
+  retryDeferredStagedManifestReleases(staging);
+  reclaimAbandonedStagingLinks(staging);
   const deadline = performance.now() + MANIFEST_LOCK_TIMEOUT_MS;
-  let stamp = tryPublishManifestLock(realBase, lockPath);
+  let stamp = tryPublishManifestLock(staging, lockPath);
   while (stamp === undefined) {
     if (!reclaimDeadManifestLock(realBase, lockPath)) {
       const remaining = deadline - performance.now();
       if (remaining <= 0) break;
       sleepSync(Math.min(remaining, MANIFEST_LOCK_POLL_MS));
     }
-    stamp = tryPublishManifestLock(realBase, lockPath);
+    stamp = tryPublishManifestLock(staging, lockPath);
     if (performance.now() >= deadline) break;
   }
   if (stamp === undefined) throw new EvidenceWriteError("evidence update lock is busy");
@@ -486,11 +509,28 @@ function retryQueuedManifestLockRelease(lockPath: string): void {
     queuedManifestLockReleases.add(lockPath);
   } else if (pending.pathKind === "staged") {
     pendingManifestLockReleases.delete(lockPath);
-    const directory = dirname(lockPath);
-    const deferred = deferredStagedManifestReleases.get(directory) ?? new Map<string, string>();
-    deferred.set(lockPath, pending.stamp);
-    deferredStagedManifestReleases.set(directory, deferred);
+    rememberDeferredStagingLink(lockPath, pending.stamp);
   }
+}
+
+function rememberDeferredStagingLink(path: string, stamp: string): void {
+  const directory = dirname(path);
+  const deferred = deferredStagedManifestReleases.get(directory) ?? new Map<string, string>();
+  keepRecentRelease(deferred, path, stamp, MAX_DEFERRED_STAGES_PER_DIRECTORY);
+  keepRecentRelease(
+    deferredStagedManifestReleases,
+    directory,
+    deferred,
+    MAX_DEFERRED_STAGING_DIRECTORIES,
+  );
+}
+
+function keepRecentRelease<T>(map: Map<string, T>, key: string, value: T, limit: number): void {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size <= limit) return;
+  const oldest = map.keys().next().value;
+  if (oldest !== undefined) map.delete(oldest);
 }
 
 function retryDeferredStagedManifestReleases(directory: string): void {
@@ -505,6 +545,35 @@ function retryDeferredStagedManifestReleases(directory: string): void {
     if (releaseManifestLock(path, stamp) !== undefined) deferred.set(path, stamp);
   }
   if (deferred.size === 0) deferredStagedManifestReleases.delete(directory);
+}
+
+function reclaimAbandonedStagingLinks(directory: string): void {
+  try {
+    const entries = opendirSync(directory);
+    try {
+      for (let index = 0; index < MANIFEST_RELEASES_PER_BATCH; index += 1) {
+        const entry = entries.readSync();
+        if (entry === null) break;
+        if (entry.isFile() && STAGED_MANIFEST_LOCK_NAME.test(entry.name))
+          reclaimAbandonedStagingLink(directory, entry.name);
+      }
+    } finally {
+      entries.closeSync();
+    }
+  } catch {
+    warnPendingManifestLockRelease();
+  }
+}
+
+function reclaimAbandonedStagingLink(directory: string, name: string): void {
+  const path = resolveWithinWorkspace(directory, name);
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  if (!info?.isFile() || info.size > 64) return;
+  const stamp = readLockStamp(path);
+  const pid = stamp?.match(/^[1-9]\d*/u)?.[0];
+  const nonce = name.slice(1, -".pidtmp".length);
+  if (pid === undefined || stamp !== `${pid}\n${nonce}\n` || !lockOwnerIsDead(stamp)) return;
+  if (releaseManifestLock(path, stamp) !== undefined) warnPendingManifestLockRelease();
 }
 
 function warnPendingManifestLockRelease(): void {

@@ -26,6 +26,7 @@ import { join } from "node:path";
 import { createNodeEvidenceStore } from "./store.js";
 
 const dirs: string[] = [];
+const STAGING_PATH = [".keiko", "manifest-lock-staging"] as const;
 
 function freshDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "keiko-evidence-lock-"));
@@ -110,6 +111,23 @@ const IDLE_RELEASE_FIXTURE = String.raw`
     });
     process.stdin.resume();
   }
+`;
+
+const EXIT_WITH_STAGED_LINK_FIXTURE = String.raw`
+  import fs from "node:fs";
+  import { syncBuiltinESMExports } from "node:module";
+  const [module, dir] = process.argv.slice(1);
+  const remove = fs.rmSync;
+  fs.rmSync = (path, ...args) => {
+    if (path.endsWith(".pidtmp"))
+      throw Object.assign(new Error("synthetic staged path EBUSY"), { code: "EBUSY" });
+    return remove(path, ...args);
+  };
+  syncBuiltinESMExports();
+  const { createNodeEvidenceStore } = await import(module);
+  const store = createNodeEvidenceStore(dir);
+  store.update("run-1", (existing) => existing + "a");
+  fs.writeSync(1, "committed\n");
 `;
 
 interface RunningLockFixture {
@@ -273,7 +291,7 @@ describe("acquireManifestLock — non-blocking reclaim (GEN-PERF-PERSISTENCE-007
         "evidence update lock owner could not be read",
       );
       expect(update).not.toHaveBeenCalled();
-      expect(readdirSync(dir).sort()).toEqual(["run-1.json", "run-1.lock"]);
+      expect(readdirSync(dir).sort()).toEqual([".keiko", "run-1.json", "run-1.lock"]);
       expect(store.get("run-1")).toBe("[1]");
     } finally {
       clock.mockRestore();
@@ -653,7 +671,8 @@ describe("acquireManifestLock — mutual exclusion across processes", () => {
     expect(store.get("run-1")).toBe("[1],2");
     expect(existsSync(lockPath)).toBe(false);
     // Neither temporary stamp nor reclaim marker remains after a completed update.
-    expect(readdirSync(dir)).toEqual(["run-1.json"]);
+    expect(readdirSync(dir).sort()).toEqual([".keiko", "run-1.json"]);
+    expect(readdirSync(join(dir, ...STAGING_PATH))).toEqual([]);
   });
 
   it.each(["new lock", "dead owner"])(
@@ -693,12 +712,34 @@ describe("acquireManifestLock — mutual exclusion across processes", () => {
       );
       expect(cleanupFailed).toBe(true);
       expect(existsSync(lockPath)).toBe(false);
-      expect(readdirSync(dir).some((entry) => entry.endsWith(".pidtmp"))).toBe(false);
+      expect(readdirSync(join(dir, ...STAGING_PATH))).toEqual([]);
 
       createStore(dir).update?.("run-1", (existing) => `${existing ?? "[]"}b`);
       expect(store.get("run-1")).toBe("[1]ab");
     },
   );
+
+  it("reclaims a previous process's staged link without touching unrelated files", async () => {
+    const dir = freshDir();
+    const store = createNodeEvidenceStore(dir);
+    store.put("run-1", "[1]");
+    const writer = startLockFixture(EXIT_WITH_STAGED_LINK_FIXTURE, dir);
+    try {
+      await writer.reach("committed");
+      expect(await writer.exited).toEqual([0, null]);
+      const staging = join(dir, ...STAGING_PATH);
+      expect(readdirSync(staging)).toHaveLength(1);
+      const other = join(staging, ".55555555-5555-4555-8555-555555555555.pidtmp");
+      writeFileSync(other, "unrelated");
+      store.update?.("run-2", () => "[2]");
+      expect(store.get("run-1")).toBe("[1]a");
+      expect(store.get("run-2")).toBe("[2]");
+      expect(readdirSync(staging)).toEqual([other.split(/[\\/]/u).at(-1)]);
+      expect(readFileSync(other, "utf8")).toBe("unrelated");
+    } finally {
+      await writer.stop();
+    }
+  });
 
   it.each(["new lock", "dead owner"])(
     "reclaims its settled staging link on a later update after idle retries expire (%s)",
@@ -776,7 +817,7 @@ describe("acquireManifestLock — mutual exclusion across processes", () => {
     expect(() => {
       store.update?.("run-1", (existing) => `${existing ?? "[]"},2`);
     }).toThrow(EvidenceWriteError);
-    expect(readdirSync(dir).filter((name) => name.includes("pidtmp"))).toEqual([]);
+    expect(readdirSync(join(dir, ...STAGING_PATH))).toEqual([]);
   });
 
   it("does not remove a lock that another process reclaimed and now holds", () => {
