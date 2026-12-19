@@ -138,7 +138,7 @@
       }
     },
     "keiko-local-knowledge": {
-      "files": 161,
+      "files": 162,
       "uncoveredFiles": 0,
       "uncoveredLines": 692,
       "totalLines": 13095,
@@ -282,7 +282,7 @@
       }
     },
     "keiko-server": {
-      "files": 1327,
+      "files": 1328,
       "uncoveredFiles": 1,
       "uncoveredLines": 6338,
       "totalLines": 113259,
