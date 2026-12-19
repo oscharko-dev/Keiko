@@ -575,16 +575,22 @@ function reclaimAbandonedStagingLinks(realBase: string, directory: string): void
 function reclaimAbandonedStagingLink(directory: string, name: string): void {
   try {
     const path = resolveWithinWorkspace(directory, name);
-    const info = lstatSync(path, { throwIfNoEntry: false });
-    if (!info?.isFile() || info.size > 64) return;
-    const stamp = readLockStamp(path);
-    const pid = stamp?.match(/^[1-9]\d*/u)?.[0];
     const nonce = name.slice(1, -".pidtmp".length);
-    if (pid === undefined || stamp !== `${pid}\n${nonce}\n` || !lockOwnerIsDead(stamp)) return;
-    if (releaseManifestLock(path, stamp) !== undefined) warnPendingManifestLockRelease();
+    const stamp = abandonedStagingLockStamp(path, nonce);
+    if (stamp !== undefined && releaseManifestLock(path, stamp) !== undefined)
+      warnPendingManifestLockRelease();
   } catch {
     warnPendingManifestLockRelease();
   }
+}
+
+function abandonedStagingLockStamp(path: string, nonce: string): string | undefined {
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  if (!info?.isFile() || info.size > 64) return undefined;
+  const stamp = readLockStamp(path);
+  const pid = stamp?.match(/^[1-9]\d*/u)?.[0];
+  if (pid === undefined || stamp !== `${pid}\n${nonce}\n`) return undefined;
+  return lockOwnerIsDead(stamp) ? stamp : undefined;
 }
 
 function warnPendingManifestLockRelease(): void {
