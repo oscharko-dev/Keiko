@@ -23,3 +23,11 @@ Keep the [eight original assets](avatars.html) under descriptive names. The two 
 The [landing page](../site/index.html) is a static export. It uses the project logo and working product examples. The owner chooses the hosting service, domain and production publication date. [Deployment instructions](../site/README.md) keep source files out of the web root.
 
 Use npm for the corporate installation and upgrade example. Registry routing and outbound gateway policy are separate decisions. A proxy address alone did not authorise the CLI metadata request in the isolated check. The site makes no promise that an internal mirror supplies public release metadata. Keep the existing hostname policy intact.
+
+### Documentation, blog and motion
+
+Use [Documentation](../site/docs.html) for task instructions and the [blog](../site/blog.html) for worked examples, articles and video lessons. Publish reviewed HTML, first-party media, captions and transcripts through Git. Keep the teaching videos separate from the six live HTML product examples. The site stores just an explicit palette choice in the browser when available. It follows the system until the reader chooses a theme.
+
+Use the workspace palette, local typography, Keiko logo and Lift glyphs in both themes. Keep the product examples readable at rest. Scroll connects a checked passage to a human instruction. The example makes no promise of automatic transfer. Omit pinning on short or narrow displays. Always leave the final passage and instruction readable with reduced motion.
+
+Keep public examples aligned with [authority](../docs/adr/ADR-0129-product-wide-authority-and-autonomy-model.md), [the three modes](../docs/adr/ADR-0138-monotonic-product-wide-autonomy-semantics-and-code-task-terminology.md) and [the data boundary](../docs/trust/what-leaves-your-machine.md). State local storage and model processing separately. A count check alone cannot establish that the release owner approved.

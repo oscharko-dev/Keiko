@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { chromium } from "@playwright/test";
@@ -44,14 +44,91 @@ async function checkLayout(page) {
     );
     assert.deepEqual(aligned, [true, true], "Composer alignment at " + width);
     if (width !== 320 && width !== 1440) continue;
-    const failures = await page.evaluate(async () => {
-      const result = await window.axe.run({
-        runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] },
-      });
-      return result.violations.map((v) => [v.id, v.nodes.map((n) => n.target)]);
-    });
-    assert.deepEqual(failures, []);
+    await checkPage(page);
   }
+}
+
+/** @param {Page} page @returns {Promise<void>} */
+async function checkPage(page) {
+  assert.deepEqual(
+    await page
+      .locator("[data-licon]")
+      .evaluateAll((icons) =>
+        icons
+          .filter((icon) => !icon.querySelector("svg > *"))
+          .map((el) => el.getAttribute("data-licon")),
+      ),
+    [],
+  );
+  const nav = page.getByRole("navigation", { name: "Product" });
+  assert.equal(await nav.getByRole("link").count(), 4);
+  if (page.viewportSize()?.width === 320) {
+    await page.locator(".mast .brand").focus();
+    for (const target of ["pods", "chat", "coding", "enterprise"]) {
+      await page.keyboard.press("Tab");
+      const link = nav.locator("a:focus");
+      assert.ok((await link.getAttribute("href"))?.endsWith("#" + target));
+    }
+  }
+  const failures = await page.evaluate(async () => {
+    const result = await window.axe.run({
+      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] },
+    });
+    return result.violations.map((v) => [v.id, v.nodes.map((n) => n.target)]);
+  });
+  assert.deepEqual(failures, [], page.url());
+}
+
+/** @param {Page} page @returns {Promise<void>} */
+async function checkLibrary(page) {
+  const scheme = await page.locator("html").getAttribute("data-theme");
+  const publication = JSON.parse(
+    await readFile(join(import.meta.dirname, "publication.json"), "utf8"),
+  );
+  for (const name of ["docs", "blog", ...publication.posts]) {
+    await page.goto("https://demo.test/product/" + name + ".html");
+    await page.addScriptTag({
+      path: createRequire(import.meta.url).resolve("axe-core/axe.min.js"),
+    });
+    assert.equal(await page.locator("html").getAttribute("data-theme"), scheme);
+    for (const width of [1440, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, name);
+      await checkPage(page);
+    }
+    if (name === "docs") {
+      const search = page.getByRole("searchbox");
+      await search.fill("missingzzz");
+      assert.match(await page.getByRole("status").innerText(), /No matching/u);
+      await search.press("Escape");
+      assert.equal(await page.locator(".chapters a:visible").count(), 8);
+      await search.fill("proxy");
+      await search.press("Enter");
+      await page.waitForURL("**/docs.html#network");
+      await page.locator("#network:focus").waitFor();
+    }
+  }
+}
+
+/** @param {Page} page @returns {Promise<void>} */
+async function checkScroll(page) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const offset = async (/** @type {number} */ part) =>
+    page.locator(".handoff").evaluate(async (el, part) => {
+      const box = el.getBoundingClientRect();
+      window.scrollBy(0, box.y + (box.height - window.innerHeight) * part);
+      await new Promise((done) =>
+        window.requestAnimationFrame(() => window.requestAnimationFrame(done)),
+      );
+      const line = el.querySelector(".trace");
+      if (!line) throw new Error("Missing evidence connection");
+      return Number.parseFloat(window.getComputedStyle(line).strokeDashoffset);
+    }, part);
+  const a = await offset(0.15);
+  const b = await offset(0.55);
+  const c = await offset(0.88);
+  assert.ok(a > b && b > c, JSON.stringify({ a, b, c }));
+  assert.ok(Math.abs((await offset(0.15)) - a) < 0.02);
 }
 
 /** @param {Page} page @param {string} selector @param {string} state @returns {Promise<void>} */
@@ -105,6 +182,7 @@ async function checkPlayback(page) {
   await waitForPlayback(page, ".workbench .scene", "paused");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.waitForFunction(() => window.document.getAnimations().length === 0);
+  assert.equal(await page.locator(".workbench figcaption:focus").count(), 1);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.locator(".workbench .playback").waitFor({ state: "visible" });
   assert.equal(await page.locator(".workbench [data-until]:visible").count(), 0);
@@ -141,12 +219,14 @@ test("Static export works at a subpath and loads only local files", async (t) =>
     await checkLayout(page);
     await page.locator("#theme").press("Enter");
     assert.notEqual(await page.locator("html").getAttribute("data-theme"), colorScheme);
+    await checkLibrary(page);
     await page.close();
   }
   const page = await browser.newPage({ reducedMotion: "no-preference" });
   page.setDefaultTimeout(5000);
   page.on("pageerror", (error) => errors.push(error.message));
   await open(page, root);
+  await checkScroll(page);
   await checkPlayback(page);
   assert.deepEqual(errors, []);
 });

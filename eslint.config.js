@@ -201,7 +201,7 @@ export default defineConfig(
     rules: { "@typescript-eslint/explicit-function-return-type": "off" },
   },
   {
-    files: ["site/demos.js", "site/theme.js", "site/site.test.js"],
+    files: ["site/demos.js", "site/theme.js", "site/guide.js", "site/site.test.js"],
     languageOptions: {
       globals: {
         document: "readonly",

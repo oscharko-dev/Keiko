@@ -12,9 +12,23 @@ node site/export.js /path/to/keiko-public
 
 Upload **only the contents of that directory** to an HTTPS static host. Serve index.html as the directory default. Keep the relative design-system directory, including the font licence. Paths work under a subdirectory. Enable compression, serve JS, SVG and WOFF2 with their correct MIME types and revalidate the unversioned assets on deployment. The export refuses an existing directory. Publish it atomically, retaining the previous output for rollback. No application server, analytics, package installation, external assets or runtime configuration are required. This change does not enable hosting.
 
+## Publish a post or video lesson
+
+The blog is maintained in Git. Its index is [blog.html](blog.html). The [publication list](publication.json) names the posts and local media that ship. Drafts and templates stay outside the export. Every article works as a standalone URL.
+
+1. Copy [check-a-citation.html](check-a-citation.html) to a lowercase, hyphenated name in this directory. Update the title, description, heading, content and next link. Use plain text for every instruction. Keep decorative artwork separate from the text. Check the workflow on a clean practice project before publishing.
+2. Copy one article link in the blog index. Set the destination, topic, title and summary. For a lesson, label the link “Watch tutorial” and include its actual duration. Add the file name without `.html` to `posts` in the publication list.
+3. For a recording, replace the article illustration with the [native video fragment](templates/video.html). Put the matching video, poster and timed English captions under `site/media/`. Change every example reference, title, dimension and the full transcript. Describe essential visual changes in the narration or provide a described version. Use practice data, remove private metadata and check the recording for sensitive details. Publish only media cleared for redistribution.
+4. List each media file by name in `media`. For example, the fragment uses `["citation.mp4", "citation.webp", "citation-en.vtt"]`. Lowercase names may include digits and hyphens. The export accepts MP4, WebM, WebVTT, WebP and AVIF. Keep a broadly supported MP4 source when offering WebM. Optimise the poster from the original capture. Preserve readable UI at 2× and avoid upscaling. The player never autoplays. Reserve its aspect ratio and use native controls.
+5. Preview the export over HTTP under the intended base path. Check keyboard playback, seeking, captions, transcript, file download and the return to Blog at 320 CSS pixels and in both themes. Serve captions as `text/vtt`, use the corresponding video and image MIME types, and enable byte ranges for seeking.
+
+## Images and scroll
+
+The home page, blog covers and documentation use the Keiko SVG logo, Lift glyphs, vector line work and live text. The export excludes the avatar masters and design reference screenshots. Preserve intrinsic dimensions and avoid embedding a bitmap of the product. The connecting line, selection and task move with native view timelines. No scroll listener intercepts input. Browsers without view timelines and readers who disable motion see the complete connection in normal document flow.
+
 ## Motion and access
 
-Each scene uses HTML and SVG with one 15-second loop of transform and opacity effects. Timings in seconds live with the elements in index.html. The first pair in data-stream sets the writing interval. A draft or shell command appears by character and a response by word. Use data-show and data-until for a panel or a temporary message and data-point for a pointer destination. Keep the reading pause at the end. Reserve layout space for each final frame.
+Each scene uses HTML and SVG with one 17-second loop of transform and opacity effects. Timings in seconds live with the elements in index.html. The first pair in data-stream sets the writing interval. A draft or shell command appears by character and a response by word. Use data-show and data-until for a panel or a temporary message and data-point for a pointer destination. Keep the reading pause at the end. Reserve layout space for each final frame.
 
 Only the caption and nearby explanation are announced. Animated replicas are outside the tab order. Each scene pauses outside the viewport, in a hidden tab, on hover and on focus. Pause keeps the scene stopped until Resume. The HTML is the final still when scripts are unavailable or the person requests reduced motion. Check transitions with the OS preference both before and during playback.
 
@@ -25,14 +39,14 @@ Run the following targeted checks with the repository dependencies and Playwrigh
 ```sh
 node_modules/.bin/tsc -p site
 node_modules/.bin/eslint --max-warnings=0 site/*.js eslint.config.js
-node --test site/site.test.js
+node --test --test-concurrency=1 site/*.test.js
 ```
 
 The test exports to a fresh directory, serves the result to Chromium under a nested path with requests restricted to that fixture, and exercises keyboard input, both themes, reflow, axe, playback and reduced motion. Run mobile Lighthouse against the exported directory on a loopback static server to check performance. Avoid publishing test evidence in the site itself.
 
 ## Story verification
 
-The release guide, approval count, filenames and repository are fictional examples. Check the underlying behaviour again whenever the product changes.
+A Keiko 1.6.0 UI and BFF run with controlled test data exercised a grounded answer, task start and one-time push approval. The release guide, approval count, filenames and repository are fictional examples. Check the underlying behaviour again whenever the product changes.
 
 | Story             | Product evidence                                                                                                                                                                                                                                                                                                                                                                                     | Limit                                                                                                                                                                        |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
