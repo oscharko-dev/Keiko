@@ -385,7 +385,7 @@ describe("executeJiraChatDraft (#4178)", () => {
         })),
       }),
     ],
-  } as unknown as CatalogJsonObject;
+  } as unknown as { readonly items: readonly CatalogJsonObject[] };
   const linkKeys = (issue: StoredIssue | undefined): unknown[] =>
     ((issue?.fields.issuelinks ?? []) as { outwardIssue?: { key: string } }[])
       .map((link) => link.outwardIssue?.key)
@@ -405,6 +405,22 @@ describe("executeJiraChatDraft (#4178)", () => {
     expect(
       input.journal?.find(jiraDraftChildIntent(input.intent, "hub").invocationId),
     ).toMatchObject({ phase: "settled", outcome: "succeeded", httpStatus: 201 });
+  });
+
+  it("halts later independent work after an uncertain partial link write", async () => {
+    const jira = syntheticJira();
+    jira.refuseLinks.add("SYN-3");
+    const result = await executeJiraChatDraft(
+      execution(jira, {
+        items: [
+          ...HUB.items,
+          { ref: "after", projectId: "10000", issueTypeId: "10001", fields: { summary: "After" } },
+        ],
+      }),
+    );
+    expect(itemsOf(result)[3]).toMatchObject({ state: "uncertain" });
+    expect(itemsOf(result)[4]).toEqual({ ref: "after", state: "skipped" });
+    expect(jira.issues).toHaveLength(4);
   });
 
   it("names the created issue and the missing links when a further link fails (#4176)", async () => {
@@ -586,6 +602,22 @@ describe("executeJiraChatDraft (#4178)", () => {
     },
   );
 
+  function simulateLinkRead(jira: SyntheticJira, scenario: string): typeof fetch {
+    const normal = jira.fetch.getMockImplementation();
+    if (!normal) throw new Error("Missing synthetic Jira");
+    jira.fetch.mockImplementation((request, init) => {
+      const url = new URL(request instanceof Request ? request.url : String(request));
+      if (!url.pathname.endsWith("/issue/SYN-1")) return normal(request, init);
+      if (scenario === "replaced")
+        return Promise.resolve(Response.json({ ...jira.issues[0], id: "20033" }));
+      if (scenario === "omitted")
+        return Promise.resolve(Response.json({ ...jira.issues[0], fields: {} }));
+      if (scenario !== "missing") return Promise.resolve(Response.json({}, { status: 403 }));
+      return Promise.resolve(Response.json({ ...jira.issues[0], fields: { issuelinks: [] } }));
+    });
+    return normal;
+  }
+
   it.each(["unreadable", "missing", "omitted", "replaced", "already-created"] as const)(
     "reports a settled parent's link evidence without replaying writes (%s)",
     async (scenario) => {
@@ -594,24 +626,19 @@ describe("executeJiraChatDraft (#4178)", () => {
       if (!root || !child) throw new Error("Missing draft");
       const links = [{ type: "Blocks", direction: "outward", issueKey: "SYN-7" }];
       const sent = scenario === "already-created";
+      const grandchild = {
+        ...child,
+        ref: "last",
+        fields: { summary: "Last" },
+        parent: { fieldId: "parent", ref: "childroot" },
+      };
       const input = execution(
         jira,
-        { items: [{ ...root, links }, child] },
-        sent ? [] : ["childroot"],
+        { items: [{ ...root, links }, child, grandchild] },
+        sent ? ["last"] : ["childroot"],
       );
       await executeJiraChatDraft(input);
-      const normal = jira.fetch.getMockImplementation();
-      if (!normal) throw new Error("Missing synthetic Jira");
-      jira.fetch.mockImplementation((request, init) => {
-        const url = new URL(request instanceof Request ? request.url : String(request));
-        if (!url.pathname.endsWith("/issue/SYN-1")) return normal(request, init);
-        if (scenario === "replaced")
-          return Promise.resolve(Response.json({ ...jira.issues[0], id: "20033" }));
-        if (scenario === "omitted")
-          return Promise.resolve(Response.json({ ...jira.issues[0], fields: {} }));
-        if (scenario !== "missing") return Promise.resolve(Response.json({}, { status: 403 }));
-        return Promise.resolve(Response.json({ ...jira.issues[0], fields: { issuelinks: [] } }));
-      });
+      const normal = simulateLinkRead(jira, scenario);
       const replay = await executeJiraChatDraft({ ...input, deselected: [] });
       const [parent, dependent] = itemsOf(replay);
       if (scenario === "replaced") {
@@ -630,12 +657,31 @@ describe("executeJiraChatDraft (#4178)", () => {
           sent ? { state: "created", replayed: true } : { state: "pending" },
         );
       }
+      if (sent) expect(itemsOf(replay)[2]).toMatchObject({ state: "pending" });
       expect(replay.isError).toBe(true);
       expect(jira.posts()).toHaveLength(sent ? 2 : 1);
       jira.fetch.mockImplementation(normal);
       const recovered = await executeJiraChatDraft({ ...input, deselected: [] });
       expect(recovered.isError).toBeUndefined();
-      expect(jira.posts()).toHaveLength(2);
+      expect(jira.posts()).toHaveLength(3);
+    },
+  );
+
+  it.each([true, false])(
+    "holds a new approval's child when the existing parent's links are not confirmed (readable=%s)",
+    async (readable) => {
+      const jira = syntheticJira();
+      const [root, child] = tree("root");
+      if (!root || !child) throw new Error("Missing draft");
+      const links = [{ type: "Blocks", direction: "outward", issueKey: "SYN-7" }];
+      const args = { items: [{ ...root, links }, child] };
+      await executeJiraChatDraft(execution(jira, args, ["childroot"]));
+      simulateLinkRead(jira, readable ? "missing" : "omitted");
+      const result = await executeJiraChatDraft(execution(jira, args));
+      expect(itemsOf(result)[0]).toMatchObject({ issueKey: "SYN-1" });
+      expect(itemsOf(result)[1]).toMatchObject({ state: readable ? "skipped" : "pending" });
+      expect(result.data.guidance).toContain(readable ? "repair" : "read");
+      expect(jira.posts()).toHaveLength(1);
     },
   );
 

@@ -1419,6 +1419,11 @@ async function attachFile(
   });
 }
 
+function linkReadMessage(unconfirmed: boolean): string {
+  return unconfirmed
+    ? "Jira could not confirm the links on this issue. Retry the read before changing any links."
+    : JIRA_EXISTING_LINKS_MISSING_MESSAGE;
+}
 function linkReadMatches(current: JiraIssueReadback, id: string | undefined): boolean {
   return current.ok ? current.id === id : current.reason !== "conflict";
 }
@@ -1444,13 +1449,7 @@ async function existingItemWithLinks(
   return {
     ok: false,
     reason: account.unconfirmed ? reason : "conflict",
-    detail: {
-      messages: [
-        account.unconfirmed
-          ? "Jira could not confirm the links on this issue. Retry the read before changing any links."
-          : JIRA_EXISTING_LINKS_MISSING_MESSAGE,
-      ],
-    },
+    detail: { messages: [linkReadMessage(account.unconfirmed)] },
     receipt: existing.receipt,
     links: account,
   };
