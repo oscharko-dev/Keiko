@@ -13,6 +13,7 @@ import { join } from "node:path";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
+import { permittedDirectoryPath } from "./lib/json-argument.mjs";
 
 const SHA = /^[a-f0-9]{40}$/u;
 const SKIP_ARTIFACT = "ci-skipped-tests-v1";
@@ -288,6 +289,34 @@ export function reportEscapes(directory, env) {
   return escapes.length > 0 || count !== expected ? 1 : 0;
 }
 
+/**
+ * The command-line entry: the failure-inventory folder is untrusted input and must be a folder in
+ * the working directory, the home folder or the temporary folder (SonarCloud jssecurity:S8707).
+ */
+export function runReportEscapes(argv, env, io = console) {
+  const argument = argv[2];
+  if (argument === undefined || argument === "") {
+    io.error("report-ci-test-escapes: FAIL usage: node scripts/report-ci-test-escapes.mjs <dir>");
+    return 2;
+  }
+  let directory;
+  try {
+    directory = permittedDirectoryPath(argument);
+  } catch (error) {
+    io.error(
+      `report-ci-test-escapes: FAIL cannot read the failure inventory folder (${error.code ?? "error"})`,
+    );
+    return 1;
+  }
+  if (directory === undefined) {
+    io.error(
+      "report-ci-test-escapes: FAIL the failure inventory must be a folder in the working directory, the home folder or the temporary folder",
+    );
+    return 1;
+  }
+  return reportEscapes(directory, env);
+}
+
 function gitSha(ref) {
   const commit = execFileSync(resolveHostExecutable("git"), ["rev-parse", ref], {
     encoding: "utf8",
@@ -297,5 +326,5 @@ function gitSha(ref) {
 }
 
 if (isMainModule(import.meta.url)) {
-  process.exitCode = reportEscapes(process.argv[2], process.env);
+  process.exitCode = runReportEscapes(process.argv, process.env);
 }

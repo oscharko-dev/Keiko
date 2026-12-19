@@ -120,10 +120,9 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$KEIKO_CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
-             ! git cat-file -e "$KEIKO_CANDIDATE_SHA^{commit}" 2>/dev/null; then
-            if ! git fetch --no-tags --no-recurse-submodules origin "$KEIKO_CANDIDATE_SHA"; then
-              echo "Candidate object unavailable. Change scope will run the full test plan."
-            fi
+             ! git cat-file -e "$KEIKO_CANDIDATE_SHA^{commit}" 2>/dev/null &&
+             ! git fetch --no-tags --no-recurse-submodules origin "$KEIKO_CANDIDATE_SHA"; then
+            echo "Candidate object unavailable. Change scope will run the full test plan."
           fi
       - id: classify
         env:

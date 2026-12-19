@@ -311,7 +311,7 @@ function front(
   base: Base,
   parked: Offset,
   kind: "catch-up" | "closing",
-  from: Offset = { page: 1, index: 0 },
+  from?: Offset,
 ): Promise<WindowChunk | Refused> {
   const since = base.startedAt - GITHUB_AUDIT_CLOCK_MARGIN_MS;
   const lane: Lane = {
@@ -321,7 +321,7 @@ function front(
     done: (last) => (kind === "closing" ? settle(last, base, parked) : main(last, base, parked)),
     parked: (at) => ({ ...parked, pass: { kind, offset: parkedAt(at) } }),
   };
-  return step(restart(walk, from), { ...base, lane });
+  return step(restart(walk, from ?? { page: 1, index: 0 }), { ...base, lane });
 }
 
 /**
@@ -369,8 +369,9 @@ async function settle(
   base: Base,
   at: Offset,
   resume?: Verification,
-  { page, anchors }: Verification = { page: 1, anchors: [] },
+  verification?: Verification,
 ): Promise<WindowChunk | Refused> {
+  const { page, anchors } = verification ?? { page: 1, anchors: [] };
   if (overBudget(walk, base.reads))
     return stopped(walk, { ...at, pass: { kind: "verify", page, anchors } });
   const list = await base.reads.listPage(page);

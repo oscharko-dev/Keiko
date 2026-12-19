@@ -8,7 +8,7 @@
 // working directory, the home folder or the temporary folder, never a file elsewhere that a crafted
 // argument or a link points at (SonarCloud jssecurity:S8707).
 
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, parse, relative, resolve, sep } from "node:path";
 
@@ -29,8 +29,22 @@ export function permittedRoots(folders = [process.cwd(), homedir(), tmpdir()]) {
 export function permittedJsonPath(file, roots = permittedRoots()) {
   const candidate = realpathSync(resolve(file));
   if (!candidate.endsWith(".json")) return undefined;
+  return insidePermittedRoot(candidate, roots);
+}
+
+/**
+ * The canonical path of `directory` when it is a folder strictly inside one of `roots` (canonical
+ * paths), or undefined. A missing folder throws, as listing it would.
+ */
+export function permittedDirectoryPath(directory, roots = permittedRoots()) {
+  const candidate = realpathSync(resolve(directory));
+  if (!statSync(candidate).isDirectory()) return undefined;
+  return insidePermittedRoot(candidate, roots);
+}
+
+function insidePermittedRoot(candidate, roots) {
   // `relative` holds for any root, the filesystem root included: a path inside it never climbs out
-  // through `..` and is never absolute (another drive on Windows), and the root itself is no file.
+  // through `..` and is never absolute (another drive on Windows), and the root itself is excluded.
   for (const root of roots) {
     const inside = relative(root, candidate);
     const climbs = inside === ".." || inside.startsWith(`..${sep}`);

@@ -540,13 +540,11 @@ function retainDraftProgress(
     () =>
       draftResult(input.connection.baseUrl, [
         ...results,
-        ...draft.items
-          .slice(results.length)
-          .map((item, index): DraftItemResult =>
-            index === 0 && current.acknowledgement !== undefined
-              ? current.acknowledgement
-              : unfinishedItem(input, item, excluded.has(item.ref) ? "excluded" : "pending"),
-          ),
+        ...draft.items.slice(results.length).map((item, index): DraftItemResult => {
+          if (index === 0 && current.acknowledgement !== undefined) return current.acknowledgement;
+          const state = excluded.has(item.ref) ? "excluded" : "pending";
+          return unfinishedItem(input, item, state);
+        }),
       ]).data,
   );
 }

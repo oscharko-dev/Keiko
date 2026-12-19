@@ -135,7 +135,7 @@ export function useVoiceDialogMode(options: UseVoiceDialogModeOptions): VoiceDia
 
   // An empty capability probe has no selection yet. Its placeholder must never override a
   // saved voice when the real list arrives.
-  const [choice, setPersona] = useState(() => readVoicePersonaPreference(availablePersonas));
+  const [choice, setChoice] = useState(() => readVoicePersonaPreference(availablePersonas));
   const persona =
     choice !== undefined && availablePersonas.includes(choice)
       ? choice
@@ -146,7 +146,7 @@ export function useVoiceDialogMode(options: UseVoiceDialogModeOptions): VoiceDia
   // selection no longer offered is replaced by the current validated preference.
   useEffect(() => {
     if (availablePersonas.length === 0) return;
-    setPersona((current) =>
+    setChoice((current) =>
       current !== undefined && availablePersonas.includes(current)
         ? current
         : readVoicePersonaPreference(availablePersonas),
@@ -158,7 +158,7 @@ export function useVoiceDialogMode(options: UseVoiceDialogModeOptions): VoiceDia
       return;
     }
     const applyStoredPreference = (): void => {
-      setPersona(readVoicePersonaPreference(availablePersonas) ?? availablePersonas[0]!);
+      setChoice(readVoicePersonaPreference(availablePersonas) ?? availablePersonas[0]!);
     };
     const applyStoragePreference = (event: StorageEvent): void => {
       if (event.key === VOICE_PERSONA_STORAGE_KEY) {
@@ -195,7 +195,7 @@ export function useVoiceDialogMode(options: UseVoiceDialogModeOptions): VoiceDia
       if (!availablePersonas.includes(next)) {
         return;
       }
-      setPersona(next);
+      setChoice(next);
       writeVoicePersonaPreference(next);
     },
     [availablePersonas],

@@ -7,6 +7,7 @@ import {
   controlMatch,
   matchEscapes,
   reportEscapes,
+  runReportEscapes,
   settledByGreenControl,
 } from "../report-ci-test-escapes.mjs";
 
@@ -182,6 +183,28 @@ describe("CI test escape report and green receipts", () => {
     vi.unstubAllEnvs();
     if (directory !== undefined) rmSync(directory, { recursive: true, force: true });
     directory = undefined;
+  });
+
+  it("refuses a missing, misplaced or absent inventory folder from the command line", () => {
+    const io = { error: vi.fn() };
+    expect(runReportEscapes(["node", "script"], {}, io)).toBe(2);
+    expect(runReportEscapes(["node", "script", ""], {}, io)).toBe(2);
+    const filesystemRoot = resolve("/");
+    expect(runReportEscapes(["node", "script", filesystemRoot], {}, io)).toBe(1);
+    const missing = join(tmpdir(), `keiko-ci-escapes-missing-${String(process.pid)}`);
+    expect(runReportEscapes(["node", "script", missing], {}, io)).toBe(1);
+    expect(io.error).toHaveBeenCalledTimes(4);
+    for (const [line] of io.error.mock.calls)
+      expect(line).toMatch(/^report-ci-test-escapes: FAIL /u);
+    expect(shell.exec).not.toHaveBeenCalled();
+    expect(shell.spawn).not.toHaveBeenCalled();
+  });
+
+  it("runs the report for a permitted inventory folder from the command line", () => {
+    const env = fixture();
+    mockGitHub();
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    expect(runReportEscapes(["node", "script", directory], env)).toBe(0);
   });
 
   it("writes a receipt after all full-control inventories are green", () => {

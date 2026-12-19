@@ -1310,7 +1310,7 @@ export async function fetchChats(
     if (page.nextCursor === undefined) break;
     cursor = nextHistoryCursor(page.nextCursor, cursor);
   }
-  return { chats: chats.sort((left, right) => right.updatedAt - left.updatedAt) };
+  return { chats: chats.toSorted((left, right) => right.updatedAt - left.updatedAt) };
 }
 
 function nextHistoryCursor(value: string, previous: string | undefined): string {
