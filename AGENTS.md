@@ -134,21 +134,23 @@ Toolchain details: [`docs/runtime-toolchain.md`](docs/runtime-toolchain.md).
 
 A change is done only when the gates that apply to it pass. **Heavy checks run once, at the very
 end**, when the pull request is complete: while you work, run only the light checks (`typecheck`,
-`lint`, `format:check` and the targeted tests of the files you changed). The full suites,
-`gates:sonar`, e2e, evidence regeneration and anything that needs Docker run once at the end, in
-GitHub CI or once locally, never per step or per push. CI is the final arbiter, never your test
-loop.
+`lint`, `format:check` and the targeted tests of the files you changed). The full suites, e2e,
+evidence regeneration and anything that needs Docker run once at the end, in GitHub CI or once
+locally, never per step or per push. `gates:sonar` runs once locally, because no workflow runs it.
+CI is the final arbiter, never your test loop. The independent review before every push (§11) stays.
 
 > **`npm test` (vitest) does NOT type-check or lint.** Run them separately, every time.
 
 ```bash
+# while you work
 npm run typecheck
 npm run lint             # zero warnings, packages + root + keiko-ui
 npm run format:check
+# once at the end
 npm test
 npm run arch:check
 npm run arch:check:negative
-npm run gates:sonar      # once at the end of a pull request with code: the real SonarJS analyzer
+npm run gates:sonar      # every pull request with code: the real SonarJS analyzer
 ```
 
 `npm run gates:sonar` is mandatory because the `ci` plugin step lacks many analyzer rules
@@ -156,11 +158,14 @@ npm run gates:sonar      # once at the end of a pull request with code: the real
 classes in CI's Linux userland ([`docs/qa/local-gates.md`](docs/qa/local-gates.md)). There is no
 aggregate pre-PR wrapper (ADR-0145).
 
-When a required CI gate goes red, reproduce that exact failure locally before pushing a fix. Report
+When a required CI gate goes red, reproduce that exact failure locally before pushing a fix: rerun
+only that gate, also when it is a heavy one. Report
 only runs you actually executed; if a gate cannot run locally, say so in the PR. Never replace
 CI/Linux evidence with macOS values unless the repository documents macOS as authoritative.
 
 ### When you touched these areas, also run
+
+Once at the end of the pull request, like the full suites; a light one may run earlier.
 
 | You changed…                                    | Also run                                                                                                                                                                                                                                                 |
 | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

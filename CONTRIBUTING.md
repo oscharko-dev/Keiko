@@ -124,8 +124,8 @@ scanner warning and on the Banking Grade gate, and is skipped only for a Dependa
 request (GitHub gives those no SonarCloud credential) and when every changed file is excluded in
 `sonar-project.properties`. The local scan (`npm run gates:sonar`, run once at the end of a pull
 request) adds the analyzer rules the plugin does not ship. The optional `.githooks/pre-push` hook
-from `node scripts/install-git-hooks.mjs` runs it on every push and is not meant for shared or busy
-machines. The scan is a local check, not a pull-request check: a contributor can skip it, so it
+from `node scripts/install-git-hooks.mjs` runs it on every push; each run needs Docker and several
+minutes, so do not use it on a shared or busy machine. The scan is a local check, not a pull-request check: a contributor can skip it, so it
 never stands in for the CI step.
 The full analysis runs on every push to `dev` and on a manual dispatch; a finding there turns the `dev` run
 red and is repaired by the next pull request.
@@ -185,7 +185,7 @@ repository variable, credential consumer, or protected context in this repositor
 Qodo is retired by
 [ADR-0167](docs/adr/ADR-0167-zero-cost-autonomous-quality-gates.md); it is not Sonar evidence.
 Sonar is enforced on pull requests by the SonarJS rule step and the SonarCloud analysis of the
-changed files inside `ci`, supplemented by the skippable local pre-push scan, and in full on `dev`
+changed files inside `ci`, supplemented by the local `npm run gates:sonar` scan, and in full on `dev`
 after integration. Full mutation runs daily/on demand and reference-machine performance evidence runs
 outside the pull-request critical path. Fast semantic-duplication, secret, coverage, static-analysis,
 and deterministic performance proxies run in parallel on pull requests. Thresholds and operational details are

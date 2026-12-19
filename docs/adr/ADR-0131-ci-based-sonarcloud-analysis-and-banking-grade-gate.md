@@ -209,10 +209,11 @@ change.
   (`--scope=engine`), beside Core quality: behind lint it outlasted Core quality's 60-minute bound.
   It builds the packages first, as Core quality's typecheck does, because keiko-ui reads the shared
   packages' types through their built declarations. Without an engine change it lints nothing.
-- Once at the end of a pull request, the author runs `npm run gates:sonar` (amended 2026-12-19; the
-  `.githooks/pre-push` hook that runs it on every push is optional): the real SonarJS analyzer over the changed files in the self-hosted local
-  SonarQube. It covers the rules the plugin does not ship. It can be skipped; the changed-file
-  analysis on the pull request and the full analysis on `dev` hold the rule.
+- Once at the end of a pull request, the author runs `npm run gates:sonar`: the real SonarJS
+  analyzer over the changed files in the self-hosted local SonarQube. It covers the rules the plugin
+  does not ship. The `.githooks/pre-push` hook that runs it on every push is optional (amended
+  2026-12-19). No workflow enforces the local scan; the changed-file analysis on the pull request
+  and the full analysis on `dev` are the backstop.
 - `SonarCloud Code Analysis` is no longer a required status check of `dev`; it was removed from the
   branch protection on 2026-11-21, which now requires nine checks.
 
@@ -270,7 +271,8 @@ of the three warning classes of 2026-11-23 and 2026-11-26 in it emitted none of 
 
 - The local scan needs Docker and several minutes. Run on every push by several contributors or
   agents on one machine, it overloads that machine and repeats what `ci` checks anyway.
-- `npm run gates:sonar` therefore runs once, when the pull request is complete (AGENTS.md §3).
+- `npm run gates:sonar` therefore runs once, when the pull request is complete. It stays mandatory
+  for the author of a pull request with code (AGENTS.md §3); only the hook is optional.
   `node scripts/install-git-hooks.mjs` is no longer part of the checkout setup; whoever wants the
   scan on every push can still install `.githooks/pre-push`, and it stays fail-closed.
 - No pull-request check changes: `check:sonar-rules` over the changed files, the SonarCloud
