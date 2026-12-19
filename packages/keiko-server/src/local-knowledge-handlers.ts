@@ -3673,9 +3673,9 @@ export function typedFileAsFilesScope(scope: KnowledgeSourceScope): KnowledgeSou
   if (scope.kind !== "folder") return scope;
   if (scope.includeGlobs !== undefined || scope.excludeGlobs !== undefined) return scope;
   // A missing or unreadable path stays a folder scope, and the guard refuses it with its own words.
-  if (!existsSync(scope.rootPath)) return scope;
-  // lstat: a link is never taken for a file here, so it cannot point past the denied paths.
-  if (!lstatSync(scope.rootPath).isFile()) return scope;
+  // lstat: a link is never taken for a file here, so it cannot point past the denied paths. A path
+  // that vanished meanwhile reads as missing, never as an unhandled error.
+  if (lstatSync(scope.rootPath, { throwIfNoEntry: false })?.isFile() !== true) return scope;
   return { kind: "files", rootPath: dirname(scope.rootPath), files: [basename(scope.rootPath)] };
 }
 

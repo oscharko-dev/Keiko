@@ -539,7 +539,11 @@ const RESTORE_DOCUMENT_ROW_SQL = [
   "UPDATE documents SET",
   "  size_bytes = :size_bytes, media_type = :media_type, content_hash = :content_hash,",
   "  parser_id = :parser_id, parser_version = :parser_version,",
-  "  last_extracted_at = :last_extracted_at, status = :status, blob_ref = :blob_ref",
+  "  last_extracted_at = :last_extracted_at, status = :status,",
+  // The failed attempt may have collected the old blob as unreferenced; a reference to a blob that
+  // is gone would promise a preview that cannot open, so only a blob that still exists comes back.
+  "  blob_ref = (SELECT content_hash FROM document_blobs",
+  "    WHERE capsule_id = :capsule_id AND content_hash = :blob_ref)",
   "WHERE capsule_id = :capsule_id AND id = :id",
 ].join(" ");
 

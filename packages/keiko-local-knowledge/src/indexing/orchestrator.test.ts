@@ -2754,6 +2754,35 @@ describe("runIndexingJob — a discarded update leaves no trace (#4885 FU-1219-1
   const changedFs = (): WorkspaceFs =>
     memoryFs(ROOT, [{ relativePath: "alpha.md", content: UPDATE }]);
 
+  it("restores no reference to a document blob that is gone", async () => {
+    const { fixture, documentId } = await indexedFixture();
+    try {
+      const db = fixture.store._internal.db;
+      // A blob the failed attempt's cleanup collected: the snapshot still names it.
+      db.prepare(
+        "UPDATE documents SET blob_ref = 'gone-blob' WHERE capsule_id = :c AND id = :d",
+      ).run({ c: fixture.capsuleId, d: documentId });
+      const failing = scriptedAdapter({
+        responder: (request) =>
+          isEmbeddingCapabilityProbe(request.input)
+            ? embedOk(request.input)
+            : { ok: false, kind: "invalid-response" },
+      });
+      await drain(
+        runIndexingJob(
+          buildOptions(fixture, { embeddingAdapter: failing, workspaceFs: changedFs() }),
+        ),
+      );
+      expect(
+        db
+          .prepare("SELECT blob_ref, status FROM documents WHERE capsule_id = :c AND id = :d")
+          .get({ c: fixture.capsuleId, d: documentId }),
+      ).toEqual({ blob_ref: null, status: "failed" });
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
   it("puts the previous text back and marks the document failed when its update fails", async () => {
     const { fixture, documentId } = await indexedFixture();
     try {
