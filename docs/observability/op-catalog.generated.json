@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "8187eb55ab4a0c0ce81e78d369d53580b8cf4b6567a44837eabfefc0b657a093",
+    "catalogDigest": "f7a19d78295107017389f8f853e4668d9c70d4ea85375f7d2b93c71abe0e2ffb",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -49472,8 +49472,8 @@
         "failureClasses": ["mcp-registry"],
         "proofIds": ["mcp.registry.loaded.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/mcp/mcpServerRegistry.ts:40",
-        "emitterSites": ["packages/keiko-server/src/mcp/mcpServerRegistry.ts:204"]
+        "registrationSite": "packages/keiko-server/src/mcp/mcpServerRegistry.ts:44",
+        "emitterSites": ["packages/keiko-server/src/mcp/mcpServerRegistry.ts:222"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -49565,8 +49565,8 @@
         "failureClasses": ["mcp-registry"],
         "proofIds": ["mcp.settings.updated.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/mcp/mcpSettingsStore.ts:31",
-        "emitterSites": ["packages/keiko-server/src/mcp/mcpSettingsStore.ts:143"]
+        "registrationSite": "packages/keiko-server/src/mcp/mcpSettingsStore.ts:33",
+        "emitterSites": ["packages/keiko-server/src/mcp/mcpSettingsStore.ts:151"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -148507,7 +148507,7 @@
     {
       "op": "mcp.registry.loaded",
       "category": "process",
-      "site": "packages/keiko-server/src/mcp/mcpServerRegistry.ts:43",
+      "site": "packages/keiko-server/src/mcp/mcpServerRegistry.ts:47",
       "package": "keiko-server"
     },
     {
@@ -148520,7 +148520,7 @@
     {
       "op": "mcp.settings.updated",
       "category": "security",
-      "site": "packages/keiko-server/src/mcp/mcpSettingsStore.ts:34",
+      "site": "packages/keiko-server/src/mcp/mcpSettingsStore.ts:36",
       "package": "keiko-server"
     },
     {

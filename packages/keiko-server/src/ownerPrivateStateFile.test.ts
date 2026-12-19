@@ -8,6 +8,7 @@ import {
   OwnerPrivateFileRefused,
   ownerPrivateReaderFor,
   readOwnerPrivateFile,
+  readOwnerPrivateFileAsync,
 } from "./ownerPrivateStateFile.js";
 import { plantSymlinkOrSkip } from "../../../tests/support/symlink-fixture.js";
 
@@ -45,6 +46,25 @@ describe("reading an operator registry from Keiko's state directory", () => {
     expect(readOwnerPrivateFile(join(directory, "registry.json"), 1_024)).toBeUndefined();
     const file = privateFile(directory);
     expect(readOwnerPrivateFile(file, 1_024)?.toString("utf8")).toBe("{}");
+  });
+
+  it("uses the same private file and size checks for an awaited read", async () => {
+    const directory = root();
+    const signal = new AbortController().signal;
+    await expect(
+      readOwnerPrivateFileAsync(join(directory, "registry.json"), 1_024, signal),
+    ).resolves.toBeUndefined();
+    const file = privateFile(directory);
+    await expect(readOwnerPrivateFileAsync(file, 1_024, signal)).resolves.toEqual(
+      readOwnerPrivateFile(file, 1_024),
+    );
+    await expect(readOwnerPrivateFileAsync(file, 1, signal)).rejects.toMatchObject({
+      reason: "too-large",
+    });
+    grantOthersWrite(file);
+    await expect(readOwnerPrivateFileAsync(file, 1_024, signal)).rejects.toMatchObject({
+      reason: "not-owner-private",
+    });
   });
 
   it("refuses a directory, a file others may write and an oversized file", () => {

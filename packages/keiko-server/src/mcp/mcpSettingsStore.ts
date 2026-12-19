@@ -24,8 +24,10 @@ import {
 } from "./mcpOAuthCredentialStore.js";
 import {
   loadMcpServerRegistry,
+  loadMcpServerRegistryAsync,
   MAX_REGISTRY_BYTES,
   MCP_SERVER_REGISTRY_FILE,
+  type McpServerRegistryLoad,
 } from "./mcpServerRegistry.js";
 
 const UPDATED = defineActivityLogOperation({
@@ -112,6 +114,12 @@ export interface McpSettingsStore {
     correlationId: string,
   ) => { readonly ok: boolean; readonly snapshot: McpSettingsSnapshot };
   readonly secret: (reference: string, server: McpServerDefinition) => string | undefined;
+  /** Verifies the exact connection definition and resolves its credentials from the same read. */
+  readonly admitConnectionSecrets: (
+    server: McpServerDefinition,
+    correlationId: string,
+    signal: AbortSignal,
+  ) => Promise<ReadonlyMap<string, string>>;
   readonly connectionSecrets: (
     server: McpServerDefinition,
     correlationId: string,
@@ -176,12 +184,22 @@ function readSettings(
   input: McpOAuthCredentialStoreInput & { readonly activityLog?: ServerLogSink },
   correlationId: string,
 ): McpSettingsSnapshot {
-  const current = loadMcpServerRegistry({
+  return registrySnapshot(loadMcpServerRegistry(settingsLoadInput(input, correlationId)));
+}
+
+function settingsLoadInput(
+  input: StoreInput,
+  correlationId: string,
+): Parameters<typeof loadMcpServerRegistry>[0] {
+  return {
     stateDir: input.stateDir,
     activityLog: input.activityLog,
     correlationId,
     consumer: "settings",
-  });
+  };
+}
+
+function registrySnapshot(current: McpServerRegistryLoad): McpSettingsSnapshot {
   if (current.state === "refused") throw new TypeError("MCP registry is unavailable");
   return snapshot(current.servers, current.generation);
 }
@@ -432,11 +450,17 @@ class SettingsStore implements McpSettingsStore {
     const next = this.read(correlationId);
     recordMcpSettingsUpdate(this.input.activityLog, correlationId, "reconciled", next, 0);
   };
-  readonly read = (correlationId: string): McpSettingsSnapshot => {
+  readonly read = (correlationId: string): McpSettingsSnapshot =>
+    this.reconcileRead(() => readSettings(this.input, correlationId), correlationId);
+
+  private reconcileRead(
+    read: () => McpSettingsSnapshot,
+    correlationId: string,
+  ): McpSettingsSnapshot {
     let current: McpSettingsSnapshot;
     try {
       current = this.scopeCredentialContext(
-        this.migrateBearerUrls(readSettings(this.input, correlationId), correlationId),
+        this.migrateBearerUrls(read(), correlationId),
         correlationId,
       );
     } catch (error) {
@@ -454,7 +478,7 @@ class SettingsStore implements McpSettingsStore {
         0,
       );
     return result.snapshot;
-  };
+  }
   readonly revisionSignal = (revision: string, correlationId: string): AbortSignal => {
     this.read(correlationId);
     return this.#revision?.digest === revision
@@ -469,15 +493,18 @@ class SettingsStore implements McpSettingsStore {
     return { server, generation: this.generationForServer(server.name, JSON.stringify(server)) };
   };
   readonly generation = (server: McpServerDefinition, correlationId: string): AbortSignal => {
-    const definition = JSON.stringify(server);
-    if (
-      !this.read(correlationId).servers.some(
-        (current) => current.enabled && JSON.stringify(current) === definition,
-      )
-    )
-      throw new TypeError("MCP server is unavailable");
-    return this.generationForServer(server.name, definition);
+    const state = this.read(correlationId);
+    return this.generationForServer(server.name, this.requireCurrentDefinition(state, server));
   };
+  private requireCurrentDefinition(
+    state: McpSettingsSnapshot,
+    server: McpServerDefinition,
+  ): string {
+    const definition = JSON.stringify(server);
+    if (!state.servers.some((current) => current.enabled && JSON.stringify(current) === definition))
+      throw new TypeError("MCP server is unavailable");
+    return definition;
+  }
   private generationForServer(name: string, definition: string): AbortSignal {
     let generation = this.#generations.get(name);
     if (generation === undefined) {
@@ -488,6 +515,36 @@ class SettingsStore implements McpSettingsStore {
   }
   readonly secret = (reference: string, server: McpServerDefinition): string | undefined =>
     this.secretValues(this.read(UNKNOWN_CORRELATION_ID), server, [reference]).get(reference);
+
+  readonly admitConnectionSecrets: McpSettingsStore["admitConnectionSecrets"] = async (
+    server,
+    correlationId,
+    signal,
+  ) => {
+    signal.throwIfAborted();
+    const state =
+      process.platform === "win32"
+        ? await this.readWindowsConnectionSettings(correlationId, signal)
+        : this.read(correlationId);
+    signal.throwIfAborted();
+    this.requireCurrentDefinition(state, server);
+    return this.secretValues(state, server, mcpServerSecretReferences(server));
+  };
+
+  private async readWindowsConnectionSettings(
+    correlationId: string,
+    signal: AbortSignal,
+  ): Promise<McpSettingsSnapshot> {
+    const input = settingsLoadInput(this.input, correlationId);
+    for (;;) {
+      const observed = this.#revision;
+      const load = await loadMcpServerRegistryAsync(input, signal);
+      signal.throwIfAborted();
+      // Another decision may have reconciled a newer registry while inspection was pending.
+      if (this.#revision === observed)
+        return this.reconcileRead(() => registrySnapshot(load), correlationId);
+    }
+  }
 
   readonly connectionSecrets: McpSettingsStore["connectionSecrets"] = (server, correlationId) => {
     const references = mcpServerSecretReferences(server);

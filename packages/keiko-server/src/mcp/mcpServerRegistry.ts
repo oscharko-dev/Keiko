@@ -1,7 +1,11 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
-import { OwnerPrivateFileRefused, readOwnerPrivateFile } from "../ownerPrivateStateFile.js";
+import {
+  OwnerPrivateFileRefused,
+  readOwnerPrivateFile,
+  readOwnerPrivateFileAsync,
+} from "../ownerPrivateStateFile.js";
 import { causeChain, keikoStackFrames, type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts";
 import { parseMcpServerRegistry } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
@@ -94,13 +98,9 @@ export interface McpServerRegistryLoad {
   readonly generation?: string;
 }
 
-// The owner-private file, opened without following a link and checked on its descriptor.
-function readRegistryText(path: string): string | undefined {
-  return readOwnerPrivateFile(path, MAX_REGISTRY_BYTES)?.toString("utf8");
-}
-
-function parsedRegistry(text: string): McpServerRegistryLoad {
-  const parsed = parseMcpServerRegistry(JSON.parse(text) as unknown);
+function parsedRegistry(bytes: Buffer | undefined): McpServerRegistryLoad {
+  if (bytes === undefined) return { state: "absent", servers: [] };
+  const parsed = parseMcpServerRegistry(JSON.parse(bytes.toString("utf8")) as unknown);
   return parsed.ok
     ? {
         state: "loaded",
@@ -116,34 +116,52 @@ function refusalOf(error: unknown): McpRegistryLoadReason {
   return (error as NodeJS.ErrnoException).code === "ELOOP" ? "not-regular-file" : "unreadable";
 }
 
-/**
- * Reads the registry for one consumer and records the outcome, once per request and content; never
- * throws.
- */
-export function loadMcpServerRegistry(input: {
+interface McpRegistryLoadInput {
   readonly stateDir: string;
   readonly activityLog: ServerLogSink | undefined;
   readonly correlationId: string;
   readonly consumer?: "coding-run" | "settings" | "chat";
-}): McpServerRegistryLoad {
+}
+
+/**
+ * Reads the registry for one consumer and records the outcome, once per request and content; never
+ * throws.
+ */
+export function loadMcpServerRegistry(input: McpRegistryLoadInput): McpServerRegistryLoad {
   try {
-    const text = readRegistryText(join(input.stateDir, MCP_SERVER_REGISTRY_FILE));
-    const load: McpServerRegistryLoad =
-      text === undefined ? { state: "absent", servers: [] } : parsedRegistry(text);
-    recordMcpRegistryLoaded(
-      input.activityLog,
-      input.correlationId,
-      load,
-      undefined,
-      input.consumer,
-    );
-    return load;
+    const bytes = readOwnerPrivateFile(registryPath(input), MAX_REGISTRY_BYTES);
+    return reportLoad(input, parsedRegistry(bytes));
   } catch (error) {
     // A file Keiko cannot trust admits no server; the closed reason and the frames are the evidence.
-    const load: McpServerRegistryLoad = { state: "refused", servers: [], reason: refusalOf(error) };
-    recordMcpRegistryLoaded(input.activityLog, input.correlationId, load, error, input.consumer);
-    return load;
+    return reportLoad(input, { state: "refused", servers: [], reason: refusalOf(error) }, error);
   }
+}
+
+export async function loadMcpServerRegistryAsync(
+  input: McpRegistryLoadInput,
+  signal: AbortSignal,
+): Promise<McpServerRegistryLoad> {
+  try {
+    const bytes = await readOwnerPrivateFileAsync(registryPath(input), MAX_REGISTRY_BYTES, signal);
+    signal.throwIfAborted();
+    return reportLoad(input, parsedRegistry(bytes));
+  } catch (error) {
+    signal.throwIfAborted();
+    return reportLoad(input, { state: "refused", servers: [], reason: refusalOf(error) }, error);
+  }
+}
+
+function registryPath(input: McpRegistryLoadInput): string {
+  return join(input.stateDir, MCP_SERVER_REGISTRY_FILE);
+}
+
+function reportLoad(
+  input: McpRegistryLoadInput,
+  load: McpServerRegistryLoad,
+  error?: unknown,
+): McpServerRegistryLoad {
+  recordMcpRegistryLoaded(input.activityLog, input.correlationId, load, error, input.consumer);
+  return load;
 }
 
 function registryDigest(servers: readonly McpServerDefinition[]): string | undefined {

@@ -121,13 +121,10 @@ function targetAllowed(server: McpServerDefinition, target: URL): boolean {
 }
 
 function remoteHeaders(
-  options: Options,
-  server: McpServerDefinition,
   transport: McpRemoteTransport,
   request: Request,
-  correlationId: string,
+  secrets: ReadonlyMap<string, string>,
 ): Headers {
-  const secrets = options.settings.connectionSecrets(server, correlationId);
   const credentials = resolveMcpSecretHeaders(transport.headers ?? {}, Object.fromEntries(secrets));
   if (!credentials.ok) throw new ManagedMcpError("not-admitted");
   const headers = new Headers(request.headers);
@@ -140,14 +137,10 @@ async function requestPayload(request: Request): Promise<Uint8Array<ArrayBuffer>
   if (body.byteLength > 2 * 1024 * 1024) throw new ManagedMcpError("invalid-arguments");
   return body;
 }
-function requireRequestCurrent(
-  options: Options,
-  server: McpServerDefinition,
-  correlationId: string,
+function requireRequestAuthority(
   signal: AbortSignal,
   invocation?: ManagedMcpInvocationContext,
 ): void {
-  currentGeneration(options, server, correlationId);
   if (signal.aborted || (invocation !== undefined && !invocation.beforeEffect()))
     throw new ManagedMcpError("not-admitted");
 }
@@ -193,28 +186,31 @@ function remoteTransport(
     fetch: async (input, init, invocation): Promise<Response> => {
       // Runs share a connection: a call belongs to the run that makes it, not to the one that opened it.
       const requestCorrelationId = invocation?.correlationId ?? correlationId;
-      requireRequestCurrent(options, server, requestCorrelationId, signal, invocation);
+      currentGeneration(options, server, requestCorrelationId);
+      requireRequestAuthority(signal, invocation);
       const request = new Request(input, init);
       if (
         !targetAllowed(server, new URL(request.url)) ||
         !new Set(["GET", "POST", "DELETE"]).has(request.method)
       )
         throw new ManagedMcpError("not-admitted");
+      const requestSignal = AbortSignal.any([signal, request.signal]);
       const body = await requestPayload(request);
       const headers = await authorizedHeaders(
         options,
         server,
         request,
         requestCorrelationId,
+        requestSignal,
         invocation,
       );
-      requireRequestCurrent(options, server, requestCorrelationId, signal, invocation);
+      requireRequestAuthority(requestSignal, invocation);
       const response = await (options.fetch ?? gatewayFetch)(request.url, {
         method: request.method,
         headers,
         ...(body === undefined ? {} : { body }),
         redirect: "manual",
-        signal: AbortSignal.any([signal, request.signal]),
+        signal: requestSignal,
         ...governedRequestOptions(options, transport, requestCorrelationId, request.method),
       });
       if (response.status >= 300 && response.status < 400) {
@@ -231,14 +227,18 @@ async function authorizedHeaders(
   server: McpServerDefinition,
   request: Request,
   correlationId: string,
+  signal: AbortSignal,
   invocation: ManagedMcpInvocationContext | undefined,
 ): Promise<Headers> {
   const transport = server.transport;
   if (transport.kind !== "remote") throw new ManagedMcpError("not-admitted");
-  const headers = remoteHeaders(options, server, transport, request, correlationId);
+  const secrets = await requireConnectionSecrets(options, server, correlationId, signal);
+  requireRequestAuthority(signal);
+  const headers = remoteHeaders(transport, request, secrets);
   if (transport.oauth !== undefined) {
     if (options.authorization === undefined) throw new ManagedMcpError("not-admitted");
     const token = await options.authorization.token(server, correlationId);
+    currentGeneration(options, server, correlationId);
     invocation?.observeCredential?.(token);
     headers.set("Authorization", `Bearer ${token}`);
   }
@@ -376,15 +376,30 @@ function admitMetadata(connection: ExternalMcpConnection, secrets: readonly stri
   if (redactContent(metadata, "preserve", secrets) === metadata) return;
   throw new ManagedMcpError("not-admitted");
 }
-function guardedConnection(
+
+async function requireConnectionSecrets(
+  options: Options,
+  server: McpServerDefinition,
+  correlationId: string,
+  signal: AbortSignal,
+): Promise<ReadonlyMap<string, string>> {
+  try {
+    return await options.settings.admitConnectionSecrets(server, correlationId, signal);
+  } catch {
+    throw new ManagedMcpError("not-admitted");
+  }
+}
+
+async function guardedConnection(
   options: Options,
   server: McpServerDefinition,
   signal: AbortSignal,
   connection: ExternalMcpConnection,
   health: ConnectionHealth,
   correlationId: string,
-): ExternalMcpConnection {
-  const values = options.settings.connectionSecrets(server, correlationId);
+): Promise<ExternalMcpConnection> {
+  const values = await requireConnectionSecrets(options, server, correlationId, signal);
+  if (signal.aborted || connection.signal.aborted) throw new ManagedMcpError("closed");
   const secrets = [...values.values(), ...oauthCredentials(options, server)];
   admitMetadata(connection, secrets);
   // OAuth refreshes keep the connection alive, so the current tokens join the floor each time.
@@ -538,9 +553,7 @@ async function openConnection(
     serverDigest: createHash("sha256").update(server.name).digest("hex"),
   });
   try {
-    currentGeneration(options, server, correlationId);
-    if (signal.aborted || client.signal.aborted) throw new ManagedMcpError("closed");
-    return guardedConnection(options, server, signal, client, health, correlationId);
+    return await guardedConnection(options, server, signal, client, health, correlationId);
   } catch (error) {
     // The failed handoff never installs an entry that can close this connection later.
     void client.close().catch(() => undefined);

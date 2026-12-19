@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import {
   inspectWindowsOwnerPrivateFiles,
+  inspectWindowsOwnerPrivateFilesAsync,
   windowsOwnerPrivateVerdict,
   type WindowsOwnerPrivateFacts,
   type WindowsOwnerPrivateInspection,
@@ -66,6 +67,30 @@ export function readOwnerPrivateFile(path: string, maxBytes: number): Buffer | u
   return ownerPrivateReaderFor([path]).read(path, maxBytes);
 }
 
+/** A cancellable Windows inspection for callers that can await the registry decision. */
+export async function readOwnerPrivateFileAsync(
+  path: string,
+  maxBytes: number,
+  signal: AbortSignal,
+): Promise<Buffer | undefined> {
+  signal.throwIfAborted();
+  if (process.platform !== "win32") return readOwnerPrivateFile(path, maxBytes);
+  assertOwnerPrivateHostPath(path, "win32");
+  if (probeRegularFile(path) === undefined) return undefined;
+  const inspection = await inspectWindowsOwnerPrivateFilesAsync(
+    [path],
+    { securityLogSink: processServerLogSinkFor(UNKNOWN_CORRELATION_ID) },
+    signal,
+  ).catch(() => {
+    signal.throwIfAborted();
+    throw new OwnerPrivateFileRefused("not-owner-private");
+  });
+  signal.throwIfAborted();
+  return readChecked(path, maxBytes, () => (descriptor) => {
+    requireWindowsOwnerPrivate(descriptor, inspection, inspection.files[0]);
+  });
+}
+
 /**
  * A reader for `paths`. On Windows the existing ones are inspected by one process on first read,
  * and a path outside the set is refused rather than inspected late; POSIX checks each descriptor.
@@ -87,14 +112,19 @@ export function ownerPrivateReaderFor(
   };
 }
 
+function probeRegularFile(path: string): Stats | undefined {
+  const probe = lstatSync(path, { throwIfNoEntry: false });
+  if (probe === undefined) return undefined;
+  if (!probe.isFile()) throw new OwnerPrivateFileRefused("not-regular-file");
+  return probe;
+}
+
 function readChecked(
   path: string,
   maxBytes: number,
   check: (path: string) => OwnerPrivateCheck,
 ): Buffer | undefined {
-  const probe = lstatSync(path, { throwIfNoEntry: false });
-  if (probe === undefined) return undefined;
-  if (!probe.isFile()) throw new OwnerPrivateFileRefused("not-regular-file");
+  if (probeRegularFile(path) === undefined) return undefined;
   const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     return readCheckedDescriptor(descriptor, maxBytes, check(path));
@@ -120,23 +150,29 @@ function windowsCheck(
       isWindowsLocalDriveFilePath(path) && lstatSync(path, { throwIfNoEntry: false })?.isFile(),
   );
   let inspection: WindowsOwnerPrivateInspection | undefined;
-  const factsFor = (path: string): WindowsOwnerPrivateFacts => {
-    const index = existing.indexOf(path);
-    if (index < 0) return { kind: "unavailable" };
-    inspection ??= inspectOrRefuse(existing, inspect);
-    return inspection.files[index] ?? { kind: "unavailable" };
-  };
   return (path) => (descriptor) => {
-    const facts = factsFor(path);
-    const opened = fstatSync(descriptor, { bigint: true });
-    const principal = inspection?.principal;
-    if (principal === undefined) throw new OwnerPrivateFileRefused("not-owner-private");
-    const verdict = windowsOwnerPrivateVerdict(facts, principal, opened);
-    if (verdict.kind === "owner-private") return;
-    throw new OwnerPrivateFileRefused(
-      verdict.reason === "not-regular-file" ? "not-regular-file" : "not-owner-private",
-    );
+    const index = existing.indexOf(path);
+    if (index < 0) throw new OwnerPrivateFileRefused("not-owner-private");
+    inspection ??= inspectOrRefuse(existing, inspect);
+    requireWindowsOwnerPrivate(descriptor, inspection, inspection.files[index]);
   };
+}
+
+function requireWindowsOwnerPrivate(
+  descriptor: number,
+  inspection: WindowsOwnerPrivateInspection,
+  facts: WindowsOwnerPrivateFacts | undefined,
+): void {
+  const opened = fstatSync(descriptor, { bigint: true });
+  const verdict = windowsOwnerPrivateVerdict(
+    facts ?? { kind: "unavailable" },
+    inspection.principal,
+    opened,
+  );
+  if (verdict.kind === "owner-private") return;
+  throw new OwnerPrivateFileRefused(
+    verdict.reason === "not-regular-file" ? "not-regular-file" : "not-owner-private",
+  );
 }
 
 // An inspection that cannot run at all proves nothing: every file is refused (owner decision).

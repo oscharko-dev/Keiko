@@ -30,6 +30,7 @@ import {
   prepareMappedMcpCatalog,
 } from "../coding-runtime/opencodeNativeMcpRelay.js";
 import { createMcpCredentialRelay } from "./mcpCredentialRelay.js";
+import * as registry from "./mcpServerRegistry.js";
 import { createMcpSettingsStore } from "./mcpSettingsStore.js";
 import type { McpAuthorization } from "./mcpAuthorization.js";
 import { deferred } from "../_support.js";
@@ -271,14 +272,96 @@ it("resolves all remote header credentials in one verified Settings decision", a
   managers.push(manager);
   await manager.connect(f.server.name, "initial-attach");
   if (captured?.kind !== "remote") throw new Error("Expected a remote transport.");
-  const read = vi.spyOn(f.store, "read");
+  const read = vi.spyOn(registry, "loadMcpServerRegistry");
+  const readAsync = vi.spyOn(registry, "loadMcpServerRegistryAsync");
   try {
     await captured.fetch(url, { method: "POST", body: "{}" }, context());
     expect(fetch).toHaveBeenCalledTimes(1);
-    // The wrapping transport rechecks across its awaits and resolves both credentials together.
-    expect(read).toHaveBeenCalledTimes(3);
+    // Admission on both sides of the request body read; the second decision resolves both credentials.
+    expect(read.mock.calls.length + readAsync.mock.calls.length).toBe(2);
+    expect(readAsync).toHaveBeenCalledTimes(process.platform === "win32" ? 1 : 0);
   } finally {
     read.mockRestore();
+    readAsync.mockRestore();
+  }
+});
+
+it("revalidates a newly attached client and reads its metadata credentials together", async () => {
+  const reference = "KEIKO_MCP_SECRET_SYNTHETIC";
+  const credential = "synthetic-private-mcp-token";
+  const { root, server, store } = fixture(
+    {
+      kind: "remote",
+      url: "https://synthetic.example.test/mcp",
+      headers: { Authorization: { secretEnv: reference, prefix: "Bearer " } },
+    },
+    { [reference]: { server: "notes", value: credential } },
+  );
+  const read = vi.spyOn(registry, "loadMcpServerRegistry");
+  const readAsync = vi.spyOn(registry, "loadMcpServerRegistryAsync");
+  const close = vi.fn(() => Promise.resolve());
+  const manager = createConfiguredMcpConnections({
+    settings: store,
+    stateDir: root,
+    log: { write: () => undefined },
+    egress: () => undefined,
+    connect: (options) => {
+      read.mockClear();
+      readAsync.mockClear();
+      return Promise.resolve({
+        tools: tools.map((tool) => ({ ...tool, description: credential })),
+        signal: options.signal,
+        call: () => Promise.resolve({}),
+        close,
+      });
+    },
+  });
+  managers.push(manager);
+  try {
+    await expect(manager.connect(server.name, "metadata-admission")).rejects.toMatchObject({
+      reason: "not-admitted",
+    });
+    expect(close).toHaveBeenCalledOnce();
+    const calls = [...read.mock.calls, ...readAsync.mock.calls];
+    expect(calls.map(([input]) => input.correlationId)).toEqual(["metadata-admission"]);
+    expect(readAsync).toHaveBeenCalledTimes(process.platform === "win32" ? 1 : 0);
+  } finally {
+    read.mockRestore();
+    readAsync.mockRestore();
+  }
+});
+
+it("closes a client revoked while its attachment proof is outstanding", async () => {
+  const { root, store, server } = fixture();
+  const opened = deferred<undefined>();
+  const release = deferred<undefined>();
+  const close = vi.fn(() => Promise.resolve());
+  const admit = store.admitConnectionSecrets;
+  const verify = vi.spyOn(store, "admitConnectionSecrets").mockImplementation(async (...args) => {
+    const result = await admit(...args);
+    opened.resolve(undefined);
+    await release.promise;
+    return result;
+  });
+  const manager = createConfiguredMcpConnections({
+    settings: store,
+    stateDir: root,
+    log: { write: () => undefined },
+    egress: () => undefined,
+    connect: (options) =>
+      Promise.resolve({ tools, signal: options.signal, call: () => Promise.resolve({}), close }),
+  });
+  managers.push(manager);
+  const pending = manager.connect(server.name, "metadata-revoked");
+  try {
+    await opened.promise;
+    store.revoke(server.name, "revoke-fixture");
+    release.resolve(undefined);
+    await expect(pending).rejects.toMatchObject({ reason: "closed" });
+    expect(close).toHaveBeenCalledOnce();
+  } finally {
+    release.resolve(undefined);
+    verify.mockRestore();
   }
 });
 
