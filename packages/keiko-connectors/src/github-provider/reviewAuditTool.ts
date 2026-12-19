@@ -305,12 +305,12 @@ interface Unconnected {
   readonly facts?: CatalogJsonObject;
 }
 
-/** The connection, repository and page a call names, or why it names none. */
 function auditPageNumber(value: unknown): number | undefined {
   const page = value === undefined ? 1 : positive(value);
   return page !== undefined && page <= PAGE_MAX ? page : undefined;
 }
 
+/** The connection, repository and page a call names, or why it names none. */
 function connect<Context extends ManagedMcpInvocationContext>(
   options: GitHubReviewAuditOptions<Context>,
   requested: CatalogJsonObject,
