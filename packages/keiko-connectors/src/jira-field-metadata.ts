@@ -247,6 +247,7 @@ function metadataField(value: unknown): JiraFieldMetadata | undefined {
     return undefined;
   return metadataFieldDetails(raw.fieldId, raw.name, raw.required, raw);
 }
+export const EPIC_LINK_FIELD_TYPE = "com.pyxis.greenhopper.jira:gh-epic-link";
 function metadataFieldDetails(
   id: string,
   name: string,
@@ -269,6 +270,7 @@ function metadataFieldDetails(
     hasDefaultValue: raw.hasDefaultValue === true,
     ...definition,
     ...(schemaType === undefined ? {} : { schemaType }),
+    ...(schema.custom === EPIC_LINK_FIELD_TYPE ? { epicLink: true as const } : {}),
     richText:
       id === "description" || id === "environment" || schema.custom === `${CUSTOM_PREFIX}textarea`,
     operations: supportedOperations(id, definition.kind, operations),

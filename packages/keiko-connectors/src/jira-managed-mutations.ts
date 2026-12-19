@@ -649,6 +649,7 @@ const ISSUE_KEY_VALUE = /^[A-Z][A-Z0-9_]{0,63}-\d{1,12}$/u;
  * string field holds text however much it reads like a key, such as a requirement id.
  */
 function pointsAtIssue(value: unknown, field: JiraFieldMetadata | undefined): boolean {
+  if (field?.epicLink) return true;
   if (field?.kind === "text" || field?.schemaType === "string") return false;
   if (typeof value === "string") return ISSUE_KEY_VALUE.test(value);
   const key = asRecord(value)?.key;

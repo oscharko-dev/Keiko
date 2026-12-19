@@ -34,6 +34,10 @@ const BASE_FIELDS = [
   field("issuetype", "issuetype", true),
   field("summary", "string", true),
   PARENT,
+  {
+    ...field("customfield_10001", "any"),
+    schema: { type: "any", custom: "com.pyxis.greenhopper.jira:gh-epic-link" },
+  },
   LINKS_FIELD,
 ];
 
@@ -459,7 +463,11 @@ describe("executeJiraDraftItem", () => {
   });
 
   it("reconciles by exact summary when the create screen has no labels field", async () => {
-    const existing: StoredIssue = { key: "SYN-1", id: "10001", fields: { summary: "Item a" } };
+    const existing: StoredIssue = {
+      key: "SYN-1",
+      id: "10001",
+      fields: { summary: "Item a", description: null },
+    };
     const near: StoredIssue = { key: "SYN-2", id: "10002", fields: { summary: "Item a (copy)" } };
     const jira = syntheticJira({ labels: false, existing: [existing, near] });
     await expect(runItem(jira, draft([item("a")]), 0)).resolves.toEqual({
@@ -529,7 +537,11 @@ function writes(jira: ReturnType<typeof syntheticJira>): number {
   return jira.http.mock.calls.filter(([request]) => request.method !== "GET").length;
 }
 function stored(index: number, summary: string): StoredIssue {
-  return { key: `SYN-${String(index + 1)}`, id: String(10001 + index), fields: { summary } };
+  return {
+    key: `SYN-${String(index + 1)}`,
+    id: String(10001 + index),
+    fields: { summary, description: null },
+  };
 }
 /** Issues whose summary contains the item's, as Jira's text match returns them before the exact one. */
 function nearMatches(count: number): StoredIssue[] {
@@ -551,7 +563,7 @@ describe("a reconciled item is complete only with its requested links (review)",
   const existing = (issuelinks: unknown): StoredIssue => ({
     key: "SYN-1",
     id: "10001",
-    fields: { summary: "Item a", issuelinks },
+    fields: { summary: "Item a", description: null, issuelinks },
   });
   const linked = item("a", { links: [LINK("SYN-7"), LINK("SYN-8"), LINK("SYN-9")] });
 
@@ -613,7 +625,9 @@ describe("a reconciled item is complete only with its requested links (review)",
                 startAt: 0,
                 maxResults: 50,
                 total: 1,
-                issues: [{ key: "SYN-1", id: "10001", fields: { summary: "Item a" } }],
+                issues: [
+                  { key: "SYN-1", id: "10001", fields: { summary: "Item a", description: null } },
+                ],
               }
             : {
                 values: BASE_FIELDS,
@@ -1222,6 +1236,105 @@ describe("a draft item's identity binds its relation scope", () => {
       receipt: { issueKey: "SYN-1" },
     });
   });
+
+  it.each([true, false])(
+    "requires a returned blank description before reusing an empty draft (labels: %s)",
+    async (labels) => {
+      const empty = draft([item("empty", { fields: { summary: "Milestone" } })]);
+      const fields: Record<string, unknown> = {
+        summary: "Milestone",
+        ...(labels ? { labels: [empty.items[0]?.identity] } : {}),
+      };
+      const jira = syntheticJira({
+        labels,
+        description: true,
+        existing: [{ key: "SYN-7", id: "10007", fields }],
+      });
+      expect(await runItem(jira, empty, 0)).toMatchObject({ ok: false });
+      expect(writes(jira)).toBe(0);
+      fields.description = null;
+      expect(await runItem(jira, empty, 0)).toMatchObject({
+        ok: true,
+        receipt: { issueKey: "SYN-7", issueId: "10007" },
+      });
+      expect(writes(jira)).toBe(0);
+    },
+  );
+
+  it("keeps a shifted sibling with an omitted description from authorizing a create", async () => {
+    const jira = syntheticJira({ labels: true, description: true });
+    const first = item("first", { fields: { summary: "Milestone" } });
+    const last = item("last", { fields: { summary: "Milestone" } });
+    await runItem(jira, draft([first, last]), 1);
+    const issue = jira.issues[0];
+    if (!issue) throw new Error("Missing sibling");
+    delete issue.fields.description;
+    expect(await runItem(jira, draft([last]), 0)).toMatchObject({ ok: false });
+    expect(writes(jira)).toBe(1);
+  });
+
+  it.each(["SYN-90", { key: "SYN-90" }, { id: "10090" }])(
+    "requires the explicit draft relation for a direct parent %j",
+    (parent) => {
+      const fields = { summary: "Milestone", parent };
+      expect(parseJiraDraft({ items: [item("child", { fields })] })).toBeUndefined();
+    },
+  );
+
+  it.each([true, false])(
+    "does not reuse a root for an issue-valued custom field (labels: %s)",
+    async (labels) => {
+      const jira = syntheticJira({ labels });
+      const root = draft([item("root", { fields: { summary: "Milestone" } })]);
+      await runItem(jira, root, 0);
+      const fields = { summary: "Milestone", customfield_10001: "SYN-90" };
+      const child = draft([item("child", { fields })]);
+      const result = await runItem(jira, child, 0);
+      if (labels) expect(result).toMatchObject({ ok: false, reason: "conflict" });
+      else expect(result).toMatchObject({ ok: true, receipt: { issueKey: "SYN-2" } });
+      expect(writes(jira)).toBe(labels ? 1 : 2);
+    },
+  );
+
+  it.each([true, false])(
+    "separates a root from a stored Epic Link on the create screen (labels: %s)",
+    async (labels) => {
+      const jira = syntheticJira({ labels });
+      const fields = { summary: "Milestone" };
+      const child = item("child", {
+        fields,
+        parent: { fieldId: "customfield_10001", issueKey: "SYN-90" },
+      });
+      expect(await runItem(jira, draft([child]), 0)).toMatchObject({ ok: true });
+      const root = draft([item("root", { fields })]);
+      expect(await runItem(jira, root, 0)).toMatchObject({
+        ok: true,
+        receipt: { issueKey: "SYN-2" },
+      });
+      expect(writes(jira)).toBe(2);
+      const searches = jira.http.mock.calls.filter(([req]) => req.url.includes("/search?"));
+      expect(new URL(searches.at(-1)?.[0].url ?? "").searchParams.get("fields")).toContain(
+        "customfield_10001",
+      );
+    },
+  );
+
+  it.each([true, false])(
+    "creates and recovers a literal Epic Link without losing the relation (labels: %s)",
+    async (labels) => {
+      const jira = syntheticJira({ labels });
+      const fields = { summary: "Milestone", customfield_10001: "SYN-90" };
+      const child = draft([item("child", { fields })]);
+      for (const attempt of [1, 2]) {
+        expect(await runItem(jira, child, 0), String(attempt)).toMatchObject({
+          ok: true,
+          receipt: { issueKey: "SYN-1" },
+        });
+      }
+      expect(jira.issues[0]?.fields.customfield_10001).toBe("SYN-90");
+      expect(writes(jira)).toBe(1);
+    },
+  );
 
   it("checks a pre-upgrade label against the stored description before reusing its key", async () => {
     const previous = draft([item("old", { fields: { summary: "Milestone" } })]).items[0];

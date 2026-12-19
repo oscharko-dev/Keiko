@@ -1722,7 +1722,7 @@ function twinFixture(found: readonly { key: string; id: string }[]): {
           total: found.length,
           issues: found.map((issue) => ({
             ...issue,
-            fields: { summary: "[LH-019] Nachreichung" },
+            fields: { summary: "[LH-019] Nachreichung", description: null },
           })),
         }),
       );

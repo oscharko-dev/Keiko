@@ -178,7 +178,8 @@ function itemFields(
   if (!routed.ok) return undefined;
   const { fields } = routed;
   const summary = fields.summary;
-  return (parent !== null && Object.hasOwn(fields, parent.fieldId)) ||
+  return Object.hasOwn(fields, "parent") ||
+    (parent !== null && Object.hasOwn(fields, parent.fieldId)) ||
     typeof summary !== "string" ||
     summary.trim().length === 0
     ? undefined
@@ -612,14 +613,18 @@ function identityQuery(item: JiraDraftItem, label: string | undefined, issueKey?
   const phrase = '"' + normalizedSummary(item.fields) + '"';
   return `${scope} AND summary ~ ${jqlString(phrase)}`;
 }
+interface SearchItem extends JiraDraftItem {
+  readonly parentFields: readonly string[];
+}
+
 function searchCandidates(
   request: JiraMutationRequest,
-  item: JiraDraftItem,
+  item: SearchItem,
   label: string | undefined,
   includeLabels = false,
   issueKey?: string,
 ): Promise<Candidates> {
-  const fields = ["summary", "description", item.parent?.fieldId ?? "parent"];
+  const fields = ["summary", "description", ...item.parentFields];
   if (label !== undefined || includeLabels) fields.push("labels");
   if (includeLabels) fields.push("issuelinks");
   return collectCandidates(
@@ -638,14 +643,40 @@ function issueKeyOf(value: unknown): string | undefined {
   const key = asRecord(value)?.key;
   return typeof key === "string" ? key : undefined;
 }
+function compareParent(stored: unknown, expected: unknown): "same" | "different" | "unknown" {
+  if (stored === undefined || stored === null)
+    return expected === undefined || expected === null ? "same" : "unknown";
+  const actual = issueKeyOf(stored);
+  if (!isSafeAtlassianIdentifier(actual)) return "unknown";
+  if (expected === undefined || expected === null) return "different";
+  const key = issueKeyOf(expected);
+  if (!isSafeAtlassianIdentifier(key)) return "unknown";
+  return key === actual ? "same" : "different";
+}
+
+function parentScope(
+  fields: Readonly<Record<string, unknown>>,
+  item: SearchItem,
+  parentKey: string | undefined,
+): "same" | "different" | "unknown" {
+  if (item.parent && parentKey === undefined) return "unknown";
+  for (const id of item.parentFields) {
+    const expected = item.parent?.fieldId === id ? parentKey : item.fields[id];
+    const comparison = compareParent(fields[id], expected);
+    if (comparison !== "same") return comparison;
+  }
+  return "same";
+}
+
 function sameIssueScope(
   fields: Readonly<Record<string, unknown>>,
-  item: JiraDraftItem,
+  item: SearchItem,
   parentKey: string | undefined,
 ): boolean {
-  if (normalizedSummary(fields) !== normalizedSummary(item.fields)) return false;
-  if (item.parent === undefined) return fields.parent === undefined || fields.parent === null;
-  return parentKey !== undefined && issueKeyOf(fields[item.parent.fieldId]) === parentKey;
+  return (
+    normalizedSummary(fields) === normalizedSummary(item.fields) &&
+    parentScope(fields, item, parentKey) === "same"
+  );
 }
 interface FoundIssue {
   readonly key: string;
@@ -674,12 +705,12 @@ function candidatesOf(issues: readonly unknown[]): readonly Candidate[] | undefi
 /** A search hit alone cannot establish which work the issue holds. */
 function matchesStoredWork(
   candidate: Candidate,
-  item: JiraDraftItem,
+  item: SearchItem,
   parentKey: string | undefined,
 ): boolean {
   const { fields } = candidate;
   if (!sameIssueScope(fields, item, parentKey)) return false;
-  const stored = fields.description ?? "";
+  const stored = fields.description === null ? "" : fields.description;
   if (typeof stored !== "string") return false;
   const text = stored.replaceAll("\r\n", "\n");
   return matchesTracedDescription(text, draftDescription(item));
@@ -816,7 +847,7 @@ export type JiraDraftReconciliation =
     };
 function reconcileCandidates(
   candidates: readonly Candidate[],
-  item: JiraDraftItem,
+  item: SearchItem,
   parentKey: string | undefined,
   labelled: boolean,
 ): JiraDraftReconciliation {
@@ -837,18 +868,13 @@ function reconcileCandidates(
  * positively distinct work may be ignored. Incomplete evidence remains a conflict. */
 function differentLegacyWork(
   candidate: Candidate,
-  item: JiraDraftItem,
+  item: SearchItem,
   parentKey: string | undefined,
 ): boolean {
   const { fields } = candidate;
   if (normalizedSummary(fields) !== normalizedSummary(item.fields)) return false;
-  if (item.parent === undefined && isSafeAtlassianIdentifier(issueKeyOf(fields.parent)))
-    return true;
-  if (item.parent !== undefined) {
-    const parent = issueKeyOf(fields[item.parent.fieldId]);
-    if (parent === undefined || parentKey === undefined) return false;
-    if (parent !== parentKey) return true;
-  }
+  const relation = parentScope(fields, item, parentKey);
+  if (relation !== "same") return relation === "different";
   return (
     (fields.description === null || typeof fields.description === "string") &&
     !matchesStoredWork(candidate, item, parentKey)
@@ -857,7 +883,7 @@ function differentLegacyWork(
 
 function distinctWork(
   candidate: Candidate,
-  item: JiraDraftItem,
+  item: SearchItem,
   parentKey: string | undefined,
 ): boolean {
   const labels = candidate.fields.labels;
@@ -873,7 +899,7 @@ function distinctWork(
  * keys are ambiguous even when one was written before description-aware identities. */
 async function labelledCandidates(
   request: JiraMutationRequest,
-  item: JiraDraftItem,
+  item: SearchItem,
 ): Promise<Candidates> {
   const primary = await searchCandidates(request, item, item.identity);
   if (!primary.ok || item.previousIdentity === undefined) return primary;
@@ -1134,7 +1160,7 @@ function legacySelection(
 const IDENTITY_CONFLICT = { kind: "refused", attempt: { ok: false, reason: "conflict" } } as const;
 interface ReconciliationScope {
   readonly request: JiraMutationRequest;
-  readonly item: JiraDraftItem;
+  readonly item: SearchItem;
   readonly parentKey: string | undefined;
   readonly keys: ReadonlyMap<string, string>;
   readonly assigned: ReadonlySet<string>;
@@ -1195,6 +1221,15 @@ async function recoverSelection(
     (issue) => !direct.some(({ key, id }) => key === issue.key && id === issue.id),
   );
   const candidates = [...direct, ...additional];
+  if (
+    candidates.some(
+      ({ fields }) =>
+        sameIssueScope(fields, item, parentKey) &&
+        fields.description !== null &&
+        typeof fields.description !== "string",
+    )
+  )
+    return IDENTITY_CONFLICT;
   const group = siblingGroup(scope, candidates);
   const eligible = recoveryCandidates(item, group, candidates);
   if (eligible === undefined) return IDENTITY_CONFLICT;
@@ -1259,15 +1294,23 @@ async function settledIssue(
   return reconcileCandidates(found.candidates, item, parentKey, true);
 }
 
+function searchItem(item: JiraDraftItem, metadata: readonly JiraFieldMetadata[]): SearchItem {
+  const parentFields = new Set(["parent"]);
+  for (const field of metadata) if (field.epicLink) parentFields.add(field.id);
+  if (item.parent) parentFields.add(item.parent.fieldId);
+  return { ...item, parentFields: [...parentFields] };
+}
+
 /** Find exactly one matching issue before a draft, single or bulk create or recovery. */
 export async function reconcileJiraDraftItem(
   request: JiraMutationRequest,
-  item: JiraDraftItem,
+  draft: JiraDraftItem,
   metadata: readonly JiraFieldMetadata[],
   parentKey: string | undefined,
   keys: ReadonlyMap<string, string> = new Map(),
   mode: "approval" | "settled" | JiraDraftSettlement = "approval",
 ): Promise<JiraDraftReconciliation> {
+  const item = searchItem(draft, metadata);
   const assigned = new Set(keys.values());
   if (typeof mode === "object")
     return settledIssue({ request, item, parentKey, keys, assigned }, mode);
@@ -1297,7 +1340,7 @@ export async function reconcileJiraDraftItem(
 
 async function searchBySummary(
   request: JiraMutationRequest,
-  item: JiraDraftItem,
+  item: SearchItem,
   parentKey: string | undefined,
 ): Promise<JiraDraftReconciliation> {
   if (item.unlabelledTwin) return { kind: "refused", attempt: UNLABELLED_TWIN };

@@ -79,9 +79,11 @@ export function storedDraftFields(body: {
   update?: { issuelinks?: { add: Record<string, unknown> }[] };
 }): Record<string, unknown> {
   const links = body.update?.issuelinks;
-  if (links === undefined) return body.fields;
+  // Jira's search projection returns an explicit null for an unpopulated description.
+  const fields = { description: null, ...body.fields };
+  if (links === undefined) return fields;
   return {
-    ...body.fields,
+    ...fields,
     issuelinks: links.map(({ add }, index) => ({ id: String(20000 + index), ...add })),
   };
 }
