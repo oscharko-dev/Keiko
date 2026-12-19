@@ -626,9 +626,20 @@ export const JIRA_DRAFT_SEARCH_PAGE_SIZE = 50;
 export const JIRA_DRAFT_SEARCH_PAGES_MAX = 10;
 type Candidates =
   | { readonly ok: true; readonly candidates: readonly Candidate[] }
-  | { readonly ok: false; readonly attempt: JiraMutationAttempt };
-function refusedSearch(reason: AtlassianConnectorWriteFailureReason): Candidates {
-  return { ok: false, attempt: { ok: false, reason } };
+  | {
+      readonly ok: false;
+      readonly attempt: JiraMutationAttempt;
+      readonly firstPageUnavailable: boolean;
+    };
+function refusedSearch(
+  reason: AtlassianConnectorWriteFailureReason,
+  firstPage = false,
+): Candidates {
+  return {
+    ok: false,
+    attempt: { ok: false, reason },
+    firstPageUnavailable: firstPage && reason === "unavailable",
+  };
 }
 function count(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
@@ -695,7 +706,7 @@ async function collectCandidates(
   const params = new URLSearchParams(base);
   params.set("startAt", String(startAt));
   const response = await request(`search?${params.toString()}`, "GET");
-  if (!response.ok) return refusedSearch(response.reason);
+  if (!response.ok) return refusedSearch(response.reason, startAt === 0);
   const issues = asArray(response.body?.issues);
   const page =
     issues === undefined ? undefined : readSearchPage(response.body, startAt, issues.length);
@@ -724,7 +735,11 @@ const UNLABELLED_TWIN: JiraMutationAttempt = {
 export type JiraDraftReconciliation =
   | { readonly kind: "absent" }
   | { readonly kind: "existing"; readonly attempt: JiraMutationAttempt }
-  | { readonly kind: "refused"; readonly attempt: JiraMutationAttempt };
+  | {
+      readonly kind: "refused";
+      readonly attempt: JiraMutationAttempt;
+      readonly initialLookupUnavailable?: boolean;
+    };
 function reconcileCandidates(
   candidates: readonly Candidate[],
   item: JiraDraftItem,
@@ -786,17 +801,15 @@ function distinctWork(
 async function labelledCandidates(
   request: JiraMutationRequest,
   item: JiraDraftItem,
-  labels: readonly string[],
-  collected: readonly Candidate[] = [],
 ): Promise<Candidates> {
-  const [label, ...rest] = labels;
-  if (label === undefined) return { ok: true, candidates: collected };
-  const page = await searchCandidates(request, item, label);
-  if (!page.ok) return page;
-  const additional = page.candidates.filter(
-    (issue) => !collected.some(({ key, id }) => key === issue.key && id === issue.id),
+  const primary = await searchCandidates(request, item, item.identity);
+  if (!primary.ok || item.previousIdentity === undefined) return primary;
+  const previous = await searchCandidates(request, item, item.previousIdentity);
+  if (!previous.ok) return { ...previous, firstPageUnavailable: false };
+  const additional = previous.candidates.filter(
+    (issue) => !primary.candidates.some(({ key, id }) => key === issue.key && id === issue.id),
   );
-  return labelledCandidates(request, item, rest, [...collected, ...additional]);
+  return { ok: true, candidates: [...primary.candidates, ...additional] };
 }
 
 /** Only the old writer left a single draft label without a generation marker. */
@@ -913,11 +926,13 @@ export async function reconcileJiraDraftItem(
   keys: ReadonlyMap<string, string> = new Map(),
 ): Promise<JiraDraftReconciliation> {
   if (!labelsWritable(metadata)) return searchBySummary(request, item, parentKey);
-  const labels = [item.identity, item.previousIdentity].filter(
-    (value): value is string => value !== undefined,
-  );
-  const found = await labelledCandidates(request, item, labels);
-  if (!found.ok) return { kind: "refused", attempt: found.attempt };
+  const found = await labelledCandidates(request, item);
+  if (!found.ok)
+    return {
+      kind: "refused",
+      attempt: found.attempt,
+      initialLookupUnavailable: found.firstPageUnavailable,
+    };
   const matches = found.candidates.filter((issue) => !distinctWork(issue, item, parentKey));
   if (
     matches.some(

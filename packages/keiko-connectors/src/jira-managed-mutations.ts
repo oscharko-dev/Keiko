@@ -716,8 +716,8 @@ const UNIDENTIFIED: DraftTwin = { kind: "new", item: undefined };
  * of creating it a second time (S19, Qwen: jira.create first, then a draft of the same epic). Only a
  * create that hangs from nothing can be such a twin: one with links, or with a field that points at
  * another issue (a parent or epic link), never is, and neither is a create on a screen without
- * labels, where no identity label exists. Several matches refuse it too; a search that cannot be
- * completed leaves the create unmarked.
+ * labels, where no identity label exists. Only an unavailable initial lookup permits an
+ * unmarked create. Incomplete evidence after the search begins stops both create paths.
  */
 async function draftTwin(
   request: JiraMutationRequest,
@@ -728,12 +728,11 @@ async function draftTwin(
   if (item === undefined) return UNIDENTIFIED;
   const found = await reconcileJiraDraftItem(request, item, metadata, undefined);
   if (found.kind === "absent") return { kind: "new", item };
-  if (found.kind === "refused" && !found.attempt.ok && found.attempt.reason === "conflict")
-    return { kind: "repeat", attempt: ambiguousTwinRefusal() };
+  if (found.kind === "refused" && found.initialLookupUnavailable === true) return UNIDENTIFIED;
   const receipt = found.kind === "existing" && found.attempt.ok ? found.attempt.receipt : undefined;
   const issueKey = receipt?.issueKey;
   return issueKey === undefined
-    ? UNIDENTIFIED
+    ? { kind: "repeat", attempt: ambiguousTwinRefusal() }
     : { kind: "repeat", attempt: existingTwinRefusal({ ...receipt, issueKey }) };
 }
 interface CreateRequest {

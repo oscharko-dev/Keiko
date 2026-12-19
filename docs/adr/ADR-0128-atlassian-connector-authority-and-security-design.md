@@ -1793,8 +1793,10 @@ of the same item reconciles to the issue instead of creating it a second time (2
 created the epic with `jira.create`, then put it in a draft that created it again); a repeated
 `jira.create` of it is refused the same way. A create with a parent, an epic link or links never
 carries the label and never matches. Several matches refuse the create as `conflict` before any write
-(an earlier run already made duplicates; creating another would add to them), and a search that cannot
-be completed (a candidate set that cannot be read completely) leaves the create unmarked. The identity
+and an incomplete candidate set stops both standalone and native bulk creation. Only a
+failure to obtain the initial identity response leaves a standalone or bulk create unmarked.
+Once a response arrives, a malformed page, an exhausted search window or an unavailable
+follow-up lookup cannot clear a possible match. The identity
 label is appended only to a valid `labels` array; a malformed `labels` value is left as given so field
 validation refuses it, never replaced by the identity alone. A draft that Jira
 refused only in part carries `JIRA_DRAFT_PARTLY_REJECTED_GUIDANCE` instead of the single-write "nothing
