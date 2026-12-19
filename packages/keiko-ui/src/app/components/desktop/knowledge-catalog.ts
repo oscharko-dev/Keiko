@@ -273,6 +273,19 @@ function discardKnowledgeCatalogCache(): void {
   pendingLoad = undefined;
 }
 
+/**
+ * A person acted on a pod's state where the catalog cannot see it (Use in chat from the Knowledge
+ * Pods page, right after a run): the next chat must not reuse a cached answer that still names the
+ * old state ("indexing"). The TTL cache and any load already in flight are dropped (that load may
+ * have been answered before the run ended); the last good snapshot still seeds the picker, and a
+ * mounting chat re-reads at once.
+ */
+export function markKnowledgeCatalogStale(): void {
+  cacheEpoch += 1;
+  cachedSnapshot = undefined;
+  pendingLoad = undefined;
+}
+
 export function clearKnowledgeCatalogCacheForTests(): void {
   discardKnowledgeCatalogCache();
 }

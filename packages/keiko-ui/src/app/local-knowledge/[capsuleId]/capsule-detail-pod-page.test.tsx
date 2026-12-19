@@ -1,0 +1,488 @@
+// The pod page (design-system/knowledge-pods.html#pod): a header with the mark, name, state, Use in
+// chat, a quiet Delete through the shared dialog and ⋯; the Documents step; the amber partly-read
+// hint; and ONE Technical details disclosure, closed by default, that still reaches every function
+// (#reachable).
+
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import type {
+  CapsuleHealth,
+  KnowledgeCapsule,
+  KnowledgeCapsuleId,
+} from "@oscharko-dev/keiko-contracts";
+import type { CapsuleDetail as CapsuleDetailData } from "@/lib/local-knowledge-api";
+import { LOCAL_KNOWLEDGE_USE_IN_CHAT_EVENT } from "../connector-drag";
+import { CapsuleDetail, sourceTitle } from "./capsule-detail";
+
+const connectCapsuleSourceMock = vi.fn();
+
+vi.mock("@/lib/local-knowledge-api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/local-knowledge-api")>();
+  return {
+    ...actual,
+    connectCapsuleSource: (
+      ...args: Parameters<typeof actual.connectCapsuleSource>
+    ): ReturnType<typeof actual.connectCapsuleSource> =>
+      connectCapsuleSourceMock(...args) as ReturnType<typeof actual.connectCapsuleSource>,
+  };
+});
+
+vi.mock("@/lib/native-file-dialog", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/native-file-dialog")>();
+  return {
+    ...actual,
+    nativeFileDialogSupported: vi.fn((): Promise<boolean> => Promise.resolve(false)),
+  };
+});
+
+vi.mock("next/link", () => ({
+  default: ({ href, children }: { href: string; children: React.ReactNode }): React.ReactNode => (
+    <a href={href}>{children}</a>
+  ),
+}));
+
+vi.mock("next/navigation", () => ({
+  useSearchParams: (): URLSearchParams => new URLSearchParams("capsuleId=cap-test-1"),
+  useRouter: (): { push: () => void; replace: () => void } => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: (): string => "/local-knowledge/capsule",
+}));
+
+const ID = "cap-test-1" as KnowledgeCapsuleId;
+
+const CAPSULE = {
+  id: ID,
+  displayName: "Fresh Pod",
+  tags: [],
+  sourceIds: [],
+  retrievalEffort: "default",
+  outputMode: "snippets",
+  answerGroundingPolicy: "require-citations",
+  embeddingModelIdentity: {
+    provider: "openai",
+    modelId: "m",
+    vectorDimensions: 8,
+    vectorMetric: "cosine",
+  },
+  lifecycleState: "draft",
+  storageReference: "capsules/cap-test-1",
+  createdAt: 1,
+  updatedAt: 1,
+} as unknown as KnowledgeCapsule;
+
+const HEALTH = {
+  capsuleId: ID,
+  sourceIds: [],
+  lifecycleState: "draft",
+  storageSizeBytes: 0,
+  documentCount: 0,
+  chunkCount: 0,
+  vectorCount: 0,
+  embeddingIdentity: CAPSULE.embeddingModelIdentity,
+  vectorCompatible: true,
+  embeddingCompatibility: {
+    status: "compatible",
+    reason: "current-model-matches-pinned",
+    pinnedModelId: "m",
+    pinnedProvider: "openai",
+    pinnedVectorDimensions: 8,
+    pinnedVectorMetric: "cosine",
+    currentModelId: "m",
+    currentProvider: "openai-compatible:test",
+    message: "The pinned embedding model is configured for embeddings.",
+  },
+  failedDocuments: 0,
+  skippedDocuments: 0,
+  unsupportedDocuments: 0,
+  unsupportedGuidanceCodes: [],
+  staleReasons: [],
+} as unknown as CapsuleHealth;
+
+const EMPTY_POD: CapsuleDetailData = {
+  capsule: CAPSULE,
+  health: HEALTH,
+  sources: [],
+  parserDiagnostics: [],
+  indexingJobs: [],
+};
+
+const CONNECTED_POD: CapsuleDetailData = {
+  ...EMPTY_POD,
+  sources: [
+    {
+      sourceId: "src-1",
+      displayName: "Docs",
+      scope: { kind: "folder", rootPath: "/tmp/docs", recursive: true },
+      indexedCount: 0,
+      failedCount: 0,
+      skippedCount: 0,
+    },
+  ],
+};
+
+const PARTLY_READ: CapsuleDetailData = {
+  ...CONNECTED_POD,
+  capsule: { ...CAPSULE, lifecycleState: "ready" } as KnowledgeCapsule,
+  health: {
+    ...HEALTH,
+    lifecycleState: "ready",
+    documentCount: 3,
+    failedDocuments: 2,
+    chunkCount: 4,
+    vectorCount: 4,
+  } as CapsuleHealth,
+};
+
+const NO_SEARCH_MODEL: CapsuleDetailData = {
+  ...CONNECTED_POD,
+  health: {
+    ...HEALTH,
+    embeddingCompatibility: {
+      ...(HEALTH.embeddingCompatibility as object),
+      status: "unavailable",
+      reason: "no-current-embedding-model",
+    },
+  } as unknown as CapsuleHealth,
+};
+
+// One large document under way: the pod answers no questions until it is processed.
+const PROCESSING_ONE: CapsuleDetailData = {
+  ...CONNECTED_POD,
+  capsule: { ...CAPSULE, lifecycleState: "indexing" } as KnowledgeCapsule,
+  health: { ...HEALTH, lifecycleState: "indexing" } as CapsuleHealth,
+  indexingJobs: [
+    {
+      id: "job-1",
+      status: "running",
+      startedAt: 1,
+      totalDocuments: 1,
+      processedDocuments: 0,
+      failedDocuments: 0,
+      skippedDocuments: 0,
+    },
+  ] as unknown as CapsuleDetailData["indexingJobs"],
+};
+
+// Paused by the person: the server keeps the lifecycle "ready", but nothing is searchable yet.
+const PAUSED_POD: CapsuleDetailData = {
+  ...CONNECTED_POD,
+  capsule: { ...CAPSULE, lifecycleState: "ready" } as KnowledgeCapsule,
+  health: { ...HEALTH, lifecycleState: "ready" } as CapsuleHealth,
+  indexingJobs: [
+    {
+      id: "job-paused",
+      status: "cancelled",
+      startedAt: 1,
+      totalDocuments: 1,
+      processedDocuments: 0,
+      failedDocuments: 0,
+      skippedDocuments: 0,
+    },
+  ] as unknown as CapsuleDetailData["indexingJobs"],
+};
+
+function okAction(): Promise<{ ok: true; capsuleId: KnowledgeCapsuleId }> {
+  return Promise.resolve({ ok: true, capsuleId: ID });
+}
+
+async function technicalDetails(): Promise<HTMLDetailsElement> {
+  return (await screen.findByTestId("pod-technical-details")) as HTMLDetailsElement;
+}
+
+describe("CapsuleDetail — the pod page header", () => {
+  it("shows the name as the heading, the state as a word and Use in chat as the next step", async () => {
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(PARTLY_READ)} />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Fresh Pod" })).toBeVisible();
+    expect(screen.getByTestId("pod-page-state")).toHaveTextContent(/^Ready/u);
+    expect(screen.getByRole("button", { name: "Use in chat: Fresh Pod" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "More for Fresh Pod" })).toBeEnabled();
+  });
+
+  it("puts the pencil beside the name and Use in chat, Delete and more in one row", async () => {
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(PARTLY_READ)} />);
+    const use = await screen.findByRole("button", { name: "Use in chat: Fresh Pod" });
+    const rename = screen.getByRole("button", { name: /^Rename/u });
+    const remove = screen.getByRole("button", { name: "Delete Knowledge Pod Fresh Pod" });
+    const more = screen.getByRole("button", { name: "More for Fresh Pod" });
+    const row = use.parentElement;
+    expect(remove.parentElement).toBe(row);
+    expect(row).toContainElement(more);
+    for (const button of [use, remove]) expect(button).toHaveClass("lk-btn");
+    // Renaming is a quiet pencil on the name's line (knowledge-pods.html#pod), not a third button.
+    expect(screen.getByRole("heading", { level: 1 }).parentElement).toContainElement(rename);
+    expect(row).not.toContainElement(rename);
+    expect(rename).not.toHaveClass("lk-btn");
+  });
+
+  it("makes Use in chat the primary step only while the pod is ready", async () => {
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(PARTLY_READ)} />);
+    const use = await screen.findByRole("button", { name: "Use in chat: Fresh Pod" });
+    expect(use).toHaveClass("lk-btn-primary");
+    expect(use).not.toHaveAttribute("aria-disabled");
+    expect(use).not.toHaveAttribute("title");
+  });
+
+  it("makes Pause the one next step while the pod is processed, with no chat to open", async () => {
+    render(
+      <CapsuleDetail
+        fetchDetailImpl={() => Promise.resolve(PROCESSING_ONE)}
+        actionImpls={{ fetchCapsuleDetailImpl: () => Promise.resolve(PROCESSING_ONE) }}
+      />,
+    );
+    const pause = await screen.findByRole("button", { name: "Pause" });
+    const remove = screen.getByRole("button", { name: "Delete Knowledge Pod Fresh Pod" });
+    // The next step sits where Use in chat sits when ready, and Delete stays reachable.
+    expect(pause.parentElement).toBe(remove.parentElement);
+    expect(screen.queryByRole("button", { name: "Use in chat: Fresh Pod" })).toBeNull();
+    // One document under way reads "1 document", never "0 of 1 documents".
+    expect(screen.getByTestId("pod-page-state")).toHaveTextContent(/^Processing · 1 document$/u);
+    // The folder row says it is being processed and shows no stale "0 processed".
+    const folders = screen.getByRole("list", { name: "Knowledge Pod sources" });
+    expect(within(folders).getByTestId("pod-source-state")).toHaveTextContent("Being processed");
+    expect(within(folders).queryByText(/^\d+ processed$/u)).toBeNull();
+  });
+
+  it("offers Continue on a paused pod as the one next step, as the list row does", async () => {
+    const user = userEvent.setup();
+    const startIndexingImpl = vi.fn(okAction);
+    render(
+      <CapsuleDetail
+        fetchDetailImpl={() => Promise.resolve(PAUSED_POD)}
+        actionImpls={{ startIndexingImpl }}
+      />,
+    );
+    const resume = await screen.findByRole("button", { name: "Continue" });
+    expect(screen.getByTestId("pod-page-state")).toHaveTextContent(/^Paused/u);
+    expect(resume).toHaveClass("lk-btn-primary");
+    // A paused pod answers nothing, so there is no chat to open beside it.
+    expect(screen.queryByRole("button", { name: "Use in chat: Fresh Pod" })).toBeNull();
+    await user.click(resume);
+    expect(startIndexingImpl).toHaveBeenCalledWith(ID);
+  });
+
+  it("deletes through the shared delete dialog from the quiet header Delete", async () => {
+    const user = userEvent.setup();
+    const deleteCapsuleImpl = vi.fn(okAction);
+    const onDeleted = vi.fn();
+    render(
+      <CapsuleDetail
+        fetchDetailImpl={() => Promise.resolve(PARTLY_READ)}
+        actionImpls={{ deleteCapsuleImpl }}
+        onDeleted={onDeleted}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Delete Knowledge Pod Fresh Pod" }));
+    const dialog = screen.getByRole("alertdialog");
+    // One folder: the dialog names where the files stay (knowledge-pods.html#delete).
+    expect(within(dialog).getByText("Your files in tmp › docs stay untouched.")).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Delete pod" }));
+
+    await waitFor(() => expect(deleteCapsuleImpl).toHaveBeenCalledExactlyOnceWith(ID));
+    expect(onDeleted).toHaveBeenCalledOnce();
+  });
+});
+
+describe("CapsuleDetail — the documents' state follows the page's state", () => {
+  // Keiko closed mid-run: the job row still says running, the page says Interrupted, and the
+  // folder row once said "Processing" beside it.
+  it("does not call an interrupted run's folder Processing", async () => {
+    const interrupted: CapsuleDetailData = {
+      ...PROCESSING_ONE,
+      health: {
+        ...PROCESSING_ONE.health,
+        indexingRecovery: {
+          jobId: "job-1",
+          state: "resumable",
+          sourceCount: 1,
+          processedDocuments: 0,
+        },
+      } as unknown as CapsuleHealth,
+    };
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(interrupted)} />);
+    expect(await screen.findByTestId("pod-page-state")).toHaveTextContent(/^Interrupted/u);
+    expect(screen.queryByText("Being processed")).toBeNull();
+  });
+
+  // The page was read before the run began; only the run's poll knows it is under way. The
+  // header followed the poll while the folder row kept the page's first read ("Not processed").
+  it("says Processing on the folder as soon as a run started on the page is polled", async () => {
+    const user = userEvent.setup();
+    render(
+      <CapsuleDetail
+        fetchDetailImpl={() => Promise.resolve(CONNECTED_POD)}
+        actionImpls={{
+          startIndexingImpl: vi.fn(okAction),
+          fetchCapsuleDetailImpl: () => Promise.resolve(PROCESSING_ONE),
+        }}
+      />,
+    );
+    const folders = await screen.findByRole("list", { name: "Knowledge Pod sources" });
+    expect(within(folders).getByTestId("pod-source-state")).not.toHaveTextContent(
+      "Being processed",
+    );
+    await user.click(screen.getByRole("button", { name: "Process this Knowledge Pod now" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("pod-page-state")).toHaveTextContent(/^Processing/u);
+    });
+    expect(within(folders).getByTestId("pod-source-state")).toHaveTextContent("Being processed");
+  });
+
+  it("calls a running folder Processing", async () => {
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(PROCESSING_ONE)} />);
+    expect(await screen.findByText("Being processed")).toBeInTheDocument();
+  });
+});
+
+// A single added file was listed under its folder's name ("fixtures · Einzeldatei", Mac check
+// 2026-12-19): the row now shows the file's own name, with its folder as the secondary line.
+function singleFile(displayName: string): CapsuleDetailData["sources"][number] {
+  return {
+    sourceId: "src-file",
+    displayName,
+    scope: {
+      kind: "files",
+      rootPath: "/Users/anna/Verträge/fixtures",
+      files: ["Rahmenvertrag.v2.pdf"],
+    },
+    indexedCount: 1,
+    failedCount: 0,
+    skippedCount: 0,
+  };
+}
+
+describe("sourceTitle — a single added file goes by its own name", () => {
+  it("names a single file by the file when the stored name came from its folder", () => {
+    expect(sourceTitle(singleFile("fixtures"))).toBe("Rahmenvertrag.v2.pdf");
+  });
+
+  it("names a single file by the file when the stored name is the derived fallback or the file's", () => {
+    expect(sourceTitle(singleFile("Knowledge Source"))).toBe("Rahmenvertrag.v2.pdf");
+    expect(sourceTitle(singleFile("Rahmenvertrag v2 pdf"))).toBe("Rahmenvertrag.v2.pdf");
+  });
+
+  it("keeps a name the person typed for the file", () => {
+    expect(sourceTitle(singleFile("Vertrag 2026"))).toBe("Vertrag 2026");
+  });
+
+  it("keeps the stored name of a folder and of a several-file source", () => {
+    expect(sourceTitle(CONNECTED_POD.sources[0] as CapsuleDetailData["sources"][number])).toBe(
+      "Docs",
+    );
+    const several = {
+      ...singleFile("fixtures"),
+      scope: {
+        kind: "files" as const,
+        rootPath: "/Users/anna/fixtures",
+        files: ["a.pdf", "b.pdf"],
+      },
+    };
+    expect(sourceTitle(several)).toBe("fixtures");
+  });
+});
+
+describe("CapsuleDetail — a single added file", () => {
+  it("shows the file's own name with its folder as the secondary line", async () => {
+    render(
+      <CapsuleDetail
+        fetchDetailImpl={() => Promise.resolve({ ...EMPTY_POD, sources: [singleFile("fixtures")] })}
+      />,
+    );
+    const folders = await screen.findByRole("list", { name: "Knowledge Pod sources" });
+    expect(within(folders).getByText("Rahmenvertrag.v2.pdf")).toBeInTheDocument();
+    expect(within(folders).getByText(/^Verträge › fixtures/u)).toBeInTheDocument();
+    expect(within(folders).queryByText(/single file/iu)).toBeNull();
+  });
+});
+
+describe("CapsuleDetail — Technical details", () => {
+  it("is one disclosure at the end of the page, closed by default", async () => {
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(PARTLY_READ)} />);
+    const details = await technicalDetails();
+    expect(details.open).toBe(false);
+    expect(screen.getAllByTestId("pod-technical-details")).toHaveLength(1);
+    expect(
+      screen.getByRole("button", { name: /Repair failed files for Knowledge Pod/u }),
+    ).not.toBeVisible();
+  });
+
+  it("still reaches every technical function once opened", async () => {
+    const user = userEvent.setup();
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(PARTLY_READ)} />);
+    await user.click(await screen.findByText("Technical details"));
+    expect((await technicalDetails()).open).toBe(true);
+
+    const details = within(await technicalDetails());
+    // Three summary cards, then one closed row per topic; each row opens to its controls.
+    const summary = within(details.getByTestId("pod-tech-summary"));
+    for (const label of ["Search model (embedding)", "Sections with vectors", "Last processing"]) {
+      expect(summary.getByText(label)).toBeVisible();
+    }
+    const rows = ["index", "context", "maintenance", "jobs", "diagnostics", "limits", "privacy"];
+    for (const id of rows) {
+      const summaryElement = details.getByTestId(`pod-tech-${id}`).querySelector("summary");
+      if (summaryElement === null) throw new Error(`row ${id} has no summary`);
+      expect(summaryElement).toBeVisible();
+      await user.click(summaryElement);
+    }
+    // Embedding compatibility, index status, contextual retrieval, maintenance, overview,
+    // privacy, diagnostics and history.
+    for (const name of [
+      "Index status",
+      "Contextual retrieval",
+      "Maintenance",
+      "Overview",
+      "Privacy and deletion",
+      "Health Diagnostics",
+      "Processing history",
+    ]) {
+      expect(details.getByRole("heading", { name })).toBeVisible();
+    }
+    for (const name of [
+      /Repair failed files for Knowledge Pod Fresh Pod/u,
+      /Full rebuild Knowledge Pod Fresh Pod/u,
+    ]) {
+      expect(details.getByRole("button", { name })).toBeVisible();
+    }
+    expect(details.getByText(/A file may be up to 1\.0 GB\./u)).toBeVisible();
+    expect(details.getByText("1.0 GB per file · no time limit")).toBeVisible();
+  });
+});
+
+describe("CapsuleDetail — partly read and search model hints", () => {
+  it("names the documents that could not be read in an amber hint whose Try again repairs", async () => {
+    const user = userEvent.setup();
+    const repairCapsuleImpl = vi.fn(okAction);
+    render(
+      <CapsuleDetail
+        fetchDetailImpl={() => Promise.resolve(PARTLY_READ)}
+        actionImpls={{ repairCapsuleImpl }}
+      />,
+    );
+    const title = await screen.findByText("2 documents could not be read");
+    const hint = title.closest("[data-tone]");
+    // Attention, not an error: amber, never an alert.
+    expect(hint).toHaveAttribute("data-tone", "warn");
+    expect(hint).not.toHaveAttribute("role", "alert");
+
+    await user.click(within(hint as HTMLElement).getByRole("button", { name: "Try again" }));
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: /repair/i }));
+    await waitFor(() => expect(repairCapsuleImpl).toHaveBeenCalledExactlyOnceWith(ID));
+  });
+
+  it("shows the calm search model hint, with one action, when no search model is active", async () => {
+    const user = userEvent.setup();
+    const onOpenModelSettings = vi.fn();
+    render(
+      <CapsuleDetail
+        fetchDetailImpl={() => Promise.resolve(NO_SEARCH_MODEL)}
+        onOpenModelSettings={onOpenModelSettings}
+      />,
+    );
+    expect(await screen.findByText("Activate a search model to process documents")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Process this Knowledge Pod now" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Open Settings › Models" }));
+    expect(onOpenModelSettings).toHaveBeenCalledOnce();
+  });
+});

@@ -7178,18 +7178,6 @@
       "count": 1
     },
     {
-      "path": "packages/keiko-ui/src/app/local-knowledge/connector-graph-state.ts",
-      "owner": "runAction",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-ui/src/app/local-knowledge/connector-graph-state.ts",
-      "owner": "runDelete",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-ui/src/lib/api.ts",
       "owner": "bffFailure",
       "kind": "unregistered-catch",

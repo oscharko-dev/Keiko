@@ -102,3 +102,30 @@ export function dispatchConnectorDrop(
   };
   window.dispatchEvent(new CustomEvent(LOCAL_KNOWLEDGE_CONNECTOR_DROP_EVENT, { detail }));
 }
+
+/**
+ * "Use in chat" (design-system/knowledge-pods.html#use): asks the workspace to open a NEW chat with
+ * this pod as its knowledge source. The workspace owns the answer through its existing paths: a new
+ * chat window (refused with the parallel-session notice at the limit), a connector node, and the
+ * ordinary connector-to-chat binding.
+ */
+export const LOCAL_KNOWLEDGE_USE_IN_CHAT_EVENT = "keiko:local-knowledge-use-in-chat";
+
+export interface LocalKnowledgeUseInChatDetail {
+  readonly payload: LocalKnowledgeConnectorDragPayload;
+}
+
+export function isLocalKnowledgeUseInChatDetail(
+  value: unknown,
+): value is LocalKnowledgeUseInChatDetail {
+  if (typeof value !== "object" || value === null || !("payload" in value)) return false;
+  return isLocalKnowledgeConnectorDragPayload(value.payload);
+}
+
+/** False when no workspace is there to answer (the standalone Knowledge Pods page). */
+export function dispatchUseInChat(payload: LocalKnowledgeConnectorDragPayload): boolean {
+  if (!(document.querySelector("main.workspace") instanceof HTMLElement)) return false;
+  const detail: LocalKnowledgeUseInChatDetail = { payload };
+  window.dispatchEvent(new CustomEvent(LOCAL_KNOWLEDGE_USE_IN_CHAT_EVENT, { detail }));
+  return true;
+}

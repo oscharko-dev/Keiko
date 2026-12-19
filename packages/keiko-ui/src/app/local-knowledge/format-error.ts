@@ -19,3 +19,10 @@ export function formatError(error: unknown, t: I18nTranslate = fallbackTranslate
   if (error instanceof Error && error.message.trim().length > 0) return error.message;
   return t("localKnowledge.error.unexpected");
 }
+
+// A refresh or resume request answers only when its run ends. When the person pressed Pause, the
+// server ends that request with `indexing-cancelled`: the run did what the person asked, so no
+// surface shows it as an error. The row and the pod page then show Paused with Continue.
+export function isRunPausedByPerson(error: unknown): boolean {
+  return error instanceof ApiError && error.code === "indexing-cancelled";
+}

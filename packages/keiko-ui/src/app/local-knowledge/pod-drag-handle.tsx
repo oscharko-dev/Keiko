@@ -19,6 +19,7 @@ import {
   type LocalKnowledgeConnectorDragPayload,
 } from "./connector-drag";
 import { PodIcon } from "./pod-icon";
+import styles from "./pod-row.module.css";
 
 type Position = { readonly clientX: number; readonly clientY: number };
 interface HandleProps {
@@ -27,6 +28,19 @@ interface HandleProps {
   readonly label: string;
   readonly title?: string;
   readonly disabled?: boolean;
+  /** One line under the name in plain words (the overview row's meta). */
+  readonly meta?: ReactNode;
+  /** A processing pod's share of documents done, as a thin bar under the meta; the meta says it. */
+  readonly progress?: number | undefined;
+  /**
+   * Opens the pod: a click on the name that did not drag, Enter or Space. With it the handle is a
+   * tab stop named by `label`; without it, the row's other buttons give keyboard access.
+   */
+  readonly onOpen?: () => void;
+}
+
+function markClass(base: string, kind: LocalKnowledgeConnectorDragPayload["kind"]): string {
+  return kind === "github-live" ? `${base} ${styles.cmpMarkNeutral}` : base;
 }
 
 // Buffer high-frequency pointer moves: one ghost render per frame, last position wins.
@@ -67,7 +81,7 @@ function listenForDrag(
   start: Position,
   setGhost: (point: Position | null) => void,
   onDrop: (point: Position) => void,
-  onEnd: () => void,
+  onEnd: (dragged: boolean) => void,
 ): () => void {
   const tracker = trackGhost(start, setGhost);
   const pointer = "PointerEvent" in window;
@@ -80,7 +94,7 @@ function listenForDrag(
     window.removeEventListener("mouseup", up);
     window.removeEventListener("blur", cleanup);
     tracker.clear();
-    onEnd();
+    onEnd(tracker.dragged());
   };
   const up = (event: PointerEvent | MouseEvent): void => {
     const dragged = tracker.dragged();
@@ -131,10 +145,13 @@ function usePodDrag(props: HandleProps): {
   onMouseDown: (event: ReactMouseEvent<HTMLElement>) => void;
   onDragStart: (event: DragEvent<HTMLElement>) => void;
   onDragEnd: (event: DragEvent<HTMLElement>) => void;
+  onClick: () => void;
 } {
   const [ghost, setGhost] = useState<Position | null>(null);
   const teardown = useRef<(() => void) | undefined>(undefined);
   const lastDrop = useRef(Number.NEGATIVE_INFINITY);
+  // A drag ends with a click on the handle; that click places the pod, it does not open it.
+  const justDragged = useRef(false);
   useEffect(() => (): void => teardown.current?.(), []);
   const emit = (point: Position): void => {
     const now = performance.now();
@@ -147,8 +164,9 @@ function usePodDrag(props: HandleProps): {
       return;
     event.preventDefault();
     event.stopPropagation();
-    teardown.current = listenForDrag(event, setGhost, emit, () => {
+    teardown.current = listenForDrag(event, setGhost, emit, (dragged) => {
       teardown.current = undefined;
+      justDragged.current = dragged;
     });
   };
   return {
@@ -158,31 +176,51 @@ function usePodDrag(props: HandleProps): {
       if (!("PointerEvent" in window)) start(event);
     },
     ...nativeDragHandlers(props, emit),
+    onClick: (): void => {
+      if (justDragged.current) {
+        justDragged.current = false;
+        return;
+      }
+      if (!props.disabled) props.onOpen?.();
+    },
   };
 }
 
-/** Shared identity and drag gesture; the adjacent Add button provides keyboard access. */
+function handleClass(opens: boolean): string {
+  return opens ? `lk-capsule-drag-handle ${styles.cmpOpenHandle}` : "lk-capsule-drag-handle";
+}
+
+/**
+ * Shared identity and drag gesture. With `onOpen` the name opens the pod (also by keyboard);
+ * without it, the row's other buttons provide keyboard access.
+ */
 export function PodDragHandle(props: HandleProps): ReactNode {
   const { ghost, ...handlers } = usePodDrag(props);
   return (
     <>
       <button
         type="button"
-        className="lk-capsule-drag-handle"
-        tabIndex={-1}
+        className={handleClass(props.onOpen !== undefined)}
+        tabIndex={props.onOpen === undefined ? -1 : 0}
         aria-label={props.label}
         title={props.title}
         disabled={props.disabled}
         {...handlers}
         draggable={!props.disabled}
       >
-        <span className="lk-capsule-icon">
+        <span className={markClass("lk-capsule-icon", props.payload.kind)}>
           <PodIcon kind={props.payload.kind} />
         </span>
         <span className="lk-capsule-info">
-          <span className="lk-capsule-name" title={props.name}>
+          <span className={`lk-capsule-name ${styles.cmpName}`} title={props.name}>
             {props.name}
           </span>
+          {props.meta === undefined ? null : <span className={styles.cmpMeta}>{props.meta}</span>}
+          {props.progress === undefined ? null : (
+            <span className={`${styles.cmpBar} ${styles.cmpRowBar}`} aria-hidden="true">
+              <span style={{ width: `${String(Math.floor(props.progress * 100))}%` }} />
+            </span>
+          )}
         </span>
       </button>
       {ghost === null
@@ -193,7 +231,7 @@ export function PodDragHandle(props: HandleProps): ReactNode {
               style={{ left: ghost.clientX + 14, top: ghost.clientY + 14 }}
               aria-hidden="true"
             >
-              <span className="lk-connector-drag-ghost-icon">
+              <span className={markClass("lk-connector-drag-ghost-icon", props.payload.kind)}>
                 <PodIcon kind={props.payload.kind} />
               </span>
               <span className="lk-connector-drag-ghost-copy">{props.name}</span>

@@ -66,6 +66,7 @@ import {
 } from "./figma-image-drag";
 import { isWorkspaceWindowSelectable } from "./hooks/workspaceActions";
 import { syncDeferredPdfPreviewWorkspace } from "./widgets/cards/pdf-citation-preview-workspace";
+import { useKnowledgeUseInChat } from "./useKnowledgeUseInChat";
 import selectionStyles from "./WorkspaceSelection.module.css";
 import controlStyles from "./WorkspaceControls.module.css";
 import clipboardStatusStyles from "./WorkspaceClipboardStatus.module.css";
@@ -109,6 +110,8 @@ interface WorkspaceProps {
   readonly ws: UseWorkspaceResult;
   readonly wsRef: RefObject<HTMLDivElement | null>;
   readonly onNewChat: () => void;
+  /** Opens a new chat window for "Use in chat" and returns its id, or null when refused. */
+  readonly onOpenChatForKnowledge?: () => string | null;
   readonly children?: ReactNode;
 }
 
@@ -930,7 +933,13 @@ function WorkspaceScene({
   );
 }
 
-export function Workspace({ ws, wsRef, onNewChat, children }: WorkspaceProps): ReactNode {
+export function Workspace({
+  ws,
+  wsRef,
+  onNewChat,
+  onOpenChatForKnowledge,
+  children,
+}: WorkspaceProps): ReactNode {
   const t = useTranslate();
   const { wins, view, snapPrev, conns, connecting, selection, api, layoutLocked } = ws;
   // GEN-PERF-WORKSPACE-003 — the four drop-handler add*Node callbacks read the live
@@ -1191,7 +1200,7 @@ export function Workspace({ ws, wsRef, onNewChat, children }: WorkspaceProps): R
       clientX: number,
       clientY: number,
       rect: DOMRect,
-    ): void => {
+    ): string | null => {
       const id = api.add("connector", {
         presentation: "node",
         selectedKind: payload.kind,
@@ -1199,7 +1208,7 @@ export function Workspace({ ws, wsRef, onNewChat, children }: WorkspaceProps): R
         ...(payload.label !== undefined ? { selectedLabel: payload.label } : {}),
         ...(payload.lifecycleState !== undefined ? { selectedState: payload.lifecycleState } : {}),
       });
-      if (id === null) return;
+      if (id === null) return null;
       api.update(id, {
         ...workspaceDropPointToWindowOrigin({
           clientX,
@@ -1209,9 +1218,31 @@ export function Workspace({ ws, wsRef, onNewChat, children }: WorkspaceProps): R
         }),
         ...KNOWLEDGE_CONNECTOR_NODE_SIZE,
       });
+      return id;
     },
     [api],
   );
+
+  // "Use in chat" places the pod in the left part of the visible canvas, beside the new chat.
+  const placeKnowledgeNode = useCallback(
+    (payload: LocalKnowledgeConnectorDragPayload): string | null => {
+      const rect = wsRef.current?.getBoundingClientRect();
+      if (rect === undefined) return null;
+      return addKnowledgeConnectorNode(
+        payload,
+        Math.round(rect.left + rect.width / 4),
+        Math.round(rect.top + rect.height / 2),
+        rect,
+      );
+    },
+    [addKnowledgeConnectorNode, wsRef],
+  );
+  useKnowledgeUseInChat({
+    wins,
+    connect: api.connect,
+    openChat: onOpenChatForKnowledge,
+    placeNode: placeKnowledgeNode,
+  });
 
   const addFigmaViewNode = useCallback(
     (payload: FigmaViewDragPayload, clientX: number, clientY: number, rect: DOMRect): void => {

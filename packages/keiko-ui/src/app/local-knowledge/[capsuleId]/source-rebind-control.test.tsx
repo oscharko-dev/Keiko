@@ -58,7 +58,7 @@ describe("SourceRebindControl", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: /rebind/i }));
+    await user.click(screen.getByRole("button", { name: "Choose folder again" }));
     expect(screen.getByLabelText(/replacement folder root/i)).toHaveValue("/repo/docs");
 
     const browse = screen.getByRole("button", { name: /^browse$/i });
@@ -95,7 +95,7 @@ describe("SourceRebindControl", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: /rebind/i }));
+    await user.click(screen.getByRole("button", { name: "Choose folder again" }));
     const browse = screen.getByRole("button", { name: /^browse$/i });
     await waitFor(() => expect(browse).not.toBeDisabled());
     await user.click(browse);
@@ -122,7 +122,7 @@ describe("SourceRebindControl", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: /rebind/i }));
+    await user.click(screen.getByRole("button", { name: "Choose folder again" }));
     const browse = screen.getByRole("button", { name: /^browse$/i });
     await waitFor(() => expect(browse).not.toBeDisabled());
     await user.click(browse);
@@ -148,7 +148,7 @@ describe("SourceRebindControl", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: /rebind/i }));
+    await user.click(screen.getByRole("button", { name: "Choose folder again" }));
     const browse = screen.getByRole("button", { name: /^browse$/i });
     await waitFor(() => expect(browse).not.toBeDisabled());
     await user.click(browse);
@@ -170,7 +170,7 @@ describe("SourceRebindControl", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: /rebind/i }));
+    await user.click(screen.getByRole("button", { name: "Choose folder again" }));
     await user.click(screen.getByRole("button", { name: /save root/i }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("rebind failed");
@@ -191,11 +191,49 @@ describe("SourceRebindControl", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: /rebind/i }));
+    await user.click(screen.getByRole("button", { name: "Choose folder again" }));
     await user.click(screen.getByRole("button", { name: /cancel/i }));
 
     expect(rebindImpl).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: /rebind/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Choose folder again" })).toBeInTheDocument();
+  });
+
+  it("asks once with the file count before moving a source to a broad folder", async () => {
+    const user = userEvent.setup();
+    const rebindImpl = vi
+      .fn()
+      .mockResolvedValueOnce({
+        confirmationRequired: { reason: "location", fileCount: 40, capped: false },
+      })
+      .mockResolvedValueOnce({});
+    const onRebound = vi.fn();
+    render(
+      <SourceRebindControl
+        capsuleId={CAPSULE_ID}
+        source={folderSource()}
+        onRebound={onRebound}
+        rebindImpl={rebindImpl}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Choose folder again" }));
+    const input = screen.getByLabelText(/replacement folder root/i);
+    await user.clear(input);
+    await user.type(input, "/Users/olli/Desktop");
+    await user.click(screen.getByRole("button", { name: /save root/i }));
+
+    const question = await screen.findByRole("region", {
+      name: "“Desktop” is a whole user or drive folder",
+    });
+    expect(question).toHaveTextContent("With all its subfolders that is 40 files.");
+    expect(onRebound).not.toHaveBeenCalled();
+    expect(within(question).getByRole("button", { name: "Cancel" })).toHaveFocus();
+
+    await user.click(within(question).getByRole("button", { name: "Add this folder" }));
+
+    await waitFor(() => expect(onRebound).toHaveBeenCalledTimes(1));
+    expect(rebindImpl).toHaveBeenLastCalledWith(CAPSULE_ID, "src-1", "/Users/olli/Desktop", {
+      confirmBroadFolder: true,
+    });
   });
 
   it("asks once with the file count before moving a source to a broad folder", async () => {

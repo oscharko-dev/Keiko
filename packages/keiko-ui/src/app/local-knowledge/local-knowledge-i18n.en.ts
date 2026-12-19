@@ -10,18 +10,181 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "common.browse": "Browse",
   "common.working": "Working…",
   "common.dismiss": "Dismiss",
-  "localKnowledge.disconnect.title": "Disconnect Knowledge Pod",
+  "localKnowledge.hub.subtitle":
+    "Your documents and connected tools, ready for Keiko to answer from. Your documents stay on this computer.",
+  "localKnowledge.hub.create": "Create pod",
+  "localKnowledge.hub.createMenu": "Kind of pod",
+  "localKnowledge.hub.kind.documents": "Documents",
+  "localKnowledge.hub.kind.documents.description": "Files and folders on this computer",
+  "localKnowledge.hub.kind.jira.description": "Issues, live from your Jira",
+  "localKnowledge.hub.kind.github.description": "Repositories, live from GitHub",
+  "localKnowledge.hub.kind.collection": "Collection",
+  "localKnowledge.hub.kind.collection.description": "Ask several pods together",
+  "localKnowledge.hub.group.documents": "Documents",
+  "localKnowledge.hub.group.collections": "Collections",
+  "localKnowledge.pod.state.empty": "Empty",
+  "localKnowledge.pod.state.processing": "Processing",
+  "localKnowledge.pod.state.ready": "Ready",
+  "localKnowledge.pod.state.needsProcessing": "Needs processing",
+  "localKnowledge.pod.state.connected": "Connected",
+  "localKnowledge.pod.state.failed": "Failed",
+  "localKnowledge.pod.meta.empty": "No documents yet",
+  "localKnowledge.pod.meta.documents.one": "1 document",
+  "localKnowledge.pod.meta.documents.many": "{count} documents",
+  "localKnowledge.pod.meta.added": "Documents added",
+  "localKnowledge.pod.meta.modelChanged": "search model changed",
+  "localKnowledge.pod.action.addDocuments": "Add documents",
+  "localKnowledge.pod.action.pause": "Pause",
+  "localKnowledge.pod.action.pausing": "Pausing…",
+  "localKnowledge.pod.action.processNow": "Process now",
+  "localKnowledge.pod.action.retry": "Try again",
+  "localKnowledge.pod.action.starting": "Starting…",
+  "localKnowledge.pod.action.useInChat": "Use in chat",
+  "localKnowledge.pod.action.named": "{action}: {name}",
+  "localKnowledge.pod.action.delete": "Delete {name}",
+  "localKnowledge.pod.action.more": "More for {name}",
+  "localKnowledge.pod.menu.open": "Open",
+  "localKnowledge.pod.menu.details": "Details",
+  "localKnowledge.pod.menu.placeOnCanvas": "Place on canvas",
+  "localKnowledge.pod.menu.removeDocuments": "Remove documents from pod",
+  "localKnowledge.pod.delete.title": "Delete “{name}”?",
+  "localKnowledge.pod.delete.gone":
+    "Keiko forgets what it processed from this pod. To bring it back, you create the pod again and add the documents.",
+  "localKnowledge.pod.delete.gone.counted.one":
+    "Keiko forgets what it processed from 1 document. To bring it back, you create the pod again and add the documents.",
+  "localKnowledge.pod.delete.gone.counted.many":
+    "Keiko forgets what it processed from {count} documents. To bring it back, you create the pod again and add the documents.",
+  "localKnowledge.pod.delete.kept": "Your files stay untouched.",
+  "localKnowledge.pod.delete.keptIn": "Your files in {location} stay untouched.",
+  "localKnowledge.pod.delete.setGone": "Keiko removes the collection “{name}”.",
+  "localKnowledge.pod.delete.setKept": "The pods in it stay as they are.",
+  "localKnowledge.pod.delete.undo": "This cannot be undone.",
+  "localKnowledge.pod.delete.confirm": "Delete pod",
+  "localKnowledge.pod.delete.confirmSet": "Delete collection",
+  "localKnowledge.pod.delete.deleting": "Deleting…",
+  "localKnowledge.pod.menu.processChanges": "Process changes",
+  "localKnowledge.pod.state.line": "{state} · {documents}",
+  "localKnowledge.pod.state.processingCount": "Processing {done} of {total} documents",
+  "localKnowledge.pod.state.paused": "Paused",
+  "localKnowledge.pod.state.interrupted": "Interrupted",
+  "localKnowledge.pod.state.partlyRead": "Partly read",
+  "localKnowledge.pod.action.continue": "Continue",
+  "localKnowledge.pod.action.show": "Show",
+  "localKnowledge.pod.meta.runDocument": "Document {current} of {total}",
+  "localKnowledge.pod.meta.timeLeft": "about {duration} left",
+  "localKnowledge.pod.meta.pausedDone": "{done} of {total} done",
+  "localKnowledge.pod.meta.placeKept": "place kept",
+  "localKnowledge.pod.meta.interrupted": "Keiko was closed · place kept",
+  "localKnowledge.pod.meta.partlyRead.one":
+    "{done} of {total} processed · 1 document could not be read",
+  "localKnowledge.pod.meta.partlyRead.many":
+    "{done} of {total} processed · {count} documents could not be read",
+  "localKnowledge.pod.meta.failedSearchModel": "Stopped: the search model is not reachable",
+  "localKnowledge.pod.meta.failed": "Stopped before it was finished",
+  "localKnowledge.pod.meta.processedToday": "processed today, {time}",
+  "localKnowledge.pod.meta.processedYesterday": "processed yesterday, {time}",
+  "localKnowledge.pod.meta.processedOn": "processed on {date}, {time}",
+  "localKnowledge.source.state.indexed": "Processed",
+  "localKnowledge.source.state.processing": "Being processed",
+  "localKnowledge.source.state.pending": "Not processed yet",
+  "localKnowledge.source.state.unreadable.one": "1 document unreadable",
+  "localKnowledge.source.state.unreadable.many": "{count} documents unreadable",
+  "localKnowledge.source.remove": "Remove from pod",
+  "localKnowledge.source.more": "More actions for {name}",
+  "localKnowledge.duration.underMinute": "under 1 min",
+  "localKnowledge.duration.minutes": "{count} min",
+  "localKnowledge.duration.hours": "{hours} h",
+  "localKnowledge.duration.hoursMinutes": "{hours} h {minutes} min",
+  "localKnowledge.run.region": "Processing progress",
+  "localKnowledge.run.step.read": "Read text",
+  "localKnowledge.run.step.split": "Split into passages",
+  "localKnowledge.run.step.search": "Make searchable",
+  "localKnowledge.run.pages": "{count} pages",
+  "localKnowledge.run.pagesOf": "{done} of {total} pages",
+  "localKnowledge.run.passages": "{count} passages",
+  "localKnowledge.run.searchable": "{done} of {total} · {percent} %",
+  "localKnowledge.run.time": "Running for {elapsed}",
+  "localKnowledge.run.timeLeft": "Running for {elapsed} · about {remaining} left",
+  "localKnowledge.run.done": "Done",
+  "localKnowledge.run.now": "Now",
+  "localKnowledge.run.note":
+    "You can close this window and keep working. If Keiko is closed, you continue from this point next time. While it processes, this pod answers no questions yet.",
+  "localKnowledge.add.button": "Add documents",
+  "localKnowledge.add.menu": "Add from",
+  "localKnowledge.add.folder": "Folder…",
+  "localKnowledge.add.files": "Files…",
+  "localKnowledge.add.adding": "Adding…",
+  "localKnowledge.add.broad.title.location": "“{folder}” is a whole user or drive folder",
+  "localKnowledge.add.broad.title.count": "“{folder}” holds a great many files",
+  "localKnowledge.add.broad.text.exact":
+    "With all its subfolders that is {count} files. Should the whole folder go into this pod? For a few documents, choose a smaller folder or single files instead.",
+  "localKnowledge.add.broad.text.more":
+    "With all its subfolders that is more than {count} files. Should the whole folder go into this pod? For a few documents, choose a smaller folder or single files instead.",
+  "localKnowledge.add.broad.text.unknown":
+    "This folder is too large to count its files quickly. Should the whole folder go into this pod? For a few documents, choose a smaller folder or single files instead.",
+  "localKnowledge.add.broad.confirm": "Add this folder",
+  "localKnowledge.add.empty.title": "Add the documents to ask about",
+  "localKnowledge.add.empty.description":
+    "PDF, Word, Excel, PowerPoint, text and more, up to {size} per file. Keiko processes them right away; your files stay where they are.",
+  "localKnowledge.add.empty.pick": "Folders or single files",
+  "localKnowledge.add.options": "Options",
+  "localKnowledge.add.options.hint": "Name, code repository",
+  "localKnowledge.add.options.hintManual": "Only some documents, name, code repository",
+  "localKnowledge.add.manual.add": "Add",
+  "localKnowledge.add.manual.placeholder": "Path to a folder or file on this computer",
+  "localKnowledge.add.manual.filesPlaceholder": "One file per line, e.g. contract.pdf",
+  "localKnowledge.add.added.many": "{count} folders and files",
+  "localKnowledge.add.runNote":
+    "You can close this window. Keiko keeps reading and the pod answers once it is ready.",
+  "localKnowledge.searchModel.title": "Activate a search model to process documents",
+  "localKnowledge.searchModel.description":
+    "Your documents stay added. Keiko processes them once a search model is active in Settings › Models.",
+  "localKnowledge.searchModel.action": "Open Settings › Models",
+  "localKnowledge.detail.documents.title": "Documents",
+  "localKnowledge.detail.documents.description":
+    "Keiko answers from these folders and files. Changed files? Choose ⋯ › Process changes.",
+  "localKnowledge.detail.tech.title": "Technical details",
+  "localKnowledge.detail.tech.hint": "Search model, index, settings and history",
+  "localKnowledge.detail.tech.model.label": "Search model (embedding)",
+  "localKnowledge.detail.tech.model.same": "As in Settings › Models",
+  "localKnowledge.detail.tech.model.differs":
+    "Differs from Settings › Models: rebuild vectors under Maintenance",
+  "localKnowledge.detail.tech.vectors.label": "Sections with vectors",
+  "localKnowledge.detail.tech.vectors.match": "Index and vectors match",
+  "localKnowledge.detail.tech.last.label": "Last processing",
+  "localKnowledge.detail.tech.row.index": "Search model and index",
+  "localKnowledge.detail.tech.row.context": "Context while processing",
+  "localKnowledge.detail.tech.row.large": "Large documents",
+  "localKnowledge.detail.tech.row.maintenance": "Maintenance",
+  "localKnowledge.detail.tech.row.jobs": "History",
+  "localKnowledge.detail.tech.row.diagnostics": "File notes",
+  "localKnowledge.detail.tech.row.limits": "Limits",
+  "localKnowledge.detail.tech.row.privacy": "Privacy",
+  "localKnowledge.detail.tech.context.off": "Off",
+  "localKnowledge.detail.tech.context.on": "On · {model}",
+  "localKnowledge.detail.tech.context.defaultModel": "Gateway default model",
+  "localKnowledge.detail.tech.large.count": "{count} large documents",
+  "localKnowledge.detail.tech.large.count.one": "1 large document",
+  "localKnowledge.detail.tech.maintenance.summary":
+    "Rebuild vectors · Rebuild completely · Repair failed",
+  "localKnowledge.detail.tech.jobs.none": "No run yet",
+  "localKnowledge.detail.tech.jobs.count": "{count} runs",
+  "localKnowledge.detail.tech.jobs.count.one": "1 run",
+  "localKnowledge.detail.tech.diagnostics.none": "None",
+  "localKnowledge.detail.tech.diagnostics.count": "{count} notes",
+  "localKnowledge.detail.tech.diagnostics.count.one": "1 note",
+  "localKnowledge.detail.tech.limits.summary": "{size} per file · no time limit",
+  "localKnowledge.detail.tech.limits.body":
+    "A file may be up to {size}. Large documents read for as long as they need. Keiko stops only when nothing moves on for {minutes} minutes.",
+  "localKnowledge.detail.tech.privacy.summary": "Index stays on this computer",
+  "localKnowledge.detail.partial.title.one": "1 document could not be read",
+  "localKnowledge.detail.partial.title.many": "{count} documents could not be read",
+  "localKnowledge.detail.partial.description":
+    "The other documents answer normally. File notes under Technical details say why.",
+  "localKnowledge.disconnect.title": "Remove documents from pod",
   "localKnowledge.disconnect.description":
-    'Disconnect "{name}"? Its index remains; only the source link is removed.',
-  "localKnowledge.disconnect.confirm": "Disconnect",
-  "localKnowledge.row.addToWorkspace": "Add to workspace",
-  "localKnowledge.row.addDocuments": "Add documents",
-  "localKnowledge.row.addDocumentsLabel": "Add documents to Knowledge Pod {name}",
-  "localKnowledge.row.actionsLabel": "Actions for Knowledge Pod {name}",
-  "localKnowledge.row.addToWorkspaceLabel": "Add to workspace: Knowledge Pod {name}",
-  "localKnowledge.row.details": "Details",
-  "localKnowledge.row.detailsLabel": "Open details for Knowledge Pod {name}",
-  "localKnowledge.row.disconnectLabel": "Disconnect Knowledge Pod {name}",
+    'Remove the documents from "{name}"? The pod forgets what Keiko read from them and no longer answers from them. Your folder and files stay untouched.',
+  "localKnowledge.disconnect.confirm": "Remove",
   "localKnowledge.picker.loading": "Loading Knowledge Pods…",
   "localKnowledge.picker.loadFailed": "Failed to load Knowledge Pods.",
   "localKnowledge.picker.retry": "Try again",
@@ -33,24 +196,19 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.picker.setsFailed": "Knowledge Pod Sets could not be loaded.",
   "localKnowledge.picker.manage": "Create or manage Knowledge Pods",
   "localKnowledge.picker.state.ready": "Ready",
-  "localKnowledge.picker.state.indexing": "Indexing…",
+  "localKnowledge.picker.state.indexing": "Processing…",
   "localKnowledge.picker.state.error": "Failed",
-  "localKnowledge.node.unselected": "Local Knowledge",
+  "localKnowledge.node.unselected": "Knowledge Pods",
   "localKnowledge.node.manage": "Manage",
   "localKnowledge.state.draft": "Draft",
-  "localKnowledge.state.indexing": "Indexing",
-  "localKnowledge.state.ready": "Indexed",
-  "localKnowledge.state.stale": "Stale",
+  "localKnowledge.state.indexing": "Processing",
+  "localKnowledge.state.ready": "Ready",
+  "localKnowledge.state.stale": "Needs processing",
   "localKnowledge.state.deleting": "Deleting",
   "localKnowledge.state.error": "Failed",
-  "localKnowledge.row.cancelIndexingLabel": "Cancel indexing for Knowledge Pod {name}",
-  "localKnowledge.row.cancelling": "Cancelling…",
-  "localKnowledge.row.startIndexingLabel": "Start indexing Knowledge Pod {name}",
-  "localKnowledge.row.index": "Index",
-  "localKnowledge.row.indexing": "Indexing…",
   "localKnowledge.readiness.ready": "Ready",
-  "localKnowledge.readiness.indexing": "Indexing",
-  "localKnowledge.readiness.stale": "Stale",
+  "localKnowledge.readiness.indexing": "Processing",
+  "localKnowledge.readiness.stale": "Needs processing",
   "localKnowledge.readiness.degraded": "Degraded",
   "localKnowledge.readiness.unavailable": "Unavailable",
   "localKnowledge.readiness.error": "Failed",
@@ -70,12 +228,12 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.set.count.degraded": "degraded",
   "localKnowledge.set.count.unavailable": "unavailable",
   "localKnowledge.set.count.policyDenied": "policy denied",
-  "localKnowledge.set.count.indexing": "indexing",
-  "localKnowledge.set.count.stale": "stale",
+  "localKnowledge.set.count.indexing": "processing",
+  "localKnowledge.set.count.stale": "needs processing",
   "localKnowledge.set.count.error": "error",
   "localKnowledge.set.count.missing": "missing",
   "localKnowledge.set.reason.memberDraft": "draft",
-  "localKnowledge.set.reason.memberIndexing": "indexing",
+  "localKnowledge.set.reason.memberIndexing": "processing",
   "localKnowledge.set.reason.memberStale": "stale",
   "localKnowledge.set.reason.memberError": "error",
   "localKnowledge.set.reason.memberUnavailable": "unavailable",
@@ -94,11 +252,11 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.guidance.summary": "Knowledge Pod guidance: {label}. {description}",
   "localKnowledge.guidance.label.embeddingMismatch": "Embedding mismatch",
   "localKnowledge.guidance.label.embeddingUnavailable": "Embedding unavailable",
-  "localKnowledge.guidance.label.reindexRecommended": "Reindex recommended",
+  "localKnowledge.guidance.label.reindexRecommended": "Processing again recommended",
   "localKnowledge.guidance.label.embeddingOpaque": "Embedding opaque",
   "localKnowledge.guidance.label.manualReady": "HTML manual",
   "localKnowledge.guidance.label.manualDegraded": "Manual degraded",
-  "localKnowledge.guidance.label.manualIndexing": "Manual indexing",
+  "localKnowledge.guidance.label.manualIndexing": "Manual processing",
   "localKnowledge.guidance.label.manualUnavailable": "Manual unavailable",
   "localKnowledge.guidance.label.futureMember": "Future member placeholder",
   "localKnowledge.guidance.label.membersUnavailable": "Members unavailable",
@@ -108,9 +266,9 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.guidance.label.policyDenied": "Policy denied",
   "localKnowledge.guidance.label.sealedLocalPolicy": "Sealed local policy",
   "localKnowledge.guidance.description.embeddingMismatch.pod":
-    "Semantic retrieval is disabled for this pod until it is reindexed locally.",
+    "Semantic retrieval is disabled for this pod until it is processed again locally.",
   "localKnowledge.guidance.description.embeddingMismatch.set":
-    "Semantic retrieval is disabled for affected set members until they are reindexed locally.",
+    "Semantic retrieval is disabled for affected set members until they are processed again locally.",
   "localKnowledge.guidance.description.embeddingUnavailable.pod":
     "Semantic retrieval cannot run under the current local policy.",
   "localKnowledge.guidance.description.embeddingUnavailable.set":
@@ -136,13 +294,13 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.guidance.description.membersUnavailable":
     "Some set members are missing, failed, or unavailable; retrieval will use only available members.",
   "localKnowledge.guidance.description.membersNotReady":
-    "Some set members are indexing, stale, or draft; refresh or index them before relying on this set.",
+    "Some set members are processing, stale, or draft; refresh or process them before relying on this set.",
   "localKnowledge.guidance.description.retrievalDegraded":
-    "Some set members have no sources, no vectors, or degraded indexing; lexical fallback may be the only available path.",
+    "Some set members have no sources, no vectors, or degraded processing; lexical fallback may be the only available path.",
   "localKnowledge.guidance.description.embeddingReadinessWarning":
     "Some set members need embedding review; Keiko does not compare raw vector scores across embedding spaces.",
   "localKnowledge.guidance.description.manualReady":
-    "Ready for chat retrieval through Local Knowledge. {counts}.",
+    "Ready for chat retrieval through Knowledge Pods. {counts}.",
   "localKnowledge.guidance.description.manualDegraded":
     "Manual retrieval is degraded; answers may use only available evidence. {counts}.",
   "localKnowledge.guidance.description.manualIndexing":
@@ -151,7 +309,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
     "Manual retrieval is {state}; it cannot contribute silently as empty evidence.",
   "localKnowledge.guidance.manualCounts": "{docs} docs · {chunks} chunks · {vectors} vectors",
   "localKnowledge.guidance.manualState.ready": "ready",
-  "localKnowledge.guidance.manualState.indexing": "indexing",
+  "localKnowledge.guidance.manualState.indexing": "processing",
   "localKnowledge.guidance.manualState.stale": "stale",
   "localKnowledge.guidance.manualState.degraded": "degraded",
   "localKnowledge.guidance.manualState.unavailable": "unavailable",
@@ -194,23 +352,24 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
     "The refresh reached a crawl limit; some pages were not visited.",
   "localKnowledge.manualRefresh.reason.removalDetectionSkipped":
     "The crawl reached its page limit, so removed pages could not be detected this run.",
-  "localKnowledge.manualRefresh.reason.pagesAdded": "New pages were discovered and indexed.",
-  "localKnowledge.manualRefresh.reason.pagesChanged": "Existing pages changed and were re-indexed.",
+  "localKnowledge.manualRefresh.reason.pagesAdded": "New pages were discovered and processed.",
+  "localKnowledge.manualRefresh.reason.pagesChanged":
+    "Existing pages changed and were processed again.",
   "localKnowledge.manualRefresh.reason.pagesRemoved":
     "Pages that are no longer reachable were removed from the pod.",
   "localKnowledge.manualRefresh.reason.pagesMoved":
     "Pages moved to a new location; their content was unchanged.",
   "localKnowledge.manualRefresh.reason.pagesFailed":
-    "Some pages could not be re-indexed and may be temporarily unsearchable; a future successful refresh will retry them.",
+    "Some pages could not be processed again and may be temporarily unsearchable; a future successful refresh will retry them.",
   "localKnowledge.manualRefresh.reason.linksDenied":
     "Some links were skipped because they fell outside the approved scope.",
   "localKnowledge.manualRefresh.reason.embeddingIncompatible":
-    "The embedding model changed; re-index the manual to refresh its vectors.",
-  "localKnowledge.manualRefresh.reason.crawlEmpty": "The refresh crawl found no indexable pages.",
+    "The embedding model changed; process the manual again to refresh its vectors.",
+  "localKnowledge.manualRefresh.reason.crawlEmpty": "The refresh crawl found no pages to process.",
   "localKnowledge.manualRefresh.reason.crawlCancelled":
-    "The refresh was cancelled. Pages not yet reached are unaffected; a page already being re-indexed at that moment may be temporarily unsearchable until a future successful refresh.",
+    "The refresh was cancelled. Pages not yet reached are unaffected; a page already being processed again at that moment may be temporarily unsearchable until a future successful refresh.",
   "localKnowledge.manualRefresh.reason.indexFailed":
-    "Indexing failed during refresh. Pages that were being re-indexed at the time of failure may be temporarily unsearchable until a future successful refresh repairs them.",
+    "Processing failed during refresh. Pages that were being processed again at the time of failure may be temporarily unsearchable until a future successful refresh repairs them.",
   "localKnowledge.create.title": "Create Knowledge Pod",
   "localKnowledge.create.description": "Name this Knowledge Pod.",
   "localKnowledge.create.nameLabel": "Knowledge Pod display name",
@@ -218,15 +377,16 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.create.creating": "Creating...",
   "localKnowledge.create.submit": "Create Knowledge Pod",
   "localKnowledge.overview.backToWorkspace": "Back to Workspace",
-  "localKnowledge.overview.backToPods": "Back to Knowledge Pods",
+  "localKnowledge.overview.backToPods": "All pods",
+  "localKnowledge.overview.backToPods.aria": "Back to all Knowledge Pods",
   "localKnowledge.overview.sectionLabel": "Knowledge Pods",
   "localKnowledge.overview.emptyTitle": "No Knowledge Pods yet",
-  "localKnowledge.overview.emptyBody": "Create a Knowledge Pod to index governed local sources.",
+  "localKnowledge.overview.emptyBody": "Create a Knowledge Pod to process governed local sources.",
   "localKnowledge.overview.createFirst": "Create your first Knowledge Pod",
   "localKnowledge.overview.loadingPods": "Loading Knowledge Pods...",
   "localKnowledge.overview.podList": "Knowledge Pod list",
   "localKnowledge.overview.combineDisabledHint":
-    "Create Knowledge Pods before combining them into a set.",
+    "Create a pod first; a collection asks several pods together.",
   "localKnowledge.overview.retryLoadingPods": "Retry loading Knowledge Pods",
   "localKnowledge.set.createTitle": "Create Knowledge Pod Set",
   "localKnowledge.set.nameLabel": "Knowledge Pod Set name",
@@ -239,22 +399,21 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.set.validation.tooMany":
     "A Knowledge Pod Set can hold at most {count} Knowledge Pods.",
   "localKnowledge.set.submit": "Create Knowledge Pod Set",
-  "localKnowledge.set.deleteTitle": "Delete Knowledge Pod Set",
-  "localKnowledge.set.deleteDescription":
-    'Delete "{name}"? Member Knowledge Pods keep their indexes; only this set is removed.',
-  "localKnowledge.set.deleteConfirm": "Delete",
-  "localKnowledge.set.deleting": "Deleting…",
-  "localKnowledge.set.sectionTitle": "Knowledge Pod Sets",
   "localKnowledge.set.list": "Knowledge Pod Set list",
   "localKnowledge.set.dragSet": "Drag Knowledge Pod Set {name} to the workspace",
   "localKnowledge.set.dragSetTitle": "Drag to the workspace to create a Knowledge Pod Set card",
-  "localKnowledge.set.addToWorkspace": "Add to workspace: Knowledge Pod Set {name}",
-  "localKnowledge.set.deleteAria": "Delete: Knowledge Pod Set {name}",
-  "localKnowledge.set.deletingAria": "Deleting: Knowledge Pod Set {name}",
   "localKnowledge.row.article": "Knowledge Pod: {name}",
   "localKnowledge.row.dragJiraPod": "Drag Jira Pod {name} to the workspace",
-  "localKnowledge.row.dragPod": "Drag Knowledge Pod {name} to the workspace",
-  "localKnowledge.row.dragPodTitle": "Drag to the workspace to create a Knowledge Pod card",
+  "localKnowledge.row.openPod": "Open Knowledge Pod {name}",
+  "localKnowledge.row.openPodTitle":
+    "Open the pod. Drag it to the workspace to place it as a card.",
+  "localKnowledge.overview.listRegion": "All pods",
+  "localKnowledge.pod.useInChat.processing":
+    "Available once processing is done. Until then this pod answers no questions.",
+  "localKnowledge.pod.useInChat.notReady": "Available once the pod is ready.",
+  "localKnowledge.detail.sources.kind.folder": "Folder",
+  "localKnowledge.detail.sources.kind.files": "Files",
+  "localKnowledge.detail.sources.kind.repository": "Code repository",
   "localKnowledge.error.api": "Something went wrong. Try again. ({code})",
   "localKnowledge.error.unexpected": "An unexpected error occurred.",
   "localKnowledge.nativeDialog.busy": "A native dialog is already open. Close it first.",
@@ -270,19 +429,15 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.loading": "Loading Knowledge Pod…",
   "localKnowledge.detail.pageLabel": "Knowledge Pod detail",
   "localKnowledge.detail.noSelection":
-    "No Knowledge Pod selected. Open one in the Local Knowledge window.",
-  "localKnowledge.detail.notFound":
-    "This Knowledge Pod no longer exists. Choose Back to Knowledge Pods.",
+    "No Knowledge Pod selected. Open one in the Knowledge Pods window.",
+  "localKnowledge.detail.notFound": "This Knowledge Pod no longer exists. Choose All pods.",
   "localKnowledge.detail.loadFailed": "Failed to load Knowledge Pod.",
   "localKnowledge.detail.retryLoad": "Retry loading Knowledge Pod detail",
   "localKnowledge.detail.routeError.title": "This Knowledge Pod page hit an error",
   "localKnowledge.detail.routeError.body":
     "The page failed to render. Your Knowledge Pod and its data are unaffected.",
   "localKnowledge.detail.routeError.retry": "Try again",
-  "localKnowledge.detail.backToLocalKnowledge": "Back to Local Knowledge",
-  "localKnowledge.detail.tools": "Knowledge Pod tools",
-  "localKnowledge.detail.advanced.summary": "Status, sources, and diagnostics",
-  "localKnowledge.detail.advanced.hint": "Embedding, retrieval, source, and job details",
+  "localKnowledge.detail.backToLocalKnowledge": "Back to Knowledge Pods",
   "localKnowledge.detail.documentCounts": "Document counts",
   "localKnowledge.detail.rows.showMore": "Show {count} more {noun}",
   "localKnowledge.detail.rows.showFewer": "Show fewer {noun}",
@@ -294,16 +449,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.rename.nameRequired": "Display name is required.",
   "localKnowledge.detail.rename.button": "Rename",
   "localKnowledge.detail.rename.buttonFor": "Rename Knowledge Pod {name}",
-  "localKnowledge.add.broad.title.location": "“{folder}” is a whole user or drive folder",
-  "localKnowledge.add.broad.title.count": "“{folder}” holds a great many files",
-  "localKnowledge.add.broad.text.exact":
-    "With all its subfolders that is {count} files. Should the whole folder go into this pod? For a few documents, choose a smaller folder or single files instead.",
-  "localKnowledge.add.broad.text.more":
-    "With all its subfolders that is more than {count} files. Should the whole folder go into this pod? For a few documents, choose a smaller folder or single files instead.",
-  "localKnowledge.add.broad.text.unknown":
-    "This folder is too large to count its files quickly. Should the whole folder go into this pod? For a few documents, choose a smaller folder or single files instead.",
-  "localKnowledge.add.broad.confirm": "Add this folder",
-  "localKnowledge.detail.rebind.button": "Rebind",
+  "localKnowledge.detail.rebind.button": "Choose folder again",
   "localKnowledge.detail.rebind.repositoryRoot": "Replacement repository root",
   "localKnowledge.detail.rebind.sharedRoot": "Replacement shared root",
   "localKnowledge.detail.rebind.folderRoot": "Replacement folder root",
@@ -311,18 +457,8 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.rebind.save": "Save root",
   "localKnowledge.detail.rebind.saving": "Rebinding…",
   "localKnowledge.detail.connect.region": "Connect a source",
-  "localKnowledge.detail.connect.title": "Connect source",
-  "localKnowledge.detail.connect.description":
-    "Select a Knowledge source, then connect it to this Knowledge Pod.",
-  "localKnowledge.detail.connect.sourcePickerTitle": "Knowledge source",
-  "localKnowledge.detail.connect.sourcePickerDescription":
-    "Use folders for full collections or documents for targeted additions. You can connect more sources later.",
-  "localKnowledge.detail.connect.supportedFormats":
-    "Supports PDF, Word, Excel, PowerPoint (PPTX), text, Markdown, CSV, JSON, HTML, and common source and configuration files. Up to {size} per file.",
   "localKnowledge.detail.connect.chooseFiles": "Choose documents for this Knowledge Pod",
   "localKnowledge.detail.connect.chooseFolder": "Choose a folder for this Knowledge Pod",
-  "localKnowledge.detail.connect.pickFolderSource": "Select folder",
-  "localKnowledge.detail.connect.pickDocumentSource": "Select documents",
   "localKnowledge.detail.connect.filter.documents": "PDF, Word, Excel and PowerPoint",
   "localKnowledge.detail.connect.filter.structuredData": "Tables and structured data",
   "localKnowledge.detail.connect.filter.textDocuments": "Text and Markdown",
@@ -330,27 +466,16 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.connect.filter.scripts": "Scripts",
   "localKnowledge.detail.connect.filter.sourceCode": "Source code",
   "localKnowledge.detail.connect.filter.configuration": "Configuration files",
-  "localKnowledge.detail.connect.sourcePath": "Source path",
+  "localKnowledge.detail.connect.sourcePath": "Folder or file",
   "localKnowledge.detail.connect.displayName": "Display name (optional)",
   "localKnowledge.detail.connect.displayNamePlaceholder": "Derived safely from the selected source",
-  "localKnowledge.detail.connect.specificFiles": "Index only specific documents",
-  "localKnowledge.detail.connect.relativeFiles": "Relative document paths",
-  "localKnowledge.detail.connect.selectedSource": "Selected source: {path}",
-  "localKnowledge.detail.connect.selectedDocuments": "Selected documents: {count} from {root}",
+  "localKnowledge.detail.connect.specificFiles": "Process only specific documents",
   "localKnowledge.detail.connect.repositoryMode": "Connect as a code repository",
-  "localKnowledge.detail.connect.selectedRepository": "Selected repository: {path}",
   "localKnowledge.detail.connect.repositoryFilesDisabledNote":
     "Specific-file selection is unavailable in repository mode. The whole repository is connected as one code source.",
-  "localKnowledge.detail.connect.connect": "Connect",
-  "localKnowledge.detail.connect.connected":
-    "Connected {source}. Next step: index it so Keiko can search it.",
-  "localKnowledge.detail.connect.connecting": "Connecting…",
-  "localKnowledge.detail.connect.limitSummary":
-    "Maximum single file size: {size}. Parser budget: {objects} objects, {duration} per document.",
-  "localKnowledge.detail.help.sourceSetup":
-    "A Knowledge source is the material Keiko may search for this Knowledge Pod. Connect a folder for a collection or documents for targeted additions.",
+  "localKnowledge.detail.connect.connected": "Added {source}.",
   "localKnowledge.detail.help.sourcePath":
-    "This path tells Keiko where the selected source is stored on this device. Keiko indexes only the connected source.",
+    "This path tells Keiko where the selected source is stored on this device. Keiko processes only the connected source.",
   "localKnowledge.detail.help.sourceDisplayName":
     "Optionally choose a name shown for this source. If left empty, Keiko derives a safe name from the selected source.",
   "localKnowledge.detail.help.specificFiles":
@@ -358,27 +483,17 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.help.repositoryMode":
     "Connects this source as a code repository instead of a document folder. Keiko then uses code-aware chunking, citations with file and line numbers, and a fast incremental refresh based on what changed in git. Not available together with specific-file selection.",
   "localKnowledge.detail.help.indexNow":
-    "Starts indexing. Keiko reads the source, extracts text, and prepares it for later answers.",
+    "Starts processing. Keiko reads the source, extracts text, and prepares it for later answers.",
   "localKnowledge.detail.help.maintenance":
-    "These actions are for maintenance and repair. You can refresh changes, retry problems, rebuild the index, or delete the Knowledge Pod.",
-  "localKnowledge.detail.help.maintenanceLimits":
-    "These limits protect the app from files that are too large or too complex to process reliably.",
+    "These actions are for maintenance and repair. You can process the documents again for the current search model, rebuild everything, or retry documents that could not be read.",
   "localKnowledge.detail.help.actionReembed":
     "Recreates the search fingerprints with the current embedding model. Use this after the embedding model changed.",
   "localKnowledge.detail.help.actionRebuild":
-    "Processes all sources from the beginning. Use this when indexing settings changed or results look incomplete.",
-  "localKnowledge.detail.help.actionRefresh":
-    "Looks for changed or removed files and updates only what is needed. This is the normal maintenance path for existing sources.",
+    "Processes all sources from the beginning. Use this when processing settings changed or results look incomplete.",
   "localKnowledge.detail.help.actionRepair":
-    "Retries documents that failed during indexing. Documents that already worked stay in place.",
+    "Retries documents that failed during processing. Documents that already worked stay in place.",
   "localKnowledge.detail.help.actionDelete":
     "Deletes this Knowledge Pod's local index. The files on your device are not deleted.",
-  "localKnowledge.detail.help.actionProgress":
-    "This panel shows the live progress of the current action. It updates while Keiko processes documents and vectors.",
-  "localKnowledge.detail.help.actionDocuments":
-    "Shows how many documents this action has already processed compared with the expected total.",
-  "localKnowledge.detail.help.actionVectors":
-    "Shows how many searchable text fingerprints have been created during this action.",
   "localKnowledge.detail.help.indexStatus":
     "Index status shows whether Keiko has processed the connected sources and whether this Knowledge Pod is ready for search.",
   "localKnowledge.detail.help.indexedDocuments":
@@ -386,11 +501,11 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.help.vectors":
     "Vectors are search fingerprints for text passages. They help Keiko find relevant content by meaning, not only exact words.",
   "localKnowledge.detail.help.latestJob":
-    "The latest job is the most recent indexing run. It shows whether Keiko is still working, finished, or stopped with an error.",
+    "The latest job is the most recent processing run. It shows whether Keiko is still working, finished, or stopped with an error.",
   "localKnowledge.detail.help.discoveryProgress":
     "Discovery means Keiko is finding and checking documents in the source. It is the step before content becomes searchable.",
   "localKnowledge.detail.help.retrievalCoverage":
-    "Shows the share of indexed chunks with vectors. Check the document counts for failed and skipped files.",
+    "Shows the share of processed chunks with vectors. Check the document counts for failed and skipped files.",
   "localKnowledge.detail.help.indexMessage":
     "This message summarizes which documents or vectors still need attention.",
   "localKnowledge.detail.help.advanced":
@@ -406,7 +521,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.help.embeddingMessage":
     "This message explains whether the embedding setup is ready or needs attention.",
   "localKnowledge.detail.help.contextualRetrieval":
-    "Contextual retrieval can add a short explanation to each text passage during indexing. This can improve later answers but needs extra model calls.",
+    "Contextual retrieval can add a short explanation to each text passage during processing. This can improve later answers but needs extra model calls.",
   "localKnowledge.detail.help.contextStatus":
     "Shows whether contextual retrieval is ready, disabled, or needs a rebuild.",
   "localKnowledge.detail.help.contextModel":
@@ -414,29 +529,23 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.help.contextStale":
     "Stale context chunks are passages whose extra context no longer matches the current settings. Rebuild to update them.",
   "localKnowledge.detail.help.contextEnable":
-    "Turns contextual retrieval on for future indexing runs. Existing data changes only after a rebuild.",
+    "Turns contextual retrieval on for future processing runs. Existing data changes only after a rebuild.",
   "localKnowledge.detail.help.contextModelInput":
     "Optional model ID for context generation. Leave it empty to use the gateway default.",
   "localKnowledge.detail.help.contextStrict":
-    "Strict mode stops indexing if context generation fails. Leave it off when indexing should continue with a fallback.",
+    "Strict mode stops processing if context generation fails. Leave it off when processing should continue with a fallback.",
   "localKnowledge.detail.help.contextGeneratedLimit":
     "Limits the length of the generated context per text passage so the index stays compact.",
   "localKnowledge.detail.help.contextDocumentLimit":
     "Limits how much document text may be used to generate context for one passage.",
   "localKnowledge.detail.help.contextSave":
     "Saves these retrieval settings. Rebuild the Knowledge Pod afterward so existing passages use the new settings.",
-  "localKnowledge.detail.help.sources":
-    "Sources are the folders or documents connected to this Knowledge Pod. One pod can combine several sources.",
-  "localKnowledge.detail.help.sourceCard":
-    "This card shows one connected source and how many documents from it were indexed, failed, or skipped.",
-  "localKnowledge.detail.help.sourceCoverage":
-    "The bar summarizes the result for this source: indexed, failed, and skipped documents.",
   "localKnowledge.detail.help.rebind":
-    "Use this when a source was moved on disk. Keiko keeps the source record and points it to the new location.",
+    "Use this when the folder was moved. The pod keeps it and uses the new location.",
   "localKnowledge.detail.help.overview":
     "The overview lists basic settings and health information for this Knowledge Pod.",
   "localKnowledge.detail.help.overviewStatus":
-    "Shows the lifecycle state of the Knowledge Pod, for example draft, indexing, or ready.",
+    "Shows the lifecycle state of the Knowledge Pod, for example draft, processing, or ready.",
   "localKnowledge.detail.help.overviewEmbeddingModel":
     "Shows which embedding model is tied to this Knowledge Pod's search data.",
   "localKnowledge.detail.help.overviewStorage":
@@ -450,7 +559,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.help.overviewStaleReasons":
     "Lists reasons why this Knowledge Pod may need a refresh, rebuild, or re-embed.",
   "localKnowledge.detail.help.overviewNextSteps":
-    "Shows practical next steps when some documents could not be indexed.",
+    "Shows practical next steps when some documents could not be processed.",
   "localKnowledge.detail.help.privacy":
     "These notes explain what stays local and when Keiko may use the configured Model Gateway.",
   "localKnowledge.detail.help.diagnostics":
@@ -458,25 +567,19 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.help.diagnosticRow":
     "One diagnostic describes a repeated processing issue, such as an unreadable page or unsupported format.",
   "localKnowledge.detail.help.jobs":
-    "The job history lists previous indexing runs. It helps explain when data was processed and whether a run failed.",
+    "The job history lists previous processing runs. It helps explain when data was processed and whether a run failed.",
   "localKnowledge.detail.help.jobRow":
-    "A job row shows one indexing run with status, time, duration, and document counts.",
+    "A job row shows one processing run with status, time, duration, and document counts.",
   "localKnowledge.detail.help.largeDocuments":
     "Large documents are processed in stages so Keiko can resume work instead of starting from scratch.",
   "localKnowledge.detail.help.largeDocumentRow":
     "This row shows the current phase and coverage for one large document.",
   "localKnowledge.detail.help.largeResume":
-    "Continues large-document indexing where Keiko can safely resume it.",
+    "Continues large-document processing where Keiko can safely resume it.",
   "localKnowledge.detail.actions.group": "Actions for Knowledge Pod {name}",
-  "localKnowledge.detail.actions.maintenance": "Maintenance and deletion",
-  "localKnowledge.detail.actions.maintenanceHint": "Refresh, repair, rebuild, or remove this pod",
-  "localKnowledge.detail.actions.index.button": "Index now",
-  "localKnowledge.detail.actions.index.busy": "Indexing…",
-  "localKnowledge.detail.actions.index.aria": "Index this Knowledge Pod now",
-  "localKnowledge.detail.actions.delete.title": "Delete Knowledge Pod",
-  "localKnowledge.detail.actions.delete.description":
-    'This permanently deletes the pod index. Source files on disk are not deleted. Type "{name}" to confirm.',
-  "localKnowledge.detail.actions.delete.confirmName": "Type the pod name to confirm",
+  "localKnowledge.detail.actions.maintenance": "Maintenance",
+  "localKnowledge.detail.actions.index.button": "Process now",
+  "localKnowledge.detail.actions.index.aria": "Process this Knowledge Pod now",
   "localKnowledge.detail.actions.delete.aria": "Delete Knowledge Pod {name}",
   "localKnowledge.detail.actions.reembed.title": "Full re-embed for current model",
   "localKnowledge.detail.actions.reembed.description":
@@ -493,28 +596,15 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.actions.rebuild.aria": "Full rebuild Knowledge Pod {name}",
   "localKnowledge.detail.actions.refresh.title": "Refresh changed files",
   "localKnowledge.detail.actions.refresh.description":
-    "Runs an incremental refresh. Unchanged files stay in place, changed files are re-indexed, and removed files are cleaned up.",
+    "Runs an incremental refresh. Unchanged files stay in place, changed files are processed again, and removed files are cleaned up.",
   "localKnowledge.detail.actions.refresh.confirm": "Refresh",
-  "localKnowledge.detail.actions.refresh.button": "Refresh changed files",
   "localKnowledge.detail.actions.refresh.aria": "Refresh changed files for Knowledge Pod {name}",
   "localKnowledge.detail.actions.repair.title": "Repair failed files",
   "localKnowledge.detail.actions.repair.description":
-    "Retries files that previously failed indexing and also picks up newly changed files in the same incremental pass.",
+    "Retries files that previously failed processing and also picks up newly changed files in the same incremental pass.",
   "localKnowledge.detail.actions.repair.confirm": "Repair",
   "localKnowledge.detail.actions.repair.button": "Repair failed files",
   "localKnowledge.detail.actions.repair.aria": "Repair failed files for Knowledge Pod {name}",
-  "localKnowledge.detail.progress.indexing": "Indexing documents",
-  "localKnowledge.detail.progress.reembedding": "Re-indexing for current embedding model",
-  "localKnowledge.detail.progress.refreshing": "Refreshing changed files",
-  "localKnowledge.detail.progress.repairing": "Repairing failed files",
-  "localKnowledge.detail.progress.remaining": "Estimated remaining {duration}",
-  "localKnowledge.detail.progress.estimating": "Estimating remaining time",
-  "localKnowledge.detail.progress.elapsed": "Still working. Elapsed {duration}. {eta}.",
-  "localKnowledge.detail.progress.documents": "Documents",
-  "localKnowledge.detail.progress.vectors": "Vectors",
-  "localKnowledge.detail.progress.documentProgress": "Action document progress",
-  "localKnowledge.detail.progress.vectorProgress": "Action vector progress",
-  "localKnowledge.detail.progress.delayed": "Progress refresh is delayed: {error}",
   "localKnowledge.detail.deleteAffectedSets.title": "Knowledge Pod Set membership changed",
   "localKnowledge.detail.deleteAffectedSets.description.one":
     "This Knowledge Pod was removed from 1 Knowledge Pod Set it belonged to.",
@@ -522,31 +612,29 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
     "This Knowledge Pod was removed from {count} Knowledge Pod Sets it belonged to.",
   "localKnowledge.detail.index.title": "Index status",
   "localKnowledge.detail.index.noJobRecorded": "No job recorded",
-  "localKnowledge.detail.index.runFailed": "Indexing failed: {message}",
+  "localKnowledge.detail.index.runFailed": "Processing failed: {message}",
   "localKnowledge.detail.index.eta": "ETA {duration}",
   "localKnowledge.detail.index.updating": "Updating every 2s",
   "localKnowledge.detail.index.latestRun": "Latest run",
-  "localKnowledge.detail.index.indexedDocuments": "Indexed documents",
+  "localKnowledge.detail.index.indexedDocuments": "Processed documents",
   "localKnowledge.detail.index.failedSkipped": "{failed} failed, {skipped} skipped",
-  "localKnowledge.detail.index.vectors": "Vectors",
-  "localKnowledge.detail.index.noIndexedChunks": "No indexed chunks yet",
+  "localKnowledge.detail.index.noIndexedChunks": "No processed chunks yet",
   "localKnowledge.detail.index.chunksMissingVectors": "{count} chunks missing vectors",
   "localKnowledge.detail.index.allChunksEmbedded": "All chunks embedded",
-  "localKnowledge.detail.index.latestJob": "Latest job",
-  "localKnowledge.detail.index.notIndexed": "Not indexed",
+  "localKnowledge.detail.index.notIndexed": "Not processed",
   "localKnowledge.detail.index.discoveryProgress": "Discovery progress",
-  "localKnowledge.detail.index.retrievalCoverage": "Indexed chunks with embeddings",
+  "localKnowledge.detail.index.retrievalCoverage": "Processed chunks with embeddings",
   "localKnowledge.detail.index.failedDocuments.one":
-    "1 document could not be indexed. Successfully indexed documents remain available. Use Repair failed files under Maintenance and deletion to retry.",
+    "1 document could not be processed. Successfully processed documents remain available. Use Repair failed files under Technical details › Maintenance to retry.",
   "localKnowledge.detail.index.failedDocuments.many":
-    "{count} documents could not be indexed. Successfully indexed documents remain available. Use Repair failed files under Maintenance and deletion to retry.",
+    "{count} documents could not be processed. Successfully processed documents remain available. Use Repair failed files under Technical details › Maintenance to retry.",
   "localKnowledge.detail.index.embeddingStopped":
     "Embedding stopped early: {message}. {count} chunks still need vectors.",
   "localKnowledge.detail.index.missingVectors":
     "{count} chunks still need vectors for semantic search.",
   "localKnowledge.detail.index.unsupportedDocuments":
-    "{count} documents need a different extraction path before they can be indexed.",
-  "localKnowledge.detail.index.aligned": "Index and vectors are aligned for indexed documents.",
+    "{count} documents need a different extraction path before they can be processed.",
+  "localKnowledge.detail.index.aligned": "Index and vectors are aligned for processed documents.",
   "localKnowledge.detail.compatibility.title": "Embedding compatibility",
   "localKnowledge.detail.compatibility.compatible": "Compatible",
   "localKnowledge.detail.compatibility.unknown": "Unknown",
@@ -569,7 +657,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.overview.embeddingModel": "Embedding model",
   "localKnowledge.detail.overview.storageSize": "Storage size",
   "localKnowledge.detail.overview.unsupportedDocuments": "Unsupported documents",
-  "localKnowledge.detail.overview.lastIndexed": "Last indexed",
+  "localKnowledge.detail.overview.lastIndexed": "Last processed",
   "localKnowledge.detail.overview.vectorCompatible": "Vector compatible",
   "localKnowledge.detail.overview.vectorUnknown": "Unknown — check Gateway configuration",
   "localKnowledge.detail.overview.vectorIncompatible": "Incompatible — full re-embed required",
@@ -582,14 +670,14 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.overview.unsupported.pdfNeedsOcr":
     "Scanned PDFs need an OCR-capable extraction path. Configure a verified OCR or vision adapter, or provide a text-layer PDF.",
   "localKnowledge.detail.overview.unsupported.imageNeedsOcr":
-    "Image-only documents need an OCR-capable extraction path before they can be indexed.",
+    "Image-only documents need an OCR-capable extraction path before they can be processed.",
   "localKnowledge.detail.overview.unsupported.ocrFailed":
-    "OCR extraction failed for at least one document. Review the OCR adapter configuration and retry indexing.",
+    "OCR extraction failed for at least one document. Review the OCR adapter configuration and retry processing.",
   "localKnowledge.detail.overview.unsupported.unsupportedFormat":
     "Some documents are unsupported in this build. Review the health diagnostics for the affected formats and next steps.",
   "localKnowledge.detail.context.title": "Contextual retrieval",
   "localKnowledge.detail.context.description":
-    "Adds a context-generation chat call per chunk during indexing. Run Full rebuild / rechunk after saving.",
+    "Adds a context-generation chat call per chunk during processing. Run Full rebuild / rechunk after saving.",
   "localKnowledge.detail.context.status.ready": "Ready",
   "localKnowledge.detail.context.status.rebuild": "Rebuild required",
   "localKnowledge.detail.context.status.degraded": "Degraded",
@@ -606,30 +694,25 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.context.nonStrict": "non-strict fallback",
   "localKnowledge.detail.context.staleChunks": "Stale context chunks",
   "localKnowledge.detail.context.degradedChunks": "{count} degraded",
-  "localKnowledge.detail.context.generateAtIndex": "Generate retrieval context at index time",
+  "localKnowledge.detail.context.generateAtIndex": "Generate retrieval context while processing",
   "localKnowledge.detail.context.modelId": "Context model ID",
   "localKnowledge.detail.context.defaultModelPlaceholder": "Use gateway default chat model",
-  "localKnowledge.detail.context.failOnError": "Fail indexing if context generation fails",
+  "localKnowledge.detail.context.failOnError": "Fail processing if context generation fails",
   "localKnowledge.detail.context.generatedLimit": "Generated context character limit",
   "localKnowledge.detail.context.documentLimit": "Document context character limit",
   "localKnowledge.detail.context.save": "Save retrieval settings",
-  "localKnowledge.detail.sources.title": "Sources",
-  "localKnowledge.detail.sources.empty": "No sources attached to this pod.",
   "localKnowledge.detail.sources.list": "Knowledge Pod sources",
   "localKnowledge.detail.sources.selectedFiles.one": "{root} (1 selected file)",
   "localKnowledge.detail.sources.selectedFiles.many": "{root} ({count} selected files)",
-  "localKnowledge.detail.sources.coverage":
-    "Source document coverage: {indexed} indexed, {failed} failed, {skipped} skipped",
-  "localKnowledge.detail.counts.indexed": "{count} indexed",
   "localKnowledge.detail.counts.failed": "{count} failed",
   "localKnowledge.detail.counts.skipped": "{count} skipped",
   "localKnowledge.detail.counts.processed": "{count} processed",
   "localKnowledge.detail.privacy.title": "Privacy and deletion",
   "localKnowledge.detail.privacy.details": "Privacy and deletion details",
   "localKnowledge.detail.privacy.localState":
-    "Indexed text, vectors, diagnostics, and job history stay in Keiko's local runtime state on this machine.",
+    "Processed text, vectors, diagnostics, and job history stay in Keiko's local runtime state on this machine.",
   "localKnowledge.detail.privacy.modelGateway":
-    "Selected chunks may be sent through the configured Model Gateway for embeddings during indexing and for grounded answers when you ask questions against this Knowledge Pod.",
+    "Selected chunks may be sent through the configured Model Gateway for embeddings during processing and for grounded answers when you ask questions against this Knowledge Pod.",
   "localKnowledge.detail.privacy.deletion":
     "Deleting a Knowledge Pod removes its local index data and Knowledge Pod Set memberships. Source files on disk are not deleted.",
   "localKnowledge.detail.diagnostics.title": "Health Diagnostics",
@@ -642,9 +725,9 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.diagnostics.severity.error": "Error",
   "localKnowledge.detail.diagnostics.groupAria": "{severity}: {code} ({count}x)",
   "localKnowledge.detail.diagnostics.rowAria": "{severity}: {code}",
-  "localKnowledge.detail.jobs.title": "Indexing Job History",
-  "localKnowledge.detail.jobs.empty": "No indexing jobs recorded yet.",
-  "localKnowledge.detail.jobs.list": "Indexing job history",
+  "localKnowledge.detail.jobs.title": "Processing history",
+  "localKnowledge.detail.jobs.empty": "No processing runs recorded yet.",
+  "localKnowledge.detail.jobs.list": "Processing history",
   "localKnowledge.detail.jobs.inProgress": "In progress",
   "localKnowledge.detail.jobs.rowAria": "Job {id}: {status}",
   "localKnowledge.detail.jobs.status.queued": "Queued",
@@ -664,21 +747,18 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.large.resumable": "resumable",
   "localKnowledge.detail.large.resumeFailed": "Resume failed.",
   "localKnowledge.detail.large.partialCoverage.one":
-    "1 document indexed with partial coverage. The pipeline is stable; retrieval quality is limited for this document.",
+    "1 document processed with partial coverage. The pipeline is stable; retrieval quality is limited for this document.",
   "localKnowledge.detail.large.partialCoverage.many":
-    "{count} documents indexed with partial coverage. The pipeline is stable; retrieval quality is limited for these documents.",
-  "localKnowledge.detail.large.resumeAria": "Resume interrupted large-document indexing",
+    "{count} documents processed with partial coverage. The pipeline is stable; retrieval quality is limited for these documents.",
+  "localKnowledge.detail.large.resumeAria": "Resume interrupted large-document processing",
   "localKnowledge.detail.large.resuming": "Resuming…",
   "localKnowledge.detail.large.resume.one": "Resume 1 document",
   "localKnowledge.detail.large.resume.many": "Resume {count} documents",
-  "localKnowledge.detail.recovery.title": "Interrupted indexing",
-  "localKnowledge.detail.recovery.active":
-    "Indexing is still active ({processed} processed across {sources} sources).",
+  "localKnowledge.detail.recovery.title": "Processing interrupted",
   "localKnowledge.detail.recovery.resumable":
-    "An interrupted run can resume ({processed} processed across {sources} sources).",
-  "localKnowledge.detail.recovery.resume": "Resume indexing",
+    "Keiko was closed before everything was processed. The place is kept: Continue picks up there.",
   "localKnowledge.detail.recovery.resuming": "Resuming…",
-  "localKnowledge.detail.recovery.resumeAria": "Resume interrupted indexing",
+  "localKnowledge.detail.recovery.resumeAria": "Resume interrupted processing",
   "localKnowledge.detail.recovery.failed": "Resume failed.",
   "localKnowledge.detail.large.phase.preflight": "Preflight",
   "localKnowledge.detail.large.phase.extracting": "Extracting",

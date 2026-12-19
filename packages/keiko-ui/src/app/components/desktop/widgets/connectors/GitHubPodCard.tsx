@@ -18,12 +18,22 @@ import type {
 import { PodDragHandle } from "@/app/local-knowledge/pod-drag-handle";
 import { useLocale, type Locale } from "@/lib/i18n";
 import { useOptionalWidgetTranslate, type WidgetMessageKey } from "@/lib/optional-widget-i18n";
-import { LivePodWorkspaceAction } from "../cards/JiraPodWorkspaceAction";
+import { dispatchUseInChat } from "@/app/local-knowledge/connector-drag";
+import { useLocalKnowledgeTranslate } from "@/app/local-knowledge/local-knowledge-i18n";
+import {
+  PodRowActions,
+  PodStateLabel,
+  PodTrashButton,
+  placeOnCanvasItems,
+  podRowStyles,
+  type PodNextAction,
+} from "@/app/local-knowledge/pod-row";
+import type { PodRowGlyph, PodRowTone } from "@/app/local-knowledge/pod-row-state";
 import { githubFailureMessage } from "../panels/githubFailureMessage";
 import { useSettingsTranslate } from "../panels/settings-i18n";
 import { verifyStatusTone } from "./connector-labels";
 import { repositoryLabel } from "./GitHubRepositoryPicker";
-import { ActionsMenu, type ActionsMenuItem } from "../shared/ActionsMenu";
+import type { ActionsMenuItem } from "../shared/ActionsMenu";
 import { TextField } from "./TextField";
 import {
   useGitHubPodCard,
@@ -66,14 +76,21 @@ function gitHubPodState(
   return props.pod.connectionCurrent ? "ready" : "update";
 }
 
+// The state in glyph and word, like every pod row. A missing connection, an update or an expired
+// token is something the person does (amber), never a red failure ("Red only for real errors").
 const CHIP: Record<
-  Exclude<GitHubPodState, "ready">,
-  { readonly badge: string; readonly label: WidgetMessageKey }
+  GitHubPodState,
+  {
+    readonly tone: PodRowTone;
+    readonly glyph: PodRowGlyph;
+    readonly label: WidgetMessageKey | "connected";
+  }
 > = {
-  working: { badge: "indexing", label: "atlassianConnectors.verify.verifying" },
-  missing: { badge: "error", label: "githubPods.state.connectionMissing" },
-  update: { badge: "stale", label: "githubPods.state.updateRequired" },
-  expired: { badge: "error", label: "githubPods.state.tokenExpired" },
+  working: { tone: "run", glyph: "clock", label: "atlassianConnectors.verify.verifying" },
+  missing: { tone: "warn", glyph: "alert", label: "githubPods.state.connectionMissing" },
+  update: { tone: "warn", glyph: "alert", label: "githubPods.state.updateRequired" },
+  expired: { tone: "warn", glyph: "key", label: "githubPods.state.tokenExpired" },
+  ready: { tone: "ok", glyph: "success", label: "connected" },
 };
 
 const HINT: Partial<Record<GitHubPodState, WidgetMessageKey>> = {
@@ -84,16 +101,16 @@ const HINT: Partial<Record<GitHubPodState, WidgetMessageKey>> = {
 
 function StatusChip({ state }: { readonly state: GitHubPodState }): ReactNode {
   const t = useOptionalWidgetTranslate();
-  if (state === "ready") return null;
+  const lk = useLocalKnowledgeTranslate();
   const view = CHIP[state];
   return (
-    <span
-      className={`lk-badge ${styles.cmpPodChip}`}
-      data-state={view.badge}
-      data-testid="github-pod-state"
-    >
-      {t(view.label)}
-    </span>
+    <PodStateLabel
+      tone={view.tone}
+      glyph={view.glyph}
+      label={view.label === "connected" ? lk("localKnowledge.pod.state.connected") : t(view.label)}
+      // Tests and the support view read a state that needs attention under its own id.
+      {...(state === "ready" ? {} : { testId: "github-pod-state" })}
+    />
   );
 }
 
@@ -204,6 +221,41 @@ function repairAction(
   return undefined;
 }
 
+function nextAction(
+  pod: GitHubPodView,
+  repair: Repair | undefined,
+  state: GitHubPodState,
+  copy: {
+    readonly repair: (key: WidgetMessageKey) => string;
+    readonly use: string;
+    readonly named: (action: string) => string;
+  },
+  busy: boolean,
+): PodNextAction | undefined {
+  const step = nextStep(pod, repair, state, copy);
+  if (step === undefined) return undefined;
+  return {
+    label: step.label,
+    ariaLabel: copy.named(step.label),
+    disabled: busy,
+    onClick: step.run,
+  };
+}
+
+function nextStep(
+  pod: GitHubPodView,
+  repair: Repair | undefined,
+  state: GitHubPodState,
+  copy: { readonly repair: (key: WidgetMessageKey) => string; readonly use: string },
+): { readonly label: string; readonly run: () => void } | undefined {
+  if (repair !== undefined) return { label: copy.repair(repair.label), run: repair.run };
+  if (state !== "ready") return undefined;
+  const payload = { kind: "github-live", id: pod.id, label: pod.displayName } as const;
+  return { label: copy.use, run: () => dispatchUseInChat(payload) };
+}
+
+// The overview row's actions: one next step (the repair while one is needed, Use in chat when
+// connected), a visible delete that opens the card's remove confirmation, and the rest in the menu.
 function PodActions({
   pod,
   ctrl,
@@ -219,31 +271,35 @@ function PodActions({
   readonly connected: boolean;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
+  const lk = useLocalKnowledgeTranslate();
   const repair = repairAction(state, ctrl, onEdit, connected && pod.rotation !== undefined);
   const items = useMenuItems(ctrl, state, onEdit, connected, pod.rotation);
+  const name = pod.displayName;
+  const copy = {
+    repair: (key: WidgetMessageKey): string => t(key),
+    use: lk("localKnowledge.pod.action.useInChat"),
+    named: (action: string): string => lk("localKnowledge.pod.action.named", { action, name }),
+  };
+  const next = nextAction(pod, repair, state, copy, ctrl.busy);
+  const place = placeOnCanvasItems(
+    state === "ready" ? { kind: "github-live", id: pod.id, label: name } : undefined,
+    lk("localKnowledge.pod.menu.placeOnCanvas"),
+  );
   return (
-    <div className={`acx-actions ${styles.cmpPodActions}`}>
-      <LivePodWorkspaceAction
-        payload={{ kind: "github-live", id: pod.id, label: pod.displayName }}
-        disabled={ctrl.busy || state !== "ready"}
-        ariaLabel={t("githubPods.workspaceNamed", { name: pod.displayName })}
-      />
-      {repair === undefined ? null : (
-        <button
-          type="button"
-          className="lk-btn lk-btn-primary"
+    <PodRowActions
+      next={next}
+      trash={
+        <PodTrashButton
+          label={lk("localKnowledge.pod.action.delete", { name })}
+          title={lk("common.delete")}
           disabled={ctrl.busy}
-          onClick={repair.run}
-        >
-          {t(repair.label)}
-        </button>
-      )}
-      <ActionsMenu
-        label={t("atlassianConnectors.live.more", { name: pod.displayName })}
-        items={items}
-        disabled={ctrl.busy}
-      />
-    </div>
+          onClick={() => ctrl.open("confirm")}
+        />
+      }
+      menuLabel={t("atlassianConnectors.live.more", { name })}
+      menuItems={[...items, ...place]}
+      busy={ctrl.busy}
+    />
   );
 }
 
@@ -529,10 +585,11 @@ export function GitHubPodCard(props: GitHubPodCardProps): ReactNode {
   useFocusBackToActions(card, ctrl.panel, ctrl.busy);
   return (
     <li ref={card} className={`acx-card ${styles.cmpPodCard}`} data-testid="github-pod">
-      <div className={styles.cmpPodHead}>
+      <div className={podRowStyles.cmpPodRow}>
         <PodDragHandle
           payload={{ kind: "github-live", id: pod.id, label: pod.displayName }}
           name={pod.displayName}
+          meta={pod.repositories.map(repositoryLabel).join(", ")}
           label={t("githubPods.drag", { name: pod.displayName })}
         />
         <StatusChip state={state} />
@@ -546,7 +603,6 @@ export function GitHubPodCard(props: GitHubPodCardProps): ReactNode {
           />
         ) : null}
       </div>
-      <p className="acx-meta">{pod.repositories.map(repositoryLabel).join(", ")}</p>
       <StatusHint
         state={state}
         connection={connection}

@@ -34,11 +34,11 @@ export interface JiraBrowserFixture {
 export type JiraBrowserLocale = "en" | "de";
 export const JIRA_BROWSER_COPY = {
   en: {
-    hub: "Local Knowledge",
+    hub: "Knowledge Pods",
     create: "Create Jira Pod",
-    label: "Label",
-    url: "Base URL",
-    token: "API token",
+    label: "Name",
+    url: "Address",
+    token: "Access token",
     verify: "Verify connection",
     more: "More actions:",
     connectors: "Connectors",
@@ -48,11 +48,11 @@ export const JIRA_BROWSER_COPY = {
     send: "Send message",
   },
   de: {
-    hub: "Lokales Wissen",
+    hub: "Knowledge Pods",
     create: "Jira Pod erstellen",
-    label: "Bezeichnung",
-    url: "Basis-URL",
-    token: "API-Token",
+    label: "Name",
+    url: "Adresse",
+    token: "Zugriffstoken",
     verify: "Verbindung prüfen",
     more: "Weitere Aktionen:",
     connectors: "Konnektoren",

@@ -417,7 +417,8 @@ describe.each(["en", "de"] as const)("Data Center verification in the real %s Hu
     responses.push(...verifiedDataCenterResponses([major, minor, patch]));
     await userEvent.click(
       within(card).getByRole("button", {
-        name: locale === "en" ? "Verify connection" : "Verbindung prüfen",
+        // The row's one next step is named by its action and the Pod.
+        name: locale === "en" ? /^Verify connection: /u : /^Verbindung prüfen: /u,
       }),
     );
     const notice = within(card).getByTestId("acx-verify-status");
@@ -440,7 +441,8 @@ describe.each(["en", "de"] as const)("Data Center verification in the real %s Hu
       responses.push(...scenario.replies());
       await userEvent.click(
         within(card).getByRole("button", {
-          name: locale === "en" ? "Verify connection" : "Verbindung prüfen",
+          // The row's one next step is named by its action and the Pod.
+          name: locale === "en" ? /^Verify connection: /u : /^Verbindung prüfen: /u,
         }),
       );
       // The card's one live region exists before the check; it is filled with the outcome.
@@ -476,7 +478,7 @@ describe.each(["en", "de"] as const)("Data Center verification in the real %s Hu
 it("removes the Hub's verified state after a revoked PAT fails real re-verification", async () => {
   const { metadata, card } = await mountedDataCenterHub("en");
   responses.push(...verifiedDataCenterResponses());
-  await userEvent.click(within(card).getByRole("button", { name: "Verify connection" }));
+  await userEvent.click(within(card).getByRole("button", { name: /^Verify connection: /u }));
   await waitFor(() =>
     expect(within(card).getByTestId("acx-verify-status")).toHaveAttribute("data-status", "ok"),
   );

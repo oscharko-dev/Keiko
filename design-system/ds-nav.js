@@ -42,6 +42,7 @@
         ["git-window.html", "Git Window"],
         ["coding-workbench.html", "Coding Workbench"],
         ["settings-models.html", "Settings &middot; Models"],
+        ["knowledge-pods.html", "Knowledge Pods"],
       ],
     },
     {

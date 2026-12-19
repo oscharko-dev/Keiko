@@ -25,9 +25,9 @@
    empty space above the Knowledge Pods list and nested a second scroll area inside the page's own. */
 .scope.cmpEmbedded {
   --cmp-embedded-actions-gap: 6px;
-  gap: var(--space-4);
+  gap: 0;
   height: auto;
-  margin-top: var(--space-8);
+  margin-top: 0;
   padding: 0;
   overflow: visible;
 }
@@ -53,22 +53,29 @@
   max-inline-size: 100%;
 }
 
+/* In the Knowledge Pods overview the Jira and GitHub groups sit inside the one framed list
+   (knowledge-pods.html#overview): rows are separated by a hairline, not drawn as cards. */
 .scope.cmpEmbedded .cmpPodList {
-  gap: var(--space-4);
+  gap: 0;
 }
 
+.scope.cmpEmbedded .cmpPodList > li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* The group band sits directly on its first row, as the Documents group does (pod-row.module.css). */
 .scope.cmpEmbedded .cmpPodSection {
-  gap: var(--space-8);
+  gap: 0;
 }
 
 .scope.cmpEmbedded .cmpPodCard,
 .scope.cmpEmbedded .cmpPodEmpty {
   min-height: calc(var(--control-height) + var(--space-4) * 2 + var(--space-2));
-  padding: 10px 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--surface-primary);
-  box-shadow: var(--shadow-card);
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .scope.cmpEmbedded .cmpPodEmpty {
@@ -179,6 +186,7 @@
 
 .scope :global(.acx-actions) {
   display: flex;
+  flex-direction: var(--cmp-connect-actions-direction, row);
   align-items: center;
   gap: var(--cmp-embedded-actions-gap, 8px);
   flex-wrap: wrap;
@@ -188,10 +196,37 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 14px;
-  border: 1px solid var(--border-strong);
+  padding: var(--cmp-connect-form-padding, 14px);
+  border: var(--cmp-connect-form-border, 1px solid var(--border-strong));
+  border-radius: var(--radius-sm);
+  background: var(--cmp-connect-form-background, var(--surface-inset, var(--surface-primary)));
+}
+
+/* Connecting Jira or GitHub: the dialog is the card, so the form inside draws no second one. */
+.cmpConnectDialog {
+  width: min(520px, calc(100vw - 32px));
+  --cmp-connect-form-padding: 0;
+  --cmp-connect-form-border: 0;
+  --cmp-connect-form-background: transparent;
+  /* Dialog order: Cancel, then the primary step on the right (the shared dialog shell). */
+  --cmp-connect-actions-direction: row-reverse;
+}
+
+.cmpConnectTitle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cmpConnectMark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
   border-radius: var(--radius-sm);
   background: var(--surface-inset, var(--surface-primary));
+  color: var(--text-primary);
 }
 
 .scope :global(.acx-field) {
@@ -393,12 +428,6 @@
   color: var(--text-secondary);
   font-size: 12px;
   line-height: 1.5;
-}
-
-.scope :global(.acx-status) {
-  margin: 0;
-  font-size: 12px;
-  color: var(--text-secondary);
 }
 
 /* Jira Pod card (owner decision 2026-11-02): name, base URL and a status chip in one row, one

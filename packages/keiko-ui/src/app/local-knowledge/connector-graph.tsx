@@ -49,6 +49,31 @@ import type {
   ConnectorGraphProps,
   RowActionKind,
 } from "./connector-graph-types";
+import { useLocale } from "@/lib/i18n";
+import { Icons } from "@/app/components/desktop/Icons";
+import { DeletePodDialog, type DeletePodTarget } from "./delete-pod-dialog";
+import { DisconnectConfirmDialog, useConfirmDialogEscape } from "./disconnect-dialog";
+import { GitHubMark, JiraMark, PodMark, PodSetMark } from "./pod-icon";
+import {
+  PodGroupHeading,
+  PodRow,
+  PodStateLabel,
+  PodTrashButton,
+  openInChat,
+  placeOnCanvas,
+  podRowStyles,
+  type PodNextAction,
+} from "./pod-row";
+import {
+  capsuleNeedsNewSearchModel,
+  capsuleRowState,
+  capsuleSetRowLevel,
+  type PodNextStep,
+  type PodRowState,
+} from "./pod-row-state";
+import { rowRunMeta, rowRunProgress } from "./pod-row-meta";
+import { estimableStep } from "./pod-run-model";
+import { useRunEstimates, type MeasuredStep } from "./use-run-estimate";
 import { useConnectorGraph } from "./connector-graph-state";
 import { PodDragHandle } from "./pod-drag-handle";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
@@ -60,16 +85,12 @@ import { EmbeddingMigrationPanel } from "./embedding-migration-panel";
 import { GitHubPodsPanel } from "@/app/components/desktop/widgets/connectors/GitHubPodsPanel";
 import { AtlassianConnectorsPanel } from "@/app/components/desktop/widgets/connectors/AtlassianConnectorsPanel";
 import podStyles from "@/app/components/desktop/widgets/connectors/connectors.module.css";
-import { ActionsMenu } from "@/app/components/desktop/widgets/shared/ActionsMenu";
-import { CapsuleDetail } from "./[capsuleId]/capsule-detail";
 import {
-  getWorkspaceCenter,
-  isWorkspaceDropTarget,
-  dispatchConnectorDrop,
-  LOCAL_KNOWLEDGE_CONNECTOR_DRAG_TYPE,
-  type LocalKnowledgeConnectorDragPayload,
-  serializeLocalKnowledgeConnectorDrag,
-} from "./connector-drag";
+  ActionsMenu,
+  type ActionsMenuItem,
+} from "@/app/components/desktop/widgets/shared/ActionsMenu";
+import { CapsuleDetail } from "./[capsuleId]/capsule-detail";
+import type { LocalKnowledgeConnectorDragPayload } from "./connector-drag";
 import manualRefreshStyles from "./manual-refresh-panel.module.css";
 import setCountsStyles from "./set-counts.module.css";
 import detailStyles from "./capsule-detail.module.css";
@@ -116,23 +137,6 @@ function AlertBanner({
       ) : null}
     </div>
   );
-}
-
-function useConfirmDialogEscape(
-  dialogRef: RefObject<HTMLDialogElement | null>,
-  onCancel: () => void,
-): void {
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog === null) return undefined;
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      onCancel();
-    };
-    dialog.addEventListener("keydown", handleKeyDown);
-    return () => dialog.removeEventListener("keydown", handleKeyDown);
-  }, [dialogRef, onCancel]);
 }
 
 function CreateCapsuleDialog({
@@ -265,119 +269,6 @@ function CreateCapsuleDialog({
             </button>
           </div>
         </form>
-      </dialog>
-    </div>,
-    document.body,
-  );
-}
-
-// ---------------------------------------------------------------------------
-// DisconnectConfirmDialog — Disconnect removes the capsule's source link with a
-// single click and has no undo; every other destructive action on this surface
-// (delete, refresh, repair) confirms first (uiux-fix F033, C064).
-// ---------------------------------------------------------------------------
-
-function DisconnectConfirmDialog({
-  capsuleName,
-  onCancel,
-  onConfirm,
-}: {
-  readonly capsuleName: string;
-  readonly onCancel: () => void;
-  readonly onConfirm: () => void;
-}): ReactNode {
-  const t = useTranslate();
-  const titleId = useId();
-  const descriptionId = useId();
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  useDialogTabTrap(dialogRef);
-  useModalInteractionLock({ initialFocusRef: cancelRef });
-  useConfirmDialogEscape(dialogRef, onCancel);
-
-  return createPortal(
-    <div className="mc-dialog-backdrop">
-      <dialog
-        ref={dialogRef}
-        className="mc-dialog"
-        open
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={descriptionId}
-        tabIndex={-1}
-        style={NATIVE_DIALOG_STYLE}
-      >
-        <h2 id={titleId} className="mc-dialog-title">
-          {t("localKnowledge.disconnect.title")}
-        </h2>
-        <p id={descriptionId} className="mc-dialog-body">
-          {t("localKnowledge.disconnect.description", { name: capsuleName })}
-        </p>
-        <div className="mc-dialog-actions">
-          <button ref={cancelRef} type="button" className="lk-btn lk-btn-ghost" onClick={onCancel}>
-            {t("common.cancel")}
-          </button>
-          <button type="button" className="lk-btn lk-btn-danger" onClick={onConfirm}>
-            {t("localKnowledge.disconnect.confirm")}
-          </button>
-        </div>
-      </dialog>
-    </div>,
-    document.body,
-  );
-}
-
-// ---------------------------------------------------------------------------
-// DeleteCapsuleSetConfirmDialog — deleting a set has no undo; member capsules
-// are unaffected, only the set's own metadata/membership is removed
-// (AUDIT-E1821-003). Same focus-trap/Escape/Tab behavior as
-// DisconnectConfirmDialog above.
-// ---------------------------------------------------------------------------
-
-function DeleteCapsuleSetConfirmDialog({
-  capsuleSetName,
-  onCancel,
-  onConfirm,
-}: {
-  readonly capsuleSetName: string;
-  readonly onCancel: () => void;
-  readonly onConfirm: () => void;
-}): ReactNode {
-  const t = useTranslate();
-  const titleId = useId();
-  const descriptionId = useId();
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  useDialogTabTrap(dialogRef);
-  useModalInteractionLock({ initialFocusRef: cancelRef });
-  useConfirmDialogEscape(dialogRef, onCancel);
-
-  return createPortal(
-    <div className="mc-dialog-backdrop">
-      <dialog
-        ref={dialogRef}
-        className="mc-dialog"
-        open
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={descriptionId}
-        tabIndex={-1}
-        style={NATIVE_DIALOG_STYLE}
-      >
-        <h2 id={titleId} className="mc-dialog-title">
-          {t("localKnowledge.set.deleteTitle")}
-        </h2>
-        <p id={descriptionId} className="mc-dialog-body">
-          {t("localKnowledge.set.deleteDescription", { name: capsuleSetName })}
-        </p>
-        <div className="mc-dialog-actions">
-          <button ref={cancelRef} type="button" className="lk-btn lk-btn-ghost" onClick={onCancel}>
-            {t("common.cancel")}
-          </button>
-          <button type="button" className="lk-btn lk-btn-danger" onClick={onConfirm}>
-            {t("localKnowledge.set.deleteConfirm")}
-          </button>
-        </div>
       </dialog>
     </div>,
     document.body,
@@ -526,16 +417,6 @@ function ManualRefreshPanel({
   );
 }
 
-function readinessBadgeState(
-  readiness: NonNullable<CapsuleSetListEntry["knowledgePod"]>["readiness"] | undefined,
-): CapsuleLifecycleState {
-  if (readiness === "ready") return "ready";
-  if (readiness === "indexing") return "indexing";
-  if (readiness === "error" || readiness === "unavailable") return "error";
-  if (readiness === "stale" || readiness === "degraded") return "stale";
-  return "draft";
-}
-
 type CapsuleSetReadinessSummary = NonNullable<
   NonNullable<CapsuleSetListEntry["knowledgePod"]>["setReadiness"]
 >;
@@ -604,186 +485,217 @@ function SetCountsList({ set }: { readonly set: CapsuleSetListEntry }): ReactNod
 }
 
 // ---------------------------------------------------------------------------
-// CapsuleRowActions — each action is a named sub-function to keep line counts down
+// Rows — one shape for every kind (design-system/knowledge-pods.html#overview)
 // ---------------------------------------------------------------------------
 
-interface RowActionProps {
-  readonly capsule: CapsuleListEntry;
-  readonly busy: boolean;
-  // Which action is in flight on THIS row (null while idle) — the triggered
-  // button swaps its label and announces aria-busy, matching the detail page's
-  // "Indexing…"/"Working…" feedback (uiux-fix F048, C233).
-  readonly busyKind: RowActionKind | null;
+function capsulePayload(capsule: CapsuleListEntry): LocalKnowledgeConnectorDragPayload {
+  return {
+    kind: "capsule",
+    id: capsule.id,
+    label: capsule.displayName,
+    lifecycleState: capsule.lifecycleState,
+  };
+}
+
+function capsuleSetPayload(capsuleSet: CapsuleSetListEntry): LocalKnowledgeConnectorDragPayload {
+  return {
+    kind: "capsule-set",
+    id: capsuleSet.id,
+    label: capsuleSet.displayName,
+    lifecycleState: capsuleSet.knowledgePod?.readiness ?? "unknown",
+  };
+}
+
+function documentCountText(capsule: CapsuleListEntry, t: I18nTranslate): string {
+  const count = capsule.knowledgePod?.counts?.documentCount;
+  if (count === undefined || count <= 0) return t("localKnowledge.pod.meta.added");
+  if (count === 1) return t("localKnowledge.pod.meta.documents.one");
+  return t("localKnowledge.pod.meta.documents.many", { count });
+}
+
+/**
+ * One meta line in plain words: where the run stands when the state is about a run, otherwise what
+ * the pod holds and why it needs processing when it does.
+ */
+function capsuleMeta(
+  capsule: CapsuleListEntry,
+  state: PodRowState,
+  remainingMs: number | undefined,
+  locale: string,
+  t: I18nTranslate,
+): string {
+  if (capsule.sourceCount === 0) return t("localKnowledge.pod.meta.empty");
+  const documents = documentCountText(capsule, t);
+  const run = rowRunMeta(
+    { kind: state.kind, run: capsule.latestRun, documents, remainingMs, now: Date.now(), locale },
+    t,
+  );
+  if (run !== undefined) return run;
+  return capsuleNeedsNewSearchModel(capsule)
+    ? `${documents} · ${t("localKnowledge.pod.meta.modelChanged")}`
+    : documents;
+}
+
+/** The step of a processing pod's large document that an estimate can be made for, per pod. */
+function measuredPodSteps(
+  capsules: readonly CapsuleListEntry[],
+): ReadonlyMap<string, MeasuredStep> {
+  const steps = new Map<string, MeasuredStep>();
+  for (const capsule of capsules) {
+    const large = capsule.latestRun?.largeDocument;
+    const step = large === undefined ? undefined : estimableStep(large);
+    if (step !== undefined) steps.set(String(capsule.id), step);
+  }
+  return steps;
+}
+
+interface CapsuleRowHandlers {
   readonly onStart: (id: KnowledgeCapsuleId) => void;
+  readonly onContinue: (id: KnowledgeCapsuleId, resumeJobId: string | undefined) => void;
   readonly onCancel: (id: KnowledgeCapsuleId) => void;
   readonly onDisconnect: (id: KnowledgeCapsuleId) => void;
-  readonly onHealth: (id: KnowledgeCapsuleId) => void;
-  // Keyboard alternative to drag (WCAG 2.5.7): dispatches the same connector
-  // drop event as drag-release onto the workspace.
-  readonly onAddToWorkspace: (id: KnowledgeCapsuleId) => void;
+  readonly onOpen: (id: KnowledgeCapsuleId) => void;
+  readonly onDelete: (capsule: CapsuleListEntry) => void;
 }
 
-function IndexOrCancelBtn({
-  capsule,
-  busy,
-  busyKind,
-  onStart,
-  onCancel,
-}: Pick<RowActionProps, "capsule" | "busy" | "busyKind" | "onStart" | "onCancel">): ReactNode {
-  const t = useTranslate();
-  const { id, displayName, lifecycleState } = capsule;
-  if (lifecycleState === "indexing") {
-    return (
-      <button
-        type="button"
-        disabled={busy}
-        aria-busy={busyKind === "cancel"}
-        aria-label={t("localKnowledge.row.cancelIndexingLabel", { name: displayName })}
-        onClick={() => {
-          onCancel(id);
-        }}
-        className="lk-btn lk-btn-ghost"
-      >
-        {busyKind === "cancel" ? t("localKnowledge.row.cancelling") : t("common.cancel")}
-      </button>
-    );
-  }
-  return (
-    <button
-      type="button"
-      disabled={busy}
-      aria-busy={busyKind === "index"}
-      aria-label={t("localKnowledge.row.startIndexingLabel", { name: displayName })}
-      onClick={() => {
-        onStart(id);
-      }}
-      className="lk-btn lk-btn-primary"
-    >
-      {busyKind === "index" ? t("localKnowledge.row.indexing") : t("localKnowledge.row.index")}
-    </button>
-  );
+interface RowActionProps extends CapsuleRowHandlers {
+  readonly capsule: CapsuleListEntry;
+  readonly busy: boolean;
+  // Which action is in flight on THIS row (null while idle) — the triggered button swaps its
+  // label and announces aria-busy (uiux-fix F048, C233).
+  readonly busyKind: RowActionKind | null;
+  /** About how long the run still needs, when the estimate rules allow one. */
+  readonly remainingMs?: number | undefined;
 }
 
-function CapsuleRowActions({
-  capsule,
-  busy,
-  busyKind,
-  onStart,
-  onCancel,
-  onDisconnect,
-  onHealth,
-  onAddToWorkspace,
-}: RowActionProps): ReactNode {
-  const t = useTranslate();
-  const { id, displayName } = capsule;
-  return (
-    <fieldset
-      aria-label={t("localKnowledge.row.actionsLabel", { name: displayName })}
-      aria-busy={busy}
-      className="lk-capsule-actions"
-      style={NATIVE_FIELDSET_RESET_STYLE}
-    >
-      {(capsule.sourceCount > 0 && capsule.lifecycleState !== "ready") ||
-      capsule.lifecycleState === "indexing" ? (
-        <IndexOrCancelBtn
-          capsule={capsule}
-          busy={busy}
-          busyKind={busyKind}
-          onStart={onStart}
-          onCancel={onCancel}
-        />
-      ) : null}
-      {capsule.sourceCount === 0 &&
-      capsule.lifecycleState !== "indexing" &&
-      capsule.lifecycleState !== "ready" ? (
-        <button
-          type="button"
-          disabled={busy}
-          aria-label={t("localKnowledge.row.addDocumentsLabel", { name: displayName })}
-          onClick={() => onHealth(id)}
-          className="lk-btn lk-btn-primary"
-        >
-          {t("localKnowledge.row.addDocuments")}
-        </button>
-      ) : (
-        <button
-          type="button"
-          disabled={busy}
-          aria-label={t("localKnowledge.row.addToWorkspaceLabel", { name: displayName })}
-          onClick={() => {
-            onAddToWorkspace(id);
-          }}
-          className="lk-btn lk-btn-ghost"
-        >
-          {t("localKnowledge.row.addToWorkspace")}
-        </button>
-      )}
-      <ActionsMenu
-        label={t("localKnowledge.row.actionsLabel", { name: displayName })}
-        disabled={busy}
-        items={[
-          {
-            key: "details",
-            label: t("localKnowledge.row.details"),
-            ariaLabel: t("localKnowledge.row.detailsLabel", { name: displayName }),
-            onSelect: () => onHealth(id),
-          },
-          {
-            key: "disconnect",
-            label: t("localKnowledge.disconnect.confirm"),
-            ariaLabel: t("localKnowledge.row.disconnectLabel", { name: displayName }),
-            danger: true,
-            onSelect: () => onDisconnect(id),
-          },
-        ]}
-      />
-    </fieldset>
-  );
+const NEXT_STEP_LABELS: Readonly<
+  Record<
+    PodNextStep,
+    {
+      readonly label: LocalKnowledgeMessageKey;
+      readonly busy?: LocalKnowledgeMessageKey;
+      readonly kind?: RowActionKind;
+    }
+  >
+> = {
+  "add-documents": { label: "localKnowledge.pod.action.addDocuments" },
+  pause: {
+    label: "localKnowledge.pod.action.pause",
+    busy: "localKnowledge.pod.action.pausing",
+    kind: "cancel",
+  },
+  "process-now": {
+    label: "localKnowledge.pod.action.processNow",
+    busy: "localKnowledge.pod.action.starting",
+    kind: "index",
+  },
+  retry: {
+    label: "localKnowledge.pod.action.retry",
+    busy: "localKnowledge.pod.action.starting",
+    kind: "index",
+  },
+  "use-in-chat": { label: "localKnowledge.pod.action.useInChat" },
+  continue: {
+    label: "localKnowledge.pod.action.continue",
+    busy: "localKnowledge.pod.action.starting",
+    kind: "index",
+  },
+  show: { label: "localKnowledge.pod.action.show" },
+};
+
+function runNextStep(step: PodNextStep, props: RowActionProps): void {
+  const { id } = props.capsule;
+  if (step === "add-documents" || step === "show") props.onOpen(id);
+  else if (step === "continue") props.onContinue(id, props.capsule.latestRun?.resumeJobId);
+  else if (step === "pause") props.onCancel(id);
+  else if (step === "use-in-chat") openInChat(capsulePayload(props.capsule));
+  else props.onStart(id);
 }
 
-// ---------------------------------------------------------------------------
-// CapsuleRow
-// ---------------------------------------------------------------------------
+function capsuleNextAction(
+  step: PodNextStep | undefined,
+  props: RowActionProps,
+  t: I18nTranslate,
+): PodNextAction | undefined {
+  if (step === undefined) return undefined;
+  const view = NEXT_STEP_LABELS[step];
+  const busy = view.kind !== undefined && props.busyKind === view.kind;
+  const label = t(busy && view.busy !== undefined ? view.busy : view.label);
+  return {
+    label,
+    ariaLabel: t("localKnowledge.pod.action.named", {
+      action: label,
+      name: props.capsule.displayName,
+    }),
+    busy,
+    disabled: props.busy,
+    onClick: () => runNextStep(step, props),
+  };
+}
 
-function CapsuleRow({
-  capsule,
-  busy,
-  busyKind,
-  onStart,
-  onCancel,
-  onDisconnect,
-  onHealth,
-  onAddToWorkspace,
-}: RowActionProps): ReactNode {
+function useCapsuleMenuItems(props: RowActionProps): readonly ActionsMenuItem[] {
   const t = useTranslate();
+  const { capsule } = props;
+  return [
+    {
+      key: "details",
+      label: t("localKnowledge.pod.menu.open"),
+      onSelect: () => props.onOpen(capsule.id),
+    },
+    {
+      key: "place",
+      label: t("localKnowledge.pod.menu.placeOnCanvas"),
+      onSelect: () => placeOnCanvas(capsulePayload(capsule)),
+    },
+    {
+      key: "disconnect",
+      label: t("localKnowledge.pod.menu.removeDocuments"),
+      onSelect: () => props.onDisconnect(capsule.id),
+    },
+  ];
+}
+
+function CapsuleRow(props: RowActionProps): ReactNode {
+  const { capsule, busy } = props;
+  const t = useTranslate();
+  const locale = useLocale();
   const manualRefreshHeadingId = useId();
+  const state = capsuleRowState(capsule, props.busyKind === "delete");
+  const menuItems = useCapsuleMenuItems(props);
+  const name = capsule.displayName;
   return (
     <>
       <article
-        aria-label={t("localKnowledge.row.article", { name: capsule.displayName })}
+        aria-label={t("localKnowledge.row.article", { name })}
+        aria-busy={busy}
         className="lk-capsule-row"
       >
-        <PodDragHandle
-          payload={{
-            kind: "capsule",
-            id: capsule.id,
-            label: capsule.displayName,
-            lifecycleState: capsule.lifecycleState,
-          }}
-          name={capsule.displayName}
-          label={t("localKnowledge.row.dragPod", { name: capsule.displayName })}
-          title={t("localKnowledge.row.dragPodTitle")}
-          disabled={busy}
-        />
-        <CapsuleRowActions
-          capsule={capsule}
+        <PodRow
+          identity={
+            <PodDragHandle
+              payload={capsulePayload(capsule)}
+              name={name}
+              meta={capsuleMeta(capsule, state, props.remainingMs, locale, t)}
+              progress={rowRunProgress(state.kind, capsule.latestRun)}
+              label={t("localKnowledge.row.openPod", { name })}
+              title={t("localKnowledge.row.openPodTitle")}
+              disabled={busy}
+              onOpen={() => props.onOpen(capsule.id)}
+            />
+          }
+          state={<PodStateLabel tone={state.tone} glyph={state.glyph} label={t(state.labelKey)} />}
+          next={capsuleNextAction(state.next, props, t)}
+          trash={
+            <PodTrashButton
+              label={t("localKnowledge.pod.action.delete", { name })}
+              title={t("common.delete")}
+              disabled={busy || state.kind === "deleting"}
+              onClick={() => props.onDelete(capsule)}
+            />
+          }
+          menuLabel={t("localKnowledge.pod.action.more", { name })}
+          menuItems={menuItems}
           busy={busy}
-          busyKind={busyKind}
-          onStart={onStart}
-          onCancel={onCancel}
-          onDisconnect={onDisconnect}
-          onHealth={onHealth}
-          onAddToWorkspace={onAddToWorkspace}
         />
       </article>
       <ManualRefreshPanel
@@ -819,49 +731,30 @@ function EmptyState({
         type="button"
         disabled={creating}
         onClick={onCreateCapsule}
-        className="lk-btn lk-btn-primary lk-btn-xl"
+        className="lk-btn lk-btn-primary"
       >
         {creating ? t("localKnowledge.create.creating") : t("localKnowledge.overview.createFirst")}
       </button>
-      {/* The permanently-disabled "Connect to existing Knowledge Pod" button (with a
-          dev-jargon title tooltip nobody could reach by keyboard) is removed
-          until the feature exists (uiux-fix F032, C149/C227). */}
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-// CapsuleSection
+// CapsuleSection — the Documents group
 // ---------------------------------------------------------------------------
 
-interface CapsuleSectionProps {
+interface CapsuleSectionProps extends CapsuleRowHandlers {
   readonly capsules: readonly CapsuleListEntry[];
   readonly isLoading: boolean;
-  readonly loadFailed: boolean;
-  readonly creating: boolean;
   readonly actionBusy: KnowledgeCapsuleId | null;
   readonly actionKind: RowActionKind | null;
-  readonly onCreateCapsule: () => void;
-  readonly onStartIndexing: (id: KnowledgeCapsuleId) => void;
-  readonly onCancelIndexing: (id: KnowledgeCapsuleId) => void;
-  readonly onDisconnect: (id: KnowledgeCapsuleId) => void;
-  readonly onOpenHealth: (id: KnowledgeCapsuleId) => void;
 }
 
-function CapsuleSection({
-  capsules,
-  isLoading,
-  loadFailed,
-  creating,
-  actionBusy,
-  actionKind,
-  onCreateCapsule,
-  onStartIndexing,
-  onCancelIndexing,
-  onDisconnect,
-  onOpenHealth,
-}: CapsuleSectionProps): ReactNode {
+/** The Documents group; a group shows only while it has a pod. */
+function CapsuleSection(props: CapsuleSectionProps): ReactNode {
+  const { capsules, isLoading } = props;
   const t = useTranslate();
+  const headingId = useId();
   if (isLoading) {
     return (
       <p role="status" aria-live="polite" className="lk-loading">
@@ -869,156 +762,179 @@ function CapsuleSection({
       </p>
     );
   }
-  if (capsules.length === 0) {
-    return loadFailed ? null : <EmptyState creating={creating} onCreateCapsule={onCreateCapsule} />;
-  }
+  if (capsules.length === 0) return null;
   return (
-    <ul
-      aria-label={t("localKnowledge.overview.podList")}
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 8,
-        listStyle: "none",
-        padding: 0,
-        margin: 0,
-      }}
-    >
-      {capsules.map((capsule) => (
-        <li key={capsule.id} style={{ display: "block" }}>
-          <CapsuleRow
-            capsule={capsule}
-            busy={actionBusy === capsule.id}
-            busyKind={actionBusy === capsule.id ? actionKind : null}
-            onStart={onStartIndexing}
-            onCancel={onCancelIndexing}
-            onDisconnect={onDisconnect}
-            onHealth={onOpenHealth}
-            onAddToWorkspace={() => {
-              const center = getWorkspaceCenter();
-              if (center !== null)
-                dispatchConnectorDrop(
-                  {
-                    kind: "capsule",
-                    id: capsule.id,
-                    label: capsule.displayName,
-                    lifecycleState: capsule.lifecycleState,
-                  },
-                  center,
-                );
-            }}
-          />
-        </li>
-      ))}
-    </ul>
+    <>
+      <PodGroupHeading id={headingId}>{t("localKnowledge.hub.group.documents")}</PodGroupHeading>
+      <CapsuleList {...props} />
+    </>
   );
 }
 
-function CapsuleSetRow({
+/** The rows; the estimate per pod follows the overview's own 2 s refresh. */
+function CapsuleList(props: CapsuleSectionProps): ReactNode {
+  const { capsules, actionBusy, actionKind } = props;
+  const t = useTranslate();
+  const estimates = useRunEstimates(measuredPodSteps(capsules), capsules);
+  return (
+    <>
+      <ul aria-label={t("localKnowledge.overview.podList")} className={podRowStyles.cmpPodList}>
+        {capsules.map((capsule) => (
+          <li key={capsule.id}>
+            <CapsuleRow
+              capsule={capsule}
+              busy={actionBusy === capsule.id}
+              busyKind={actionBusy === capsule.id ? actionKind : null}
+              remainingMs={estimates.get(String(capsule.id))}
+              onStart={props.onStart}
+              onContinue={props.onContinue}
+              onCancel={props.onCancel}
+              onDisconnect={props.onDisconnect}
+              onOpen={props.onOpen}
+              onDelete={props.onDelete}
+            />
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// CapsuleSetRow — the Collections group
+// ---------------------------------------------------------------------------
+
+/** What the old set row showed at rest; now opened from the row's menu, same content. */
+function CapsuleSetDetails({
+  id,
   capsuleSet,
-  onAddToWorkspace,
-  onDelete,
-  deleteBusy,
 }: {
+  readonly id: string;
   readonly capsuleSet: CapsuleSetListEntry;
-  readonly onAddToWorkspace: () => void;
-  readonly onDelete: () => void;
-  readonly deleteBusy: boolean;
 }): ReactNode {
   const t = useTranslate();
   const guidance = capsuleSet.knowledgePod?.guidance;
   const guidanceDescriptionId = useId();
-  const countsId = useId();
-  const describedBy = [countsId, guidance === undefined ? undefined : guidanceDescriptionId]
-    .filter((id): id is string => id !== undefined)
-    .join(" ");
+  return (
+    <div id={id} className={`${podRowStyles.cmpDetails} ${setCountsStyles.scope}`}>
+      {t("localKnowledge.set.readinessSummary", {
+        readiness: readinessLabelText(capsuleSet.knowledgePod?.readiness, t),
+      })}
+      <SetCountsList set={capsuleSet} />
+      <EmbeddingGuidanceBadge guidance={guidance} />
+      <EmbeddingGuidanceDescription id={guidanceDescriptionId} guidance={guidance} />
+    </div>
+  );
+}
+
+function useCapsuleSetMenuItems(
+  capsuleSet: CapsuleSetListEntry,
+  detailsOpen: boolean,
+  toggleDetails: () => void,
+): readonly ActionsMenuItem[] {
+  const t = useTranslate();
+  return [
+    {
+      key: "details",
+      label: t(detailsOpen ? "common.dismiss" : "localKnowledge.pod.menu.details"),
+      onSelect: toggleDetails,
+    },
+    {
+      key: "place",
+      label: t("localKnowledge.pod.menu.placeOnCanvas"),
+      onSelect: () => placeOnCanvas(capsuleSetPayload(capsuleSet)),
+    },
+  ];
+}
+
+/** A pod's display name by id, so a collection's row can name its members. */
+function podNamesById(capsules: readonly CapsuleListEntry[]): ReadonlyMap<string, string> {
+  return new Map(capsules.map((capsule) => [String(capsule.id), capsule.displayName]));
+}
+
+/** "Kreditrichtlinien + Produktblätter" (knowledge-pods.html#overview); past three names, or
+ * when a member's name is unknown, the count. */
+function collectionMeta(
+  capsuleSet: CapsuleSetListEntry,
+  podNames: ReadonlyMap<string, string>,
+  t: ReturnType<typeof useTranslate>,
+): string {
+  const ids = capsuleSet.knowledgePod?.memberIds ?? [];
+  const names = ids.flatMap((id) => {
+    const name = podNames.get(id);
+    return name === undefined ? [] : [name];
+  });
+  if (names.length === 0 || names.length !== ids.length || names.length > 3) {
+    return t("localKnowledge.set.podCountBadge", { count: capsuleSet.capsuleCount });
+  }
+  return names.join(" + ");
+}
+
+function CapsuleSetRow({
+  capsuleSet,
+  podNames,
+  onDelete,
+  deleteBusy,
+}: {
+  readonly capsuleSet: CapsuleSetListEntry;
+  readonly podNames: ReadonlyMap<string, string>;
+  readonly onDelete: () => void;
+  readonly deleteBusy: boolean;
+}): ReactNode {
+  const t = useTranslate();
+  const detailsId = useId();
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const name = capsuleSet.displayName;
   const readiness = capsuleSet.knowledgePod?.readiness;
-  const payload: LocalKnowledgeConnectorDragPayload = {
-    kind: "capsule-set",
-    id: capsuleSet.id,
-    label: capsuleSet.displayName,
-    lifecycleState: readiness ?? "unknown",
-  };
-  const onDragStart = (event: DragEvent<HTMLElement>): void => {
-    event.dataTransfer.effectAllowed = "copy";
-    event.dataTransfer.setData(
-      LOCAL_KNOWLEDGE_CONNECTOR_DRAG_TYPE,
-      serializeLocalKnowledgeConnectorDrag(payload),
-    );
-    event.dataTransfer.setData("text/plain", capsuleSet.displayName);
-  };
-  const onDragEnd = (event: DragEvent<HTMLElement>): void => {
-    if (isWorkspaceDropTarget(event.clientX, event.clientY)) {
-      dispatchConnectorDrop(payload, event);
-    }
-  };
+  const level = capsuleSetRowLevel(readiness);
+  const menuItems = useCapsuleSetMenuItems(capsuleSet, detailsOpen, () =>
+    setDetailsOpen((open) => !open),
+  );
+  const useLabel = t("localKnowledge.pod.action.useInChat");
   return (
     <article
-      aria-label={t("localKnowledge.set.article", { name: capsuleSet.displayName })}
-      aria-describedby={describedBy}
-      className="lk-capsule-row"
+      aria-label={t("localKnowledge.set.article", { name })}
+      aria-busy={deleteBusy}
+      className="lk-capsule-row lk-capsule-row--set"
     >
-      <button
-        type="button"
-        className="lk-capsule-drag-handle"
-        tabIndex={-1}
-        aria-label={t("localKnowledge.set.dragSet", { name: capsuleSet.displayName })}
-        aria-describedby={describedBy}
-        title={t("localKnowledge.set.dragSetTitle")}
-        draggable
-        onDragStart={onDragStart}
-        onDragEnd={onDragEnd}
-      >
-        <span aria-hidden="true" className="lk-capsule-icon">
-          <span className={detailStyles.capsuleSetGlyph} />
-        </span>
-        <span className="lk-capsule-info">
-          <span className="lk-capsule-name" title={capsuleSet.displayName}>
-            {capsuleSet.displayName}
-          </span>
-          <span className="lk-badge" data-state={readinessBadgeState(readiness)}>
-            {readinessLabelText(readiness, t)}
-          </span>
-          <span className="lk-badge" data-state="draft">
-            {t("localKnowledge.set.podCountBadge", { count: capsuleSet.capsuleCount })}
-          </span>
-          <EmbeddingGuidanceBadge guidance={guidance} />
-          <small
-            id={countsId}
-            className={setCountsStyles.scope}
-            style={{ display: "block", color: "var(--text-secondary)" }}
-          >
-            {t("localKnowledge.set.readinessSummary", {
-              readiness: readinessLabelText(readiness, t),
-            })}
-            <SetCountsList set={capsuleSet} />
-          </small>
-          <EmbeddingGuidanceDescription id={guidanceDescriptionId} guidance={guidance} />
-        </span>
-      </button>
-      <div className="lk-capsule-actions">
-        <button
-          type="button"
-          className="lk-btn lk-btn-ghost"
-          onClick={onAddToWorkspace}
-          aria-label={t("localKnowledge.set.addToWorkspace", { name: capsuleSet.displayName })}
-          aria-describedby={describedBy}
-        >
-          {t("localKnowledge.row.addToWorkspace")}
-        </button>
-        <button
-          type="button"
-          className="lk-btn lk-btn-ghost"
-          onClick={onDelete}
-          disabled={deleteBusy}
-          aria-label={t(
-            deleteBusy ? "localKnowledge.set.deletingAria" : "localKnowledge.set.deleteAria",
-            { name: capsuleSet.displayName },
-          )}
-          aria-describedby={describedBy}
-        >
-          {deleteBusy ? t("localKnowledge.set.deleting") : t("localKnowledge.set.deleteConfirm")}
-        </button>
+      <div className={podRowStyles.cmpRowStack}>
+        <PodRow
+          identity={
+            <PodDragHandle
+              payload={capsuleSetPayload(capsuleSet)}
+              name={name}
+              meta={collectionMeta(capsuleSet, podNames, t)}
+              label={t("localKnowledge.set.dragSet", { name })}
+              title={t("localKnowledge.set.dragSetTitle")}
+              disabled={deleteBusy}
+            />
+          }
+          state={
+            <PodStateLabel
+              tone={level.tone}
+              glyph={level.glyph}
+              label={readinessLabelText(readiness, t)}
+            />
+          }
+          next={{
+            label: useLabel,
+            ariaLabel: t("localKnowledge.pod.action.named", { action: useLabel, name }),
+            disabled: deleteBusy,
+            onClick: () => openInChat(capsuleSetPayload(capsuleSet)),
+          }}
+          trash={
+            <PodTrashButton
+              label={t("localKnowledge.pod.action.delete", { name })}
+              title={t("common.delete")}
+              disabled={deleteBusy}
+              onClick={onDelete}
+            />
+          }
+          menuLabel={t("localKnowledge.pod.action.more", { name })}
+          menuItems={menuItems}
+          busy={deleteBusy}
+        />
+        {detailsOpen ? <CapsuleSetDetails id={detailsId} capsuleSet={capsuleSet} /> : null}
       </div>
     </article>
   );
@@ -1026,10 +942,12 @@ function CapsuleSetRow({
 
 function CapsuleSetSection({
   capsuleSets,
+  podNames,
   onDelete,
   deleteBusyId,
 }: {
   readonly capsuleSets: readonly CapsuleSetListEntry[];
+  readonly podNames: ReadonlyMap<string, string>;
   readonly onDelete: (capsuleSet: CapsuleSetListEntry) => void;
   readonly deleteBusyId: CapsuleSetId | null;
 }): ReactNode {
@@ -1037,35 +955,13 @@ function CapsuleSetSection({
   if (capsuleSets.length === 0) return null;
   return (
     <>
-      <h2 className="lk-section-head">{t("localKnowledge.set.sectionTitle")}</h2>
-      <ul
-        aria-label={t("localKnowledge.set.list")}
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          gap: 8,
-          listStyle: "none",
-          padding: 0,
-          margin: "0 0 12px",
-        }}
-      >
+      <PodGroupHeading>{t("localKnowledge.hub.group.collections")}</PodGroupHeading>
+      <ul aria-label={t("localKnowledge.set.list")} className={podRowStyles.cmpPodList}>
         {capsuleSets.map((capsuleSet) => (
-          <li key={capsuleSet.id} style={{ display: "block" }}>
+          <li key={capsuleSet.id}>
             <CapsuleSetRow
               capsuleSet={capsuleSet}
-              onAddToWorkspace={() => {
-                const center = getWorkspaceCenter();
-                if (center !== null)
-                  dispatchConnectorDrop(
-                    {
-                      kind: "capsule-set",
-                      id: capsuleSet.id,
-                      label: capsuleSet.displayName,
-                      lifecycleState: capsuleSet.knowledgePod?.readiness ?? "unknown",
-                    },
-                    center,
-                  );
-              }}
+              podNames={podNames}
               onDelete={() => onDelete(capsuleSet)}
               deleteBusy={deleteBusyId === capsuleSet.id}
             />
@@ -1077,102 +973,155 @@ function CapsuleSetSection({
 }
 
 // ---------------------------------------------------------------------------
-// GraphPageHeader — title bar + create button + alert banners
+// Create pod — one button, then the kind (design-system/knowledge-pods.html#create)
+// ---------------------------------------------------------------------------
+
+interface CreatePodHandlers {
+  readonly onDocuments: () => void;
+  readonly onJira: () => void;
+  readonly onGitHub: () => void;
+  readonly onCollection: () => void;
+}
+
+function useCreatePodItems(
+  collectionDisabled: boolean,
+  handlers: CreatePodHandlers,
+): readonly ActionsMenuItem[] {
+  const t = useTranslate();
+  return [
+    {
+      key: "documents",
+      label: t("localKnowledge.hub.kind.documents"),
+      description: t("localKnowledge.hub.kind.documents.description"),
+      icon: (
+        <span className={podRowStyles.cmpMenuMark}>
+          <PodMark />
+        </span>
+      ),
+      onSelect: handlers.onDocuments,
+    },
+    {
+      key: "jira",
+      label: /* i18n-exempt: Jira is a product trademark. */ "Jira",
+      description: t("localKnowledge.hub.kind.jira.description"),
+      icon: <JiraMark />,
+      onSelect: handlers.onJira,
+    },
+    {
+      key: "github",
+      label: /* i18n-exempt: GitHub is a product trademark. */ "GitHub",
+      description: t("localKnowledge.hub.kind.github.description"),
+      icon: (
+        <span className={podRowStyles.cmpMenuMarkNeutral}>
+          <GitHubMark />
+        </span>
+      ),
+      onSelect: handlers.onGitHub,
+    },
+    {
+      key: "collection",
+      label: t("localKnowledge.hub.kind.collection"),
+      description: t(
+        collectionDisabled
+          ? "localKnowledge.overview.combineDisabledHint"
+          : "localKnowledge.hub.kind.collection.description",
+      ),
+      icon: (
+        <span className={podRowStyles.cmpMenuMark}>
+          <PodSetMark />
+        </span>
+      ),
+      disabled: collectionDisabled,
+      onSelect: handlers.onCollection,
+    },
+  ];
+}
+
+function CreatePodMenu({
+  creating,
+  collectionDisabled,
+  handlers,
+}: {
+  readonly creating: boolean;
+  readonly collectionDisabled: boolean;
+  readonly handlers: CreatePodHandlers;
+}): ReactNode {
+  const t = useTranslate();
+  const items = useCreatePodItems(collectionDisabled, handlers);
+  return (
+    <ActionsMenu
+      label={t("localKnowledge.hub.createMenu")}
+      items={items}
+      disabled={creating}
+      triggerClassName={`lk-btn lk-btn-primary ${podRowStyles.cmpCreateTrigger}`}
+      trigger={
+        <>
+          <Icons.plus size={14} />
+          <span>
+            {creating ? t("localKnowledge.create.creating") : t("localKnowledge.hub.create")}
+          </span>
+          <Icons.chevron size={12} />
+        </>
+      }
+    />
+  );
+}
+
+// ---------------------------------------------------------------------------
+// GraphPageHeader — title, one line on what the window is for, Create pod, alert banners
 // ---------------------------------------------------------------------------
 
 interface GraphPageHeaderProps {
   readonly creating: boolean;
   readonly createDialogOpen: boolean;
-  readonly combineDialogOpen: boolean;
-  readonly combineDisabled: boolean;
+  readonly collectionDisabled: boolean;
   readonly showBackToWorkspace: boolean;
   readonly loadStatus: string;
   readonly loadError: string | null;
   readonly actionError: string | null;
   readonly createError: string | null;
   readonly reload: () => void;
-  readonly onCreateCapsule: () => void;
-  readonly onCombineCapsules: () => void;
+  readonly createHandlers: CreatePodHandlers;
   readonly onDismissCreateError: () => void;
   readonly onDismissActionError: () => void;
 }
 
-function GraphPageHeader({
-  creating,
-  createDialogOpen,
-  combineDialogOpen,
-  combineDisabled,
-  showBackToWorkspace,
-  loadStatus,
-  loadError,
-  actionError,
-  createError,
-  reload,
-  onCreateCapsule,
-  onCombineCapsules,
-  onDismissCreateError,
-  onDismissActionError,
-}: GraphPageHeaderProps): ReactNode {
+function GraphPageHeader(props: GraphPageHeaderProps): ReactNode {
+  const { loadStatus, loadError, actionError, createError } = props;
   const t = useTranslate();
-  const combineHintId = useId();
-  const combineDisabledHint = t("localKnowledge.overview.combineDisabledHint");
   return (
     <>
       <header className={`lk-header ${podStyles.cmpEmbeddedToolbar}`}>
-        <h1 className={`lk-title ${podStyles.cmpPodTitle}`}>
-          {t("localKnowledge.overview.sectionLabel")}
-        </h1>
-        <div className={`lk-header-actions ${podStyles.cmpPodToolbarActions}`}>
-          {showBackToWorkspace ? (
-            <Link href="/" className="lk-btn lk-btn-ghost lk-btn-lg">
+        <div className={`${podRowStyles.cmpHeadText} ${podRowStyles.cmpOverviewHeadText}`}>
+          <h1 className={`lk-title ${podStyles.cmpPodTitle}`}>
+            {t("localKnowledge.overview.sectionLabel")}
+          </h1>
+          <p className={podRowStyles.cmpSubtitle}>{t("localKnowledge.hub.subtitle")}</p>
+        </div>
+        <div
+          className={`lk-header-actions ${podStyles.cmpPodToolbarActions} ${podRowStyles.cmpOverviewActions}`}
+        >
+          {props.showBackToWorkspace ? (
+            <Link href="/" className="lk-btn lk-btn-ghost">
               {t("localKnowledge.overview.backToWorkspace")}
             </Link>
           ) : null}
-          {/* aria-disabled instead of native disabled: the button stays
-              focusable, so keyboard/SR users can reach the reason why it is
-              inactive (uiux-fix F032, C227). */}
-          <button
-            type="button"
-            aria-disabled={combineDisabled}
-            aria-describedby={combineDisabled ? combineHintId : undefined}
-            aria-haspopup="dialog"
-            aria-expanded={combineDialogOpen}
-            title={combineDisabled ? combineDisabledHint : undefined}
-            onClick={() => {
-              if (!combineDisabled) onCombineCapsules();
-            }}
-            className="lk-btn lk-btn-ghost lk-btn-lg"
-          >
-            {t("localKnowledge.set.submit")}
-          </button>
-          {combineDisabled ? (
-            <span id={combineHintId} className="visually-hidden">
-              {combineDisabledHint}
-            </span>
-          ) : null}
-          <button
-            type="button"
-            disabled={creating}
-            aria-haspopup="dialog"
-            aria-expanded={createDialogOpen}
-            onClick={onCreateCapsule}
-            className={`lk-btn lk-btn-primary lk-btn-lg ${podStyles.cmpCreatePodButton}`}
-          >
-            {creating ? t("localKnowledge.create.creating") : t("localKnowledge.create.submit")}
-          </button>
+          <CreatePodMenu
+            creating={props.creating}
+            collectionDisabled={props.collectionDisabled}
+            handlers={props.createHandlers}
+          />
         </div>
       </header>
       {loadStatus === "error" && loadError !== null ? (
-        <AlertBanner message={loadError} onRetry={reload} />
+        <AlertBanner message={loadError} onRetry={props.reload} />
       ) : null}
-      {/* While the create dialog is open the same message already shows inside
-          it — rendering the page banner too doubled the SR announcement behind
-          the backdrop (uiux-fix F032, C230). */}
-      {createError !== null && !createDialogOpen ? (
-        <AlertBanner message={createError} onDismiss={onDismissCreateError} />
+      {/* While the create dialog is open the same message already shows inside it (C230). */}
+      {createError !== null && !props.createDialogOpen ? (
+        <AlertBanner message={createError} onDismiss={props.onDismissCreateError} />
       ) : null}
       {actionError !== null ? (
-        <AlertBanner message={actionError} onDismiss={onDismissActionError} />
+        <AlertBanner message={actionError} onDismiss={props.onDismissActionError} />
       ) : null}
     </>
   );
@@ -1197,6 +1146,198 @@ function catalogAnnouncement(
   return indexing > 0 ? `${catalog}, ${indexing.toString()} indexing` : catalog;
 }
 
+type DeleteRequest =
+  | { readonly kind: "pod"; readonly capsule: CapsuleListEntry }
+  | { readonly kind: "collection"; readonly capsuleSet: CapsuleSetListEntry };
+
+function deleteDialogTarget(request: DeleteRequest): DeletePodTarget {
+  if (request.kind === "collection")
+    return { kind: "collection", name: request.capsuleSet.displayName };
+  const documentCount = request.capsule.knowledgePod?.counts?.documentCount;
+  return {
+    kind: "pod",
+    name: request.capsule.displayName,
+    ...(documentCount === undefined ? {} : { documentCount }),
+  };
+}
+
+/** Which dialog or create flow the overview has open; one place owns them all. */
+function useOverviewDialogs(): {
+  readonly createDialogOpen: boolean;
+  readonly setCreateDialogOpen: (open: boolean) => void;
+  readonly combineDialogOpen: boolean;
+  readonly setCombineDialogOpen: (open: boolean) => void;
+  readonly disconnectTarget: CapsuleListEntry | null;
+  readonly setDisconnectTarget: (target: CapsuleListEntry | null) => void;
+  readonly deleteRequest: DeleteRequest | null;
+  readonly setDeleteRequest: (request: DeleteRequest | null) => void;
+  readonly jiraCreateRequest: number;
+  readonly gitHubCreateRequest: number;
+  readonly requestJiraCreate: () => void;
+  readonly requestGitHubCreate: () => void;
+} {
+  const [createDialogOpen, setCreateDialogOpen] = useState(false);
+  const [combineDialogOpen, setCombineDialogOpen] = useState(false);
+  // Removing documents is destructive (the link to the files goes, no undo): ask first (C064).
+  const [disconnectTarget, setDisconnectTarget] = useState<CapsuleListEntry | null>(null);
+  // Deleting a pod or a collection asks once, with its consequences (knowledge-pods.html#delete).
+  const [deleteRequest, setDeleteRequest] = useState<DeleteRequest | null>(null);
+  // The Jira and GitHub create flows live in their panels; each request opens that flow once.
+  const [jiraCreateRequest, setJiraCreateRequest] = useState(0);
+  const [gitHubCreateRequest, setGitHubCreateRequest] = useState(0);
+  return {
+    createDialogOpen,
+    setCreateDialogOpen,
+    combineDialogOpen,
+    setCombineDialogOpen,
+    disconnectTarget,
+    setDisconnectTarget,
+    deleteRequest,
+    setDeleteRequest,
+    jiraCreateRequest,
+    gitHubCreateRequest,
+    requestJiraCreate: () => setJiraCreateRequest((value) => value + 1),
+    requestGitHubCreate: () => setGitHubCreateRequest((value) => value + 1),
+  };
+}
+
+type OverviewDialogs = ReturnType<typeof useOverviewDialogs>;
+type GraphState = ReturnType<typeof useConnectorGraph>;
+
+function OverviewDialogsHost({
+  dialogs,
+  graph,
+  onCreateCapsule,
+}: {
+  readonly dialogs: OverviewDialogs;
+  readonly graph: GraphState;
+  readonly onCreateCapsule: (name: string) => Promise<void>;
+}): ReactNode {
+  const { disconnectTarget, deleteRequest } = dialogs;
+  return (
+    <>
+      {dialogs.createDialogOpen ? (
+        <CreateCapsuleDialog
+          busy={graph.creating}
+          error={graph.createError}
+          onCancel={() => {
+            // Abandoning the dialog also drops its error (C230).
+            dialogs.setCreateDialogOpen(false);
+            graph.clearCreateError();
+          }}
+          onSubmit={onCreateCapsule}
+        />
+      ) : null}
+      {dialogs.combineDialogOpen ? (
+        <CapsuleSetComposeDialog
+          capsules={graph.capsules}
+          onCancel={() => dialogs.setCombineDialogOpen(false)}
+          onCreated={() => {
+            dialogs.setCombineDialogOpen(false);
+            graph.reload();
+          }}
+        />
+      ) : null}
+      {disconnectTarget === null ? null : (
+        <DisconnectConfirmDialog
+          capsuleName={disconnectTarget.displayName}
+          onCancel={() => dialogs.setDisconnectTarget(null)}
+          onConfirm={() => {
+            graph.handleDisconnect(disconnectTarget.id);
+            dialogs.setDisconnectTarget(null);
+          }}
+        />
+      )}
+      {deleteRequest === null ? null : (
+        <DeletePodDialog
+          target={deleteDialogTarget(deleteRequest)}
+          onCancel={() => dialogs.setDeleteRequest(null)}
+          onConfirm={() => {
+            if (deleteRequest.kind === "pod") graph.handleDeleteCapsule(deleteRequest.capsule.id);
+            else graph.handleDeleteCapsuleSet(deleteRequest.capsuleSet.id);
+            dialogs.setDeleteRequest(null);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** The person's own document pods, the first group of the overview list. */
+function OwnPodsGroup({
+  graph,
+  dialogs,
+}: {
+  readonly graph: GraphState;
+  readonly dialogs: OverviewDialogs;
+}): ReactNode {
+  const { capsules } = graph;
+  return (
+    <CapsuleSection
+      capsules={capsules}
+      isLoading={graph.loadStatus === "loading"}
+      actionBusy={graph.actionBusy}
+      actionKind={graph.actionKind}
+      onStart={graph.handleStartIndexing}
+      onContinue={graph.handleContinue}
+      onCancel={graph.handleCancelIndexing}
+      onDisconnect={(id) =>
+        dialogs.setDisconnectTarget(capsules.find((capsule) => capsule.id === id) ?? null)
+      }
+      onOpen={graph.handleOpenHealth}
+      onDelete={(capsule) => dialogs.setDeleteRequest({ kind: "pod", capsule })}
+    />
+  );
+}
+
+function OverviewList({
+  graph,
+  dialogs,
+}: {
+  readonly graph: GraphState;
+  readonly dialogs: OverviewDialogs;
+}): ReactNode {
+  const t = useTranslate();
+  const { capsules, loadStatus } = graph;
+  const isLoading = loadStatus === "loading";
+  // Jira and GitHub pods load in their own groups; the empty state shows only when no pod of any
+  // kind exists.
+  const [jiraCount, setJiraCount] = useState(0);
+  const [gitHubCount, setGitHubCount] = useState(0);
+  const noPods =
+    capsules.length === 0 && graph.capsuleSets.length === 0 && jiraCount + gitHubCount === 0;
+  return (
+    <section
+      aria-label={t("localKnowledge.overview.listRegion")}
+      aria-busy={isLoading}
+      style={{ flex: 1, minHeight: 0, overflowY: "auto" }}
+    >
+      {!isLoading && noPods && loadStatus !== "error" ? (
+        <EmptyState
+          creating={graph.creating}
+          onCreateCapsule={() => dialogs.setCreateDialogOpen(true)}
+        />
+      ) : null}
+      <div className={noPods ? undefined : podRowStyles.cmpFrame} data-testid="pod-list-frame">
+        <OwnPodsGroup graph={graph} dialogs={dialogs} />
+        {/* Jira and GitHub pods follow the person's own document pods, each as its own group. */}
+        <AtlassianConnectorsPanel
+          jiraLive
+          createRequest={dialogs.jiraCreateRequest}
+          onPodCount={setJiraCount}
+        />
+        <GitHubPodsPanel createRequest={dialogs.gitHubCreateRequest} onPodCount={setGitHubCount} />
+        <CapsuleSetSection
+          capsuleSets={graph.capsuleSets}
+          podNames={podNamesById(graph.capsules)}
+          onDelete={(capsuleSet) => dialogs.setDeleteRequest({ kind: "collection", capsuleSet })}
+          deleteBusyId={graph.capsuleSetActionBusy}
+        />
+      </div>
+    </section>
+  );
+}
+
 export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
   const { onOpenCapsule: externalOpenCapsule, showBackToWorkspace = true } = props;
   const t = useTranslate();
@@ -1216,43 +1357,13 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
     },
     [externalOpenCapsule],
   );
-  const {
-    capsules,
-    capsuleSets,
-    loadStatus,
-    loadError,
-    actionBusy,
-    actionKind,
-    actionError,
-    creating,
-    createError,
-    reload,
-    clearCreateError,
-    clearActionError,
-    handleStartIndexing,
-    handleCancelIndexing,
-    handleDisconnect,
-    handleOpenHealth,
-    handleCreateCapsule,
-    capsuleSetActionBusy,
-    capsuleSetActionError,
-    clearCapsuleSetActionError,
-    handleDeleteCapsuleSet,
-  } = useConnectorGraph({ ...props, onOpenCapsule: handleOpenCapsule });
-  const isLoading = loadStatus === "loading";
-  const [createDialogOpen, setCreateDialogOpen] = useState(false);
-  const [combineDialogOpen, setCombineDialogOpen] = useState(false);
-  // Disconnect is destructive (removes the source link, no undo) — ask first
-  // instead of firing the DELETE straight from the row button (uiux-fix F033, C064).
-  const [disconnectTarget, setDisconnectTarget] = useState<CapsuleListEntry | null>(null);
-  // Deleting a set is destructive and has no undo — same confirm-first pattern
-  // as disconnect (AUDIT-E1821-003).
-  const [deleteSetTarget, setDeleteSetTarget] = useState<CapsuleSetListEntry | null>(null);
+  const graph = useConnectorGraph({ ...props, onOpenCapsule: handleOpenCapsule });
+  const dialogs = useOverviewDialogs();
 
   async function submitCreateCapsule(name: string): Promise<void> {
     let createdId: KnowledgeCapsuleId;
     try {
-      createdId = await handleCreateCapsule(name);
+      createdId = await graph.handleCreateCapsule(name);
     } catch (error) {
       // The state hook surfaces the create error and keeps the dialog available for correction.
       reportClientDiagnostic("Knowledge Pod creation failed.", {
@@ -1261,13 +1372,8 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
       });
       return;
     }
-    setCreateDialogOpen(false);
+    dialogs.setCreateDialogOpen(false);
     handleOpenCapsule(createdId);
-  }
-
-  function onSetCreated(): void {
-    setCombineDialogOpen(false);
-    reload();
   }
 
   if (activeCapsuleId !== null && externalOpenCapsule === undefined) {
@@ -1276,124 +1382,66 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
         <button
           type="button"
           className={`c-back ${detailStyles.backButton}`}
+          aria-label={t("localKnowledge.overview.backToPods.aria")}
           onClick={() => {
             setActiveCapsuleId(null);
-            reload();
+            graph.reload();
           }}
         >
-          {t("localKnowledge.overview.backToPods")}
+          <Icons.back size={14} />
+          <span>{t("localKnowledge.overview.backToPods")}</span>
         </button>
         <CapsuleDetail
           capsuleId={activeCapsuleId}
+          {...(props.onOpenModelSettings !== undefined
+            ? { onOpenModelSettings: props.onOpenModelSettings }
+            : {})}
           onDeleted={() => {
             setActiveCapsuleId(null);
-            reload();
+            graph.reload();
           }}
         />
       </div>
     );
   }
 
+  const isLoading = graph.loadStatus === "loading";
   return (
     <div className="lk-page">
       <GraphPageHeader
-        creating={creating}
-        createDialogOpen={createDialogOpen}
-        combineDialogOpen={combineDialogOpen}
-        combineDisabled={isLoading || capsules.length === 0}
+        creating={graph.creating}
+        createDialogOpen={dialogs.createDialogOpen}
+        collectionDisabled={isLoading || graph.capsules.length === 0}
         showBackToWorkspace={showBackToWorkspace}
-        loadStatus={loadStatus}
-        loadError={loadError}
-        actionError={actionError}
-        createError={createError}
-        reload={reload}
-        onCreateCapsule={() => setCreateDialogOpen(true)}
-        onCombineCapsules={() => setCombineDialogOpen(true)}
-        onDismissCreateError={clearCreateError}
-        onDismissActionError={clearActionError}
+        loadStatus={graph.loadStatus}
+        loadError={graph.loadError}
+        actionError={graph.actionError}
+        createError={graph.createError}
+        reload={graph.reload}
+        createHandlers={{
+          onDocuments: () => dialogs.setCreateDialogOpen(true),
+          onJira: dialogs.requestJiraCreate,
+          onGitHub: dialogs.requestGitHubCreate,
+          onCollection: () => dialogs.setCombineDialogOpen(true),
+        }}
+        onDismissCreateError={graph.clearCreateError}
+        onDismissActionError={graph.clearActionError}
       />
-      {/* Compact live region instead of aria-live on the whole list section —
-          re-announcing every row after each reload flooded screen readers
-          (uiux-fix F032, C226; pattern of MemoryList). <output> is the native
-          status live region (S6819); NATIVE_BLOCK_STYLE restores the block box the
-          <p> had, since `.visually-hidden` declares no display of its own (#2721). */}
+      {/* Compact live region instead of aria-live on the whole list (C226; S6819; #2721). */}
       <output className="visually-hidden" style={NATIVE_BLOCK_STYLE}>
-        {!isLoading && loadError === null ? catalogAnnouncement(capsules, capsuleSets) : null}
+        {!isLoading && graph.loadError === null
+          ? catalogAnnouncement(graph.capsules, graph.capsuleSets)
+          : null}
       </output>
-      {capsuleSetActionError !== null ? (
-        <AlertBanner message={capsuleSetActionError} onDismiss={clearCapsuleSetActionError} />
-      ) : null}
-      <EmbeddingMigrationPanel onPodsChanged={reload} />
-      <section
-        aria-label={t("localKnowledge.overview.sectionLabel")}
-        aria-busy={isLoading}
-        style={{ flex: 1, minHeight: 0, overflowY: "auto" }}
-      >
-        <CapsuleSection
-          capsules={capsules}
-          isLoading={isLoading}
-          loadFailed={loadStatus === "error"}
-          creating={creating}
-          actionBusy={actionBusy}
-          actionKind={actionKind}
-          onCreateCapsule={() => setCreateDialogOpen(true)}
-          onStartIndexing={handleStartIndexing}
-          onCancelIndexing={handleCancelIndexing}
-          onDisconnect={(id) =>
-            setDisconnectTarget(capsules.find((capsule) => capsule.id === id) ?? null)
-          }
-          onOpenHealth={handleOpenHealth}
-        />
-        <CapsuleSetSection
-          capsuleSets={capsuleSets}
-          onDelete={setDeleteSetTarget}
-          deleteBusyId={capsuleSetActionBusy}
-        />
-        {/* Jira Live Pods follow the pods this page creates and indexes: a live connection is a
-            separate kind of source, and listing it first pushed the person's own pods below it. */}
-        <AtlassianConnectorsPanel jiraLive />
-        <GitHubPodsPanel />
-      </section>
-      {createDialogOpen ? (
-        <CreateCapsuleDialog
-          busy={creating}
-          error={createError}
-          onCancel={() => {
-            // Abandoning the dialog also drops its error — otherwise the stale
-            // message stuck to the page banner (uiux-fix F032, C230).
-            setCreateDialogOpen(false);
-            clearCreateError();
-          }}
-          onSubmit={submitCreateCapsule}
+      {graph.capsuleSetActionError !== null ? (
+        <AlertBanner
+          message={graph.capsuleSetActionError}
+          onDismiss={graph.clearCapsuleSetActionError}
         />
       ) : null}
-      {combineDialogOpen ? (
-        <CapsuleSetComposeDialog
-          capsules={capsules}
-          onCancel={() => setCombineDialogOpen(false)}
-          onCreated={onSetCreated}
-        />
-      ) : null}
-      {disconnectTarget !== null ? (
-        <DisconnectConfirmDialog
-          capsuleName={disconnectTarget.displayName}
-          onCancel={() => setDisconnectTarget(null)}
-          onConfirm={() => {
-            handleDisconnect(disconnectTarget.id);
-            setDisconnectTarget(null);
-          }}
-        />
-      ) : null}
-      {deleteSetTarget !== null ? (
-        <DeleteCapsuleSetConfirmDialog
-          capsuleSetName={deleteSetTarget.displayName}
-          onCancel={() => setDeleteSetTarget(null)}
-          onConfirm={() => {
-            handleDeleteCapsuleSet(deleteSetTarget.id);
-            setDeleteSetTarget(null);
-          }}
-        />
-      ) : null}
+      <EmbeddingMigrationPanel onPodsChanged={graph.reload} />
+      <OverviewList graph={graph} dialogs={dialogs} />
+      <OverviewDialogsHost dialogs={dialogs} graph={graph} onCreateCapsule={submitCreateCapsule} />
     </div>
   );
 }

@@ -100,6 +100,8 @@ export interface KnowledgePodUiMetadata {
   // Epic #1856, Issue #1893 — read-only diagnostics for the most recent explicit HTML manual
   // refresh. Absent until the pod has been refreshed at least once, and for every non-manual pod.
   readonly manualRefresh?: ManualRefreshChangeSummary;
+  /** A collection's member pods, so its row can name them; absent for a single pod. */
+  readonly memberIds?: readonly string[];
 }
 
 export type CapsuleListEntry = CapsuleListEntryBase & {
@@ -260,6 +262,14 @@ function resolvedModelUsePolicyForSummary(
   return raw ?? resolveKnowledgePodModelUsePolicy(undefined);
 }
 
+/** A collection's member pods by id, so its row can name them; a single pod has none. */
+function memberIdsProperty(summary: KnowledgePodSummary): {
+  readonly memberIds?: readonly string[];
+} {
+  if (summary.kind !== "pod-set") return {};
+  return { memberIds: summary.compatibility.capsuleIds.map((id) => String(id)) };
+}
+
 function metadataForSummary(
   summary: KnowledgePodSummary | undefined,
 ): KnowledgePodUiMetadata | undefined {
@@ -290,6 +300,7 @@ function metadataForSummary(
     queryEmbeddingAllowed: summary.retrieval.queryEmbeddingAllowed === true,
     ...(selectedGuidance !== undefined ? { guidance: selectedGuidance } : {}),
     ...(summary.manualRefresh !== undefined ? { manualRefresh: summary.manualRefresh } : {}),
+    ...memberIdsProperty(summary),
   };
 }
 
@@ -528,11 +539,36 @@ export async function updateCapsuleModelUsePolicy(
 // POST /api/local-knowledge/capsules/:id/index
 // ---------------------------------------------------------------------------
 
+/**
+ * Fired on `window` whenever a request that starts or continues a pod's processing is sent, so a
+ * surface that is not polling (the left rail's ring) reads the catalog at once.
+ */
+export const KNOWLEDGE_PODS_CHANGED_EVENT = "keiko:knowledge-pods-changed";
+
+function announceProcessingStart(): void {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(KNOWLEDGE_PODS_CHANGED_EVENT));
+}
+
 export async function startIndexing(capsuleId: KnowledgeCapsuleId): Promise<CapsuleActionResponse> {
-  return fetchJson<CapsuleActionResponse>(
+  const response = await fetchJson<CapsuleActionResponse>(
     `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}/index`,
     { method: "POST", body: JSON.stringify({ confirm: true }) },
   );
+  announceProcessingStart();
+  return response;
+}
+
+// A reindex request answers only when its run ends, so the start is announced when it is sent.
+function postReindex(
+  capsuleId: KnowledgeCapsuleId,
+  request: CapsuleReindexRequest,
+): Promise<CapsuleActionResponse> {
+  const response = fetchJson<CapsuleActionResponse>(
+    `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}/reindex`,
+    { method: "POST", body: JSON.stringify(request) },
+  );
+  announceProcessingStart();
+  return response;
 }
 
 // ---------------------------------------------------------------------------
@@ -698,10 +734,7 @@ export async function refreshCapsuleChangedFiles(
   capsuleId: KnowledgeCapsuleId,
 ): Promise<CapsuleActionResponse> {
   const request: CapsuleReindexRequest = { capsuleId, mode: "changed-files" };
-  return fetchJson<CapsuleActionResponse>(
-    `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}/reindex`,
-    { method: "POST", body: JSON.stringify(request) },
-  );
+  return postReindex(capsuleId, request);
 }
 
 // ---------------------------------------------------------------------------
@@ -742,10 +775,7 @@ export async function repairCapsuleFailedFiles(
   capsuleId: KnowledgeCapsuleId,
 ): Promise<CapsuleActionResponse> {
   const request: CapsuleReindexRequest = { capsuleId, mode: "repair-failed" };
-  return fetchJson<CapsuleActionResponse>(
-    `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}/reindex`,
-    { method: "POST", body: JSON.stringify(request) },
-  );
+  return postReindex(capsuleId, request);
 }
 
 // ---------------------------------------------------------------------------
@@ -756,10 +786,7 @@ export async function reembedCapsuleForCurrentModel(
   capsuleId: KnowledgeCapsuleId,
 ): Promise<CapsuleActionResponse> {
   const request: CapsuleReindexRequest = { capsuleId, mode: "full-reembed", force: true };
-  return fetchJson<CapsuleActionResponse>(
-    `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}/reindex`,
-    { method: "POST", body: JSON.stringify(request) },
-  );
+  return postReindex(capsuleId, request);
 }
 
 // ---------------------------------------------------------------------------
@@ -770,10 +797,7 @@ export async function rebuildCapsuleIndex(
   capsuleId: KnowledgeCapsuleId,
 ): Promise<CapsuleActionResponse> {
   const request: CapsuleReindexRequest = { capsuleId, mode: "full-rebuild", force: true };
-  return fetchJson<CapsuleActionResponse>(
-    `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}/reindex`,
-    { method: "POST", body: JSON.stringify(request) },
-  );
+  return postReindex(capsuleId, request);
 }
 
 // ---------------------------------------------------------------------------
@@ -789,10 +813,7 @@ export async function resumeCapsuleLargeDocuments(
     mode: "resume",
     ...(resumeJobId !== undefined ? { resumeJobId } : {}),
   };
-  return fetchJson<CapsuleActionResponse>(
-    `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}/reindex`,
-    { method: "POST", body: JSON.stringify(request) },
-  );
+  return postReindex(capsuleId, request);
 }
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,232 @@
+"use client";
+
+// The pod page while a pod is processed (design-system/knowledge-pods.html#mock-long): the
+// documents line and bar, the large document being read with its three steps in plain words, the
+// large documents of the run, how long it runs and, once the numbers are steady, about how long is
+// left. It reads only the detail the 2 s poll already fetched, and it shows only what that proves.
+
+import type { ReactNode } from "react";
+import type {
+  CapsuleLargeDocumentHealth,
+  LargeDocumentJobProgress,
+} from "@oscharko-dev/keiko-contracts";
+import { Icons } from "@/app/components/desktop/Icons";
+import { useLocale } from "@/lib/i18n";
+import { formatBytes, formatCount } from "@/lib/format";
+import type { CapsuleDetail } from "@/lib/local-knowledge-api";
+import {
+  useLocalKnowledgeTranslate as useTranslate,
+  type I18nTranslate,
+} from "../local-knowledge-i18n";
+import {
+  currentLargeDocument,
+  estimableStep,
+  finishedDocuments,
+  isActiveLargeDocument,
+  runSteps,
+  share,
+  wholePercent,
+  type RunStep,
+} from "../pod-run-model";
+import { roundElapsed, roundRemaining } from "../run-eta";
+import { spanText } from "../run-span-text";
+import { useRunEstimates, type MeasuredStep } from "../use-run-estimate";
+import styles from "../pod-row.module.css";
+
+export interface PodRunCardProps {
+  readonly detail: CapsuleDetail | null;
+  readonly now: number;
+}
+
+function Bar({
+  value,
+  className,
+}: {
+  readonly value: number;
+  readonly className?: string | undefined;
+}): ReactNode {
+  return (
+    <div className={className === undefined ? styles.cmpBar : `${styles.cmpBar} ${className}`}>
+      <span style={{ width: `${String(wholePercent(value))}%` }} />
+    </div>
+  );
+}
+
+function stepValue(
+  step: RunStep,
+  doc: LargeDocumentJobProgress,
+  t: I18nTranslate,
+  locale: string,
+): string {
+  const n = (value: number): string => formatCount(value, locale);
+  if (step.key === "read") {
+    return doc.totalPages === undefined
+      ? t("localKnowledge.run.pages", { count: n(doc.processedPages) })
+      : t("localKnowledge.run.pagesOf", { done: n(doc.processedPages), total: n(doc.totalPages) });
+  }
+  if (step.key === "split") return t("localKnowledge.run.passages", { count: n(doc.chunkCount) });
+  const ratio = share(doc.embeddedChunkCount, doc.chunkCount) ?? 0;
+  return t("localKnowledge.run.searchable", {
+    done: n(doc.embeddedChunkCount),
+    total: n(doc.chunkCount),
+    percent: wholePercent(ratio),
+  });
+}
+
+const STEP_LABEL = {
+  read: "localKnowledge.run.step.read",
+  split: "localKnowledge.run.step.split",
+  search: "localKnowledge.run.step.search",
+} as const;
+
+/** A step's count shows once the step began; a step still ahead shows its name only. */
+function StepRow({
+  step,
+  doc,
+}: {
+  readonly step: RunStep;
+  readonly doc: LargeDocumentJobProgress;
+}): ReactNode {
+  const t = useTranslate();
+  const locale = useLocale();
+  const searchShare = share(doc.embeddedChunkCount, doc.chunkCount);
+  return (
+    <li data-status={step.status}>
+      {step.status === "done" ? <Icons.check size={13} /> : null}
+      {step.status === "now" ? <Icons.clock size={13} /> : null}
+      {step.status === "later" ? <span className={styles.cmpDot} /> : null}
+      <span>{t(STEP_LABEL[step.key])}</span>
+      <span className={styles.cmpNum}>
+        {step.status === "later" ? "" : stepValue(step, doc, t, locale)}
+      </span>
+      {step.key === "search" && step.status === "now" && searchShare !== undefined ? (
+        <Bar value={searchShare} className={styles.cmpStepBar} />
+      ) : null}
+    </li>
+  );
+}
+
+function LargeDocumentCard({
+  doc,
+  time,
+}: {
+  readonly doc: LargeDocumentJobProgress;
+  readonly time: string | undefined;
+}): ReactNode {
+  const locale = useLocale();
+  return (
+    <div className={styles.cmpRunCard} data-testid="pod-run-document">
+      <div className={styles.cmpRunDoc}>
+        <Icons.files size={15} />
+        <span className={styles.cmpName}>{doc.safeDisplayName}</span>
+        <span>{doc.sizeBytes === undefined ? "" : formatBytes(doc.sizeBytes, locale)}</span>
+      </div>
+      <ol className={styles.cmpSteps}>
+        {runSteps(doc.phase).map((step) => (
+          <StepRow key={step.key} step={step} doc={doc} />
+        ))}
+      </ol>
+      {time === undefined ? null : (
+        <div className={styles.cmpTime} data-testid="pod-run-time">
+          {time}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The large documents of this pod: done or now. Documents not begun yet are not known here. */
+function LargeDocumentList({ health }: { readonly health: CapsuleLargeDocumentHealth }): ReactNode {
+  const t = useTranslate();
+  const listed = health.progress.filter(
+    (doc) => isActiveLargeDocument(doc) || doc.phase === "complete" || doc.phase === "embedded",
+  );
+  if (listed.length < 2) return null;
+  return (
+    <ul className={styles.cmpDocList} data-testid="pod-run-documents">
+      {listed.map((doc) => {
+        const now = isActiveLargeDocument(doc);
+        return (
+          <li key={String(doc.documentId)} data-status={now ? "now" : "done"}>
+            {now ? <Icons.clock size={13} /> : <Icons.check size={13} />}
+            <span>{doc.safeDisplayName}</span>
+            <span>{t(now ? "localKnowledge.run.now" : "localKnowledge.run.done")}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function timeLine(elapsedMs: number, remaining: number | undefined, t: I18nTranslate): string {
+  const elapsed = spanText(roundElapsed(elapsedMs), t);
+  return remaining === undefined
+    ? t("localKnowledge.run.time", { elapsed })
+    : t("localKnowledge.run.timeLeft", {
+        elapsed,
+        remaining: spanText(roundRemaining(remaining), t),
+      });
+}
+
+function measuredSteps(
+  doc: LargeDocumentJobProgress | undefined,
+): ReadonlyMap<string, MeasuredStep> {
+  const step = doc === undefined ? undefined : estimableStep(doc);
+  return step === undefined ? new Map() : new Map([["document", step]]);
+}
+
+interface RunDocuments {
+  readonly startedAt: number | undefined;
+  readonly finished: number;
+  readonly total: number;
+}
+
+/** The running job's document counts; nothing before the poll has read a running job. */
+function runDocuments(detail: CapsuleDetail | null): RunDocuments {
+  const job = detail?.indexingJobs[0];
+  if (job?.status !== "running") return { startedAt: undefined, finished: 0, total: 0 };
+  const total = job.totalDocuments;
+  return { startedAt: job.startedAt, finished: Math.min(total, finishedDocuments(job)), total };
+}
+
+export function PodRunCard({ detail, now }: PodRunCardProps): ReactNode {
+  const t = useTranslate();
+  const health = detail?.largeDocumentHealth;
+  const doc = currentLargeDocument(health?.progress ?? []);
+  const estimates = useRunEstimates(measuredSteps(doc), detail);
+  const { startedAt, finished, total } = runDocuments(detail);
+  // Only real numbers: how long it runs shows once the run's own start is read, never a guess.
+  const time =
+    startedAt === undefined ? undefined : timeLine(now - startedAt, estimates.get("document"), t);
+  return (
+    <section
+      className={styles.cmpRun}
+      aria-label={t("localKnowledge.run.region")}
+      data-testid="pod-run"
+    >
+      {/* One document has no documents bar: it would stand at 0 % while its steps advance. */}
+      {total > 1 ? (
+        <div
+          role="img"
+          aria-label={t("localKnowledge.pod.state.processingCount", { done: finished, total })}
+        >
+          <Bar value={finished / total} />
+        </div>
+      ) : null}
+      {doc === undefined ? (
+        time === undefined ? null : (
+          <div className={styles.cmpTime} data-testid="pod-run-time">
+            {time}
+          </div>
+        )
+      ) : (
+        <LargeDocumentCard doc={doc} time={time} />
+      )}
+      {health === undefined ? null : <LargeDocumentList health={health} />}
+      {/* A large document keeps its place over a restart, so its note says so; others are short. */}
+      <p className={styles.cmpHelp}>
+        {t(doc === undefined ? "localKnowledge.add.runNote" : "localKnowledge.run.note")}
+      </p>
+    </section>
+  );
+}
