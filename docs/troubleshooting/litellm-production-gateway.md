@@ -1068,8 +1068,14 @@ ignores `stream` and answers with one JSON body.
 
 Keiko's own mechanical page calls (the Jira draft batch) ask for no reasoning with the wire value
 `reasoning_effort: "none"` (the internal `reasoningPreference: "off"`; never a user-selectable
-effort). A route that rejects the parameter is answered once without it, the deployment remembers
-that, and `chat.request.compatibility-retry` records `omittedField: "reasoning_effort"`.
+effort). MemoriaViva's background learner asks for `reasoning_effort: "low"` (the internal
+`reasoningPreference: "low"`) and gets it only from a deployment Keiko has seen reasoning in an
+earlier answer that set no reasoning level (a reported reasoning-token count or returned reasoning
+text), so a model that answers without reasoning by default is never switched on. Until such an
+answer arrives after a start, the learner runs at the model's default; `chat.request.dispatch`
+shows the effort actually sent. A route that rejects either value is answered once without it, the
+deployment remembers that for that value, and `chat.request.compatibility-retry` records
+`omittedField: "reasoning_effort"`.
 
 A turn the gateway streams can still reach the timeline in one piece when the runtime's delta
 events do not reach it. OpenCode persists a streamed reasoning or answer part only empty, when its

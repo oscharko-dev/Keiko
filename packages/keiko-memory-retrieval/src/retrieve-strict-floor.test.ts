@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import type { MemoryEdge, MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
 
 import { RetrievalError } from "./errors.js";
-import { sharedInformativeWordCount } from "./relevance.js";
+import { MIN_BACKGROUND_DOCUMENTS, sharedInformativeWordCount } from "./relevance.js";
 import { retrieveMemoryContext } from "./retrieve.js";
-import type { MemoryQueryPort, MemoryRetrievalRequest } from "./types.js";
+import type { MemoryQueryPort, MemoryRetrievalRequest, MemoryWordBackground } from "./types.js";
 import {
   buildEdge,
   buildRecord,
@@ -53,8 +53,9 @@ function included(request: MemoryRetrievalRequest, records: readonly MemoryRecor
   return retrieveMemoryContext(request, port(records)).included.map((entry) => entry.memoryId);
 }
 
-// Question, memory, and whether the memory is about the question. A shared pronoun, modal verb or
-// politeness word is not a topic; a shared noun is, including a short inflection.
+// Question, memory, and whether the memory is about the question, read without any pool: a shared
+// word of three characters or more counts, including a short inflection. Which words many memories
+// share, and so name no topic, the retrieval pool decides (#4205 L5, see the vault below).
 const PAIRS: readonly (readonly [string, string, boolean])[] = [
   ["Wie sollst du mir Zahlen zeigen?", "Ich bevorzuge Tabellen, wenn du mir Zahlen zeigst.", true],
   ["Erstelle eine Tabelle der Umsätze.", "Ich bevorzuge Tabellen.", true],
@@ -63,19 +64,10 @@ const PAIRS: readonly (readonly [string, string, boolean])[] = [
   ["Wann ist mein Urlaub?", "Mein Urlaub beginnt am 3. Juli.", true],
   ["Please answer in German.", "I prefer answers in German.", true],
   ["Wie konfiguriere ich einen Kafka Consumer?", "Ich betreue den Kafka-Cluster der Bank.", true],
-  [
-    "Fasse mir die Quartalsergebnisse zusammen.",
-    "Ich bevorzuge Tabellen, wenn du mir Zahlen zeigst.",
-    false,
-  ],
-  ["Wie konfiguriere ich Kafka?", "Ich bevorzuge Tabellen.", false],
   ["Kannst du mir bitte helfen?", "Ich trinke gerne Tee.", false],
   ["What is the weather like today?", "I write Atlas in Rust.", false],
   ["Bitte schreib mir eine E-Mail an den Kunden.", "Mein Hund heißt Bello.", false],
   ["Erkläre mir Docker.", "Ich nutze immer Numbers für Tabellen.", false],
-  ["Wann ist das Meeting?", "Wann immer möglich, antworte kurz.", false],
-  ["Erkläre etwas über Rust.", "Ich schreibe über Kafka.", false],
-  ["Could you please help me with this?", "You should always answer in short sentences.", false],
 ];
 
 describe("sharedInformativeWordCount", () => {
@@ -86,7 +78,7 @@ describe("sharedInformativeWordCount", () => {
   });
 
   it("does not read the record's tags", () => {
-    const tagged = record("m", "Ich bevorzuge Tabellen.", { tags: ["kafka"] });
+    const tagged = record("m", "Er bevorzugt Tabellen.", { tags: ["kafka"] });
     expect(sharedInformativeWordCount("Wie konfiguriere ich Kafka?", tagged)).toBe(0);
   });
 
@@ -106,13 +98,19 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
   });
 
   const tables = record("tables", "Ich bevorzuge Tabellen, wenn du mir Zahlen zeigst.");
-  const pinned = record("pinned", "Antworte immer auf Deutsch.", { pinned: true });
+  const pinned = record("pinned", "Antworte mir immer auf Deutsch.", { pinned: true });
   const correction = record("correction", "Mein Name ist Ana, nicht Anna.", {
     type: "correction",
     sourceKind: "accepted-correction",
   });
-  const dog = record("dog", "Der Hund der Person heißt Bello.");
-  const vault = [tables, pinned, correction, dog];
+  const dog = record("dog", "Mein Hund heißt Bello.");
+  // Words most of the memories state ("mir", "mein") name no topic in this vault (relevance.ts
+  // commonWordsOf); how a store where they are a minority behaves is pinned below.
+  const brief = record("brief", "Schreib mir kurz und knapp.");
+  const holiday = record("holiday", "Mein Urlaub beginnt im Juli.");
+  const food = record("food", "Mein Lieblingsessen ist Pasta, schick mir Rezepte.");
+  const office = record("office", "Mein Büro liegt in Köln, schreib mir dorthin.");
+  const vault = [tables, pinned, correction, dog, brief, holiday, food, office];
 
   it("retrieves nothing for an unrelated question, pinned and corrections included", () => {
     const result = retrieveMemoryContext(
@@ -120,7 +118,7 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
       port(vault),
     );
     expect(result.included).toEqual([]);
-    expect(result.omitted.filter((entry) => entry.reason === "below-threshold")).toHaveLength(4);
+    expect(result.omitted.filter((entry) => entry.reason === "below-threshold")).toHaveLength(8);
   });
 
   it("retrieves only the memories the question is about", () => {
@@ -157,8 +155,11 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
       },
       vault,
     );
+    // Pinned rules and corrections apply whatever the wording; "mir", which half of the vault
+    // states, touches no memory (review of #4205 L5).
     expect(permissive).toContain("pinned");
-    expect(permissive).toContain("tables");
+    expect(permissive).toContain("correction");
+    expect(permissive).not.toContain("tables");
   });
 
   it.each([0, -1, 1.5, Number.NaN])("rejects lexicalMinSharedWords=%s", (value) => {
@@ -277,14 +278,25 @@ describe("the strict floor and corrections (#4228, lab 2026-11-11)", () => {
     const preference = record("pref", "Ich bevorzuge Tabellen, wenn du mir Zahlen zeigst.");
     const semanticById = new Map([[memoryId("pref"), 0.47]]);
     const profile = new Set([memoryId("pref")]);
+    // Every fact says "ich", so the shared "ich" of the question names no topic.
+    const facts = [
+      preference,
+      record("tea", "Ich trinke Tee."),
+      record("home", "Ich wohne in Bonn."),
+      record("bike", "Ich fahre Rad."),
+      record("work", "Ich arbeite in Köln."),
+      record("garden", "Ich gieße abends den Garten."),
+      record("music", "Ich höre gern Jazz."),
+      record("sport", "Ich laufe jeden Morgen."),
+    ];
     const colour = strict("Welche Farbe mag ich am liebsten?", { semanticById });
-    expect(included(colour, [preference])).toEqual(["pref"]);
-    expect(included({ ...colour, standingProfileIds: profile }, [preference])).toEqual([]);
+    expect(included(colour, facts)).toEqual(["pref"]);
+    expect(included({ ...colour, standingProfileIds: profile }, facts)).toEqual([]);
     const numbers = strict("Wie sollst du mir Zahlen zeigen?", {
       semanticById,
       standingProfileIds: profile,
     });
-    expect(included(numbers, [preference])).toEqual(["pref"]);
+    expect(included(numbers, facts)).toEqual(["pref"]);
   });
 });
 
@@ -334,5 +346,154 @@ describe("the lineage walk over a list read that leaves history out (#4223, audi
     const asked = { value: undefined as boolean | undefined };
     retrieveMemoryContext(request({ includeSuperseded: true }), vaultShaped(asked));
     expect(asked.value).toBe(true);
+  });
+});
+
+// Review of #4205 L5: the common-word rule must never cost a question the topic it asks about.
+describe("the strict floor keeps the topic a question asks about", () => {
+  it("retrieves both of two memories about the topic in a small store", () => {
+    const records = [
+      record("pg16", "Wir nutzen Postgres 16."),
+      record("pgcluster", "Postgres läuft im Cluster."),
+      record("tea", "Ich trinke Tee."),
+      record("bike", "Ich fahre Rad."),
+    ];
+    expect(included(strict("Welche Postgres Version?"), records).sort()).toEqual([
+      "pg16",
+      "pgcluster",
+    ]);
+  });
+
+  it("retrieves a topic many memories of a large store state", () => {
+    const filler = Array.from({ length: 60 }, (_, index) =>
+      record(`filler${String(index)}`, `Ich mag Nummer ${String(index)}.`),
+    );
+    const java = Array.from({ length: 12 }, (_, index) =>
+      record(`java${String(index)}`, `Ich pflege Java Modul ${String(index)}.`),
+    );
+    const found = included(strict("Welche Java Module pflege ich?", { maxIncluded: 50 }), [
+      ...filler,
+      ...java,
+    ]);
+    expect(found.filter((id) => id.startsWith("java"))).toHaveLength(12);
+    expect(found.filter((id) => id.startsWith("filler"))).toEqual([]);
+  });
+});
+
+// Review of #4205 L5: what the rule gives up, pinned so a change to it is a decision.
+describe("the strict floor where a function word is a minority of the store", () => {
+  it("lets a memory through on a word fewer than half of the memories state (fail toward recall)", () => {
+    const records = [
+      record("tables", "Ich bevorzuge Tabellen, wenn du mir Zahlen zeigst."),
+      record("tea", "Ich trinke Tee."),
+      record("bike", "Er fährt Rad."),
+      record("home", "Sie wohnt in Bonn."),
+    ];
+    expect(included(strict("Fasse mir die Quartalsergebnisse zusammen."), records)).toEqual([
+      "tables",
+    ]);
+  });
+
+  it("supplies nothing for a question whose only shared word most memories state", () => {
+    const records = [
+      record("audit", "The audit review is in room Sycamore."),
+      record("lunch", "The lunch is at noon."),
+      record("bus", "The bus leaves at eight."),
+      record("desk", "The desk is by the window."),
+      record("jazz", "Paul likes jazz."),
+    ];
+    expect(included(strict("Which colour is the moon?"), records)).toEqual([]);
+  });
+});
+
+// #4841: how the person writes, read from counts of their own messages, decides which question
+// words name no topic; with too few messages a shared word alone is no evidence.
+describe("the strict floor over the person's message background", () => {
+  // Counts as a word index of the person's messages gives them: one set of written words each.
+  function background(messages: readonly string[]): MemoryWordBackground {
+    const documents = messages.map(
+      (message) => new Set(message.toLocaleLowerCase("und").split(/[^\p{L}\p{N}]+/u)),
+    );
+    return {
+      documentCount: documents.length,
+      documentsStating: (word) => documents.filter((document) => document.has(word)).length,
+    };
+  }
+  const records = [
+    record("tables", "Ich bevorzuge Tabellen, wenn du mir Zahlen zeigst."),
+    record("tea", "Ich trinke Tee."),
+    record("bike", "Er fährt Rad."),
+    record("home", "Sie wohnt in Bonn."),
+  ];
+  const writesMir = [
+    ...Array.from({ length: 12 }, (_, index) => `Kannst du mir Datei ${String(index)} zeigen?`),
+    ...Array.from({ length: 48 }, (_, index) => `Ich prüfe den Build ${String(index)}.`),
+  ];
+
+  it("keeps a word the person writes in more than one of ten messages from naming a topic", () => {
+    const request = strict("Fasse mir die Quartalsergebnisse zusammen.", {
+      wordBackground: background(writesMir),
+    });
+    expect(included(request, records)).toEqual([]);
+  });
+
+  it("still recalls on a word the person rarely writes", () => {
+    const request = strict("Wie soll ich Tabellen zeigen?", {
+      wordBackground: background(writesMir),
+    });
+    expect(included(request, records)).toEqual(["tables"]);
+  });
+
+  it("reads a word with an accent the way the person wrote it", () => {
+    const writesFuer = Array.from(
+      { length: 60 },
+      (_, index) => `Ein Test für Fall ${String(index)}.`,
+    );
+    const request = strict("Was gilt für Bonn?", { wordBackground: background(writesFuer) });
+    expect(included(request, [record("bonn", "Ich fahre für eine Woche nach Bonn.")])).toEqual([
+      "bonn",
+    ]);
+    expect(
+      included(strict("Was gilt für Hamburg?", { wordBackground: background(writesFuer) }), [
+        record("bonn", "Ich fahre für eine Woche nach Bonn."),
+      ]),
+    ).toEqual([]);
+  });
+
+  it.each([0, 1, MIN_BACKGROUND_DOCUMENTS - 1])(
+    "recalls nothing on shared words alone from %i messages (cold start)",
+    (count) => {
+      const messages = Array.from({ length: count }, (_, index) => `Nachricht ${String(index)}`);
+      const request = strict("Wie soll ich Tabellen zeigen?", {
+        wordBackground: background(messages),
+      });
+      expect(included(request, records)).toEqual([]);
+    },
+  );
+
+  it("recalls on shared words once the background holds enough messages", () => {
+    const messages = Array.from(
+      { length: MIN_BACKGROUND_DOCUMENTS },
+      (_, index) => `Ich schreibe Nachricht ${String(index)}`,
+    );
+    const request = strict("Wie soll ich Tabellen zeigen?", {
+      wordBackground: background(messages),
+    });
+    expect(included(request, records)).toEqual(["tables"]);
+  });
+
+  it("still recalls on the semantic match at a cold start", () => {
+    const request = strict("Wie soll ich Tabellen zeigen?", {
+      wordBackground: background([]),
+      semanticById: new Map([[memoryId("tables"), 0.8]]),
+    });
+    expect(included(request, records)).toEqual(["tables"]);
+  });
+
+  it("treats a count that is not a whole number as a cold start", () => {
+    const request = strict("Wie soll ich Tabellen zeigen?", {
+      wordBackground: { documentCount: Number.NaN, documentsStating: () => 0 },
+    });
+    expect(included(request, records)).toEqual([]);
   });
 });

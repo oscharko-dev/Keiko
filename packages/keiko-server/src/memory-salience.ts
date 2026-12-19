@@ -24,25 +24,35 @@ import {
 } from "@oscharko-dev/keiko-contracts/memory";
 import { findConfiguredCapability, type ResponseFormat } from "@oscharko-dev/keiko-model-gateway";
 import {
+  callSalienceWindow,
   extractSalientMemories,
   isExplicitMemoryStatement,
-  mayResolvePreviousTurn,
+  learnFromSalienceTurnAnswer,
+  planSalienceWindow,
+  salienceTurnAnswer,
+  splitSalienceWindowAnswer,
   memoryTextSecretEgressRejectionReason,
   DECISION_STATUSES,
   REASON_MOODS,
   REASON_POLARITIES,
   REASON_SPEAKERS,
   SALIENCE_FACT_TYPES,
+  statesWords,
   type CaptureContext,
   type FactChangeBasis,
   type KnownFact,
   type LearnedFactRelation,
+  type LearnedItem,
   type RejectionReason,
+  type SalienceWindowAnswer,
+  type SalienceWindowTurn,
   type SalienceDiagnostic,
   type SalienceDeps,
+  type SalienceInput,
   type SalienceOutcome,
 } from "@oscharko-dev/keiko-memory-capture";
 import {
+  MemoryStorageError,
   MemoryStoragePreconditionError,
   type MemoryVaultStore,
 } from "@oscharko-dev/keiko-memory-vault";
@@ -126,22 +136,28 @@ const SALIENCE_RESPONSE_FORMAT: ResponseFormat = {
           type: "object",
           additionalProperties: false,
           required: [
+            "turn",
             "body",
             "evidence",
             "about",
             "type",
             "relation",
             "related",
+            "earlier",
             "state",
             "decision",
           ],
           properties: {
+            // The turn of the learning window whose words state the fact (#4844).
+            turn: { type: "integer", minimum: 1 },
             body: { type: "string", minLength: 1 },
             evidence: { type: "string", minLength: 1 },
             about: { type: "string", enum: ["self", "team", "other", "unclear"] },
             type: { type: "string", enum: SALIENCE_FACT_TYPES },
             relation: { type: "string", enum: ["new", "same", "update", "contradiction"] },
             related: { type: ["integer", "null"] },
+            // The position of an earlier turn's item this fact relates to, within the answer.
+            earlier: { type: ["integer", "null"] },
             // What is true now after something the person did or reached (#4792).
             state: { type: ["string", "null"] },
             // How the person stands to a choice; capture verifies it before a decision is learned.
@@ -235,6 +251,9 @@ function knownFactOf(
   return {
     id: record.id,
     body: record.body,
+    ...(record.provenance.evidenceSpan === undefined
+      ? {}
+      : { evidence: record.provenance.evidenceSpan }),
     // Only what Keiko learned, in the person's own scope, gives way to what it learns next.
     fixed: record.provenance.evidenceSpan === undefined || record.scope.kind !== "user",
     scopeKind: record.scope.kind,
@@ -319,6 +338,7 @@ function buildCallModel(
     return null;
   }
   const seed = salienceSeedFor(deps, modelId);
+  const reasoningEffort = salienceReasoningEffortFor(deps, modelId);
   return async (messages): Promise<string> => {
     const response = await model.call(
       {
@@ -328,6 +348,9 @@ function buildCallModel(
         ...(responseFormat !== undefined ? { responseFormat } : {}),
         // A model that samples deterministically classifies the same words the same way (#4697).
         ...(seed !== undefined ? { seed, temperature: 0 } : {}),
+        ...(reasoningEffort === undefined
+          ? { reasoningPreference: SALIENCE_REASONING_EFFORT }
+          : { reasoningEffort }),
         // A slow or briefly unavailable gateway is waited for, never given up on: the call keeps
         // the coding route's timeout floors and its outage window, and only a newer turn's abort
         // ends it (owner decision: keep waiting, never abort on its own).
@@ -359,6 +382,27 @@ function salienceResponseFormatFor(
   if (config === undefined) return undefined;
   const capability = findConfiguredCapability(config, modelId);
   return capability?.supportsResponseFormat === true ? SALIENCE_RESPONSE_FORMAT : undefined;
+}
+
+// Learning reads one turn at a time in the background, so its cost per turn decides whether it keeps
+// up with a conversation (#4844: 90 % of a reasoning model's learner tokens were reasoning). The call
+// asks for low effort as an explicit effort where the model's capability lists it, and otherwise as
+// the gateway's reasoning preference: few gateways declare their efforts, so the preference is what
+// reaches most installations. The gateway sends that only to a deployment it saw reasoning by
+// default, so it never switches reasoning on, and stops asking a deployment that rejected it for as
+// long as that gateway configuration lives.
+const SALIENCE_REASONING_EFFORT = "low";
+
+function salienceReasoningEffortFor(
+  deps: UiHandlerDeps,
+  modelId: string,
+): typeof SALIENCE_REASONING_EFFORT | undefined {
+  const config = currentGatewayConfig(deps);
+  if (config === undefined) return undefined;
+  const efforts = findConfiguredCapability(config, modelId)?.reasoningEfforts;
+  return efforts?.includes(SALIENCE_REASONING_EFFORT) === true
+    ? SALIENCE_REASONING_EFFORT
+    : undefined;
 }
 
 function salienceSeedFor(deps: UiHandlerDeps, modelId: string): number | undefined {
@@ -423,9 +467,6 @@ function logExtractionSummary(
       subjectTeamCount: diagnostic.subjectLabels.team,
       subjectOtherCount: diagnostic.subjectLabels.other,
       subjectUnclearCount: diagnostic.subjectLabels.unclear,
-      ...(diagnostic.statedPreferenceCount === undefined
-        ? {}
-        : { statedPreferenceCount: diagnostic.statedPreferenceCount }),
     },
     turn.correlationId,
   );
@@ -594,7 +635,6 @@ function noveltyOptions(
   if (relation.kind === "new") return { ...common, replaceDuplicate };
   return {
     ...common,
-    ...restatedGoneCheck(vault, relation, seen),
     replaces: relation.memoryId,
     insert: (record): MemoryRecord => {
       const applied = applyLearnedSupersession(
@@ -602,27 +642,10 @@ function noveltyOptions(
         record,
         relation.memoryId,
         seen.get(relation.memoryId),
-        { restates: relation.basis === "validity-changed" },
       );
       if (applied.superseded !== undefined) onDecision("superseded", applied.superseded);
       return applied.record;
     },
-  };
-}
-
-// A restatement with another end date replaces only the live fact the turn saw; one archived,
-// forgotten or edited meanwhile is never recreated from the turn's snapshot.
-function restatedGoneCheck(
-  vault: MemoryVaultStore,
-  relation: Extract<LearnedFactRelation, { readonly kind: "supersede" }>,
-  seen: LearningTrace["seen"],
-): Pick<NoveltyInsertOptions, "restatedGone"> {
-  if (relation.basis !== "validity-changed") return {};
-  const { memoryId } = relation;
-  return {
-    restatedGone: () =>
-      !isLivePredecessor(vault.getMemory(memoryId), Date.now()) ||
-      !standsAsSeen(vault, memoryId, seen.get(memoryId)),
   };
 }
 
@@ -888,9 +911,6 @@ function notInserted(
     case "merged":
       recordRelation(outcome, settle.decision, trace);
       return { action: null, disposition: "merged" };
-    case "stale":
-      recordRelation(outcome, "refused", trace);
-      return { action: null, disposition: "none" };
   }
 }
 
@@ -918,6 +938,21 @@ function reasonOfRecord(record: MemoryRecord | undefined): string | undefined {
   return record?.payload?.kind === "key-value" ? storedReasonOf(record.payload) : undefined;
 }
 
+// A write whose record the learner saw is gone or changed settles alone: the turn's other facts are
+// still learned. A reason added in place reports a decision deleted inside the write window as
+// not-found, which is the same gone record (#4205 L3). A confirmation's failure stays the turn's.
+function settlesAlone(
+  error: unknown,
+  outcome: Exclude<SalienceOutcome, { readonly kind: "confirmation" }>,
+): boolean {
+  if (error instanceof MemoryStoragePreconditionError) return true;
+  return (
+    outcome.kind === "details-added" &&
+    error instanceof MemoryStorageError &&
+    error.code === "not-found"
+  );
+}
+
 // Another turn changed the memory this outcome would replace, so the vault refused the whole
 // replacement. That outcome is reported, refused and audited; the turn's other outcomes still settle.
 async function settleCandidate(
@@ -934,9 +969,7 @@ async function settleCandidate(
       recordRelation(outcome, "unconfirmed-dropped", trace);
       return { action: null, disposition: "none" };
     }
-    if (!(error instanceof MemoryStoragePreconditionError) || outcome.kind === "confirmation") {
-      throw error;
-    }
+    if (outcome.kind === "confirmation" || !settlesAlone(error, outcome)) throw error;
     emitSalienceFailureDiagnostic(
       deps,
       trace.correlationId,
@@ -995,18 +1028,55 @@ interface TurnSalienceInputs {
   readonly correlationId: string;
   readonly parentCorrelationId?: string | undefined;
   readonly signal: AbortSignal;
+  // The window this turn was read in, whose answer it learns from without a call of its own.
+  readonly window?: StoredWindowTurn | undefined;
 }
 
-// A pronoun can point back only to the person's immediate preceding message when they wrote it
-// with Memory on. The same content policy applies to both messages.
+/**
+ * A turn read in a learning window (#4844): the window's answer, the turn's place in it, and what
+ * the window's earlier turns learned, which this turn adds to once it is learned.
+ */
+export interface StoredWindowTurn {
+  readonly answer: SalienceWindowAnswer;
+  readonly index: number;
+  readonly learned: Map<number, LearnedItem>;
+}
+
+// The fact an earlier turn's item became, as the store now holds it: the record it confirmed or
+// added to by id, the record it added by its exact body. Nothing else relates two items.
+function earlierFact(
+  item: LearnedItem | undefined,
+  facts: readonly KnownFact[],
+): KnownFact | undefined {
+  if (item === undefined) return undefined;
+  return item.kind === "known"
+    ? facts.find((fact) => fact.id === item.memoryId)
+    : facts.find((fact) => fact.body === item.body);
+}
+
+function learnFromWindowTurn(
+  input: Parameters<typeof learnFromSalienceTurnAnswer>[0],
+  window: StoredWindowTurn,
+  deps: Parameters<typeof learnFromSalienceTurnAnswer>[2],
+): readonly SalienceOutcome[] {
+  const answer = salienceTurnAnswer(window.answer, window.index, (position) =>
+    earlierFact(window.learned.get(position), input.knownFacts),
+  );
+  const learning = learnFromSalienceTurnAnswer(input, answer, deps);
+  for (const [position, item] of learning.learned) window.learned.set(position, item);
+  return learning.outcomes;
+}
+
+// The person's immediate preceding message, when they wrote it with Memory on, is context for the
+// learner (what a pronoun stands for); it is never a source of facts. The same content policy
+// applies to both messages.
 function previousUserText(
   deps: UiHandlerDeps,
   request: SalienceTurnRequest,
   context: ConversationMemoryRuntimeContext,
   policy: ReturnType<typeof memoryCapturePolicyForDeps>,
 ): string | undefined {
-  if (request.sourceMessageId === undefined || !mayResolvePreviousTurn(request.content))
-    return undefined;
+  if (request.sourceMessageId === undefined) return undefined;
   const previous = deps.store.memoryLearning?.readPreviousUserText(
     context.conversationId,
     request.sourceMessageId,
@@ -1014,6 +1084,16 @@ function previousUserText(
   return previous !== undefined && memoryTextSecretEgressRejectionReason(previous, policy) === null
     ? previous
     : undefined;
+}
+
+function salienceLearnDeps(
+  captureContext: CaptureContext,
+): Pick<SalienceDeps, "now" | "newMemoryId" | "newProposalId"> {
+  return {
+    now: () => captureContext.nowMs,
+    newMemoryId: captureContext.newMemoryId,
+    newProposalId: captureContext.newProposalId,
+  };
 }
 
 function salienceModelDeps(
@@ -1027,10 +1107,24 @@ function salienceModelDeps(
         { role: "user", content: user },
       ]),
     callModelMessages,
-    now: () => captureContext.nowMs,
-    newMemoryId: captureContext.newMemoryId,
-    newProposalId: captureContext.newProposalId,
+    ...salienceLearnDeps(captureContext),
   };
+}
+
+// Where a turn's answer comes from: the window it was read in, or a call of its own.
+type TurnAnswerSource =
+  | { readonly kind: "window"; readonly window: StoredWindowTurn }
+  | { readonly kind: "model"; readonly call: NonNullable<SalienceDeps["callModelMessages"]> };
+
+function turnAnswerSource(
+  deps: UiHandlerDeps,
+  salienceModelId: string,
+  responseFormat: ResponseFormat | undefined,
+  inputs: TurnSalienceInputs,
+): TurnAnswerSource | null {
+  if (inputs.window !== undefined) return { kind: "window", window: inputs.window };
+  const call = buildCallModel(deps, salienceModelId, responseFormat, inputs);
+  return call === null ? null : { kind: "model", call };
 }
 
 function sourceMessageIdsOf(request: SalienceTurnRequest): {
@@ -1041,6 +1135,30 @@ function sourceMessageIdsOf(request: SalienceTurnRequest): {
     : { sourceMessageIds: [request.sourceMessageId] };
 }
 
+// What the learner reads of one turn: its words, its day, the message before it as context, the
+// answer as context and the facts already known.
+function turnSalienceInput(
+  deps: UiHandlerDeps,
+  request: SalienceTurnRequest,
+  context: ConversationMemoryRuntimeContext,
+  captureContext: CaptureContext,
+  inputs: TurnSalienceInputs,
+  facts: readonly KnownFact[],
+): SalienceInput {
+  const policy = memoryCapturePolicyForDeps(deps);
+  const previous = previousUserText(deps, request, context, policy);
+  return {
+    userText: request.content,
+    sourceTimestampMs: inputs.sourcePosition?.timestamp ?? captureContext.nowMs,
+    ...(previous === undefined ? {} : { previousUserText: previous }),
+    assistantText: inputs.assistantText,
+    knownFacts: facts,
+    ...sourceMessageIdsOf(request),
+    context: captureContext,
+    policy,
+  };
+}
+
 async function extractTurnSalienceOutcomes(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
@@ -1049,41 +1167,37 @@ async function extractTurnSalienceOutcomes(
   captureContext: CaptureContext,
   inputs: TurnSalienceInputs,
 ): Promise<TurnSalienceExtraction> {
-  const { modelId, assistantText, correlationId } = inputs;
+  const { modelId, correlationId } = inputs;
   const salienceModelId = configuredSalienceModelId(deps, modelId);
   const responseFormat = salienceResponseFormatFor(deps, salienceModelId);
-  const callModelMessages = buildCallModel(deps, salienceModelId, responseFormat, inputs);
-  if (callModelMessages === null) return { kind: "unavailable" };
-  const policy = memoryCapturePolicyForDeps(deps);
-  const refusalReason = memoryTextSecretEgressRejectionReason(request.content, policy);
+  // A turn read in a window learns from the window's answer and needs no model of its own.
+  const source = turnAnswerSource(deps, salienceModelId, responseFormat, inputs);
+  if (source === null) return { kind: "unavailable" };
+  const refusalReason = memoryTextSecretEgressRejectionReason(
+    request.content,
+    memoryCapturePolicyForDeps(deps),
+  );
   if (refusalReason !== null) return { kind: "refused", reason: refusalReason };
   const logTurn: SalienceLogTurn = {
     correlationId,
     sourceMessageCount: request.sourceMessageId === undefined ? 0 : 1,
     schemaPath: schemaPathOf(responseFormat),
   };
-  const previous = previousUserText(deps, request, context, policy);
   const known = gatherKnownFacts(vault, context);
   const refusals = new Set<LearnedRefusalReason>();
-  const outcomes = await extractSalientMemories(
-    {
-      userText: request.content,
-      sourceTimestampMs: inputs.sourcePosition?.timestamp ?? captureContext.nowMs,
-      ...(previous === undefined ? {} : { previousUserText: previous }),
-      assistantText,
-      knownFacts: known.facts,
-      ...sourceMessageIdsOf(request),
-      context: captureContext,
-      policy,
-    },
-    {
-      ...salienceModelDeps(callModelMessages, captureContext),
-      onDiagnostic: (diagnostic) => {
-        logSalienceDiagnostic(diagnostic, deps, logTurn);
-        noteLearnedRefusal(diagnostic, refusals);
-      },
-    },
-  );
+  const onDiagnostic = (diagnostic: SalienceDiagnostic): void => {
+    logSalienceDiagnostic(diagnostic, deps, logTurn);
+    noteLearnedRefusal(diagnostic, refusals);
+  };
+  const input = turnSalienceInput(deps, request, context, captureContext, inputs, known.facts);
+  const learnDeps = { ...salienceLearnDeps(captureContext), onDiagnostic };
+  const outcomes =
+    source.kind === "window"
+      ? learnFromWindowTurn(input, source.window, learnDeps)
+      : await extractSalientMemories(input, {
+          ...salienceModelDeps(source.call, captureContext),
+          onDiagnostic,
+        });
   return { kind: "outcomes", outcomes, seen: known.seen, refusals };
 }
 
@@ -1369,7 +1483,10 @@ function isGatewayFailure(error: unknown): boolean {
   return typeof code === "string" && code.startsWith("GATEWAY_");
 }
 
-function failedTurnLearning(error: unknown, signal: AbortSignal): StoredTurnLearning {
+function failedTurnLearning(
+  error: unknown,
+  signal: AbortSignal,
+): StoredTurnLearning & { readonly outcome: "cancelled" | "unavailable" | "failed" } {
   if (signal.aborted) return { outcome: "cancelled", actionCount: 0 };
   return { outcome: isGatewayFailure(error) ? "unavailable" : "failed", actionCount: 0 };
 }
@@ -1399,9 +1516,16 @@ export async function learnStoredTurn(
   deps: UiHandlerDeps,
   turn: StoredLearningTurn,
   signal: AbortSignal,
+  window?: StoredWindowTurn,
 ): Promise<StoredTurnLearning> {
   const vault = activeSalienceVault(deps, turn.request);
-  if (vault === undefined || isExplicitMemoryStatement(turn.request.content)) {
+  // A turn without words has nothing a fact could quote: it is skipped before any model port is
+  // asked for, so an unavailable model never parks it (#4844).
+  if (
+    vault === undefined ||
+    !statesWords(turn.request.content) ||
+    isExplicitMemoryStatement(turn.request.content)
+  ) {
     return { outcome: "skipped", actionCount: 0 };
   }
   try {
@@ -1415,6 +1539,7 @@ export async function learnStoredTurn(
       sourcePosition: turn.sourcePosition,
       erasedLater: turn.erasedLater,
       signal,
+      window,
     });
     // A turn whose facts are stored is learned, even when the pass was cancelled meanwhile.
     return run.kind === "unavailable"
@@ -1424,5 +1549,95 @@ export async function learnStoredTurn(
     const learning = failedTurnLearning(error, signal);
     if (learning.outcome === "failed") reportTurnLearningFailure(deps, turn, error);
     return learning;
+  }
+}
+
+/**
+ * Whether a stored turn may be read in a learning window with others: it is one that would reach
+ * the model on its own. A turn whose memory is off, that has no words, that says "remember" or
+ * "forget", or whose words the secret floor keeps from the model is never sent in a window.
+ */
+export function mayLearnInWindow(deps: UiHandlerDeps, turn: StoredLearningTurn): boolean {
+  const { content } = turn.request;
+  return (
+    activeSalienceVault(deps, turn.request) !== undefined &&
+    statesWords(content) &&
+    !isExplicitMemoryStatement(content) &&
+    memoryTextSecretEgressRejectionReason(content, memoryCapturePolicyForDeps(deps)) === null
+  );
+}
+
+/** A learner answer that holds no item list at all: nothing is learned, the turns stay pending. */
+export class UnreadableLearnerAnswerError extends Error {
+  override readonly name = "UnreadableLearnerAnswerError";
+  constructor() {
+    super("The learner answer holds no item list.");
+  }
+}
+
+/** How asking a learning window ended. */
+export type LearningWindowAsk =
+  | { readonly kind: "asked"; readonly answer: SalienceWindowAnswer }
+  | { readonly kind: "unavailable" | "failed" | "cancelled" };
+
+function windowTurnOf(deps: UiHandlerDeps, turn: StoredLearningTurn): SalienceWindowTurn {
+  const timestamp = turn.sourcePosition?.timestamp;
+  return {
+    userText: turn.request.content,
+    assistantText: memoryAssistantText(deps, turn.assistantText),
+    ...(timestamp === undefined ? {} : { sourceTimestampMs: timestamp }),
+  };
+}
+
+async function windowAnswer(
+  deps: UiHandlerDeps,
+  turns: readonly [StoredLearningTurn, ...StoredLearningTurn[]],
+  signal: AbortSignal,
+): Promise<LearningWindowAsk> {
+  const [first] = turns;
+  const vault = activeSalienceVault(deps, first.request);
+  const salienceModelId = configuredSalienceModelId(deps, first.modelId);
+  const responseFormat = salienceResponseFormatFor(deps, salienceModelId);
+  const call = buildCallModel(deps, salienceModelId, responseFormat, {
+    correlationId: first.correlationId,
+    parentCorrelationId: first.parentCorrelationId,
+    signal,
+  });
+  if (vault === undefined || call === null) return { kind: "unavailable" };
+  const policy = memoryCapturePolicyForDeps(deps);
+  const plan = planSalienceWindow(
+    turns.map((turn) => windowTurnOf(deps, turn)),
+    gatherKnownFacts(vault, first.context).facts,
+    previousUserText(deps, first.request, first.context, policy),
+  );
+  const answer = splitSalienceWindowAnswer(
+    await callSalienceWindow(plan, { callModel: unusedLegacyCall, callModelMessages: call }),
+    plan,
+  );
+  if (!answer.readable) throw new UnreadableLearnerAnswerError();
+  return { kind: "asked", answer };
+}
+
+// The message boundary always exists here, so the legacy text boundary is never used.
+function unusedLegacyCall(): Promise<string> {
+  return Promise.reject(new Error("the learner window always asks with messages"));
+}
+
+/**
+ * Asks the model once for a window of a Chat's turns (#4844). Every turn of the window must be one
+ * `mayLearnInWindow` admits. Never throws: an answer without an item list fails the window, so its
+ * turns stay pending and count toward giving up on them.
+ */
+export async function askLearningWindow(
+  deps: UiHandlerDeps,
+  turns: readonly [StoredLearningTurn, ...StoredLearningTurn[]],
+  signal: AbortSignal,
+): Promise<LearningWindowAsk> {
+  try {
+    return await windowAnswer(deps, turns, signal);
+  } catch (error) {
+    const learning = failedTurnLearning(error, signal);
+    if (learning.outcome === "failed") reportTurnLearningFailure(deps, turns[0], error);
+    return { kind: learning.outcome };
   }
 }

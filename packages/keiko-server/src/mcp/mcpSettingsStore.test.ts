@@ -78,6 +78,51 @@ function fixture(): {
   return { input, events, server: parsed.servers[0], store: createMcpSettingsStore(input) };
 }
 
+it("shares an exact connection generation only until the callback first awaits", async () => {
+  const { server, store } = fixture();
+  store.update(
+    { expectedRevision: store.read("fixture").revision, servers: [server], secrets: {} },
+    "fixture",
+  );
+  const read = vi.spyOn(store, "read");
+  await store.withinConnectionDecision(server, async () => {
+    const generation = store.generation(server, "outer");
+    expect(store.generation(server, "nested")).toBe(generation);
+    expect(read).toHaveBeenCalledExactlyOnceWith("outer");
+    await Promise.resolve();
+    expect(store.generation(server, "later")).toBe(generation);
+    expect(read.mock.calls).toEqual([["outer"], ["later"]]);
+  });
+});
+
+it("discards a scoped proof when a Settings revision listener rechecks admission", () => {
+  const { server, store } = fixture();
+  const { snapshot } = store.update(
+    { expectedRevision: store.read("fixture").revision, servers: [server], secrets: {} },
+    "fixture",
+  );
+  const revision = store.revisionSignal(snapshot.revision, "fixture");
+  let observed: unknown;
+  revision.addEventListener(
+    "abort",
+    () => {
+      try {
+        observed = store.generation(server, "revision-listener");
+      } catch (error) {
+        observed = error;
+      }
+    },
+    { once: true },
+  );
+
+  store.withinConnectionDecision(server, () => {
+    const previous = store.generation(server, "previous-generation");
+    store.update({ expectedRevision: snapshot.revision, servers: [], secrets: {} }, "remove");
+    expect(previous.aborted).toBe(true);
+  });
+  expect(observed).toBeInstanceOf(TypeError);
+});
+
 function readInNewProcess(input: Parameters<typeof createMcpSettingsStore>[0]): unknown {
   const program = `
     import { readFileSync } from "node:fs";

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
@@ -12,6 +13,7 @@ import {
   type McpSettingsUpdate,
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import {
+  connectExternalMcp,
   localDeadlineError,
   ManagedMcpError,
   type ExternalMcpClientOptions,
@@ -32,7 +34,8 @@ import {
 import { createMcpCredentialRelay } from "./mcpCredentialRelay.js";
 import * as registry from "./mcpServerRegistry.js";
 import { createMcpSettingsStore } from "./mcpSettingsStore.js";
-import type { McpAuthorization } from "./mcpAuthorization.js";
+import { createMcpAuthorization, type McpAuthorization } from "./mcpAuthorization.js";
+import { createCentralMcpOAuthPersistence } from "./mcpOAuthCredentialStore.js";
 import { deferred } from "../_support.js";
 import type { McpNativeProcessOwnerSource } from "../mcpNativeProcessOwner.js";
 
@@ -46,12 +49,18 @@ function fixture(
   transport: unknown = { kind: "remote", url: "https://synthetic.example.test/mcp" },
   secrets: McpSettingsUpdate["secrets"] = {},
   manual = false,
-): { root: string; store: ReturnType<typeof createMcpSettingsStore>; server: McpServerDefinition } {
+): {
+  root: string;
+  store: ReturnType<typeof createMcpSettingsStore>;
+  server: McpServerDefinition;
+  env: NodeJS.ProcessEnv;
+} {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-configured-mcp-")));
   roots.push(root);
+  const env = { KEIKO_MCP_OAUTH_CREDENTIALS_KEY: randomBytes(32).toString("base64") };
   const store = createMcpSettingsStore({
     stateDir: root,
-    env: { KEIKO_MCP_OAUTH_CREDENTIALS_KEY: randomBytes(32).toString("base64") },
+    env,
     keychainAccess: () => undefined,
   });
   const parsed = parseMcpServerRegistry({
@@ -68,7 +77,7 @@ function fixture(
     { expectedRevision: store.read("fixture").revision, servers: [server], secrets },
     "fixture",
   );
-  return { root, store, server };
+  return { root, store, server, env };
 }
 const tools = [{ name: "probe", inputSchema: { type: "object" } }];
 function context(): import("@oscharko-dev/keiko-contracts/runtime/managed-mcp").ManagedMcpInvocationContext {
@@ -286,63 +295,88 @@ it("resolves all remote header credentials in one verified Settings decision", a
   }
 });
 
-it("revalidates a newly attached client and reads its metadata credentials together", async () => {
-  const reference = "KEIKO_MCP_SECRET_SYNTHETIC";
-  const credential = "synthetic-private-mcp-token";
-  const { root, server, store } = fixture(
-    {
-      kind: "remote",
-      url: "https://synthetic.example.test/mcp",
-      headers: { Authorization: { secretEnv: reference, prefix: "Bearer " } },
-    },
-    { [reference]: { server: "notes", value: credential } },
-  );
-  const read = vi.spyOn(registry, "loadMcpServerRegistry");
-  const readAsync = vi.spyOn(registry, "loadMcpServerRegistryAsync");
-  const close = vi.fn(() => Promise.resolve());
-  const manager = createConfiguredMcpConnections({
-    settings: store,
-    stateDir: root,
-    log: { write: () => undefined },
-    egress: () => undefined,
-    connect: (options) => {
-      read.mockClear();
-      readAsync.mockClear();
-      return Promise.resolve({
-        tools: tools.map((tool) => ({ ...tool, description: credential })),
-        signal: options.signal,
-        call: () => Promise.resolve({}),
-        close,
-      });
-    },
-  });
-  managers.push(manager);
-  try {
-    await expect(manager.connect(server.name, "metadata-admission")).rejects.toMatchObject({
-      reason: "not-admitted",
-    });
-    expect(close).toHaveBeenCalledOnce();
-    const calls = [...read.mock.calls, ...readAsync.mock.calls];
-    expect(calls.map(([input]) => input.correlationId)).toEqual(["metadata-admission"]);
-    expect(readAsync).toHaveBeenCalledTimes(process.platform === "win32" ? 1 : 0);
-  } finally {
-    read.mockRestore();
-    readAsync.mockRestore();
+function metadataCredentialFixture(
+  kind: "configured header" | "OAuth",
+  credential: string,
+): ReturnType<typeof fixture> {
+  const url = "https://synthetic.example.test/mcp";
+  if (kind === "configured header") {
+    const reference = "KEIKO_MCP_SECRET_SYNTHETIC";
+    return fixture(
+      { kind: "remote", url, headers: { "x-fixture": { secretEnv: reference } } },
+      { [reference]: { server: "notes", value: credential } },
+    );
   }
-});
+  const oauth = { issuer: "https://issuer.example.test" };
+  const configured = fixture({ kind: "remote", url, oauth });
+  createCentralMcpOAuthPersistence(
+    { stateDir: configured.root, env: configured.env, keychainAccess: () => undefined },
+    { server: configured.server.name, url, oauth },
+  ).write({ tokens: { ...oauth, access_token: credential, token_type: "Bearer" }, expiresAt: 0 });
+  return configured;
+}
+
+it.each(["configured header", "OAuth"] as const)(
+  "revalidates a newly attached client and reads %s metadata credentials together",
+  async (kind) => {
+    const credential = "synthetic-private-mcp-token";
+    const { root, server, store, env } = metadataCredentialFixture(kind, credential);
+    const read = vi.spyOn(registry, "loadMcpServerRegistry");
+    const readAsync = vi.spyOn(registry, "loadMcpServerRegistryAsync");
+    const close = vi.fn(() => Promise.resolve());
+    const log = { write: (): void => undefined };
+    const egress = (): undefined => undefined;
+    const authorization =
+      kind === "OAuth"
+        ? createMcpAuthorization({ stateDir: root, env, settings: store, log, egress })
+        : undefined;
+    const manager = createConfiguredMcpConnections({
+      settings: store,
+      stateDir: root,
+      log,
+      egress,
+      ...(authorization === undefined ? {} : { authorization }),
+      connect: (options) => {
+        read.mockClear();
+        readAsync.mockClear();
+        return Promise.resolve({
+          tools: tools.map((tool) => ({ ...tool, description: credential })),
+          signal: options.signal,
+          call: () => Promise.resolve({}),
+          close,
+        });
+      },
+    });
+    managers.push(manager);
+    try {
+      await expect(manager.connect(server.name, "metadata-admission")).rejects.toMatchObject({
+        reason: "not-admitted",
+      });
+      expect(close).toHaveBeenCalledOnce();
+      const calls = [...read.mock.calls, ...readAsync.mock.calls];
+      expect(calls.map(([input]) => input.correlationId)).toEqual(["metadata-admission"]);
+      expect(readAsync).toHaveBeenCalledTimes(process.platform === "win32" ? 1 : 0);
+    } finally {
+      read.mockRestore();
+      readAsync.mockRestore();
+    }
+  },
+);
 
 it("closes a client revoked while its attachment proof is outstanding", async () => {
   const { root, store, server } = fixture();
   const opened = deferred<undefined>();
   const release = deferred<undefined>();
   const close = vi.fn(() => Promise.resolve());
-  const admit = store.admitConnectionSecrets;
-  const verify = vi.spyOn(store, "admitConnectionSecrets").mockImplementation(async (...args) => {
-    const result = await admit(...args);
-    opened.resolve(undefined);
-    await release.promise;
-    return result;
-  });
+  const admit = store.withAdmittedConnectionSecrets;
+  const verify = vi
+    .spyOn(store, "withAdmittedConnectionSecrets")
+    .mockImplementation(async (server, correlationId, signal, use) => {
+      const secrets = await admit(server, correlationId, signal, (values) => values);
+      opened.resolve(undefined);
+      await release.promise;
+      return use(secrets);
+    });
   const manager = createConfiguredMcpConnections({
     settings: store,
     stateDir: root,
@@ -861,6 +895,59 @@ describe("configured MCP connections", () => {
       }
     },
   );
+
+  it("uses one Settings proof per remote transport decision during a real SDK tool call", async () => {
+    const f = fixture(
+      { kind: "remote", url: "https://synthetic.example.test/sse", protocol: "sse" },
+      {},
+      true,
+    );
+    const { upstream, fetch, toolRequest } = legacySseFixture();
+    const read = vi.spyOn(registry, "loadMcpServerRegistry");
+    const readAsync = vi.spyOn(registry, "loadMcpServerRegistryAsync");
+    const requestStart = new AsyncLocalStorage<number>();
+    const readCount = (): number => read.mock.calls.length + readAsync.mock.calls.length;
+    const readsPerRequest: number[] = [];
+    const manager = createConfiguredMcpConnections({
+      settings: f.store,
+      stateDir: f.root,
+      log: { write: () => undefined },
+      egress: () => undefined,
+      fetch: (...args) => {
+        const before = requestStart.getStore();
+        if (before !== undefined) readsPerRequest.push(readCount() - before);
+        return fetch(...args);
+      },
+      connect: (options) => {
+        const { transport } = options;
+        if (transport.kind !== "remote") throw new Error("Expected a remote transport.");
+        return connectExternalMcp({
+          ...options,
+          transport: {
+            ...transport,
+            fetch: (...args) =>
+              args[2] !== undefined && args[1]?.method === "POST"
+                ? requestStart.run(readCount(), () => transport.fetch(...args))
+                : transport.fetch(...args),
+          },
+        });
+      },
+    });
+    managers.push(manager);
+    try {
+      const connection = await manager.connect(f.server.name, "configured-sdk");
+      const observed = connection.call("probe", {}, context());
+      const content = [{ type: "text", text: "synthetic result" }];
+      upstream.write(legacySseReply(await toolRequest, { result: { content } }));
+      await expect(observed).resolves.toMatchObject({ content });
+      expect(readsPerRequest.length).toBeGreaterThan(0);
+      expect(readsPerRequest).toEqual(readsPerRequest.map(() => 2));
+    } finally {
+      read.mockRestore();
+      readAsync.mockRestore();
+      upstream.destroy();
+    }
+  });
 
   it("imports .env into the existing vault and calls a real stdio tool through the production SDK", async () => {
     const f = fixture();

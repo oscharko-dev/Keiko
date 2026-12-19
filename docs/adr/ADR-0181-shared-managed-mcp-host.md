@@ -433,9 +433,10 @@ When the SDK client attaches, one new registry read verifies its definition and 
 credentials used to check its metadata. The remote transport also verifies the definition and
 resolves configured header credentials in the same decision after reading the request body.
 On Windows these checks await the cancellable ACL inspection off the BFF event loop and bind
-the inspection to the file descriptor. An OAuth token lookup is followed by a fresh registry
-check before dispatch. A canceled relay caller leaves the shared connection attempt available
-to other callers.
+the inspection to the file descriptor. Nested SDK and credential projection checks can reuse
+the current server generation during one synchronous decision. The proof ends when that
+decision yields, so an OAuth token lookup is followed by a fresh registry check before dispatch.
+A canceled relay caller leaves the shared connection attempt available to other callers.
 Application shutdown closes these clients. The Settings connection check performs discovery
 only, persists a validated tool map with revision comparison and treats unknown tool risk as
 write; descriptive remote annotations do not confer authority. Consumers still require their

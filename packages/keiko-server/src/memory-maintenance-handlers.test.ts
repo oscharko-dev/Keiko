@@ -558,7 +558,8 @@ describe("handleRunMaintenance", () => {
     expect(diagnostics[0]?.correlationId).toBe("req-maintenance-autonomy-thread-01");
   });
 
-  it("returns a review item instead of auto-superseding a pairwise correction conflict", () => {
+  // #4205 L5: no negation word reads a conflict into a pair; maintenance never supersedes either.
+  it("never auto-supersedes a pair whose words differ by a negation", () => {
     const vault = makeVault();
     const now = Date.now();
     insert(vault, {
@@ -580,8 +581,7 @@ describe("handleRunMaintenance", () => {
       reviewItemsCreated: number;
     };
     expect(body.superseded).toBe(0);
-    expect(body.reviewItemsCreated).toBe(1);
-    expect(body.reviewItems[0]?.reason).toBe("potential-conflict");
+    expect(body.reviewItems.filter((item) => item.reason === "potential-conflict")).toEqual([]);
     expect(vault.getMemory(mid("old"))?.status).toBe("accepted");
     expect(vault.getMemory(mid("new"))?.status).toBe("accepted");
   });

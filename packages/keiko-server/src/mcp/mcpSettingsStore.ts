@@ -107,6 +107,11 @@ export interface McpSettingsStore {
   readonly admitServer: (name: string, correlationId: string) => McpServerAdmission | undefined;
   /** Revoked synchronously when the committed definition changes, is disabled, or disappears. */
   readonly generation: (server: McpServerDefinition, correlationId: string) => AbortSignal;
+  /** Nested generation checks reuse a proof only during this callback's synchronous work. */
+  readonly withinConnectionDecision: <Result>(
+    server: McpServerDefinition,
+    use: () => Result,
+  ) => Result;
   /** Whole-catalog authority changes also when an unrelated server is added. */
   readonly revisionSignal: (revision: string, correlationId: string) => AbortSignal;
   readonly update: (
@@ -115,11 +120,12 @@ export interface McpSettingsStore {
   ) => { readonly ok: boolean; readonly snapshot: McpSettingsSnapshot };
   readonly secret: (reference: string, server: McpServerDefinition) => string | undefined;
   /** Verifies the exact connection definition and resolves its credentials from the same read. */
-  readonly admitConnectionSecrets: (
+  readonly withAdmittedConnectionSecrets: <Result>(
     server: McpServerDefinition,
     correlationId: string,
     signal: AbortSignal,
-  ) => Promise<ReadonlyMap<string, string>>;
+    use: (secrets: ReadonlyMap<string, string>) => Result | Promise<Result>,
+  ) => Promise<Result>;
   readonly connectionSecrets: (
     server: McpServerDefinition,
     correlationId: string,
@@ -327,12 +333,21 @@ function reconcileSecrets(
 }
 
 type StoreInput = McpOAuthCredentialStoreInput & { readonly activityLog?: ServerLogSink };
+interface ConnectionDecision {
+  readonly definition: string;
+  proof?: {
+    readonly revision: AbortSignal | undefined;
+    readonly generation: AbortSignal;
+  };
+}
+
 class SettingsStore implements McpSettingsStore {
   readonly #secrets: ReturnType<typeof createMcpServerSecretStore>;
   readonly #generations = new Map<string, { definition: string; controller: AbortController }>();
   #revision: { digest: string; controller: AbortController } | undefined;
   readonly #environmentEpoch = randomUUID();
   #credentialContext: { readonly revision: string; readonly scoped: boolean } | undefined;
+  #connectionDecision: ConnectionDecision | undefined;
   constructor(private readonly input: StoreInput) {
     this.#secrets = createMcpServerSecretStore(input);
   }
@@ -493,17 +508,49 @@ class SettingsStore implements McpSettingsStore {
     return { server, generation: this.generationForServer(server.name, JSON.stringify(server)) };
   };
   readonly generation = (server: McpServerDefinition, correlationId: string): AbortSignal => {
-    const state = this.read(correlationId);
-    return this.generationForServer(server.name, this.requireCurrentDefinition(state, server));
-  };
-  private requireCurrentDefinition(
-    state: McpSettingsSnapshot,
-    server: McpServerDefinition,
-  ): string {
     const definition = JSON.stringify(server);
-    if (!state.servers.some((current) => current.enabled && JSON.stringify(current) === definition))
+    const scope = this.#connectionDecision;
+    const decision = scope?.definition === definition ? scope : undefined;
+    const known = decision?.proof;
+    if (
+      known !== undefined &&
+      known.revision === this.#revision?.controller.signal &&
+      !known.generation.aborted
+    )
+      return known.generation;
+    const state = this.read(correlationId);
+    this.requireCurrentDefinition(state, definition);
+    const generation = this.generationForServer(server.name, definition);
+    if (decision !== undefined)
+      decision.proof = { revision: this.#revision?.controller.signal, generation };
+    return generation;
+  };
+  readonly withinConnectionDecision = <Result>(
+    server: McpServerDefinition,
+    use: () => Result,
+  ): Result => this.runConnectionDecision(JSON.stringify(server), use);
+
+  private runConnectionDecision<Result>(
+    definition: string,
+    use: (decision: ConnectionDecision) => Result,
+  ): Result {
+    const previous = this.#connectionDecision;
+    const decision = previous?.definition === definition ? previous : { definition };
+    this.#connectionDecision = decision;
+    try {
+      return use(decision);
+    } finally {
+      // An async callback loses the proof as soon as its synchronous part returns.
+      this.#connectionDecision = previous;
+    }
+  }
+
+  private requireCurrentDefinition(state: McpSettingsSnapshot, definition: string): void {
+    if (
+      state.revision !== this.#revision?.digest ||
+      !state.servers.some((current) => current.enabled && JSON.stringify(current) === definition)
+    )
       throw new TypeError("MCP server is unavailable");
-    return definition;
   }
   private generationForServer(name: string, definition: string): AbortSignal {
     let generation = this.#generations.get(name);
@@ -516,25 +563,35 @@ class SettingsStore implements McpSettingsStore {
   readonly secret = (reference: string, server: McpServerDefinition): string | undefined =>
     this.secretValues(this.read(UNKNOWN_CORRELATION_ID), server, [reference]).get(reference);
 
-  readonly admitConnectionSecrets: McpSettingsStore["admitConnectionSecrets"] = async (
-    server,
-    correlationId,
-    signal,
-  ) => {
-    signal.throwIfAborted();
-    const state =
-      process.platform === "win32"
-        ? await this.readWindowsConnectionSettings(correlationId, signal)
-        : this.read(correlationId);
-    signal.throwIfAborted();
-    this.requireCurrentDefinition(state, server);
-    return this.secretValues(state, server, mcpServerSecretReferences(server));
-  };
-
-  private async readWindowsConnectionSettings(
+  readonly withAdmittedConnectionSecrets = async <Result>(
+    server: McpServerDefinition,
     correlationId: string,
     signal: AbortSignal,
-  ): Promise<McpSettingsSnapshot> {
+    use: (secrets: ReadonlyMap<string, string>) => Result | Promise<Result>,
+  ): Promise<Result> => {
+    signal.throwIfAborted();
+    const definition = JSON.stringify(server);
+    const accept = (state: McpSettingsSnapshot): Result | Promise<Result> => {
+      signal.throwIfAborted();
+      this.requireCurrentDefinition(state, definition);
+      return this.runConnectionDecision(definition, (decision) => {
+        decision.proof = {
+          revision: this.#revision?.controller.signal,
+          generation: this.generationForServer(server.name, definition),
+        };
+        return use(this.secretValues(state, server, mcpServerSecretReferences(server)));
+      });
+    };
+    return process.platform === "win32"
+      ? this.readWindowsConnectionSettings(correlationId, signal, accept)
+      : accept(this.read(correlationId));
+  };
+
+  private async readWindowsConnectionSettings<Result>(
+    correlationId: string,
+    signal: AbortSignal,
+    accept: (state: McpSettingsSnapshot) => Result | Promise<Result>,
+  ): Promise<Result> {
     const input = settingsLoadInput(this.input, correlationId);
     for (;;) {
       const observed = this.#revision;
@@ -542,7 +599,7 @@ class SettingsStore implements McpSettingsStore {
       signal.throwIfAborted();
       // Another decision may have reconciled a newer registry while inspection was pending.
       if (this.#revision === observed)
-        return this.reconcileRead(() => registrySnapshot(load), correlationId);
+        return accept(this.reconcileRead(() => registrySnapshot(load), correlationId));
     }
   }
 

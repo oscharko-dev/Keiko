@@ -27,6 +27,21 @@ import type {
   MemoryType,
 } from "@oscharko-dev/keiko-contracts/memory";
 
+/**
+ * How often the person's own messages state a word: the background a store's few memories cannot
+ * give. Only counts cross this port, never a message; the caller reads them from the person's local
+ * history and nothing leaves the process.
+ */
+export interface MemoryWordBackground {
+  /** How many of the person's messages the counts read. */
+  readonly documentCount: number;
+  /**
+   * How many of those messages state `word`, given as the person writes it: case folded, accents
+   * kept ("für"), one run of letters and digits.
+   */
+  readonly documentsStating: (word: string) => number;
+}
+
 // ─── Port (vault access seam) ────────────────────────────────────────────────
 // The retrieval layer never imports keiko-memory-vault. Callers (server, CLI, workflows)
 // construct a MemoryQueryPort backed by the vault and pass it in. The two edge-listing
@@ -203,8 +218,14 @@ export interface MemoryRetrievalRequest {
   // exemption, because standing facts reach every answer through the standing profile instead.
   // Without it, the long-standing permissive floor applies (workflows, the memory context route).
   readonly strictRelevanceFloor?: boolean;
-  /** Coding recall also reads a decision's stored reason, and a shared usage verb is no topic. */
+  /** Coding recall also reads a decision's stored reason as words of the memory. */
   readonly strictRelevanceProfile?: "coding" | undefined;
+  /**
+   * How often the person's own messages state the question's words (#4841). A word most of them
+   * state names no topic; with too few messages a shared word alone is no evidence under the strict
+   * floor. Absent, only the weighed memories decide which words are common.
+   */
+  readonly wordBackground?: MemoryWordBackground | undefined;
   /** Informative words a memory must share with the question under the strict floor; default 1. */
   readonly lexicalMinSharedWords?: number;
   /**

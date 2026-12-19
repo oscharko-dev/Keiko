@@ -25,7 +25,7 @@ import type {
 
 import { graphProximityScore } from "./graph.js";
 import { recencyScore } from "./recency.js";
-import { lexicalRelevance } from "./relevance.js";
+import { lexicalRelevance, type CommonWords } from "./relevance.js";
 import type {
   IncludedMemory,
   IncludedSubscores,
@@ -46,6 +46,9 @@ export interface RankMemoriesQuery {
   // Signal-fusion strategy (#204, O-F2). Defaults to weighted-sum (the legacy ranking; with edges, a tied group
   // straddling the graph cut is left out of the high-rank set in both modes); "rrf" fuses ranks.
   readonly fusion?: RankingFusionMode | undefined;
+  // The words most of the weighed memories state, so they name no topic in the lexical score
+  // (#4205 L5). When undefined, every word of three or more characters counts.
+  readonly commonWords?: CommonWords | undefined;
 }
 
 export interface RankMemoriesOptions {
@@ -94,7 +97,7 @@ function finite(value: number): number {
 
 function baselineSubscores(record: MemoryRecord, query: RankMemoriesQuery): IncludedSubscores {
   return {
-    relevance: finite(lexicalRelevance(query.queryText, record)),
+    relevance: finite(lexicalRelevance(query.queryText, record, query.commonWords)),
     recency: finite(recencyScore(record.updatedAt, query.nowMs)),
     confidence: finite(record.provenance.confidence),
     pinned: record.pinned ? 1 : 0,

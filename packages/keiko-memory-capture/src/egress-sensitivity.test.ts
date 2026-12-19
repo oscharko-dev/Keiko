@@ -16,6 +16,10 @@ describe("classifyEgressSensitivity", () => {
     expect(classifyEgressSensitivity("I prefer two-space indentation")).toBe("public");
   });
 
+  it("reads a telephone number separated by no-break spaces as one", () => {
+    expect(classifyEgressSensitivity("call +49\u00a0151\u00a01234567 later")).toBe("confidential");
+  });
+
   it("returns confidential for an email address, which capture itself keeps public", () => {
     expect(classifyEgressSensitivity("contact alice@example.com for review")).toBe("confidential");
     expect(classifySensitivity("contact alice@example.com for review")).toBe("public");
