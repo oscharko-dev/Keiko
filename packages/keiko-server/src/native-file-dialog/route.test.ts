@@ -310,6 +310,96 @@ describe("native file dialog route", () => {
     });
   });
 
+  it("accepts files and folders from one combined pick, each with its own kind", async () => {
+    const root = await tempDir("keiko-native-mixed-");
+    const folder = join(root, "Richtlinien");
+    const file = join(root, "anhang.pdf");
+    await mkdir(folder);
+    await writeFile(file, "a");
+    const { deps, activity } = buildDeps({
+      adapter: fakeAdapter({ cancelled: false, paths: [folder, file] }),
+    });
+
+    const result = await handleNativeFileDialogOpen(
+      openContext({ mode: "open-files-or-directories" }),
+      deps,
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.body).toEqual({
+      cancelled: false,
+      selections: [
+        { path: folder, kind: "directory" },
+        { path: file, kind: "file" },
+      ],
+      rejectedSelectionCount: 0,
+      partial: false,
+    });
+    const event = activity.find((entry) => entry.op === "native-file-dialog.selection.projected");
+    if (event === undefined) throw new Error("expected a selection-projected event");
+    expect(
+      expectActivityLogProof(
+        "native-file-dialog.selection.projected.counts",
+        formatActivityLogProofLine(event),
+      ),
+    ).toMatchObject({
+      dialogMode: "open-files-or-directories",
+      dialogResult: "picked",
+      selectionCount: 2,
+      directorySelectionCount: 1,
+    });
+  });
+
+  it("refuses a combined path that no longer exists and keeps the rest", async () => {
+    const root = await tempDir("keiko-native-mixed-gone-");
+    const { deps } = buildDeps({
+      adapter: fakeAdapter({ cancelled: false, paths: [root, join(root, "gone.pdf")] }),
+    });
+
+    const result = await handleNativeFileDialogOpen(
+      openContext({ mode: "open-files-or-directories" }),
+      deps,
+    );
+
+    expect(result.body).toEqual({
+      cancelled: false,
+      selections: [{ path: root, kind: "directory" }],
+      rejectedSelectionCount: 1,
+      partial: true,
+    });
+  });
+
+  it("refuses the combined mode on Windows before any dialog opens", async () => {
+    const open = vi.fn(() => Promise.resolve({ cancelled: true, paths: [] }));
+    const { deps, activity } = buildDeps({
+      platform: "win32",
+      adapter: { open, cancel: (): void => undefined },
+    });
+
+    const result = await handleNativeFileDialogOpen(
+      openContext({ mode: "open-files-or-directories" }),
+      deps,
+    );
+
+    expect(result.status).toBe(501);
+    expect(errorOf(result.body).code).toBe("NATIVE_DIALOG_UNSUPPORTED");
+    expect(open).not.toHaveBeenCalled();
+    expect(activity).toHaveLength(0);
+  });
+
+  it("records which dialog a cancellation came from", async () => {
+    const { deps, activity } = buildDeps({
+      adapter: fakeAdapter({ cancelled: true, paths: [] }),
+    });
+
+    await handleNativeFileDialogOpen(openContext({ mode: "open-files-or-directories" }), deps);
+
+    expect(activity[0]).toMatchObject({
+      op: "native-file-dialog.selection.projected",
+      extra: { dialogMode: "open-files-or-directories", dialogResult: "cancelled" },
+    });
+  });
+
   it("returns a typed cancellation and ignores any stray adapter paths", async () => {
     const { deps } = buildDeps({
       adapter: fakeAdapter({ cancelled: true, paths: ["/never/validated"] }),
@@ -860,10 +950,24 @@ describe("native file dialog capability", () => {
 
     expect(handleNativeFileDialogCapability(ctx, supported.deps).body).toEqual({
       supported: true,
+      modes: ["open-file", "open-files", "open-directory"],
     });
     expect(handleNativeFileDialogCapability(ctx, unsupported.deps).body).toEqual({
       supported: false,
+      modes: [],
     });
+  });
+
+  // On macOS 27 the combined NSOpenPanel never became the key window: files could not be selected
+  // and Open returned the folder it showed. Neither platform offers it; the UI opens its menu.
+  it("offers no combined files-and-folders dialog on macOS or Windows", () => {
+    for (const platform of ["darwin", "win32"] as const) {
+      const { deps } = buildDeps({ platform });
+      expect(handleNativeFileDialogCapability(openContext({}), deps).body).toEqual({
+        supported: true,
+        modes: ["open-file", "open-files", "open-directory"],
+      });
+    }
   });
 
   it("treats an injected adapter as supported regardless of platform", () => {
@@ -873,6 +977,7 @@ describe("native file dialog capability", () => {
     });
     expect(handleNativeFileDialogCapability(openContext({}), deps).body).toEqual({
       supported: true,
+      modes: ["open-file", "open-files", "open-directory", "open-files-or-directories"],
     });
   });
 });

@@ -13,12 +13,14 @@ import { dirname } from "node:path";
 import { realpath, stat } from "node:fs/promises";
 import type {
   NativeFileDialogCapability,
+  NativeFileDialogMode,
   NativeFileDialogRequest,
   NativeFileDialogResponse,
   NativeFileDialogSelection,
   NativeFileDialogSelectionKind,
 } from "@oscharko-dev/keiko-contracts";
 import {
+  NATIVE_FILE_DIALOG_MODES,
   nativeFileDialogExpectedKind,
   nativeFileDialogSelectionBounds,
   validateNativeFileDialogRequest,
@@ -39,6 +41,7 @@ import { errorBody, type RouteContext, type RouteResult } from "../routes.js";
 import {
   createNativeFileDialogAdapter,
   NativeFileDialogAdapterError,
+  nativeFileDialogModes,
   nativeFileDialogSupported,
   type NativeFileDialogAdapter,
   type NativeDialogActivationRequest,
@@ -64,6 +67,16 @@ const NATIVE_FILE_DIALOG_SELECTION_PROJECTED_OPERATION = defineActivityLogOperat
     },
     rejectedSelectionCount: { type: "integer", dataClass: "count", required: true },
     selectionCount: { type: "integer", dataClass: "count", required: true },
+    // How many of the accepted selections are folders; the rest are files. Only the combined
+    // files-and-folders mode can mix them.
+    directorySelectionCount: { type: "integer", dataClass: "count", required: true },
+    // Which dialog the person used: one of the closed request modes.
+    dialogMode: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["open-file", "open-files", "open-directory", "open-files-or-directories"],
+    },
     // How the dialog ended: a cancelled dialog selects nothing; "malformed" is a validated helper
     // result whose path count does not fit the mode (refused with 422).
     dialogResult: {
@@ -222,9 +235,23 @@ async function validateDirectorySelection(
   }
 }
 
+// The combined files-and-folders dialog returns both kinds; each selection is classified by what it
+// is on disk, then validated by exactly the rule its kind has in the single-kind modes. A path that
+// cannot be read at all is refused as invalid.
+async function selectionKindOf(
+  path: string,
+  expected: NativeFileDialogSelectionKind | "any",
+): Promise<NativeFileDialogSelectionKind> {
+  if (expected !== "any") return expected;
+  const stats = await stat(path).catch(() => {
+    throw new SelectionRejection("invalid");
+  });
+  return stats.isDirectory() ? "directory" : "file";
+}
+
 async function validateSelection(
   path: string,
-  kind: NativeFileDialogSelectionKind,
+  expected: NativeFileDialogSelectionKind | "any",
   deps: UiHandlerDeps,
   correlationId: string | undefined,
 ): Promise<NativeFileDialogSelection> {
@@ -235,6 +262,7 @@ async function validateSelection(
   const looksAbsolute =
     path.startsWith("/") || /^[A-Za-z]:[\\/]/u.test(path) || path.startsWith("\\\\");
   if (!looksAbsolute) throw new SelectionRejection("invalid");
+  const kind = await selectionKindOf(path, expected);
   if (kind === "directory") {
     await validateDirectorySelection(path, deps, correlationId);
   } else {
@@ -269,16 +297,22 @@ function helperEvidenceOf(adapterResult: NativeFileDialogAdapterResult): HelperE
 }
 
 interface DialogSettlement {
+  readonly mode: NativeFileDialogMode;
   readonly result: "picked" | "cancelled" | "malformed";
   readonly selectionCount: number;
+  readonly directorySelectionCount: number;
   readonly rejectedSelectionCount: number;
 }
 
-const CANCELLED_SETTLEMENT: DialogSettlement = {
-  result: "cancelled",
-  selectionCount: 0,
-  rejectedSelectionCount: 0,
-};
+function cancelledSettlement(mode: NativeFileDialogMode): DialogSettlement {
+  return {
+    mode,
+    result: "cancelled",
+    selectionCount: 0,
+    directorySelectionCount: 0,
+    rejectedSelectionCount: 0,
+  };
+}
 
 // A malformed result returned nothing usable, so it is never complete.
 function settlementOutcome(settlement: DialogSettlement): "complete" | "partial" {
@@ -299,14 +333,64 @@ function emitSelectionProjected(
       {
         outcome: settlementOutcome(settlement),
         selectionCount: settlement.selectionCount,
+        directorySelectionCount: settlement.directorySelectionCount,
         rejectedSelectionCount: settlement.rejectedSelectionCount,
         dialogResult: settlement.result,
+        dialogMode: settlement.mode,
         helperActiveAtClose: helper.helperActiveAtClose,
         helperActivationRequest: helper.helperActivationRequest,
         helperLegacyActivation: helper.helperLegacyActivation,
       },
     ),
   );
+}
+
+interface ValidatedSelections {
+  readonly selections: readonly NativeFileDialogSelection[];
+  readonly firstRejection: SelectionRejection | undefined;
+  readonly rejectedSelectionCount: number;
+}
+
+async function validateSelections(
+  paths: readonly string[],
+  kind: Parameters<typeof validateSelection>[1],
+  deps: Parameters<typeof validateSelection>[2],
+  correlationId: string | undefined,
+): Promise<ValidatedSelections> {
+  const selections: NativeFileDialogSelection[] = [];
+  let firstRejection: SelectionRejection | undefined;
+  let rejectedSelectionCount = 0;
+  await eachInSequence(paths, async (path) => {
+    try {
+      selections.push(await validateSelection(path, kind, deps, correlationId));
+    } catch (error) {
+      if (!(error instanceof SelectionRejection)) throw error;
+      firstRejection ??= error;
+      rejectedSelectionCount += 1;
+    }
+  });
+  return { selections, firstRejection, rejectedSelectionCount };
+}
+
+function rejectMalformedSelection(
+  request: NativeFileDialogRequest,
+  adapterResult: NativeFileDialogAdapterResult,
+  activityLog: ServerLogSink,
+  correlationId: string | undefined,
+): never {
+  emitSelectionProjected(
+    activityLog,
+    correlationId,
+    {
+      mode: request.mode,
+      result: "malformed",
+      selectionCount: 0,
+      directorySelectionCount: 0,
+      rejectedSelectionCount: adapterResult.paths.length,
+    },
+    helperEvidenceOf(adapterResult),
+  );
+  throw new SelectionRejection("invalid");
 }
 
 async function projectSelections(
@@ -318,17 +402,7 @@ async function projectSelections(
   const bounds = nativeFileDialogSelectionBounds(request.mode);
   const activityLog = deps.activityLog ?? processServerLogSink();
   if (adapterResult.paths.length < bounds.min || adapterResult.paths.length > bounds.max) {
-    emitSelectionProjected(
-      activityLog,
-      correlationId,
-      {
-        result: "malformed",
-        selectionCount: 0,
-        rejectedSelectionCount: adapterResult.paths.length,
-      },
-      helperEvidenceOf(adapterResult),
-    );
-    throw new SelectionRejection("invalid");
+    rejectMalformedSelection(request, adapterResult, activityLog, correlationId);
   }
   const kind = nativeFileDialogExpectedKind(request.mode);
   // KEIKO-0817: keep validating every selection independently instead of aborting the whole batch
@@ -336,24 +410,24 @@ async function projectSelections(
   // discards every already-validated entry behind one generic 422. When every entry fails the
   // request still reports a rejection (rather than "success with zero selections") to preserve
   // the existing all-or-nothing fail-closed behaviour for empty results.
-  const selections: NativeFileDialogSelection[] = [];
-  let firstRejection: SelectionRejection | undefined;
-  let rejectedSelectionCount = 0;
-  await eachInSequence(adapterResult.paths, async (path) => {
-    try {
-      selections.push(await validateSelection(path, kind, deps, correlationId));
-    } catch (error) {
-      if (!(error instanceof SelectionRejection)) throw error;
-      firstRejection ??= error;
-      rejectedSelectionCount += 1;
-    }
-  });
+  const { selections, firstRejection, rejectedSelectionCount } = await validateSelections(
+    adapterResult.paths,
+    kind,
+    deps,
+    correlationId,
+  );
   // Recorded before the all-rejected 422 below, so a dialog the person finished always leaves its
   // result and focus on the log.
   emitSelectionProjected(
     activityLog,
     correlationId,
-    { result: "picked", selectionCount: selections.length, rejectedSelectionCount },
+    {
+      mode: request.mode,
+      result: "picked",
+      selectionCount: selections.length,
+      directorySelectionCount: selections.filter((entry) => entry.kind === "directory").length,
+      rejectedSelectionCount,
+    },
     helperEvidenceOf(adapterResult),
   );
   if (selections.length === 0) {
@@ -451,7 +525,7 @@ async function openAndProject(
       emitSelectionProjected(
         deps.activityLog ?? processServerLogSink(),
         ctx.correlationId,
-        CANCELLED_SETTLEMENT,
+        cancelledSettlement(request.mode),
         helperEvidenceOf(adapterResult),
       );
       return { status: 200, body: CANCELLED_RESPONSE };
@@ -486,10 +560,28 @@ function resolveAdapter(
   return nativeFileDialogSupported(platform) ? createNativeFileDialogAdapter(platform) : undefined;
 }
 
-// Platform-support and single-flight gate, evaluated BEFORE any adapter work.
-function gateOpen(ctx: RouteContext, options: NativeFileDialogRouteOptions | undefined): OpenGate {
+// The modes the host can open. An injected test adapter opens every mode unless the test also names
+// a supported platform, so that platform's refusal stays testable without spawning anything.
+function openableModes(
+  options: NativeFileDialogRouteOptions | undefined,
+): readonly NativeFileDialogMode[] {
+  const platform = options?.platform ?? process.platform;
+  const injected = options?.adapter !== undefined;
+  if (injected && (options.platform === undefined || !nativeFileDialogSupported(platform))) {
+    return NATIVE_FILE_DIALOG_MODES;
+  }
+  return nativeFileDialogModes(platform);
+}
+
+// Platform-support and single-flight gate, evaluated BEFORE any adapter work. A mode the platform
+// has no dialog for (the combined files-and-folders pick on Windows) is unsupported, never spawned.
+function gateOpen(
+  ctx: RouteContext,
+  options: NativeFileDialogRouteOptions | undefined,
+  mode: NativeFileDialogMode,
+): OpenGate {
   const adapter = resolveAdapter(options);
-  if (adapter === undefined) {
+  if (adapter === undefined || !openableModes(options).includes(mode)) {
     return {
       ok: false,
       result: dialogError(
@@ -549,7 +641,7 @@ export async function handleNativeFileDialogOpen(
     if (!parsed.ok) {
       return dialogError(400, "BAD_REQUEST", parsed.error, ctx.correlationId);
     }
-    const gate = gateOpen(ctx, deps.nativeFileDialog);
+    const gate = gateOpen(ctx, deps.nativeFileDialog, parsed.value.mode);
     if (!gate.ok) return gate.result;
     gate.state.active = true;
     cancelTarget = gate.adapter;
@@ -578,6 +670,9 @@ export function handleNativeFileDialogCapability(
   const supported =
     options?.adapter !== undefined ||
     nativeFileDialogSupported(options?.platform ?? process.platform);
-  const body: NativeFileDialogCapability = { supported };
+  const body: NativeFileDialogCapability = {
+    supported,
+    modes: supported ? openableModes(options) : [],
+  };
   return { status: 200, body };
 }

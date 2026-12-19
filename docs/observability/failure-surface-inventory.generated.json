@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f48e11a062bd334ff82bb980076bc3876b45734743b5da8f0460ba30439cc286"
+    "catalogDigest": "bfeed32a85f49728c0735b7fdee8f27da6760d86d01c7dec5a293d68d4d2e14a"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 845,
-    "proofCount": 871,
-    "resolvedProofCount": 871,
+    "operationCount": 847,
+    "proofCount": 873,
+    "resolvedProofCount": 873,
     "failureClassCount": 450,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -701,6 +701,7 @@
         "indexing.document.extraction-started",
         "indexing.document.failed",
         "indexing.document.page-read-failed",
+        "indexing.document.restored",
         "indexing.document.skipped",
         "indexing.job.finished",
         "indexing.job.received",
@@ -717,6 +718,7 @@
         "knowledge.requirements.read",
         "knowledge.store.encryption-rejected",
         "knowledge.store.quarantined",
+        "local-knowledge.source.confirmation-required",
         "memory-vault.log.sink-failed",
         "memory-vault.store.encryption-checkpoint-degraded",
         "memory-vault.store.encryption-migrated",
@@ -3261,6 +3263,9 @@
     "indexing.document.page-read-failed.stage": [
       "packages/keiko-local-knowledge/src/indexing/page-read-activity.test.ts"
     ],
+    "indexing.document.restored.reason": [
+      "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
+    ],
     "indexing.document.skipped.reason": [
       "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
     ],
@@ -3385,6 +3390,9 @@
     ],
     "knowledge.store.quarantined.recovery": [
       "packages/keiko-local-knowledge/src/store.log-sink-safety.test.ts"
+    ],
+    "local-knowledge.source.confirmation-required.line": [
+      "packages/keiko-server/src/local-knowledge-handlers.logging.test.ts"
     ],
     "lsp.java.version-probe.completed.emitted-line": [
       "packages/keiko-server/src/editor/lsp/providers/javaProvider.test.ts"
