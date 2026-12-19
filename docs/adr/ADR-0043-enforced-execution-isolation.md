@@ -343,7 +343,9 @@ Pure planners require the caller's already canonical workspace-contained cwd, an
 actually enter that directory. `runCommand` owns both operations; the platform proof supplies both
 instead of passing a `/var` alias and inheriting the test runner's cwd. The retained direct Darwin
 profile fixture binds `OPENSSL_CONF=/dev/null` so Node does not
-import ambient Homebrew OpenSSL configuration outside its root. Explicit policy-admitted OpenSSL
+import ambient Homebrew OpenSSL configuration outside its root; since #4878 the product and every
+execution-root profile test take that rule from one place, keiko-sandbox
+`executionRootSeatbeltEnvironment`. Explicit policy-admitted OpenSSL
 environment configuration, Node crypto flags, and admitted `NODE_OPTIONS` remain intact. Workspace
 configurations work in that profile proof; configurations outside the admitted root remain refused
 by its filesystem boundary. These fixture facts do not certify Seatbelt command lifetime, a native

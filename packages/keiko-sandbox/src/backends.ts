@@ -215,6 +215,29 @@ export function executionRootSystemReadRoots(
   return ["/bin", "/usr/bin", "/usr/lib", dirname(execPath), resolve(dirname(execPath), "../lib")];
 }
 
+const OPENSSL_CONFIGURATION_VARIABLES = ["OPENSSL_CONF", "OPENSSL_CONF_INCLUDE", "OPENSSL_MODULES"];
+const OPENSSL_OPTION = /--(?:openssl-|enable-fips|force-fips)/u;
+const OPENSSL_ARGUMENT = /^--(?:openssl-|enable-fips|force-fips)/u;
+
+/**
+ * The environment an execution-root Seatbelt step starts with, given the one its caller built.
+ * Homebrew's ambient OpenSSL configuration lives outside the admitted read roots, and a Node.js
+ * linked against that OpenSSL refuses to start when it cannot read it: a default step therefore
+ * imports none (`OPENSSL_CONF=/dev/null`). A configuration the caller named explicitly, in the
+ * environment or as a Node.js option, stays intact (#4878). One rule for the product and every
+ * test that starts a step under this profile.
+ */
+export function executionRootSeatbeltEnvironment(
+  env: Readonly<Record<string, string>>,
+  args: readonly string[],
+): Record<string, string> {
+  const explicit =
+    OPENSSL_CONFIGURATION_VARIABLES.some((name) => Object.hasOwn(env, name)) ||
+    args.some((arg) => OPENSSL_ARGUMENT.test(arg)) ||
+    OPENSSL_OPTION.test(env.NODE_OPTIONS ?? "");
+  return explicit ? { ...env } : { ...env, OPENSSL_CONF: "/dev/null" };
+}
+
 function seatbeltArgs(plan: IsolatedRunPlan): readonly string[] {
   const profile =
     plan.filesystem === "execution-root"

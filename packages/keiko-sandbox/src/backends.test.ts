@@ -5,6 +5,8 @@ import {
   DEFAULT_CONTAINER_IMAGE,
   EXECUTION_ROOT_MOUNT,
   EXECUTION_ROOT_TMP,
+  executionRootSeatbeltEnvironment,
+  executionRootSystemReadRoots,
   SEATBELT_DENY_EGRESS_PROFILE,
   type WrappedCommand,
 } from "./backends.js";
@@ -841,5 +843,58 @@ describe("Linux native profile (#3897): refused until a Linux boundary is qualif
   it("still wraps the qualified gateway profile under bubblewrap", () => {
     const { gatewayProfile: _native, gatewayFilesystem: _filesystem, ...gatewayPlan } = nativePlan;
     expect(() => buildWrappedCommand("bubblewrap", gatewayPlan)).not.toThrow();
+  });
+});
+
+// #4878: one rule for every step started under the execution-root Seatbelt profile, the product's
+// (keiko-tools exec.ts) and the real-kernel test's alike.
+describe("executionRootSeatbeltEnvironment", () => {
+  const base = { HOME: "/private/state", PATH: "/usr/bin:/bin" };
+
+  it("keeps the ambient OpenSSL configuration out of a default step", () => {
+    expect(executionRootSeatbeltEnvironment(base, ["-e", "1"])).toEqual({
+      ...base,
+      OPENSSL_CONF: "/dev/null",
+    });
+  });
+
+  it("keeps a configuration the caller named, in the environment or as an option", () => {
+    for (const name of ["OPENSSL_CONF", "OPENSSL_CONF_INCLUDE", "OPENSSL_MODULES"]) {
+      const named = { ...base, [name]: "/admitted/openssl" };
+      expect(executionRootSeatbeltEnvironment(named, [])).toEqual(named);
+    }
+    expect(executionRootSeatbeltEnvironment({ ...base, OPENSSL_CONF: "" }, [])).toEqual({
+      ...base,
+      OPENSSL_CONF: "",
+    });
+    expect(executionRootSeatbeltEnvironment(base, ["--openssl-config=/x"])).toEqual(base);
+    expect(executionRootSeatbeltEnvironment(base, ["--enable-fips"])).toEqual(base);
+    const options = { ...base, NODE_OPTIONS: "--max-old-space-size=4096 --force-fips" };
+    expect(executionRootSeatbeltEnvironment(options, [])).toEqual(options);
+  });
+
+  it("reads an option only where it starts an argument, and never changes its input", () => {
+    const input = { ...base };
+    expect(executionRootSeatbeltEnvironment(input, ["-e", "x--openssl-config"])).toMatchObject({
+      OPENSSL_CONF: "/dev/null",
+    });
+    expect(input).toEqual(base);
+    const unrelated = { ...base, NODE_OPTIONS: "--max-old-space-size=4096" };
+    expect(executionRootSeatbeltEnvironment(unrelated, [])).toEqual({
+      ...unrelated,
+      OPENSSL_CONF: "/dev/null",
+    });
+  });
+});
+
+describe("executionRootSystemReadRoots", () => {
+  it("names the OS folders and a Homebrew runtime's own lib folder", () => {
+    expect(executionRootSystemReadRoots("/opt/homebrew/Cellar/node/26.13.1/bin/node")).toEqual([
+      "/bin",
+      "/usr/bin",
+      "/usr/lib",
+      "/opt/homebrew/Cellar/node/26.13.1/bin",
+      "/opt/homebrew/Cellar/node/26.13.1/lib",
+    ]);
   });
 });

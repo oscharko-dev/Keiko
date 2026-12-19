@@ -9,6 +9,7 @@
 export {
   buildWrappedCommand,
   buildGatewaySeatbeltCommand,
+  executionRootSeatbeltEnvironment,
   SEATBELT_DENY_EGRESS_PROFILE,
   DEFAULT_CONTAINER_IMAGE,
   WINDOWS_STEP_SUPERVISOR_COMMAND,
