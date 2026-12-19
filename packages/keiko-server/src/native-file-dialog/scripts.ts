@@ -59,6 +59,16 @@ function legacyActivation(app) {
   }
 }
 
+function cancelledResult(activationRequest, legacyActivationResult) {
+  return JSON.stringify({
+    cancelled: true,
+    paths: [],
+    activeAtClose: activeAtClose(),
+    activationRequest: activationRequest,
+    legacyActivation: legacyActivationResult,
+  });
+}
+
 function run() {
   ObjC.import("Foundation");
   ObjC.import("AppKit");
@@ -109,13 +119,7 @@ function run() {
   } catch (error) {
     // -128 is the AppleScript "User canceled" error: a normal outcome, not a failure.
     if (error && error.errorNumber === -128) {
-      return JSON.stringify({
-        cancelled: true,
-        paths: [],
-        activeAtClose: activeAtClose(),
-        activationRequest: activationRequest,
-        legacyActivation: legacyActivationResult,
-      });
+      return cancelledResult(activationRequest, legacyActivationResult);
     }
     throw error;
   }
@@ -331,6 +335,8 @@ if ($mode -eq 'open-directory') {
 } elseif ($mode -eq 'open-file') {
   $paths = Show-KeikoFileDialog -Config $config -Multi $false
 } else {
+  # open-files-or-directories included: Windows has no single dialog for files and folders, and
+  # the server never sends that mode here (its capability lists the separate dialogs instead).
   throw 'unsupported native dialog mode'
 }
 

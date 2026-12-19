@@ -110,6 +110,42 @@ describe("createProgressivePdfExtractor", () => {
     }
   });
 
+  it("tells every window the document's real page count", async () => {
+    const pages = ["one", "two", "three", "four", "five"];
+    const extractor = createProgressivePdfExtractor({
+      loadDocument: () => Promise.resolve(fakePdf(pages)),
+    });
+    const sink = collectingSink();
+    await runProgressiveExtraction(extractor, SOURCE, options(2), sink);
+
+    expect(sink.windows.map((w) => w.totalPages)).toEqual([5, 5, 5]);
+  });
+
+  it("reads every page of a healthy PDF whose whole run is longer than the wall-clock bound", async () => {
+    // Owner decision 2026-11-24: the bound catches a stalled window, never a long healthy run.
+    const pages = Array.from({ length: 12 }, (_, i) => `page ${String(i + 1)} text`);
+    const extractor = createProgressivePdfExtractor({
+      loadDocument: () => Promise.resolve(fakePdf(pages)),
+    });
+    let clock = 0;
+    const tick = (): number => {
+      clock += 50;
+      return clock;
+    };
+    const bounded = { ...policy(2), maxWallClockMs: 1_000 };
+    const sink = collectingSink();
+    const summary = await runProgressiveExtraction(
+      extractor,
+      SOURCE,
+      options(2, { now: tick, policy: bounded }),
+      sink,
+    );
+    expect(clock).toBeGreaterThan(bounded.maxWallClockMs);
+    expect(summary.stopReason).toBe("completed");
+    expect(summary.coverage).toBe("complete");
+    expect(sink.text()).toBe(pages.join("\n\n"));
+  });
+
   it("indexes a no-text-layer page through an injected OCR capability with page provenance", async () => {
     const pages = ["first page", "", "third page"];
     const ocrPage: OcrPageFn = ({ pageNumber }): Promise<OcrPageResult> =>

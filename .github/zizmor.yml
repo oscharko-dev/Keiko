@@ -40,7 +40,7 @@ rules:
       - ci.yml:963
       # coverage-sonar: npm download cache (the one job that saves it), Sonar Scanner CLI archive
       - ci.yml:1165
-      - ci.yml:1380
+      - ci.yml:1370
   dangerous-triggers:
     ignore:
       # ADR-0161: the infrastructure-signature observer must see runs that have already completed, and

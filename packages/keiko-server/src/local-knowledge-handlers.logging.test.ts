@@ -25,6 +25,7 @@ import type { KnowledgeCapsuleId, KnowledgeSourceId } from "@oscharko-dev/keiko-
 import { activityLogEventRegistration } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   addSourceToCapsule,
+  listCapsuleSources,
   openKnowledgeStore,
   resolveKnowledgeStorePath,
   type OcrPageResult,
@@ -40,7 +41,9 @@ import { buildRedactor, type UiHandlerDeps } from "./deps.js";
 import {
   awaitDetachedCapsuleIndexing,
   handleCancelLocalKnowledgeCapsuleIndexing,
+  handleConnectLocalKnowledgeCapsule,
   handleCreateLocalKnowledgeCapsule,
+  handleRebindLocalKnowledgeCapsuleSource,
   handleStartLocalKnowledgeCapsuleIndexing,
   localKnowledgeEmbeddingAdapterForProvider,
 } from "./local-knowledge-handlers.js";
@@ -210,6 +213,7 @@ const RUN_LAUNCHED = "indexing.detached-run.launched";
 const CANCEL_REQUESTED = "indexing.cancel.requested";
 const CANCEL_REFUSED = "indexing.cancel.refused";
 const CANCEL_ACCEPTED = "indexing.cancel.accepted";
+const SOURCE_CONFIRMATION = "local-knowledge.source.confirmation-required";
 const ROUTE_OPERATIONS: ReadonlySet<string> = new Set([
   START_ACCEPTED,
   START_REFUSED,
@@ -218,6 +222,7 @@ const ROUTE_OPERATIONS: ReadonlySet<string> = new Set([
   CANCEL_REQUESTED,
   CANCEL_REFUSED,
   CANCEL_ACCEPTED,
+  SOURCE_CONFIRMATION,
 ]);
 
 function lineFor(sink: BufferedServerLogSink, op: string): ServerLogEvent {
@@ -675,5 +680,120 @@ describe("cancelling an indexing run is on the record", () => {
       formatActivityLogProofLine(lineFor(sink, CANCEL_REFUSED)),
     );
     expect(refusedProof).toMatchObject({ reason: "no-running-job" });
+  });
+});
+
+// A wrong click in a folder dialog must never pull a whole Desktop or home folder into a pod.
+// Both entry paths (connect and rebind) pass the same gate: a broad folder answers with the file
+// count instead of being added, and only a repeated request that confirms it adds the folder.
+describe("a broad folder is added only after the person confirmed its file count", () => {
+  function broadFolder(tmp: string): string {
+    const root = join(tmp, "everything");
+    mkdirSync(root, { recursive: true });
+    for (let index = 0; index <= 500; index += 1) {
+      writeFileSync(join(root, `note-${String(index)}.md`), "# Note\n", "utf8");
+    }
+    return root;
+  }
+
+  async function connect(
+    deps: UiHandlerDeps,
+    capsuleId: KnowledgeCapsuleId,
+    rootPath: string,
+    confirmBroadFolder?: boolean,
+  ): Promise<RouteResult> {
+    const body = {
+      scope: { kind: "folder", rootPath, recursive: true },
+      ...(confirmBroadFolder === undefined ? {} : { confirmBroadFolder }),
+    };
+    return handleConnectLocalKnowledgeCapsule(
+      { ...ctx("POST", body), correlationId: "corr-broad", params: { capsuleId } },
+      deps,
+    );
+  }
+
+  it("answers a broad folder with its file count, adds nothing and records why", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+    const sink = capture();
+
+    const result = await connect(deps, capsuleId, broadFolder(tmp));
+
+    expect(result.status).toBe(200);
+    expect(result.body).toEqual({
+      confirmationRequired: { reason: "file-count", fileCount: 500, capped: true },
+    });
+    const line = lineFor(sink, SOURCE_CONFIRMATION);
+    expect(line).toMatchObject({
+      correlationId: "corr-broad",
+      extra: { route: "connect", reason: "file-count", fileCount: 500, capped: true },
+    });
+    expect(JSON.stringify(line)).not.toContain(String(capsuleId));
+    expect(JSON.stringify(line)).not.toContain(tmp);
+    const proof = expectActivityLogProof(
+      "local-knowledge.source.confirmation-required.line",
+      formatActivityLogProofLine(line),
+    );
+    expect(proof).toMatchObject({ route: "connect", reason: "file-count" });
+    const store = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    try {
+      expect(listCapsuleSources(store, capsuleId)).toEqual([]);
+    } finally {
+      store.close();
+    }
+  });
+
+  it("adds the broad folder once the request confirms it", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+
+    const result = await connect(deps, capsuleId, broadFolder(tmp), true);
+
+    expect(result.status, JSON.stringify(result.body)).toBe(201);
+    expect(result.body).toMatchObject({ sources: [{ scope: { kind: "folder" } }] });
+  });
+
+  it("adds an ordinary folder without asking", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+    const root = join(tmp, "contracts");
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, "a.md"), "# A\n", "utf8");
+    const sink = capture();
+
+    const result = await connect(deps, capsuleId, root);
+
+    expect(result.status).toBe(201);
+    expect(sink.events.some((event) => event.op === SOURCE_CONFIRMATION)).toBe(false);
+  });
+
+  it("asks the same question when a source is moved to a broad folder", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createIndexableCapsule(deps, tmp);
+    const sink = capture();
+    const rebind = (confirmBroadFolder: boolean): Promise<RouteResult> =>
+      handleRebindLocalKnowledgeCapsuleSource(
+        {
+          ...ctx("POST", { rootPath: broadFolder(tmp), confirmBroadFolder }),
+          params: { capsuleId, sourceId: "src-logged" },
+        },
+        deps,
+      );
+
+    const asked = await rebind(false);
+    expect(asked.body).toEqual({
+      confirmationRequired: { reason: "file-count", fileCount: 500, capped: true },
+    });
+    expect(lineFor(sink, SOURCE_CONFIRMATION)).toMatchObject({ extra: { route: "rebind" } });
+
+    const moved = await rebind(true);
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect(JSON.stringify(moved.body)).toContain("everything");
   });
 });

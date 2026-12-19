@@ -15,7 +15,7 @@ import {
   WindowsSystemDirectoryError,
   type WindowsSystemDirectoryIdentityCheck,
 } from "@oscharko-dev/keiko-security";
-import type { NativeFileDialogRequest } from "@oscharko-dev/keiko-contracts";
+import type { NativeFileDialogMode, NativeFileDialogRequest } from "@oscharko-dev/keiko-contracts";
 import { NATIVE_FILE_DIALOG_MAX_SELECTIONS } from "@oscharko-dev/keiko-contracts/runtime/native-file-dialog";
 import {
   buildSandboxEnv,
@@ -696,4 +696,23 @@ export function createNativeFileDialogAdapter(
 
 export function nativeFileDialogSupported(platform: NodeJS.Platform = process.platform): boolean {
   return platform === "darwin" || platform === "win32";
+}
+
+// The modes each platform helper can open. Both macOS and Windows keep the folder and file dialogs
+// apart: the UI's one "Add documents" button opens a Folder… / Files… menu. macOS no longer offers
+// the combined files-and-folders panel: on macOS 27 the NSOpenPanel opened from osascript never
+// became the key window, so its files could not be selected and Open returned the folder it showed
+// (a person's whole Desktop). `choose file` and `choose folder` are the measured primitives that come
+// to the front. An unsupported platform opens none.
+const SEPARATE_DIALOG_MODES: readonly NativeFileDialogMode[] = [
+  "open-file",
+  "open-files",
+  "open-directory",
+];
+
+export function nativeFileDialogModes(
+  platform: NodeJS.Platform = process.platform,
+): readonly NativeFileDialogMode[] {
+  if (platform === "darwin" || platform === "win32") return SEPARATE_DIALOG_MODES;
+  return [];
 }

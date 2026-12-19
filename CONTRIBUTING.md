@@ -127,8 +127,9 @@ request) adds the analyzer rules the plugin does not ship. The optional `.githoo
 from `node scripts/install-git-hooks.mjs` runs it on every push; each run needs Docker and several
 minutes, so do not use it on a shared or busy machine. The scan is a local check that no workflow
 enforces, so it never stands in for the CI step.
-The full analysis runs on every push to `dev` and on a manual dispatch; a finding there turns the `dev` run
-red and is repaired by the next pull request.
+The full analysis runs in `sonar-dev-analysis.yml` after every green CI run of a `dev` push or manual
+dispatch; a finding there turns that workflow red and is repaired by the next pull request. It is a
+signal and gates no release (ADR-0131, amended 2026-12-19).
 
 `workflow hygiene` runs actionlint, the pinned-SHA verification, zizmor and the OSV lockfile scan as
 one context (ADR-0159); the tools, pinned versions and rule sets are unchanged. It also runs the
@@ -144,9 +145,11 @@ before any gate starts and reuses that verdict rather than re-measuring identica
 ([ADR-0178](docs/adr/ADR-0178-reuse-proven-tree-evidence-on-integration-runs.md)). Reuse requires
 the merge commit to be that pull request's exact `merge_commit_sha`, the trees to match, a completed
 successful `pull_request` run on that head, and that run to have executed every skipped job; any
-other outcome runs the full matrix, and the `ci` aggregate still fails closed. The coverage suites
-and the SonarCloud analysis are never reused on `dev`: they run on every push to `dev` so that
-SonarCloud's branch history stays current (ADR-0178 D1, amended 2026-09-25). Editing a workflow
+other outcome runs the full matrix, and the `ci` aggregate still fails closed. The SonarCloud
+analysis is never reused on `dev`: it runs after every green CI run of a `dev` push, in
+`sonar-dev-analysis.yml`, so that SonarCloud's branch history stays current (ADR-0178 D1, amended
+2026-09-25), over the proving run's coverage while it is downloadable (#4796). It is a signal and
+gates no release (ADR-0131, amended 2026-12-19). Editing a workflow
 changes the tree, so CI changes always measure themselves.
 
 The candidate matrix admits PR events only while their payload state is `open`. Open metadata

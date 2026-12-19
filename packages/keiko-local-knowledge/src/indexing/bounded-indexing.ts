@@ -89,14 +89,20 @@ interface ChunkUnitContext {
   readonly maxChunks: number;
 }
 
-function boundedMaxChunks(
+// The large-document resource policy owns the chunk bound of a bounded (large-document) run. The
+// standard per-document default (50,000) is for full-buffer documents; applying it here ended a
+// healthy 1 GB document at a fifth of its pages (owner decision 2026-11-24, work-ending limits).
+// Only that implicit default gives way: a cap the caller set explicitly still holds, as it does in
+// the standard lane.
+export function boundedMaxChunks(
   options: ChunkingOptions | undefined,
   policy: LargeDocumentResourcePolicy | undefined,
 ): number {
-  return Math.min(
-    resolveChunkingOptions(options).maxChunks,
-    policy?.maxChunkCount ?? Number.POSITIVE_INFINITY,
-  );
+  const policyBound = policy?.maxChunkCount;
+  if (options?.maxChunks === undefined || policyBound === undefined) {
+    return policyBound ?? resolveChunkingOptions(options).maxChunks;
+  }
+  return Math.min(resolveChunkingOptions(options).maxChunks, policyBound);
 }
 
 function assertChunkingCanContinue(
@@ -229,7 +235,8 @@ interface ChunkOffsetRow {
 // Selects the next batch of chunks that do NOT yet have a vector. The missing-vector gate is the
 // resume mechanism: it self-heals across an interrupted embed, an externally deleted vector, and an
 // incompatible-checkpoint restart (which deletes vectors first), without trusting a fragile cursor.
-const SELECT_BOUNDED_CHUNKS_SQL = [
+// Exported only so a test can pin its query plan: each batch must find the missing vectors by index.
+export const SELECT_BOUNDED_CHUNKS_SQL = [
   "SELECT c.id, c.source_id, c.order_index, c.safe_excerpt_hash,",
   "  c.contextual_retrieval_key, c.context_prefix, c.augmented_text, c.context_status,",
   "  COALESCE(c.character_start, pu.character_start) AS char_start,",

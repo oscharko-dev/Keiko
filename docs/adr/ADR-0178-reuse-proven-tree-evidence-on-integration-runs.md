@@ -6,7 +6,8 @@ Accepted (owner decision, 2026-09-20). Amended 2026-09-25 (owner decision): the 
 the SonarCloud analysis run on every push to `dev` even for a proven tree — see D1 and Consequences.
 Amended 2026-12-17 (owner order, #4796): on a proven `dev` tree the analysis merges the proving
 pull-request run's coverage instead of re-running the coverage suites, while that coverage is still
-downloadable — see the second D1 amendment.
+downloadable — see the second D1 amendment. Since 2026-12-19 (#4812, ADR-0131) the analysis itself
+runs after CI in `sonar-dev-analysis.yml`; `coverage-sonar` on `dev` only merges its coverage.
 Amended 2026-11-21 (owner order to stop paying for runs that cannot tell anything, PR #4513): a
 pull-request run of a title- or body-only edit reuses the evidence of an earlier run that measured
 the same candidate merge tree — see D6.
@@ -248,6 +249,8 @@ release, because no pull request qualifies that artifact.
   on demand via `workflow_dispatch`, which never reuses evidence. SonarCloud's `dev` branch analysis
   IS re-emitted on every push to `dev` (amendment of 2026-09-25), because an analysis filed under a
   pull request does not advance the branch. The `dev` Banking Grade verification runs with that
-  analysis on every push to `dev` (ADR-0131, amended 2026-11-21).
+  analysis on every push to `dev` (ADR-0131, amended 2026-11-21). Since 2026-12-19 both run in
+  `sonar-dev-analysis.yml` after the CI run completed, as a signal that gates no release (ADR-0131
+  amendment 2026-12-19, #4812).
 - `scripts/__tests__/verified-tree-evidence-reuse.test.mjs` pins both halves: that every job in D1
   carries the guard and can resolve it, and that the aggregate's fail-closed verdicts in D4 hold.

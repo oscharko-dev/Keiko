@@ -1081,6 +1081,43 @@ describe("extractDocument — path containment", () => {
     expect(row?.status).not.toBe("failed");
   });
 
+  it("keeps a restored failed update across a TRANSIENT re-read failure (#4885 FU-1219-11)", async () => {
+    const root = "/Users/x/docs";
+    source = addSourceToCapsule(store, capsuleId, {
+      id: "src-restored" as KnowledgeSourceId,
+      displayName: "docs",
+      tags: [],
+      scope: folderScope(root),
+    });
+    const registry = createDefaultParserRegistry();
+    const file = { relativePath: "guide.txt", sizeBytes: 30 };
+    const okFs = memoryFs(root, [
+      { relativePath: "guide.txt", content: "the aurora threshold is 27.4" },
+    ]);
+    const first = await extractDocument(
+      { fs: okFs, store, parserRegistry: registry },
+      { capsuleId, source, file },
+    );
+    expect(first.outcome.kind).toBe("persisted");
+    // A failed update put the previous version back and marked it `failed` for repair.
+    store._internal.db
+      .prepare("UPDATE documents SET status = 'failed' WHERE capsule_id = :c")
+      .run({ c: capsuleId });
+
+    const failFs = {
+      ...okFs,
+      readFileBytes: (): Promise<Uint8Array> =>
+        Promise.reject(new Error(`${root}/guide.txt is locked`)),
+    };
+    const retry = await extractDocument(
+      { fs: failFs, store, parserRegistry: registry },
+      { capsuleId, source, file },
+    );
+    expect(retry.outcome.kind).toBe("failed");
+    expect(count("document_texts")).toBe(1);
+    expect(count("parser_diagnostics")).toBe(0);
+  });
+
   it("converts a throwing parser adapter into a persisted failed extraction", async () => {
     const privateRoot = "/Users/victim/work/docs";
     source = addSourceToCapsule(store, capsuleId, {

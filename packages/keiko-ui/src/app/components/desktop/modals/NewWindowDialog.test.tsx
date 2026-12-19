@@ -55,7 +55,10 @@ beforeEach(() => {
   resetNativeFileDialogCapabilityCacheForTests();
   // clearAllMocks() keeps implementations, so persistent mockResolvedValue overrides from one
   // test would leak into the next — pin the defaults here instead.
-  vi.mocked(fetchNativeFileDialogCapability).mockResolvedValue({ supported: true });
+  vi.mocked(fetchNativeFileDialogCapability).mockResolvedValue({
+    supported: true,
+    modes: ["open-file", "open-files", "open-directory"],
+  });
   vi.mocked(openNativeFileDialog).mockResolvedValue({
     cancelled: true,
     selections: [],

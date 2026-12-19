@@ -27,13 +27,13 @@ const UPSERT_SQL = [
   "  object_cursor, extracted_text_bytes, chunk_cursor, embedded_chunk_cursor,",
   "  last_embedded_chunk_id, retry_count, coverage, source_content_hash, parser_version,",
   "  policy_fingerprint, chunking_strategy_version, embedding_identity_json,",
-  "  terminal_diagnostics_json, learned_furniture_json, created_at, updated_at",
+  "  terminal_diagnostics_json, learned_furniture_json, total_pages, created_at, updated_at",
   ") VALUES (",
   "  :capsule_id, :document_id, :job_id, :strategy, :phase, :page_cursor, :section_cursor,",
   "  :object_cursor, :extracted_text_bytes, :chunk_cursor, :embedded_chunk_cursor,",
   "  :last_embedded_chunk_id, :retry_count, :coverage, :source_content_hash, :parser_version,",
   "  :policy_fingerprint, :chunking_strategy_version, :embedding_identity_json,",
-  "  :terminal_diagnostics_json, :learned_furniture_json, :created_at, :updated_at",
+  "  :terminal_diagnostics_json, :learned_furniture_json, :total_pages, :created_at, :updated_at",
   ") ON CONFLICT(capsule_id, document_id) DO UPDATE SET",
   "  job_id = excluded.job_id,",
   "  strategy = excluded.strategy,",
@@ -54,6 +54,7 @@ const UPSERT_SQL = [
   "  embedding_identity_json = excluded.embedding_identity_json,",
   "  terminal_diagnostics_json = excluded.terminal_diagnostics_json,",
   "  learned_furniture_json = excluded.learned_furniture_json,",
+  "  total_pages = excluded.total_pages,",
   "  updated_at = excluded.updated_at",
 ].join(" ");
 
@@ -93,8 +94,23 @@ interface CheckpointRow {
   readonly embedding_identity_json: string;
   readonly terminal_diagnostics_json: string;
   readonly learned_furniture_json: string;
+  readonly total_pages: number | null;
   readonly created_at: number;
   readonly updated_at: number;
+}
+
+// A page count is a positive whole number. Anything else is stored and read as "not known yet", so a
+// stray value never shows as a total the parser did not report.
+function isPageCount(value: number | null | undefined): value is number {
+  return value !== null && value !== undefined && Number.isSafeInteger(value) && value > 0;
+}
+
+function storedTotalPages(value: number | undefined): number | null {
+  return isPageCount(value) ? value : null;
+}
+
+function totalPagesOf(value: number | null): { readonly totalPages?: number } {
+  return isPageCount(value) ? { totalPages: value } : {};
 }
 
 function diagnosticsToJson(diagnostics: readonly ParserDiagnostic[]): string {
@@ -128,6 +144,7 @@ export function upsertExtractionCheckpoint(
     embedding_identity_json: JSON.stringify(checkpoint.fingerprint.embeddingIdentity),
     terminal_diagnostics_json: diagnosticsToJson(checkpoint.terminalDiagnostics),
     learned_furniture_json: JSON.stringify(checkpoint.learnedFurniture ?? []),
+    total_pages: storedTotalPages(checkpoint.totalPages),
     created_at: checkpoint.createdAt,
     updated_at: checkpoint.updatedAt,
   });
@@ -174,6 +191,7 @@ function rowToCheckpoint(row: CheckpointRow): ExtractionCheckpointRecord {
     },
     terminalDiagnostics: parseDiagnostics(row.terminal_diagnostics_json),
     learnedFurniture: parseLearnedFurniture(row.learned_furniture_json),
+    ...totalPagesOf(row.total_pages),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
