@@ -107,8 +107,10 @@ The nightly CI run and release cuts always use full coverage. Repository-wide in
 workspace manifests, lockfiles, release and updater paths, security and data handling,
 and changes outside the source allowlist also use full coverage.
 
-A scoped run keeps its skipped Vitest file inventory for 30 days. A green full test
-control settles eligible scoped evidence for that interval. When the next eligible
+A scoped run keeps its skipped Vitest file inventory for 30 days. A green test
+control that freshly measures the full suite settles eligible scoped evidence for later
+runs in that interval. A dev coverage supplement can report escapes in the tests it
+measures. When the next eligible
 full control fails, its job summary names matching skipped files and source runs.
 A failure on the same candidate or identical integrated tree confirms an escape.
 A failure on a later tree is flagged as a candidate until its cause is reproduced.

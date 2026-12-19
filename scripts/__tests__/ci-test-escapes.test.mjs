@@ -73,6 +73,9 @@ describe("full-run escape attribution", () => {
     };
     const green = { commit, tree, at: "2026-12-19T14:00:00Z" };
     expect(settledByGreenControl(record, pull, [green], evidence)).toBe(true);
+    expect(settledByGreenControl(record, pull, [{ ...green, pr: 13, head, base }], evidence)).toBe(
+      false,
+    );
     expect(settledByGreenControl(record, pull, [green], { isAncestor: () => false })).toBe(false);
     expect(
       settledByGreenControl(record, pull, [{ ...green, at: "2026-12-19T12:00:00Z" }], evidence),
@@ -103,7 +106,13 @@ function evidenceArtifact(name, run, at) {
   return { name, created_at: at, expired: false, workflow_run: { id: run } };
 }
 
-function mockGitHub({ receipts = [], pull = {}, scopeRecord = record } = {}) {
+function mockGitHub({
+  receipts = [],
+  pull = {},
+  scopeRecord = record,
+  receiptSource = { event: "push", head_sha: merge },
+  receiptBody = { commit: merge, tree },
+} = {}) {
   const cases = new Map([
     [
       "ci-skipped-tests-v1&per_page=100",
@@ -119,10 +128,8 @@ function mockGitHub({ receipts = [], pull = {}, scopeRecord = record } = {}) {
         head_sha: head,
       },
     ],
-    [
-      "runs/115",
-      { path: ".github/workflows/ci.yml", event: "push", status: "completed", head_sha: merge },
-    ],
+    ["runs/115", { path: ".github/workflows/ci.yml", status: "completed", ...receiptSource }],
+    ["runs/119", { created_at: "2026-12-19T14:30:00Z" }],
     [`pulls/${record.pr}`, { head: { sha: head }, merged: false, ...pull }],
   ]);
   shell.spawn.mockReturnValue({ status: 0 });
@@ -138,7 +145,7 @@ function mockGitHub({ receipts = [], pull = {}, scopeRecord = record } = {}) {
     const skip = args.includes("ci-skipped-tests-v1");
     writeFileSync(
       join(directory, skip ? "skipped.json" : "control.json"),
-      JSON.stringify(skip ? scopeRecord : { commit: merge, tree }),
+      JSON.stringify(skip ? scopeRecord : receiptBody),
     );
     return "";
   });
@@ -205,6 +212,38 @@ describe("CI test escape report and green receipts", () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     expect(reportEscapes(directory, env)).toBe(0);
     expect(readFileSync(env.GITHUB_STEP_SUMMARY, "utf8")).toContain("Matches: 0.");
+  });
+
+  it.each([12, 13])("requires GitHub to bind a PR receipt to its own candidate (%s)", (number) => {
+    const env = fixture({
+      failure: skipped,
+      event: { number: record.pr, pull_request: { head: { sha: head }, base: { sha: base } } },
+    });
+    mockGitHub({
+      receipts: [evidenceArtifact("ci-green-test-control-v1", 115, "2026-12-19T14:00:00Z")],
+      receiptSource: {
+        event: "pull_request",
+        head_sha: head,
+        pull_requests: [{ number, head: { sha: head }, base: { sha: base } }],
+      },
+      receiptBody: { commit: merge, tree, pr: record.pr, head, base },
+    });
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(reportEscapes(directory, env)).toBe(number === record.pr ? 0 : 1);
+  });
+
+  it("does not suppress an earlier failed control with a later green receipt", () => {
+    const env = fixture({ failure: skipped });
+    mockGitHub({
+      pull: { merged: true, merge_commit_sha: merge },
+      receipts: [evidenceArtifact("ci-green-test-control-v1", 115, "2026-12-19T15:00:00Z")],
+    });
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(reportEscapes(directory, env)).toBe(1);
+    expect(readFileSync(env.GITHUB_STEP_SUMMARY, "utf8")).toContain("confirmed escape, PR #12");
   });
 
   it("refuses invalid skipped-file data instead of reporting an unbound success", () => {

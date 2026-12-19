@@ -854,6 +854,14 @@ describe("Coverage and SonarCloud reuses the proving run's coverage only when it
     });
   });
 
+  it("records fresh green controls only after measuring the whole suite in this run", () => {
+    const receipt = steps.find((step) => step.name === "Record a complete green full-test control");
+    expect(receipt.if).toContain("needs.verified-tree.outputs.coverage-pr-packages != 'true'");
+    for (const suite of ["packages", "ui", "scripts"]) {
+      expect(receipt.if).toContain(`needs.coverage-${suite}.result == 'success'`);
+    }
+  });
+
   it("accepts skips only for an explicitly omitted suite or proven reuse", () => {
     const gate = steps.find(
       (step) => step.name === "Require every coverage suite to have executed",
