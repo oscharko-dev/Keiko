@@ -158,6 +158,7 @@
 .prose li::marker {
   color: var(--accent-text);
   font-family: var(--font-mono);
+  font-weight: var(--weight-medium);
 }
 .prose dt {
   font-weight: var(--weight-semibold);
@@ -256,7 +257,7 @@
   border: 1px solid var(--line-strong);
   border-radius: 2cqi;
   background: var(--card);
-  font: 500 3cqi/1.5 var(--font-mono);
+  font: var(--weight-medium) 3cqi/1.5 var(--font-mono);
   box-shadow: var(--shadow-card);
 }
 .sheet {
