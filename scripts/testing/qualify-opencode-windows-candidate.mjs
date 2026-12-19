@@ -185,10 +185,10 @@ function shutdownWasVerified(stateDir) {
       isActivityLogCorrelationId(id) &&
       id !== ACTIVITY_LOG_UNKNOWN_CORRELATION_ID &&
       completed.correlationId === id &&
-      started.extra?.state === "started" &&
-      completed.extra?.state === "completed" &&
-      completed.extra.runtimeShutdown === "ended" &&
-      completed.extra.cleanup === "completed"
+      started.state === "started" &&
+      completed.state === "completed" &&
+      completed.runtimeShutdown === "ended" &&
+      completed.cleanup === "completed"
     );
   } catch {
     // Missing or unreadable proof leaves the private state in place.

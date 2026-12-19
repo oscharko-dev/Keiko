@@ -764,11 +764,13 @@ function addReasonToKnownDecision(
       (id) => !(current.provenance.sourceMessageIds ?? []).includes(id),
     ),
   ];
+  const { technicalName } = current.payload ?? {};
   vault.updateMemories([
     {
       id: current.id,
       patch: {
-        payload: outcome.payload,
+        payload:
+          technicalName === undefined ? outcome.payload : { ...outcome.payload, technicalName },
         provenance: {
           ...current.provenance,
           ...(sources.length === 0 ? {} : { sourceMessageIds: sources }),

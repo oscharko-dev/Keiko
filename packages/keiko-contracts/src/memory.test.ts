@@ -272,8 +272,8 @@ describe("frozen-constant arrays", () => {
     ]);
   });
 
-  it("MEMORY_STRUCTURED_PAYLOAD_KINDS pins the two initial payload kinds", () => {
-    expect(MEMORY_STRUCTURED_PAYLOAD_KINDS).toEqual(["string-list", "key-value"]);
+  it("pins the supported structured payload kinds", () => {
+    expect(MEMORY_STRUCTURED_PAYLOAD_KINDS).toEqual(["string-list", "key-value", "technical-name"]);
   });
 });
 

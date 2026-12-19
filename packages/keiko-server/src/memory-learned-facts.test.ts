@@ -1051,7 +1051,12 @@ describe("what a pronoun and a team's decision become", () => {
     await sourceLearner(vault, ctx, `${decided}.`, "m-1")([decisionItem]);
     const [first] = recordsWith(vault, ctx, "accepted");
     if (first === undefined) throw new Error("expected the decision");
-    vault.updateMemory(first.id, { pinned: true }, first.updatedAt + 1);
+    const technicalName = "CI";
+    const payload =
+      first.payload === undefined
+        ? ({ kind: "technical-name", technicalName } as const)
+        : { ...first.payload, technicalName };
+    vault.updateMemory(first.id, { pinned: true, payload }, first.updatedAt + 1);
 
     await sourceLearner(
       vault,
@@ -1073,11 +1078,15 @@ describe("what a pronoun and a team's decision become", () => {
     expect(record?.provenance.sourceMessageIds).toEqual(["m-1", "m-2"]);
     expect(record?.payload).toEqual({
       kind: "key-value",
+      technicalName,
       entries: [
         { key: "decision", value: decided },
         { key: "reason", value: "Kork leiser ist" },
       ],
     });
+    expect(vault.listMemoriesByTechnicalName(first.scope, technicalName, { limit: 1 })).toEqual([
+      record,
+    ]);
     // Forgetting either message still finds the decision.
     for (const sourceMessageId of ["m-1", "m-2"]) {
       expect(
