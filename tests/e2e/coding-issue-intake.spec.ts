@@ -15,6 +15,7 @@ import { evidenceArtifactPath, evidenceScreenshotPath } from "./support/evidence
 import { formatViolations, runAxe, seriousOrCritical } from "./support/axe.js";
 import { assertWorkbenchTrustLayout } from "./support/coding-issue-commit-evidence.js";
 import { selectCodingIssueMode } from "./support/coding-issue-browser.js";
+import { pairBrowserPage } from "./support/browser-pairing.js";
 import { activateChatModel } from "./support/chat-model-activation.js";
 import { functionalChatModelId } from "../../packages/keiko-server/src/test-support/functional-bff-server.js";
 import {
@@ -70,6 +71,8 @@ function workbench(page: Page): Locator {
 }
 
 async function openWorkbench(page: Page): Promise<void> {
+  // The workspace storage identity and model activation require a paired browser session.
+  await pairBrowserPage(page, ISSUE_INTAKE_LAUNCHER_SECRET);
   // The composer that only appears once a workspace is bound (Task instructions, model/authority
   // selectors, "Start coding run") sits well below the fixed 1100px config viewport within the
   // seeded 1400px-tall window -- unlike the retired Code setup card's own controls, which sat near
@@ -401,7 +404,10 @@ async function nonGithubUrlRefusedAndNeverBound(page: Page, url: string): Promis
   let runStartBody: string | undefined;
   await page.route(`**${RUNS_ENDPOINT}`, async (route) => {
     runStartBody = route.request().postData() ?? "";
-    await route.fulfill({ status: 409, contentType: "application/json", body: "{}" });
+    await route.fulfill({
+      status: 400,
+      json: { error: { code: "BAD_REQUEST", message: "The fixture captured the start request." } },
+    });
   });
   await page.getByLabel("Task instructions").fill(taskPrompt(url));
   await page.getByRole("button", { name: "Start coding run", exact: true }).click();
