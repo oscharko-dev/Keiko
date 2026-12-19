@@ -60,12 +60,11 @@ affected candidate. The cancelled turn stays pending for the next pass.
   lookup from reaching any earlier message.
 - **Unavailable**: the model is unavailable or a pending forget could not commit because of an audit
   or storage failure. The turn stays pending and a `retry` pass follows.
-- **Failed**: other extraction errors are recorded as body-free diagnostics and retried. After three
-  attempts the turn is skipped so it cannot hold the Chat back. An answer that holds no item list at
-  all, or whose items name none of its turns, is such an error for every turn of its learner call:
-  the turns stay pending, the turn that opened the call is asked alone next, so a model that cannot
-  name turns still learns and one turn that breaks every answer holds no neighbour back, and the
-  third failure lets go of that turn, never of all of them.
+- **Failed** extraction keeps the turn pending. The vault counts failures by source message id
+  across restarts. The opening turn retries alone. After `KEIKO_MEMORY_LEARNING_MAX_FAILED_PASSES`
+  failures (positive safe integer, default 3), the cursor releases that turn alone. The count is
+  cleared after the cursor commits, so a failed cursor write cannot reset the limit. Cancellation,
+  model unavailability and unsuccessful erasure never spend this budget.
 
 A forget that names a fact ("Vergiss, dass …") is noted for the pass whatever the switch said when
 the person wrote it: an invalid `KEIKO_MEMORY` value, memory off or a Chat that opted out only keep
@@ -130,7 +129,8 @@ whether it states a fact is the model's to read, not a rule's.
 
 `memory.learn.pass.started` and `memory.learn.pass.settled` carry the pass id as correlation and the
 triggering request (or `UNKNOWN_CORRELATION_ID` for a timer) as parent. The settled line records the
-closed trigger and outcome, Chat, turn, learned, skipped, memory-off, forgotten and failed counts,
+closed trigger and outcome, Chat, turn, learned, skipped, memory-off, forgotten, failed and released counts,
+the limit and the closed outcome `released-after-failures` when a turn is released,
 the capture action count, the Chats still pending, the backlog it found (`backlogTurnCount`, the
 turns waiting in the Chats it read, at most one page each, and `oldestBacklogAgeMs`, how long the
 oldest of them had waited; #4844), the learner calls it made (`learnerCallCount`), the duration and, for a cancelled pass, the cancellation

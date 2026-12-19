@@ -44,6 +44,17 @@ describe("selectStandingProfile", () => {
     },
   );
 
+  it.each([true, false])("never promotes an event into the profile, pinned=%s", (pinned) => {
+    const base = candidate({ id: "event", pinned }).record;
+    const event = {
+      ...base,
+      provenance: { ...base.provenance, kind: "event" as const },
+      retentionHint: { policyKey: STANDING_FACT_RETENTION_POLICY_KEY },
+    };
+    expect(ids([{ record: event, confirmations: 1 }])).toEqual([]);
+    expect(ids([{ record: base, confirmations: 1 }])).toEqual(["event"]);
+  });
+
   it("orders by pin, then confirmations, then the newest statement, then the id", () => {
     const candidates = [
       candidate({ id: "b-old", createdAt: 100 }, 2),

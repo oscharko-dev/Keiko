@@ -32,12 +32,12 @@ const INSERT_SQL = `
 INSERT INTO memories (
   id, schema_version, type, scope_kind, scope_coordinate, body, payload_json,
   status, sensitivity, pinned, confidence, valid_from, valid_until, stale_reason,
-  tags_json, source_kind, source_surface, source_conversation_id, source_workflow_run_id,
+  tags_json, source_kind, kind, source_surface, source_conversation_id, source_workflow_run_id,
   source_evidence_manifest_id, captured_at, capture_rationale, model_provider,
   model_id, model_revision, retention_policy_key, retention_retain_until,
   retention_notes, evidence_span, source_message_ids_json, created_at, updated_at, body_hash,
   evidence_hash
-) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 `;
 
 const SELECT_BY_ID_SQL = "SELECT * FROM memories WHERE id = ?";
@@ -84,6 +84,7 @@ UPDATE memories SET
   stale_reason = ?,
   tags_json = ?,
   source_kind = ?,
+  kind = ?,
   source_surface = ?,
   source_conversation_id = ?,
   source_workflow_run_id = ?,
@@ -141,6 +142,7 @@ function bindValues(
     r.stale_reason,
     r.tags_json,
     r.source_kind,
+    r.kind,
     r.source_surface,
     r.source_conversation_id,
     r.source_workflow_run_id,
@@ -252,6 +254,7 @@ export function updateMemoryRow(
     r.stale_reason,
     r.tags_json,
     r.source_kind,
+    r.kind,
     r.source_surface,
     r.source_conversation_id,
     r.source_workflow_run_id,

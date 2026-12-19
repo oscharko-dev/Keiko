@@ -70,7 +70,12 @@ export const MEMORY_LEARNING_SURFACES = [
   "workflow",
 ] as const;
 
+export const MEMORY_FACT_KINDS = ["lasting", "event", "plan", "state"] as const;
+export type MemoryFactKind = (typeof MEMORY_FACT_KINDS)[number];
+
 export interface MemoryProvenance {
+  /** The learner's classification. Explicit and historical records may have none. */
+  readonly kind?: MemoryFactKind;
   readonly sourceKind: MemorySourceKind;
   readonly sourceSurface?: (typeof MEMORY_LEARNING_SURFACES)[number];
   readonly sourceConversationId?: ConversationId;

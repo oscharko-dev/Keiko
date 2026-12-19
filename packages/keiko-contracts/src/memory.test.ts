@@ -409,6 +409,14 @@ describe("validateMemoryValidityInterval", () => {
 
 // ─── validateMemoryProvenance ────────────────────────────────────────────────
 describe("validateMemoryProvenance", () => {
+  it.each(["lasting", "event", "plan", "state"])("accepts the learned kind %s", (kind) => {
+    expect(validateMemoryProvenance({ ...happyProvenance(), kind }).ok).toBe(true);
+  });
+
+  it.each([null, "unknown", "EVENT", 1, {}])("rejects malformed learned kind %j", (kind) => {
+    expect(validateMemoryProvenance({ ...happyProvenance(), kind }).ok).toBe(false);
+  });
+
   it("accepts only closed work surfaces and keeps older provenance readable", () => {
     const provenance = happyProvenance();
     expect(validateMemoryProvenance(provenance).ok).toBe(true);

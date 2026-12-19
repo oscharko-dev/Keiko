@@ -49811,6 +49811,12 @@
               "required": false
             },
             {
+              "name": "maxFailedPasses",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "memoryOffTurnCount",
               "type": "integer",
               "dataClass": "count",
@@ -49833,6 +49839,18 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "releaseOutcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "releasedTurnCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "skippedTurnCount",

@@ -83,6 +83,9 @@ import {
   getConversationTouchRows,
   recordAccessRows,
   recordLearnedConfirmationRows,
+  learningFailureCount,
+  recordLearningFailure,
+  clearLearningFailures,
   recordUseRows,
   recordOutcomeRows,
   type MemoryAccessStat,
@@ -1646,6 +1649,13 @@ function buildStore(db: DatabaseSync, opts: ResolvedOptions): MemoryVaultStore {
     ...buildMemoryMutators(db, opts),
     ...buildEdgeAndEmbeddingOps(db, opts),
     ...buildTombstoneAndAccessOps(db, opts),
+    learningFailureCount: (id) => learningFailureCount(db, id),
+    recordLearningFailure: (id) => withSidecarHardening(opts, () => recordLearningFailure(db, id)),
+    clearLearningFailures: (id): void => {
+      withSidecarHardening(opts, () => {
+        clearLearningFailures(db, id);
+      });
+    },
     recordLearnedConfirmation: (id, conversationId, position, nowMs): boolean =>
       withSidecarHardening(opts, () =>
         recordLearnedConfirmationRows(db, id, conversationId, position, nowMs),

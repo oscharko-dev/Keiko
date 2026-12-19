@@ -28,7 +28,11 @@ import {
   MEMORY_STATUSES,
   MEMORY_STATUS_TRANSITIONS,
 } from "./memory-contracts.js";
-import { MEMORY_STRUCTURED_PAYLOAD_KINDS, MEMORY_LEARNING_SURFACES } from "./memory-records.js";
+import {
+  MEMORY_FACT_KINDS,
+  MEMORY_STRUCTURED_PAYLOAD_KINDS,
+  MEMORY_LEARNING_SURFACES,
+} from "./memory-records.js";
 import {
   FORBIDDEN_CONTROL_RE,
   MEMORY_BODY_MAX_CHARS,
@@ -239,6 +243,13 @@ const MEMORY_SOURCE_MESSAGE_IDS_MAX = 16;
 const MEMORY_SOURCE_MESSAGE_ID_MAX_CHARS = 128;
 
 function validateLearnedEvidence(input: Record<string, unknown>, errors: string[]): void {
+  if (input.kind !== undefined && !isMember(input.kind, MEMORY_FACT_KINDS)) {
+    errors.push("provenance.kind must be a known fact kind");
+  }
+  validateLearningSource(input, errors);
+}
+
+function validateLearningSource(input: Record<string, unknown>, errors: string[]): void {
   if (
     input.sourceSurface !== undefined &&
     !isMember(input.sourceSurface, MEMORY_LEARNING_SURFACES)

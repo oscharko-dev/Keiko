@@ -9,6 +9,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { toUSVString } from "node:util";
 import type { MemoryId } from "@oscharko-dev/keiko-contracts/memory";
+import { MemoryStorageError } from "./errors.js";
 import { cachedPrepare } from "./statements.js";
 
 export interface MemoryAccessStat {
@@ -249,4 +250,34 @@ export function getConversationTouchRows(
     });
   }
   return map;
+}
+
+// Each user message has a unique, stable id. Count in one statement so concurrent attempts
+// cannot overwrite one another and a restart cannot restore a turn's retry budget.
+export function learningFailureCount(db: DatabaseSync, id: string): number {
+  const row = cachedPrepare(
+    db,
+    "SELECT attempts FROM memory_learning_failures WHERE source_message_id = ?",
+  ).get(id);
+  return row === undefined ? 0 : checkedAttempts(row.attempts);
+}
+
+export function recordLearningFailure(db: DatabaseSync, id: string): number {
+  const row = cachedPrepare(
+    db,
+    `INSERT INTO memory_learning_failures(source_message_id, attempts) VALUES (?, 1)
+    ON CONFLICT(source_message_id) DO UPDATE SET attempts = attempts + 1 RETURNING attempts`,
+  ).get(id);
+  return checkedAttempts(row?.attempts);
+}
+
+function checkedAttempts(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    throw new MemoryStorageError("schema-mismatch", "Invalid learning failure count.");
+  }
+  return value;
+}
+
+export function clearLearningFailures(db: DatabaseSync, id: string): void {
+  cachedPrepare(db, "DELETE FROM memory_learning_failures WHERE source_message_id = ?").run(id);
 }

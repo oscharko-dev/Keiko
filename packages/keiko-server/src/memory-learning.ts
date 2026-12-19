@@ -82,7 +82,12 @@ const FIRST_RETRY_MS = 60_000;
 const MAX_RETRY_MS = 1_800_000;
 // A turn that keeps failing for a reason other than the model is learned no more after this many
 // attempts, so one broken turn cannot hold back the rest of its Chat.
-const MAX_FAILED_ATTEMPTS = 3;
+const DEFAULT_MAX_FAILED_PASSES = 3;
+
+function failedPassLimit(deps: UiHandlerDeps): number {
+  const value = Number(deps.env.KEIKO_MEMORY_LEARNING_MAX_FAILED_PASSES);
+  return Number.isSafeInteger(value) && value > 0 ? value : DEFAULT_MAX_FAILED_PASSES;
+}
 
 interface LearningTurn {
   readonly user: PendingLearningMessage;
@@ -180,6 +185,8 @@ function readIdleMs(deps: UiHandlerDeps): number {
     ? parsed
     : DEFAULT_MEMORY_LEARNING_IDLE_MS;
 }
+
+type TurnResult = ChatPassOutcome | "released-after-failures";
 
 type ChatPassOutcome = "done" | "operator-parked" | "cancelled" | "unavailable";
 
@@ -342,7 +349,6 @@ export class MemoryLearningRuntime {
   private openedChatId: string | undefined;
   // The last turn noted since a pass claimed the runtime; that pass learns it, so it clears it.
   private notedTurnCorrelation: string | undefined;
-  private readonly failedAttempts = new Map<string, number>();
   private readonly unsubscribe: () => void;
 
   constructor(private deps: UiHandlerDeps) {
@@ -525,7 +531,7 @@ export class MemoryLearningRuntime {
     ids: { readonly passId: string; readonly parentCorrelationId: string | undefined },
   ): Promise<MemoryLearningPassOutcome | undefined> {
     const startedAt = performance.now();
-    const tally = emptyLearningPassTally();
+    const tally = emptyLearningPassTally(failedPassLimit(this.deps));
     let settled: { outcome: MemoryLearningPassOutcome; pendingChatCount: number };
     let nextPage: PendingLearningChat | undefined;
     try {
@@ -813,8 +819,17 @@ export class MemoryLearningRuntime {
     if (turn === undefined) return "done";
     if (scope.signal.aborted) return "cancelled";
     const outcome = await this.learnTurn(turn, rest, chat.selectedModel, scope, windows);
-    if (outcome !== "done") return outcome;
+    if (outcome !== "done" && outcome !== "released-after-failures") return outcome;
     store.advance(chat.id, turn.end);
+    if (outcome === "released-after-failures") {
+      scope.tally.releasedTurnCount += 1;
+      scope.tally.releaseOutcome = outcome;
+    }
+    // A failed cursor write must leave the retry budget intact across restart.
+    const vault = this.deps.memoryVault;
+    if (vault !== undefined && vault.learningFailureCount(turn.user.id) > 0) {
+      vault.clearLearningFailures(turn.user.id);
+    }
     return this.learnTurns(store, chat, rest, scope, windows);
   }
 
@@ -858,6 +873,7 @@ export class MemoryLearningRuntime {
     });
     for (const turn of following) {
       if (members.length >= MAX_WINDOW_TURNS || turn.user.mark === undefined) break;
+      if (this.failuresOf(turn) > 0) break;
       const stored = this.storedTurn(turn, turn.user.mark, modelId, scope);
       chars += windowTextChars({ userText: turn.user.content, assistantText: turn.assistantText });
       if (chars > MAX_WINDOW_TEXT_CHARS || !mayJoinWindow(this.deps, turn, stored)) break;
@@ -882,11 +898,10 @@ export class MemoryLearningRuntime {
     }
     // A turn whose window failed is asked alone next: a model that cannot attribute items to turns
     // still learns it, and a turn that breaks every answer no longer holds its neighbours back.
-    const members: readonly [StoredLearningTurn, ...StoredLearningTurn[]] = this.failedAttempts.has(
-      turn.user.id,
-    )
-      ? [stored]
-      : this.windowMembers(stored, following, stored.modelId, scope);
+    const members: readonly [StoredLearningTurn, ...StoredLearningTurn[]] =
+      this.failuresOf(turn) > 0
+        ? [stored]
+        : this.windowMembers(stored, following, stored.modelId, scope);
     scope.tally.learnerCallCount += 1;
     const ask = await askLearningWindow(this.deps, members, scope.signal);
     if (ask.kind !== "asked") return ask.kind;
@@ -905,7 +920,7 @@ export class MemoryLearningRuntime {
     modelId: string,
     scope: TurnScope,
     windows: ChatWindows,
-  ): Promise<ChatPassOutcome> {
+  ): Promise<TurnResult> {
     const { context, signal, tally } = scope;
     tally.turnCount += 1;
     const mark = turn.user.mark;
@@ -922,6 +937,7 @@ export class MemoryLearningRuntime {
     if (forget !== undefined) return forget;
     const switchedOff = memorySwitchOutcome(this.deps, turn, tally);
     if (switchedOff !== undefined) return switchedOff;
+    if (this.failuresOf(turn) >= tally.maxFailedPasses) return "released-after-failures";
     const stored = {
       ...this.storedTurn(turn, mark, modelId, scope),
       erasedLater: erasedByLaterForget(this.deps, { context, position: turn.user.position }),
@@ -937,12 +953,11 @@ export class MemoryLearningRuntime {
     turn: LearningTurn,
     learning: StoredTurnLearning,
     tally: LearningPassTally,
-  ): ChatPassOutcome {
+  ): TurnResult {
     switch (learning.outcome) {
       case "learned":
         tally.learnedTurnCount += 1;
         tally.actionCount += learning.actions.length;
-        this.failedAttempts.delete(turn.user.id);
         return "done";
       case "skipped":
         tally.skippedTurnCount += 1;
@@ -956,16 +971,18 @@ export class MemoryLearningRuntime {
     }
   }
 
-  // The turn reported its own failure where it failed; here it only counts toward giving up on it.
-  private settleFailedTurn(turn: LearningTurn, tally: LearningPassTally): ChatPassOutcome {
+  private failuresOf(turn: LearningTurn): number {
+    const vault = this.deps.memoryVault;
+    if (vault === undefined) throw new Error("Missing learning vault");
+    return vault.learningFailureCount(turn.user.id);
+  }
+
+  // Erasure, operator, cancellation and gateway outcomes settle before this path.
+  private settleFailedTurn(turn: LearningTurn, tally: LearningPassTally): TurnResult {
     tally.failedTurnCount += 1;
-    const attempts = (this.failedAttempts.get(turn.user.id) ?? 0) + 1;
-    if (attempts < MAX_FAILED_ATTEMPTS) {
-      this.failedAttempts.set(turn.user.id, attempts);
-      return "unavailable";
-    }
-    this.failedAttempts.delete(turn.user.id);
-    return "done";
+    const attempts = this.deps.memoryVault?.recordLearningFailure(turn.user.id);
+    if (attempts === undefined || attempts < tally.maxFailedPasses) return "unavailable";
+    return "released-after-failures";
   }
 }
 

@@ -402,6 +402,10 @@ export interface MemoryVaultStore {
   // (a recall reflex from the retrieval surface); `getAccessStats` reads the counters back for the
   // maintenance planner. Both operate on the cleartext `memory_access` table — no content.
   readonly recordAccess: (ids: readonly MemoryId[], nowMs: number, conversationId?: string) => void;
+  /** Consecutive failed learning passes for a committed user message, across restarts. */
+  readonly learningFailureCount: (sourceMessageId: string) => number;
+  readonly recordLearningFailure: (sourceMessageId: string) => number;
+  readonly clearLearningFailures: (sourceMessageId: string) => void;
   /** Reinforces a fact once for an ordered learning turn. Returns true when counted. */
   readonly recordLearnedConfirmation: (
     id: MemoryId,

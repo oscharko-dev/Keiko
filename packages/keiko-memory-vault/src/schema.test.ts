@@ -243,6 +243,7 @@ describe("runMigrations", () => {
       "memory_conversation_touches",
       "memory_edges",
       "memory_embeddings",
+      "memory_learning_failures",
       "memory_message_sources",
       "memory_tombstones",
       "memory_vault_secrets",

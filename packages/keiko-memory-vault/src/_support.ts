@@ -50,6 +50,8 @@ export function rewindPlaintextFixtureSchema(db: DatabaseSync): void {
   db.exec("DROP INDEX idx_memories_body_hash_pending");
   db.exec("DROP INDEX idx_memories_scope_evidence_hash");
   db.exec("ALTER TABLE memories DROP COLUMN evidence_hash");
+  db.exec("DROP TABLE memory_learning_failures");
+  db.exec("ALTER TABLE memories DROP COLUMN kind");
   db.exec("ALTER TABLE memories DROP COLUMN source_surface");
   db.exec("ALTER TABLE memories DROP COLUMN body_hash");
   db.exec("ALTER TABLE memories DROP COLUMN evidence_span");
@@ -79,7 +81,11 @@ export function rewindPlaintextFixtureSchema(db: DatabaseSync): void {
 // A row as a vault before v17 stored it: every column it had, no body fingerprint. Seeds an older
 // schema, which the current row writer no longer fits.
 export function insertPreV17MemoryRow(db: DatabaseSync, record: MemoryRecord): void {
-  const { source_surface: _sourceSurface, ...row } = memoryRecordToRow(record, TEST_CIPHER);
+  const {
+    kind: _kind,
+    source_surface: _sourceSurface,
+    ...row
+  } = memoryRecordToRow(record, TEST_CIPHER);
   const columns = Object.keys(row);
   db.prepare(
     `INSERT INTO memories (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,

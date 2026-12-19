@@ -47,6 +47,7 @@ export {
 export type {
   MemoryEdge,
   MemoryModelIdentity,
+  MemoryFactKind,
   MemoryProvenance,
   MemoryRecord,
   MemoryRetentionHint,
@@ -58,6 +59,7 @@ export type {
   MemoryValidityInterval,
 } from "./memory-records.js";
 export {
+  MEMORY_FACT_KINDS,
   MEMORY_LEARNING_SURFACES,
   MEMORY_STRUCTURED_PAYLOAD_KINDS,
   PROFILE_EXCLUDED_MEMORY_TAG,

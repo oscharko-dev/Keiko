@@ -2258,6 +2258,8 @@ describe("exact body lookup by the keyed fingerprint index (v17)", () => {
     raw.exec("DROP INDEX idx_tombstones_scope_evidence_hash");
     raw.exec("ALTER TABLE memories DROP COLUMN evidence_hash");
     raw.exec("ALTER TABLE memory_tombstones DROP COLUMN evidence_hash");
+    raw.exec("DROP TABLE memory_learning_failures");
+    raw.exec("ALTER TABLE memories DROP COLUMN kind");
     raw.exec("ALTER TABLE memories DROP COLUMN source_surface");
     raw.exec("ALTER TABLE memories DROP COLUMN body_hash");
     raw.exec("PRAGMA user_version = 16");
@@ -2532,5 +2534,72 @@ describe("exact body lookup by the keyed fingerprint index (v17)", () => {
     const opened = events.filter((event) => event.op === "memory-vault.store.opened");
     expect(opened[0]?.extra).toMatchObject({ bodyHashFilledCount: 1, bodyHashUnreadableCount: 1 });
     reopened.close();
+  });
+});
+
+describe("learner metadata (#4205 S1)", () => {
+  it("keeps failed passes across restart and clears only a settled turn", () => {
+    const dir = freshDir();
+    const first = openVault(dir);
+    try {
+      expect(first.learningFailureCount("turn-a")).toBe(0);
+      expect(first.recordLearningFailure("turn-a")).toBe(1);
+      expect(first.recordLearningFailure("turn-b")).toBe(1);
+    } finally {
+      first.close();
+    }
+    const next = openVault(dir);
+    try {
+      expect(next.learningFailureCount("turn-a")).toBe(1);
+      expect(next.recordLearningFailure("turn-a")).toBe(2);
+      next.clearLearningFailures("turn-a");
+      expect(next.learningFailureCount("turn-a")).toBe(0);
+      expect(next.learningFailureCount("turn-b")).toBe(1);
+    } finally {
+      next.close();
+    }
+  });
+
+  it("upgrades v19 without assigning a kind to historical records", () => {
+    const dir = freshDir();
+    const base = makeMemory({ id: "before" as MemoryId });
+    const first = openVault(dir);
+    first.insertMemory(base);
+    first.close();
+    const raw = new DatabaseSync(join(dir, MEMORY_DB_FILENAME));
+    try {
+      raw.exec("DROP TABLE memory_learning_failures");
+      raw.exec("ALTER TABLE memories DROP COLUMN kind");
+      raw.exec("PRAGMA user_version = 19");
+    } finally {
+      raw.close();
+    }
+    const upgraded = openVault(dir);
+    try {
+      expect(upgraded.getMemory(base.id)).toEqual(base);
+      expect(upgraded.learningFailureCount("turn-a")).toBe(0);
+    } finally {
+      upgraded.close();
+    }
+  });
+
+  it("persists a learned kind through updates and refuses unknown kinds", () => {
+    const dir = freshDir();
+    const vault = openVault(dir);
+    const base = makeMemory({ id: "event" as MemoryId });
+    const raw = new DatabaseSync(join(dir, MEMORY_DB_FILENAME));
+    try {
+      vault.insertMemory({ ...base, provenance: { ...base.provenance, kind: "event" } });
+      vault.updateMemory(base.id, { body: "Went to the dentist" }, base.updatedAt + 1);
+      expect(vault.getMemory(base.id)?.provenance.kind).toBe("event");
+      const update = raw.prepare("UPDATE memories SET kind = ? WHERE id = ?");
+      expect(() => update.run("unknown", base.id)).toThrow(/CHECK constraint/u);
+      raw.exec("PRAGMA ignore_check_constraints = ON");
+      update.run("unknown", base.id);
+      expect(() => vault.getMemory(base.id)).toThrow(/unreadable/u);
+    } finally {
+      raw.close();
+      vault.close();
+    }
   });
 });

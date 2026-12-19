@@ -194,7 +194,7 @@ function makeDeps(overrides: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
     config: undefined,
     configPresent: false,
     evidenceStore: { put: () => "", list: () => [], get: () => undefined, delete: () => undefined },
-    env: {},
+    env: { KEIKO_MEMORY: "on" },
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => fakeLearner().port,
@@ -1113,6 +1113,67 @@ describe("memory learning passes", () => {
       "I write Atlas in Rust.",
     ]);
     expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
+  });
+
+  it("releases a persistently malformed turn at the configured limit across restarts", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const learner = promptLearner(() => "unreadable");
+    const dir = tempDir("keiko-failure-restart-");
+    const store = withMemoryAllowed(createInMemoryUiStore());
+    const restart = (): UiHandlerDeps =>
+      makeDeps({
+        store,
+        memoryVault: makeVault(dir),
+        env: { KEIKO_MEMORY: "on", KEIKO_MEMORY_LEARNING_MAX_FAILED_PASSES: "2" },
+        modelPortFactory: () => learner.port,
+      });
+    const first = restart();
+    const chat = makeChat(first);
+    const { userId } = writeTurn(first, chat, "I write Atlas in Rust.");
+    await expect(memoryLearningRuntime(first).runPass("inactivity", undefined)).resolves.toBe(
+      "unavailable",
+    );
+    expect(vaultOf(first).learningFailureCount(userId)).toBe(1);
+    disposeMemoryLearningRuntime(first);
+    vaultOf(first).close();
+    const next = restart();
+    await expect(memoryLearningRuntime(next).runPass("retry", undefined)).resolves.toBe(
+      "completed",
+    );
+    expect(vaultOf(next).learningFailureCount(userId)).toBe(0);
+    expect(store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
+    const settled = sink.events.filter((event) => event.op === "memory.learn.pass.settled").at(-1);
+    expect(settled?.extra).toMatchObject({
+      releaseOutcome: "released-after-failures",
+      releasedTurnCount: 1,
+      maxFailedPasses: 2,
+      failedTurnCount: 1,
+      learnedTurnCount: 0,
+    });
+    expect(JSON.stringify(sink.events)).not.toContain("Atlas");
+    disposeMemoryLearningRuntime(next);
+  });
+
+  it("clears the failed-pass counter only after the cursor commits", async () => {
+    const learner = promptLearner(() => "invalid");
+    const deps = makeDeps({
+      env: { KEIKO_MEMORY: "on", KEIKO_MEMORY_LEARNING_MAX_FAILED_PASSES: "1" },
+      modelPortFactory: () => learner.port,
+    });
+    const chat = makeChat(deps);
+    const { userId } = writeTurn(deps, chat, "I use Vim.");
+    const store = deps.store.memoryLearning;
+    if (store === undefined) throw new Error("Missing store");
+    vi.spyOn(store, "advance").mockImplementationOnce(() => {
+      throw new Error("cursor failed");
+    });
+    const runtime = memoryLearningRuntime(deps);
+    await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("failed");
+    expect(vaultOf(deps).learningFailureCount(userId)).toBe(1);
+    await expect(runtime.runPass("retry", undefined)).resolves.toBe("completed");
+    expect(learner.prompts).toHaveLength(1);
+    expect(vaultOf(deps).learningFailureCount(userId)).toBe(0);
   });
 
   it("keeps a window's turns pending when the answer holds no item list, then lets go", async () => {

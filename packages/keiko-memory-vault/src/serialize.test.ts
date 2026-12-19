@@ -68,6 +68,17 @@ describe("memoryRecordToRow + rowToMemoryRecord", () => {
     expect(back).toEqual(r);
   });
 
+  it.each(["lasting", "event", "plan", "state"] as const)(
+    "round-trips the unsealed kind %s",
+    (kind) => {
+      const base = baseRecord();
+      const record = { ...base, provenance: { ...base.provenance, kind } };
+      const row = memoryRecordToRow(record, cipher);
+      expect(row.kind).toBe(kind);
+      expect(rowToMemoryRecord(row, cipher)).toEqual(record);
+    },
+  );
+
   it("omits undefined optionals on the way back (no undefined-property keys)", () => {
     const r = baseRecord();
     const back = rowToMemoryRecord(memoryRecordToRow(r, cipher), cipher);

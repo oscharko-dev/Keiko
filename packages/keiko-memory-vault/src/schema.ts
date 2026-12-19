@@ -74,7 +74,8 @@ import {
 // fact's body is the model's statement since #4205 build step 1, so a forget or a rejection also
 // refuses the person's same words when the model states them differently. Rows written before keep
 // no evidence fingerprint: their body was the person's words and its fingerprint already covers them.
-export const MEMORY_VAULT_SCHEMA_VERSION = 19;
+// v20 stores the learner's closed kind and the failed-pass count of each pending turn.
+export const MEMORY_VAULT_SCHEMA_VERSION = 20;
 
 const ENCRYPTION_VERSION = 2;
 
@@ -375,6 +376,13 @@ ALTER TABLE memory_tombstones ADD COLUMN evidence_hash TEXT;
 CREATE INDEX IF NOT EXISTS idx_tombstones_scope_evidence_hash
   ON memory_tombstones(scope_kind, scope_coordinate, evidence_hash)
   WHERE evidence_hash IS NOT NULL;
+`,
+  20: `
+ALTER TABLE memories ADD COLUMN kind TEXT CHECK (kind IN ('lasting', 'event', 'plan', 'state'));
+CREATE TABLE memory_learning_failures (
+  source_message_id TEXT NOT NULL PRIMARY KEY,
+  attempts INTEGER NOT NULL CHECK (attempts > 0)
+) STRICT;
 `,
 };
 

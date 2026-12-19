@@ -49,6 +49,10 @@ provenance array; updates and physical erasure maintain the index in the same tr
 unreadable historical source array keeps the existing scoped read failure and never blocks an
 unrelated vault scope from opening.
 
+Vault schema v20 adds the optional closed fact kind to the unsealed metadata and counts failed
+learning passes by source message id. The counter contains no message text and is removed after
+the cursor advances. Legacy facts have no kind.
+
 Vault schema v17 adds `memories.body_hash`: the same vault-keyed HMAC fingerprint of the normalized
 body that a forget tombstone carries (the key is sealed in `memory_vault_secrets`, so the
 fingerprint is no cross-vault dictionary key). It is cleartext and indexed by scope, so capture

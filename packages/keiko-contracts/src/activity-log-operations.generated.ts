@@ -49059,6 +49059,22 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      releasedTurnCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      maxFailedPasses: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      releaseOutcome: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["released-after-failures"],
+      },
       pendingChatCount: {
         type: "integer",
         dataClass: "count",

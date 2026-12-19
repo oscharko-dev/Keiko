@@ -99,8 +99,14 @@ export function standingProfileWithout(
   return { entries, tokens, dropped: profile.dropped };
 }
 
+// Even a pinned event is about one occurrence and cannot stand for a lasting preference.
+function mayStand(record: MemoryRecord): boolean {
+  return record.provenance.kind !== "event";
+}
+
 /** A fact of a standing type, or one capture marked standing. Pinning is checked separately. */
 export function isStandingFact(record: MemoryRecord): boolean {
+  if (!mayStand(record)) return false;
   return (
     STANDING_PROFILE_TYPES.includes(record.type) ||
     record.retentionHint?.policyKey === STANDING_FACT_RETENTION_POLICY_KEY
@@ -116,7 +122,7 @@ export function standingProfileSuccession(
   origin: MemoryRecord,
   successor: Pick<MemoryRecord, "tags" | "retentionHint">,
 ): Pick<Partial<MemoryRecord>, "tags" | "retentionHint"> {
-  const standing = origin.pinned || isStandingFact(origin);
+  const standing = (origin.pinned && mayStand(origin)) || isStandingFact(origin);
   const markStanding = standing && successor.retentionHint === undefined;
   const removed =
     origin.tags.includes(PROFILE_EXCLUDED_MEMORY_TAG) &&
@@ -138,6 +144,7 @@ function ineligibility(
   // A confidential or restricted fact never rides along with every answer, pinned or not.
   if (record.provenance.sensitivity !== "public") return "not-public";
   if (isMemorySuppressed(record, nowMs, staleConfidenceThreshold).suppressed) return "suppressed";
+  if (!mayStand(record)) return "not-standing-type";
   if (record.pinned) return undefined;
   if (!isStandingFact(record)) return "not-standing-type";
   if (record.tags.includes(PROFILE_EXCLUDED_MEMORY_TAG)) return "excluded";
