@@ -476,6 +476,24 @@ describe("parseGatewayConfig", () => {
     });
   });
 
+  // #4821: the rerank dialect is a closed choice; absent stays the Cohere shape.
+  it("parses the reranker api dialect and refuses any other value", () => {
+    const reranker = {
+      modelId: "qwen3-reranker",
+      baseUrl: "https://tei.local",
+      apiKey: "rerank-secret",
+    };
+    const parse = (extra: Record<string, unknown>): ReturnType<typeof parseGatewayConfig> =>
+      parseGatewayConfig({
+        ...(validRaw() as Record<string, unknown>),
+        reranker: { ...reranker, ...extra },
+      });
+    expect(parse({ api: "tei" }).reranker?.api).toBe("tei");
+    expect(parse({ api: "cohere" }).reranker?.api).toBe("cohere");
+    expect(parse({}).reranker?.api).toBeUndefined();
+    expect(() => parse({ api: "jina" })).toThrow(/reranker\.api/u);
+  });
+
   it("keeps a reranker's gateway-connection mark and refuses any other value", () => {
     const reranker = {
       modelId: "qwen3-reranker",

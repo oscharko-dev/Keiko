@@ -267,6 +267,89 @@ export function lexicalQueryTermGroups(terms: readonly string[]): readonly Lexic
   return groups;
 }
 
+// The keyword index also stores the passage's own text, which its `unicode61` tokenizer splits at
+// every character that is neither a letter nor a digit, folds to lower case and keeps diacritics.
+// `rollout.config` is one index term but two tokens there, and keyword search matches both.
+const FTS_SEPARATOR = /[^\p{L}\p{N}]+/u;
+
+// Two terms keyword search treats as one also count as one here. The `unicode61` tokenizer folds
+// case one code point at a time, so it makes Greek final sigma `ς` and `σ` the same letter, which
+// JavaScript's context-sensitive lower-casing keeps apart (`ΜΑΙΟΣ` becomes `μαιος`).
+function ftsCaseFold(term: string): string {
+  return term.replaceAll("ς", "σ");
+}
+
+function ftsTokens(text: string): readonly string[] {
+  return text
+    .normalize("NFC")
+    .toLowerCase()
+    .split(FTS_SEPARATOR)
+    .filter((token) => token.length > 0);
+}
+
+// The share of a query's term groups that a passage contains, in [0, 1] (#4798). A group counts
+// when any of its alternatives is one of the passage's own index terms or one of the tokens the
+// keyword index makes of the passage's text, the same terms keyword search matched. With weights
+// (see `LexicalCoverageWeights`), a passage covers the largest of three shares: its share of the
+// groups, its weighted share of the question, and how close the groups it holds come to singling
+// out one passage of the scope. A query without term groups gives 1.
+//
+// The third share is what keeps a specific reference from being outvoted by a long question
+// (#4831 measurement): a passage whose held terms are together as rare as a term only one passage
+// of the scope holds is identified by them, so its keyword evidence is complete however many other
+// words the question has. Under the usual independence assumption the inverse document
+// frequencies of the held terms add up, so one identifier and a combination of moderately rare
+// words reach that bar alike; a passage sharing one common word of the question stays far below.
+// That share is scaled by how much of the question the scope's words can express at all: what the
+// question says in words no passage holds no passage explains, so a lone word shared with a
+// question phrased unlike the pod stays a small part of it.
+export interface LexicalCoverageWeights {
+  /** Each term group's weight, in the order of the groups; see `lexicalGroupWeight`. */
+  readonly groups: readonly number[];
+  /** The weight of a term only one passage of the scope holds: `lexicalGroupWeight(1, rows)`. */
+  readonly identifying: number;
+  /** The summed weight of the groups no passage of the scope holds. */
+  readonly absent: number;
+}
+
+export function lexicalGroupCoverage(
+  text: string,
+  groups: readonly LexicalQueryTermGroup[],
+  weights?: LexicalCoverageWeights,
+): number {
+  if (groups.length === 0) return 1;
+  const terms = new Set([...indexTermsForText(text), ...ftsTokens(text)].map(ftsCaseFold));
+  let matchedGroups = 0;
+  let matchedWeight = 0;
+  let totalWeight = 0;
+  groups.forEach((group, index) => {
+    const weight = weights?.groups[index] ?? 1;
+    totalWeight += weight;
+    if (!group.terms.some((term) => terms.has(ftsCaseFold(term)))) return;
+    matchedGroups += 1;
+    matchedWeight += weight;
+  });
+  const share = matchedGroups / groups.length;
+  if (weights === undefined || totalWeight <= 0) return share;
+  const expressible = Math.max(0, 1 - weights.absent / totalWeight);
+  const identified =
+    weights.identifying > 0 ? Math.min(1, matchedWeight / weights.identifying) * expressible : 0;
+  return Math.max(share, matchedWeight / totalWeight, identified);
+}
+
+/**
+ * How much one term group says about a passage in a scope of `rowCount` passages, `matchCount` of
+ * which hold it: the BM25 inverse document frequency. A word every passage shares weighs almost
+ * nothing, an identifier only one passage holds weighs most. A word no passage holds weighs like
+ * one only a single passage holds: every passage still misses it, so it stays in the question's
+ * whole, but it never outweighs a specific term a passage does hold.
+ */
+export function lexicalGroupWeight(matchCount: number, rowCount: number): number {
+  const rows = Math.max(1, rowCount);
+  const held = Math.min(Math.max(1, matchCount), rows);
+  return Math.log(1 + (rows - held + 0.5) / (held + 0.5));
+}
+
 export function lexicalQueryTerms(terms: readonly string[]): readonly string[] {
   return unique(lexicalQueryTermGroups(terms).flatMap((group) => group.terms));
 }

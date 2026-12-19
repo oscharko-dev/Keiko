@@ -16,6 +16,10 @@ import { correlationIdOrUnknown } from "../correlation.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
 import { createKnowledgeDocumentsTool } from "../knowledgeDocumentsTool.js";
+import {
+  createKnowledgeRetrievalTurn,
+  type KnowledgeRetrievalTurn,
+} from "../knowledge-retrieval-turn.js";
 import { openKnowledgeStoreForDeps } from "../local-knowledge-store-open.js";
 import { knowledgeScopesAvailable, type RequirementScopeQuery } from "../requirement-inventory.js";
 import { KNOWLEDGE_DOCUMENTS_TOOL } from "../requirementsToolName.js";
@@ -168,6 +172,8 @@ class CodingKnowledgePodService implements CodingKnowledgePods {
   readonly #log: ServerLogSink | undefined;
   readonly #bound = new Set<string>();
   readonly #relay: CodingRunToolRelay<CodingKnowledgePodBinding, KnowledgeContext>;
+  // One follow-up search state per run binding (#4799); it ends with the binding.
+  readonly #retrievalTurns = new WeakMap<CodingKnowledgePodBinding, KnowledgeRetrievalTurn>();
 
   constructor(log: ServerLogSink | undefined) {
     this.#log = log;
@@ -185,9 +191,19 @@ class CodingKnowledgePodService implements CodingKnowledgePods {
         ...context,
         chatId: codingKnowledgeReader(authority.runId),
         knowledgeScopes: binding.scopes.map(scopeQuery),
+        knowledgeRetrievalTurn: this.#retrievalTurn(binding),
       }),
       log,
     });
+  }
+
+  #retrievalTurn(binding: CodingKnowledgePodBinding): KnowledgeRetrievalTurn {
+    let turn = this.#retrievalTurns.get(binding);
+    if (turn === undefined) {
+      turn = createKnowledgeRetrievalTurn();
+      this.#retrievalTurns.set(binding, turn);
+    }
+    return turn;
   }
 
   attach(deps: UiHandlerDeps): void {

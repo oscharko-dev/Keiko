@@ -1,0 +1,145 @@
+// The follow-up search state of one Chat turn or one Coding run (#4799). A leaf module: the turn
+// owners import it without loading the retrieval view and its server dependencies.
+
+import type { RetrievalReference } from "@oscharko-dev/keiko-contracts";
+
+/** A runaway guard, not a ration: healthy follow-up search never comes near it. */
+export const KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX = 24;
+
+/** A passage a follow-up search returned, citable under its marker number for the rest of the turn. */
+export interface CitablePassage {
+  readonly passageId: string;
+  readonly reference: RetrievalReference;
+}
+
+export interface KnowledgeRetrievalTurn {
+  searches: number;
+  /** Searches admitted and still running; they count against the budget until they settle. */
+  inFlight: number;
+  emptyStreak: number;
+  readonly seen: Set<string>;
+  /**
+   * The count of references the turn's grounded prompts may number (all candidates, not only the
+   * fitted ones); set once, by the first answer that renders a prompt in the turn. Undefined (a
+   * Coding run, a turn without a grounded answer): passages get no marker.
+   */
+  citationBase: number | undefined;
+  /** Returned passages in marker order: marker `citationBase + position + 1`. */
+  readonly citable: CitablePassage[];
+  /**
+   * The passages whose text reached the model, each with the excerpt it received. A number is
+   * reserved when a result is built, so side-by-side searches never share one, but only a delivered
+   * passage is cited under it, and a claim citing it is judged against that same excerpt.
+   */
+  readonly delivered: Map<string, string>;
+}
+
+/** A follow-up passage the model received: its reference and the excerpt text it was given. */
+export interface DeliveredPassage {
+  readonly reference: RetrievalReference;
+  readonly excerpt: string;
+}
+
+export function createKnowledgeRetrievalTurn(): KnowledgeRetrievalTurn {
+  return {
+    searches: 0,
+    inFlight: 0,
+    emptyStreak: 0,
+    seen: new Set(),
+    citationBase: undefined,
+    citable: [],
+    delivered: new Map(),
+  };
+}
+
+/**
+ * The marker number a returned passage is cited with. A passage keeps its number for the whole
+ * turn; a new one is numbered after every passage already returned, so markers never collide with
+ * the prompt's references or with each other, also when searches of one round run side by side.
+ */
+export function citationNumberFor(
+  turn: KnowledgeRetrievalTurn,
+  passage: CitablePassage,
+): number | undefined {
+  const base = turn.citationBase;
+  if (base === undefined) return undefined;
+  const known = turn.citable.findIndex((entry) => entry.passageId === passage.passageId);
+  if (known >= 0) return base + known + 1;
+  turn.citable.push(passage);
+  return base + turn.citable.length;
+}
+
+/** What a grounded answer reads from its tool turn to cite follow-up search passages. */
+export interface KnowledgeCitationReadout {
+  /** Numbers follow-up passages after `count` prompt references; the first call wins. */
+  readonly open: (count: number) => void;
+  /** The count passages are numbered after; undefined until a prompt opened the turn. */
+  readonly base: () => number | undefined;
+  /** Every numbered passage in marker order; undefined where its text never reached the model. */
+  readonly passages: () => readonly (DeliveredPassage | undefined)[];
+}
+
+export function knowledgeCitationReadout(turn: KnowledgeRetrievalTurn): KnowledgeCitationReadout {
+  return {
+    open: (count): void => {
+      turn.citationBase ??= count;
+    },
+    base: (): number | undefined => turn.citationBase,
+    passages: (): readonly (DeliveredPassage | undefined)[] =>
+      turn.citable.map((entry) => {
+        const excerpt = turn.delivered.get(entry.passageId);
+        return excerpt === undefined ? undefined : { reference: entry.reference, excerpt };
+      }),
+  };
+}
+
+/**
+ * The references an answer's markers resolve against: the prompt's own references under their
+ * numbers, then every follow-up passage under the number it was given. Numbers between the two name
+ * nothing, as does the number of a passage the model never received. A prompt that numbered past the passages' base keeps its own references only: which of
+ * the two a marker there names is ambiguous, so no passage attaches (fail closed).
+ */
+export function citableReferencesFor(
+  sent: readonly RetrievalReference[],
+  citations: KnowledgeCitationReadout | undefined,
+): readonly RetrievalReference[] {
+  const added = attachedPassages(sent.length, citations);
+  if (added.length === 0) return sent;
+  const citable: RetrievalReference[] = [...sent];
+  for (const { marker, reference } of added) citable[marker - 1] = reference;
+  return citable;
+}
+
+// The follow-up passages that attach under their marker: none without an opened turn, or when a
+// prompt numbered past the passages' base (which of the two a marker names is ambiguous); a number
+// whose passage never reached the model names nothing.
+function attachedPassages(
+  sentCount: number,
+  citations: KnowledgeCitationReadout | undefined,
+): readonly FollowUpCitation[] {
+  const base = citations?.base();
+  if (citations === undefined || base === undefined || sentCount > base) return [];
+  const out: FollowUpCitation[] = [];
+  citations.passages().forEach((passage, position) => {
+    if (passage !== undefined) out.push({ marker: base + position + 1, ...passage });
+  });
+  return out;
+}
+
+/** A follow-up passage under the marker the model saw, with the excerpt it received. */
+export interface FollowUpCitation extends DeliveredPassage {
+  readonly marker: number;
+}
+
+/**
+ * The markers past the prompt's own references that name a follow-up passage, each with its
+ * passage and the excerpt the model received, so the numeric entailment stage judges a claim that
+ * cites one of them against the same text the answer was written from (a marker without evidence
+ * would otherwise pass unjudged).
+ */
+export function followUpCitations(
+  sentCount: number,
+  citations: KnowledgeCitationReadout | undefined,
+): readonly FollowUpCitation[] {
+  return attachedPassages(sentCount, citations);
+}
