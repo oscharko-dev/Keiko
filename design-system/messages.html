@@ -291,7 +291,7 @@
       .lang-switch {
         display: inline-flex;
         gap: 4px;
-        margin-top: 12px;
+        margin: 12px 0 0;
         padding: 3px;
         border: 1px solid var(--line);
         border-radius: 9px;
@@ -816,10 +816,10 @@
             How each level looks where people meet it most. The examples are illustrative, written
             in the product's English and German voice; switch the language to read both.
           </p>
-          <div class="lang-switch" role="group" aria-label="Example language">
+          <fieldset class="lang-switch" aria-label="Example language">
             <button type="button" data-lang-set="en" aria-pressed="true">EN</button
             ><button type="button" data-lang-set="de" aria-pressed="false">DE</button>
-          </div>
+          </fieldset>
         </div>
         <div class="mock-grid">
           <figure class="mock-fig">

@@ -248,7 +248,12 @@
         position: relative;
         z-index: 1;
       }
+      /* A native dialog shown in the page flow: undo the browser's own placement. */
       .sm-dlg {
+        position: static;
+        margin: 0;
+        width: auto;
+        max-height: none;
         max-width: 520px;
         border: 1px solid var(--popover-border);
         border-radius: var(--radius-surface);
@@ -291,7 +296,7 @@
       .lang-switch {
         display: inline-flex;
         gap: 4px;
-        margin-top: 12px;
+        margin: 12px 0 0;
         padding: 3px;
         border: 1px solid var(--line);
         border-radius: 9px;
@@ -352,10 +357,10 @@
           connection, roles, models. Every row has the same shape, every button the same height, and
           colour only speaks when something really failed.
         </p>
-        <div class="lang-switch" role="group" aria-label="Example language">
+        <fieldset class="lang-switch" aria-label="Example language">
           <button type="button" data-lang-set="en" aria-pressed="true">EN</button
           ><button type="button" data-lang-set="de" aria-pressed="false">DE</button>
-        </div>
+        </fieldset>
       </header>
 
       <!-- 01 OVERVIEW -->
@@ -927,7 +932,7 @@
           </p>
         </div>
         <figure class="sm-dlg-wrap" id="mock-dialog">
-          <div class="sm-dlg mock" lang="en" role="dialog" aria-labelledby="dlg-t">
+          <dialog class="sm-dlg mock" lang="en" open aria-labelledby="dlg-t">
             <h4 id="dlg-t">
               <span class="ico" data-licon="alert" data-size="18"></span
               ><span data-copy="dlg.t">Change the embedding model?</span>
@@ -951,7 +956,7 @@
                 Change and choose pods
               </button>
             </div>
-          </div>
+          </dialog>
         </figure>
         <p class="sm-cap">
           Warning level (amber glyph, neutral card): the person can act now and nothing is lost yet.
