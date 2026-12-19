@@ -472,8 +472,7 @@
         color: var(--fg-muted);
         cursor: pointer;
       }
-      .gw-commit,
-      .gw-cactions button {
+      .ds .gw-frame .c-btn {
         justify-content: center;
         min-block-size: var(--target-touch);
         max-inline-size: 100%;
@@ -644,6 +643,14 @@
         background: var(--card);
         color: var(--accent-text);
         box-shadow: inset 0 0 0 1px var(--accent-line);
+      }
+      .gw-detail {
+        flex: 1;
+        min-inline-size: 0;
+        padding-inline-end: var(--space-7);
+      }
+      .gw-detail > div {
+        flex-wrap: wrap;
       }
       .gw-agent .nm {
         font-size: 12px;
@@ -940,6 +947,26 @@
         box-shadow: inset 0 0 0 1px var(--accent-line);
       }
 
+      @media (pointer: coarse) {
+        .ds .gw-frame button,
+        .ds .gw-states button {
+          min-inline-size: var(--target-touch);
+          min-block-size: var(--target-touch);
+        }
+        .gw-win .kx-winhead,
+        .gw-tabs,
+        .gw-diffhdr {
+          height: auto;
+          min-block-size: calc(var(--target-touch) + var(--stroke));
+        }
+        .gw-diffhdr {
+          flex-wrap: wrap;
+        }
+        .gw-agent .gw-detail {
+          padding-inline-end: var(--target-touch);
+        }
+      }
+
       /* Let the frame follow the reference column, including beside the navigation rail. */
       .gw-win {
         min-block-size: min(660px, 80dvh);
@@ -1018,16 +1045,13 @@
         <div class="ey">Patterns · Git</div>
         <h1>Git window</h1>
         <p class="lead">
-          The surface where a developer reviews working changes, stages files, writes a commit, and
-          opens pull requests — plus a commit <b style="color: var(--fg)">History</b> view and a
-          <b style="color: var(--fg)">Connect repository</b> empty state. It keeps the information
-          architecture of GitHub Desktop but renders entirely in the Keiko hand: monochrome
-          warm-neutral surfaces, the orca-green accent reserved for selection and AI, the Lift icon
-          set, and the editor diff palette. Ships in production as the
-          <code style="font-family: var(--font-mono); color: var(--accent-text)"
-            >cards/git-client</code
-          >
-          window.
+          Review changes, stage files and prepare commits in Changes. Open History to inspect an
+          earlier commit. The examples below show the <a href="MIGRATION.md">migration target</a>.
+        </p>
+        <p class="lead">
+          The shipped Connect panel shows a branch icon, a separate row of actions and a hint below
+          Recent. The proposed Empty view brings the instructions and actions together in one
+          compact hint above Recent.
         </p>
       </header>
 
@@ -1443,7 +1467,7 @@
                   <span class="av"
                     ><span class="ico" data-licon="spark" data-size="16"></span
                   ></span>
-                  <div style="flex: 1; min-width: 0; padding-right: 18px">
+                  <div class="gw-detail">
                     <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 3px">
                       <span class="nm">Keiko</span>
                       <span class="gw-conf"><span class="dot"></span>High confidence</span>

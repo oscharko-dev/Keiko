@@ -89,12 +89,13 @@ test("surface inventory includes every window and presentation file exactly once
 
 /** @param {import("@playwright/test").Browser} browser
  * @param {string} name
- * @param {string} theme */
-async function visit(browser, name, theme) {
+ * @param {string} theme
+ * @param {boolean} [hasTouch] */
+async function visit(browser, name, theme, hasTouch = name === "components") {
   const page = await browser.newPage({
     viewport: { width: 1280, height: 960 },
     reducedMotion: "reduce",
-    hasTouch: name === "components",
+    hasTouch,
   });
   page.setDefaultTimeout(5000);
   await page.addInitScript((value) => localStorage.setItem("keiko-ds-theme", value), theme);
@@ -973,9 +974,41 @@ async function compactLayout(page, name) {
   }
 }
 
+/** @param {import("@playwright/test").Page} page */
+async function gitTouchTargets(page) {
+  assert.ok(await page.evaluate(() => window.matchMedia("(pointer: coarse)").matches));
+  for (const width of [320, 340, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const mode of ["changes", "history", "empty"]) {
+      await page.locator('[data-go="' + mode + '"]').tap();
+      assert.equal(await page.locator("#gwWin").getAttribute("data-state"), mode);
+      const expected = mode === "empty" ? 2 : Number(mode === "changes");
+      assert.equal(await page.locator(".gw-frame .c-btn:visible").count(), expected);
+      const small = await page.locator("#showcase button:visible").evaluateAll((buttons) =>
+        buttons.flatMap((button) => {
+          const { width: w, height: h } = button.getBoundingClientRect();
+          return w < 44 || h < 44 ? [[button.className, w, h]] : [];
+        }),
+      );
+      assert.deepEqual(small, []);
+      assert.ok(await page.locator("#gwWin").evaluate((el) => el.scrollWidth <= el.clientWidth));
+    }
+  }
+}
+
 test("reference interactions, keyboard, contrast and reflow", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
+  for (const theme of ["dark", "light"]) {
+    await t.test("Git touch targets " + theme, async () => {
+      const page = await visit(browser, "git-window", theme, true);
+      try {
+        await gitTouchTargets(page);
+      } finally {
+        await page.close();
+      }
+    });
+  }
   for (const name of pages) {
     for (const theme of ["dark", "light"]) {
       await t.test(name + " " + theme, async () => {
