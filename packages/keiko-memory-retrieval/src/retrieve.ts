@@ -771,7 +771,7 @@ function applyRelevanceFloor(
     return applyStrictRelevanceFloor(ranked, {
       request,
       candidates: new Map(pool.candidates.map((record) => [record.id, record])),
-      superseded: request.technicalName === undefined ? superseded() : new Map(),
+      superseded: superseded(),
       queryWords: pool.queryWords,
     });
   }
@@ -904,14 +904,15 @@ export function retrieveMemoryContext(
   const rankOptions = edgesByMemory === undefined ? {} : { edgesByMemory };
   const ranked = rankPreparedMemories(filtered.candidates, rankQuery, rankOptions);
   const pool = { candidates: filtered.candidates, queryWords };
-  const thresholded = applyRelevanceFloor(ranked, relevanceRequest, pool, () =>
-    supersededBodies(
+  const thresholded = applyRelevanceFloor(ranked, relevanceRequest, pool, () => {
+    if (request.technicalName !== undefined) return new Map<MemoryId, readonly string[]>();
+    return supersededBodies(
       port,
       standingProfileCandidates(filtered.candidates, request.standingProfileIds),
       deduped,
       edgesByMemory,
-    ),
-  );
+    );
+  });
   // MMR diversity (#204, O-F3): re-order the ranked candidates so near-duplicates do not all consume
   // the token budget. Inert (byte-identical greedy-by-rank) when the caller supplies no embeddings.
   const admittedOrder = rankAdmitted(
