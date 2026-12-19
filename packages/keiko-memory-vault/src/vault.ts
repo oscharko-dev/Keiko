@@ -1206,6 +1206,29 @@ function listMemoryMetadataByBody(
   );
 }
 
+function listMemoriesByTechnicalName(
+  db: DatabaseSync,
+  opts: ResolvedOptions,
+  lookup: {
+    readonly scope: MemoryScope;
+    readonly technicalName: string;
+    readonly options: ListMemoriesOptions | undefined;
+  },
+): readonly MemoryRecord[] {
+  const { scope, technicalName, options } = lookup;
+  gateMemoryScope(scope);
+  if (!isShortTechnicalMemoryName(technicalName))
+    throw new MemoryStorageError("invalid-input", "Invalid technical memory name.");
+  const effective = gateListOptions(options ?? {});
+  return listNamedMemoriesByScopeRows(
+    db,
+    scope,
+    { ...effective, technicalName },
+    effective.nowMs ?? opts.now(),
+    opts.cipher,
+  );
+}
+
 function buildMemoryReadOps(db: DatabaseSync, opts: ResolvedOptions): MemoryReadOps {
   const readStandingProfile = prepareStandingProfileReader(db);
   return {
@@ -1235,19 +1258,8 @@ function buildMemoryReadOps(db: DatabaseSync, opts: ResolvedOptions): MemoryRead
       const nowMs = effective.nowMs ?? opts.now();
       return listMemoriesByScopeRows(db, scope, effective, nowMs, opts.cipher);
     },
-    listMemoriesByTechnicalName: (scope, technicalName, options): readonly MemoryRecord[] => {
-      gateMemoryScope(scope);
-      if (!isShortTechnicalMemoryName(technicalName))
-        throw new MemoryStorageError("invalid-input", "Invalid technical memory name.");
-      const effective = gateListOptions(options ?? {});
-      return listNamedMemoriesByScopeRows(
-        db,
-        scope,
-        { ...effective, technicalName },
-        effective.nowMs ?? opts.now(),
-        opts.cipher,
-      );
-    },
+    listMemoriesByTechnicalName: (scope, technicalName, options): readonly MemoryRecord[] =>
+      listMemoriesByTechnicalName(db, opts, { scope, technicalName, options }),
     listMemoryMetadataByScope: (scope, options): readonly MemoryMetadata[] => {
       gateMemoryScope(scope);
       const effective = gateListOptions(options ?? {});
