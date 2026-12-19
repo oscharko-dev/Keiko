@@ -1892,6 +1892,54 @@ test("the library links to real destinations, including in-page anchors", () => 
   }
 });
 
+test("the browser guide uses the launcher and waits for confirmation in this profile", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await visit(browser, "flows", "light", true);
+  const flow = page.locator("#auth");
+  const action = (/** @type {string} */ name) => flow.getByRole("button", { name, exact: true });
+  const labels = await flow.getByRole("button").allTextContents();
+  assert.deepEqual(
+    labels.map((label) => label.trim()),
+    ["Connect browser"],
+  );
+  for (const file of ["flows.html", "guide.html", "PATTERNS.md"]) {
+    assert.doesNotMatch(read(file), /request approval|comparison code|invitation expired/iu);
+  }
+  await action("Connect browser").tap();
+  for (const example of ["Show failed launch", "Show other window"]) {
+    assert.ok(await action("Connecting…").isDisabled());
+    await action(example).press("Enter");
+    assert.equal(await flow.getByText("Browser connected", { exact: true }).isVisible(), false);
+    await action("Retry").press("Space");
+  }
+  await action("Show confirmed connection").press("Enter");
+  assert.ok(await flow.getByText("Browser connected", { exact: true }).isVisible());
+  await action("Show restart").press("Enter");
+  assert.match(await flow.innerText(), /draft/u);
+  await action("Connect browser").press("Enter");
+  assert.ok(await action("Connecting…").isDisabled());
+});
+
+/** @param {string[]} stages */
+function recoveryPath(stages) {
+  // Each launcher retry returns to the pending state before it can have an outcome.
+  return stages.includes("opening")
+    ? [
+        "unconnected",
+        "opening",
+        "launch-failed",
+        "opening",
+        "elsewhere",
+        "opening",
+        "connected",
+        "restarted",
+        "opening",
+        "connected",
+      ]
+    : stages;
+}
+
 test("setup examples lead from each interruption through recovery", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -1906,16 +1954,23 @@ test("setup examples lead from each interruption through recovery", async (t) =>
     assert.equal(await journeys.locator("input,textarea,[contenteditable]").count(), 0);
     for (const flow of await journeys.all()) {
       const first = flow.locator("[data-stage]").first();
-      const scenes = await flow.locator("[data-stage]").all();
-      assert.ok(scenes.length >= 4);
+      const stages = await flow
+        .locator("[data-stage]")
+        .evaluateAll((nodes) => nodes.map((node) => node.id));
+      assert.ok(stages.length >= 4);
       for (const button of await flow.getByRole("button", { includeHidden: true }).all()) {
+        if (await button.isDisabled()) {
+          assert.equal((await button.innerText()).trim(), "Connecting…");
+          continue;
+        }
         const id = await button.getAttribute("aria-controls");
         assert.ok(id);
         assert.equal(await flow.locator('[data-stage][id="' + id + '"]').count(), 1);
       }
-      for (const scene of scenes) {
-        const name = await scene.getAttribute("id");
-        assert.ok(name);
+      const path = recoveryPath(stages);
+      assert.deepEqual(new Set(path), new Set(stages));
+      for (const name of path) {
+        const scene = flow.locator('[data-stage][id="' + name + '"]');
         const trigger = flow.locator('[aria-controls="' + name + '"]:visible');
         if (!(await scene.isVisible())) {
           await trigger.first().press("Enter");

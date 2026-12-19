@@ -43,113 +43,121 @@
         </p>
       </header>
       <nav class="row jump" aria-label="Examples">
-        <a href="#auth">Browser approval</a><a href="#onboarding">Gateway setup</a
+        <a href="#auth">Browser connection</a><a href="#onboarding">Gateway setup</a
         ><a href="#settings">Model activation</a>
       </nav>
       <section id="auth" aria-labelledby="auth-heading" class="stack">
-        <h2 id="auth-heading">Connect another browser</h2>
+        <h2 id="auth-heading">Connect this browser</h2>
         <div class="journey-layout">
           <div class="box stack" data-journey>
             <div class="journey-label">
               <span class="mark" data-licon="shield" data-size="18" aria-hidden="true"></span
-              ><span>Browser approvals</span>
+              ><span>Local browser connection</span>
             </div>
-            <div id="request" class="stack" data-stage>
-              <h3 tabindex="-1">Connect this browser</h3>
-              <p>
-                Open Keiko from its launcher, or request approval from a browser already connected
-                to this installation.
-              </p>
-              <p class="hint">
-                <span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
-                ><span>This example connects no devices.</span>
-              </p>
+            <div id="unconnected" class="stack" data-stage>
+              <h3 tabindex="-1">Open Keiko on this device</h3>
+              <p>Keiko opens a connected window in this browser.</p>
               <div class="row" data-actions hidden>
-                <button type="button" class="c-btn c-btn--primary" aria-controls="compare">
-                  Request approval
+                <button type="button" class="c-btn c-btn--primary" aria-controls="opening">
+                  Connect browser
                 </button>
               </div>
             </div>
-            <div id="compare" class="stack" data-stage>
-              <h3 tabindex="-1">Compare the two codes</h3>
-              <p>
-                In the connected browser, go to
-                <strong>Settings → Security → Browser approvals</strong>. Approve only the request
-                with the same code.
-              </p>
-              <div class="compact-stack ruled">
-                <span class="key">Sample comparison code</span><strong class="mono">DEMO A</strong>
-              </div>
+            <div id="opening" class="stack" data-stage>
+              <h3 tabindex="-1">Waiting for the browser to connect</h3>
               <p class="hint">
                 <span class="mark" data-licon="clock" data-size="18" aria-hidden="true"></span
-                ><span>Keep this window open. The request expires after five minutes.</span>
+                ><span>Keep this tab open while the Keiko launcher opens a window.</span>
               </p>
-              <div class="row" data-actions hidden>
-                <button type="button" class="c-btn c-btn--primary" aria-controls="connected">
-                  Show matching approval</button
-                ><button type="button" class="c-btn" aria-controls="expired">
-                  Show expired request</button
-                ><button type="button" class="c-btn" aria-controls="request">Cancel example</button>
+              <div class="row">
+                <button type="button" class="c-btn" disabled>Connecting…</button>
+              </div>
+              <div class="compact-stack ruled" data-actions hidden>
+                <span class="key">Preview an outcome</span>
+                <div class="row">
+                  <button type="button" class="c-btn" aria-controls="connected">
+                    Show confirmed connection</button
+                  ><button type="button" class="c-btn" aria-controls="launch-failed">
+                    Show failed launch</button
+                  ><button type="button" class="c-btn" aria-controls="elsewhere">
+                    Show other window</button
+                  ><button type="button" class="c-btn" aria-controls="unconnected">
+                    Start again
+                  </button>
+                </div>
               </div>
             </div>
-            <div id="expired" class="stack" data-stage>
-              <h3 tabindex="-1">This request expired</h3>
+            <div id="launch-failed" class="stack" data-stage>
+              <h3 tabindex="-1">Keiko could not connect this browser</h3>
               <p class="hint">
-                <span class="mark" data-licon="clock" data-size="18" aria-hidden="true"></span
+                <span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
+                ><span>Try again or reopen Keiko from its launcher. Keep your work open.</span>
+              </p>
+              <div class="row" data-actions hidden>
+                <button type="button" class="c-btn c-btn--primary" aria-controls="opening">
+                  Retry
+                </button>
+              </div>
+            </div>
+            <div id="elsewhere" class="stack" data-stage>
+              <h3 tabindex="-1">Check the new window or tab</h3>
+              <p class="hint">
+                <span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
                 ><span
-                  >No browser was connected. Ask again for a new comparison code. Keep your work
-                  open.</span
+                  >If Keiko opened in another browser or profile, continue there. This tab is still
+                  disconnected.</span
                 >
               </p>
               <div class="row" data-actions hidden>
-                <button type="button" class="c-btn c-btn--primary" aria-controls="renew">
-                  Request approval</button
-                ><button type="button" class="c-btn" aria-controls="request">Cancel example</button>
-              </div>
-            </div>
-            <div id="renew" class="stack" data-stage>
-              <h3 tabindex="-1">Compare the new code</h3>
-              <p>
-                Find the new request in <strong>Settings → Security → Browser approvals</strong> in
-                the connected browser.
-              </p>
-              <div class="compact-stack ruled">
-                <span class="key">New sample comparison code</span
-                ><strong class="mono">DEMO B</strong>
-              </div>
-              <p class="hint">
-                <span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
-                ><span>If the codes differ, leave the request unapproved.</span>
-              </p>
-              <div class="row" data-actions hidden>
-                <button type="button" class="c-btn c-btn--primary" aria-controls="connected">
-                  Show matching approval</button
-                ><button type="button" class="c-btn" aria-controls="request">Cancel example</button>
+                <button type="button" class="c-btn c-btn--primary" aria-controls="opening">
+                  Retry
+                </button>
               </div>
             </div>
             <div id="connected" class="stack" data-stage>
               <h3 tabindex="-1">Browser connected</h3>
               <p class="hint ok">
                 <span class="mark" data-licon="success" data-size="18" aria-hidden="true"></span
-                ><span>In this example, the connection lasts for the current session.</span>
+                ><span
+                  >Keiko verified the session in this profile. You can continue in the
+                  workspace.</span
+                >
               </p>
               <div class="row" data-actions hidden>
-                <button type="button" class="c-btn" aria-controls="request">Start again</button>
+                <button type="button" class="c-btn" aria-controls="restarted">Show restart</button>
+                <button type="button" class="c-btn" aria-controls="unconnected">Start again</button>
+              </div>
+            </div>
+            <div id="restarted" class="stack" data-stage>
+              <h3 tabindex="-1">Keiko was restarted</h3>
+              <p class="hint">
+                <span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
+                ><span>Connect this browser again. Your chat and draft are kept.</span>
+              </p>
+              <div class="row" data-actions hidden>
+                <button type="button" class="c-btn c-btn--primary" aria-controls="opening">
+                  Connect browser
+                </button>
               </div>
             </div>
           </div>
           <div class="compact-stack journey-notes">
             <p>
-              <strong>Review the request</strong> Use the connected browser to review a second
-              browser’s request. State which installation and session the decision affects.
+              <strong>Start locally</strong> The launcher normally connects the browser. Offer one
+              action if the workspace opens without a session. This example opens no windows.
             </p>
             <p>
-              <strong>Protect the session</strong> Never approve automatically. Keep real pairing
-              data out of examples.
+              <strong>Wait for confirmation</strong> A new window can belong to a different profile.
+              Only show the workspace once Keiko verifies this profile. Retry a failed check before
+              offering a new launch.
             </p>
             <p>
-              <strong>Keyboard and screen reader</strong> Label the code as text. Focus the expiry
-              heading once. Tab reaches Request approval. Preserve drafts across reconnection.
+              <strong>After a restart</strong> Explain a restart only when it is confirmed. A
+              remembered browser can reconnect automatically. Preserve unsent work.
+            </p>
+            <p>
+              <strong>Keyboard and screen reader</strong> Announce the result once. Keep Retry
+              reachable by Tab and return to the draft after reconnection.
             </p>
             <a href="guide.html#start">First launch and connection</a>
           </div>

@@ -261,29 +261,25 @@
           <div class="stack">
             <figure
               class="box compact-stack"
-              data-empty="Open Keiko on this device to start pairing."
-              data-loading="Waiting for confirmation on this device…"
+              data-empty="Choose Connect browser to open Keiko on this device."
+              data-loading="Waiting for this browser to connect…"
               data-ready="This browser is connected."
-              data-failed="Pairing failed. Open Keiko again to request a new connection."
-              data-unavailable="The invitation expired. Start again in the desktop app."
+              data-failed="Keiko could not connect this browser. Retry or reopen Keiko from its launcher."
+              data-unavailable="Keiko opened a new window or tab. If it opened in another browser or profile, continue there."
             >
               <figcaption class="row apart"><strong>Connect this browser</strong></figcaption>
               <div data-result class="compact-stack">
                 <div data-states="ready" class="compact-stack">
-                  <ol>
-                    <li>Open the desktop app</li>
-                    <li>Confirm this browser</li>
-                  </ol>
-                  <span class="key">Next · Choose a workspace</span>
+                  <span>Session verified in this profile</span>
                 </div>
                 <div data-states="loading" class="compact-stack" hidden>
-                  <span>Desktop confirmation requested</span>
+                  <span>Connecting…</span>
                 </div>
                 <div data-states="failed" class="compact-stack" hidden>
-                  <span>Request ended · Browser disconnected</span>
+                  <span>Keep unsaved work open</span>
                 </div>
                 <div data-states="unavailable" class="compact-stack" hidden>
-                  <span>Previous invitation · Expired</span>
+                  <span>This tab is still disconnected</span>
                 </div>
               </div>
             </figure>
@@ -314,15 +310,17 @@
               </p>
             </div>
             <div class="compact-stack">
-              <h3>Browser approval and install</h3>
+              <h3>Browser connection and install</h3>
               <p>
-                Identify the request, installation and consequence. Offer explicit accept and
-                refuse. On expiry, tell the user to reopen from the launcher. Do not equate approval
-                with lasting trust. Keep install optional and separate from connection errors.
+                Offer <a href="flows.html#auth">Connect browser</a> when a browser has no session.
+                The trusted launcher opens a window. Wait for Keiko to verify the session in this
+                profile. After a confirmed restart, keep the draft and reconnect if needed. Keep
+                installation optional and separate from connection errors.
               </p>
               <p>
-                <strong>Access</strong> · Focus the question, then the safe choice. Retain the
-                decline outcome in text and restore focus.
+                <strong>Access</strong> · Disable repeated launches while connecting. Announce a
+                failure once. Make Retry keyboard accessible and explain where to continue if
+                another browser received the connection.
               </p>
             </div>
             <div class="compact-stack">

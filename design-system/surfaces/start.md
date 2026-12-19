@@ -1,11 +1,11 @@
 # Launch, pairing and recovery
 
-The sign-in study misses the local browser handoff, first paint, browser approval and chunk failure.
+The original sign-in study missed the local browser handoff, first paint, browser connection and chunk failure.
 
 [Usage, cautions and accessibility](../guide.html#start) · [Shared states](../controls.html#matrix) · [Tokens](../tokens.html) · [Source index](../inventory/start.txt)
 
 - Launch and boot
-- Browser approval and install
+- [Browser connection](../flows.html#auth) and install. The desktop notice uses the trusted launcher. The source inventory includes a legacy dialog that the notice does not open.
 - Shell boundary and dynamic chunks
 
 ## Migration package 1
