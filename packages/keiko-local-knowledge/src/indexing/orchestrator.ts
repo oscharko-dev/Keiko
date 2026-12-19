@@ -177,12 +177,15 @@ function cancellationRequested(state: RunState): boolean {
 
 // ─── Bounded options ──────────────────────────────────────────────────────────
 function clampBatchSize(raw: number | undefined): number {
-  const v = raw ?? DEFAULT_INDEXING_BATCH_SIZE;
+  // NaN would make every slice empty and the batch loop never advance; a non-finite value falls
+  // back to the default.
+  const v = raw !== undefined && Number.isFinite(raw) ? raw : DEFAULT_INDEXING_BATCH_SIZE;
   return Math.max(1, Math.min(DEFAULT_INDEXING_BATCH_SIZE, Math.floor(v)));
 }
 
 function clampConcurrency(raw: number | undefined): number {
-  const v = raw ?? DEFAULT_INDEXING_CONCURRENCY;
+  // NaN would make the worker pool size NaN; a non-finite value falls back to the default.
+  const v = raw !== undefined && Number.isFinite(raw) ? raw : DEFAULT_INDEXING_CONCURRENCY;
   return Math.max(1, Math.min(DEFAULT_INDEXING_CONCURRENCY, Math.floor(v)));
 }
 

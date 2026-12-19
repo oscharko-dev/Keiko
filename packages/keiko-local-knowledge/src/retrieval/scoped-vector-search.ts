@@ -1257,14 +1257,19 @@ function selectiveExactRanking(text: string, coverageOf: CoverageOf): LexicalRan
  * as a source name in a long question does ("as reported by TechCrunch"). Ordering its hits by the
  * share of the question they hold filled the lane with the passages most like the question and
  * pushed the dense lane's answer out of the top ranks (#4882). Such hits rank as in 1.5.18:
- * shortest first, with full weight, and leave the rest of the question to the dense lane.
+ * shortest first, with full weight, and leave the rest of the question to the dense lane. A hit
+ * that holds no other part of the question gets no weight and enters fusion only through the
+ * dense lane (CodeRabbit on #4898).
  */
 function unselectiveExactRanking(text: string, coverageOf: CoverageOf): LexicalRanking {
+  // A hit that holds no other part of the question keeps zero weight, so it never displaces a
+  // passage the OR fallback recovered for the rest of the question.
+  const weight = coverageOf(text).coverage > 0 ? 1 : 0;
   return {
     bm25Score: text.length / 1_000_000,
-    coverage: 1,
-    heldShare: 1,
-    holdsQuestion: coverageOf(text).coverage > 0,
+    coverage: weight,
+    heldShare: weight,
+    holdsQuestion: weight > 0,
   };
 }
 
@@ -1317,20 +1322,19 @@ function hasExactBoundaries(value: string, start: number, term: string): boolean
   );
 }
 
-function boundaryExactMatchCount(exactText: string, exactTerms: readonly string[]): number {
-  const haystack = normaliseForSearch(exactText);
-  let count = 0;
-  for (const term of exactTerms) {
-    let offset = haystack.indexOf(term);
-    while (offset >= 0) {
-      if (hasExactBoundaries(haystack, offset, term)) {
-        count += 1;
-        break;
-      }
-      offset = haystack.indexOf(term, offset + 1);
-    }
+function holdsExactTerm(haystack: string, term: string): boolean {
+  let offset = haystack.indexOf(term);
+  while (offset >= 0) {
+    if (hasExactBoundaries(haystack, offset, term)) return true;
+    offset = haystack.indexOf(term, offset + 1);
   }
-  return count;
+  return false;
+}
+
+/** The exact terms a passage holds on word boundaries; substring-only matches do not count. */
+function boundaryExactMatches(exactText: string, exactTerms: readonly string[]): readonly string[] {
+  const haystack = normaliseForSearch(exactText);
+  return exactTerms.filter((term) => holdsExactTerm(haystack, term));
 }
 
 function readExactLexicalCandidatesForCapsule(
@@ -1356,15 +1360,20 @@ function readExactLexicalCandidatesForCapsule(
       ...exactParams,
     }) as unknown as readonly ExactLexicalIndexCandidateRow[];
   const held = rows
-    .map((row) => ({ row, matchCount: boundaryExactMatchCount(row.exact_text, exactTerms) }))
-    .filter(({ matchCount }) => matchCount > 0);
+    .map((row) => ({ row, terms: boundaryExactMatches(row.exact_text, exactTerms) }))
+    .filter(({ terms }) => terms.length > 0);
+  // Selectivity is judged on the lane as a whole: the lane carries `limit` passages, and when the
+  // question's exact terms together fill it, none of them separates the answer from the rest.
+  // Judging each term on its own let a rare term in a question with a common source name order
+  // its hits by question share again, which lost 2 of the 16 MultiHop questions
+  // that regressed against 1.5.18 on a local proxy (#4882).
   const rank = held.length > limit ? unselectiveExactRanking : selectiveExactRanking;
   return held
-    .map(({ row, matchCount }): LexicalCandidate => ({
+    .map(({ row, terms }): LexicalCandidate => ({
       chunkId: row.chunk_id,
       capsuleId: row.capsule_id as KnowledgeCapsuleId,
       ...rank(row.exact_text, coverageOf),
-      lexicalPriority: matchCount,
+      lexicalPriority: terms.length,
       // Overwritten by `collectLexicalCandidatesPass` with the actual per-pass fallback status.
       viaOrFallback: false,
     }))
