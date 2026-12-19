@@ -81,7 +81,7 @@ const ROWS: readonly Row[] = [
     names: [SETTINGS_WINDOW, MODELS_TAB],
   },
   {
-    source: "core",
+    source: "optional",
     key: "gatewaySetup.unusable.unverifiedChat",
     names: [SETTINGS_WINDOW, MODELS_TAB],
   },
