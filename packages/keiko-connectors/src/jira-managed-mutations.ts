@@ -163,6 +163,7 @@ import { executeJiraWorklogDelete, isJiraWorklogDelete } from "./jira-managed-wo
 import {
   JIRA_ATTACHMENTS_UNAVAILABLE_MESSAGE,
   JIRA_EXISTING_LINKS_MISSING_MESSAGE,
+  JIRA_EXISTING_LINKS_UNCONFIRMED_MESSAGE,
   isSafeAtlassianIdentifier,
   jiraOperationInReleaseScope,
   sanitizeJiraMutationFailureDetail,
@@ -1421,7 +1422,7 @@ async function attachFile(
 
 function linkReadMessage(unconfirmed: boolean): string {
   return unconfirmed
-    ? "Jira could not confirm the links on this issue. Retry the read before changing any links."
+    ? JIRA_EXISTING_LINKS_UNCONFIRMED_MESSAGE
     : JIRA_EXISTING_LINKS_MISSING_MESSAGE;
 }
 function linkReadMatches(current: JiraIssueReadback, id: string | undefined): boolean {

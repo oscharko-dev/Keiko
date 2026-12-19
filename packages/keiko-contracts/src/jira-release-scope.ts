@@ -22,6 +22,10 @@ export const JIRA_ATTACHMENTS_UNAVAILABLE_MESSAGE =
 export const JIRA_EXISTING_LINKS_MISSING_MESSAGE =
   "This issue already exists from this draft, but not every requested link is on it. Nothing was sent again; add only the missing links with jira.edit.";
 
+/** Model guidance when a draft cannot verify the links. The card localizes this message. */
+export const JIRA_EXISTING_LINKS_UNCONFIRMED_MESSAGE =
+  "Jira could not confirm the links on this issue. Retry the read before changing any links.";
+
 /** Whether the operation is part of the Release 1 scope: false only for a switched-off attachment. */
 export function jiraOperationInReleaseScope(operation: string): boolean {
   return (

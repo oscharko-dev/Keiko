@@ -2,7 +2,10 @@ import { render, screen } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it } from "vitest";
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
-import { JIRA_EXISTING_LINKS_MISSING_MESSAGE } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import {
+  JIRA_EXISTING_LINKS_MISSING_MESSAGE,
+  JIRA_EXISTING_LINKS_UNCONFIRMED_MESSAGE,
+} from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { JiraChatTools } from "./JiraChatTools";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
@@ -131,7 +134,7 @@ describe("a refusal of Keiko's own field check names the field, never a paramete
 // #4357: a draft item that already exists without every requested link tells the person what to do,
 // not the model's instruction to call jira.edit.
 describe("an existing draft item that lacks a requested link", () => {
-  function row(unconfirmed = false): ChatToolExchange {
+  function row(unconfirmed = false, refusal = false): ChatToolExchange {
     const base = refused("jira_draft", "required-field", undefined);
     const result = base.result as NonNullable<ChatToolExchange["result"]>;
     return {
@@ -150,7 +153,13 @@ describe("an existing draft item that lacks a requested link", () => {
                 ? {
                     linksUnconfirmed: true,
                     issueKey: "SYN-1",
-                    messages: ["Retry the read before changing any links."],
+                    messages: [
+                      JIRA_EXISTING_LINKS_UNCONFIRMED_MESSAGE,
+                      ...(refusal ? ["Jira refused the requested change."] : []),
+                    ],
+                    ...(refusal
+                      ? { fieldErrors: [{ fieldId: "summary", message: "Summary is required." }] }
+                      : {}),
                   }
                 : { messages: [JIRA_EXISTING_LINKS_MISSING_MESSAGE] }),
             },
@@ -177,6 +186,12 @@ describe("an existing draft item that lacks a requested link", () => {
       expect(await axe(container)).toHaveNoViolations();
     },
   );
+  it("preserves Jira's message and field error alongside an unconfirmed link read", async () => {
+    const container = await show(row(true, true), "en");
+    expect(container.textContent).toContain("Jira refused the requested change.");
+    expect(container.textContent).toContain("Summary is required.");
+    expect(container.textContent).not.toContain("Retry the read");
+  });
   it("says it in English without the model's text", async () => {
     await show(row(), "en");
     expect(
