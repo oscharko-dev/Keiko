@@ -1840,7 +1840,9 @@ work. A confirmed missing link requires repair. An unreadable link list leaves u
 dependents pending until a retry. The verified issue remains visible in both link cases.
 Incomplete verification returns an error even when every write already settled. Other unresolved
 items (`failed`, `uncertain`, `skipped`, `pending`) also make the call an error.
-A successful draft that wrote nothing reports `not-dispatched`. An unsent item with a
+A successful draft with only existing or excluded items reports `not-dispatched`. A successful
+replay retains the historical `created` state of a settled creation and reports `succeeded` even
+when that replay writes nothing. An unsent item with a
 missing dependency key is skipped unless it is waiting for a retry. An item whose outcome is uncertain stops the draft, because the journal admits no further
 write in that turn, while an item Jira refused with its own error document is `failed` with the
 field errors and the independent items go on. Coding runs do not offer `jira.draft`.
