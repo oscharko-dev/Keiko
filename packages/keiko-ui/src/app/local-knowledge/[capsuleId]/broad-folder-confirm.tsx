@@ -12,6 +12,8 @@ import { Icons } from "@/app/components/desktop/Icons";
 import type { I18nTranslate } from "../local-knowledge-i18n";
 import podRowStyles from "../pod-row.module.css";
 
+const FolderIcon = Icons.folder;
+
 /** The last segment of a folder path, as the person knows it from the dialog. */
 function folderNameOf(path: string): string {
   // A plain scan, not a trailing-separator regex: linear on any input.
@@ -75,7 +77,7 @@ function BroadFolderQuestion(
   return (
     <section className={podRowStyles.cmpMsg} aria-label={title} data-docs-wide="true">
       <span className={podRowStyles.cmpMsgIcon} aria-hidden="true">
-        <Icons.folder size={16} />
+        <FolderIcon size={16} />
       </span>
       <div className={podRowStyles.cmpMsgBody}>
         <p className={podRowStyles.cmpMsgTitle}>{title}</p>
