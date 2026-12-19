@@ -2403,6 +2403,54 @@ describe("searchVectorsForScope — citation fields", () => {
     );
   });
 
+  // CodeRabbit on #4898: exact-phrase hits that hold nothing else of the question keep zero weight
+  // even when more of them exist than the keyword lane carries, so they never push the passage the
+  // OR fallback recovered out of the lane when the dense lane is down.
+  it("still recovers through OR fallback when more non-covering exact hits exist than the lane carries", async () => {
+    const { store } = getFixture();
+    const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
+    for (let i = 0; i < 45; i += 1) {
+      await seedCapsuleWithVectors(store, {
+        capsuleId: "cap-phrase-many",
+        sourceId: "src-phrase-many",
+        documentId: `doc-phrase-${String(i)}`,
+        text: `Flowers grow in the garden, bed ${String(i)}.`,
+        skipCapsule: i > 0,
+        skipSource: i > 0,
+        unitId: `unit-phrase-${String(i)}`,
+        contentHash: i.toString(16).padStart(64, "0"),
+        chunkingOptions: flat,
+      });
+    }
+    const procedure = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-phrase-many",
+      sourceId: "src-phrase-many",
+      documentId: "doc-procedure",
+      text: "The rollout procedure starts on Monday.",
+      skipCapsule: true,
+      skipSource: true,
+      unitId: "unit-procedure",
+      contentHash: "f".repeat(64),
+      chunkingOptions: flat,
+    });
+    const failing = scriptedAdapter({
+      responder: (): OpenAIEmbeddingOutcome => ({ ok: false, kind: "rate-limited" }),
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      failing,
+      { capsuleIds: ["cap-phrase-many" as KnowledgeCapsuleId] },
+      '"in the" rollout zebra',
+      { topK: 3 },
+    );
+
+    expect(outcome.diagnostics.lexicalCandidateBudget).toBeLessThan(45);
+    expect(outcome.references.map((ref) => String(ref.chunkId))).toContain(
+      String(procedure.chunkIds[0]),
+    );
+  });
+
   it("keeps weak OR fallback overlap from overriding dense rank order", async () => {
     const { store } = getFixture();
     const target = await seedCapsuleWithVectors(store, {
@@ -2736,6 +2784,210 @@ describe("searchVectorsForScope — citation fields", () => {
       "doc-long",
       "doc-short",
     ]);
+  });
+
+  // #4882: exact-term passages whose coverage saturates tied on every ranking key, so the order
+  // fell through to the chunk id, which begins with the document path. Passages of whichever
+  // document sorted first took the top keyword ranks, ahead of the passage that holds the most of
+  // the question.
+  it("orders exact-term passages of equal coverage by how much of the question they hold, never by their document name", async () => {
+    const { store } = getFixture();
+    const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
+    const seed = async (documentId: string, text: string, first = false): Promise<void> => {
+      await seedCapsuleWithVectors(store, {
+        capsuleId: "cap-tie",
+        sourceId: "src-tie",
+        documentId,
+        text,
+        chunkingOptions: flat,
+        skipCapsule: !first,
+        skipSource: !first,
+        unitId: `unit-${documentId}`,
+        contentHash: documentId.padEnd(64, "0"),
+      });
+    };
+    await seed("doc-a-1", "ACME-7 Zentrion memo", true);
+    await seed("doc-a-2", "ACME-7 Zentrion memo follow-up");
+    await seed("doc-a-3", "ACME-7 Zentrion memo archive");
+    await seed(
+      "doc-z",
+      "ACME-7 Zentrion rideshare safety review: the quarterly report covers drivers, background " +
+        "checks, insurance terms, regional pricing, customer support and the incident log.",
+    );
+    // Short passages full of the question's common words fill the keyword lane's candidate
+    // limit, so the answer passage enters the keyword lane only through its identifier.
+    for (let i = 0; i < 120; i += 1) {
+      await seed(
+        `doc-m-${String(i).padStart(3, "0")}`,
+        `rideshare safety criticized rideshare safety ${String(i)}`,
+      );
+    }
+    const adapter = scriptedAdapter({
+      responder: (req): OpenAIEmbeddingOutcome =>
+        isEmbeddingCapabilityProbe(req.input)
+          ? {
+              ok: true,
+              value: {
+                vector: deterministicVector(req.input, DEFAULT_EMBEDDING.vectorDimensions),
+                modelId: req.modelId,
+              },
+            }
+          : { ok: false, kind: "transport" },
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: ["cap-tie" as KnowledgeCapsuleId] },
+      "ACME-7 Zentrion rideshare safety criticized",
+      { topK: 4 },
+    );
+
+    expect(outcome.diagnostics.mode).toBe("lexical-degraded");
+    expect(outcome.references[0]?.citation.documentId).toBe("doc-z");
+  });
+
+  // #4882: a source name in a long question ("as reported by TechCrunch") is an exact term that
+  // more passages hold than the keyword lane can carry. Ordering its hits by the share of the
+  // question they held filled the lane with the passages most like the question, and their
+  // combined dense and keyword credit pushed the dense lane's answer, which never names the
+  // source, out of the top ranks (MultiHop inference questions, 1.5.18 99.0 % vs 97.8 %).
+  it("keeps the dense answer in the top ranks when the question's exact term is held by more passages than the keyword lane carries", async () => {
+    const { store } = getFixture();
+    const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
+    const pod = { capsuleId: "cap-source-name", sourceId: "src-source-name" };
+    const seed = async (documentId: string, text: string, index: number): Promise<string> => {
+      const seeded = await seedCapsuleWithVectors(store, {
+        ...pod,
+        documentId,
+        text,
+        skipCapsule: index > 0,
+        skipSource: index > 0,
+        unitId: `unit-${documentId}`,
+        contentHash: index.toString(16).padStart(64, "0"),
+        chunkingOptions: flat,
+      });
+      const chunk = seeded.chunkIds[0];
+      if (chunk === undefined) throw new Error("expected a seeded chunk");
+      return chunk;
+    };
+    const answer = await seed(
+      "doc-answer",
+      "Google faces a class action over search deals that siphon publisher revenue.",
+      0,
+    );
+    const lookalikes: string[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      lookalikes.push(
+        await seed(
+          `doc-lookalike-${String(i)}`,
+          `TechCrunch reports that the company was sued by news publishers over search engine deals, anticompetitive conduct and lost revenue, part ${String(i)} of the coverage.`,
+          i + 1,
+        ),
+      );
+    }
+    const mentions: string[] = [];
+    for (let i = 0; i < 50; i += 1) {
+      mentions.push(await seed(`doc-mention-${String(i)}`, `TechCrunch note ${String(i)}.`, i + 4));
+    }
+    const fillers: string[] = [];
+    for (let i = 0; i < 40; i += 1) {
+      fillers.push(
+        await seed(`doc-filler-${String(i)}`, `Unrelated filler passage ${String(i)}.`, i + 54),
+      );
+    }
+    const capsuleId = pod.capsuleId as KnowledgeCapsuleId;
+    setChunkVector(store, capsuleId, answer, vectorBlob(1, 0));
+    lookalikes.forEach((chunk, i) => {
+      const x = 0.99 - i * 0.01;
+      setChunkVector(store, capsuleId, chunk, vectorBlob(x, Math.sqrt(1 - x * x)));
+    });
+    fillers.forEach((chunk, i) => {
+      const x = 0.6 - i * 0.005;
+      setChunkVector(store, capsuleId, chunk, vectorBlob(x, Math.sqrt(1 - x * x)));
+    });
+    mentions.forEach((chunk) => {
+      setChunkVector(store, capsuleId, chunk, vectorBlob(-1, 0));
+    });
+    const adapter = scriptedAdapter({
+      responder: (request): OpenAIEmbeddingOutcome =>
+        fixedQueryVectorOutcome(request, new Float32Array(vectorBlob(1, 0).buffer)),
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: [capsuleId] },
+      "Which company, as reported by TechCrunch, was sued by news publishers over search engine deals and anticompetitive conduct that cost them revenue?",
+      { topK: 3 },
+    );
+
+    expect(outcome.diagnostics.strategy).toBe("exact");
+    // The 53 passages holding "TechCrunch" overflow the keyword lane, or the test proves nothing.
+    expect(outcome.diagnostics.lexicalCandidateBudget).toBeLessThan(53);
+    expect(outcome.references.map((reference) => reference.citation.documentId)).toContain(
+      "doc-answer",
+    );
+  });
+
+  // #4882: passages that resemble the question rank high in both lanes and collect credit twice.
+  // They must not bury the dense lane's runner-up, an answer that shares no word with the question.
+  it("keeps a dense leader that shares no keyword with the question above its fused floor", async () => {
+    const { store } = getFixture();
+    const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
+    const pod = { capsuleId: "cap-dense-floor", sourceId: "src-dense-floor" };
+    let index = 0;
+    const seed = async (documentId: string, text: string): Promise<string> => {
+      const seeded = await seedCapsuleWithVectors(store, {
+        ...pod,
+        documentId,
+        text,
+        skipCapsule: index > 0,
+        skipSource: index > 0,
+        unitId: `unit-${documentId}`,
+        contentHash: index.toString(16).padStart(64, "0"),
+        chunkingOptions: flat,
+      });
+      index += 1;
+      const chunk = seeded.chunkIds[0];
+      if (chunk === undefined) throw new Error("expected a seeded chunk");
+      return chunk;
+    };
+    const answer = await seed("doc-answer", "Google faces a class action that cites lost income.");
+    const lookalikes: string[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      lookalikes.push(
+        await seed(
+          `doc-lookalike-${String(i)}`,
+          `Which company was sued by news publishers over search engine deals, part ${String(i)}.`,
+        ),
+      );
+    }
+    const capsuleId = pod.capsuleId as KnowledgeCapsuleId;
+    // Dense order: lookalike 0, the answer, then the other lookalikes.
+    lookalikes.forEach((chunk, i) => {
+      const x = i === 0 ? 0.999 : 0.97 - i * 0.01;
+      setChunkVector(store, capsuleId, chunk, vectorBlob(x, Math.sqrt(1 - x * x)));
+    });
+    setChunkVector(store, capsuleId, answer, vectorBlob(0.98, Math.sqrt(1 - 0.98 * 0.98)));
+    const adapter = scriptedAdapter({
+      responder: (request): OpenAIEmbeddingOutcome =>
+        fixedQueryVectorOutcome(request, new Float32Array(vectorBlob(1, 0).buffer)),
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: [capsuleId] },
+      "Which company was sued by news publishers over search engine deals?",
+      { topK: 5 },
+    );
+
+    expect(outcome.diagnostics.denseLeaderLiftCount).toBeGreaterThan(0);
+    const documentIds = outcome.references.map((reference) => reference.citation.documentId);
+    // Dense rank 2 sits no lower than fused position 4, and the first position is untouched.
+    expect(documentIds.indexOf("doc-answer")).toBeGreaterThan(0);
+    expect(documentIds.indexOf("doc-answer")).toBeLessThanOrEqual(3);
   });
 
   it("does not discount a strict lexical match when a different chained-question leg needed the OR fallback", async () => {

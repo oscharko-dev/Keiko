@@ -312,12 +312,24 @@ export interface LexicalCoverageWeights {
   readonly absent: number;
 }
 
-export function lexicalGroupCoverage(
+/**
+ * How a passage's text matches the question's term groups. `coverage` is the share that ranks the
+ * passage (see `lexicalGroupCoverage`); it saturates at 1 once the passage holds an identifying
+ * amount of the question. `heldShare` is the plain share of the question's weight the passage
+ * holds, which never saturates: it orders passages of equal coverage by how much of the question
+ * each holds (#4882), so a tie is never settled by where a passage happens to be stored.
+ */
+export interface LexicalGroupMatch {
+  readonly coverage: number;
+  readonly heldShare: number;
+}
+
+export function lexicalGroupMatch(
   text: string,
   groups: readonly LexicalQueryTermGroup[],
   weights?: LexicalCoverageWeights,
-): number {
-  if (groups.length === 0) return 1;
+): LexicalGroupMatch {
+  if (groups.length === 0) return { coverage: 1, heldShare: 1 };
   const terms = new Set([...indexTermsForText(text), ...ftsTokens(text)].map(ftsCaseFold));
   let matchedGroups = 0;
   let matchedWeight = 0;
@@ -330,11 +342,20 @@ export function lexicalGroupCoverage(
     matchedWeight += weight;
   });
   const share = matchedGroups / groups.length;
-  if (weights === undefined || totalWeight <= 0) return share;
+  if (weights === undefined || totalWeight <= 0) return { coverage: share, heldShare: share };
+  const heldShare = matchedWeight / totalWeight;
   const expressible = Math.max(0, 1 - weights.absent / totalWeight);
   const identified =
     weights.identifying > 0 ? Math.min(1, matchedWeight / weights.identifying) * expressible : 0;
-  return Math.max(share, matchedWeight / totalWeight, identified);
+  return { coverage: Math.max(share, heldShare, identified), heldShare };
+}
+
+export function lexicalGroupCoverage(
+  text: string,
+  groups: readonly LexicalQueryTermGroup[],
+  weights?: LexicalCoverageWeights,
+): number {
+  return lexicalGroupMatch(text, groups, weights).coverage;
 }
 
 /**

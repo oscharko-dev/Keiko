@@ -177,12 +177,15 @@ function cancellationRequested(state: RunState): boolean {
 
 // ─── Bounded options ──────────────────────────────────────────────────────────
 function clampBatchSize(raw: number | undefined): number {
-  const v = raw ?? DEFAULT_INDEXING_BATCH_SIZE;
+  // NaN would make every slice empty and the batch loop never advance; a non-finite value falls
+  // back to the default.
+  const v = raw !== undefined && Number.isFinite(raw) ? raw : DEFAULT_INDEXING_BATCH_SIZE;
   return Math.max(1, Math.min(DEFAULT_INDEXING_BATCH_SIZE, Math.floor(v)));
 }
 
 function clampConcurrency(raw: number | undefined): number {
-  const v = raw ?? DEFAULT_INDEXING_CONCURRENCY;
+  // NaN would make the worker pool size NaN; a non-finite value falls back to the default.
+  const v = raw !== undefined && Number.isFinite(raw) ? raw : DEFAULT_INDEXING_CONCURRENCY;
   return Math.max(1, Math.min(DEFAULT_INDEXING_CONCURRENCY, Math.floor(v)));
 }
 
@@ -285,6 +288,10 @@ interface RunState {
   // intervening success is outage evidence; deterministic failures (parse errors, unsupported
   // formats) and skips say nothing about the gateway and leave the count untouched.
   consecutiveTransientEmbedFailures: number;
+  // Whether the gateway answered the last embedding call. Only then does a window fill every
+  // concurrency slot (#4780): a run starts, and continues after an unanswered call, with one
+  // request at a time, so a dead gateway sees no more calls than the breaker allows.
+  gatewayAnswering: boolean;
   // At most one capsule-level truncation warning per run (multiple LIMIT_REACHED frames can
   // surface from one truncated walk).
   discoveryLimitWarningPersisted: boolean;
@@ -953,15 +960,6 @@ function resolveChunkSourceText(
 }
 
 // ─── Batch boundaries ─────────────────────────────────────────────────────────
-function sliceIntoBatches<T>(items: readonly T[], batchSize: number): readonly (readonly T[])[] {
-  if (items.length === 0) return [];
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += batchSize) {
-    out.push(items.slice(i, i + batchSize));
-  }
-  return out;
-}
-
 // ─── Per-document embedding step ──────────────────────────────────────────────
 interface EmbedDocumentResult {
   readonly vectorCount: number;
@@ -1035,11 +1033,12 @@ async function embedOneChunkBatch(
   documentId: DocumentId | undefined,
   batch: readonly ChunkToEmbed[],
 ): Promise<EmbedBatchResult> {
-  return embedChunkBatch(batch, {
+  const result = await embedChunkBatch(batch, {
     adapter: state.options.embeddingAdapter,
     store: state.options.store,
     pinnedIdentity: state.capsule.embeddingModelIdentity,
     concurrency: state.concurrency,
+    maxItemsPerRequest: state.batchSize,
     ...(state.options.signal !== undefined ? { signal: state.options.signal } : {}),
     ...(state.options.embedRetry !== undefined ? { retry: state.options.embedRetry } : {}),
     now: state.now,
@@ -1058,18 +1057,36 @@ async function embedOneChunkBatch(
         }
       : {}),
   });
+  noteGatewayAnswer(state, result);
+  return result;
+}
+
+// Every embedding call routes through `embedOneChunkBatch`, so this is the one place that decides
+// whether the next window may fill every concurrency slot.
+function noteGatewayAnswer(state: RunState, result: EmbedBatchResult): void {
+  if (result.vectors.length > 0) {
+    state.gatewayAnswering = true;
+    return;
+  }
+  const evidential = result.errors.filter((error) => error.code !== "CANCELLED");
+  if (evidential.length > 0 && evidential.every((error) => error.transient === true)) {
+    state.gatewayAnswering = false;
+  }
 }
 
 async function embedChunkBatches(
   state: RunState,
   documentId: DocumentId,
-  batches: readonly (readonly ChunkToEmbed[])[],
+  chunks: readonly ChunkToEmbed[],
 ): Promise<EmbedDocumentResult> {
   const errors: IndexingJobError[] = [];
   let vectorCount = 0;
   let lastChunkId: ChunkId | null = null;
-  for (const batch of batches) {
+  // Each window is sized when it starts, so a document fills every slot once the gateway answers.
+  for (let offset = 0; offset < chunks.length;) {
     if (cancellationRequested(state)) break;
+    const batch = chunks.slice(offset, offset + embeddingWindow(state));
+    offset += batch.length;
     const result = await embedOneChunkBatch(state, documentId, batch);
     vectorCount += result.vectors.length;
     errors.push(...result.errors);
@@ -1100,9 +1117,10 @@ async function embedDocumentChunks(
   chunks: readonly ChunkToEmbed[],
   flush?: EmbeddingFlushInfo,
 ): Promise<EmbedDocumentResult> {
-  const batches = sliceIntoBatches(chunks, state.batchSize);
-  logEmbeddingStarted(state, documentId, chunks.length, batches.length, flush);
-  return embedChunkBatches(state, documentId, batches);
+  // The planned request count, as on the bounded path; the requests go out in windows.
+  const plannedRequests = Math.ceil(chunks.length / state.batchSize);
+  logEmbeddingStarted(state, documentId, chunks.length, plannedRequests, flush);
+  return embedChunkBatches(state, documentId, chunks);
 }
 
 // The flush plan for one document: how many chunks became how many batches at which cap. It is
@@ -1144,8 +1162,8 @@ async function prepareDocumentEmbedding(
 
 // ─── Cross-document embedding flushes (#4780) ─────────────────────────────────
 // A source of many short documents used to send one embedding call per document. Chunked
-// documents now wait in `state.pendingEmbedding` until `batchSize` chunks are pending, the source
-// ends, or another lane needs the gateway; one call then embeds them together. Discovery order is
+// documents now wait in `state.pendingEmbedding` until one embedding window of chunks is pending,
+// the source ends, or another lane needs the gateway; one call then embeds them together. Discovery order is
 // kept, each document is still finalized on its own (events, counters, snapshot restore), and a
 // document whose shared flush failed deterministically is retried alone, so it fails alone.
 interface PendingEmbeddingDocument {
@@ -1160,6 +1178,13 @@ const NO_CHUNKS_EMBEDDED: EmbedDocumentResult = Object.freeze({
   lastChunkId: null,
 });
 
+// How many chunks one embedding call hands the batcher: a full request for every in-flight slot.
+// The batcher splits it into requests of at most `batchSize` and keeps `concurrency` of them in
+// flight. A window of one request left every slot but one idle (#4780).
+function embeddingWindow(state: RunState): number {
+  return state.batchSize * (state.gatewayAnswering ? state.concurrency : 1);
+}
+
 function pendingChunkCount(state: RunState): number {
   return state.pendingEmbedding.reduce((count, entry) => count + entry.chunks.length, 0);
 }
@@ -1168,25 +1193,22 @@ function isPendingEmbedding(state: RunState, documentId: DocumentId): boolean {
   return state.pendingEmbedding.some((entry) => entry.documentId === documentId);
 }
 
-/** Greedy groups of whole documents up to `batchSize` chunks; a larger document stays alone. */
-function flushGroups(
+/**
+ * The leading group of whole documents up to `windowSize` chunks; a larger document stays alone.
+ * It is taken one group at a time, so each group is sized by the window when it starts (#4780).
+ */
+function nextFlushGroup(
   pending: readonly PendingEmbeddingDocument[],
-  batchSize: number,
-): readonly (readonly PendingEmbeddingDocument[])[] {
-  const groups: PendingEmbeddingDocument[][] = [];
-  let current: PendingEmbeddingDocument[] = [];
+  windowSize: number,
+): readonly PendingEmbeddingDocument[] {
   let count = 0;
+  let size = 0;
   for (const entry of pending) {
-    if (current.length > 0 && count + entry.chunks.length > batchSize) {
-      groups.push(current);
-      current = [];
-      count = 0;
-    }
-    current.push(entry);
+    if (size > 0 && count + entry.chunks.length > windowSize) break;
     count += entry.chunks.length;
+    size += 1;
   }
-  if (current.length > 0) groups.push(current);
-  return groups;
+  return pending.slice(0, size);
 }
 
 function documentResultFrom(
@@ -1410,7 +1432,11 @@ async function* flushPendingEmbedding(state: RunState): AsyncGenerator<IndexingE
   // Whatever ends this flush early (cancellation, a stop after a yielded event, a thrown error)
   // returns every document not yet settled to its pre-run state.
   try {
-    for (const group of flushGroups(unsettled, state.batchSize)) {
+    for (
+      let group = nextFlushGroup(unsettled, embeddingWindow(state));
+      group.length > 0;
+      group = nextFlushGroup(unsettled, embeddingWindow(state))
+    ) {
       if (cancellationRequested(state) || embeddingStopped(state) !== undefined) return;
       const events = await settleFlushGroup(state, group);
       if (events === undefined) return;
@@ -2411,7 +2437,7 @@ async function* embedAndFinalizeChunkedDocument(
     return;
   }
   state.pendingEmbedding.push({ result, documentId, chunks: prepared.chunks });
-  if (pendingChunkCount(state) >= state.batchSize) yield* flushPendingEmbedding(state);
+  if (pendingChunkCount(state) >= embeddingWindow(state)) yield* flushPendingEmbedding(state);
 }
 
 // The bounded lane embeds on its own; documents waiting for a shared flush go first, and a run
@@ -2926,6 +2952,7 @@ function buildInitialState(
     yieldingSettledFlush: false,
     settledIdentityFailure: undefined,
     consecutiveTransientEmbedFailures: 0,
+    gatewayAnswering: false,
     discoveryLimitWarningPersisted: false,
     discoveryFailedDocuments: 0,
   };
@@ -3549,7 +3576,10 @@ async function* runStartedJob(
 // successfully embedded document, the run aborts with a distinct terminal error instead.
 // Deterministic failures and skips never count — they say nothing about the gateway. The breaker
 // counts failed gateway calls: one failed shared flush (#4780) fails each of its documents but
-// counts once, so five failed calls trip it whether each carried one document or many.
+// counts once, so five failed calls trip it whether each carried one document or many. A call is
+// one embedding window: after an answered call a window holds a request per concurrency slot, and
+// after an unanswered one a single request, so a gateway that dies mid-run costs at most
+// `concurrency - 1` requests more than the limit, once.
 export const CONSECUTIVE_TRANSIENT_FAILURE_LIMIT = 5;
 
 // `satisfies` pins both producer literals to the contract-owned code list: renaming or
