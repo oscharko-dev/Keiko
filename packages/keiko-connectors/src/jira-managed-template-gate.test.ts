@@ -1259,7 +1259,10 @@ describe("dry run before approval", () => {
     expect(await f.check("jira.create", args)).toMatchObject({
       ok: false,
       reason: "field-validation",
-      violations: expect.any(Array),
+      violations: [
+        { ruleId: "section-missing", subject: "Context" },
+        { ruleId: "section-missing", subject: "Acceptance criteria" },
+      ],
     });
     expect(f.paths().some((path) => path.endsWith("/search"))).toBe(false);
     expect(await f.run("jira.create", CREATE)).toMatchObject({ ok: false });
