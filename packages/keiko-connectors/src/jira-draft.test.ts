@@ -681,6 +681,23 @@ describe("a draft item's identity binds its relation scope", () => {
     expect(writes(jira)).toBe(1);
   });
 
+  it.each([true, false])(
+    "refuses an unreadable parent during root recovery (labels: %s)",
+    async (labels) => {
+      const jira = syntheticJira({ labels });
+      await runItem(jira, draft([sibling("child", "SYN-90")]), 0);
+      const issue = jira.issues[0];
+      if (!issue) throw new Error("Missing child");
+      issue.fields.parent = { id: "10090" };
+      const root = draft([item("root", { fields: { summary: "Implement logging" } })]);
+      await expect(runItem(jira, root, 0)).resolves.toEqual({
+        ok: false,
+        reason: "malformed-payload",
+      });
+      expect(writes(jira)).toBe(1);
+    },
+  );
+
   it("refuses a copied versioned sibling marker before writing", async () => {
     const second = milestone("two", "Blue");
     const marker = draft([milestone("one", "Blue"), second]).items[1]?.identity.replace(

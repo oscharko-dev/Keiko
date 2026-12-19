@@ -660,7 +660,11 @@ function candidateOf(value: unknown): Candidate | undefined {
   const key = issue?.key;
   const id = issue?.id;
   if (!isSafeAtlassianIdentifier(key) || !numericId(id)) return undefined;
-  return { key, id, fields: asRecord(issue?.fields) ?? {} };
+  const fields = asRecord(issue?.fields) ?? {};
+  const parent = fields.parent;
+  if (parent !== undefined && parent !== null && !isSafeAtlassianIdentifier(issueKeyOf(parent)))
+    return undefined;
+  return { key, id, fields };
 }
 /** Every candidate of a page with its identity, or undefined while any one of them lacks it. */
 function candidatesOf(issues: readonly unknown[]): readonly Candidate[] | undefined {
