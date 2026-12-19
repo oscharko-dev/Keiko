@@ -197,4 +197,21 @@ describe("disjoint CI test and coverage lanes", () => {
     expect(scr.test.coverage.include).toContain("scripts/**/*.{js,mjs}");
     expect(scr.test.coverage.exclude).toContain("scripts/arch-check-negative.mjs");
   });
+
+  // KEIKO-0540 ownership property, kept after the lane split: no script source may fall out of
+  // both lanes. Every script file the scripts run excludes must be a NON_LCOV_SCRIPTS entry
+  // (measured by static analysis instead), since the packages run no longer measures scripts.
+  it("every script source excluded from the scripts lane is owned by NON_LCOV_SCRIPTS", async () => {
+    const scr = await loadConfig("vitest.coverage.scripts.config.ts");
+    const { NON_LCOV_SCRIPTS } = await import(
+      resolve(repoRoot, "scripts/sonar-analysis-scope.mjs")
+    );
+    const excludedSources = scr.test.coverage.exclude.filter(
+      (entry) => /\.m?js$/u.test(entry) && !entry.includes("*"),
+    );
+    expect(excludedSources.length).toBeGreaterThan(0);
+    for (const entry of excludedSources) {
+      expect(NON_LCOV_SCRIPTS.has(entry), `${entry} must be owned by NON_LCOV_SCRIPTS`).toBe(true);
+    }
+  });
 });
