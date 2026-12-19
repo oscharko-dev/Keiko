@@ -47,6 +47,7 @@ import {
 } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { resolveRecordedWorkspaceRoot } from "./workspace-root-denial-log.js";
+import { selectEmbeddingModelId } from "./local-knowledge-handlers.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import { errorBody } from "./routes.js";
 import type { UiHandlerDeps } from "./deps.js";
@@ -113,10 +114,14 @@ export function handleModels(
               : {}),
           };
         });
+  // The one embedding model every Knowledge Pod, repository search and memory binds, named by the
+  // same resolver those paths use, so Settings → Models shows the model actually in use (#4821).
+  const embeddingModelId = selectEmbeddingModelId(config);
   return {
     status: 200,
     body: {
       models,
+      ...(embeddingModelId === undefined ? {} : { embeddingModelId }),
       ...(startupCatalogPending === true || pendingConversationReadiness(deps).length > 0
         ? { startupReadinessPending: true }
         : {}),

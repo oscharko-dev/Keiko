@@ -100,4 +100,12 @@
   .cmpSetupHintMark {
     border-color: CanvasText;
   }
+
+  /* The accent fill and its dark ink are theme colours; name the person's own system pair. */
+  .cmpSetupHintButtonPrimary,
+  .cmpSetupHintButtonPrimary:hover {
+    border-color: ButtonText;
+    color: ButtonText;
+    background: ButtonFace;
+  }
 }

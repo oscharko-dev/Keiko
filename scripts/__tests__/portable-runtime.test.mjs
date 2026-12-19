@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { prepareLinuxQualifiedPayload } from "../linux-portable-signing.mjs";
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import {
@@ -24,7 +23,6 @@ import { fixtureStepNodeRuntime } from "./support/step-node-fixture.mjs";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { qualificationReceiptFor as linuxQualificationReceiptFor } from "../qualify-linux-runtime-release.mjs";
 import { qualificationReceiptFor as macosQualificationReceiptFor } from "../qualify-macos-runtime-release.mjs";
 
 import {
@@ -32,6 +30,7 @@ import {
   PORTABLE_MANIFEST_VALIDATION_CONTEXTS,
   LEGACY_PORTABLE_TARGETS,
   PORTABLE_RELEASE_IMPACT_CONTRACT,
+  PORTABLE_RELEASE_TARGETS,
   PORTABLE_TARGETS,
   portableRuntimeContractMatches,
   reviewedPortableTargetSet,
@@ -957,63 +956,19 @@ function rebindAssemblerSidecar(sidecar, sidecarRoot, executablePath) {
 // #3455, so it kept the assembler tests green over a consumer that rejected every stable Linux
 // bundle. Deriving makes the next shape change fail here instead of in a release.
 function writeAssemblerQualificationFixture(candidate, target, resourceRoot) {
-  if (target.nodePlatform !== "darwin" && target.nodePlatform !== "linux") return;
+  if (target.nodePlatform !== "darwin") return;
   // Mirrors the consumer: assemble reads this receipt only for a production-lane artifact, and
   // the producers refuse an activation manifest that is not verified-production.
   if (candidate.security.verificationPolicy !== "production") return;
-  writeQualificationRuntimeComponents(candidate, target, resourceRoot);
   const input = {
     activationPath: join(resourceRoot, ".portable", "runtime-activation.json"),
     resourceRoot,
     sourceCommitSha: candidate.release.commitSha,
   };
-  const receipt =
-    target.nodePlatform === "linux"
-      ? linuxQualificationReceiptFor(input)
-      : macosQualificationReceiptFor({ ...input, target: target.platformTarget });
+  const receipt = macosQualificationReceiptFor({ ...input, target: target.platformTarget });
   const qualificationBytes = `${JSON.stringify(receipt, null, 2)}\n`;
   writeFileSync(join(resourceRoot, ".portable", "runtime-qualification.json"), qualificationBytes);
   candidate.runtimeQualification.sha256 = digestFor(qualificationBytes);
-}
-
-// The Linux receipt digests the primary launcher, the Node runtime and the USearch addon straight
-// off the tree (RUNTIME_COMPONENTS + usearchComponent), so the fixture has to ship them as real
-// files. fileDigest refuses a symlink, a hard link or an empty file.
-function writeQualificationRuntimeComponents(candidate, target, resourceRoot) {
-  if (target.nodePlatform !== "linux") return;
-  for (const relativePath of ["Keiko", "runtime/node/bin/node"]) {
-    const path = join(resourceRoot, ...relativePath.split("/"));
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, `fixture ${relativePath} for ${target.platformTarget}\n`);
-  }
-  const [addon] = writeUsearchAddonFixture(target, resourceRoot);
-  // writeUsearchAddonFixture records the APPROVED upstream digest, which is what the staging
-  // provenance tests need. The qualification receipt digests the bytes actually on disk, so the
-  // shipped digest has to describe the fixture file. source.binarySha256 keeps the approval.
-  const addonPath = join(resourceRoot, ...addon.executablePath.split("/"));
-  addon.shippedSha256 = digestFor(readFileSync(addonPath));
-  addon.unsignedSha256 = addon.shippedSha256;
-  addon.sizeBytes = statSync(addonPath).size;
-  // The addon joins a production-lane candidate, so its signing state follows the candidate the
-  // way syncNativeHelperVerification does it for the native helpers, and the reviewed binding is
-  // re-synced before the activation manifest is regenerated from it.
-  addon.signing.signatureKind = target.signatureKind;
-  addon.signing.verificationStatus = candidate.security.verificationStatus;
-  addon.signing.signatureVerified = candidate.security.signatureVerified;
-  addon.signing.notarizationRequired = candidate.security.notarizationRequired;
-  addon.signing.notarizationVerified = candidate.security.notarizationVerified;
-  candidate.nativeAddons = [addon];
-  syncReviewedBinding(candidate);
-  candidate.runtimeActivation.sha256 = refreshAssemblerActivationFixture(candidate, resourceRoot);
-}
-
-// nativeAddons is part of the activation manifest, so adding the addon moves the activation bytes
-// and their digest with it.
-function refreshAssemblerActivationFixture(candidate, resourceRoot) {
-  const activationPath = join(resourceRoot, ".portable", "runtime-activation.json");
-  const activationBytes = `${JSON.stringify(runtimeActivationManifest(candidate), null, 2)}\n`;
-  writeFileSync(activationPath, activationBytes);
-  return digestFor(activationBytes);
 }
 
 // A stable-tag build stages every target as a release-trust candidate; markProduction then signs Linux
@@ -1078,7 +1033,7 @@ function writeAssemblerFixture(
   stableLanes = false,
 ) {
   const artifactsRoot = join(bundleRoot, "artifacts");
-  for (const [index, target] of PORTABLE_TARGETS.entries()) {
+  for (const [index, target] of PORTABLE_RELEASE_TARGETS.entries()) {
     const stageRoot = join(artifactsRoot, `portable-stage-${target.platformTarget}`);
     mkdirSync(join(stageRoot, "manifest"), { recursive: true });
     mkdirSync(join(stageRoot, "evidence"), { recursive: true });
@@ -2991,7 +2946,7 @@ describe("validatePortableManifest", () => {
 
 describe("validatePortableReleaseSet", () => {
   function candidateSet() {
-    return PORTABLE_TARGETS.map((target) => {
+    return PORTABLE_RELEASE_TARGETS.map((target) => {
       const candidate = manifest();
       setManifestTarget(candidate, target.platformTarget);
       setVerificationState(candidate);
@@ -3012,27 +2967,20 @@ describe("validatePortableReleaseSet", () => {
     version: ROOT_PACKAGE_VERSION,
   };
 
-  it("accepts exactly the four canonical verified candidates", () => {
+  it("accepts exactly the three canonical verified release candidates", () => {
     expect(validatePortableReleaseSet(candidateSet(), expected)).toEqual([]);
   });
 
   function stableLaneSet() {
-    return candidateSet().map((candidate, index) => {
-      const target = PORTABLE_TARGETS[index];
-      if (target.nodePlatform !== "linux") return assemblerCandidate(target, true);
-      applyReleaseBuildEligibility(candidate);
-      syncReviewedBinding(candidate);
-      return candidate;
-    });
+    return PORTABLE_RELEASE_TARGETS.map((target) => assemblerCandidate(target, true));
   }
 
   it("assembles targets whose root package tarballs were packed on their own runners", () => {
     // Each native runner builds and packs the root package itself, so the tarball digest is
-    // per-target provenance. These are the four digests of the v1.0.0 tag run 34813644666
+    // per-target provenance. These are digests of the v1.0.0 tag run 34813644666
     // (2026-09-14); assembling its real artifacts failed on them with "portable targets do not
     // share one release identity", while the fixture above gave every target the same digest.
     const packedOnItsRunner = {
-      "linux-x64": "c72d75879208c5b2a67357e531acbfa93aceb6c5df94bd54c858b3ae85b0f43c",
       "macos-arm64": "3b55da3334c9425f1ca44be01fde6bc32c674db288acfa8f379bc5ed15c00056",
       "macos-x64": "5e4ffd2b27db2f7a91875a3924136f40dba0a436b69ace05f86127255444e89a",
       "windows-x64": "ca9282ba40667a7a194a5463aacea60d6bb3f4af323e688924a9377dbcce8c1e",
@@ -3046,9 +2994,8 @@ describe("validatePortableReleaseSet", () => {
     expect(validatePortableReleaseSet(set, expected)).toEqual([]);
   });
 
-  it("accepts the stable lanes: a production Linux target beside release-trust candidates", () => {
-    // Before, the release identity demanded one shared security state, so this set - the only
-    // shape a stable-tag run produces - could never assemble.
+  it("accepts the stable lane: three release-trust candidates", () => {
+    // The shape a stable-tag run produces since #4851; each target is held to its own lane.
     expect(validatePortableReleaseSet(stableLaneSet(), expected)).toEqual([]);
   });
 
@@ -3074,9 +3021,9 @@ describe("validatePortableReleaseSet", () => {
     );
   });
 
-  it("holds every non-Linux target to the production or release-trust lane", () => {
+  it("holds every target to the production or release-trust lane", () => {
     const set = candidateSet();
-    setVerificationState(set[1], {
+    setVerificationState(set[0], {
       verificationPolicy: "pull-request",
       verificationReasonCodes: ["non-production-artifact"],
       verificationStatus: "verified-non-production",
@@ -3101,8 +3048,8 @@ describe("validatePortableReleaseSet", () => {
   });
 
   it.each([
-    ["missing", (set) => set.slice(1), "exactly four"],
-    ["extra", (set) => [...set, manifest()], "exactly four"],
+    ["missing", (set) => set.slice(1), "exactly 3"],
+    ["extra", (set) => [...set, manifest()], "exactly 3"],
     ["duplicate", (set) => [...set.slice(0, 2), set[0]], "duplicate portable target"],
     [
       "case collision",
@@ -3121,9 +3068,17 @@ describe("validatePortableReleaseSet", () => {
       "unsupported or relabelled",
     ],
     [
+      "a no longer released Linux target (#4851)",
+      (set) => {
+        set[0].artifact.platformTarget = "linux-x64";
+        return set;
+      },
+      "unsupported or relabelled portable target linux-x64",
+    ],
+    [
       "architecture drift",
       (set) => {
-        set[3].runtime.nodeArchitecture = "arm64";
+        set[2].runtime.nodeArchitecture = "arm64";
         return set;
       },
       "runtime.nodeArchitecture",
@@ -3259,7 +3214,7 @@ describe("assemblePortableReleaseAssets bounds", () => {
 
     await assemblePortableReleaseAssets([...args(bundleRoot), "--stages-root", stagesRoot]);
 
-    for (const target of PORTABLE_TARGETS) {
+    for (const target of PORTABLE_RELEASE_TARGETS) {
       const finalRoot = join(bundleRoot, "artifacts", target.platformTarget);
       expect(existsSync(join(finalRoot, target.assetName))).toBe(true);
       expect(existsSync(join(finalRoot, "manifest", "portable-manifest.json"))).toBe(true);
@@ -3275,13 +3230,12 @@ describe("assemblePortableReleaseAssets bounds", () => {
         existsSync(join(stagesRoot, `portable-stage-${target.platformTarget}`, "payload")),
       ).toBe(true);
     }
-    expect(existsSync(join(bundleRoot, "artifacts", "portable-stage-linux-x64"))).toBe(false);
+    expect(existsSync(join(bundleRoot, "artifacts", "portable-stage-windows-x64"))).toBe(false);
   });
 
   it("assembles evaluation helpers under the manifest-level trust policy", async () => {
-    // The stable lanes as a stable-tag run produces them: the three release-trust candidates carry
-    // the evaluation helpers this pins, and Linux is the production-signed target. An all-evaluation
-    // set is no longer a stable release - see the Linux lane test below.
+    // The stable lane as a stable-tag run produces it: three release-trust candidates carrying the
+    // evaluation helpers this pins.
     const bundleRoot = tempDir();
     writeAssemblerFixture(bundleRoot, false, undefined, false, true);
 
@@ -3290,7 +3244,7 @@ describe("assemblePortableReleaseAssets bounds", () => {
     });
   });
 
-  const linuxStage = (bundleRoot) => join(bundleRoot, "artifacts", "portable-stage-linux-x64");
+  const macosStage = (bundleRoot) => join(bundleRoot, "artifacts", "portable-stage-macos-arm64");
   const readStagedManifest = (stageRoot) =>
     JSON.parse(readFileSync(join(stageRoot, "manifest", "portable-manifest.json"), "utf8"));
   const writeStagedManifest = (stageRoot, value) =>
@@ -3298,17 +3252,6 @@ describe("assemblePortableReleaseAssets bounds", () => {
       join(stageRoot, "manifest", "portable-manifest.json"),
       `${JSON.stringify(value, null, 2)}\n`,
     );
-
-  it("refuses a stable release whose Linux target is only a release-trust candidate", async () => {
-    // The runtime qualification evidence is asserted for non-evaluation artifacts only, so a Linux
-    // release-trust candidate would ship without it. It passed before, as an all-evaluation set.
-    const bundleRoot = tempDir();
-    writeAssemblerFixture(bundleRoot, false, undefined, true);
-
-    await expect(assemblePortableReleaseAssets(args(bundleRoot))).rejects.toThrow(
-      "linux-x64.security.verificationPolicy must be production in a stable release (evaluation)",
-    );
-  });
 
   it.each([
     ["without the step Node.js", (staged) => staged.nativeTools.pop()],
@@ -3333,35 +3276,38 @@ describe("assemblePortableReleaseAssets bounds", () => {
     );
   });
 
-  it("fails closed when a production Linux target carries no qualification binding", async () => {
+  it("fails closed when a production macOS target carries no qualification binding", async () => {
     const bundleRoot = tempDir();
-    writeAssemblerFixture(bundleRoot, false, undefined, false, true);
-    const stageRoot = linuxStage(bundleRoot);
+    writeAssemblerFixture(bundleRoot);
+    const stageRoot = macosStage(bundleRoot);
     const staged = readStagedManifest(stageRoot);
     delete staged.runtimeQualification;
     writeStagedManifest(stageRoot, staged);
 
     await expect(assemblePortableReleaseAssets(args(bundleRoot))).rejects.toThrow(
-      "linux-x64 production artifact carries no runtime qualification binding",
+      "macos-arm64 production artifact carries no runtime qualification binding",
     );
   });
 
-  it("rejects a production Linux receipt that restates an older receipt shape", async () => {
-    // The consumer used to hold a schemaVersion 1 copy of this receipt while the producer emitted
-    // schemaVersion 2 with runtimeComponents. Rebind the digest so only the shape is wrong.
+  it("rejects a production receipt that restates another receipt shape", async () => {
+    // A consumer once held its own copy of a receipt shape the producer had moved on from (#3455).
+    // Rebind the digest so only the shape is wrong: the consumer derives it from the producer.
     const bundleRoot = tempDir();
-    writeAssemblerFixture(bundleRoot, false, undefined, false, true);
-    const stageRoot = linuxStage(bundleRoot);
+    writeAssemblerFixture(bundleRoot);
+    const stageRoot = macosStage(bundleRoot);
     const receiptPath = join(
       stageRoot,
       "payload",
       "Keiko",
+      "Keiko.app",
+      "Contents",
+      "Resources",
       ".portable",
       "runtime-qualification.json",
     );
-    const { runtimeComponents, ...stale } = JSON.parse(readFileSync(receiptPath, "utf8"));
-    expect(runtimeComponents.length).toBeGreaterThan(0);
-    const staleBytes = `${JSON.stringify({ ...stale, schemaVersion: 1 }, null, 2)}\n`;
+    const { backend, ...stale } = JSON.parse(readFileSync(receiptPath, "utf8"));
+    expect(backend).toBe("macos-endpoint-security");
+    const staleBytes = `${JSON.stringify(stale, null, 2)}\n`;
     writeFileSync(receiptPath, staleBytes);
     const staged = readStagedManifest(stageRoot);
     staged.runtimeQualification.sha256 = digestFor(staleBytes);
@@ -3369,7 +3315,7 @@ describe("assemblePortableReleaseAssets bounds", () => {
     writeStagedManifest(stageRoot, staged);
 
     await expect(assemblePortableReleaseAssets(args(bundleRoot))).rejects.toThrow(
-      "linux-x64 runtime qualification binding is invalid",
+      "macos-arm64 runtime qualification binding is invalid",
     );
   });
 
@@ -4052,12 +3998,6 @@ describe.skipIf(REPO_VERSION_IS_PRERELEASE)("stage-portable-runtime", () => {
       expect(
         sbom.components.find((entry) => entry.name === "keiko-runtime-supervisor").hashes,
       ).toContainEqual({ alg: "SHA-256", content: helper.shippedSha256 });
-      prepareLinuxQualifiedPayload({ "stage-root": root });
-      const prepared = JSON.parse(
-        readFileSync(join(root, "manifest", "portable-manifest.json"), "utf8"),
-      );
-      expect(prepared.runtimeActivation.trustAnchor).toBe("sigstore-qualification-receipt");
-      expect(prepared.releaseImpact.catalog).toEqual(stage.manifest.releaseImpact.catalog);
     },
     STAGE_COMMAND_TIMEOUT_MS,
   );

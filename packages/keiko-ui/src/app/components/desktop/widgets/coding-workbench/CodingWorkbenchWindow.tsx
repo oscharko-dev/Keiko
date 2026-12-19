@@ -1,6 +1,7 @@
 "use client";
 
 import { isMemoryInterfaceOffered } from "../../windows/interfaceOffer";
+import { ModelSpeedReadingProvider } from "../../model-speed/ModelSpeedReadingContext";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
@@ -275,7 +276,11 @@ import { failedCommandCount } from "./CodingWorkbenchToolDetail";
 import { feedRowKeys, JumpToLatest } from "./CodingWorkbenchJumpToLatest";
 import { answeredWithoutTools, heldChangesetCallId, runPhase } from "./codingWorkbenchRunFacts";
 import { useRestoredRunTimeline } from "./codingWorkbenchRestoredRun";
-import { offeredSavedCodingModel, rememberCodingModel } from "./codingModelPreference";
+import {
+  offeredSavedCodingModel,
+  rememberCodingModel,
+  useSavedCodingModel,
+} from "./codingModelPreference";
 import { CodingWorkbenchModelActivation } from "./CodingWorkbenchModelActivation";
 import {
   configuredCatalogModels,
@@ -1706,46 +1711,48 @@ export function CodingWorkbenchWindow({
       openEditorFile={onOpenEditorFile}
     >
       <ActivityWaitingContext.Provider value={activityWaitingValue}>
-        <WorkbenchContent
-          history={history}
-          onOpenHistory={onOpenHistory}
-          onOpenWorkbench={onOpenWorkbench}
-          state={state}
-          actions={actions}
-          activeWorkspace={activeWorkspace}
-          selectedRoot={selectedRoot}
-          selectedBranch={selectedBranch}
-          taskIntent={taskIntent}
-          draftOwner={draftOwner}
-          draftPersistence={draftPersistence}
-          onTaskIntentChange={activeRunConflict.onTaskIntentChange}
-          activeRunElsewhere={activeRunConflict.visible}
-          taskSeedWaiting={taskSeedWaiting}
-          retryHandoffRunStatus={retryHandoffRunStatus}
-          focusRef={focusRef}
-          alert={alert}
-          modelReadiness={modelReadiness}
-          modelActivation={modelActivation}
-          setup={setup}
-          onOpenSettings={onOpenSettings}
-          workbenchLabel={workbenchLabel}
-          onDecision={decideApproval}
-          research={research}
-          skills={skills}
-          codingModels={codingModels}
-          onSelectedModelChange={modelSelection.onChange}
-          authority={authority}
-          onOpenGit={onOpenGit}
-          onSelectRepository={onSelectRepository}
-          onSelectBranch={onSelectBranch}
-          location={location}
-          locationState={locationState}
-          onSelectLocation={onSelectLocation}
-          runWorkspace={runWorkspace}
-          repositoryRoot={repositoryRoot}
-          runIsActive={runIsActive}
-          taskBranchMove={taskBranchMove}
-        />
+        <ModelSpeedReadingProvider modelKey={state.selectedModelId}>
+          <WorkbenchContent
+            history={history}
+            onOpenHistory={onOpenHistory}
+            onOpenWorkbench={onOpenWorkbench}
+            state={state}
+            actions={actions}
+            activeWorkspace={activeWorkspace}
+            selectedRoot={selectedRoot}
+            selectedBranch={selectedBranch}
+            taskIntent={taskIntent}
+            draftOwner={draftOwner}
+            draftPersistence={draftPersistence}
+            onTaskIntentChange={activeRunConflict.onTaskIntentChange}
+            activeRunElsewhere={activeRunConflict.visible}
+            taskSeedWaiting={taskSeedWaiting}
+            retryHandoffRunStatus={retryHandoffRunStatus}
+            focusRef={focusRef}
+            alert={alert}
+            modelReadiness={modelReadiness}
+            modelActivation={modelActivation}
+            setup={setup}
+            onOpenSettings={onOpenSettings}
+            workbenchLabel={workbenchLabel}
+            onDecision={decideApproval}
+            research={research}
+            skills={skills}
+            codingModels={codingModels}
+            onSelectedModelChange={modelSelection.onChange}
+            authority={authority}
+            onOpenGit={onOpenGit}
+            onSelectRepository={onSelectRepository}
+            onSelectBranch={onSelectBranch}
+            location={location}
+            locationState={locationState}
+            onSelectLocation={onSelectLocation}
+            runWorkspace={runWorkspace}
+            repositoryRoot={repositoryRoot}
+            runIsActive={runIsActive}
+            taskBranchMove={taskBranchMove}
+          />
+        </ModelSpeedReadingProvider>
       </ActivityWaitingContext.Provider>
     </CodingWorkbenchOpenFileProvider>
   );
@@ -1856,14 +1863,12 @@ function useCodingModelSelection(
     !models.some((model) => model.id === state.selectedModelId);
   const catalogUnavailable = catalogEmpty || selectionPending;
   const selected = models.find((model) => model.id === state.selectedModelId);
+  const saved = useSavedCodingModel();
   useEffect(() => {
     if (state.runtimePreference !== "managed-gateway" || catalogUnavailable) return;
-    // #3873: the operator's saved choice while the gateway still offers it, else the default.
-    const next =
-      selected?.id ??
-      offeredSavedCodingModel(models)?.id ??
-      electedCodingDefault(models)?.id ??
-      null;
+    // #4849: nothing is elected before the server said which model the person chose last.
+    if (!saved.loaded) return;
+    const next = codingModelToHold(selected?.id, models, saved.modelId);
     if (next !== state.selectedModelId) {
       setHumanSelectedId(null);
       // The window's own choice, not a person's pick: it is read with `check=use` (#4351).
@@ -1873,6 +1878,8 @@ function useCodingModelSelection(
     actions,
     catalogUnavailable,
     models,
+    saved.loaded,
+    saved.modelId,
     selected?.id,
     state.runtimePreference,
     state.selectedModelId,
@@ -1886,6 +1893,21 @@ function useCodingModelSelection(
       rememberCodingModel(modelId);
     },
   };
+}
+
+// #3873: the held model, else the operator's saved choice while the gateway still offers it, else
+// the default.
+function codingModelToHold(
+  selectedId: string | undefined,
+  models: readonly ModelCapability[],
+  saved: string | null,
+): string | null {
+  return (
+    selectedId ??
+    offeredSavedCodingModel(models, saved)?.id ??
+    electedCodingDefault(models)?.id ??
+    null
+  );
 }
 
 function useCodingReasoningEffortSelection(

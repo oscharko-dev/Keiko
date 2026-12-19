@@ -33141,6 +33141,7 @@
         "state": [
           "gateway.activation.persistence",
           "gateway.conversation.admission",
+          "gateway.model-choice.persistence",
           "gateway.readiness.automatic.joined",
           "gateway.readiness.automatic.withheld",
           "gateway.readiness.busy-retained",
@@ -33159,6 +33160,10 @@
         },
         {
           "op": "gateway.conversation.admission",
+          "mode": "correlation"
+        },
+        {
+          "op": "gateway.model-choice.persistence",
           "mode": "correlation"
         },
         {
@@ -33206,6 +33211,7 @@
       "resourceSignals": [
         "gateway.activation.persistence",
         "gateway.conversation.admission",
+        "gateway.model-choice.persistence",
         "gateway.readiness.automatic.completed",
         "gateway.readiness.automatic.joined",
         "gateway.readiness.automatic.started",
@@ -33294,6 +33300,42 @@
             "causeChain": false
           },
           "proofIds": ["gateway.conversation.admission.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "gateway.model-choice.persistence",
+          "owner": "keiko-server",
+          "category": "gateway",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "action",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "surface",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["gateway.model-choice.persistence.line"],
           "replayReferences": [],
           "missingObligations": []
         },

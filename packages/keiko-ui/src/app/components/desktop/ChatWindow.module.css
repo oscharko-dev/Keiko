@@ -470,7 +470,7 @@ article.cmpUserMessage[data-separate-tools="true"] {
   opacity: 1;
 }
 
-/* The model speed indicator under a streaming answer (owner decision 2026-12-12). */
+/* The tool wait notice under a streaming answer (owner decision 2026-12-12). */
 .cmpModelSpeedRow {
   display: flex;
   justify-content: flex-start;

@@ -59,7 +59,7 @@ import { CapsuleSetComposeDialog } from "./capsule-set-compose";
 import { GitHubPodsPanel } from "@/app/components/desktop/widgets/connectors/GitHubPodsPanel";
 import { AtlassianConnectorsPanel } from "@/app/components/desktop/widgets/connectors/AtlassianConnectorsPanel";
 import podStyles from "@/app/components/desktop/widgets/connectors/connectors.module.css";
-import { PodActionsMenu } from "@/app/components/desktop/widgets/connectors/PodActionsMenu";
+import { ActionsMenu } from "@/app/components/desktop/widgets/shared/ActionsMenu";
 import { CapsuleDetail } from "./[capsuleId]/capsule-detail";
 import {
   getWorkspaceCenter,
@@ -717,7 +717,7 @@ function CapsuleRowActions({
           {t("localKnowledge.row.addToWorkspace")}
         </button>
       )}
-      <PodActionsMenu
+      <ActionsMenu
         label={t("localKnowledge.row.actionsLabel", { name: displayName })}
         disabled={busy}
         items={[

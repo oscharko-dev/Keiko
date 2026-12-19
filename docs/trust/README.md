@@ -30,7 +30,7 @@ package separately. See [support and updates](support-and-updates.md#how-an-upda
 [ADR-0121](../adr/ADR-0121-portable-managed-install-and-release-asset-update-authority.md).
 
 **2. Which data stays on this device, and what goes to a service we select?**
-Conversations, files, memory, knowledge indexes, credentials and logs stay on the device. Content
+Conversations, files, knowledge indexes, credentials and logs stay on the device. Content
 goes only to services that you configure, such as your model provider, Jira, Confluence, GitHub or
 an MCP server, or that a person uses deliberately. The one connection that Keiko makes without
 such a choice is an anonymous update check. See
@@ -61,8 +61,9 @@ paths or credentials, and Keiko never sends it anywhere. See the
   configuration file holds references only
   ([ADR-0046](../adr/ADR-0046-local-credential-vault.md),
   [ADR-0128](../adr/ADR-0128-atlassian-connector-authority-and-security-design.md)).
-- Memory is encrypted at rest ([ADR-0035](../adr/ADR-0035-memory-vault-encryption-at-rest.md)) and
-  off until a person allows it. The local knowledge store encrypts the extracted document text, chunk texts, vectors and section path labels. A source's
+- Memory that an earlier version stored stays encrypted at rest
+  ([ADR-0035](../adr/ADR-0035-memory-vault-encryption-at-rest.md)); this version's interface offers
+  no memory. The local knowledge store encrypts the extracted document text, chunk texts, vectors and section path labels. A source's
   name, description and tags stay unencrypted, and the text of each indexed chunk stays in a plaintext index for keyword search
   ([ADR-0047](../adr/ADR-0047-local-knowledge-content-encryption.md)); full-disk encryption covers
   that index.

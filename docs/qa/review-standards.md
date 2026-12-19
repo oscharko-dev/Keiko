@@ -16,6 +16,8 @@ resolved by silently widening authority.
 Canonical governance:
 
 - `AGENTS.md` and `CONTRIBUTING.md` define the contributor and agent contract.
+- `AGENTS.md` §11 defines the independent review before every push, the daily follow-up issue and
+  the alternation of development sprints and consolidation periods.
 - `docs/qa/autonomous-quality-gates.md` defines the exact gate topology and thresholds.
 - ADR-0129 defines human control; ADR-0019 defines package direction; ADR-0131 defines Sonar
   enforcement; ADR-0167 defines zero-cost autonomous delivery gates.
@@ -97,8 +99,9 @@ mandatory. No new round-count automation or merge condition is introduced here.
 ## Learning from a confirmed defect
 
 Fix the failure class at its owning layer and add executable regression protection where practical.
-If a durable repository-specific trap remains, update the matching [EXPERIENCE.md](../../EXPERIENCE.md)
-entry with evidence and a retirement trigger. Do not write an entry for every successful PR.
+If a durable repository-specific trap remains that no test or gate can catch, add one dated line to
+[AGENTS.md §9](../../AGENTS.md) and delete it when its cause is gone. Do not write an entry for
+every successful PR.
 Assess changes to these instructions using confirmed historical defects and clean changes as
 negative controls; measure false positives as well as caught regressions. A shorter prompt or more
 review comments alone does not demonstrate better quality.

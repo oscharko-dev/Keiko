@@ -19,7 +19,7 @@ describe("workflow-invoked scripts resolve under plain node", () => {
   it("guards the workflow entry points it is meant to guard", () => {
     expect(entries.length).toBeGreaterThan(50);
     for (const script of [
-      "scripts/linux-portable-signing.mjs",
+      "scripts/release-candidate.mjs",
       "scripts/assemble-portable-release-assets.mjs",
       "scripts/release-publish.mjs",
       "native/secure-workspace-read/test-protocol.mjs",

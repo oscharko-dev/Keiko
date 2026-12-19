@@ -12,6 +12,11 @@
 </p>
 
 <p align="center">
+  Open source and maintainer-curated: every change is made or accepted by the core team and
+  independently reviewed before it ships. <a href="https://github.com/oscharko-dev/Keiko/blob/dev/CONTRIBUTING.md">How we work</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/oscharko-dev/Keiko/blob/dev/LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache%202.0-4EBA87.svg"></a>
   <a href="https://github.com/oscharko-dev/Keiko/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/oscharko-dev/Keiko/actions/workflows/ci.yml/badge.svg?branch=dev"></a>
   <a href="https://github.com/oscharko-dev/Keiko/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://github.com/oscharko-dev/Keiko/actions/workflows/codeql.yml/badge.svg?branch=dev"></a>
@@ -36,7 +41,6 @@
 - **Chat with your own models.** Connect the model provider or local model server your organization already uses. Keiko ships no model and runs no service of its own that sees your work.
 - **Answers from your knowledge.** Knowledge Pods bring local documents, Jira, Confluence, GitHub and HTML manuals into a conversation.
 - **A Coding Workbench.** An agent plans and changes code in a repository, runs the project's own checks and can deliver a pull request. Every command and tool call is shown with what went in and what came out.
-- **Memory, only when allowed.** Memory is off by default, and while it is off Keiko neither recalls nor learns. In this version it cannot be switched on in the interface. Where it is on, everything Keiko keeps can be seen, corrected and deleted, and memory can be switched off.
 
 ## Who stays in control
 
@@ -67,7 +71,7 @@ Each macOS statement and its test: [the macOS coding boundary](https://github.co
 
 The [trust overview](https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/README.md) is written for security, data protection and procurement reviewers. Each answer links to its evidence.
 
-- **What is sent where.** Conversations, files, memory, credentials and logs stay on the computer. Content goes only to services you configure. The one connection Keiko makes on its own is an anonymous update check. [What leaves your machine](https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/what-leaves-your-machine.md)
+- **What is sent where.** Conversations, files, credentials and logs stay on the computer. Content goes only to services you configure. The one connection Keiko makes on its own is an anonymous update check. [What leaves your machine](https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/what-leaves-your-machine.md)
 - **What administrators control.** The highest autonomy mode, in-app updates, stricter redaction, proxies and your own certificate authority. [Administrator controls](https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/administrator-controls.md)
 - **How releases are verified and supported.** Release builds carry signed build provenance. The desktop updater installs a release only when it carries Keiko's release signature, and only after a person confirms it. Security fixes go to the latest `1.x` release. [Support and updates](https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/support-and-updates.md)
 - **How it is built.** A change reaches `dev` only through a pull request whose required checks pass, including CodeQL security analysis, a dependency and supply-chain review, and a software bill of materials (SBOM). SonarCloud tracks code quality and security. `dev` takes only signed commits, and build actions are pinned to exact versions.
@@ -88,14 +92,14 @@ Where nothing may be installed, or without administrator rights on a Mac, use th
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | Report a bug or something that does not work  | The [User Finding form](https://github.com/oscharko-dev/Keiko/issues/new?template=user_finding.yml)                                    |
 | Report a problem without a GitHub account     | The [account-free form](https://github.com/oscharko-dev/Keiko/blob/dev/docs/user-finding-report.md), sent through your support contact |
-| Ask a question or suggest an idea             | [Discussions](https://github.com/oscharko-dev/Keiko/discussions)                                                                       |
+| Ask a question about using Keiko              | [Discussions](https://github.com/oscharko-dev/Keiko/discussions)                                                                       |
 | Report a suspected vulnerability or data loss | [Private vulnerability reporting](https://github.com/oscharko-dev/Keiko/security/advisories/new), never a public issue                 |
 
 Issues and Discussions are public. Leave out keys, passwords, customer data, internal addresses and confidential screenshots. Anything private goes through the [security policy](https://github.com/oscharko-dev/Keiko/blob/dev/SECURITY.md). More options, including diagnostic reports: [getting help](https://github.com/oscharko-dev/Keiko/blob/dev/SUPPORT.md).
 
 ## Platforms and limits
 
-- **macOS** (Apple silicon and Intel) and **Windows x64** are supported. **Linux x64** is a [community tier](https://github.com/oscharko-dev/Keiko/blob/dev/docs/adr/ADR-0183-linux-desktop-community-tier.md): new features that depend on the operating system may not reach it.
+- **macOS** (Apple silicon and Intel) and **Windows x64** are supported and have downloads. On **Linux x64**, Keiko runs from the npm package as a [community tier](https://github.com/oscharko-dev/Keiko/blob/dev/docs/adr/ADR-0183-linux-desktop-community-tier.md): there is no Linux download, and new features that depend on the operating system may not reach it.
 - At **Full access** a coding run on macOS can use the internet, so project content can leave the computer. On Windows the run reaches only Keiko's own local routes. Further limits: [security boundaries](https://github.com/oscharko-dev/Keiko/blob/dev/docs/security-and-audit-boundaries.md#known-limits).
 - Coding on a Mac needs Git, which the Xcode Command Line Tools provide.
 - Keiko serves one person on their own computer. It is not a hosted service.

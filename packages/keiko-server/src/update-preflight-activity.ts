@@ -328,6 +328,7 @@ const UPDATE_INSTALL_MODE_DETECTED_OPERATION = defineActivityLogOperation({
         "portable-volume-not-local",
         "portable-volume-unverified",
         "portable-non-stable",
+        "portable-target-unpublished",
       ],
     },
     target: {

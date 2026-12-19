@@ -1,6 +1,6 @@
 {
   "name": "@oscharko-dev/keiko-connector-mcp",
-  "version": "1.5.19",
+  "version": "1.6.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
@@ -14,12 +14,12 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@oscharko-dev/keiko-activity-log": "1.5.19",
-    "@oscharko-dev/keiko-connector-runtime": "1.5.19",
-    "@oscharko-dev/keiko-connectors": "1.5.19",
-    "@oscharko-dev/keiko-contracts": "1.5.19",
-    "@oscharko-dev/keiko-mcp": "1.5.19",
-    "@oscharko-dev/keiko-security": "1.5.19",
-    "@oscharko-dev/keiko-tool-catalog": "1.5.19"
+    "@oscharko-dev/keiko-activity-log": "1.6.0",
+    "@oscharko-dev/keiko-connector-runtime": "1.6.0",
+    "@oscharko-dev/keiko-connectors": "1.6.0",
+    "@oscharko-dev/keiko-contracts": "1.6.0",
+    "@oscharko-dev/keiko-mcp": "1.6.0",
+    "@oscharko-dev/keiko-security": "1.6.0",
+    "@oscharko-dev/keiko-tool-catalog": "1.6.0"
   }
 }

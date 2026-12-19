@@ -8,6 +8,8 @@ body:
       value: |
         An epic is a planning and coordination container. It is not implemented directly: its child issues are created from the Feature / Task form and executed in order. Board fields follow [CONTRIBUTING.md › Delivery board](https://github.com/oscharko-dev/Keiko/blob/dev/CONTRIBUTING.md#delivery-board).
 
+        This form is for the team's own planning. Issues opened with it from outside the team are closed; see [CONTRIBUTING.md › What we accept from outside the team](https://github.com/oscharko-dev/Keiko/blob/dev/CONTRIBUTING.md#what-we-accept-from-outside-the-team).
+
         Write in professional English. Suspected vulnerabilities never go here: use [private vulnerability reporting](https://github.com/oscharko-dev/Keiko/security/advisories/new).
 
   - type: textarea

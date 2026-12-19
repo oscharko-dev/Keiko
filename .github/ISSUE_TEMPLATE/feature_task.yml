@@ -7,6 +7,8 @@ body:
       value: |
         One issue describes one independently reviewable result. Every implementation starts from an issue. Board fields follow [CONTRIBUTING.md › Delivery board](https://github.com/oscharko-dev/Keiko/blob/dev/CONTRIBUTING.md#delivery-board).
 
+        This form is for the team's own planning. Issues opened with it from outside the team are closed; see [CONTRIBUTING.md › What we accept from outside the team](https://github.com/oscharko-dev/Keiko/blob/dev/CONTRIBUTING.md#what-we-accept-from-outside-the-team).
+
         Write in professional English. Suspected vulnerabilities never go here: use [private vulnerability reporting](https://github.com/oscharko-dev/Keiko/security/advisories/new).
 
   - type: input

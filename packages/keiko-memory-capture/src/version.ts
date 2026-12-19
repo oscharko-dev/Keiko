@@ -1,1 +1,1 @@
-export const KEIKO_MEMORY_CAPTURE_VERSION = "1.5.19" as const;
+export const KEIKO_MEMORY_CAPTURE_VERSION = "1.6.0" as const;

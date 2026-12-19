@@ -386,6 +386,7 @@
   "gateway.instance.reused": "model-gateway",
   "gateway.instance.unavailable": "model-gateway",
   "gateway.log.sink-failed": "model-gateway",
+  "gateway.model-choice.persistence": "model-gateway",
   "gateway.prompt.admission": "model-gateway",
   "gateway.prompt.admission-failed": "model-gateway",
   "gateway.prompt.counter-cooldown": "model-gateway",

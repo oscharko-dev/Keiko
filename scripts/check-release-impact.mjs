@@ -6,7 +6,10 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { compareStableVersions, parseStableVersion } from "./lib/stable-version.mjs";
-import { PORTABLE_TARGET_NAMES, portableRuntimeContractMatches } from "./portable-runtime.mjs";
+import {
+  PORTABLE_RELEASE_TARGET_NAMES,
+  portableRuntimeContractMatches,
+} from "./portable-runtime.mjs";
 
 export const releaseImpactCatalogFile = "release-impact.catalog.json";
 export const releaseImpactSchemaVersion = 1;
@@ -553,7 +556,7 @@ function validateStagingContract(entry, failures) {
     }
     return;
   }
-  const uncovered = PORTABLE_TARGET_NAMES.filter(
+  const uncovered = PORTABLE_RELEASE_TARGET_NAMES.filter(
     (target) => !portableRuntimeContractMatches(contract, target),
   );
   if (uncovered.length > 0) {

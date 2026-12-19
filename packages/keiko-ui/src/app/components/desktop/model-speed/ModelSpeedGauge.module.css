@@ -1,0 +1,192 @@
+/* The composer's model speed gauge (owner decision 2026-12-18, design-system/components.html#speed).
+   A reading on a scale: green fast, amber moderate, red slow, grey at rest. Needle position and the
+   filled share of the dial carry the level as well, so colour is never alone. */
+
+.cmpSpeed {
+  --speed: var(--text-faint);
+  --speed-fill: 0;
+  --speed-turn: -120deg;
+
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  color: var(--speed, var(--text-faint));
+}
+
+.cmpSpeedFace {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  cursor: default;
+  outline: none;
+  transition: background var(--dur-fast);
+}
+
+.cmpSpeedFace:hover,
+.cmpSpeedFace:focus-visible,
+.cmpSpeed[data-open] .cmpSpeedFace {
+  background: color-mix(in oklch, var(--text-primary) 7%, transparent);
+}
+
+.cmpSpeedFace:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.cmpSpeed[data-level="fast"] {
+  --speed: var(--feedback-success);
+  --speed-fill: 82;
+  --speed-turn: 77deg;
+}
+
+.cmpSpeed[data-level="moderate"] {
+  --speed: var(--feedback-warning);
+  --speed-fill: 50;
+  --speed-turn: 0deg;
+}
+
+.cmpSpeed[data-level="slow"] {
+  --speed: var(--feedback-danger);
+  --speed-fill: 22;
+  --speed-turn: -67deg;
+}
+
+.cmpSpeedDial {
+  display: block;
+  overflow: visible;
+}
+
+.cmpSpeedTrack {
+  stroke: var(--border-strong);
+}
+
+.cmpSpeedFill {
+  stroke: var(--speed, var(--text-faint));
+  stroke-dasharray: var(--speed-fill, 0) 100;
+  transition: stroke-dasharray var(--dur-slow);
+}
+
+/* a zero-length round-capped dash would draw a dot at rest */
+.cmpSpeed:not([data-level]) .cmpSpeedFill {
+  opacity: 0;
+}
+
+.cmpSpeedNeedle {
+  stroke: var(--speed, var(--text-faint));
+  transform: rotate(var(--speed-turn, -120deg));
+  transform-origin: 12px 14px;
+  transition: transform var(--dur-slow);
+}
+
+.cmpSpeedTip {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 20;
+  display: grid;
+  gap: 2px;
+  width: max-content;
+  /* start-aligned to the gauge, which sits at the composer's left: never wider than the window */
+  max-width: min(260px, calc(100vw - 16px));
+  padding: 10px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-elevated);
+  box-shadow: var(--toast-shadow);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--dur-fast),
+    visibility var(--dur-fast);
+}
+
+/* a bridge over the gap, so the pointer can move onto the details (WCAG 1.4.13) */
+.cmpSpeedTip::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 8px;
+}
+
+.cmpSpeed:hover:not([data-dismissed]) .cmpSpeedTip,
+.cmpSpeed:has(.cmpSpeedFace:focus-visible):not([data-dismissed]) .cmpSpeedTip,
+.cmpSpeed[data-open] .cmpSpeedTip {
+  opacity: 1;
+  visibility: visible;
+}
+
+.cmpSpeedTipTitle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+  font-size: 12.5px;
+}
+
+.cmpSpeedTipDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--speed, var(--text-faint));
+}
+
+.cmpSpeedTipRate {
+  margin-top: 4px;
+  color: var(--text-primary);
+  font-size: 16px;
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmpSpeedTipLine {
+  font-variant-numeric: tabular-nums;
+}
+
+.cmpSpeedTipFoot {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmpSpeed,
+  .cmpSpeedFill,
+  .cmpSpeedNeedle,
+  .cmpSpeedTip {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .cmpSpeedTrack {
+    stroke: GrayText;
+  }
+
+  .cmpSpeedFill,
+  .cmpSpeedNeedle {
+    stroke: CanvasText;
+  }
+
+  .cmpSpeedTipDot {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+
+  .cmpSpeedFace:focus-visible {
+    outline-color: Highlight;
+  }
+}

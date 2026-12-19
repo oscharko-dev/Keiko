@@ -17,7 +17,7 @@ import {
   findPortableMetadataRedactionFailures,
   hashDirectoryTree,
   portableVerificationSummaryForManifest,
-  PORTABLE_TARGETS,
+  PORTABLE_RELEASE_TARGETS,
   WINDOWS_PORTABLE_SETUP_ASSET_NAME,
   sha256File,
   validatePortableCandidateManifest,
@@ -30,7 +30,6 @@ import {
 import { nativeToolSetIsCompleteFor } from "./lib/portable-step-node.mjs";
 import { isPortableExecutableFile } from "./lib/portable-executable.mjs";
 import { readZipArchiveUncompressedSize } from "./lib/zip-archive.mjs";
-import { qualificationReceiptFor as linuxQualificationReceiptFor } from "./qualify-linux-runtime-release.mjs";
 import { qualificationReceiptFor as macosQualificationReceiptFor } from "./qualify-macos-runtime-release.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -163,19 +162,15 @@ function commonIdentity(manifest) {
   });
 }
 
-// The stable lane is not symmetric, so the release identity must not demand one shared security state:
-// it did from #2261, and once Linux became the production-signed target no stable four-target set
-// could assemble. Each target is held to the lane it may carry instead. Linux must be production,
-// because the runtime qualification evidence is only asserted for a non-evaluation artifact and a
-// Linux release-trust candidate would otherwise ship without it. The other targets are release-trust
-// candidates, or production once a platform signature is verified.
-function stableReleaseLaneFailures(manifest, target) {
+// The stable lane is not symmetric, so the release identity must not demand one shared security state
+// (#2261): each target is a release-trust candidate, or production once a platform signature is
+// verified, and is held to the lane it carries.
+function stableReleaseLaneFailures(manifest) {
   const policy = manifest.security?.verificationPolicy;
-  const permitted =
-    policy === "production" || (target.nodePlatform !== "linux" && policy === "evaluation");
-  if (permitted) return [];
-  const lanes = target.nodePlatform === "linux" ? "production" : "production or evaluation";
-  return [`security.verificationPolicy must be ${lanes} in a stable release (${String(policy)})`];
+  if (policy === "production" || policy === "evaluation") return [];
+  return [
+    `security.verificationPolicy must be production or evaluation in a stable release (${String(policy)})`,
+  ];
 }
 
 // platformSignatureLocallyVerified follows each target's own lane - true only where a platform
@@ -191,13 +186,12 @@ function laneIndependentUpdateEligibility(updateEligibility) {
 
 function targetFailures(manifest, target, expected) {
   // A stable-tag build stages every target as a release-trust candidate (--release-build sets the
-  // evaluation lane with releaseTrustRequired), and stage-linux-production then signs Linux into the
-  // production lane. Each manifest is validated against the contract of the lane it carries.
+  // evaluation lane with releaseTrustRequired). Each manifest is validated against the contract of the lane it carries.
   const failures = [
     ...(manifest.security?.verificationPolicy === "evaluation"
       ? validatePortableReleaseTrustCandidateManifest(manifest)
       : validatePortableCandidateManifest(manifest)),
-    ...stableReleaseLaneFailures(manifest, target),
+    ...stableReleaseLaneFailures(manifest),
   ];
   const checks = [
     [
@@ -242,15 +236,17 @@ function targetFailures(manifest, target, expected) {
 }
 
 function collectTargetManifests(manifests, failures) {
-  if (!Array.isArray(manifests) || manifests.length !== PORTABLE_TARGETS.length) {
-    failures.push("release set must contain exactly four portable targets");
+  if (!Array.isArray(manifests) || manifests.length !== PORTABLE_RELEASE_TARGETS.length) {
+    failures.push(
+      `release set must contain exactly ${PORTABLE_RELEASE_TARGETS.length} portable targets`,
+    );
   }
   const byTarget = new Map();
   for (const manifest of manifests ?? []) {
     const name = field(manifest, "artifact", "platformTarget");
     if (
       typeof name !== "string" ||
-      !PORTABLE_TARGETS.some((target) => target.platformTarget === name)
+      !PORTABLE_RELEASE_TARGETS.some((target) => target.platformTarget === name)
     ) {
       failures.push(`unsupported or relabelled portable target ${String(name)}`);
       continue;
@@ -262,7 +258,7 @@ function collectTargetManifests(manifests, failures) {
 }
 
 function validateRequiredTargets(byTarget, expected, failures) {
-  for (const target of PORTABLE_TARGETS) {
+  for (const target of PORTABLE_RELEASE_TARGETS) {
     const manifest = byTarget.get(target.platformTarget);
     if (manifest === undefined) failures.push(`missing portable target ${target.platformTarget}`);
     else
@@ -275,7 +271,7 @@ function validateRequiredTargets(byTarget, expected, failures) {
 }
 
 // Deliberate defense-in-depth: release-publish.mjs (portableAssetsFromManifest) re-enforces this
-// same exact-four/qualification-binding invariant at the publish trust boundary; keep in sync.
+// same exact-target-set/qualification-binding invariant at the publish trust boundary; keep in sync.
 export function validatePortableReleaseSet(manifests, expected) {
   const failures = [];
   const byTarget = collectTargetManifests(manifests, failures);
@@ -289,10 +285,12 @@ export function validatePortableReleaseSet(manifests, expected) {
 }
 
 function assertExactDownloadedSet(artifactsRoot, prefix) {
-  const expected = new Set(PORTABLE_TARGETS.map((target) => `${prefix}${target.platformTarget}`));
+  const expected = new Set(
+    PORTABLE_RELEASE_TARGETS.map((target) => `${prefix}${target.platformTarget}`),
+  );
   const actual = readdirSync(artifactsRoot);
   if (actual.length !== expected.size || actual.some((name) => !expected.has(name))) {
-    fail("downloaded artifacts must be exactly the four canonical target names");
+    fail("downloaded artifacts must be exactly the canonical release target names");
   }
 }
 
@@ -351,7 +349,7 @@ function assertRuntimeActivationEvidence(stageRoot, manifest, target, sbom) {
     fail(`${target.platformTarget} runtime activation binding is invalid`);
   }
   // A release-trust candidate carries no runtime qualification or attestation yet; those belong to a
-  // production-lane artifact, and stableReleaseLaneFailures keeps Linux out of the evaluation lane.
+  // production-lane artifact.
   if (manifest.security.verificationPolicy === "evaluation") return;
   if (target.nodePlatform === "win32") {
     assertRuntimeAttestationEvidence(resourceRoot, manifest, sbom);
@@ -380,19 +378,16 @@ function assertRuntimeQualificationEvidence(resourceRoot, manifest, target) {
   }
 }
 
-// Derived from the producer that writes the receipt, never restated here. The Linux producer moved
-// to schemaVersion 2 with a runtimeComponents list in #3455 while this consumer kept a copy of the
-// schemaVersion 1 shape, so an isDeepStrictEqual over an extra key failed every stable Linux
-// bundle -- AGENTS.md section 7: a fixture derives from the production entry point.
+// Derived from the producer that writes the receipt, never restated here: a consumer that kept its own
+// copy of an older receipt shape once failed every stable bundle of a target (#3455) -- AGENTS.md
+// section 7: a fixture derives from the production entry point.
 function expectedQualificationReceipt(resourceRoot, manifest, target) {
   const input = {
     activationPath: join(resourceRoot, ...RUNTIME_ACTIVATION_RELATIVE_PATH.split("/")),
     resourceRoot,
     sourceCommitSha: manifest.release.commitSha,
   };
-  return target.nodePlatform === "linux"
-    ? linuxQualificationReceiptFor(input)
-    : macosQualificationReceiptFor({ ...input, target: target.platformTarget });
+  return macosQualificationReceiptFor({ ...input, target: target.platformTarget });
 }
 
 function assertRuntimeAttestationEvidence(resourceRoot, manifest, sbom) {
@@ -741,7 +736,7 @@ export async function assemblePortableReleaseAssets(argv, deps = {}) {
   const bundleRoot = requiredDirectory(options.bundleRoot, "bundle root");
   const stagesRoot = requiredDirectory(options.stagesRoot, "stages root");
   assertExactDownloadedSet(stagesRoot, options.stagePrefix);
-  const loaded = await settledInOrder(PORTABLE_TARGETS.map((t) => loadTarget(options, t)));
+  const loaded = await settledInOrder(PORTABLE_RELEASE_TARGETS.map((t) => loadTarget(options, t)));
   const expected = {
     commitSha: options.commitSha,
     releaseTag: options.releaseTag,
@@ -757,7 +752,7 @@ export async function assemblePortableReleaseAssets(argv, deps = {}) {
   const artifactsRoot = join(bundleRoot, "artifacts");
   if (artifactsRoot !== stagesRoot) mkdirSync(artifactsRoot, { recursive: false });
   const artifacts = await Promise.all(
-    PORTABLE_TARGETS.map(async (target, index) => {
+    PORTABLE_RELEASE_TARGETS.map(async (target, index) => {
       const finalRoot = join(artifactsRoot, target.platformTarget);
       await copyPortableBundleFiles(
         loaded[index].downloaded,

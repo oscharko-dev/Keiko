@@ -18,6 +18,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import {
   UPDATE_PORTABLE_TARGETS,
+  UPDATE_UNPUBLISHED_PORTABLE_TARGETS,
   UPDATE_SESSION_SCHEMA_VERSION,
 } from "@oscharko-dev/keiko-contracts/runtime/update-session";
 import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
@@ -655,6 +656,9 @@ function manualInstructions(reason: UpdateInstallMode["reason"]): string {
   if (reason === "portable-non-stable") {
     return "Only stable portable Keiko releases are eligible for in-app updates.";
   }
+  if (reason === "portable-target-unpublished") {
+    return "Keiko is no longer published for Linux. Keep using this version, or install Keiko from npm (npm install -g @oscharko-dev/keiko) to receive updates.";
+  }
   if (reason === "portable-setup-failed") {
     return "Portable setup did not complete. Re-run setup or download the latest Keiko package.";
   }
@@ -678,7 +682,9 @@ export function resolvePortableUnsupportedInstallKind(
     return "portable-it-managed";
   }
   if (
-    (reason === "portable-non-stable" || reason === "portable-update-unavailable") &&
+    (reason === "portable-non-stable" ||
+      reason === "portable-update-unavailable" ||
+      reason === "portable-target-unpublished") &&
     portable.status === "managed"
   ) {
     return "portable-managed";
@@ -750,6 +756,11 @@ function modeForPortableSummary(
   if (hasMachineManagedRoot(facts, summary.target, fs)) return itManagedMode(packageName, summary);
   if (!summary.updateEligible) {
     return portableUnsupportedMode(packageName, "portable-update-unavailable", summary);
+  }
+  // Every other refusal above keeps its own reason; only an install that would otherwise update
+  // learns that its platform is no longer published.
+  if (UPDATE_UNPUBLISHED_PORTABLE_TARGETS.includes(summary.target)) {
+    return portableUnsupportedMode(packageName, "portable-target-unpublished", summary);
   }
   return portableSupportedMode(packageName, summary);
 }

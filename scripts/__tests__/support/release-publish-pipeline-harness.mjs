@@ -23,7 +23,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   hashDirectoryTree,
   portableVerificationSummaryForManifest,
-  PORTABLE_TARGETS,
+  PORTABLE_RELEASE_TARGETS,
   WINDOWS_PORTABLE_SETUP_ASSET_NAME,
 } from "../../portable-runtime.mjs";
 import { readZipArchiveUncompressedSize, writeZipArchiveEntries } from "../../lib/zip-archive.mjs";
@@ -66,7 +66,7 @@ const RELEASE_IMPACT_CATALOG = JSON.parse(
 export const RELEASE_VERSION = ROOT_MANIFEST.version;
 export const APPROVED_OPENCODE_VERSION = approvedOpenCodeVersion();
 const EVALUATION_DOWNLOAD_NAMES = [
-  ...PORTABLE_TARGETS.filter((target) =>
+  ...PORTABLE_RELEASE_TARGETS.filter((target) =>
     PORTABLE_EVALUATION_TARGET_NAMES.includes(target.platformTarget),
   ).map((target) => target.assetName),
   WINDOWS_PORTABLE_SETUP_ASSET_NAME,
@@ -1138,7 +1138,7 @@ function curlStubBody() {
 function writePortableAssetsFixture(root, options = {}) {
   const outsideEvidence = join(root, "..", "outside-portable-evidence.txt");
   writeFileSync(outsideEvidence, "outside evidence must not be uploaded\n");
-  const artifacts = PORTABLE_TARGETS.map((target, index) => {
+  const artifacts = PORTABLE_RELEASE_TARGETS.map((target, index) => {
     const targetRoot = join(root, target.platformTarget);
     const archivePath = join(targetRoot, target.assetName);
     const manifestPath = join(targetRoot, "manifest", "portable-manifest.json");
@@ -1191,7 +1191,9 @@ function writeFolderPackagesFixture(root, options) {
   const directory = join(root, FOLDER_PACKAGES_DIRECTORY);
   mkdirSync(directory);
   const packages = FOLDER_RELEASE_TARGETS.map((platformTarget) => {
-    const target = PORTABLE_TARGETS.find((entry) => entry.platformTarget === platformTarget);
+    const target = PORTABLE_RELEASE_TARGETS.find(
+      (entry) => entry.platformTarget === platformTarget,
+    );
     const archivePath = join(root, platformTarget, target.assetName);
     const assetName = folderPackageArchiveName(platformTarget, "standalone");
     const zipPath = join(directory, assetName);

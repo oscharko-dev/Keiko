@@ -26,8 +26,6 @@ export interface ModelSpeedView {
   readonly firstTokenMs: number | undefined;
   readonly tokensPerSecond: number | undefined;
   readonly level: ModelSpeedLevel | undefined;
-  /** When the answer text last grew; undefined before the first text. */
-  readonly lastTextAt: number | undefined;
   readonly now: number;
 }
 
@@ -47,7 +45,6 @@ function viewOf(state: MeterState): ModelSpeedView {
     firstTokenMs: timeToFirstTokenMs(trace),
     tokensPerSecond: rate,
     level: rate === undefined ? undefined : level,
-    lastTextAt: trace.samples.at(-1)?.at,
     now,
   };
 }

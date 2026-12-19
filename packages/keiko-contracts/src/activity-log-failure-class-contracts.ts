@@ -6550,6 +6550,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       state: [
         "gateway.activation.persistence",
         "gateway.conversation.admission",
+        "gateway.model-choice.persistence",
         "gateway.readiness.automatic.joined",
         "gateway.readiness.automatic.withheld",
         "gateway.readiness.busy-retained",
@@ -6564,6 +6565,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredCausalOperations: [
       "gateway.activation.persistence",
       "gateway.conversation.admission",
+      "gateway.model-choice.persistence",
       "gateway.readiness.automatic.completed",
       "gateway.readiness.automatic.joined",
       "gateway.readiness.automatic.started",
@@ -6579,6 +6581,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredProofOperations: [
       "gateway.activation.persistence",
       "gateway.conversation.admission",
+      "gateway.model-choice.persistence",
       "gateway.readiness.automatic.completed",
       "gateway.readiness.automatic.joined",
       "gateway.readiness.automatic.started",
@@ -6594,6 +6597,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredResourceOperations: [
       "gateway.activation.persistence",
       "gateway.conversation.admission",
+      "gateway.model-choice.persistence",
       "gateway.readiness.automatic.completed",
       "gateway.readiness.automatic.joined",
       "gateway.readiness.automatic.started",

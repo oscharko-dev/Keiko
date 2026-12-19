@@ -202,7 +202,8 @@ export type UpdateUnsupportedReason =
   | "portable-registration-invalid"
   | "portable-volume-not-local"
   | "portable-volume-unverified"
-  | "portable-non-stable";
+  | "portable-non-stable"
+  | "portable-target-unpublished";
 
 export const UPDATE_UNSUPPORTED_REASONS: readonly UpdateUnsupportedReason[] = Object.freeze([
   "unknown-path",
@@ -222,7 +223,15 @@ export const UPDATE_UNSUPPORTED_REASONS: readonly UpdateUnsupportedReason[] = Ob
   "portable-volume-not-local",
   "portable-volume-unverified",
   "portable-non-stable",
+  "portable-target-unpublished",
 ] as const satisfies readonly UpdateUnsupportedReason[]);
+
+// Portable targets Keiko still recognizes on an installed copy but no longer publishes (#4851). Such
+// an install gets an explicit manual-download answer instead of a release lookup that cannot find
+// its archive.
+export const UPDATE_UNPUBLISHED_PORTABLE_TARGETS: readonly UpdatePortableTarget[] = Object.freeze([
+  "linux-x64",
+] as const satisfies readonly UpdatePortableTarget[]);
 
 export type UpdatePolicySource = "default" | "environment";
 
