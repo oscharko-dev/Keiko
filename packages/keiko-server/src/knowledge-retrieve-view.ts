@@ -262,7 +262,7 @@ async function searchGroups(
           signal: context.signal,
           ...(input.vectorIndex === undefined ? {} : { vectorIndex: input.vectorIndex }),
           logContext: { correlationId: context.correlationId },
-          ...centralEmbeddingModelOption(deps),
+          ...centralEmbeddingModelOption(deps, input.store),
         },
       ),
     );

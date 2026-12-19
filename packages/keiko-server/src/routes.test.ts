@@ -226,7 +226,17 @@ describe("API route contract", () => {
     const localKnowledgeRoutes = API_ROUTES.filter((r) =>
       r.pattern.startsWith("/api/local-knowledge"),
     );
-    expect(localKnowledgeRoutes).toHaveLength(23);
+    expect(localKnowledgeRoutes).toHaveLength(26);
+    // #4821: status, start and cancel of a central embedding-model change.
+    for (const [method, pattern] of [
+      ["GET", "/api/local-knowledge/embedding-migration"],
+      ["POST", "/api/local-knowledge/embedding-migration"],
+      ["POST", "/api/local-knowledge/embedding-migration/cancel"],
+    ] as const) {
+      expect(
+        localKnowledgeRoutes.find((r) => r.method === method && r.pattern === pattern),
+      ).toBeDefined();
+    }
     // #4443: an explicit saved text citation resolves an ordinary Editor target.
     expect(
       localKnowledgeRoutes.find(

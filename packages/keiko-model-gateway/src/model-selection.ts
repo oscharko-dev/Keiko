@@ -24,6 +24,7 @@ import type {
   ModelKind,
   ModelProviderConfig,
   ModelTokenAccounting,
+  RetrievalModelsConfig,
   VoiceCapabilityResolution,
   VoicePersona,
 } from "./types.js";
@@ -66,6 +67,7 @@ export interface ConfiguredCapabilityProvider {
 export interface ConfiguredCapabilitySource {
   readonly providers: readonly ConfiguredCapabilityProvider[];
   readonly capabilities?: readonly ModelCapability[] | undefined;
+  readonly retrieval?: RetrievalModelsConfig | undefined;
 }
 
 export interface SafeModelCapability extends Omit<ModelCapability, "tokenAccounting"> {
@@ -206,6 +208,8 @@ export function selectConfiguredModel(
   config: ConfiguredCapabilitySource,
   query: ModelSelectionQuery,
 ): string | undefined {
+  const central = centralEmbeddingCapability(config, query);
+  if (central !== undefined) return central.id;
   let best: ModelCapability | undefined;
   for (const capability of listConfiguredCapabilities(config)) {
     if (!matches(capability, query)) {
@@ -216,6 +220,20 @@ export function selectConfiguredModel(
     }
   }
   return best?.id;
+}
+
+// An explicitly configured central embedding model (#4821) wins every embedding selection it
+// satisfies; an id that is not an embedding model, or fails the query, falls back to the ranked
+// choice, so a chat model is never bound as the embedding model.
+function centralEmbeddingCapability(
+  config: ConfiguredCapabilitySource,
+  query: ModelSelectionQuery,
+): ModelCapability | undefined {
+  const centralId = config.retrieval?.embeddingModelId;
+  if (query.kind !== "embedding" || centralId === undefined) return undefined;
+  return listConfiguredCapabilities(config).find(
+    (capability) => capability.id === centralId && matches(capability, query),
+  );
 }
 
 function codingSidecarUnavailable(

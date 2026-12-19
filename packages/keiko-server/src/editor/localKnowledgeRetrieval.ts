@@ -67,7 +67,7 @@ export async function retrieveEditorLocalKnowledge(
     return { kind: "conflict", routeResult: adapter };
   }
   const retrieval = await runLocalKnowledgeRetrieval(
-    { store, embeddingAdapter: adapter, signal, ...centralEmbeddingModelOption(deps) },
+    { store, embeddingAdapter: adapter, signal, ...centralEmbeddingModelOption(deps, store) },
     {
       text: queryText,
       ...(scope.kind === "capsule" ? { capsuleId: scope.capsuleId } : {}),

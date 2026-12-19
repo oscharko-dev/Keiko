@@ -1500,6 +1500,7 @@ export function rawConfigFromCurrent(
       : { capabilities: config.capabilities.map(stripDerivedVoicePersonas) }),
     ...(config.grounding === undefined ? {} : { grounding: config.grounding }),
     ...(config.reranker === undefined ? {} : { reranker: config.reranker }),
+    ...(config.retrieval === undefined ? {} : { retrieval: config.retrieval }),
     ...(figmaAccessToken === undefined ? {} : { figma: { accessToken: figmaAccessToken } }),
     ...operatorPolicyBlocks(config),
     ...codingOperatorSwitches(config),

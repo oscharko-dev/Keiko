@@ -61,6 +61,7 @@ import {
   handleRebindLocalKnowledgeCapsuleSource,
   handleStartLocalKnowledgeCapsuleIndexing,
   localKnowledgeEmbeddingAdapterForProvider,
+  openStoreForDeps,
   resolveNewCapsuleEmbeddingIdentity,
   selectEmbeddingModelId,
   stripTrailingSlashes,
@@ -2935,7 +2936,7 @@ describe("local-knowledge handlers", () => {
     };
   }
 
-  it("moves a pod onto the central embedding model on full-reembed even when its own is still configured", async () => {
+  it("moves a pod left on an older model onto the active central model on full-reembed even when its own is still configured", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
     tempDirs.push(tmp);
     const docsRoot = join(tmp, "docs");
@@ -2952,6 +2953,14 @@ describe("local-knowledge handlers", () => {
       tags: [],
       scope: { kind: "folder", rootPath: docsRoot, recursive: true },
     });
+    // The large model is the active central model, as a completed change records it (#4821); the
+    // pod was left on its older model. A store without such a record adopts its pods' model instead.
+    store._internal.db
+      .prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES (:k, :v)")
+      .run({
+        k: "central_embedding:active",
+        v: JSON.stringify(centralEmbeddingModel(centralLargeConfig())),
+      });
     store.close();
     const deps = depsFor(tmp, centralLargeConfig());
 
@@ -4555,6 +4564,23 @@ describe("local-knowledge handlers", () => {
       );
     });
 
+    // #4821: the configured central embedding model leads; the rest keep their cost order.
+    it("puts the configured central embedding model first and agrees with the selector", () => {
+      const config: GatewayConfig = {
+        ...severalEmbeddingConfig(),
+        retrieval: { embeddingModelId: "embed-first-expensive" },
+      };
+      expect(configuredEmbeddingModelIds(config)).toEqual([
+        "embed-first-expensive",
+        "embed-second-cheap",
+        "embed-third-cheap",
+      ]);
+      expect(selectEmbeddingModelId(config)).toBe(
+        selectConfiguredModel(config, { kind: "embedding" }),
+      );
+      expect(centralEmbeddingModel(config)?.modelId).toBe("embed-first-expensive");
+    });
+
     it("never lets a chat provider into the embedding order", () => {
       const config = severalEmbeddingConfig();
       const [template] = config.providers;
@@ -4704,7 +4730,10 @@ describe("local-knowledge handlers", () => {
         ),
       };
 
-      const result = await resolveNewCapsuleEmbeddingIdentity(deps);
+      const env = openStoreForDeps(deps);
+      const result = await resolveNewCapsuleEmbeddingIdentity(deps, env.store).finally(() => {
+        env.close();
+      });
 
       expect(result.ok).toBe(true);
       expect(seen.length).toBeGreaterThan(0);
@@ -4815,9 +4844,7 @@ describe("local-knowledge handlers", () => {
     expect(body.capsule.embeddingModelIdentity.vectorDimensions).toBe(1536);
   });
 
-  // #4821 (owner decision 2026-12-17): one central embedding model, never a per-pod fallback. A pod
-  // bound to a later model would be refused by retrieval at once, so creation fails instead.
-  it("binds only the central embedding model and refuses an unhealthy one instead of falling back", async () => {
+  it("binds only the central embedding model and refuses an unhealthy one instead of falling back (#4821)", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
     tempDirs.push(tmp);
     const seenModelIds: string[] = [];
@@ -4876,10 +4903,31 @@ describe("local-knowledge handlers", () => {
       ),
     };
 
-    const result = await resolveNewCapsuleEmbeddingIdentity(deps);
+    const env = openStoreForDeps(deps);
+    try {
+      // The first embedding model is the central one when no central model is named: an unhealthy
+      // central model refuses, and no other configured embedding model is ever bound in its place.
+      const refused = await resolveNewCapsuleEmbeddingIdentity(deps, env.store);
+      expect(refused.ok).toBe(false);
+      expect(new Set(seenModelIds)).toEqual(new Set([unhealthyModelId]));
 
-    expect(result.ok).toBe(false);
-    expect(new Set(seenModelIds)).toEqual(new Set([unhealthyModelId]));
+      // Naming the healthy model as the central one binds it, proven by its own preflight.
+      const base = deps.config;
+      if (base === undefined) throw new Error("expected a gateway configuration");
+      const central: UiHandlerDeps = {
+        ...deps,
+        config: { ...base, retrieval: { embeddingModelId: healthyModelId } },
+      };
+      seenModelIds.length = 0;
+      const result = await resolveNewCapsuleEmbeddingIdentity(central, env.store);
+      expect(result.ok).toBe(true);
+      expect(new Set(seenModelIds)).toEqual(new Set([healthyModelId]));
+      if (!result.ok) throw new Error("expected a verified embedding identity");
+      expect(result.identity.modelId).toBe(healthyModelId);
+      expect(result.identity.vectorDimensions).toBe(1536);
+    } finally {
+      env.close();
+    }
   });
 
   it("repairs a LiteLLM upstream embedding alias before indexing an existing capsule", async () => {

@@ -18,6 +18,7 @@ import type {
 } from "@oscharko-dev/keiko-model-gateway";
 
 import { DEFAULT_EMBEDDING, freshStore } from "../_support.js";
+import { writeCapsuleEmbeddingIdentity } from "../capsule-lifecycle.js";
 import type { LocalKnowledgeTokenizer } from "../chunking/index.js";
 import { embedChunkBatch } from "./embedding-batcher.js";
 import { countVectorsForCapsule, countVectorsForDocument } from "./vector-persist.js";
@@ -56,6 +57,11 @@ function buildFixture(
     text: `chunk-${String(i)}-${text.slice(0, 16)}`,
   }));
   return { store, cleanup, seeded, chunks };
+}
+
+// The pod takes the identity the test pins: the schema refuses a vector of any other model.
+function usePodIdentity(fixture: Fixture, identity: EmbeddingModelIdentity): void {
+  writeCapsuleEmbeddingIdentity(fixture.store._internal.db, fixture.seeded.capsuleId, identity, 1);
 }
 
 function fixedIds(prefix: string): () => string {
@@ -194,6 +200,7 @@ describe("embedChunkBatch — happy path", () => {
     if (first === undefined) throw new Error("fixture produced no chunks");
     const rawText = "Document chunk that must remain raw for indexing.";
 
+    usePodIdentity(fixture, qwenIdentity);
     await embedChunkBatch([{ ...first, text: rawText }], {
       adapter,
       store: fixture.store,
@@ -290,6 +297,7 @@ describe("embedChunkBatch — identity gate", () => {
       }),
     });
 
+    usePodIdentity(fixture, litellmPinned);
     const result = await embedChunkBatch(fixture.chunks, {
       adapter,
       store: fixture.store,
