@@ -111,6 +111,45 @@ async function checkLibrary(page) {
 }
 
 /** @param {Page} page @returns {Promise<void>} */
+async function checkThemePaint(page) {
+  // A complete style change must not briefly combine light ink with a light button.
+  const switches = await page.evaluate(async () => {
+    const theme = window.document.querySelector("#theme");
+    if (!(theme instanceof window.HTMLButtonElement)) throw new Error("Missing theme control");
+    const targets = Array.from(
+      window.document.querySelectorAll(".install summary, .playback, .choices .c-btn"),
+    );
+    const read = () =>
+      targets.map((el) => {
+        const css = window.getComputedStyle(el);
+        return [css.color, css.backgroundColor, css.borderTopColor].join("/");
+      });
+    const samples = [];
+    for (let count = 0; count < 2; count++) {
+      const previous = read();
+      theme.click();
+      const colors = new Set([read().join("|")]);
+      const start = window.performance.now();
+      do {
+        await new Promise(window.requestAnimationFrame);
+        colors.add(read().join("|"));
+      } while (window.performance.now() - start < 200);
+      samples.push({ changed: read().some((ink, i) => ink !== previous[i]), count: colors.size });
+    }
+    return { samples, controls: targets.length };
+  });
+  assert.equal(switches.controls, 9);
+  for (const sample of switches.samples) {
+    assert.ok(sample.changed);
+    assert.equal(
+      sample.count,
+      1,
+      "The installation, playback and approval controls must switch together",
+    );
+  }
+}
+
+/** @param {Page} page @returns {Promise<void>} */
 async function checkScroll(page) {
   await page.setViewportSize({ width: 1440, height: 900 });
   const offset = async (/** @type {number} */ part) =>
@@ -226,6 +265,7 @@ test("Static export works at a subpath and loads only local files", async (t) =>
   page.setDefaultTimeout(5000);
   page.on("pageerror", (error) => errors.push(error.message));
   await open(page, root);
+  await checkThemePaint(page);
   await checkScroll(page);
   await checkPlayback(page);
   const added = page.locator(".diff code").last();

@@ -8,6 +8,11 @@ html {
   font: 100%/1.5 var(--font-ui);
   scroll-padding: 2rem;
 }
+/* Text, fill and borders change together, including during OS switches.
+   The product scenes animate their own transforms and opacity. */
+body .c-btn {
+  transition-property: transform;
+}
 html[data-theme="light"] {
   color-scheme: light;
 }
