@@ -20,6 +20,7 @@ import {
   openKnowledgeStore,
   resolveKnowledgeStorePath,
   startEmbeddingMigration,
+  updateCapsuleEmbeddingModelIdentity,
 } from "@oscharko-dev/keiko-local-knowledge";
 import type {
   GatewayConfig,
@@ -634,6 +635,104 @@ describe("central embedding-model migration routes (#4821)", () => {
     const line = lineFor(sink, "embedding-migration.cut-over");
     expect(line.correlationId).toBe("corr-migration-empty");
     expect(line.extra).toMatchObject({ movedPodCount: 0, leftPodCount: 0 });
+  });
+
+  // CodeRabbit on #4888: a repair checked its choices only before the model check, so a full
+  // re-index that moved a pod onto the active model meanwhile still let the stale dialog delete it.
+  it("never deletes a pod that a full re-index moved onto the active model during a repair start", async () => {
+    const tmp = tempWorkspace();
+    const oldDeps = depsFor(tmp, OLD_MODEL);
+    const moved = await indexedPod(oldDeps, tmp, "alpha");
+    const left = await indexedPod(oldDeps, tmp, "beta");
+    const changed = depsFor(tmp, NEW_MODEL);
+    await handleStartEmbeddingMigration(
+      ctx("POST", {
+        targetModelId: NEW_MODEL,
+        pods: [
+          { capsuleId: moved, choice: "reindex" },
+          { capsuleId: left, choice: "leave" },
+        ],
+      }),
+      changed,
+    );
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+    const reindexLeftPod = (): void => {
+      const store = openKnowledgeStore({ dbPath: dbPathOf(tmp) });
+      try {
+        const current = getCapsule(store, moved as KnowledgeCapsuleId)?.embeddingModelIdentity;
+        if (current === undefined) throw new Error("expected the moved pod");
+        store._internal.db.prepare("DELETE FROM vectors WHERE capsule_id = :c").run({ c: left });
+        updateCapsuleEmbeddingModelIdentity(store, left as KnowledgeCapsuleId, current);
+      } finally {
+        store.close();
+      }
+    };
+    const deps: { -readonly [K in keyof UiHandlerDeps]: UiHandlerDeps[K] } = { ...changed };
+    deps.localKnowledgeEmbeddingBatchRequest = (request): Promise<OpenAIEmbeddingBatchOutcome> => {
+      if (request.modelId === NEW_MODEL && podModel(tmp, left) === OLD_MODEL) reindexLeftPod();
+      return Promise.resolve({
+        ok: true,
+        value: request.inputs.map(() => vectorFor(request.modelId)),
+      });
+    };
+    const sink = capture();
+
+    const repair = await handleStartEmbeddingMigration(
+      ctx("POST", {
+        targetModelId: NEW_MODEL,
+        pods: [
+          { capsuleId: left, choice: "delete" },
+          { capsuleId: moved, choice: "leave" },
+        ],
+      }),
+      deps,
+    );
+
+    expect(repair.status).toBe(409);
+    expect(podModel(tmp, left)).toBe(NEW_MODEL);
+    expect(lineFor(sink, "embedding-migration.refused").extra).toMatchObject({
+      reason: "migration-not-needed",
+    });
+  });
+
+  // CodeRabbit on #4888: the configuration could move during the last embedding request, and the
+  // cutover then published a model that was no longer the central one.
+  it("never cuts over to a model that stopped being the central one during the run", async () => {
+    const tmp = tempWorkspace();
+    const capsuleId = await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
+    const deps: { -readonly [K in keyof UiHandlerDeps]: UiHandlerDeps[K] } = {
+      ...depsFor(tmp, NEW_MODEL),
+    };
+    deps.localKnowledgeEmbeddingBatchRequest = (request): Promise<OpenAIEmbeddingBatchOutcome> => {
+      const probe = request.inputs.every(
+        (input) => input === "ping" || input.startsWith("Keiko embedding space probe:"),
+      );
+      if (request.modelId === NEW_MODEL && !probe) {
+        deps.config = { ...configWith(NEW_MODEL), retrieval: { embeddingModelId: OLD_MODEL } };
+      }
+      return Promise.resolve({
+        ok: true,
+        value: request.inputs.map(() => vectorFor(request.modelId)),
+      });
+    };
+    const sink = capture();
+
+    const started = await handleStartEmbeddingMigration(
+      ctx(
+        "POST",
+        { targetModelId: NEW_MODEL, pods: [{ capsuleId, choice: "reindex" }] },
+        "corr-migration-moved-in-run",
+      ),
+      deps,
+    );
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+
+    expect(started.status).toBe(202);
+    expect(podModel(tmp, capsuleId)).toBe(OLD_MODEL);
+    expect(sink.events.some((event) => event.op === "embedding-migration.cut-over")).toBe(false);
+    expect(lineFor(sink, "embedding-migration.refused").extra).toMatchObject({
+      reason: "target-changed",
+    });
   });
 
   // Audit of #4821: a cancel that arrived while the start still checked the new model found no run

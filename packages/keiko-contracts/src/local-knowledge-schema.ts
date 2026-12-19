@@ -698,6 +698,11 @@ CREATE TABLE embedding_migration_pods (
 const CREATE_VECTORS_SHADOW_CAPSULE_DOCUMENT_INDEX =
   "CREATE INDEX idx_vectors_shadow_capsule_document ON vectors_shadow(capsule_id, document_id);";
 
+// The chunk lineage of a shadow vector: the text-change trigger and the chunk cascade find a
+// chunk's shadow row through it instead of scanning every outstanding shadow vector.
+const CREATE_VECTORS_SHADOW_CHUNK_INDEX =
+  "CREATE INDEX idx_vectors_shadow_chunk ON vectors_shadow(capsule_id, chunk_id);";
+
 // vector_index_state records runtime vector-index materialization. The native ANN index is
 // runtime-local so encrypted stores do not gain a second persistent plaintext vector copy, while
 // this durable state lets reindex/delete flows invalidate the cache and diagnostics explain whether
@@ -782,7 +787,7 @@ const CREATE_VECTORS_IDENTITY_INSERT_GUARD = `CREATE TRIGGER vectors_identity_bi
 const CREATE_CHUNKS_TEXT_STALES_SHADOW = `
 CREATE TRIGGER chunks_text_stales_shadow AFTER UPDATE OF augmented_text, context_prefix ON chunks
   BEGIN
-    DELETE FROM vectors_shadow WHERE chunk_id = NEW.id;
+    DELETE FROM vectors_shadow WHERE capsule_id = NEW.capsule_id AND chunk_id = NEW.id;
   END;
 `.trim();
 
@@ -1195,6 +1200,7 @@ export const KNOWLEDGE_CAPSULE_INDEXES: readonly string[] = [
   CREATE_DOCUMENT_TEXT_WINDOWS_SPAN_INDEX,
   CREATE_DOCUMENT_BLOBS_DOCUMENT_INDEX,
   CREATE_VECTORS_SHADOW_CAPSULE_DOCUMENT_INDEX,
+  CREATE_VECTORS_SHADOW_CHUNK_INDEX,
 ] as const;
 
 // Runtime deletion primitive (#193 uses this inside a transaction). The cascade chain in
@@ -1745,6 +1751,7 @@ export const KNOWLEDGE_CAPSULE_MIGRATIONS: readonly KnowledgeCapsuleMigration[] 
       CREATE_VECTORS_IDENTITY_UPDATE_GUARD,
       CREATE_VECTORS_SHADOW,
       CREATE_VECTORS_SHADOW_CAPSULE_DOCUMENT_INDEX,
+      CREATE_VECTORS_SHADOW_CHUNK_INDEX,
       CREATE_EMBEDDING_MIGRATION_PODS,
       CREATE_CHUNKS_TEXT_STALES_SHADOW,
     ],
@@ -1832,4 +1839,5 @@ export const KNOWLEDGE_CAPSULE_INDEX_NAMES: readonly string[] = [
   "idx_document_text_windows_span",
   "idx_document_blobs_created_document",
   "idx_vectors_shadow_capsule_document",
+  "idx_vectors_shadow_chunk",
 ] as const;

@@ -628,6 +628,8 @@ function DeleteAcknowledgement({
 
 interface DialogProps {
   readonly status: EmbeddingMigrationStatusResponse;
+  // The model the person confirmed: the start names only this one, never a refreshed target.
+  readonly targetModelId: string;
   readonly mode: Mode;
   readonly initialStep: Step;
   readonly onCancel: () => void;
@@ -651,7 +653,7 @@ function requestedChoices(
 }
 
 function useStartMigration(
-  props: Pick<DialogProps, "status" | "mode" | "onStarted" | "onRefresh">,
+  props: Pick<DialogProps, "status" | "targetModelId" | "mode" | "onStarted" | "onRefresh">,
   choices: Choices,
 ): { readonly starting: boolean; readonly error: string | null; readonly start: () => void } {
   const t = useTranslate();
@@ -664,9 +666,10 @@ function useStartMigration(
     inFlight.current = true;
     setStarting(true);
     setError(null);
-    // The dialog only opens for a status with a target; an absent one is refused by the server.
-    const targetModelId = props.status.target?.modelId ?? "";
-    startEmbeddingMigration(targetModelId, requestedChoices(props.status, props.mode, choices))
+    startEmbeddingMigration(
+      props.targetModelId,
+      requestedChoices(props.status, props.mode, choices),
+    )
       .then(props.onStarted)
       .catch((cause: unknown) => {
         report("Embedding-model change could not be started.", cause);
@@ -968,20 +971,60 @@ function MigrationDialog(props: DialogProps): ReactNode {
 // Panel — root export
 // ---------------------------------------------------------------------------
 
+interface OpenDialog {
+  readonly step: Step;
+  readonly target: string;
+}
+
+// The choices and a deletion acknowledgement belong to the model the person confirmed. When a
+// refreshed status names another one, the dialog starts over at `restartStep` for the new model.
+function useMigrationDialog(
+  target: string | undefined,
+  restartStep: Step,
+): {
+  readonly dialog: OpenDialog | null;
+  readonly open: (step: Step) => void;
+  readonly close: () => void;
+} {
+  const [dialog, setDialog] = useState<OpenDialog | null>(null);
+  if (dialog !== null && target !== undefined && dialog.target !== target) {
+    setDialog({ step: restartStep, target });
+  }
+  return {
+    dialog,
+    open: (step) => setDialog({ step, target: target ?? "" }),
+    close: () => setDialog(null),
+  };
+}
+
+function dialogSteps(
+  status: EmbeddingMigrationStatusResponse | undefined,
+  mode: Mode | undefined,
+): {
+  readonly first: Step;
+  readonly restart: Step;
+} {
+  if (status === undefined || mode !== "change") return { first: "choose", restart: "choose" };
+  // A retry skips the explanation the person already confirmed for this change.
+  return { first: failedPodCount(status) === 0 ? "confirm" : "choose", restart: "confirm" };
+}
+
 export function EmbeddingMigrationPanel({
   onPodsChanged,
 }: {
   readonly onPodsChanged: () => void;
 }): ReactNode {
   const { status, reload, replace } = useMigrationStatus(onPodsChanged);
-  const [dialogStep, setDialogStep] = useState<Step | null>(null);
   const bannerRef = useRef<HTMLHeadingElement>(null);
   const mode = status === undefined ? undefined : modeOf(status);
+  const steps = dialogSteps(status, mode);
+  const { dialog, open, close } = useMigrationDialog(
+    status === undefined ? undefined : (status.target?.modelId ?? ""),
+    steps.restart,
+  );
   // A status that cannot be read shows nothing here: the failure is reported as a diagnostic, and
   // each pod's own row still states whether its index matches the model in use.
   if (status === undefined || mode === undefined) return null;
-  // A retry or a repair skips the explanation the person already confirmed for this change.
-  const firstStep: Step = mode === "change" && failedPodCount(status) === 0 ? "confirm" : "choose";
   return (
     <>
       <MigrationBanner
@@ -991,19 +1034,21 @@ export function EmbeddingMigrationPanel({
         onChoose={() => {
           // The dialog decides for the pods that exist now, not for the list the banner loaded.
           reload();
-          setDialogStep(firstStep);
+          open(steps.first);
         }}
         onReload={reload}
       />
-      {dialogStep !== null && !status.running ? (
+      {dialog !== null && !status.running ? (
         <MigrationDialog
+          key={dialog.target}
           status={status}
+          targetModelId={dialog.target}
           mode={mode}
-          initialStep={dialogStep}
-          onCancel={() => setDialogStep(null)}
+          initialStep={dialog.step}
+          onCancel={close}
           onRefresh={reload}
           onStarted={(next) => {
-            setDialogStep(null);
+            close();
             replace(next);
             onPodsChanged();
             // The button that opened the dialog is gone while the change runs: focus its banner.

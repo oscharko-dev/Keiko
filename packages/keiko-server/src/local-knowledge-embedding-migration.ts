@@ -381,6 +381,13 @@ async function reembedAndCutOver(
     const reopened = reopenChangedPods(store, { finalRound: round === MAX_MIGRATION_ROUNDS });
     if (reopened === 0 || round === MAX_MIGRATION_ROUNDS) break;
   }
+  // The configuration can move during the last embedding request: a cutover never publishes a
+  // model that is no longer the central one on the verified endpoint, which would retire a working
+  // index for one no question can use. The pods stay ready for a new start.
+  if (targetNoLongerCentral(deps, identity)) {
+    refuse(correlationId, "target-changed", { status: 409, body: {} });
+    return;
+  }
   cutOver(store, correlationId);
 }
 
@@ -689,18 +696,22 @@ function startRefusal(
 // What changed while the start verified the model: a cancel, or pods created or deleted since the
 // person chose, which would leave a pod undecided and the cutover refused for good.
 function lateRefusal(
-  store: KnowledgeStore,
+  deps: UiHandlerDeps,
+  env: { readonly store: KnowledgeStore; readonly dbPath: string },
   choices: readonly EmbeddingMigrationPodRequest[],
   reservation: { readonly cancelled: boolean },
 ): MigrationRefusal | undefined {
   if (reservation.cancelled) return "cancelled-while-starting";
-  return choicesRefusal(store, choices);
+  // A full re-index can move a pod left behind onto the active model meanwhile: a repair then
+  // never deletes or re-embeds it on the strength of the stale dialog.
+  const status = embeddingMigrationStatus(deps, env.store, env.dbPath);
+  return repairRefusal(status, choices) ?? choicesRefusal(env.store, choices);
 }
 
-// The model the preflight verified must still be the central one, on the same endpoint, once it
-// answered: a configuration change during the await never lets the choices (deletions included)
-// apply to a change the person did not confirm, nor stored text reach an unverified endpoint.
-function targetMovedDuringPreflight(
+// The verified model must still be the central one, on the same endpoint: a configuration change
+// during an await never lets the choices (deletions included) apply to a change the person did not
+// confirm, stored text reach an unverified endpoint, or a cutover publish a model nobody can query.
+function targetNoLongerCentral(
   deps: UiHandlerDeps,
   verified: { readonly modelId: string; readonly provider: string },
 ): boolean {
@@ -728,10 +739,10 @@ async function startMigration(
     reserved = true;
     const verified = await verifiedNewCapsuleEmbeddingIdentity(deps, checked.provider);
     if (!verified.ok) return refuse(correlationId, "target-preflight-failed", verified.result);
-    if (targetMovedDuringPreflight(deps, verified.identity)) {
+    if (targetNoLongerCentral(deps, verified.identity)) {
       return refuse(correlationId, "target-changed", refusalResponse("target-changed"));
     }
-    const late = lateRefusal(env.store, choices, reservation);
+    const late = lateRefusal(deps, env, choices, reservation);
     if (late !== undefined) return refuse(correlationId, late, refusalResponse(late));
     logStarted(correlationId, checked.provider.modelId, choices);
     applyChoices(env.store, verified.identity, choices);

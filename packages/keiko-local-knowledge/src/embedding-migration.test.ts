@@ -484,6 +484,20 @@ describe("central embedding-model migration (#4821)", () => {
     expect(settleInterruptedEmbeddingMigration(store)).toBe(0);
   });
 
+  // CodeRabbit on #4888: the text-change trigger scanned every outstanding shadow vector.
+  it("finds a chunk's shadow vector through an index", async () => {
+    const store = await twoPodStore();
+    const plan = store._internal.db
+      .prepare(
+        "EXPLAIN QUERY PLAN DELETE FROM vectors_shadow WHERE capsule_id = :c AND chunk_id = :k",
+      )
+      .all({ c: String(POD_A), k: "chunk" });
+
+    expect(plan.map((row) => String(row["detail"])).join(" ")).toContain(
+      "idx_vectors_shadow_chunk",
+    );
+  });
+
   // CodeRabbit on #4888: a change whose pods were all deleted and whose run was interrupted before
   // its cutover kept its target with nothing left to start or stop.
   it("detects an interrupted change that has no pod left, which a cutover completes", async () => {

@@ -146,6 +146,36 @@ describe("EmbeddingMigrationPanel", () => {
     );
   });
 
+  // CodeRabbit on #4888: after a refused start, a refreshed status that names another model kept
+  // the earlier choices and the deletion acknowledgement for a change nobody confirmed.
+  it("asks for confirmation again, with no choice kept, when the model changes while the dialog is open", async () => {
+    fetchMock.mockResolvedValue(NEEDED);
+    startMock.mockRejectedValue(
+      new Error("The embedding model changed since you chose. Review the change again."),
+    );
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    const all = screen.getByRole("group", { name: "For all pods" });
+    await user.click(within(all).getByRole("radio", { name: "Delete" }));
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: "Delete these pods and everything indexed in them permanently",
+      }),
+    );
+    fetchMock.mockResolvedValue({ ...NEEDED, target: { modelId: "other-embed" } });
+    await user.click(screen.getByRole("button", { name: "Start and delete pods (2)" }));
+
+    expect(
+      await screen.findByRole("dialog", { name: "Change the embedding model?" }),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(screen.queryByRole("checkbox", { name: /Delete these pods/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Start re-indexing" })).toBeDisabled();
+    expect(startMock).toHaveBeenCalledTimes(1);
+    expect(startMock).toHaveBeenCalledWith(TARGET, expect.any(Array));
+  });
+
   it("shows the server's refusal inside the dialog", async () => {
     fetchMock.mockResolvedValue(NEEDED);
     startMock.mockRejectedValue(new Error("An embedding-model change is already running."));
