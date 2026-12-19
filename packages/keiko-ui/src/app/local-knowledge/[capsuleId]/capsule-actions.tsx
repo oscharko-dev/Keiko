@@ -27,10 +27,12 @@ import type {
   CapsuleLifecycleState,
   IndexingJobRecord,
   LocalKnowledgeFileFilterId,
+  LocalKnowledgeSourceConfirmation,
   NativeFileDialogFilter,
 } from "@oscharko-dev/keiko-contracts";
 import {
   connectCapsuleSource,
+  sourceConfirmationOf,
   deleteCapsule,
   fetchCapsuleDetail,
   rebuildCapsuleIndex,
@@ -57,6 +59,7 @@ import {
   NATIVE_FIELDSET_RESET_STYLE,
 } from "@/app/components/desktop/native-element-styles";
 import { nativePathsToRootAndFiles, pickWithNativeDialog } from "@/lib/native-file-dialog";
+import { BroadFolderConfirm } from "./broad-folder-confirm";
 import { useLocale } from "@/lib/i18n";
 import {
   useLocalKnowledgeTranslate as useTranslate,
@@ -565,7 +568,41 @@ function useNativeSourcePicker(
 interface ConnectSourceSubmissionController {
   readonly scope: ConnectCapsuleSourceScope | null;
   readonly selectedSource: string | null;
-  readonly connect: () => Promise<void>;
+  /** The file count a broad folder waits on, or null when nothing waits for an answer. */
+  readonly broad: LocalKnowledgeSourceConfirmation | null;
+  readonly dismissBroad: () => void;
+  readonly connect: (confirmBroadFolder?: boolean) => Promise<void>;
+}
+
+interface BroadQuestion {
+  readonly broad: LocalKnowledgeSourceConfirmation | null;
+  readonly ask: (confirmation: LocalKnowledgeSourceConfirmation | null) => void;
+}
+
+// The answer belongs to the folder it counted: once the path changes, the question is gone, so a
+// confirmation never adds a folder the person was not shown.
+function useBroadQuestion(scope: ConnectCapsuleSourceScope | null): BroadQuestion {
+  const scopeKey = scope === null ? "" : JSON.stringify(scope);
+  const [asked, setAsked] = useState<{
+    readonly scopeKey: string;
+    readonly confirmation: LocalKnowledgeSourceConfirmation;
+  } | null>(null);
+  return {
+    broad: asked !== null && asked.scopeKey === scopeKey ? asked.confirmation : null,
+    ask: (confirmation) => setAsked(confirmation === null ? null : { scopeKey, confirmation }),
+  };
+}
+
+function requestConnect(
+  connectImpl: typeof connectCapsuleSource,
+  capsuleId: KnowledgeCapsuleId,
+  scope: ConnectCapsuleSourceScope,
+  displayName: string,
+  confirmBroadFolder: boolean,
+): ReturnType<typeof connectCapsuleSource> {
+  const name = displayName.trim() === "" ? undefined : displayName.trim();
+  if (confirmBroadFolder) return connectImpl(capsuleId, scope, name, { confirmBroadFolder });
+  return name === undefined ? connectImpl(capsuleId, scope) : connectImpl(capsuleId, scope, name);
 }
 
 function useConnectSourceSubmission(
@@ -584,15 +621,26 @@ function useConnectSourceSubmission(
     t,
   );
   const connectedRoot = state.rootPath.trim();
-  async function connect(): Promise<void> {
+  const question = useBroadQuestion(scope);
+  // A broad folder (a whole Desktop, a drive) asks once with its file count; the form keeps its
+  // input until the person confirms and the server added the folder.
+  async function connect(confirmBroadFolder = false): Promise<void> {
     if (scope === null || state.busy) return;
+    if (confirmBroadFolder && question.broad === null) return;
     state.setBusy(true);
     state.setConnectError(null);
+    question.ask(null);
     onConnectStart?.();
     try {
-      const explicitDisplayName = state.displayName.trim();
-      if (explicitDisplayName === "") await connectImpl(capsuleId, scope);
-      else await connectImpl(capsuleId, scope, explicitDisplayName);
+      const response = await requestConnect(
+        connectImpl,
+        capsuleId,
+        scope,
+        state.displayName,
+        confirmBroadFolder,
+      );
+      const confirmation = sourceConfirmationOf(response);
+      if (confirmation !== undefined) return question.ask(confirmation);
       state.reset();
       // The notice names the bare root: the selection summary is a sentence of its own.
       onConnected(connectedRoot);
@@ -602,7 +650,13 @@ function useConnectSourceSubmission(
       state.setBusy(false);
     }
   }
-  return { scope, selectedSource, connect };
+  return {
+    scope,
+    selectedSource,
+    broad: question.broad,
+    dismissBroad: () => question.ask(null),
+    connect,
+  };
 }
 
 interface ConnectSourceViewProps {
@@ -863,6 +917,14 @@ function ConnectSourceFields(props: ConnectSourceViewProps): ReactNode {
       <RepositoryModeRow state={props.state} t={props.t} />
       <SpecificFilesDisclosure state={props.state} t={props.t} />
       <RepositoryFilesNote state={props.state} t={props.t} />
+      <BroadFolderConfirm
+        folderPath={props.state.rootPath.trim()}
+        confirmation={props.submission.broad}
+        busy={props.state.busy}
+        onConfirm={() => void props.submission.connect(true)}
+        onCancel={props.submission.dismissBroad}
+        t={props.t}
+      />
       {props.state.connectError !== null ? (
         <div role="alert" aria-live="assertive" className="lk-alert">
           {props.state.connectError}

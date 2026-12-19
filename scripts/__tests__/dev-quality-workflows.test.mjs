@@ -17,6 +17,8 @@ const visualRegression = readFileSync(
   "utf8",
 );
 const ciWorkflow = parse(ci, { maxAliasCount: 0 });
+const sonarDev = readFileSync(resolve(root, ".github/workflows/sonar-dev-analysis.yml"), "utf8");
+const sonarDevWorkflow = parse(sonarDev, { maxAliasCount: 0 });
 /** Windows-only proofs of the cross-platform matrix run in its `full` leg alone (#4855). */
 const WINDOWS_FULL_LEG = "runner.os == 'Windows' && matrix.leg == 'full'";
 const mutationWorkflow = parse(mutation, { maxAliasCount: 0 });
@@ -218,9 +220,8 @@ describe("dev quality workflows", () => {
     );
     const afterIntegration =
       "github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')";
-    const scopedPullRequest =
-      "(github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true')";
-    const scans = `\${{ ${afterIntegration} || ${scopedPullRequest} }}`;
+    const scans =
+      "${{ github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true' }}";
     expect(sonarSteps.map((step) => [step.name, step.if])).toEqual([
       [
         "Scope the SonarCloud pull-request analysis to the changed files",
@@ -231,10 +232,6 @@ describe("dev quality workflows", () => {
       ["Download Sonar Scanner CLI", scans],
       ["SonarCloud CI-based analysis (ADR-0131 / ADR-0134)", scans],
       [
-        "Verify Sonar full-analysis evidence",
-        "${{ always() && steps.sonar-scan.outcome != 'skipped' && github.event_name != 'pull_request' }}",
-      ],
-      [
         "Verify Sonar changed-file analysis log",
         "${{ always() && steps.sonar-scan.outcome != 'skipped' && github.event_name == 'pull_request' }}",
       ],
@@ -242,7 +239,7 @@ describe("dev quality workflows", () => {
         "Verify SonarCloud Banking Grade pull-request evidence",
         "${{ always() && steps.sonar-scan.outcome != 'skipped' && github.event_name == 'pull_request' }}",
       ],
-      ["Verify SonarCloud Banking Grade dev evidence", `\${{ always() && (${afterIntegration}) }}`],
+      ["Hand the merged coverage to the dev SonarCloud analysis", `\${{ ${afterIntegration} }}`],
     ]);
     expect(steps.find((step) => step.id === "sonar-scan").name).toBe(
       "SonarCloud CI-based analysis (ADR-0131 / ADR-0134)",
@@ -294,19 +291,27 @@ describe("dev quality workflows", () => {
       run: "node scripts/check-sonar-pr-quality-gate.mjs",
     });
 
-    // The Banking Grade dev evidence is the compensating gate once PRs no longer run the full
-    // analysis: it verifies every dev push at the pushed SHA and a dispatch at the verified
-    // remote-dev SHA.
-    const devEvidence = steps.find(
-      (step) => step.name === "Verify SonarCloud Banking Grade dev evidence",
-    );
-    expect(devEvidence.if).toBe(
-      "${{ always() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}",
-    );
-    expect(devEvidence.env.SONAR_HEAD_SHA).toBe(
-      "${{ steps.sonar-head.outputs.sha || github.sha }}",
-    );
-    expect(devEvidence.run).toBe("node scripts/check-sonar-main-quality-gate.mjs");
+    // #4812: the whole-project analysis of dev left CI. `coverage-sonar` hands the merged coverage
+    // on, and nothing in CI scans dev or waits for its verdict.
+    expect(stepNamed("Hand the merged coverage to the dev SonarCloud analysis")).toMatchObject({
+      uses: expect.stringMatching(/^actions\/upload-artifact@[0-9a-f]{40}$/u),
+      with: {
+        name: "sonar-dev-coverage",
+        "if-no-files-found": "error",
+        overwrite: true,
+      },
+    });
+    expect(
+      stepNamed("Hand the merged coverage to the dev SonarCloud analysis")
+        .with.path.trim()
+        .split("\n"),
+    ).toEqual([
+      "coverage/packages/lcov.info",
+      "coverage/scripts/lcov.info",
+      "packages/keiko-ui/coverage/lcov.info",
+    ]);
+    expect(ci).not.toContain("check-sonar-main-quality-gate.mjs");
+    expect(ci).not.toContain("--require-full-analysis\n");
 
     const rules = ciWorkflow.jobs["core-quality"].steps.find(
       (step) => step.name === "SonarJS rules on the changed files",
@@ -513,24 +518,70 @@ describe("dev quality workflows", () => {
     );
   });
 
-  it("analyzes dev after integration and binds manual full analysis to remote dev", () => {
-    const scanner = ci.indexOf("SonarCloud CI-based analysis");
-    const mainVerifier = ci.indexOf("Verify SonarCloud Banking Grade dev evidence");
-    expect(scanner).toBeGreaterThan(-1);
-    expect(mainVerifier).toBeGreaterThan(scanner);
+  // #4812 (owner decision 2026-12-17): the whole-project analysis of dev is a signal, not a release
+  // gate. It runs after a green CI run of a dev push or dispatch, on the head that run proved and
+  // the coverage it merged, so neither the `ci` aggregate nor release-advance waits for it.
+  it("analyzes dev after the CI run completed, on the head that run proved", () => {
+    expect(sonarDevWorkflow.on).toEqual({
+      workflow_run: { workflows: ["CI"], types: ["completed"] },
+    });
+    expect(sonarDevWorkflow.permissions).toEqual({});
+    const job = sonarDevWorkflow.jobs.analyze;
+    expect(job.if.trim().split(/\s*&&\s*/u)).toEqual([
+      "github.event.workflow_run.conclusion == 'success'",
+      "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')",
+      "github.event.workflow_run.head_branch == 'dev'",
+      "github.event.workflow_run.head_repository.full_name == github.repository",
+      "github.event.workflow_run.head_sha == github.sha",
+    ]);
+    expect(job.permissions).toEqual({ actions: "read", contents: "read" });
+    // A skipped pull-request completion must never displace the pending dev analysis.
+    expect(sonarDevWorkflow.concurrency.group).toContain(
+      "github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'dev' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && 'sonar-dev-analysis'",
+    );
+    expect(sonarDevWorkflow.concurrency.group).toContain("sonar-dev-analysis-ignored-{0}");
+    expect(sonarDevWorkflow.concurrency["cancel-in-progress"]).toBe(false);
+    const steps = job.steps;
+    const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@"));
+    // Never the triggering run's head: the job condition proves the two are the same commit.
+    expect(checkout.with).toEqual({
+      "fetch-depth": 0,
+      "persist-credentials": false,
+      ref: "${{ github.sha }}",
+    });
+    expect(sonarDev).not.toContain("workflow_run.head_sha }}");
+    const stepNamed = (name) => steps.find((step) => step.name === name);
+    expect(stepNamed("Download the coverage the CI run merged").with).toMatchObject({
+      "run-id": "${{ github.event.workflow_run.id }}",
+      name: "sonar-dev-coverage",
+    });
+    const order = (name) => steps.findIndex((step) => step.name === name);
+    expect(order("Require every merged coverage report")).toBeGreaterThan(
+      order("Download the coverage the CI run merged"),
+    );
+    expect(order("SonarCloud whole-project analysis (ADR-0131 / ADR-0134)")).toBeGreaterThan(
+      order("Verify governed Sonar analysis scope"),
+    );
+    // The whole-project analysis carries no changed-file scope.
+    expect(stepNamed("SonarCloud whole-project analysis (ADR-0131 / ADR-0134)").run).not.toContain(
+      "sonar.inclusions",
+    );
+    expect(stepNamed("Verify SonarCloud Banking Grade dev evidence")).toEqual({
+      name: "Verify SonarCloud Banking Grade dev evidence",
+      if: "${{ always() && steps.sonar-scan.outcome != 'skipped' }}",
+      env: { SONAR_HEAD_SHA: "${{ github.sha }}", SONAR_TOKEN: "${{ secrets.SONAR_TOKEN }}" },
+      run: "node scripts/check-sonar-main-quality-gate.mjs",
+    });
     // Amendment 2026-12-05: the pull-request evidence is read after the scan that produced it.
+    const scanner = ci.indexOf("SonarCloud CI-based analysis");
+    expect(scanner).toBeGreaterThan(-1);
     expect(ci.indexOf("Verify SonarCloud Banking Grade pull-request evidence")).toBeGreaterThan(
       scanner,
     );
-    expect(ci).toContain("github.base_ref == 'dev'");
     expect(ci).toContain("Verify changed production sources are mapped into LCOV");
     expect(ci).toContain(
       "ref: ${{ github.event_name == 'workflow_dispatch' && 'dev' || github.sha }}",
     );
-    expect(ci).toContain("Verify manual analysis is bound to remote dev");
-    expect(ci).toContain('expected="$(git rev-parse refs/remotes/origin/dev)"');
-    expect(ci).toContain("SONAR_HEAD_SHA: ${{ steps.sonar-head.outputs.sha || github.sha }}");
-    expect(ci).toContain("node scripts/check-sonar-main-quality-gate.mjs");
   });
 
   it("binds every full-tree quality lane to the same immutable merge candidate", () => {
@@ -589,11 +640,11 @@ describe("dev quality workflows", () => {
       );
     }
 
-    const sonarEvidence = ciWorkflow.jobs["coverage-sonar"].steps.find(
+    const sonarEvidence = sonarDevWorkflow.jobs.analyze.steps.find(
       (step) => step.name === "Verify Sonar full-analysis evidence",
     );
     expect(sonarEvidence).toMatchObject({
-      if: "${{ always() && steps.sonar-scan.outcome != 'skipped' && github.event_name != 'pull_request' }}",
+      if: "${{ always() && steps.sonar-scan.outcome != 'skipped' }}",
       run:
         'node scripts/check-sonar-analysis-log.mjs --log "$RUNNER_TEMP/sonar-scanner.log" ' +
         "--require-full-analysis --require-runner-memory-budget " +
@@ -602,7 +653,10 @@ describe("dev quality workflows", () => {
     expect(ci).not.toContain("oscharko-dev/Keiko/.github/actions/verify-");
     // Strengthened 2026-12-11: three 45-minute attempts plus backoff and setup must fit the job.
     expect(ciWorkflow.jobs["coverage-sonar"]["timeout-minutes"]).toBe(150);
+    expect(sonarDevWorkflow.jobs.analyze["timeout-minutes"]).toBe(150);
     expect(ci).toContain('timeout --kill-after=60s 45m "$SONAR_SCANNER_HOME/bin/sonar-scanner"');
+    expect(sonarDev).toContain('timeout --kill-after=60s 45m "$scanner_home/bin/sonar-scanner"');
+    expect(sonarDev).toContain('if [ "$scanner_status" -eq 124 ]; then');
     expect(ci).toContain('if [ "$scanner_status" -eq 124 ]; then');
   });
 
@@ -689,13 +743,15 @@ describe("dev quality workflows", () => {
   // JVM stayed at a quarter of the runner and the runner was lost mid-scan (#4481). Pin the engine
   // cap itself and the log check that proves both heaps fit the runner on every analysis.
   it("caps the scanner engine JVM and proves the runner memory budget (#2360, #4481)", () => {
-    const scanAt = ci.indexOf("SonarCloud CI-based analysis");
-    const verifyAt = ci.indexOf("- name: Verify Sonar full-analysis evidence", scanAt);
-    const scanStep = ci.slice(scanAt, verifyAt);
-    const verifyStep = ci.slice(verifyAt, ci.indexOf("- name:", verifyAt + 1));
-    expect(scanStep).toMatch(/^\s+SONAR_SCANNER_OPTS: "-Xmx512m"$/mu);
-    expect(scanStep).toMatch(/^\s+SONAR_SCANNER_JAVA_OPTS: "-Xmx6144m"$/mu);
-    expect(scanStep).toMatch(/^\s+sudo swapon \/sonar-extra\.swap$/mu);
+    for (const workflow of [ci, sonarDev]) {
+      const scanAt = workflow.search(/- name: SonarCloud (CI-based|whole-project) analysis/u);
+      const scanStep = workflow.slice(scanAt, workflow.indexOf("- name:", scanAt + 1));
+      expect(scanStep).toMatch(/^\s+SONAR_SCANNER_OPTS: "-Xmx512m"$/mu);
+      expect(scanStep).toMatch(/^\s+SONAR_SCANNER_JAVA_OPTS: "-Xmx6144m"$/mu);
+      expect(scanStep).toMatch(/^\s+sudo swapon \/sonar-extra\.swap$/mu);
+    }
+    const verifyAt = sonarDev.indexOf("- name: Verify Sonar full-analysis evidence");
+    const verifyStep = sonarDev.slice(verifyAt, sonarDev.indexOf("- name:", verifyAt + 1));
     expect(verifyStep).toContain("--require-full-analysis");
     expect(verifyStep).toContain("--require-runner-memory-budget");
     expect(verifyStep).toContain("--runner-swap-mb");
@@ -773,30 +829,28 @@ describe("dev quality workflows", () => {
   });
 
   it("keeps scanner files, logs, and working data outside the repository", () => {
-    expect(ci).toContain('scanner_zip="$RUNNER_TEMP/sonar-scanner-cli.zip"');
-    expect(ci).toContain("SONAR_SCANNER_HOME=$RUNNER_TEMP/sonar-scanner-8.1.0.6389-linux-x64");
-    expect(ci).toContain('-Dsonar.projectBaseDir="$GITHUB_WORKSPACE"');
-    expect(ci).toContain('-Dsonar.working.directory="$RUNNER_TEMP/sonar-work"');
-    // Pin the analysis revision to the pull-request head so the merge-ref checkout does not trip the
-    // SonarCloud "detected as changed but without having changed lines" SCM warning.
-    expect(ci).toContain('-Dsonar.scm.revision="${SONAR_HEAD_SHA}"');
-    expect(ci).toContain("-Dsonar.analysisCache.enabled=false");
-    expect(ci).toContain("-Dsonar.sensor.cache.enable=false");
-    expect(ci).toContain(
-      "SONAR_HEAD_SHA: ${{ github.event.pull_request.head.sha || steps.sonar-head.outputs.sha || github.sha }}",
-    );
-    expect(ci).toContain('tee "$RUNNER_TEMP/sonar-scanner.log"');
-    expect(ci).toContain("scanner_status=${PIPESTATUS[0]}");
-    expect(ci).toContain('exit "$scanner_status"');
-    expect(ci).toContain("node scripts/check-sonar-analysis-log.mjs");
-    expect(ci).toContain('--log "$RUNNER_TEMP/sonar-scanner.log"');
-    expect(ci).toContain("--require-full-analysis");
-    expect(ci).not.toContain("SONAR_SCANNER_STATUS:");
-    // Strengthened 2026-11-21: the dev evidence verifier runs on every dev push as well as on a
-    // dispatch, because pull requests no longer run the full analysis (ADR-0131 amendment).
-    expect(ci).toContain(
-      "if: ${{ always() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}",
-    );
+    for (const workflow of [ci, sonarDev]) {
+      expect(workflow).toContain('scanner_zip="$RUNNER_TEMP/sonar-scanner-cli.zip"');
+      expect(workflow).toContain("$RUNNER_TEMP/sonar-scanner-8.1.0.6389-linux-x64");
+      expect(workflow).toContain('-Dsonar.projectBaseDir="$GITHUB_WORKSPACE"');
+      expect(workflow).toContain('-Dsonar.working.directory="$RUNNER_TEMP/sonar-work"');
+      expect(workflow).toContain('-Dsonar.scm.revision="${SONAR_HEAD_SHA}"');
+      expect(workflow).toContain("-Dsonar.analysisCache.enabled=false");
+      expect(workflow).toContain("-Dsonar.sensor.cache.enable=false");
+      expect(workflow).toContain('tee "$RUNNER_TEMP/sonar-scanner.log"');
+      expect(workflow).toContain("scanner_status=${PIPESTATUS[0]}");
+      expect(workflow).toContain('exit "$scanner_status"');
+      expect(workflow).toContain("node scripts/check-sonar-analysis-log.mjs");
+      expect(workflow).toContain('--log "$RUNNER_TEMP/sonar-scanner.log"');
+      expect(workflow).not.toContain("SONAR_SCANNER_STATUS:");
+    }
+    // Pin the pull-request analysis revision to the head so the merge-ref checkout does not trip
+    // the SonarCloud "detected as changed but without having changed lines" SCM warning.
+    expect(ci).toContain("SONAR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}");
+    // The dev analysis names the commit it checked out, which the job condition binds to the head
+    // the CI run proved.
+    expect(sonarDev).toContain("SONAR_HEAD_SHA: ${{ github.sha }}");
+    expect(sonarDev).toContain("--require-full-analysis");
   });
 
   // A SonarCloud outage answered the report upload with "503 Service Temporarily Unavailable",
@@ -806,6 +860,10 @@ describe("dev quality workflows", () => {
   it("retries the vendor 503 wording that failed dev closed, and never a quality-gate verdict", () => {
     const allowlist = /if ! grep -qE "([^"]+)" "\$RUNNER_TEMP\/sonar-scanner\.log"/u.exec(ci)?.[1];
     expect(typeof allowlist).toBe("string");
+    // The dev analysis retries exactly the same classes (#4812).
+    expect(/if ! grep -qE "([^"]+)" "\$RUNNER_TEMP\/sonar-scanner\.log"/u.exec(sonarDev)?.[1]).toBe(
+      allowlist,
+    );
     const retryable = new RegExp(allowlist, "u");
 
     expect(

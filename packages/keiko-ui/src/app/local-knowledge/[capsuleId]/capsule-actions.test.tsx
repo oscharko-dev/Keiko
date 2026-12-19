@@ -210,6 +210,57 @@ describe("CapsuleActions — connect source", () => {
     expect(onActionComplete).toHaveBeenCalledOnce();
   });
 
+  it("asks once with the file count before adding a broad folder, and keeps the form until then", async () => {
+    const user = userEvent.setup();
+    const connectCapsuleSourceImpl = vi
+      .fn()
+      .mockResolvedValueOnce({
+        confirmationRequired: { reason: "file-count", fileCount: 500, capped: true },
+      })
+      .mockResolvedValueOnce(connectedCapsuleResponse());
+    const onActionComplete = vi.fn();
+    render(<CapsuleActions {...defaultProps({ connectCapsuleSourceImpl, onActionComplete })} />);
+
+    await user.type(screen.getByLabelText(/source path/i), "/docs/archive");
+    await user.click(screen.getByRole("button", { name: /^connect$/i }));
+
+    const question = await screen.findByRole("region", {
+      name: "“archive” holds a great many files",
+    });
+    expect(question).toHaveTextContent("more than 500 files");
+    expect(onActionComplete).not.toHaveBeenCalled();
+    expect(screen.getByLabelText(/source path/i)).toHaveValue("/docs/archive");
+    expect(within(question).getByRole("button", { name: "Cancel" })).toHaveFocus();
+
+    await user.click(within(question).getByRole("button", { name: "Add this folder" }));
+
+    await waitFor(() => expect(onActionComplete).toHaveBeenCalledOnce());
+    expect(connectCapsuleSourceImpl).toHaveBeenLastCalledWith(
+      DEFAULT_ID,
+      { kind: "folder", rootPath: "/docs/archive", recursive: true },
+      undefined,
+      { confirmBroadFolder: true },
+    );
+  });
+
+  it("drops the question once the path changes, so it never adds a folder it did not count", async () => {
+    const user = userEvent.setup();
+    const connectCapsuleSourceImpl = vi.fn().mockResolvedValue({
+      confirmationRequired: { reason: "location", fileCount: 12, capped: false },
+    });
+    render(<CapsuleActions {...defaultProps({ connectCapsuleSourceImpl })} />);
+
+    await user.type(screen.getByLabelText(/source path/i), "/Users/ada/Desktop");
+    await user.click(screen.getByRole("button", { name: /^connect$/i }));
+    await screen.findByRole("region", { name: "“Desktop” is a whole user or drive folder" });
+
+    await user.type(screen.getByLabelText(/source path/i), "/Kunde");
+    expect(
+      screen.queryByRole("region", { name: /whole user or drive folder/i }),
+    ).not.toBeInTheDocument();
+    expect(connectCapsuleSourceImpl).toHaveBeenCalledOnce();
+  });
+
   it("sends an optional explicit source display name", async () => {
     const user = userEvent.setup();
     const connectCapsuleSourceImpl = vi.fn().mockResolvedValue(connectedCapsuleResponse());

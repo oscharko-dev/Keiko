@@ -294,6 +294,15 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.rename.nameRequired": "Display name is required.",
   "localKnowledge.detail.rename.button": "Rename",
   "localKnowledge.detail.rename.buttonFor": "Rename Knowledge Pod {name}",
+  "localKnowledge.add.broad.title.location": "“{folder}” is a whole user or drive folder",
+  "localKnowledge.add.broad.title.count": "“{folder}” holds a great many files",
+  "localKnowledge.add.broad.text.exact":
+    "With all its subfolders that is {count} files. Should the whole folder go into this pod? For a few documents, choose a smaller folder or single files instead.",
+  "localKnowledge.add.broad.text.more":
+    "With all its subfolders that is more than {count} files. Should the whole folder go into this pod? For a few documents, choose a smaller folder or single files instead.",
+  "localKnowledge.add.broad.text.unknown":
+    "This folder is too large to count its files quickly. Should the whole folder go into this pod? For a few documents, choose a smaller folder or single files instead.",
+  "localKnowledge.add.broad.confirm": "Add this folder",
   "localKnowledge.detail.rebind.button": "Rebind",
   "localKnowledge.detail.rebind.repositoryRoot": "Replacement repository root",
   "localKnowledge.detail.rebind.sharedRoot": "Replacement shared root",
