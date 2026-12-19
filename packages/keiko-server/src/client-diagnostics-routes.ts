@@ -90,6 +90,9 @@ import {
   CLIENT_BROWSER_APPROVAL_OPERATIONS,
   CLIENT_CHAT_HISTORY_DELETION_ACTIONS,
   CLIENT_BROWSER_APPROVAL_OUTCOMES,
+  CLIENT_PANE_RESIZE_INPUTS,
+  CLIENT_PANE_RESIZE_PANES,
+  CLIENT_PANE_RESIZE_WIDTH_BUCKETS,
   CLIENT_MODULE_LOAD_FAILURES,
   CLIENT_COMPOSER_ACTIVITIES,
   CLIENT_COMPOSER_CODE_STAGES,
@@ -683,6 +686,7 @@ const CLIENT_STAGE_ACTIVITY_LOG_IDS = [
   "chat-connector-refresh",
   "chat-window-limit",
   "workbench-window-limit",
+  "workbench-pane-resize",
 ] as const;
 
 type ClientStageActivityLogId = (typeof CLIENT_STAGE_ACTIVITY_LOG_IDS)[number];
@@ -724,6 +728,18 @@ const CLIENT_STAGE_FIELDS = {
     required: false,
     values: CLIENT_BROWSER_APPROVAL_OPERATIONS,
   },
+  resizePane: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: CLIENT_PANE_RESIZE_PANES,
+  },
+  resizeInput: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: CLIENT_PANE_RESIZE_INPUTS,
+  },
 } as const;
 
 const CLIENT_STAGE_STARTED_OPERATION = defineActivityLogOperation({
@@ -756,6 +772,12 @@ const CLIENT_STAGE_SETTLED_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: false,
       values: CLIENT_BROWSER_APPROVAL_OUTCOMES,
+    },
+    paneWidthBucket: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: CLIENT_PANE_RESIZE_WIDTH_BUCKETS,
     },
     profileOutcome: {
       type: "string",
@@ -2887,11 +2909,31 @@ function logClientStageStarted(
         ...(request.browserApproval === undefined
           ? {}
           : { browserOperation: request.browserApproval.operation }),
+        ...(request.paneResize === undefined
+          ? {}
+          : { resizePane: request.paneResize.pane, resizeInput: request.paneResize.input }),
         completeness: "complete",
         loss: "none",
       },
     ),
   );
+}
+
+type PaneResizeActivityFields = Pick<
+  ActivityLogFields<typeof CLIENT_STAGE_SETTLED_OPERATION>,
+  "resizePane" | "resizeInput" | "paneWidthBucket"
+>;
+
+// #4869: a settled divider resize — its id, its input and the first pane's width bucket.
+function paneResizeActivityFields(
+  evidence: ClientStageSettledIngestRequest["paneResize"],
+): PaneResizeActivityFields {
+  if (evidence === undefined) return {};
+  return {
+    resizePane: evidence.pane,
+    resizeInput: evidence.input,
+    ...(evidence.widthBucket === undefined ? {} : { paneWidthBucket: evidence.widthBucket }),
+  };
 }
 
 type SourcePreviewActivityFields = Pick<
@@ -2957,6 +2999,7 @@ function logClientStageSettled(
                 ? {}
                 : { browserOutcome: request.browserApproval.outcome }),
             }),
+        ...paneResizeActivityFields(request.paneResize),
         ...(request.gatewayProfile === undefined
           ? {}
           : {

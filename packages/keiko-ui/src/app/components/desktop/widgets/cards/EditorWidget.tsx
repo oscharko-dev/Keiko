@@ -74,6 +74,7 @@ import {
   type WorkspaceTrustDecision,
 } from "../../workspace-trust/WorkspaceTrustSurfaces";
 import { FileIcon } from "../shared/projectTree";
+import { PaneResizer, paneResizerRatio, type PaneResizerDragPoint } from "../shared/PaneResizer";
 import { type EditorPaletteHost } from "./editorCommands";
 import {
   dirtyFilesUnderPath,
@@ -124,6 +125,11 @@ const SplitIcon = Icons.split;
 const PanelDownIcon = Icons.panelDown;
 const CloseIcon = Icons.close;
 const SidebarIcon = Icons.sidebar;
+
+// A row split puts its panes side by side, so its divider is a vertical separator.
+function splitResizerOrientation(direction: EditorSplitDirection): "vertical" | "horizontal" {
+  return direction === "row" ? "vertical" : "horizontal";
+}
 
 function splitResizerClassName(direction: EditorSplitDirection): string {
   const directionClass =
@@ -1341,15 +1347,6 @@ export function EditorWidget({
     [draggedTab],
   );
 
-  const resizeSidebar = useCallback(
-    (event: PointerEvent<HTMLElement>): void => {
-      if (event.buttons !== 1) return;
-      if (isTabDragActive()) return;
-      previewSidebarWidth(event.clientX);
-    },
-    [isTabDragActive, previewSidebarWidth],
-  );
-
   const resizeSidebarBy = useCallback(
     (delta: number): void => {
       const node = workspaceRef.current;
@@ -1372,14 +1369,10 @@ export function EditorWidget({
   );
 
   const previewSplitRatio = useCallback(
-    (split: EditorLayoutSplitNode, parent: HTMLElement, clientX: number, clientY: number): void => {
-      const rect = parent.getBoundingClientRect();
-      const raw =
-        split.direction === "row"
-          ? ((clientX - rect.left) / rect.width) * 100
-          : ((clientY - rect.top) / rect.height) * 100;
+    (split: EditorLayoutSplitNode, point: PaneResizerDragPoint): void => {
+      const raw = paneResizerRatio(splitResizerOrientation(split.direction), point);
       const ratio = clampNumber(raw, MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
-      parent.style.setProperty("--ed-split-ratio", `${String(ratio)}%`);
+      point.container.style.setProperty("--ed-split-ratio", `${String(ratio)}%`);
       splitGestureRef.current = { splitId: split.id, ratio };
     },
     [],
@@ -1410,82 +1403,6 @@ export function EditorWidget({
     },
     [commitLayout],
   );
-
-  const beginSidebarMouseResize = useCallback(
-    (event: MouseEvent<HTMLElement>): void => {
-      if (isTabDragActive()) return;
-      event.preventDefault();
-      const move = (moveEvent: globalThis.MouseEvent): void =>
-        previewSidebarWidth(moveEvent.clientX);
-      const up = (): void => {
-        window.removeEventListener("mousemove", move);
-        window.removeEventListener("mouseup", up);
-        commitSidebarGesture();
-      };
-      window.addEventListener("mousemove", move);
-      window.addEventListener("mouseup", up, { once: true });
-    },
-    [commitSidebarGesture, isTabDragActive, previewSidebarWidth],
-  );
-
-  const beginSplitMouseResize = useCallback(
-    (split: EditorLayoutSplitNode, event: MouseEvent<HTMLElement>): void => {
-      if (isTabDragActive()) return;
-      event.preventDefault();
-      const parent = event.currentTarget.parentElement;
-      if (parent === null) return;
-      const move = (moveEvent: globalThis.MouseEvent): void =>
-        previewSplitRatio(split, parent, moveEvent.clientX, moveEvent.clientY);
-      const up = (): void => {
-        window.removeEventListener("mousemove", move);
-        window.removeEventListener("mouseup", up);
-        commitSplitGesture();
-      };
-      window.addEventListener("mousemove", move);
-      window.addEventListener("mouseup", up, { once: true });
-    },
-    [commitSplitGesture, isTabDragActive, previewSplitRatio],
-  );
-
-  const handleSidebarResizerKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLElement>): void => {
-      const step = event.shiftKey ? 32 : 12;
-      if (event.key === "ArrowLeft") {
-        event.preventDefault();
-        resizeSidebarBy(-step);
-      } else if (event.key === "ArrowRight") {
-        event.preventDefault();
-        resizeSidebarBy(step);
-      }
-    },
-    [resizeSidebarBy],
-  );
-
-  const handleSplitResizerKeyDown = useCallback(
-    (split: EditorLayoutSplitNode, event: KeyboardEvent<HTMLElement>): void => {
-      const step = event.shiftKey ? 10 : 2;
-      const decrementKey = split.direction === "row" ? "ArrowLeft" : "ArrowUp";
-      const incrementKey = split.direction === "row" ? "ArrowRight" : "ArrowDown";
-      if (event.key === decrementKey) {
-        event.preventDefault();
-        resizeSplitBy(split, -step);
-      } else if (event.key === incrementKey) {
-        event.preventDefault();
-        resizeSplitBy(split, step);
-      }
-    },
-    [resizeSplitBy],
-  );
-
-  const capturePointer = useCallback((event: PointerEvent<HTMLElement>): void => {
-    event.currentTarget.setPointerCapture(event.pointerId);
-  }, []);
-
-  const releasePointer = useCallback((event: PointerEvent<HTMLElement>): void => {
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-  }, []);
 
   // Move DOM focus to the roving tab button for (paneId, file) so document.activeElement follows the
   // active tab after keyboard navigation (WCAG APG tablist: focus and selection stay together for
@@ -2082,39 +1999,20 @@ export function EditorWidget({
         style={{ "--ed-split-ratio": `${String(node.ratio)}%` } as CSSProperties}
       >
         {renderNode(node.first)}
-        {/* eslint-disable jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex -- WAI-ARIA window-splitter pattern: focusable role=separator exposes keyboard resizing through aria-valuenow. */}
-        <hr
-          tabIndex={0}
+        <PaneResizer
+          orientation={splitResizerOrientation(node.direction)}
           className={splitResizerClassName(node.direction)}
-          aria-label={tUi("editor.ui.resizeSplit")}
-          aria-orientation={node.direction === "row" ? "vertical" : "horizontal"}
-          aria-valuemin={MIN_SPLIT_RATIO}
-          aria-valuemax={MAX_SPLIT_RATIO}
-          aria-valuenow={Math.round(node.ratio)}
-          onPointerDown={(event) => {
-            if (isTabDragActive()) return;
-            capturePointer(event);
-          }}
-          onPointerMove={(event) => {
-            if (event.buttons !== 1) return;
-            if (isTabDragActive()) return;
-            const parent = event.currentTarget.parentElement;
-            if (parent !== null) {
-              previewSplitRatio(node, parent, event.clientX, event.clientY);
-            }
-          }}
-          onPointerUp={(event) => {
-            releasePointer(event);
-            commitSplitGesture();
-          }}
-          onPointerCancel={(event) => {
-            releasePointer(event);
-            commitSplitGesture();
-          }}
-          onMouseDown={(event) => beginSplitMouseResize(node, event)}
-          onKeyDown={(event) => handleSplitResizerKeyDown(node, event)}
+          label={tUi("editor.ui.resizeSplit")}
+          value={node.ratio}
+          min={MIN_SPLIT_RATIO}
+          max={MAX_SPLIT_RATIO}
+          step={2}
+          largeStep={10}
+          isBlocked={isTabDragActive}
+          onDragMove={(point) => previewSplitRatio(node, point)}
+          onDragEnd={commitSplitGesture}
+          onStep={(delta) => resizeSplitBy(node, delta)}
         />
-        {/* eslint-enable jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex */}
         {renderNode(node.second)}
       </div>
     );
@@ -2187,32 +2085,20 @@ export function EditorWidget({
               onBeforeEntryMutation={confirmFilesEntryMutation}
             />
           </aside>
-          {/* eslint-disable jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex -- WAI-ARIA window-splitter pattern: focusable role=separator exposes keyboard resizing through aria-valuenow. */}
-          <hr
-            tabIndex={0}
+          <PaneResizer
+            orientation="vertical"
             className="ed-sidebar-resizer"
-            aria-label={tUi("editor.ui.resizeTree")}
-            aria-orientation="vertical"
-            aria-valuemin={EDITOR_SIDEBAR_MIN_WIDTH}
-            aria-valuemax={EDITOR_SIDEBAR_PERSISTED_MAX_WIDTH}
-            aria-valuenow={Math.round(layout.sidebarWidth)}
-            onPointerDown={(event) => {
-              if (isTabDragActive()) return;
-              capturePointer(event);
-            }}
-            onPointerMove={resizeSidebar}
-            onPointerUp={(event) => {
-              releasePointer(event);
-              commitSidebarGesture();
-            }}
-            onPointerCancel={(event) => {
-              releasePointer(event);
-              commitSidebarGesture();
-            }}
-            onMouseDown={beginSidebarMouseResize}
-            onKeyDown={handleSidebarResizerKeyDown}
+            label={tUi("editor.ui.resizeTree")}
+            value={layout.sidebarWidth}
+            min={EDITOR_SIDEBAR_MIN_WIDTH}
+            max={EDITOR_SIDEBAR_PERSISTED_MAX_WIDTH}
+            step={12}
+            largeStep={32}
+            isBlocked={isTabDragActive}
+            onDragMove={(point) => previewSidebarWidth(point.clientX)}
+            onDragEnd={commitSidebarGesture}
+            onStep={resizeSidebarBy}
           />
-          {/* eslint-enable jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex */}
         </>
       )}
       <div className={`ed-main ${trustStyles.cmpEditorMain}`}>

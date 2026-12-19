@@ -132,6 +132,17 @@ function parsedSseReadyState(digit: string): ClientDiagnosticReadyState {
 }
 
 // Stage evidence carries closed fields and validated request/parent joins, never message text.
+// The context both phases of a stage may carry; each field only when the report has it.
+function clientStageEvidenceFields(
+  report: ClientDiagnosticStageReport,
+): Pick<ClientStageIngestRequest, "deletion" | "browserApproval" | "paneResize"> {
+  return {
+    deletion: report.deletion,
+    ...(report.browserApproval === undefined ? {} : { browserApproval: report.browserApproval }),
+    ...(report.paneResize === undefined ? {} : { paneResize: report.paneResize }),
+  };
+}
+
 function clientStagePostBody(
   report: ClientDiagnosticStageReport,
   correlationId: string | undefined,
@@ -147,10 +158,7 @@ function clientStagePostBody(
         ordinal: report.ordinal,
         correlationId: id,
         ...(parentId === undefined ? {} : { parentCorrelationId: parentId }),
-        deletion: report.deletion,
-        ...(report.browserApproval === undefined
-          ? {}
-          : { browserApproval: report.browserApproval }),
+        ...clientStageEvidenceFields(report),
       }
     : {
         kind: "stage",
@@ -166,10 +174,7 @@ function clientStagePostBody(
           : { navigationOutcome: report.navigationOutcome }),
         correlationId: id,
         ...(parentId === undefined ? {} : { parentCorrelationId: parentId }),
-        deletion: report.deletion,
-        ...(report.browserApproval === undefined
-          ? {}
-          : { browserApproval: report.browserApproval }),
+        ...clientStageEvidenceFields(report),
       };
 }
 

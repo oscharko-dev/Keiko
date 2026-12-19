@@ -868,6 +868,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.fileState.stagedAndUnstaged": "Staged and unstaged",
   "codingWorkbench.changes.fileState.staged": "Staged",
   "codingWorkbench.changes.fileState.unstaged": "Unstaged",
+  "codingWorkbench.changes.resize": "Resize the changed files list",
   "codingWorkbench.changes.diff.title": "Selected file diff",
   "codingWorkbench.changes.diff.region": "Run-scoped file diff",
   "codingWorkbench.changes.diff.loading": "Loading the selected file diff…",

@@ -8771,6 +8771,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "chat-connector-refresh",
           "chat-window-limit",
           "workbench-window-limit",
+          "workbench-pane-resize",
         ],
       },
       ordinal: {
@@ -8813,6 +8814,18 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "session-restore",
         ],
       },
+      resizePane: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["workbench-changed-files"],
+      },
+      resizeInput: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["pointer", "keyboard"],
+      },
       browserOutcome: {
         type: "string",
         dataClass: "closed-enum",
@@ -8828,6 +8841,23 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "unavailable",
           "failed",
           "cancelled",
+        ],
+      },
+      paneWidthBucket: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: [
+          "0-9",
+          "10-19",
+          "20-29",
+          "30-39",
+          "40-49",
+          "50-59",
+          "60-69",
+          "70-79",
+          "80-89",
+          "90-100",
         ],
       },
       profileOutcome: {
@@ -8989,6 +9019,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "chat-connector-refresh",
           "chat-window-limit",
           "workbench-window-limit",
+          "workbench-pane-resize",
         ],
       },
       ordinal: {
@@ -9030,6 +9061,18 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "proof-sign",
           "session-restore",
         ],
+      },
+      resizePane: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["workbench-changed-files"],
+      },
+      resizeInput: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["pointer", "keyboard"],
       },
     },
     causal: "correlation",
