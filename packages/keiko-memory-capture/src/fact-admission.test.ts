@@ -240,8 +240,8 @@ describe("admitProposedFact", () => {
     });
   });
 
-  it("gives every admitted fact the same confidence", () => {
-    expect(admit("Ich mag Tabellen.", "Ich mag Tabellen")).toMatchObject({ confidence: 0.85 });
+  it("leaves confidence to the learner level", () => {
+    expect(admit("Ich mag Tabellen.", "Ich mag Tabellen")).not.toHaveProperty("confidence");
   });
 
   it("reads a decomposed character like the composed one", () => {

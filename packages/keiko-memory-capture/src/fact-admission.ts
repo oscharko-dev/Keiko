@@ -60,13 +60,8 @@ export type FactAdmission =
       // "team" is the person's team or project as a whole; its fact belongs to the project. Every
       // other fact the person tells, about themself or about someone in their life, is theirs.
       readonly subject: "self" | "team";
-      readonly confidence: number;
     }
   | { readonly admitted: false; readonly reason: FactDropReason };
-
-// One fixed confidence for an admitted fact: the value a fact the person stated in the first person
-// received before #4205 L2, so retrieval's staleness threshold treats learned facts as before.
-export const ADMITTED_FACT_CONFIDENCE = 0.85;
 
 // Marks that end a clause: punctuation that separates clauses, brackets and quotation marks. A
 // hyphen or an apostrophe sits inside a word and ends nothing.
@@ -150,6 +145,5 @@ export function admitProposedFact(fact: ProposedFact, spokenText: string): FactA
     sentence: userText.slice(sentence.from, sentence.to).trim(),
     evidence,
     subject: fact.about.trim().toLowerCase() === "team" ? "team" : "self",
-    confidence: ADMITTED_FACT_CONFIDENCE,
   };
 }

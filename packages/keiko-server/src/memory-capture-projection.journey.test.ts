@@ -31,7 +31,7 @@ import {
 import { buildMemoryCaptureDecisionAuditEvent } from "./memory-capture-projection.js";
 import { handleForgetMemory, handleListMemories } from "./memory-handlers.js";
 import type { ConversationMemoryRuntimeContext } from "./memory-conversation-context.js";
-import { actionsForStoredTurn } from "./test-support/salience-turn.js";
+import { SALIENCE_ITEM_DEFAULTS, actionsForStoredTurn } from "./test-support/salience-turn.js";
 import type { RouteContext } from "./routes.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import { withMemoryAllowed } from "./test-support/memory-on-store.js";
@@ -83,12 +83,7 @@ function fakeModel(content: string): ModelPort {
 
 function modelFact(body: string): string {
   return JSON.stringify([
-    {
-      about: "self",
-      body,
-      evidence: body,
-      type: "fact",
-    },
+    { ...SALIENCE_ITEM_DEFAULTS, about: "self", body, evidence: body, type: "fact" },
   ]);
 }
 

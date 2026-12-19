@@ -23,7 +23,7 @@ import {
 } from "./chat-handlers.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import type { ConversationMemoryRuntimeContext } from "./memory-conversation-context.js";
-import { actionsForStoredTurn } from "./test-support/salience-turn.js";
+import { SALIENCE_ITEM_DEFAULTS, actionsForStoredTurn } from "./test-support/salience-turn.js";
 import { createInMemoryUiStore, type UiStore } from "./store/index.js";
 import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
@@ -56,6 +56,7 @@ function fixture(store = withMemoryAllowed(createInMemoryUiStore())): {
     content: JSON.stringify({
       items: [
         {
+          ...SALIENCE_ITEM_DEFAULTS,
           body: FACT,
           evidence: FACT,
           about: "self",

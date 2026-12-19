@@ -19,7 +19,7 @@ import type {
   UserId,
   WorkspaceId,
 } from "@oscharko-dev/keiko-contracts/memory";
-import { actionsForStoredTurn } from "./test-support/salience-turn.js";
+import { SALIENCE_ITEM_DEFAULTS, actionsForStoredTurn } from "./test-support/salience-turn.js";
 import {
   conversationMemoryScopes,
   type ConversationMemoryRuntimeContext,
@@ -31,12 +31,14 @@ import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 // Two durable public facts in a deterministic order: one project-scoped, one user-scoped.
 const TWO_PUBLIC_FACTS = JSON.stringify([
   {
+    ...SALIENCE_ITEM_DEFAULTS,
     about: "self",
     body: "I ship releases on a fortnightly cadence.",
     evidence: "I ship releases on a fortnightly cadence.",
     type: "fact",
   },
   {
+    ...SALIENCE_ITEM_DEFAULTS,
     about: "self",
     body: "I run the build pipeline on self-hosted runners.",
     evidence: "I run the build pipeline on self-hosted runners.",

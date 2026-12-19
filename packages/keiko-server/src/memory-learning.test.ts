@@ -2,6 +2,7 @@
 // vault, a fake model port that answers the salience call the way a model following the production
 // prompt would. No network.
 
+import { SALIENCE_ITEM_DEFAULTS } from "./test-support/salience-turn.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -105,6 +106,7 @@ function salienceAnswer(content: string): string {
           : -1;
       const changes = related !== null || earlierAt !== -1;
       items.push({
+        ...SALIENCE_ITEM_DEFAULTS,
         turn,
         body: fact,
         evidence: fact,
@@ -914,7 +916,17 @@ describe("memory learning passes", () => {
         const text = typeof prompt === "string" ? prompt : "";
         prompts.push(text);
         const items = text.includes(`${USER_SAID}${evidence}.\n`)
-          ? [{ body, evidence, about: "self", type: "procedural", relation: "new", related: null }]
+          ? [
+              {
+                ...SALIENCE_ITEM_DEFAULTS,
+                body,
+                evidence,
+                about: "self",
+                type: "procedural",
+                relation: "new",
+                related: null,
+              },
+            ]
           : [];
         return Promise.resolve(response(request.modelId, JSON.stringify({ items })));
       },
@@ -1115,6 +1127,60 @@ describe("memory learning passes", () => {
     expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
   });
 
+  it("stores valid entries across a partial window without advancing either turn", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const learner = promptLearner(() =>
+      JSON.stringify({
+        items: [
+          {
+            ...SALIENCE_ITEM_DEFAULTS,
+            turn: 1,
+            body: "I use Vim",
+            evidence: "I use Vim",
+            about: "self",
+            type: "fact",
+          },
+          {
+            ...SALIENCE_ITEM_DEFAULTS,
+            turn: 3,
+            body: "bad",
+            evidence: "bad",
+            about: "self",
+            type: "fact",
+          },
+          {
+            ...SALIENCE_ITEM_DEFAULTS,
+            turn: 2,
+            body: "I live in Berlin",
+            evidence: "I live in Berlin",
+            about: "self",
+            type: "fact",
+            kind: "event",
+            relevance: "medium",
+          },
+        ],
+      }),
+    );
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    const first = writeTurn(deps, chat, "I use Vim.");
+    writeTurn(deps, chat, "I live in Berlin.");
+    const store = deps.store.memoryLearning;
+    if (store === undefined) throw new Error("Missing store");
+    const advanced = vi.spyOn(store, "advance");
+    await expect(memoryLearningRuntime(deps).runPass("inactivity", undefined)).resolves.toBe(
+      "unavailable",
+    );
+    expect(bodies(deps, chat)).toEqual(["I live in Berlin", "I use Vim"]);
+    expect(advanced).not.toHaveBeenCalled();
+    expect(vaultOf(deps).learningFailureCount(first.userId)).toBe(1);
+    expect(sink.events.find((e) => e.op === "memory.learn.dropped")?.extra).toMatchObject({
+      reason: "invalid-turn",
+      count: 1,
+    });
+  });
+
   it("releases a persistently malformed turn at the configured limit across restarts", async () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
@@ -1216,11 +1282,13 @@ describe("memory learning passes", () => {
     expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([chat.chatId]);
   });
 
-  it("asks a turn alone after its window failed, so a model that names no turn still learns", async () => {
-    // A model that never names a turn: readable only when one turn is asked.
+  it("asks a turn alone after its window failed to attribute an entry", async () => {
+    // This model only numbers a turn correctly when asked alone.
     const learner = promptLearner((prompt) =>
       JSON.stringify({
-        items: windowTurns(prompt).map(({ said }) => ({
+        items: windowTurns(prompt).map(({ said }, _, all) => ({
+          ...SALIENCE_ITEM_DEFAULTS,
+          turn: all.length === 1 ? 1 : undefined,
           body: said,
           evidence: said,
           about: "self",
@@ -2183,7 +2251,7 @@ describe("memory learning passes", () => {
       call(request): Promise<NormalizedResponse> {
         const item = answers[calls];
         calls += 1;
-        const items = [{ about: "self", type: "preference", ...item }];
+        const items = [{ ...SALIENCE_ITEM_DEFAULTS, about: "self", type: "preference", ...item }];
         return Promise.resolve(response(request.modelId, JSON.stringify({ items })));
       },
     };

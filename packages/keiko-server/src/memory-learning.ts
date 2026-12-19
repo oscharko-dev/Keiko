@@ -818,7 +818,7 @@ export class MemoryLearningRuntime {
     const [turn, ...rest] = turns;
     if (turn === undefined) return "done";
     if (scope.signal.aborted) return "cancelled";
-    const outcome = await this.learnTurn(turn, rest, chat.selectedModel, scope, windows);
+    const outcome = await this.learnWindowHead(turn, rest, chat.selectedModel, scope, windows);
     if (outcome !== "done" && outcome !== "released-after-failures") return outcome;
     store.advance(chat.id, turn.end);
     if (outcome === "released-after-failures") {
@@ -831,6 +831,29 @@ export class MemoryLearningRuntime {
       vault.clearLearningFailures(turn.user.id);
     }
     return this.learnTurns(store, chat, rest, scope, windows);
+  }
+
+  // A partial answer still owns the model call for every member. Settle each member through the
+  // normal checks before retrying the opening turn, without moving any cursor in between.
+  private async learnWindowHead(
+    turn: LearningTurn,
+    rest: readonly LearningTurn[],
+    modelId: string,
+    scope: TurnScope,
+    windows: ChatWindows,
+  ): Promise<TurnResult> {
+    const outcome = await this.learnTurn(turn, rest, modelId, scope, windows);
+    if (outcome !== "done") return outcome;
+    const window = windows.current;
+    if (window?.turnIds[0] !== turn.user.id || window.answer.unattributedCount === 0)
+      return outcome;
+    for (const member of rest.slice(0, window.turnIds.length - 1)) {
+      if (scope.signal.aborted) return "cancelled";
+      const other = await this.learnTurn(member, [], modelId, scope, windows);
+      if (other !== "done") return other === "released-after-failures" ? "unavailable" : other;
+    }
+    delete windows.current;
+    return this.settleFailedTurn(turn, scope.tally);
   }
 
   // The turn as the learner reads it, under its memory mark.

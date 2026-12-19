@@ -6,6 +6,7 @@
 // place so a contract evolution (e.g. a new optional provenance field) is a one-file edit.
 
 import type {
+  MemoryFactKind,
   MemoryForget,
   MemoryForgetReason,
   MemoryId,
@@ -28,6 +29,7 @@ interface ProposalBuildInput {
   readonly type: MemoryType;
   readonly sensitivity: MemorySensitivity;
   readonly sourceKind: MemorySourceKind;
+  readonly kind?: MemoryFactKind;
   readonly captureRationale?: string;
   readonly capturedAt?: number;
   readonly validFrom?: number;
@@ -57,6 +59,7 @@ export function buildProposal(input: ProposalBuildInput, confidence: number): Me
     tags: [],
     provenance: {
       sourceKind: input.sourceKind,
+      ...(input.kind !== undefined && { kind: input.kind }),
       ...(input.context.sourceSurface === undefined
         ? {}
         : { sourceSurface: input.context.sourceSurface }),

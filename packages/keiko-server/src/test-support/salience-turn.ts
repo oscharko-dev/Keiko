@@ -31,3 +31,15 @@ export async function actionsForStoredTurn(
   );
   return result.actions;
 }
+
+/** Fill in the structured fields of scripted learner replies. Invalid-reply tests override them. */
+export const SALIENCE_ITEM_DEFAULTS = {
+  turn: 1,
+  kind: "lasting",
+  relevance: "high",
+  relation: "new",
+  related: null,
+  earlier: null,
+  state: null,
+  decision: null,
+} as const;

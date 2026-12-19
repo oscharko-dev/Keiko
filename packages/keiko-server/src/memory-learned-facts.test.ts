@@ -64,7 +64,7 @@ import {
   MEMORY_LEARN_DROP_REASONS,
   MEMORY_LEARN_RELATION_LABELS,
 } from "./memory-learned-facts-log.js";
-import { actionsForStoredTurn } from "./test-support/salience-turn.js";
+import { SALIENCE_ITEM_DEFAULTS, actionsForStoredTurn } from "./test-support/salience-turn.js";
 import { learnStoredTurn } from "./memory-salience.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import type { RouteContext } from "./routes.js";
@@ -139,6 +139,7 @@ function context(): ConversationMemoryRuntimeContext {
 function scriptedModel(items: readonly ScriptedItem[]): ModelPort {
   const content = JSON.stringify({
     items: items.map((item) => ({
+      ...SALIENCE_ITEM_DEFAULTS,
       evidence: item.body,
       about: "self",
       type: "preference",

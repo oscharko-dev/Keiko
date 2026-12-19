@@ -1,3 +1,4 @@
+import { SALIENCE_ITEM_DEFAULTS } from "./test-support/salience-turn.js";
 import { DEFAULT_EXPLORATION_BUDGET } from "@oscharko-dev/keiko-contracts/connected-context";
 import {
   composeOwnAssessment,
@@ -5183,7 +5184,9 @@ describe("handleGroundedAsk", () => {
       const fact = "I keep my field notes in violet binders.";
       const answered = fakeModel("The binder notes are indexed [1].", []);
       const extracted = fakeModel(
-        JSON.stringify([{ about: "self", body: fact, evidence: fact, type: "fact" }]),
+        JSON.stringify([
+          { ...SALIENCE_ITEM_DEFAULTS, about: "self", body: fact, evidence: fact, type: "fact" },
+        ]),
         [],
       );
       const model: ModelPort = {

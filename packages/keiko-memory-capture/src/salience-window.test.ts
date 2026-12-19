@@ -32,6 +32,8 @@ function item(turn: unknown, body: string, evidence: string, extra: object = {})
     body,
     evidence,
     about: "self",
+    kind: "lasting",
+    relevance: "high",
     type: "fact",
     relation: "new",
     related: null,
@@ -112,7 +114,7 @@ describe("splitSalienceWindowAnswer", () => {
       plan,
     );
     expect(split).toMatchObject({ readable: true, exact: true });
-    expect(split.turns.map((entries) => entries.map((entry) => entry.position))).toEqual([
+    expect(split.turns.map(({ entries }) => entries.map((entry) => entry.position))).toEqual([
       [2],
       [1],
     ]);
@@ -128,22 +130,25 @@ describe("splitSalienceWindowAnswer", () => {
       plan,
     );
     expect(split.readable).toBe(true);
-    expect(split.turns.map((entries) => entries.map((entry) => entry.position))).toEqual([[3], []]);
+    expect(split.turns.map(({ entries }) => entries.map((entry) => entry.position))).toEqual([
+      [3],
+      [],
+    ]);
     expect(split.exact).toBe(false);
   });
 
-  it("reads an answer none of whose items names a turn of the window as unreadable", () => {
+  it("keeps parseable entries with no known turn pending", () => {
     for (const turn of [undefined, 0, 3, "1"]) {
       const split = splitSalienceWindowAnswer(answer(item(turn, "Uses Vim", "I use Vim")), plan);
-      expect(split.readable).toBe(false);
+      expect(split).toMatchObject({ readable: true, exact: false, unattributedCount: 1 });
     }
   });
 
-  it("reads an item without a turn as the turn of a window of one", () => {
+  it("rejects a missing turn even in a one-turn window", () => {
     const one = { turns: turns("I use Vim."), known: [] };
     const split = splitSalienceWindowAnswer(answer(item(undefined, "Uses Vim", "I use Vim")), one);
-    expect(split.turns[0]?.length).toBe(1);
-    expect(split.exact).toBe(true);
+    expect(split.turns[0]?.entries).toEqual([]);
+    expect(split.unattributedCount).toBe(1);
   });
 
   it("is exact only when the whole answer is the schema", () => {
@@ -157,7 +162,7 @@ describe("splitSalienceWindowAnswer", () => {
       plan,
     );
     expect(split.exact).toBe(false);
-    expect(split.turns[0]?.length).toBe(1);
+    expect(split.turns[0]?.entries.length).toBe(1);
   });
 
   it("tells an empty answer from an unreadable one", () => {
@@ -172,7 +177,7 @@ describe("splitSalienceWindowAnswer", () => {
       item(1, "Lives in Berlin", "I live in Berlin"),
     );
     const split = splitSalienceWindowAnswer(answer(...many), plan);
-    expect(split.turns[0]?.length).toBe(MAX_MODEL_ITEMS);
+    expect(split.turns[0]?.entries.length).toBe(MAX_MODEL_ITEMS);
   });
 });
 
@@ -217,7 +222,7 @@ describe("salienceTurnAnswer and learnFromSalienceTurnAnswer", () => {
     const berlin: KnownFact = { id: "m-berlin", body: "I live in Berlin" };
     const turn = salienceTurnAnswer(split, 1, (position) => (position === 1 ? berlin : undefined));
     expect(turn.shown).toEqual([berlin]);
-    expect(JSON.parse(turn.text)).toEqual({
+    expect(turn).toMatchObject({
       items: [expect.objectContaining({ related: 1, relation: "update" })],
     });
     const learned = learnFromSalienceTurnAnswer(
@@ -233,7 +238,7 @@ describe("salienceTurnAnswer and learnFromSalienceTurnAnswer", () => {
     ]);
   });
 
-  it("learns an item as new when the earlier item it names taught nothing", () => {
+  it("drops a reference to an earlier item that taught nothing", () => {
     const plan = { turns: turns("Hello.", "I moved to Hamburg."), known: [] };
     const split = splitSalienceWindowAnswer(
       answer(
@@ -243,8 +248,9 @@ describe("salienceTurnAnswer and learnFromSalienceTurnAnswer", () => {
       plan,
     );
     const turn = salienceTurnAnswer(split, 1);
-    expect(JSON.parse(turn.text)).toEqual({
-      items: [expect.objectContaining({ related: null, relation: "new" })],
+    expect(turn).toMatchObject({
+      items: [],
+      counts: { malformedCount: 1 },
     });
   });
 
@@ -280,14 +286,94 @@ describe("salienceTurnAnswer and learnFromSalienceTurnAnswer", () => {
     );
     const turn = salienceTurnAnswer(split, 0);
     expect(turn.shown).toEqual(known);
-    expect(JSON.parse(turn.text)).toEqual({ items: [expect.objectContaining({ related: 1 })] });
+    expect(turn).toMatchObject({ items: [expect.objectContaining({ related: 1 })] });
   });
 
-  it("hands an inexact answer to the per-turn checks as unstructured", () => {
+  it("never recovers an array from prose", () => {
     const plan = { turns: turns("I chose Postgres."), known: [] };
     const raw = `Here: ${answer(item(1, "Chose Postgres", "I chose Postgres", { type: "decision" }))}`;
     const split = splitSalienceWindowAnswer(raw, plan);
     expect(split.exact).toBe(false);
-    expect(salienceTurnAnswer(split, 0).text.startsWith("[")).toBe(true);
+    expect(split.readable).toBe(false);
+    expect(salienceTurnAnswer(split, 0).items).toEqual([]);
+  });
+});
+
+describe("the learner result contract", () => {
+  it.each([
+    ["de", "Ich wohne in Köln", "Ich war in Bonn", "Ich esse gerade"],
+    ["en", "I live in Leeds", "I visited Bath", "I am eating"],
+    ["es", "Vivo en Lugo", "Visité Vigo", "Estoy comiendo"],
+  ])("keeps the person's facts at their stated levels in %s", (_, home, event, aside) => {
+    const text = [home, event, aside].join(". ") + ".";
+    const split = splitSalienceWindowAnswer(
+      answer(
+        item(1, home, home, { type: "identity" }),
+        item(1, event, event, { type: "identity", kind: "event", relevance: "medium" }),
+        item(1, aside, aside, { kind: "state", relevance: "low" }),
+      ),
+      { turns: turns(text), known: [] },
+    );
+    expect(split.exact).toBe(true);
+    const { outcomes } = learnFromSalienceTurnAnswer(
+      input(text),
+      salienceTurnAnswer(split, 0),
+      deps(),
+    );
+    expect(outcomes).toMatchObject([
+      {
+        kind: "candidate",
+        proposal: {
+          body: home,
+          provenance: { kind: "lasting", confidence: 0.9 },
+          retentionHint: expect.anything() as unknown,
+        },
+      },
+      {
+        kind: "candidate",
+        proposal: {
+          body: event,
+          provenance: { kind: "event", confidence: 0.7 },
+          type: "semantic-fact",
+        },
+      },
+    ]);
+    if (outcomes[1]?.kind === "candidate")
+      expect(outcomes[1].proposal.retentionHint).toBeUndefined();
+  });
+
+  it.each([
+    ["unknown kind", { kind: "fiction" }, "unknown-kind"],
+    ["unknown relevance", { relevance: "critical" }, "unknown-relevance"],
+    ["absent level", { relevance: undefined }, "missing-relevance"],
+    ["bad target", { relation: "update", related: 1 }, "invalid-target"],
+    ["bad earlier", { relation: "update", earlier: 1 }, "invalid-target"],
+    ["invalid enum", { relation: "added" }, "unknown-relation"],
+    ["bad type", { type: "name" }, "unknown-type"],
+    ["bad structure", { extra: "x" }, "malformed-item"],
+  ])("keeps valid entries next to a %s", (_, extra, reason) => {
+    const text = "I use Vim. I work in London.";
+    const split = splitSalienceWindowAnswer(
+      answer(
+        item(1, "I use Vim", "I use Vim", extra),
+        item(1, "I work in London", "I work in London"),
+      ),
+      { turns: turns(text), known: [] },
+    );
+    expect(split).toMatchObject({ readable: true, exact: false, unattributedCount: 0 });
+    const diagnostics: unknown[] = [];
+    const { outcomes, learned } = learnFromSalienceTurnAnswer(
+      input(text),
+      salienceTurnAnswer(split, 0),
+      {
+        ...deps(),
+        onDiagnostic: (d) => {
+          diagnostics.push(d);
+        },
+      },
+    );
+    expect(bodies(outcomes)).toEqual(["I work in London"]);
+    expect([...learned.keys()]).toEqual([2]);
+    expect(diagnostics).toContainEqual({ kind: "dropped-model-items", reason, count: 1 });
   });
 });

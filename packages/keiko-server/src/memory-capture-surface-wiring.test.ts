@@ -10,6 +10,7 @@
 // Realtime Voice never routes its transcript through the control socket (voice-realtime.ts): a
 // settled spoken final is answered by this same canonical chat pipeline, so the origin cannot be
 // inferred server-side and must be declared on the request.
+import { SALIENCE_ITEM_DEFAULTS } from "./test-support/salience-turn.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { IncomingMessage, ServerResponse } from "node:http";
@@ -102,7 +103,16 @@ function fakeModel(content: string): ModelPort {
 }
 
 function modelFact(body: string): string {
-  return JSON.stringify([{ about: "self", body, evidence: body, type: "fact", tags: ["surface"] }]);
+  return JSON.stringify([
+    {
+      ...SALIENCE_ITEM_DEFAULTS,
+      about: "self",
+      body,
+      evidence: body,
+      type: "fact",
+      tags: ["surface"],
+    },
+  ]);
 }
 
 function context(): ConversationMemoryRuntimeContext {

@@ -15,6 +15,7 @@ import type {
   ConversationMemoryCaptureSurfaceWire,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
+  MEMORY_FACT_KINDS,
   isUnconfirmedMemoryUpdate,
   type MemoryId,
   type MemoryProposalId,
@@ -37,6 +38,9 @@ import {
   REASON_POLARITIES,
   REASON_SPEAKERS,
   SALIENCE_FACT_TYPES,
+  SALIENCE_LEVELS,
+  SALIENCE_SUBJECTS,
+  FACT_RELATION_LABELS,
   statesWords,
   type CaptureContext,
   type FactChangeBasis,
@@ -120,7 +124,7 @@ const SALIENCE_DEFAULT_SEED = 204;
 // Azure OpenAI structured outputs reject a request whose json_schema carries no `name` or whose
 // schema root is an array (both 400) — with a bare root-array schema every salience call on a
 // supportsResponseFormat model failed GATEWAY_PROVIDER_ERROR (F-11). The item array is therefore
-// wrapped in a named root OBJECT under "items"; parseSalienceItems in keiko-memory-capture unwraps
+// wrapped in a named root OBJECT under "items"; splitSalienceWindowAnswer in keiko-memory-capture unwraps
 // that shape and still accepts the bare array the prompt-only fallback path produces.
 const SALIENCE_RESPONSE_FORMAT: ResponseFormat = {
   type: "json_schema",
@@ -137,6 +141,8 @@ const SALIENCE_RESPONSE_FORMAT: ResponseFormat = {
           additionalProperties: false,
           required: [
             "turn",
+            "kind",
+            "relevance",
             "body",
             "evidence",
             "about",
@@ -152,9 +158,11 @@ const SALIENCE_RESPONSE_FORMAT: ResponseFormat = {
             turn: { type: "integer", minimum: 1 },
             body: { type: "string", minLength: 1 },
             evidence: { type: "string", minLength: 1 },
-            about: { type: "string", enum: ["self", "team", "other", "unclear"] },
+            about: { type: "string", enum: SALIENCE_SUBJECTS },
+            kind: { type: "string", enum: MEMORY_FACT_KINDS },
+            relevance: { type: "string", enum: SALIENCE_LEVELS },
             type: { type: "string", enum: SALIENCE_FACT_TYPES },
-            relation: { type: "string", enum: ["new", "same", "update", "contradiction"] },
+            relation: { type: "string", enum: FACT_RELATION_LABELS },
             related: { type: ["integer", "null"] },
             // The position of an earlier turn's item this fact relates to, within the answer.
             earlier: { type: ["integer", "null"] },
@@ -453,6 +461,7 @@ function logExtractionSummary(
 ): void {
   logLearnedExtraction(
     {
+      ...diagnostic.counts,
       rawItemCount: diagnostic.rawItemCount,
       admittedCount: diagnostic.acceptedCount,
       knownFactCount: diagnostic.knownFactCount,
@@ -1397,6 +1406,7 @@ function logSettlement(
   logSalienceCaptureSummary(mode, summary, deps, correlationId);
   logLearnedSettlement(
     {
+      storedCount: summary.accepted,
       decisionCount: summary.decisions,
       reasonAddedCount: summary.reasons,
       sourceMessageCount: request.sourceMessageId === undefined ? 0 : 1,
@@ -1571,7 +1581,10 @@ async function windowAnswer(
     await callSalienceWindow(plan, { callModel: unusedLegacyCall, callModelMessages: call }),
     plan,
   );
-  if (!answer.readable) throw new UnreadableLearnerAnswerError();
+  if (!answer.hasList) {
+    logLearnedDrop("malformed-answer", 1, turns.length, first.correlationId);
+    throw new UnreadableLearnerAnswerError();
+  }
   return { kind: "asked", answer };
 }
 

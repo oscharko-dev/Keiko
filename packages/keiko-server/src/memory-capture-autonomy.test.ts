@@ -30,7 +30,7 @@ import {
   type SendDesktopChatRequest,
 } from "./chat-handlers.js";
 import { makeMemoryRecord } from "@oscharko-dev/keiko-contracts/memory-fixtures";
-import { actionsForStoredTurn } from "./test-support/salience-turn.js";
+import { SALIENCE_ITEM_DEFAULTS, actionsForStoredTurn } from "./test-support/salience-turn.js";
 import { handleListMemories } from "./memory-handlers.js";
 import type { RouteContext } from "./routes.js";
 import {
@@ -57,6 +57,7 @@ import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 // is the ONLY writer — this is what the "persisted exactly once" counts depend on.
 const PUBLIC_FACT = JSON.stringify([
   {
+    ...SALIENCE_ITEM_DEFAULTS,
     about: "self",
     body: "I ship releases on a fortnightly cadence.",
     evidence: "I ship releases on a fortnightly cadence.",
@@ -70,6 +71,7 @@ const TEAM_SENTENCE = "We decided as a team to release only on Tuesdays.";
 const TEAM_FACT = JSON.stringify({
   items: [
     {
+      ...SALIENCE_ITEM_DEFAULTS,
       about: "team",
       body: TEAM_SENTENCE,
       evidence: TEAM_SENTENCE,
@@ -83,6 +85,7 @@ const TEAM_FACT = JSON.stringify({
 
 const CONFIDENTIAL_FACT = JSON.stringify([
   {
+    ...SALIENCE_ITEM_DEFAULTS,
     about: "self",
     body: "My escalation account is DE89 3704 0044 0532 0130 00.",
     evidence: "My escalation account is DE89 3704 0044 0532 0130 00.",
@@ -97,6 +100,7 @@ const SECRET_TOKEN = "FAKE-TEST-PLACEHOLDER-VALUE";
 // logic, so nothing is persisted in any mode.
 const SECRET_ONLY = JSON.stringify([
   {
+    ...SALIENCE_ITEM_DEFAULTS,
     about: "self",
     body: SECRET_BODY,
     evidence: SECRET_BODY,
@@ -782,7 +786,14 @@ describe("explicit remember statement in chat", () => {
       const vault = makeVault();
       const ctx = context();
       const model = JSON.stringify([
-        { about: "self", body: content, evidence: content, type: "fact", scope: "user" },
+        {
+          ...SALIENCE_ITEM_DEFAULTS,
+          about: "self",
+          body: content,
+          evidence: content,
+          type: "fact",
+          scope: "user",
+        },
       ]);
       const deps = makeDeps({ vault, model, mode: "autonomous-delivery" });
       const request = { ...salienceRequest("autonomous-delivery"), content };
@@ -1047,6 +1058,7 @@ describe("explicit forget statement in chat", () => {
   ): Promise<UiHandlerDeps> {
     const content = JSON.stringify([
       {
+        ...SALIENCE_ITEM_DEFAULTS,
         about: "self",
         body: "I ship releases on a fortnightly cadence.",
         evidence: "I ship releases on a fortnightly cadence.",
@@ -1071,7 +1083,14 @@ describe("explicit forget statement in chat", () => {
       const ctx = context();
       const statement = "Ich bevorzuge Tabellen, wenn du mir Zahlen zeigst.";
       const content = JSON.stringify([
-        { about: "self", body: statement, evidence: statement, type: "preference", scope: "user" },
+        {
+          ...SALIENCE_ITEM_DEFAULTS,
+          about: "self",
+          body: statement,
+          evidence: statement,
+          type: "preference",
+          scope: "user",
+        },
       ]);
       const deps = withPreviousStatement(makeDeps({ vault, model: content, mode }), statement);
       const sink = captureActivityLog();
@@ -1707,7 +1726,14 @@ describe("explicit forget statement in chat", () => {
       const lastTurnStartedAt = Date.now() - 1;
       const fact = "I ship releases on a fortnightly cadence.";
       const content = JSON.stringify([
-        { about: "self", body: fact, evidence: fact, type: "fact", scope: "user" },
+        {
+          ...SALIENCE_ITEM_DEFAULTS,
+          about: "self",
+          body: fact,
+          evidence: fact,
+          type: "fact",
+          scope: "user",
+        },
       ]);
       const deps = makeDeps({ vault, model: content, mode: "autonomous-delivery" });
       await actionsForStoredTurn(

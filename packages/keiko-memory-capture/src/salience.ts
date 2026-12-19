@@ -15,19 +15,12 @@ import { buildProposal } from "./_envelopes.js";
 import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
 import { admitProposedFact } from "./fact-admission.js";
 import { isMarkedAsQuoted, originalSpan } from "./evidence.js";
-import {
-  decideFactRelation,
-  FACT_RELATION_LABELS,
-  statesSameFact,
-  type FactRelationLabel,
-  type KnownFact,
-} from "./fact-relation.js";
+import { decideFactRelation, statesSameFact, type KnownFact } from "./fact-relation.js";
 import { applyPolicy, type PolicyDecision } from "./policy.js";
 import { inferScopeFromContext } from "./scope-inference.js";
 import { sentenceHolding, sentencesOf } from "./sentences.js";
 export { SALIENCE_FACT_TYPES, SALIENCE_SYSTEM_PROMPT } from "./salience-window.js";
 import {
-  MAX_MODEL_ITEMS,
   planSalienceWindow,
   SALIENCE_FACT_TYPES,
   SALIENCE_SYSTEM_PROMPT,
@@ -35,12 +28,9 @@ import {
 } from "./salience-window.js";
 import { looksLikePersonalIdentifier } from "./secret-patterns.js";
 import {
-  hasExactKeys,
   isOwnStatedReason,
-  isPlainObject,
   isQuotedFrom,
   normalized,
-  rawDecision,
   verifyDecision,
   type DecisionCheck,
   type RawDecision,
@@ -54,7 +44,6 @@ import type {
   SalienceInput,
   SalienceModelMessage,
   SalienceOutcome,
-  SalienceSubjectLabelCounts,
 } from "./types.js";
 import {
   STANDING_FACT_RETENTION_POLICY_KEY,
@@ -69,22 +58,6 @@ import {
 // "system-default" source kind (no dedicated conversation-inferred kind exists yet), so this
 // rationale is the explainability signal that the memory was inferred, not user-instructed.
 const SALIENCE_RATIONALE = "Automatically inferred from conversation (salience capture)";
-
-// Raw item shape the model is instructed to emit. Every field is validated before use; nothing
-// here is trusted as a contract type. A missing evidence is an empty one, which admission drops.
-interface RawSalienceItem {
-  readonly body: string;
-  readonly evidence: string;
-  readonly about: string;
-  readonly type: string;
-  readonly relation: FactRelationLabel;
-  readonly related: number | null;
-  // What is true now when the person told of something they did or reached, else null (#4792).
-  readonly state: string | null;
-  // How the person stands to a choice, verified before a decision is learned (#4697).
-  // "invalid" when the model gave a decision that does not match the schema exactly.
-  readonly decision: RawDecision | null | "invalid";
-}
 
 // ─── Extraction prompt ───────────────────────────────────────────────────────
 function buildLegacyUserPrompt(messages: readonly SalienceModelMessage[]): string {
@@ -103,254 +76,10 @@ export async function callSalienceWindow(
   return deps.callModel(SALIENCE_SYSTEM_PROMPT, buildLegacyUserPrompt(plan.messages));
 }
 
-// ─── Defensive JSON parsing (never throws) ───────────────────────────────────
-function stripCodeFences(raw: string): string {
-  return raw.replaceAll(/```[a-zA-Z]*\n?/g, "").replaceAll("```", "");
-}
-
-// Scan state for firstBalancedArray: bracket nesting depth plus the string/escape tracking that
-// keeps brackets inside string values from being mistaken for structural array brackets.
-interface ArrayScanState {
-  depth: number;
-  inString: boolean;
-  escaped: boolean;
-}
-
-// Applies string-literal and backslash-escape tracking for one character. Returns true when the
-// character was consumed by that tracking (i.e. the caller must not also treat it as a bracket).
-function consumeStringOrEscape(ch: string | undefined, state: ArrayScanState): boolean {
-  if (state.escaped) {
-    state.escaped = false;
-    return true;
-  }
-  if (ch === "\\") {
-    state.escaped = true;
-    return true;
-  }
-  if (ch === '"') {
-    state.inString = !state.inString;
-    return true;
-  }
-  return state.inString;
-}
-
-// Updates bracket depth for one non-string, non-escape character. Returns the index at which the
-// top-level array closes, or null if scanning should continue.
-function trackBracketDepth(
-  ch: string | undefined,
-  index: number,
-  state: ArrayScanState,
-): number | null {
-  if (ch === "[") {
-    state.depth += 1;
-    return null;
-  }
-  if (ch === "]") {
-    state.depth -= 1;
-    if (state.depth === 0) {
-      return index;
-    }
-  }
-  return null;
-}
-
-// Locate the first balanced top-level JSON array. Returns the substring or null. Scans for the
-// first "[" then walks to its matching "]" tracking string literals and escapes so a bracket
-// inside a string value does not close the array early.
-function firstBalancedArray(text: string): string | null {
-  const start = text.indexOf("[");
-  if (start === -1) {
-    return null;
-  }
-  const state: ArrayScanState = { depth: 0, inString: false, escaped: false };
-  for (let i = start; i < text.length; i += 1) {
-    const ch = text[i];
-    if (consumeStringOrEscape(ch, state)) {
-      continue;
-    }
-    const closingIndex = trackBracketDepth(ch, i, state);
-    if (closingIndex !== null) {
-      return text.slice(start, closingIndex + 1);
-    }
-  }
-  return null;
-}
-
-function relationLabel(value: unknown): FactRelationLabel {
-  const label = typeof value === "string" ? value.trim().toLowerCase() : "";
-  return FACT_RELATION_LABELS.find((known) => known === label) ?? "new";
-}
-
-function stringField(value: unknown): string {
-  return typeof value === "string" ? value : "";
-}
-
-const ITEM_KEYS = ["about", "body", "decision", "evidence", "related", "relation", "state", "type"];
-// A model that only reads the schema in the prompt may leave the state out; the fact is then read by
-// its words alone.
-const STATELESS_ITEM_KEYS = ITEM_KEYS.filter((key) => key !== "state");
-const ABOUT_VALUES: ReadonlySet<unknown> = new Set(["self", "team", "other", "unclear"]);
-const RELATION_VALUES: ReadonlySet<unknown> = new Set(FACT_RELATION_LABELS);
-
-const SCHEMA_TYPES: ReadonlySet<unknown> = new Set(SALIENCE_FACT_TYPES);
-
-// A decision is read only from an answer that matches the response schema exactly as a whole: the
-// root is the envelope and nothing else, there are at most MAX_MODEL_ITEMS items, and every item
-// matches the item schema with its decision object, whether the gateway enforced the schema or the
-// model only read it in the prompt (#4697). Any other answer still feeds ordinary capture, but every
-// choice in it is unstructured.
-function schemaDecision(
-  item: Record<string, unknown>,
-  exact: boolean,
-): RawDecision | null | "invalid" {
-  if (item.decision === null || item.decision === undefined) return null;
-  return (exact ? rawDecision(item.decision) : null) ?? "invalid";
-}
-
-function isNonEmptyString(value: unknown): boolean {
-  return typeof value === "string" && value.length > 0;
-}
-
-function hasItemKeys(item: Record<string, unknown>): boolean {
-  if (hasExactKeys(item, STATELESS_ITEM_KEYS)) return true;
-  return hasExactKeys(item, ITEM_KEYS) && (item.state === null || typeof item.state === "string");
-}
-
-function isSchemaItem(item: Record<string, unknown>): boolean {
-  return (
-    hasItemKeys(item) &&
-    isNonEmptyString(item.body) &&
-    isNonEmptyString(item.evidence) &&
-    SCHEMA_TYPES.has(item.type) &&
-    ABOUT_VALUES.has(item.about) &&
-    RELATION_VALUES.has(item.relation) &&
-    (item.related === null || Number.isInteger(item.related))
-  );
-}
-
-function isSchemaEntry(value: unknown): boolean {
-  return (
-    isPlainObject(value) &&
-    isSchemaItem(value) &&
-    (value.decision === null || rawDecision(value.decision) !== null)
-  );
-}
-
-function rawSalienceItem(value: unknown, exact: boolean): RawSalienceItem | null {
-  if (!isPlainObject(value)) return null;
-  if (typeof value.body !== "string" || typeof value.type !== "string") return null;
-  return {
-    body: value.body,
-    type: value.type,
-    evidence: stringField(value.evidence),
-    about: stringField(value.about),
-    relation: relationLabel(value.relation),
-    related: typeof value.related === "number" ? value.related : null,
-    state: typeof value.state === "string" ? value.state : null,
-    decision: schemaDecision(value, exact),
-  };
-}
-
-// A misbehaving provider cannot make background capture scan an unbounded answer: a response past
-// these bounds is read as no answer, and only the first items of a long list are checked at all.
-const MAX_RESPONSE_CHARS = 64_000;
-
-// Words of a malformed entry that marks a choice: such an entry teaches nothing itself, yet its words
-// stay out of every other item (#4697).
-type UnreadChoice = (evidence: string) => void;
-
-function marksChoice(value: unknown): value is Record<string, unknown> {
-  return (
-    isPlainObject(value) &&
-    ((value.decision !== null && value.decision !== undefined) || value.type === "decision")
-  );
-}
-
-function answerOf(
-  entries: readonly unknown[],
-  exact: boolean,
-  onUnreadChoice: UnreadChoice,
-): readonly RawSalienceItem[] {
-  const items: RawSalienceItem[] = [];
-  for (const entry of entries.slice(0, MAX_MODEL_ITEMS)) {
-    const item = rawSalienceItem(entry, exact);
-    if (item !== null) items.push(item);
-    else if (marksChoice(entry)) onUnreadChoice(stringField(entry.evidence));
-  }
-  return items;
-}
-
-// A reply wrapped as one Markdown code block, opened by a fence with an optional language name on
-// its own line and closed by a fence, without the wrapper; any other reply as it is. Fences inside
-// the JSON are its string values and stay untouched.
-function withoutOuterFence(raw: string): string {
-  const text = raw.trim();
-  if (text.length < 6 || !text.startsWith("```") || !text.endsWith("```")) return raw;
-  const lineEnd = text.indexOf("\n");
-  if (lineEnd === -1 || !/^[A-Za-z]*$/u.test(text.slice(3, lineEnd))) return raw;
-  return text.slice(lineEnd + 1, -3);
-}
-
-// The items of an answer that is exactly the schema, or null.
-function schemaItems(raw: string): readonly unknown[] | null {
-  const parsed = unwrapWrappedItems(withoutOuterFence(raw));
-  if (parsed === null || !hasExactKeys(parsed, ["items"])) return null;
-  const { items } = parsed;
-  if (!Array.isArray(items) || items.length > MAX_MODEL_ITEMS) return null;
-  return items.every(isSchemaEntry) ? items : null;
-}
-
-// Structured-output callers wrap the item array in a root object under "items" — Azure OpenAI
-// rejects a root array schema, so the server's SALIENCE_RESPONSE_FORMAT mandates that object shape
-// (F-11) — while the prompt-only fallback path may emit the bare array. Returns the root object when
-// the whole payload parses as one, or null to fall back to the balanced-array scan. Defensive: any
-// parse failure yields null, never a throw.
-function unwrapWrappedItems(text: string): Record<string, unknown> | null {
-  // Bare-array replies (the fallback path) skip straight to the balanced-array scan instead of
-  // paying a guaranteed-to-fail full-text parse first (#2842 review).
-  if (!text.trimStart().startsWith("{")) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  return isPlainObject(parsed) ? parsed : null;
-}
-
-// Parse the model output into validated raw items. An answer that is exactly the schema carries
-// structured choices; any other answer (a recovered array, an extra key, a malformed item, an
-// oversized list) feeds ordinary capture only. ANY failure (no array, bad JSON, an oversized
-// answer) yields [] — capture must never throw into the chat path.
-export function parseSalienceItems(
-  raw: string,
-  onUnreadChoice: UnreadChoice = () => undefined,
-): readonly RawSalienceItem[] {
-  if (raw.length > MAX_RESPONSE_CHARS) return [];
-  const exact = schemaItems(raw);
-  if (exact !== null) return answerOf(exact, true, onUnreadChoice);
-  const found = answerEntries(raw);
-  return found === null ? [] : answerOf(found.entries, false, onUnreadChoice);
-}
-
 // The model's items, and the words of every malformed entry that marks a choice.
 interface SalienceAnswer {
   readonly items: readonly RawSalienceItem[];
   readonly unreadChoices: readonly string[];
-}
-
-// Every quote of the answer is resolved to the person's own words as it enters, so learning a fact,
-// verifying a decision and blocking a rejected choice all read the same span (#4787).
-function parseSalienceAnswer(
-  raw: string,
-  userText: string,
-  learned: readonly string[],
-): SalienceAnswer {
-  const unreadChoices: string[] = [];
-  const items = parseSalienceItems(raw, (evidence) =>
-    unreadChoices.push(originalSpan(userText, evidence)),
-  );
-  return { items: items.map((item) => inOwnWords(item, userText, learned)), unreadChoices };
 }
 
 function inOwnWords(
@@ -360,7 +89,7 @@ function inOwnWords(
 ): RawSalienceItem {
   const evidence = originalSpan(userText, item.evidence);
   const { decision } = item;
-  if (decision === null || decision === "invalid") return { ...item, evidence };
+  if (decision === null) return { ...item, evidence };
   const { option, reason } = decision;
   return {
     ...item,
@@ -385,48 +114,23 @@ function quotedWords(quote: string, sources: readonly string[]): string {
   return quote;
 }
 
-// A choice that names a fact the model was not shown is no structured answer: every choice of that
-// answer is unstructured, so a malformed correction never becomes a second decision.
-function withResolvedReferences(
-  items: readonly RawSalienceItem[],
-  shown: readonly KnownFact[],
-): readonly RawSalienceItem[] {
-  // A new item refers to nothing, so its number is not read; any other must name a shown fact.
-  const resolved = items.every(
-    (item) => item.relation === "new" || relatedFact(item, shown) !== undefined,
-  );
-  if (resolved) return items;
-  return items.map((item) => (item.decision === null ? item : { ...item, decision: "invalid" }));
-}
-
-// ─── Loose-label → contract mapping ──────────────────────────────────────────
-const TYPE_MAP: Readonly<
-  Record<string, MemoryType> & Record<(typeof SALIENCE_FACT_TYPES)[number], MemoryType>
-> = {
+const TYPE_MAP: Readonly<Record<(typeof SALIENCE_FACT_TYPES)[number], MemoryType>> = {
   identity: "semantic-fact",
   fact: "semantic-fact",
   constraint: "semantic-fact",
-  goal: "semantic-fact",
-  environment: "semantic-fact",
-  team: "semantic-fact",
   preference: "preference",
   decision: "decision",
-  lesson: "procedural",
   procedural: "procedural",
-  workflow: "procedural",
 };
-
-function mapType(loose: string): MemoryType | null {
-  const name = loose.trim().toLowerCase();
-  return Object.hasOwn(TYPE_MAP, name) ? (TYPE_MAP[name] ?? null) : null;
-}
 
 // Labels of a standing fact about the person: who they are and what always holds for them. Such a
 // fact is stored as a semantic fact but belongs to the standing profile (#4228).
 const STANDING_LABELS: ReadonlySet<string> = new Set(["identity", "constraint"]);
 
 function standingRetentionHint(fact: AdmittedFact): MemoryProposal["retentionHint"] {
-  return fact.subject === "self" && STANDING_LABELS.has(fact.item.type.trim().toLowerCase())
+  return fact.item.kind === "lasting" &&
+    fact.subject === "self" &&
+    STANDING_LABELS.has(fact.item.type)
     ? { policyKey: STANDING_FACT_RETENTION_POLICY_KEY }
     : undefined;
 }
@@ -522,7 +226,7 @@ function decisionCheck(
 ): DecisionCheck {
   if (type !== "decision" && item.decision === null)
     return { kind: "kept", reason: null, reasonDisowned: false };
-  const decision = item.decision === "invalid" ? null : item.decision;
+  const decision = item.decision;
   const check = verifyDecision(decision, { evidence: words.evidence, messages: [words.sentence] });
   if (check.kind !== "kept" || check.reason === null || decision === null) return check;
   return oneClauseHolds(words.sentence, words.evidence, check.reason)
@@ -594,11 +298,7 @@ function settledCheck(
 
 // The memory type of an item that names one and states something.
 function admittedType(item: RawSalienceItem, turn: LearningTurn): MemoryType | null {
-  const type = mapType(item.type);
-  if (type === null) {
-    turn.drop("unknown-type");
-    return null;
-  }
+  const type = TYPE_MAP[item.type];
   // The statement only shows which fact the span carries; its length does not matter.
   if (item.body.trim().length === 0) {
     turn.drop("not-entailed");
@@ -654,7 +354,7 @@ function admitItem(item: RawSalienceItem, index: number, turn: LearningTurn): Ad
     evidence: admission.evidence,
     sentence: admission.sentence,
     subject: admission.subject,
-    confidence: admission.confidence,
+    confidence: SALIENCE_CONFIDENCE[item.relevance],
     reason: check.reason,
     payload: check.payload,
   };
@@ -699,7 +399,8 @@ function learnedCandidate(
       context: turn.context,
       scope,
       body: fact.body,
-      type: fact.type,
+      type: fact.item.kind === "event" ? "semantic-fact" : fact.type,
+      kind: fact.item.kind,
       sensitivity: decision.sensitivity,
       sourceKind: "system-default",
       captureRationale: SALIENCE_RATIONALE,
@@ -774,11 +475,11 @@ function knownDecisionNamed(
 ): { readonly known: KnownFact; readonly decision: RawDecision } | undefined {
   const known = relatedFact(item, turn.shown);
   const { decision } = item;
-  if (decision === null || decision === "invalid" || known === undefined) return undefined;
+  if (decision === null || known === undefined) return undefined;
   const named =
     (item.relation === "update" || item.relation === "same") &&
     item.about === "self" &&
-    mapType(item.type) === "decision" &&
+    TYPE_MAP[item.type] === "decision" &&
     isChangeableOwnDecision(known) &&
     isQuotedFrom(decision.option, [knownText(known)]);
   return named ? { known, decision } : undefined;
@@ -895,7 +596,7 @@ function reasonDrop(
 
 // The option the model names for the item's decision; none for a malformed or missing decision.
 function chosenOption(item: RawSalienceItem): string {
-  return item.decision === null || item.decision === "invalid" ? "" : item.decision.option;
+  return item.decision === null ? "" : item.decision.option;
 }
 
 function markedSpanDrop(
@@ -1001,8 +702,8 @@ const NO_DECISION_PLAN: DecisionPlan = {
 
 // A choice the person did not make, a malformed one, or an item typed as a decision without one.
 function isRejectedChoice(item: RawSalienceItem): boolean {
-  if (item.decision === null) return mapType(item.type) === "decision";
-  return item.decision === "invalid" || item.decision.status !== "chosen";
+  if (item.decision === null) return TYPE_MAP[item.type] === "decision";
+  return item.decision.status !== "chosen";
 }
 
 // Where in the person's message words stand: every place in the message after the same NFC and
@@ -1140,7 +841,7 @@ function sharedReasonItems(
   disowned: ReadonlySet<number>,
 ): ReadonlySet<number> {
   const claims = items.flatMap((item, index): ReasonClaim[] =>
-    item.decision === null || item.decision === "invalid" || disowned.has(index)
+    item.decision === null || disowned.has(index)
       ? []
       : [
           {
@@ -1243,7 +944,7 @@ function admittedOutcome(
 // (`isRejectedChoice`).
 function restatesKnownChoice(item: RawSalienceItem, known: KnownFact | undefined): boolean {
   const { decision } = item;
-  if (known === undefined || decision === null || decision === "invalid") return false;
+  if (known === undefined || decision === null) return false;
   return isQuotedFrom(decision.option, [knownText(known)]);
 }
 
@@ -1286,20 +987,20 @@ function isBlockedOutcome(outcome: SalienceOutcome, plan: DecisionPlan): boolean
 
 function emitExtractionDiagnostics(
   deps: Pick<SalienceDeps, "onDiagnostic">,
-  items: readonly RawSalienceItem[],
+  rawItemCount: number,
   acceptedCount: number,
   droppedByReason: ReadonlyMap<SalienceDropReason, number>,
 ): void {
-  if (items.length === 0) {
+  if (rawItemCount === 0) {
     deps.onDiagnostic?.({ kind: "parse-or-empty-output", rawItemCount: 0 });
   }
   for (const [reason, count] of droppedByReason) {
     deps.onDiagnostic?.({ kind: "dropped-model-items", reason, count });
   }
-  if (items.length > 0 && acceptedCount === 0) {
+  if (rawItemCount > 0 && acceptedCount === 0) {
     deps.onDiagnostic?.({
       kind: "zero-candidates-after-filter",
-      rawItemCount: items.length,
+      rawItemCount,
       acceptedCount: 0,
     });
   }
@@ -1311,17 +1012,6 @@ function withoutClosingStop(sentence: string): string {
     end -= 1;
   }
   return sentence.slice(0, end).trimEnd();
-}
-
-// How the model labelled each item's subject, as closed counts: any label other than self, team
-// or other counts as unclear, so the log never carries the model's free text.
-function subjectLabelCounts(items: readonly RawSalienceItem[]): SalienceSubjectLabelCounts {
-  const labels = items.map((item) => item.about.trim().toLowerCase());
-  const count = (label: string): number => labels.filter((value) => value === label).length;
-  const self = count("self");
-  const team = count("team");
-  const other = count("other");
-  return { self, team, other, unclear: labels.length - self - team - other };
 }
 
 // How many decisions the turn learned and how many reasons it added to learned ones.
@@ -1356,185 +1046,24 @@ export type SalienceLearnDeps = Pick<
   "now" | "newMemoryId" | "newProposalId" | "onDiagnostic"
 >;
 
-// ─── Window answers ──────────────────────────────────────────────────────────
-// Where a window's answer names a fact: the item's position in the whole answer, from 1.
-interface WindowEntry {
-  readonly value: unknown;
-  readonly position: number;
-}
-
-/** A window's answer, read once and split by the turn each item names. */
-export interface SalienceWindowAnswer {
-  // Whether the answer held an item list at all; an unreadable answer teaches nothing.
-  readonly readable: boolean;
-  // Whether the whole answer is exactly the schema: only then are its choices structured (#4697).
-  readonly exact: boolean;
-  readonly turns: readonly (readonly WindowEntry[])[];
-  readonly known: readonly KnownFact[];
-}
+export {
+  salienceTurnAnswer,
+  splitSalienceWindowAnswer,
+  type SalienceTurnAnswer,
+  type SalienceWindowAnswer,
+} from "./salience-result.js";
+import {
+  SALIENCE_CONFIDENCE,
+  salienceTurnAnswer,
+  splitSalienceWindowAnswer,
+  type SalienceTurnAnswer,
+  type SelectedItem as RawSalienceItem,
+} from "./salience-result.js";
 
 /** What a turn learned from an item of the answer, so a later turn's item can relate to it. */
 export type LearnedItem =
   | { readonly kind: "stored"; readonly body: string }
   | { readonly kind: "known"; readonly memoryId: string };
-
-/** One turn's part of a window's answer, in the form the per-turn checks read. */
-export interface SalienceTurnAnswer {
-  readonly text: string;
-  readonly shown: readonly KnownFact[];
-  // The answer positions of the turn's readable items, in order.
-  readonly positions: readonly number[];
-}
-
-const WINDOW_KEYS = new Set(["turn", "earlier"]);
-
-// An item the per-turn parser reads at all: an object with a string body and type.
-function isReadableEntry(value: unknown): value is Record<string, unknown> {
-  return isPlainObject(value) && typeof value.body === "string" && typeof value.type === "string";
-}
-
-function withoutWindowKeys(entry: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(entry).filter(([key]) => !WINDOW_KEYS.has(key)));
-}
-
-function isOptionalInteger(value: unknown): boolean {
-  return value === undefined || value === null || Number.isInteger(value);
-}
-
-// An entry that is exactly the window schema: the turn schema plus its turn and earlier item.
-function isWindowSchemaEntry(value: unknown, turnCount: number): boolean {
-  if (!isPlainObject(value) || !isOptionalInteger(value.earlier)) return false;
-  const turnNamed = Number.isInteger(value.turn);
-  if (!turnNamed && (value.turn !== undefined || turnCount !== 1)) return false;
-  return isSchemaEntry(withoutWindowKeys(value));
-}
-
-// The entries of an answer and whether its root is exactly the envelope, or null when no item list
-// can be read from it.
-function answerEntries(
-  raw: string,
-): { readonly entries: readonly unknown[]; readonly root: boolean } | null {
-  const enveloped = unwrapWrappedItems(withoutOuterFence(raw));
-  if (enveloped !== null && hasExactKeys(enveloped, ["items"]) && Array.isArray(enveloped.items)) {
-    return { entries: enveloped.items, root: true };
-  }
-  const text = stripCodeFences(raw);
-  const wrapped = unwrapWrappedItems(text)?.items;
-  if (Array.isArray(wrapped)) return { entries: wrapped, root: false };
-  const arrayText = firstBalancedArray(text);
-  if (arrayText === null) return null;
-  // The balanced array is read through the one defensive parse: `{"items": X}` is valid JSON exactly
-  // when X is, and X opens with "[", so a readable X is the array itself.
-  const recovered = unwrapWrappedItems(`{"items":${arrayText}}`)?.items;
-  return Array.isArray(recovered) ? { entries: recovered, root: false } : null;
-}
-
-// The turn an entry names, from 0, or undefined when it names none of the window's turns. In a
-// window of one turn an entry without a turn belongs to it.
-function entryTurn(value: unknown, turnCount: number): number | undefined {
-  const turn = isPlainObject(value) ? value.turn : undefined;
-  if (turn === undefined && turnCount === 1) return 0;
-  return typeof turn === "number" && Number.isInteger(turn) && turn >= 1 && turn <= turnCount
-    ? turn - 1
-    : undefined;
-}
-
-function unreadableWindow(turnCount: number, known: readonly KnownFact[]): SalienceWindowAnswer {
-  return {
-    readable: false,
-    exact: false,
-    turns: Array.from({ length: turnCount }, () => []),
-    known,
-  };
-}
-
-// The answer's entries per turn, each with its place in the answer, at most MAX_MODEL_ITEMS a turn,
-// and how many entries named a turn of the window at all.
-function entriesByTurn(
-  entries: readonly unknown[],
-  turnCount: number,
-): { readonly turns: WindowEntry[][]; readonly attributed: number } {
-  const turns: WindowEntry[][] = Array.from({ length: turnCount }, () => []);
-  let attributed = 0;
-  for (const [index, value] of entries.entries()) {
-    const turn = entryTurn(value, turnCount);
-    const items = turn === undefined ? undefined : turns[turn];
-    if (items === undefined) continue;
-    attributed += 1;
-    if (items.length < MAX_MODEL_ITEMS) items.push({ value, position: index + 1 });
-  }
-  return { turns, attributed };
-}
-
-/**
- * Reads a window's answer and splits it by turn. A turn keeps at most MAX_MODEL_ITEMS items, an
- * item that names no turn of the window teaches nothing, an answer none of whose items names one is
- * unreadable, and the answer is exact only when all of it is the schema. Never throws.
- */
-export function splitSalienceWindowAnswer(
-  raw: string,
-  plan: Pick<SalienceWindowPlan, "turns" | "known">,
-): SalienceWindowAnswer {
-  const turnCount = plan.turns.length;
-  if (raw.length > MAX_RESPONSE_CHARS * Math.max(1, turnCount)) {
-    return unreadableWindow(turnCount, plan.known);
-  }
-  const read = answerEntries(raw);
-  if (read === null) return unreadableWindow(turnCount, plan.known);
-  const entries = read.entries.slice(0, MAX_MODEL_ITEMS * turnCount);
-  const { turns, attributed } = entriesByTurn(entries, turnCount);
-  // Items none of which names a turn of the window say nothing about any turn: reading them as
-  // "nothing to learn" would move every turn on unlearned, so the turns stay pending instead.
-  if (entries.length > 0 && attributed === 0) return unreadableWindow(turnCount, plan.known);
-  const exact =
-    read.root &&
-    entries.length === read.entries.length &&
-    entries.every((value) => isWindowSchemaEntry(value, turnCount));
-  return { readable: true, exact, turns, known: plan.known };
-}
-
-// The known fact an item of an earlier turn stands for, as the caller learned it.
-type EarlierFact = (position: number) => KnownFact | undefined;
-
-// An item that relates to an earlier turn's item names it by its answer position; the fact that
-// item became is shown after the known facts, so the per-turn checks read it like any known fact.
-// An earlier item that taught nothing leaves the item new.
-function relatedEntry(
-  entry: WindowEntry,
-  known: readonly KnownFact[],
-  extra: KnownFact[],
-  earlierFact: EarlierFact,
-): unknown {
-  const { value } = entry;
-  if (!isPlainObject(value)) return value;
-  const item = withoutWindowKeys(value);
-  const { earlier } = value;
-  if (item.related !== null || typeof earlier !== "number" || earlier >= entry.position) {
-    return item;
-  }
-  const fact = earlierFact(earlier);
-  if (fact === undefined) return { ...item, relation: "new", related: null };
-  const shownAt = extra.findIndex((shown) => shown.id === fact.id);
-  if (shownAt === -1) extra.push(fact);
-  const number = known.length + (shownAt === -1 ? extra.length : shownAt + 1);
-  return { ...item, related: number };
-}
-
-/** One turn's part of a window's answer, with what earlier turns' items became. */
-export function salienceTurnAnswer(
-  answer: SalienceWindowAnswer,
-  turnIndex: number,
-  earlierFact: EarlierFact = () => undefined,
-): SalienceTurnAnswer {
-  const entries = answer.turns[turnIndex] ?? [];
-  const extra: KnownFact[] = [];
-  const items = entries.map((entry) => relatedEntry(entry, answer.known, extra, earlierFact));
-  return {
-    text: answer.exact ? JSON.stringify({ items }) : JSON.stringify(items),
-    shown: [...answer.known, ...extra],
-    positions: entries.filter((entry) => isReadableEntry(entry.value)).map((e) => e.position),
-  };
-}
 
 function learnedItemOf(outcome: SalienceOutcome): LearnedItem {
   return outcome.kind === "candidate"
@@ -1559,14 +1088,13 @@ export function learnFromSalienceTurnAnswer(
   deps: SalienceLearnDeps,
 ): SalienceTurnLearning {
   const { shown } = answer;
-  const parsed = parseSalienceAnswer(
-    answer.text,
-    input.userText,
-    shown.map((fact) => fact.body),
-  );
-  const resolved = { ...parsed, items: withResolvedReferences(parsed.items, shown) };
-  const { items } = resolved;
-  const droppedByReason = new Map<SalienceDropReason, number>();
+  const sources = shown.map((fact) => fact.body);
+  const items = answer.items.map((item) => inOwnWords(item, input.userText, sources));
+  const resolved = {
+    items,
+    unreadChoices: answer.unreadChoices.map((evidence) => originalSpan(input.userText, evidence)),
+  };
+  const droppedByReason = new Map(answer.drops);
   const base: LearningTurn = {
     input,
     context: effectiveContext(input, deps),
@@ -1586,25 +1114,26 @@ export function learnFromSalienceTurnAnswer(
     const position = answer.positions[index];
     if (position !== undefined) learned.set(position, learnedItemOf(outcome));
   });
-  reportTurnLearning(deps, input, items, outcomes, droppedByReason);
+  reportTurnLearning(deps, input, answer, outcomes, droppedByReason);
   return { outcomes, learned };
 }
 
 function reportTurnLearning(
   deps: Pick<SalienceDeps, "onDiagnostic">,
   input: SalienceInput,
-  items: readonly RawSalienceItem[],
+  answer: SalienceTurnAnswer,
   outcomes: readonly SalienceOutcome[],
   droppedByReason: ReadonlyMap<SalienceDropReason, number>,
 ): void {
-  emitExtractionDiagnostics(deps, items, outcomes.length, droppedByReason);
+  emitExtractionDiagnostics(deps, answer.counts.attemptedCount, outcomes.length, droppedByReason);
   deps.onDiagnostic?.({
     kind: "extraction-summary",
-    rawItemCount: items.length,
+    rawItemCount: answer.counts.attemptedCount,
+    counts: answer.counts,
     acceptedCount: outcomes.length,
     knownFactCount: input.knownFacts.length,
     ...decisionCounts(outcomes),
-    subjectLabels: subjectLabelCounts(items),
+    subjectLabels: answer.subjectLabels,
   });
 }
 

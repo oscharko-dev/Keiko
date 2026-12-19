@@ -20,7 +20,7 @@ import type {
   UserId,
   WorkspaceId,
 } from "@oscharko-dev/keiko-contracts/memory";
-import { actionsForStoredTurn } from "./test-support/salience-turn.js";
+import { SALIENCE_ITEM_DEFAULTS, actionsForStoredTurn } from "./test-support/salience-turn.js";
 import { learnStoredTurn } from "./memory-salience.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
@@ -40,18 +40,21 @@ import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const ATLAS_FACTS = JSON.stringify([
   {
+    ...SALIENCE_ITEM_DEFAULTS,
     about: "self",
     body: "I'm building a fintech app called Atlas.",
     evidence: "I'm building a fintech app called Atlas.",
     type: "fact",
   },
   {
+    ...SALIENCE_ITEM_DEFAULTS,
     about: "self",
     body: "I write Atlas in Rust.",
     evidence: "I write Atlas in Rust.",
     type: "fact",
   },
   {
+    ...SALIENCE_ITEM_DEFAULTS,
     about: "self",
     body: "I live in Berlin.",
     evidence: "I live in Berlin.",
@@ -264,6 +267,7 @@ describe("actionsForStoredTurn", () => {
         fakeModel(
           JSON.stringify([
             {
+              ...SALIENCE_ITEM_DEFAULTS,
               about: "self",
               body: "Ich bevorzuge Tabellen",
               evidence: "Ich bevorzuge Tabellen",
@@ -328,7 +332,9 @@ describe("actionsForStoredTurn", () => {
           }),
       });
       const say = async (body: string, item: Record<string, unknown>): Promise<void> => {
-        answer = JSON.stringify([{ about: "self", type: "fact", body, evidence: body, ...item }]);
+        answer = JSON.stringify([
+          { ...SALIENCE_ITEM_DEFAULTS, about: "self", type: "fact", body, evidence: body, ...item },
+        ]);
         await actionsForStoredTurn(
           deps,
           { content: `${body}.`, memory: { enabled: true, mode: "autonomous-delivery" } },
@@ -598,6 +604,7 @@ describe("actionsForStoredTurn", () => {
         fakeModel(
           JSON.stringify([
             {
+              ...SALIENCE_ITEM_DEFAULTS,
               about: "self",
               body: "Ich bin Oliver.",
               evidence: "ich bin Oliver",
@@ -710,6 +717,7 @@ describe("actionsForStoredTurn", () => {
     const vault = makeVault();
     const seen: GatewayRequest[] = [];
     const item = {
+      ...SALIENCE_ITEM_DEFAULTS,
       type,
       about: "self",
       body: content,
@@ -920,6 +928,77 @@ describe("actionsForStoredTurn", () => {
         decisionCandidateCount: 0,
         reasonCandidateCount: 0,
       });
+    },
+  );
+
+  it.each([
+    ["json-schema", true],
+    ["prompt", false],
+  ] as const)(
+    "stores only the valid items and counts every drop on the %s path",
+    async (schemaPath, structured) => {
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+      const seen: GatewayRequest[] = [];
+      const item = {
+        ...SALIENCE_ITEM_DEFAULTS,
+        about: "self",
+        type: "fact",
+        body: "I use Vim",
+        evidence: "I use Vim",
+      };
+      const items = [
+        item,
+        { ...item, turn: 2 },
+        { ...item, relation: "update", related: 1 },
+        { ...item, relevance: undefined },
+        { ...item, kind: "none" },
+        { ...item, relevance: "low" },
+      ];
+      const deps = makeDeps({
+        memoryVault: makeVault(),
+        config: salienceConfig("chat-heavy", structured),
+        configPresent: true,
+        modelPortFactory: () => capturingModel(seen, () => JSON.stringify({ items })),
+      });
+      const actions = await actionsForStoredTurn(
+        deps,
+        { content: "I use Vim.", memory: { enabled: true } },
+        context(),
+        "chat-heavy",
+        "ok",
+      );
+      expect(actions).toHaveLength(1);
+      expect(
+        sink.events
+          .filter((e) => e.op === "memory.learn.dropped")
+          .map((e) => e.extra?.reason)
+          .sort(),
+      ).toEqual([
+        "invalid-target",
+        "invalid-turn",
+        "low-relevance",
+        "missing-relevance",
+        "unknown-kind",
+      ]);
+      const line = sink.events.find((e) => e.op === "memory.learn.extraction");
+      if (line === undefined) throw new Error("Missing extraction line");
+      expect(
+        expectActivityLogProof("memory.learn.extraction.line", formatActivityLogProofLine(line)),
+      ).toMatchObject({
+        schemaPath,
+        attemptedCount: 6,
+        truncatedCount: 0,
+        malformedCount: 4,
+        admittedCount: 1,
+        highCount: 1,
+        lowCount: 1,
+        lastingCount: 2,
+      });
+      expect(sink.events.find((e) => e.op === "memory.learn.settled")?.extra).toMatchObject({
+        storedCount: 1,
+      });
+      expect(JSON.stringify(sink.events)).not.toContain("Vim");
     },
   );
 
@@ -1235,6 +1314,7 @@ describe("actionsForStoredTurn", () => {
         fakeModel(
           JSON.stringify([
             {
+              ...SALIENCE_ITEM_DEFAULTS,
               about: "self",
               body: "My support account is DE89 3704 0044 0532 0130 00.",
               evidence: "My support account is DE89 3704 0044 0532 0130 00.",
@@ -1266,12 +1346,14 @@ describe("actionsForStoredTurn", () => {
         fakeModel(
           JSON.stringify([
             {
+              ...SALIENCE_ITEM_DEFAULTS,
               about: "self",
               body: "My contact account is DE89 3704 0044 0532 0130 00.",
               evidence: "My contact account is DE89 3704 0044 0532 0130 00.",
               type: "fact",
             },
             {
+              ...SALIENCE_ITEM_DEFAULTS,
               about: "self",
               body: "I work in the payments domain.",
               evidence: "I work in the payments domain.",
@@ -1310,12 +1392,14 @@ describe("actionsForStoredTurn", () => {
         fakeModel(
           JSON.stringify([
             {
+              ...SALIENCE_ITEM_DEFAULTS,
               about: "self",
               body: "Mein Konto ist DE89 3704 0044 0532 0130 00.",
               evidence: "Mein Konto ist DE89 3704 0044 0532 0130 00.",
               type: "fact",
             },
             {
+              ...SALIENCE_ITEM_DEFAULTS,
               about: "self",
               body: "Ich bevorzuge Vitest.",
               evidence: "Ich bevorzuge Vitest.",
@@ -1392,6 +1476,7 @@ describe("actionsForStoredTurn", () => {
         fakeModel(
           JSON.stringify([
             {
+              ...SALIENCE_ITEM_DEFAULTS,
               about: "self",
               body: "CustomerOmega requires SSO for releases.",
               evidence: "CustomerOmega requires SSO for releases.",

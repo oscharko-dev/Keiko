@@ -18,7 +18,7 @@ import type {
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
-import { actionsForStoredTurn } from "./test-support/salience-turn.js";
+import { SALIENCE_ITEM_DEFAULTS, actionsForStoredTurn } from "./test-support/salience-turn.js";
 import {
   conversationMemoryScopes,
   type ConversationMemoryRuntimeContext,
@@ -69,7 +69,13 @@ function proposing(sentence: string): ModelPort {
       return Promise.resolve({
         modelId: request.modelId,
         content: JSON.stringify([
-          { about: "self", body: sentence, evidence: sentence, type: "fact" },
+          {
+            ...SALIENCE_ITEM_DEFAULTS,
+            about: "self",
+            body: sentence,
+            evidence: sentence,
+            type: "fact",
+          },
         ]),
         finishReason: "stop",
         toolCalls: [],

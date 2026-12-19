@@ -1,6 +1,7 @@
 // Desktop canvas chat routes: real UI chat persistence with an injected ModelPort, keeping provider
 // credentials behind the existing gateway seam and avoiding network calls in tests.
 
+import { SALIENCE_ITEM_DEFAULTS } from "./test-support/salience-turn.js";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -149,18 +150,21 @@ function scriptedOliverProfileMemoryModel(): ModelPort {
       const content = system.includes("You extract the durable facts")
         ? JSON.stringify([
             {
+              ...SALIENCE_ITEM_DEFAULTS,
               about: "self",
               body: "Ich heiße Oliver.",
               evidence: "Ich heiße Oliver.",
               type: "identity",
             },
             {
+              ...SALIENCE_ITEM_DEFAULTS,
               about: "self",
               body: "Ich bin 35 Jahre alt.",
               evidence: "Ich bin 35 Jahre alt.",
               type: "fact",
             },
             {
+              ...SALIENCE_ITEM_DEFAULTS,
               about: "self",
               body: "Ich bin Softwareentwickler.",
               evidence: "Ich bin Softwareentwickler.",

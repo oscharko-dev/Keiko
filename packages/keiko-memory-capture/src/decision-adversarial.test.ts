@@ -8,7 +8,11 @@ import type {
   UserId,
 } from "@oscharko-dev/keiko-contracts/memory";
 
-import { extractSalientMemories, parseSalienceItems } from "./salience.js";
+import {
+  extractSalientMemories,
+  salienceTurnAnswer,
+  splitSalienceWindowAnswer,
+} from "./salience.js";
 import type {
   CaptureContext,
   SalienceDeps,
@@ -56,12 +60,24 @@ function harness(rawReply: string): Harness {
   };
 }
 
+function parseSalienceItems(raw: string) {
+  return salienceTurnAnswer(
+    splitSalienceWindowAnswer(raw, { turns: [{ userText: "a" }], known: [] }),
+    0,
+  ).items;
+}
+
 function reply(...items: readonly object[]): string {
   return JSON.stringify({ items });
 }
 
 function fact(body: string, evidence: string, overrides: object = {}): object {
   return {
+    turn: 1,
+    earlier: null,
+    state: null,
+    kind: "lasting",
+    relevance: "high",
     body,
     evidence,
     about: "self",
@@ -770,7 +786,7 @@ describe("a reason attaches to exactly one decision", () => {
 describe("parse level", () => {
   it("D01 duplicate decision keys: last wins deterministically and is verified", () => {
     const raw =
-      '{"items":[{"body":"a","evidence":"a","about":"self","type":"decision","relation":"new","related":null,"decision":{"status":"negated","option":"a","reason":null},"decision":{"status":"chosen","option":"a","reason":null}}]}';
+      '{"items":[{"turn":1,"kind":"lasting","relevance":"high","earlier":null,"state":null,"body":"a","evidence":"a","about":"self","type":"decision","relation":"new","related":null,"decision":{"status":"negated","option":"a","reason":null},"decision":{"status":"chosen","option":"a","reason":null}}]}';
     const [it0] = parseSalienceItems(raw);
     expect(it0?.decision).toMatchObject({ status: "chosen" });
   });
@@ -779,12 +795,12 @@ describe("parse level", () => {
       ...fact("a", "a", { type: "decision", ...chose("a") }),
       note: 1,
     });
-    expect(parseSalienceItems(raw)[0]?.decision).toBe("invalid");
+    expect(parseSalienceItems(raw)).toEqual([]);
   });
   it("D03 decision with __proto__ key is invalid", () => {
     const raw =
-      '{"items":[{"body":"a","evidence":"a","about":"self","type":"decision","relation":"new","related":null,"decision":{"__proto__":{"x":1},"status":"chosen","option":"a","reason":null}}]}';
-    expect(parseSalienceItems(raw)[0]?.decision).toBe("invalid");
+      '{"items":[{"turn":1,"kind":"lasting","relevance":"high","earlier":null,"state":null,"body":"a","evidence":"a","about":"self","type":"decision","relation":"new","related":null,"decision":{"__proto__":{"x":1},"status":"chosen","option":"a","reason":null}}]}';
+    expect(parseSalienceItems(raw)).toEqual([]);
   });
 });
 
@@ -1123,20 +1139,20 @@ describe("third review round on #4699: strict rules, not single cases", () => {
   const ev = "I chose cork for my floor";
   const choice = fact(ev, ev, { type: "decision", ...chose("cork") });
 
-  it("G1 a choice is read only from an answer that is the schema as a whole", async () => {
+  it("G1 a valid choice survives an unrelated malformed entry", async () => {
     expect(decisions(await learn(said, [choice]))).toHaveLength(1);
     const raw = JSON.stringify({ items: [choice, 2] });
     const out = await extractSalientMemories(input(said), harness(raw).deps);
-    expect(decisions(out)).toEqual([]);
+    expect(decisions(out)).toHaveLength(1);
   });
 
   it.each([
     ["an empty body", { body: "" }],
     ["an empty evidence", { evidence: "" }],
     ["an empty option", { decision: { status: "chosen", option: "", reason: null } }],
-  ])("G2 an item with %s makes every choice of the answer unstructured", async (_, change) => {
-    const broken = { ...fact("I use cork", "I chose cork"), ...change };
-    expect(decisions(await learn(said, [choice, broken]))).toEqual([]);
+  ])("G2 a sibling with %s does not poison a valid choice", async (_, change) => {
+    const broken = { ...fact("I use Vim", "I use Vim"), ...change };
+    expect(decisions(await learn(said + " I use Vim.", [choice, broken]))).toHaveLength(1);
   });
 
   it("G3 a reference to a fact the model was not shown leaves no decision", async () => {
@@ -1152,7 +1168,7 @@ describe("third review round on #4699: strict rules, not single cases", () => {
     expect(decisions(await learn(said, [tampered]))).toEqual([]);
     const fenced = "```json\n" + reply(choice) + "\n```";
     const out = await extractSalientMemories(input(said), harness(fenced).deps);
-    expect(decisions(out)).toHaveLength(1);
+    expect(decisions(out)).toEqual([]);
   });
 
   const prefer = "I prefer cork for my floor";

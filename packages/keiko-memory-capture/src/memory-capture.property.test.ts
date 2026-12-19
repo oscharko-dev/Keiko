@@ -137,7 +137,18 @@ function item(random: Random, evidence: string): ProposedItem {
   };
 }
 
-const reply = (items: readonly ProposedItem[]): string => JSON.stringify({ items });
+const reply = (items: readonly ProposedItem[]): string =>
+  JSON.stringify({
+    items: items.map((entry) => ({
+      turn: 1,
+      kind: "lasting",
+      relevance: "high",
+      earlier: null,
+      state: null,
+      decision: null,
+      ...entry,
+    })),
+  });
 
 // ─── Learning harness ────────────────────────────────────────────────────────
 

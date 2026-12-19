@@ -9,7 +9,12 @@ import {
 } from "@oscharko-dev/keiko-contracts/memory";
 import { REDACTION_PLACEHOLDER, redact } from "@oscharko-dev/keiko-security";
 
-import { extractSalientMemories, parseSalienceItems, SALIENCE_SYSTEM_PROMPT } from "./salience.js";
+import {
+  extractSalientMemories,
+  salienceTurnAnswer,
+  splitSalienceWindowAnswer,
+  SALIENCE_SYSTEM_PROMPT,
+} from "./salience.js";
 import { planSalienceWindow } from "./salience-window.js";
 import { DECISION_STATUSES } from "./decision-structure.js";
 import type {
@@ -61,12 +66,24 @@ function harness(reply: string): Harness {
   };
 }
 
+function parseSalienceItems(raw: string) {
+  return salienceTurnAnswer(
+    splitSalienceWindowAnswer(raw, { turns: [{ userText: "a" }], known: [] }),
+    0,
+  ).items;
+}
+
 function reply(...items: readonly object[]): string {
   return JSON.stringify({ items });
 }
 
 function fact(body: string, evidence: string, overrides: object = {}): object {
   return {
+    turn: 1,
+    earlier: null,
+    state: null,
+    kind: "lasting",
+    relevance: "high",
     body,
     evidence,
     about: "self",
@@ -256,13 +273,13 @@ describe("extractSalientMemories", () => {
     }
   });
 
-  it("takes confidence from the checks, not from the model", async () => {
+  it("refuses a model-supplied confidence outside the schema", async () => {
     const [learned] = candidates(
       await learn("Ich bevorzuge Tabellen.", [
         fact("Bevorzugt Tabellen", "Ich bevorzuge Tabellen", { confidence: 0.01 }),
       ]),
     );
-    expect(learned?.proposal.provenance.confidence).toBeCloseTo(0.85);
+    expect(learned).toBeUndefined();
   });
 
   it("uses the deps clock and ids and records the rationale", async () => {
@@ -457,6 +474,18 @@ describe("extractSalientMemories", () => {
     );
     expect(diagnostics).toContainEqual({
       kind: "extraction-summary",
+      counts: {
+        attemptedCount: 1,
+        malformedCount: 0,
+        truncatedCount: 0,
+        highCount: 1,
+        mediumCount: 0,
+        lowCount: 0,
+        lastingCount: 1,
+        eventCount: 0,
+        planCount: 0,
+        stateCount: 0,
+      },
       rawItemCount: 1,
       acceptedCount: 1,
       knownFactCount: 1,
@@ -464,11 +493,11 @@ describe("extractSalientMemories", () => {
     });
   });
 
-  it("counts the model's subject labels as closed values, an unknown label as unclear", async () => {
+  it("counts only closed subject labels and drops an unknown one", async () => {
     const { deps, diagnostics } = harness(
       reply(
         { ...fact("Bevorzugt Tabellen", "Ich bevorzuge Tabellen"), about: "other" },
-        { ...fact("Nutzt Vim", "Ich nutze Vim"), about: " Team " },
+        { ...fact("Nutzt Vim", "Ich nutze Vim"), about: "team" },
         { ...fact("Wohnt in Bonn", "Ich wohne in Bonn"), about: "the user's wife" },
       ),
     );
@@ -480,7 +509,7 @@ describe("extractSalientMemories", () => {
       expect.objectContaining({
         kind: "extraction-summary",
         rawItemCount: 3,
-        subjectLabels: { self: 0, team: 1, other: 1, unclear: 1 },
+        subjectLabels: { self: 0, team: 1, other: 1, unclear: 0 },
       }),
     );
   });
@@ -514,14 +543,14 @@ describe("extractSalientMemories", () => {
     },
   );
 
-  it("strips code fences before parsing", async () => {
+  it("rejects code fences around a JSON value", async () => {
     const fenced =
       "```json\n" + reply(fact("Bevorzugt Tabellen", "Ich bevorzuge Tabellen")) + "\n```";
     const outcomes = await extractSalientMemories(
       input("Ich bevorzuge Tabellen."),
       harness(fenced).deps,
     );
-    expect(bodies(outcomes)).toEqual(["Bevorzugt Tabellen"]);
+    expect(outcomes).toEqual([]);
   });
 
   it("returns [] for empty text without calling the model", async () => {
@@ -706,13 +735,13 @@ describe("extractSalientMemories", () => {
       expect(bodies(outcomes)).toEqual(["Nutzt Postgres"]);
     });
 
-    it("learns a new fact beside what is stored when the model names none", async () => {
+    it("drops an update with no target", async () => {
       const [learned] = await learn(
         "Ich nutze PostgreSQL 16.",
         [fact("Nutzt PostgreSQL 16", "Ich nutze PostgreSQL 16", { relation: "update" })],
         { knownFacts: known("Ich nutze PostgreSQL 14") },
       );
-      expect(learned).toMatchObject({ kind: "candidate", relation: { kind: "new" } });
+      expect(learned).toBeUndefined();
     });
 
     it("never replaces a fixed fact, and keeps the new one beside it", async () => {
@@ -854,22 +883,12 @@ describe("parseSalienceItems", () => {
   it("accepts the wrapped object and the bare array", () => {
     const item = fact("a", "b");
     expect(parseSalienceItems(JSON.stringify({ items: [item] }))).toHaveLength(1);
-    expect(parseSalienceItems(`noise ${JSON.stringify([item])} noise`)).toHaveLength(1);
+    expect(parseSalienceItems(JSON.stringify([item]))).toHaveLength(1);
+    expect(parseSalienceItems(`noise ${JSON.stringify([item])} noise`)).toEqual([]);
   });
 
-  it("reads a missing evidence as empty, so admission can drop it with a reason", () => {
-    expect(parseSalienceItems(JSON.stringify([{ body: "a", type: "fact" }]))).toEqual([
-      {
-        body: "a",
-        type: "fact",
-        evidence: "",
-        about: "",
-        relation: "new",
-        related: null,
-        state: null,
-        decision: null,
-      },
-    ]);
+  it("drops a missing evidence", () => {
+    expect(parseSalienceItems(reply(fact("a", "b", { evidence: undefined })))).toEqual([]);
   });
 
   it("reads no answer past the response bound, and at most sixteen items of a long list", () => {
@@ -880,10 +899,8 @@ describe("parseSalienceItems", () => {
     expect(parseSalienceItems(JSON.stringify({ items: Array(20).fill(item) }))).toHaveLength(16);
   });
 
-  it("reads an unknown relation as new", () => {
-    expect(
-      parseSalienceItems(JSON.stringify([fact("a", "b", { relation: "maybe" })]))[0]?.relation,
-    ).toBe("new");
+  it("drops an unknown relation", () => {
+    expect(parseSalienceItems(reply(fact("a", "b", { relation: "maybe" })))).toEqual([]);
   });
 
   it.each([
@@ -952,12 +969,18 @@ describe("a decision learned from the model's verified classification", () => {
       "an extra decision key",
       { decision: { status: "chosen", option: "Kork", reason: null, x: 1 } },
     ],
-    ["an extra item key", { ...chose("Kork"), confidence: 1 }],
-    ["a related number as text", { ...chose("Kork"), related: "1" }],
-    ["an unknown relation", { ...chose("Kork"), relation: "maybe" }],
   ])("learns no decision from an answer with %s", async (_, overrides) => {
     const drops = await dropsOf(said, fact(evidence, evidence, { type: "decision", ...overrides }));
     expect(drops).toContainEqual(expect.objectContaining({ reason: "decision-unstructured" }));
+  });
+
+  it.each([
+    ["malformed-item", { ...chose("Kork"), confidence: 1 }],
+    ["invalid-target", { ...chose("Kork"), related: "1" }],
+    ["unknown-relation", { ...chose("Kork"), relation: "maybe" }],
+  ])("reports a decision with %s", async (reason, overrides) => {
+    const drops = await dropsOf(said, fact(evidence, evidence, { type: "decision", ...overrides }));
+    expect(drops).toContainEqual(expect.objectContaining({ reason }));
   });
 
   it.each([

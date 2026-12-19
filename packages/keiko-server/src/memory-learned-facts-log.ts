@@ -33,6 +33,16 @@ const MEMORY_LEARN_EXTRACTION_OPERATION = defineActivityLogOperation({
   op: "memory.learn.extraction",
   emitter: "memory-learned-facts-log.logLearnedExtraction",
   fields: {
+    attemptedCount: { type: "integer", dataClass: "count", required: true },
+    malformedCount: { type: "integer", dataClass: "count", required: true },
+    truncatedCount: { type: "integer", dataClass: "count", required: true },
+    highCount: { type: "integer", dataClass: "count", required: true },
+    mediumCount: { type: "integer", dataClass: "count", required: true },
+    lowCount: { type: "integer", dataClass: "count", required: true },
+    lastingCount: { type: "integer", dataClass: "count", required: true },
+    eventCount: { type: "integer", dataClass: "count", required: true },
+    planCount: { type: "integer", dataClass: "count", required: true },
+    stateCount: { type: "integer", dataClass: "count", required: true },
     rawItemCount: { type: "integer", dataClass: "count", required: true },
     admittedCount: { type: "integer", dataClass: "count", required: true },
     knownFactCount: { type: "integer", dataClass: "count", required: true },
@@ -60,6 +70,16 @@ const MEMORY_LEARN_EXTRACTION_OPERATION = defineActivityLogOperation({
 
 export function logLearnedExtraction(
   fields: {
+    readonly attemptedCount: number;
+    readonly malformedCount: number;
+    readonly truncatedCount: number;
+    readonly highCount: number;
+    readonly mediumCount: number;
+    readonly lowCount: number;
+    readonly lastingCount: number;
+    readonly eventCount: number;
+    readonly planCount: number;
+    readonly stateCount: number;
     readonly rawItemCount: number;
     readonly admittedCount: number;
     readonly knownFactCount: number;
@@ -87,6 +107,7 @@ const MEMORY_LEARN_SETTLED_OPERATION = defineActivityLogOperation({
   op: "memory.learn.settled",
   emitter: "memory-learned-facts-log.logLearnedSettlement",
   fields: {
+    storedCount: { type: "integer", dataClass: "count", required: true },
     decisionCount: { type: "integer", dataClass: "count", required: true },
     reasonAddedCount: { type: "integer", dataClass: "count", required: true },
     sourceMessageCount: { type: "integer", dataClass: "count", required: true },
@@ -96,6 +117,7 @@ const MEMORY_LEARN_SETTLED_OPERATION = defineActivityLogOperation({
 
 export function logLearnedSettlement(
   fields: {
+    readonly storedCount: number;
     readonly decisionCount: number;
     readonly reasonAddedCount: number;
     readonly sourceMessageCount: number;
@@ -130,6 +152,18 @@ export const MEMORY_LEARN_DROP_REASONS = [
   "polarity-changed",
   "personal-identifier",
   "unknown-type",
+  "unknown-kind",
+  "unknown-relevance",
+  "missing-relevance",
+  "unknown-relation",
+  "unknown-subject",
+  "invalid-target",
+  "malformed-item",
+  "low-relevance",
+  "truncated",
+  "invalid-turn",
+  "malformed-answer",
+
   "denied-content",
   "decision-unstructured",
   "decision-not-chosen",

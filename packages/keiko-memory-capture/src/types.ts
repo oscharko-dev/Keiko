@@ -144,7 +144,34 @@ export interface SalienceInput {
 }
 
 export type SalienceDropReason =
-  FactDropReason | DecisionDropReason | "unknown-type" | "denied-content";
+  | FactDropReason
+  | DecisionDropReason
+  | "unknown-type"
+  | "denied-content"
+  | "unknown-kind"
+  | "unknown-relevance"
+  | "missing-relevance"
+  | "unknown-relation"
+  | "unknown-subject"
+  | "invalid-target"
+  | "malformed-item"
+  | "low-relevance"
+  | "truncated"
+  | "invalid-turn"
+  | "malformed-answer";
+
+export interface SalienceCounts {
+  readonly attemptedCount: number;
+  readonly malformedCount: number;
+  readonly truncatedCount: number;
+  readonly highCount: number;
+  readonly mediumCount: number;
+  readonly lowCount: number;
+  readonly lastingCount: number;
+  readonly eventCount: number;
+  readonly planCount: number;
+  readonly stateCount: number;
+}
 
 // How a learned candidate stands to what is already stored.
 export type LearnedFactRelation =
@@ -193,6 +220,7 @@ export type SalienceDiagnostic =
     }
   | {
       readonly kind: "extraction-summary";
+      readonly counts: SalienceCounts;
       readonly rawItemCount: number;
       readonly acceptedCount: number;
       readonly knownFactCount: number;
