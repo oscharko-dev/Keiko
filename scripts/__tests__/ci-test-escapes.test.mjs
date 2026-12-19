@@ -1,6 +1,22 @@
-import { describe, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { controlMatch, matchEscapes, settledByGreenControl } from "../report-ci-test-escapes.mjs";
+import {
+  controlMatch,
+  matchEscapes,
+  reportEscapes,
+  settledByGreenControl,
+} from "../report-ci-test-escapes.mjs";
+
+import TestFailureReporter from "../lib/ci-test-failure-reporter.mjs";
+
+const shell = vi.hoisted(() => ({ exec: vi.fn(), spawn: vi.fn() }));
+vi.mock("node:child_process", () => ({ execFileSync: shell.exec, spawnSync: shell.spawn }));
+vi.mock("../lib/host-executable.mjs", () => ({
+  resolveHostExecutable: (name) => `/trusted/${name}`,
+}));
 
 const head = "b".repeat(40);
 const merge = "c".repeat(40);
@@ -61,5 +77,160 @@ describe("full-run escape attribution", () => {
     expect(
       settledByGreenControl(record, pull, [{ ...green, at: "2026-12-19T12:00:00Z" }], evidence),
     ).toBe(false);
+  });
+});
+
+function controlReports(directory, failure) {
+  const shards = [
+    "packages-1",
+    "packages-2",
+    "packages-3",
+    "packages-4",
+    "packages-5",
+    "packages-6",
+    "scripts-1",
+    "scripts-2",
+    "scripts-3",
+    "ui",
+  ];
+  for (const shard of shards) {
+    const paths = shard === "ui" && failure !== undefined ? [failure] : [];
+    writeFileSync(join(directory, `${shard}.json`), JSON.stringify(paths));
+  }
+}
+
+function evidenceArtifact(name, run, at) {
+  return { name, created_at: at, expired: false, workflow_run: { id: run } };
+}
+
+function mockGitHub({ receipts = [], pull = {}, scopeRecord = record } = {}) {
+  const cases = new Map([
+    [
+      "ci-skipped-tests-v1&per_page=100",
+      [{ artifacts: [evidenceArtifact("ci-skipped-tests-v1", record.run, record.at)] }],
+    ],
+    ["ci-green-test-control-v1&per_page=100", [{ artifacts: receipts }]],
+    [
+      `runs/${record.run}`,
+      {
+        path: ".github/workflows/ci.yml",
+        event: "pull_request",
+        conclusion: "success",
+        head_sha: head,
+      },
+    ],
+    [
+      "runs/115",
+      { path: ".github/workflows/ci.yml", event: "push", status: "completed", head_sha: merge },
+    ],
+    [`pulls/${record.pr}`, { head: { sha: head }, merged: false, ...pull }],
+  ]);
+  shell.spawn.mockReturnValue({ status: 0 });
+  shell.exec.mockImplementation((exe, args) => {
+    if (basename(exe) === "git") return args[1] === "HEAD^{tree}" ? tree : commit;
+    if (args[0] === "api") {
+      const match = [...cases.keys()].find((key) => args.at(-1).endsWith(key));
+      if (match === undefined) throw new Error("Unplanned GitHub API request");
+      return JSON.stringify(cases.get(match));
+    }
+    const directory = args.at(-1);
+    mkdirSync(directory, { recursive: true });
+    const skip = args.includes("ci-skipped-tests-v1");
+    writeFileSync(
+      join(directory, skip ? "skipped.json" : "control.json"),
+      JSON.stringify(skip ? scopeRecord : { commit: merge, tree }),
+    );
+    return "";
+  });
+}
+
+describe("CI test escape report and green receipts", () => {
+  let directory;
+
+  function fixture({ failure, event = {} } = {}) {
+    directory = mkdtempSync(join(tmpdir(), "keiko-ci-control-report-"));
+    writeFileSync(join(directory, "event.json"), JSON.stringify(event));
+    controlReports(directory, failure);
+    return {
+      GITHUB_REPOSITORY: "owner/repo",
+      GITHUB_RUN_ID: "119",
+      GITHUB_EVENT_PATH: join(directory, "event.json"),
+      GITHUB_STEP_SUMMARY: join(directory, "summary.md"),
+      RUNNER_TEMP: directory,
+    };
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    if (directory !== undefined) rmSync(directory, { recursive: true, force: true });
+    directory = undefined;
+  });
+
+  it("writes a receipt after all full-control inventories are green", () => {
+    const env = fixture();
+    mockGitHub();
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    expect(reportEscapes(directory, env)).toBe(0);
+    expect(JSON.parse(readFileSync(join(directory, "control.json"), "utf8"))).toEqual({
+      commit,
+      tree,
+    });
+    expect(readFileSync(env.GITHUB_STEP_SUMMARY, "utf8")).toContain("10 failure inventories");
+    expect(shell.exec.mock.calls.at(-1)?.[1]).toEqual(["rev-parse", "HEAD^{tree}"]);
+  });
+
+  it("fails and names a confirmed escape without publishing a green receipt", () => {
+    const env = fixture({
+      failure: skipped,
+      event: { number: record.pr, pull_request: { head: { sha: head }, base: { sha: base } } },
+    });
+    mockGitHub();
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(reportEscapes(directory, env)).toBe(1);
+    expect(error).toHaveBeenCalledWith("::error::CI test-selection escape or candidate detected");
+    expect(readFileSync(env.GITHUB_STEP_SUMMARY, "utf8")).toContain(
+      `confirmed escape, PR #12, scoped run 114: \`${skipped}\``,
+    );
+    expect(() => readFileSync(join(directory, "control.json"))).toThrow(/ENOENT/u);
+  });
+
+  it("reads a green integrated control receipt before attributing later failures", () => {
+    const env = fixture({ failure: skipped });
+    mockGitHub({
+      pull: { merged: true, merge_commit_sha: merge },
+      receipts: [evidenceArtifact("ci-green-test-control-v1", 115, "2026-12-19T14:00:00Z")],
+    });
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    expect(reportEscapes(directory, env)).toBe(0);
+    expect(readFileSync(env.GITHUB_STEP_SUMMARY, "utf8")).toContain("Matches: 0.");
+  });
+
+  it("refuses invalid skipped-file data instead of reporting an unbound success", () => {
+    const env = fixture({ failure: skipped });
+    mockGitHub({ scopeRecord: { ...record, paths: ["packages/../outside.ts"] } });
+    expect(() => reportEscapes(directory, env)).toThrow("Invalid skipped-test evidence");
+  });
+
+  it("fails a partial full control and reports the missing inventories", () => {
+    const env = fixture();
+    mockGitHub();
+    rmSync(join(directory, "ui.json"));
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    expect(reportEscapes(directory, env)).toBe(1);
+    expect(readFileSync(env.GITHUB_STEP_SUMMARY, "utf8")).toContain(
+      "Failure inventory incomplete.",
+    );
+  });
+
+  it("keeps only failed file paths in the Vitest reporter artifact", () => {
+    fixture();
+    const report = join(directory, "child", "failure.json");
+    vi.stubEnv("KEIKO_TEST_FAILURE_REPORT", report);
+    const failure = { state: () => "failed", moduleId: resolve(skipped), secret: "not evidence" };
+    const green = { state: () => "passed", moduleId: resolve("tests/green.test.ts") };
+    new TestFailureReporter().onTestRunEnd([green, failure, failure]);
+    expect(JSON.parse(readFileSync(report, "utf8"))).toEqual([skipped]);
   });
 });

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { URL } from "node:url";
@@ -12,6 +12,12 @@ import {
   remainingCoverage,
   resolveReusableCoverage,
 } from "../resolve-reusable-coverage.mjs";
+
+const host = vi.hoisted(() => ({ exec: vi.fn() }));
+vi.mock("node:child_process", () => ({ execFileSync: host.exec }));
+vi.mock("../lib/host-executable.mjs", () => ({
+  resolveHostExecutable: (name) => `/trusted/${name}`,
+}));
 
 // ADR-0178 D1 (#4796). Reusing the proving run's coverage is the one path that lets a proven `dev`
 // tree skip ten coverage suites, so every refusal is driven here: each must answer `false` and
@@ -172,6 +178,55 @@ describe("resolveReusableCoverage", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("downloads a matching scoped receipt and publishes the omitted workspace plan", async () => {
+    const head = "b".repeat(40);
+    const tree = "c".repeat(40);
+    withEnv({ KEIKO_EVIDENCE_HEAD_SHA: head, KEIKO_EVIDENCE_TREE_SHA: tree });
+    const retained = complete().filter(({ name }) => !name.startsWith("coverage-blob-scripts-"));
+    stubArtifacts({ artifacts: [...retained, { name: "ci-skipped-tests-v1", expired: false }] });
+    host.exec.mockImplementation((_executable, args) => {
+      writeFileSync(
+        join(args.at(-1), "skipped.json"),
+        JSON.stringify({ head, tree, packages: ["keiko-editor", "keiko-ui"] }),
+      );
+    });
+    const verdict = await resolveReusableCoverage();
+    expect(verdict).toMatchObject({ reusable: false, runId: "4242", remainder: { ui: true } });
+    expect(verdict.remainder.packages).not.toContain("keiko-editor");
+    expect(verdict.remainder.packages).not.toContain("keiko-ui");
+    expect(verdict.remainder.packages).toContain("keiko-server");
+    expect(host.exec).toHaveBeenCalledWith(
+      "/trusted/gh",
+      [
+        "run",
+        "download",
+        "4242",
+        "--repo",
+        "owner/repo",
+        "--name",
+        "ci-skipped-tests-v1",
+        "--dir",
+        expect.any(String),
+      ],
+      expect.objectContaining({ stdio: "pipe" }),
+    );
+  });
+
+  it("falls back to a full run if a scoped receipt no longer matches the proving tree", async () => {
+    withEnv({ KEIKO_EVIDENCE_HEAD_SHA: "a".repeat(40), KEIKO_EVIDENCE_TREE_SHA: "b".repeat(40) });
+    const retained = complete().filter(({ name }) => !name.startsWith("coverage-blob-scripts-"));
+    stubArtifacts({ artifacts: [...retained, { name: "ci-skipped-tests-v1", expired: false }] });
+    const readScope = vi.fn(async () => ({
+      head: "a".repeat(40),
+      tree: "c".repeat(40),
+      packages: ["keiko-editor"],
+    }));
+    expect(await resolveReusableCoverage(readScope)).toMatchObject({
+      reusable: false,
+      reason: expect.stringContaining("coverage-blob-scripts"),
+    });
+  });
+
   it("throws on an API error, which the entry point turns into running the suites", async () => {
     withEnv({});
     stubArtifacts({}, 404);
@@ -188,8 +243,14 @@ describe("publishCoverage", () => {
       vi.spyOn(console, "log").mockImplementation(() => undefined);
       await publishCoverage({ reusable: false, reason: "test" });
       await publishCoverage({ reusable: true, runId: "1" });
+      await publishCoverage({
+        reusable: false,
+        runId: "2",
+        remainder: { ui: true, packages: ["keiko-sdk"] },
+      });
       expect(readFileSync(output, "utf8")).toBe(
-        "coverage-reusable=false\ncoverage-reusable=true\n",
+        "coverage-reusable=false\ncoverage-reusable=true\ncoverage-reusable=false\n" +
+          'coverage-pr-packages=true\ncoverage-pr-ui=true\ncoverage-complement=["keiko-sdk"]\n',
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });
