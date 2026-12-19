@@ -243,20 +243,20 @@ text reader to 4,000,000 characters per document; exclusions remain explicit.
 
 ### Follow-up search inside a turn
 
-A pod answer is not one-shot. `knowledge.documents` view `retrieve` takes the model's own
-question (`query`, up to 200 characters) and returns up to 8 passages ranked by Keiko's hybrid
-retrieval over the attached Pods: each with a stable `passageId`, the document name, its
-`documentScope` for a following `read`, a page or section location, up to 1,200 characters of
-untrusted text, and `isNew` when the turn has not seen it (#4799). The model can search again with
-other words as often as it needs. A turn (or Coding run) has 24 searches as a runaway guard, every
-result names `remainingSearches`, and two searches in a row that add no new passage end the
-follow-ups with the closed refusal `no-new-evidence`; a spent budget refuses with
-`retrieval-budget-spent`. A search that finds nothing answers `evidence: "none-found"`, the closed
-signal a later central "Ask Human" tool acts on; this view never asks the person itself. Every
-search uses the central embedding model and the pod guard above, the same scope, policy and
-redaction as the other views, and keyword search alone when no embedding model is configured.
-`knowledge.documents.operation` records `operation: "retrieve"` with `newPassageCount` and
-`remainingSearchCount`, never the query or passage text.
+A pod answer is not one-shot. `knowledge.documents` view `retrieve` takes the model's own question
+(`query`, up to 200 characters) and returns up to 8 passages ranked by Keiko's hybrid retrieval over
+the attached Pods: each with a stable `passageId`, the document name, its `documentScope` for a
+following `read`, a page or section location, up to 1,200 characters of untrusted text, and `isNew`
+when the turn has not seen it (#4799). The model can search again with other words as often as it
+needs. A turn (or Coding run) has 24 searches as a runaway guard, every successful search names
+`remainingSearches` (the `no-new-evidence` and `retrieval-budget-spent` refusals carry only `reason`
+and `nextStep`), and two searches in a row that add no new passage end the follow-ups with the
+closed refusal `no-new-evidence`; a spent budget refuses with `retrieval-budget-spent`. A search
+that finds nothing answers `evidence: "none-found"`, the closed signal a later central "Ask Human"
+tool acts on; this view never asks the person itself. Every search uses the central embedding model
+and the pod guard above, the same scope, policy and redaction as the other views, and keyword search
+alone when no embedding model is configured. `knowledge.documents.operation` records
+`operation: "retrieve"` with `newPassageCount` and `remainingSearchCount`, never the query or passage text.
 
 A model without a knowledge tool turn (no verified tool calling) gets the same second chance in
 plain text. Its answer prompt offers up to 2 further searches: a reply that is exactly one line
@@ -441,36 +441,42 @@ Three clarifications on the current behavior:
 
 ### One central embedding model
 
-Every Knowledge Pod question is embedded with ONE central embedding model: the first of the
-Model Gateway's embedding models in the preferred order (cheapest cost class first, the
-configured order breaking ties) that also binds pod creation and a full re-embed (#4821).
-Retrieval refuses, as a whole, any pod whose index was built with another model or through
-another endpoint: neither its dense lane nor its keyword lane contributes, no question vector
-is requested for it, its embedding lane reports `identity-incompatible`, and a question to such
-pods alone answers with the `incompatible-embedding-identity` re-index state. Two embedding
-spaces are never combined in one answer. Pod health reports `pinned-model-not-central` for such
-a pod, and a full re-embed moves it onto the central model even when its earlier model is still
+Every Knowledge Pod question is embedded with ONE central embedding model: the first of the Model
+Gateway's embedding models in the preferred order (cheapest cost class first, the configured order
+breaking ties) that also binds pod creation and a full re-embed (#4821). Retrieval refuses, as a
+whole, any pod whose index was built with another model or through another endpoint: neither its
+dense lane nor its keyword lane contributes, no question vector is requested for it, its embedding
+lane reports `identity-incompatible`, and a question to such pods alone answers with the
+`incompatible-embedding-identity` re-index state. Two embedding spaces are never combined in one
+answer. Pod health names the cause, for example `pinned-model-not-central` when the pod's model is
+configured but is not the central one, `gateway-provider-mismatch` when the model id still matches
+but its endpoint changed, and `pinned-model-not-configured` when the pod's model is no longer
+configured at all (`configured-model-not-embedding` when it is configured but is not an embedding
+model). A full re-embed moves it onto the central model even when its earlier model is still
 configured. Pods indexed before the endpoint fingerprint existed are compared by model id alone.
 With an unchanged gateway the compatibility contract above still holds (no re-index on opening
-Keiko); changing the central embedding model is the one event that asks for re-indexing. A pod
-that an earlier version indexed with a configured embedding model other than today's central one
-is refused even with an unchanged gateway: pod health names it with `pinned-model-not-central`,
-and a full re-embed moves it onto the central model.
+Keiko); changing the central embedding model is the one event that asks for re-indexing. A pod that
+an earlier version indexed with a configured embedding model other than today's central one is
+refused even with an unchanged gateway: pod health names it with one of the causes above, and a full
+re-embed moves it onto the central model.
 
 ### Embedding many short documents together
 
-Indexing embeds the chunks of several documents in one call when the gateway's transport
-accepts an array of inputs (#4780). Chunked documents wait until the indexing batch size (64
-chunks by default) is reached, the source ends, or a large page-windowed document needs the
-gateway; they are then embedded together, in discovery order, with the embedding batcher's item,
-character and token caps still in force. A document larger than the batch is embedded on its
-own as before, and a scalar transport keeps one document per flush. Each document is still
-finalized on its own. If a shared call fails deterministically, every document it left
-incomplete is embedded alone, so only the document whose input is refused fails. If it fails
-only transiently, each of those documents fails and counts toward the outage breaker; all of
-them are settled and reported before the breaker ends the run. Cancellation and every early end
-give waiting documents their pre-run state back. `indexing.document.embedding-started` records
-`flushDocumentCount`, `flushChunkCount` and `isolationRetry` for a shared flush.
+Indexing embeds the chunks of several documents in one call when the gateway's transport accepts an
+array of inputs (#4780). Chunked documents wait until the indexing batch size (64 chunks by default)
+is reached, the source ends, or a large page-windowed document needs the gateway; they are then
+embedded together, in discovery order, with the embedding batcher's item, character and token caps
+still in force. A document larger than the batch is embedded on its own as before, and a scalar
+transport keeps one document per flush. Each document is still finalized on its own. If a shared
+call fails deterministically, every document it left incomplete is embedded alone, so only the
+document whose input is refused fails. `INCOMPATIBLE_EMBEDDING_IDENTITY` fails every document of the
+group and is not retried per document; a cancellation is batch-wide too, but settles nothing (each
+document gets its pre-run state back). If the shared call fails only transiently, each document it
+left incomplete fails, but the failed call advances the outage breaker once, not once per document
+(the later documents carry `outageAlreadyCounted`); all of them are settled and reported before the
+breaker ends the run. Cancellation and every early end give waiting documents their pre-run state
+back. `indexing.document.embedding-started` records `flushDocumentCount`, `flushChunkCount` and
+`isolationRetry` for a shared flush.
 
 ## Retrieval activity projection
 
