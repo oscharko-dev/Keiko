@@ -52105,6 +52105,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      denseLeaderLiftCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       followUpSearchAddedReferenceCount: {
         type: "integer",
         dataClass: "count",

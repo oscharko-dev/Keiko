@@ -2403,9 +2403,9 @@ describe("searchVectorsForScope — citation fields", () => {
     );
   });
 
-  // CodeRabbit on #4898: past the keyword lane's limit the exact phrase is unselective, and its
-  // hits that hold nothing else of the question must keep zero weight, or they push the passage
-  // the OR fallback recovered out of the lane when the dense lane is down.
+  // CodeRabbit on #4898: exact-phrase hits that hold nothing else of the question keep zero weight
+  // even when more of them exist than the keyword lane carries, so they never push the passage the
+  // OR fallback recovered out of the lane when the dense lane is down.
   it("still recovers through OR fallback when more non-covering exact hits exist than the lane carries", async () => {
     const { store } = getFixture();
     const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
@@ -2928,6 +2928,66 @@ describe("searchVectorsForScope — citation fields", () => {
     expect(outcome.references.map((reference) => reference.citation.documentId)).toContain(
       "doc-answer",
     );
+  });
+
+  // #4882: passages that resemble the question rank high in both lanes and collect credit twice.
+  // They must not bury the dense lane's runner-up, an answer that shares no word with the question.
+  it("keeps a dense leader that shares no keyword with the question above its fused floor", async () => {
+    const { store } = getFixture();
+    const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
+    const pod = { capsuleId: "cap-dense-floor", sourceId: "src-dense-floor" };
+    let index = 0;
+    const seed = async (documentId: string, text: string): Promise<string> => {
+      const seeded = await seedCapsuleWithVectors(store, {
+        ...pod,
+        documentId,
+        text,
+        skipCapsule: index > 0,
+        skipSource: index > 0,
+        unitId: `unit-${documentId}`,
+        contentHash: index.toString(16).padStart(64, "0"),
+        chunkingOptions: flat,
+      });
+      index += 1;
+      const chunk = seeded.chunkIds[0];
+      if (chunk === undefined) throw new Error("expected a seeded chunk");
+      return chunk;
+    };
+    const answer = await seed("doc-answer", "Google faces a class action that cites lost income.");
+    const lookalikes: string[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      lookalikes.push(
+        await seed(
+          `doc-lookalike-${String(i)}`,
+          `Which company was sued by news publishers over search engine deals, part ${String(i)}.`,
+        ),
+      );
+    }
+    const capsuleId = pod.capsuleId as KnowledgeCapsuleId;
+    // Dense order: lookalike 0, the answer, then the other lookalikes.
+    lookalikes.forEach((chunk, i) => {
+      const x = i === 0 ? 0.999 : 0.97 - i * 0.01;
+      setChunkVector(store, capsuleId, chunk, vectorBlob(x, Math.sqrt(1 - x * x)));
+    });
+    setChunkVector(store, capsuleId, answer, vectorBlob(0.98, Math.sqrt(1 - 0.98 * 0.98)));
+    const adapter = scriptedAdapter({
+      responder: (request): OpenAIEmbeddingOutcome =>
+        fixedQueryVectorOutcome(request, new Float32Array(vectorBlob(1, 0).buffer)),
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: [capsuleId] },
+      "Which company was sued by news publishers over search engine deals?",
+      { topK: 5 },
+    );
+
+    expect(outcome.diagnostics.denseLeaderLiftCount).toBeGreaterThan(0);
+    const documentIds = outcome.references.map((reference) => reference.citation.documentId);
+    // Dense rank 2 sits no lower than fused position 4, and the first position is untouched.
+    expect(documentIds.indexOf("doc-answer")).toBeGreaterThan(0);
+    expect(documentIds.indexOf("doc-answer")).toBeLessThanOrEqual(3);
   });
 
   it("does not discount a strict lexical match when a different chained-question leg needed the OR fallback", async () => {

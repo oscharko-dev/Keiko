@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f48e11a062bd334ff82bb980076bc3876b45734743b5da8f0460ba30439cc286",
+    "catalogDigest": "1c4adfed7ec5d928dc34d835a284a83cb27b2854383e9604e7e7d4198ae81d4b",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -53970,8 +53970,8 @@
         "failureClasses": ["knowledge-citation-reconciliation"],
         "proofIds": ["search.answer.assessed.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/grounded-citation-log.ts:417",
-        "emitterSites": ["packages/keiko-server/src/grounded-citation-log.ts:484"]
+        "registrationSite": "packages/keiko-server/src/grounded-citation-log.ts:421",
+        "emitterSites": ["packages/keiko-server/src/grounded-citation-log.ts:488"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -54071,6 +54071,11 @@
             "required": false
           },
           "lexicalPartialCoverageCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "denseLeaderLiftCount": {
             "type": "integer",
             "dataClass": "count",
             "required": false
@@ -54181,8 +54186,8 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/grounded-citation-log.ts:44",
         "emitterSites": [
-          "packages/keiko-server/src/grounded-citation-log.ts:279",
-          "packages/keiko-server/src/grounded-citation-log.ts:320"
+          "packages/keiko-server/src/grounded-citation-log.ts:283",
+          "packages/keiko-server/src/grounded-citation-log.ts:324"
         ]
       },
       {
@@ -54232,8 +54237,8 @@
         "failureClasses": ["knowledge-citation-reconciliation"],
         "proofIds": ["search.citations.support-settled.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/grounded-citation-log.ts:352",
-        "emitterSites": ["packages/keiko-server/src/grounded-citation-log.ts:395"]
+        "registrationSite": "packages/keiko-server/src/grounded-citation-log.ts:356",
+        "emitterSites": ["packages/keiko-server/src/grounded-citation-log.ts:399"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -125105,6 +125110,12 @@
                   "required": false
                 },
                 {
+                  "name": "denseLeaderLiftCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
                   "name": "droppedImplicitCount",
                   "type": "integer",
                   "dataClass": "count",
@@ -149732,7 +149743,7 @@
     {
       "op": "search.answer.assessed",
       "category": "search",
-      "site": "packages/keiko-server/src/grounded-citation-log.ts:420",
+      "site": "packages/keiko-server/src/grounded-citation-log.ts:424",
       "package": "keiko-server"
     },
     {
@@ -149744,7 +149755,7 @@
     {
       "op": "search.citations.support-settled",
       "category": "search",
-      "site": "packages/keiko-server/src/grounded-citation-log.ts:355",
+      "site": "packages/keiko-server/src/grounded-citation-log.ts:359",
       "package": "keiko-server"
     },
     {
