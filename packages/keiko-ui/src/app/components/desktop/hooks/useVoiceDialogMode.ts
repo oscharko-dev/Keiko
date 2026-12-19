@@ -133,22 +133,22 @@ export function useVoiceDialogMode(options: UseVoiceDialogModeOptions): VoiceDia
   const deploymentAvailable = mode.offered;
   const available = deploymentAvailable && captureAvailable;
 
-  const [persona, setPersona] = useState<VoicePersona>(
-    () => readVoicePersonaPreference(availablePersonas) ?? VOICE_PERSONAS[0]!,
-  );
+  // An empty capability probe has no selection yet. Its placeholder must never override a
+  // saved voice when the real list arrives.
+  const [choice, setPersona] = useState(() => readVoicePersonaPreference(availablePersonas));
+  const persona =
+    choice !== undefined && availablePersonas.includes(choice)
+      ? choice
+      : (readVoicePersonaPreference(availablePersonas) ?? VOICE_PERSONAS[0]!);
   const [active, setActive] = useState(false);
 
   // Re-validate the selection whenever the offered personas change (deployment switch, late probe). A
-  // selection no longer offered snaps to the first available persona; this never runs while the list is
-  // empty (the selection is meaningless there).
+  // selection no longer offered is replaced by the current validated preference.
   useEffect(() => {
-    if (availablePersonas.length === 0) {
-      return;
-    }
     setPersona((current) =>
-      availablePersonas.includes(current)
+      current !== undefined && availablePersonas.includes(current)
         ? current
-        : (readVoicePersonaPreference(availablePersonas) ?? availablePersonas[0]!),
+        : readVoicePersonaPreference(availablePersonas),
     );
   }, [availablePersonas]);
 

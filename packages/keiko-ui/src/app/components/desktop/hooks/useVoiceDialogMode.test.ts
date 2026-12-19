@@ -225,6 +225,20 @@ describe("useVoiceDialogMode — persona default and persistence", () => {
     expect(result.current.persona).toBe("male");
   });
 
+  it("restores the saved voice when the initial capability probe completes after mount", () => {
+    localStorage.setItem(STORAGE_KEY, "neutral");
+    const { result, rerender } = renderHook(
+      (capability: VoiceCapabilityResolution | undefined) => useVoiceDialogMode({ capability }),
+      { initialProps: undefined as VoiceCapabilityResolution | undefined },
+    );
+    expect(result.current.available).toBe(false);
+    rerender(FULL_REALTIME);
+    expect(result.current.persona).toBe("neutral");
+    act(() => result.current.enter());
+    expect(result.current.active).toBe(true);
+    expect(result.current.persona).toBe("neutral");
+  });
+
   it("restores a valid stored persona on mount", () => {
     localStorage.setItem(STORAGE_KEY, "neutral");
     const { result } = renderHook(() => useVoiceDialogMode({ capability: FULL_REALTIME }));

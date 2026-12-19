@@ -1294,13 +1294,33 @@ export async function fetchChats(
   correlationId?: string,
   chatId?: string,
 ): Promise<ChatsResponse> {
-  const selected = chatId === undefined ? "" : `&id=${encodeURIComponent(chatId)}`;
-  return fetchJson(
-    `/api/chats?projectPath=${encodeURIComponent(projectPath)}${selected}`,
-    undefined,
-    undefined,
-    correlationId,
-  );
+  const path = `/api/chats?projectPath=${encodeURIComponent(projectPath)}`;
+  const load = (query: string): Promise<ChatsResponse> =>
+    fetchJson(path + query, undefined, undefined, correlationId);
+  if (chatId !== undefined) return load(`&id=${encodeURIComponent(chatId)}`);
+
+  // History filters by title and status locally. Walk the server's recency order for both tabs.
+  const limit = 100;
+  const chats = new Map<string, ChatsResponse["chats"][number]>();
+  // A deleted boundary can replay a whole timestamp group. Keep each preceding row available
+  // as a one-use fallback cursor, so a replay cannot terminate the walk or repeat forever.
+  const boundaries: ChatsResponse["chats"][number][] = [];
+  let before: ChatsResponse["chats"][number] | undefined;
+  for (;;) {
+    const cursor =
+      before === undefined
+        ? ""
+        : `&before=${encodeURIComponent(before.id)}&beforeUpdatedAt=${String(before.updatedAt)}`;
+    const page = await load(`&limit=${String(limit)}${cursor}`);
+    for (const chat of page.chats) {
+      if (!chats.has(chat.id)) boundaries.push(chat);
+      chats.set(chat.id, chat);
+    }
+    if (page.chats.length < limit || page.chats.some((chat) => chat.id === before?.id)) break;
+    before = boundaries.pop();
+    if (before === undefined) break;
+  }
+  return { chats: Array.from(chats.values()) };
 }
 
 export interface CreateChatInput {
@@ -1530,6 +1550,9 @@ export async function createDesktopChat(
 
 export type SendDesktopChatInput = DesktopChatSendRequestWire;
 
+// Only the picker writes the Chat's model preference. Inference uses the captured model once.
+export const CHAT_TURN_MODEL_HEADERS = { "x-keiko-chat-model-scope": "turn" } as const;
+
 // Issue #152 — accepts an optional AbortSignal so the Conversation Center can
 // cancel an in-flight ungrounded send. RequestInit.signal is `AbortSignal |
 // null` under exactOptionalPropertyTypes; convert at the boundary so callers
@@ -1573,6 +1596,7 @@ export async function sendDesktopChat(
       body: JSON.stringify(input),
       signal: signal ?? null,
       headers: {
+        ...CHAT_TURN_MODEL_HEADERS,
         ...pendingApprovalLeaseHeaders(input.clientTurnId, retainPendingApproval),
         ...chatModelStatusHeaders(signal),
       },
@@ -1654,7 +1678,7 @@ export async function regenerateDesktopChat(
     method: "POST",
     body: JSON.stringify(input),
     signal: signal ?? null,
-    headers: chatModelStatusHeaders(signal),
+    headers: { ...CHAT_TURN_MODEL_HEADERS, ...chatModelStatusHeaders(signal) },
   });
 }
 

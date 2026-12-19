@@ -6,6 +6,7 @@
  * demand (`check:editor-bundle-size`).
  */
 import { exactKeys, isRecord as isWireRecord } from "./contract-validation-primitives.js";
+import { isJiraHumanInputView } from "./jira-human-input.js";
 import { foldToolOperationName } from "./governed-tool-catalog.js";
 import { parseSafely } from "./managed-lsp-parse-safely.js";
 import {
@@ -151,15 +152,23 @@ function isDesktopChatBatchProgress(name: unknown, progress: unknown): boolean {
     (name === CHAT_TOOL_BATCH_TOOL_NAME && isChatToolBatchProgress(progress))
   );
 }
+function matchesJiraInput(name: string, input: unknown): boolean {
+  return (
+    input === undefined ||
+    (isJiraHumanInputView(input) && name === foldToolOperationName(`jira.${input.purpose}`))
+  );
+}
+
 function isDesktopChatStreamedExchange(exchange: unknown): boolean {
   return (
     isWireRecord(exchange) &&
     exactKeys(
       exchange,
-      ["call", "result", "mutationOutcome", "draftProgress", "batchProgress"],
+      ["call", "result", "mutationOutcome", "draftProgress", "batchProgress", "humanInput"],
       "exchange",
     ).length === 0 &&
     isChatToolCallView(exchange.call) &&
+    matchesJiraInput(exchange.call.name, exchange.humanInput) &&
     (exchange.result === undefined || isWireRecord(exchange.result)) &&
     isDesktopChatDraftProgress(exchange.call.name, exchange.draftProgress) &&
     isDesktopChatBatchProgress(exchange.call.name, exchange.batchProgress) &&
