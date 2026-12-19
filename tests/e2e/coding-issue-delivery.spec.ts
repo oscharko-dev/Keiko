@@ -2,7 +2,7 @@ import { writeDeliveryJourneyReceipt } from "./support/coding-issue-delivery-evi
 import { captureDeliveryModes } from "./support/coding-issue-commit-evidence.js";
 import { join } from "node:path";
 import { buildPrReadBranchHeadArgv } from "../support/github-cli-regression/pr/_support.js";
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -14,7 +14,11 @@ import type {
   VerifiedCommitResult,
 } from "@oscharko-dev/keiko-contracts";
 import type { DraftDeliveryRecord } from "@oscharko-dev/keiko-contracts/runtime/draft-delivery";
-import { openCodingIssueWorkbench, selectCodingIssueMode } from "./support/coding-issue-browser.js";
+import {
+  expectUnpairedApprovalReview,
+  openCodingIssueWorkbench,
+  selectCodingIssueMode,
+} from "./support/coding-issue-browser.js";
 import {
   issueResolutionTaskInstructions,
   startStructuredDeliveryRun,
@@ -391,15 +395,6 @@ async function expectReviewedPullRequest(
 function digest(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
-async function expectFullUnpairedReview(
-  request: APIRequestContext,
-  mode: CodingWorkbenchMode,
-  runId: string,
-): Promise<void> {
-  if (mode !== "autonomous-delivery") return;
-  const unpaired = await request.get(`/api/coding-workbench/runtime/runs/${runId}/approval-review`);
-  expect(await unpaired.json()).toEqual({ session: "unpaired" });
-}
 async function captureFirstDeliveryMode(page: Page, index: number): Promise<void> {
   if (index !== 1) return;
   await captureDeliveryModes(page, WINDOW_ID, 'section[aria-label="Coding Workbench"][data-state]');
@@ -603,15 +598,14 @@ for (const [index, mode] of (
       async (proposalId) => {
         expect(provider().pushes).toBe(beforeProvider.pushes);
         await expectDenied("push-execute", proposalId);
-        const unpaired = await request.get(
-          `/api/coding-workbench/runtime/runs/${(await snapshot(page)).runId ?? ""}/approval-review`,
-        );
-        expect(await unpaired.json()).toEqual({ session: "unpaired" });
+        const { runId } = await snapshot(page);
+        await expectUnpairedApprovalReview(request, runId);
       },
     );
     recordFor(proposed, "push-proposed");
     expect(provider().pushes).toBe(beforeProvider.pushes);
-    await expectFullUnpairedReview(request, mode, runFor(proposed));
+    if (mode === "autonomous-delivery")
+      await expectUnpairedApprovalReview(request, runFor(proposed));
     recordFor(await control("push-execute", pushProposalId), "pushed");
     expect(provider().lastPush).toMatchObject({
       sha: head,
