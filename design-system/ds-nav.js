@@ -48,7 +48,7 @@
       label: "Patterns",
       items: [
         ["patterns.html", "Patterns"],
-        ["flows.html", "Flows"],
+        ["flows.html", "Setup and recovery", "flows browser approval gateway first launch models"],
         ["git-window.html", "Git Window", "commit staging diff"],
         ["coding-workbench.html", "Coding Workbench", "terminal diff files run test"],
         ["settings-models.html", "Settings &middot; Models", "providers gateway"],

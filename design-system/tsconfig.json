@@ -19,6 +19,8 @@
     "workspace.js",
     "surface-examples.js",
     "controls.js",
+    "flows.js",
+    "nav-components.js",
     "git-window.js",
     "tokens.js"
   ]

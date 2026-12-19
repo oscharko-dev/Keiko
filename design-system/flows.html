@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Flows · Keiko Design System</title>
+    <title>Setup and recovery · Keiko Design System</title>
     <script>
       try {
         var t = localStorage.getItem("keiko-ds-theme");
@@ -20,113 +20,14 @@
     <link rel="stylesheet" href="keiko-fonts.css" />
     <link rel="stylesheet" href="keiko-tokens.css" />
     <link rel="stylesheet" href="keiko-semantic-tokens.css" />
+    <link rel="stylesheet" href="keiko-editor-tokens.css" />
+    <link rel="stylesheet" href="keiko-dataviz.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
-    <link rel="stylesheet" href="keiko-inputs.css" />
-    <link rel="stylesheet" href="keiko-nav.css" />
-    <style>
-      .screen {
-        border: 1px solid var(--line);
-        border-radius: var(--radius);
-        background: var(--card);
-        box-shadow: var(--shadow-card);
-        overflow: hidden;
-      }
-      .screen-top {
-        display: flex;
-        align-items: center;
-        gap: 7px;
-        height: 34px;
-        padding: 0 12px;
-        border-bottom: 1px solid var(--line-soft);
-      }
-      .screen-top .d {
-        width: 9px;
-        height: 9px;
-        border-radius: 50%;
-        background: var(--line-strong);
-      }
-      .screen-top .t {
-        margin-left: 8px;
-        font: 11px var(--font-mono);
-        color: var(--fg-faint);
-      }
-      .screen-body {
-        padding: 26px;
-      }
-      .auth {
-        max-width: 360px;
-        margin: 0 auto;
-        display: flex;
-        flex-direction: column;
-        gap: 16px;
-      }
-      .auth .logo {
-        width: 38px;
-        height: 38px;
-        border-radius: 11px;
-        background: var(--accent-dim);
-        border: 1px solid var(--accent-line);
-        display: grid;
-        place-items: center;
-        color: var(--accent-text);
-      }
-      .auth h3 {
-        font-size: 21px;
-        font-weight: 600;
-        margin: 0;
-        letter-spacing: -0.01em;
-      }
-      .auth .sub {
-        font-size: 13px;
-        color: var(--fg-muted);
-        margin-top: -8px;
-      }
-      .auth .alt {
-        text-align: center;
-        font-size: 12.5px;
-        color: var(--fg-muted);
-      }
-      .auth .alt a {
-        color: var(--accent-text);
-      }
-      .two {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 18px;
-      }
-      .set-row {
-        display: flex;
-        align-items: center;
-        gap: 14px;
-        padding: 15px 2px;
-        border-bottom: 1px solid var(--line-soft);
-      }
-      .set-row:last-child {
-        border-bottom: 0;
-      }
-      .set-row .tx {
-        flex: 1;
-      }
-      .set-row .tt {
-        font-size: 13.5px;
-        color: var(--fg);
-        font-weight: 500;
-      }
-      .set-row .ts {
-        font-size: 12px;
-        color: var(--fg-muted);
-        margin-top: 2px;
-        line-height: 1.45;
-      }
-      @media (max-width: 820px) {
-        .two {
-          grid-template-columns: 1fr;
-        }
-      }
-    </style>
+    <link rel="stylesheet" href="reference.css" />
+    <link rel="stylesheet" href="journeys.css" />
   </head>
-  <body class="ds">
+  <body class="ds book">
     <a class="skip-link" href="#main">Skip to content</a>
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
@@ -134,324 +35,349 @@
 
     <main class="main" id="main">
       <header class="phero">
-        <p>
-          These form studies illustrate layout only. For the actual launch, browser approval and
-          setup sequence see the <a href="guide.html#start">launch guide</a>.
-        </p>
-        <div class="ey">Patterns · Flows</div>
-        <h1>Whole <span class="dim">flows.</span></h1>
+        <div class="ey">Keiko · Interaction patterns</div>
+        <h1>Setup and recovery</h1>
         <p class="lead">
-          Where components become product. Auth, first-run onboarding, settings and a multi-step
-          form — each assembled only from shipped components and tokens, so the patterns stay honest
-          and reproducible.
+          Try the next step from a fresh launch, a connection problem or a paused draft. These
+          examples use sample data. They make no requests and save no settings.
         </p>
       </header>
-
-      <!-- AUTH -->
-      <section class="sec" id="auth">
-        <div class="sec-head">
-          <div class="num">01 — AUTH</div>
-          <h2>Sign in</h2>
-          <p>
-            Calm, centred, one primary action. Secondary providers are quiet; the switch to sign-up
-            is plain text.
-          </p>
-        </div>
-        <div class="screen">
-          <div class="screen-top">
-            <span class="d"></span><span class="d"></span><span class="d"></span
-            ><span class="t">keiko.app/login</span>
-          </div>
-          <div class="screen-body">
-            <div class="auth">
-              <div class="logo">
-                <svg
-                  aria-hidden="true"
-                  width="19"
-                  height="19"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.7"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <path d="M12 3 L13.6 8.4 L19 10 L13.6 11.6 L12 17 L10.4 11.6 L5 10 L10.4 8.4 Z" />
-                </svg>
-              </div>
-              <div>
-                <h3>Welcome back</h3>
-                <div class="sub">Sign in to your Keiko workspace.</div>
-              </div>
-              <div class="c-form-row">
-                <label class="c-label" for="login-email">Email</label
-                ><input class="c-field" id="login-email" value="maya@studio.co" />
-              </div>
-              <div class="c-form-row">
-                <label class="c-label" for="login-password">Password</label
-                ><input class="c-field" id="login-password" type="password" value="········" />
-              </div>
-              <button class="c-btn c-btn--primary" style="justify-content: center">Sign in</button>
-              <button class="c-btn" style="justify-content: center">
-                <svg
-                  aria-hidden="true"
-                  width="15"
-                  height="15"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.7"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <rect x="4" y="4" width="16" height="16" rx="3" /></svg
-                >Continue with SSO
-              </button>
-              <div class="alt">New here? <a href="#">Create an account</a></div>
+      <nav class="row jump" aria-label="Examples">
+        <a href="#auth">Browser approval</a><a href="#onboarding">Gateway setup</a
+        ><a href="#settings">Model activation</a>
+      </nav>
+      <section id="auth" aria-labelledby="auth-heading" class="stack">
+        <h2 id="auth-heading">Connect another browser</h2>
+        <div class="journey-layout">
+          <div class="box stack" data-journey>
+            <div class="journey-label">
+              <span class="mark" data-licon="shield" data-size="18" aria-hidden="true"></span
+              ><span>Browser approvals</span>
             </div>
+            <div id="request" class="stack" data-stage>
+              <h3 tabindex="-1">Connect this browser</h3>
+              <p>
+                Open Keiko from its launcher, or request approval from a browser already connected
+                to this installation.
+              </p>
+              <p class="hint">
+                <span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
+                ><span>This example connects no devices.</span>
+              </p>
+              <div class="row" data-actions hidden>
+                <button type="button" class="c-btn c-btn--primary" aria-controls="compare">
+                  Request approval
+                </button>
+              </div>
+            </div>
+            <div id="compare" class="stack" data-stage>
+              <h3 tabindex="-1">Compare the two codes</h3>
+              <p>
+                In the connected browser, go to
+                <strong>Settings → Security → Browser approvals</strong>. Approve only the request
+                with the same code.
+              </p>
+              <div class="compact-stack ruled">
+                <span class="key">Sample comparison code</span><strong class="mono">DEMO A</strong>
+              </div>
+              <p class="hint">
+                <span class="mark" data-licon="clock" data-size="18" aria-hidden="true"></span
+                ><span>Keep this window open. The request expires after five minutes.</span>
+              </p>
+              <div class="row" data-actions hidden>
+                <button type="button" class="c-btn c-btn--primary" aria-controls="connected">
+                  Show matching approval</button
+                ><button type="button" class="c-btn" aria-controls="expired">
+                  Show expired request</button
+                ><button type="button" class="c-btn" aria-controls="request">Cancel example</button>
+              </div>
+            </div>
+            <div id="expired" class="stack" data-stage>
+              <h3 tabindex="-1">This request expired</h3>
+              <p class="hint">
+                <span class="mark" data-licon="clock" data-size="18" aria-hidden="true"></span
+                ><span
+                  >No browser was connected. Ask again for a new comparison code. Keep your work
+                  open.</span
+                >
+              </p>
+              <div class="row" data-actions hidden>
+                <button type="button" class="c-btn c-btn--primary" aria-controls="renew">
+                  Request approval</button
+                ><button type="button" class="c-btn" aria-controls="request">Cancel example</button>
+              </div>
+            </div>
+            <div id="renew" class="stack" data-stage>
+              <h3 tabindex="-1">Compare the new code</h3>
+              <p>
+                Find the new request in <strong>Settings → Security → Browser approvals</strong> in
+                the connected browser.
+              </p>
+              <div class="compact-stack ruled">
+                <span class="key">New sample comparison code</span
+                ><strong class="mono">DEMO B</strong>
+              </div>
+              <p class="hint">
+                <span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
+                ><span>If the codes differ, leave the request unapproved.</span>
+              </p>
+              <div class="row" data-actions hidden>
+                <button type="button" class="c-btn c-btn--primary" aria-controls="connected">
+                  Show matching approval</button
+                ><button type="button" class="c-btn" aria-controls="request">Cancel example</button>
+              </div>
+            </div>
+            <div id="connected" class="stack" data-stage>
+              <h3 tabindex="-1">Browser connected</h3>
+              <p class="hint ok">
+                <span class="mark" data-licon="success" data-size="18" aria-hidden="true"></span
+                ><span>In this example, the connection lasts for the current session.</span>
+              </p>
+              <div class="row" data-actions hidden>
+                <button type="button" class="c-btn" aria-controls="request">Start again</button>
+              </div>
+            </div>
+          </div>
+          <div class="compact-stack journey-notes">
+            <p>
+              <strong>Review the request</strong> Use the connected browser to review a second
+              browser’s request. State which installation and session the decision affects.
+            </p>
+            <p>
+              <strong>Protect the session</strong> Never approve automatically. Keep real pairing
+              data out of examples.
+            </p>
+            <p>
+              <strong>Keyboard and screen reader</strong> Label the code as text. Focus the expiry
+              heading once. Tab reaches Request approval. Preserve drafts across reconnection.
+            </p>
+            <a href="guide.html#start">First launch and connection</a>
           </div>
         </div>
       </section>
-
-      <!-- ONBOARDING -->
-      <section class="sec" id="onboarding">
-        <div class="sec-head">
-          <div class="num">02 — ONBOARDING</div>
-          <h2>First run</h2>
-          <p>A step indicator sets expectations; one decision per screen. This is step 2 of 3.</p>
-        </div>
-        <div class="screen">
-          <div class="screen-top">
-            <span class="d"></span><span class="d"></span><span class="d"></span
-            ><span class="t">Set up · 2 of 3</span>
-          </div>
-          <div class="screen-body">
-            <div
-              style="
-                max-width: 520px;
-                margin: 0 auto;
-                display: flex;
-                flex-direction: column;
-                gap: 22px;
-              "
-            >
-              <div class="c-steps" style="justify-content: center">
-                <div class="c-step done">
-                  <span class="dot"
-                    ><svg
-                      role="img"
-                      aria-label="Completed"
-                      width="12"
-                      height="12"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="3"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                    >
-                      <path d="M5 12.5 L10 17.5 L19 6.5" /></svg
-                  ></span>
-                </div>
-                <div class="c-step-line"></div>
-                <div class="c-step active">
-                  <span class="dot">2</span><span class="lb">Pick a model</span>
-                </div>
-                <div class="c-step-line"></div>
-                <div class="c-step"><span class="dot">3</span></div>
-              </div>
-              <div style="text-align: center">
-                <h3
-                  style="
-                    font-size: 20px;
-                    font-weight: 600;
-                    margin: 0 0 6px;
-                    letter-spacing: -0.01em;
-                  "
-                >
-                  Choose a default model
-                </h3>
-                <p style="font-size: 13px; color: var(--fg-muted); margin: 0">
-                  You can change this per agent later.
-                </p>
-              </div>
-              <div class="demo-stack" style="gap: 10px">
-                <label
-                  class="c-radio"
-                  style="
-                    padding: 13px 15px;
-                    border: 1px solid var(--accent-line);
-                    border-radius: var(--radius-sm);
-                    background: var(--accent-dim);
-                  "
-                  ><input type="radio" name="m" checked /><span class="rb"></span
-                  ><span
-                    ><b style="color: var(--fg)">gpt-oss-120b</b> — balanced, fast, default</span
-                  ></label
-                >
-                <label
-                  class="c-radio"
-                  style="
-                    padding: 13px 15px;
-                    border: 1px solid var(--line-soft);
-                    border-radius: var(--radius-sm);
-                  "
-                  ><input type="radio" name="m" /><span class="rb"></span
-                  ><span
-                    ><b style="color: var(--fg)">claude-sonnet</b> — deeper reasoning</span
-                  ></label
-                >
-              </div>
-              <div style="display: flex; gap: 10px; justify-content: flex-end">
-                <button class="c-btn">Back</button
-                ><button class="c-btn c-btn--primary">Continue</button>
+      <section id="onboarding" aria-labelledby="onboarding-heading" class="stack">
+        <h2 id="onboarding-heading">Set up the model gateway</h2>
+        <div class="journey-layout">
+          <div class="box stack" data-journey>
+            <div class="journey-label">
+              <span class="mark" data-licon="server" data-size="18" aria-hidden="true"></span
+              ><span>First launch</span>
+            </div>
+            <div id="gateway" class="stack" data-stage>
+              <h3 tabindex="-1">Connect a model gateway</h3>
+              <p>
+                Keiko needs a gateway before it can open the workspace. Use the Base URL and API
+                token provided by your organisation.
+              </p>
+              <p class="hint">
+                <span class="mark" data-licon="lock" data-size="18" aria-hidden="true"></span
+                ><span>The sample uses read-only values. It cannot accept credentials.</span>
+              </p>
+              <div class="row" data-actions hidden>
+                <button type="button" class="c-btn c-btn--primary" aria-controls="review-gateway">
+                  View sample settings
+                </button>
               </div>
             </div>
+            <div id="review-gateway" class="stack" data-stage>
+              <h3 tabindex="-1">Check the gateway settings</h3>
+              <dl class="journey-fields">
+                <div>
+                  <dt>Base URL</dt>
+                  <dd class="mono">https://gateway.example/v1</dd>
+                </div>
+                <div>
+                  <dt>API token</dt>
+                  <dd>Sample only · hidden</dd>
+                </div>
+              </dl>
+              <p class="hint">
+                <span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
+                ><span>Test the connection before saving.</span>
+              </p>
+              <div class="row" data-actions hidden>
+                <button type="button" class="c-btn c-btn--primary" aria-controls="gateway-ready">
+                  Test &amp; save</button
+                ><button type="button" class="c-btn" aria-controls="gateway-failed">
+                  Show a failed check</button
+                ><button type="button" class="c-btn" aria-controls="gateway">Back</button>
+              </div>
+            </div>
+            <div id="gateway-failed" class="stack" data-stage>
+              <h3 tabindex="-1">Gateway not reached</h3>
+              <p class="hint failed">
+                <span class="mark" data-licon="error" data-size="18" aria-hidden="true"></span
+                ><span>The address did not respond. Check the Base URL before trying again.</span>
+              </p>
+              <dl class="journey-fields">
+                <div>
+                  <dt>Base URL</dt>
+                  <dd class="mono">https://gateway.example/v1</dd>
+                </div>
+                <div>
+                  <dt>API token</dt>
+                  <dd>Sample only · hidden</dd>
+                </div>
+              </dl>
+              <div class="row" data-actions hidden>
+                <button type="button" class="c-btn c-btn--primary" aria-controls="corrected">
+                  Use corrected sample address</button
+                ><button type="button" class="c-btn" aria-controls="review-gateway">Back</button>
+              </div>
+            </div>
+            <div id="corrected" class="stack" data-stage>
+              <h3 tabindex="-1">Review the corrected address</h3>
+              <dl class="journey-fields">
+                <div>
+                  <dt>Base URL</dt>
+                  <dd class="mono">https://models.example/v1</dd>
+                </div>
+                <div>
+                  <dt>API token</dt>
+                  <dd>Sample only · hidden</dd>
+                </div>
+              </dl>
+              <p class="hint">
+                <span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
+                ><span>Only the Base URL changed. The token stays hidden.</span>
+              </p>
+              <div class="row" data-actions hidden>
+                <button type="button" class="c-btn c-btn--primary" aria-controls="gateway-ready">
+                  Test &amp; save</button
+                ><button type="button" class="c-btn" aria-controls="review-gateway">Back</button>
+              </div>
+            </div>
+            <div id="gateway-ready" class="stack" data-stage>
+              <h3 tabindex="-1">Gateway connected</h3>
+              <p class="hint ok">
+                <span class="mark" data-licon="success" data-size="18" aria-hidden="true"></span
+                ><span>The sample connection passed. The workspace can now open.</span>
+              </p>
+              <div class="row" data-actions hidden>
+                <button type="button" class="c-btn" aria-controls="gateway">Start again</button>
+              </div>
+            </div>
+          </div>
+          <div class="compact-stack journey-notes">
+            <p>
+              <strong>Keep progress</strong> Retain the person’s entries if the check fails. During
+              the check, announce progress once and prevent duplicate submissions.
+            </p>
+            <p>
+              <strong>Protect credentials</strong> Do not offer Skip at first launch. Keep the token
+              out of errors, status messages and activity records.
+            </p>
+            <p>
+              <strong>Keyboard and screen reader</strong> Start in Base URL. Link the reason to the
+              affected field. Return focus to the first workspace action after setup.
+            </p>
+            <a href="guide.html#settings">Settings and model connections</a>
           </div>
         </div>
       </section>
-
-      <!-- SETTINGS + FORM -->
-      <section class="sec" id="settings">
-        <div class="sec-head">
-          <div class="num">03 — SETTINGS &amp; FORMS</div>
-          <h2>Settings &amp; a multi-field form</h2>
-          <p>
-            Settings group toggles with explanatory subtext; forms keep labels, hints and validation
-            consistent.
-          </p>
-        </div>
-        <div class="two">
-          <div class="screen">
-            <div class="screen-top">
-              <span class="d"></span><span class="d"></span><span class="d"></span
-              ><span class="t">Settings · Notifications</span>
+      <section id="settings" aria-labelledby="settings-heading" class="stack">
+        <h2 id="settings-heading">Return to a draft after activating a model</h2>
+        <div class="journey-layout">
+          <div class="box stack" data-journey>
+            <div class="journey-label">
+              <span class="mark" data-licon="llm" data-size="18" aria-hidden="true"></span
+              ><span>Chat · Settings → Models</span>
             </div>
-            <div class="screen-body">
-              <div class="set-row">
-                <div class="tx">
-                  <div class="tt" id="notification-0">Run failures</div>
-                  <div class="ts">Alert when an agent run errors.</div>
-                </div>
-                <button
-                  class="c-toggle"
-                  aria-labelledby="notification-0"
-                  role="switch"
-                  aria-checked="true"
-                >
-                  <span></span>
+            <div id="draft" class="stack" data-stage>
+              <h3 tabindex="-1">Activate a model to get started</h3>
+              <div class="compact-stack ruled">
+                <span class="key">Unsent draft</span>
+                <p>Which tests cover the export format?</p>
+              </div>
+              <p class="hint">
+                <span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
+                ><span>Choose a model in Settings to use this chat.</span>
+              </p>
+              <div class="row" data-actions hidden>
+                <button type="button" class="c-btn c-btn--primary" aria-controls="models">
+                  Open Settings
                 </button>
               </div>
-              <div class="set-row">
-                <div class="tx">
-                  <div class="tt" id="notification-1">Weekly digest</div>
-                  <div class="ts">A Monday summary of activity.</div>
-                </div>
-                <button
-                  class="c-toggle"
-                  aria-labelledby="notification-1"
-                  role="switch"
-                  aria-checked="true"
+            </div>
+            <div id="models" class="stack" data-stage>
+              <h3 tabindex="-1">Models</h3>
+              <div class="compact-stack">
+                <strong>Project assistant</strong><span class="key">Chat model · sample</span>
+              </div>
+              <p class="hint">
+                <span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
+                ><span>Activate runs a check before the model can answer.</span>
+              </p>
+              <div class="row" data-actions hidden>
+                <button type="button" class="c-btn c-btn--primary" aria-controls="active-model">
+                  Activate</button
+                ><button type="button" class="c-btn" aria-controls="failed-model">
+                  Show a failed check</button
+                ><button type="button" class="c-btn" aria-controls="draft">Return to draft</button>
+              </div>
+            </div>
+            <div id="failed-model" class="stack" data-stage>
+              <h3 tabindex="-1">Model check failed</h3>
+              <p class="hint failed">
+                <span class="mark" data-licon="error" data-size="18" aria-hidden="true"></span
+                ><span
+                  >Project assistant did not answer the chat check. Check the connection, then try
+                  again.</span
                 >
-                  <span></span>
+              </p>
+              <div class="row" data-actions hidden>
+                <button type="button" class="c-btn c-btn--primary" aria-controls="active-model">
+                  Check again</button
+                ><button type="button" class="c-btn" aria-controls="models">Back to Models</button>
+              </div>
+            </div>
+            <div id="active-model" class="stack" data-stage>
+              <h3 tabindex="-1">Project assistant is active</h3>
+              <p class="hint ok">
+                <span class="mark" data-licon="success" data-size="18" aria-hidden="true"></span
+                ><span>Answers a chat</span>
+              </p>
+              <p>Return to the same conversation to review your draft.</p>
+              <div class="row" data-actions hidden>
+                <button type="button" class="c-btn c-btn--primary" aria-controls="return">
+                  Return to Chat
                 </button>
               </div>
-              <div class="set-row">
-                <div class="tx">
-                  <div class="tt" id="notification-2">Mentions</div>
-                  <div class="ts">When a teammate @-mentions you.</div>
-                </div>
-                <button
-                  class="c-toggle"
-                  aria-labelledby="notification-2"
-                  role="switch"
-                  aria-checked="false"
-                >
-                  <span></span>
-                </button>
+            </div>
+            <div id="return" class="stack" data-stage>
+              <h3 tabindex="-1">Your draft is ready</h3>
+              <div class="compact-stack ruled">
+                <span class="key">Unsent draft</span>
+                <p>Which tests cover the export format?</p>
+              </div>
+              <p class="hint">
+                <span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
+                ><span>Nothing was sent. You decide when to send.</span>
+              </p>
+              <div class="row" data-actions hidden>
+                <button type="button" class="c-btn" aria-controls="draft">Start again</button>
               </div>
             </div>
           </div>
-          <div class="screen">
-            <div class="screen-top">
-              <span class="d"></span><span class="d"></span><span class="d"></span
-              ><span class="t">New agent</span>
-            </div>
-            <div class="screen-body">
-              <div class="c-form-grid">
-                <div class="c-form-row">
-                  <label class="c-label" for="agent-name">Name</label
-                  ><input class="c-field" id="agent-name" value="Release Notes" />
-                </div>
-                <div class="c-form-row">
-                  <label class="c-label" for="agent-trigger">Trigger</label>
-                  <div class="c-select" style="width: 100%">
-                    <select id="agent-trigger" style="width: 100%">
-                      <option>On tag push</option>
-                      <option>On schedule</option>
-                      <option>Manual</option></select
-                    ><span class="chev"
-                      ><svg
-                        aria-hidden="true"
-                        width="14"
-                        height="14"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.8"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                      >
-                        <path d="M6 9 l6 6 6-6" /></svg
-                    ></span>
-                  </div>
-                </div>
-                <div class="c-form-row">
-                  <label class="c-label" for="agent-webhook-url">Webhook URL</label
-                  ><input
-                    class="c-field c-field--invalid"
-                    id="agent-webhook-url"
-                    value="nothttps://"
-                  />
-                  <div class="c-field-error">
-                    <span class="ico"
-                      ><svg
-                        aria-hidden="true"
-                        width="13"
-                        height="13"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.9"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                      >
-                        <path d="M12 4 L21 19 H3 Z" />
-                        <path d="M12 10 v4 M12 17 h.01" /></svg></span
-                    >Enter a valid https URL.
-                  </div>
-                </div>
-                <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 4px">
-                  <button class="c-btn">Cancel</button
-                  ><button class="c-btn c-btn--primary">Create agent</button>
-                </div>
-              </div>
-            </div>
+          <div class="compact-stack journey-notes">
+            <p>
+              <strong>Preserve the draft</strong> Show a setup hint next to the draft with a direct
+              route to Models. Keep the chosen chat, attachments and cursor position.
+            </p>
+            <p>
+              <strong>Wait for confirmation</strong> Never send automatically after activation or
+              call a listed model ready before the check succeeds.
+            </p>
+            <p>
+              <strong>Keyboard and screen reader</strong> Announce the check result with the model
+              name. On return, focus the original composer without moving the caret.
+            </p>
+            <a href="workspace.html#compose">Try both composers</a>
           </div>
         </div>
       </section>
     </main>
-
-    <script>
-      document.addEventListener("click", function (e) {
-        var t = e.target.closest(".c-toggle");
-        if (t)
-          t.setAttribute(
-            "aria-checked",
-            t.getAttribute("aria-checked") === "true" ? "false" : "true",
-          );
-      });
-    </script>
     <script src="theme-control.js"></script>
+    <script src="flows.js"></script>
   </body>
 </html>

@@ -1871,3 +1871,140 @@ test("Markdown keeps keyboard focus separate from the selected view", async (t) 
     }
   }
 });
+
+test("the library links to real destinations, including in-page anchors", () => {
+  for (const name of pages) {
+    const file = name + ".html";
+    for (const [, href] of read(file).matchAll(/\bhref="([^"]*)"/gu)) {
+      assert.ok(href && href !== "#", file);
+      const target = new globalThis.URL(href, new globalThis.URL(file, import.meta.url));
+      if (target.protocol !== "file:") continue;
+      const hash = target.hash.slice(1);
+      target.hash = "";
+      assert.ok(existsSync(target), file + " → " + href);
+      if (hash && target.pathname.endsWith(".html")) {
+        assert.ok(
+          readFileSync(target, "utf8").includes('id="' + decodeURIComponent(hash) + '"'),
+          file + " → " + href,
+        );
+      }
+    }
+  }
+});
+
+test("setup examples lead from each interruption through recovery", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const theme of ["light", "dark"]) {
+    const page = await visit(browser, "flows", theme, true);
+    await page.setViewportSize({ width: 320, height: 740 });
+    await page.addScriptTag({
+      path: createRequire(import.meta.url).resolve("axe-core/axe.min.js"),
+    });
+    const journeys = page.locator("[data-journey]");
+    assert.equal(await journeys.count(), 3);
+    assert.equal(await journeys.locator("input,textarea,[contenteditable]").count(), 0);
+    for (const flow of await journeys.all()) {
+      const first = flow.locator("[data-stage]").first();
+      const scenes = await flow.locator("[data-stage]").all();
+      assert.ok(scenes.length >= 4);
+      for (const button of await flow.getByRole("button", { includeHidden: true }).all()) {
+        const id = await button.getAttribute("aria-controls");
+        assert.ok(id);
+        assert.equal(await flow.locator('[data-stage][id="' + id + '"]').count(), 1);
+      }
+      for (const scene of scenes) {
+        const name = await scene.getAttribute("id");
+        assert.ok(name);
+        const trigger = flow.locator('[aria-controls="' + name + '"]:visible');
+        if (!(await scene.isVisible())) {
+          await trigger.first().press("Enter");
+          assert.ok(await scene.locator("h3").evaluate((el) => el.matches(":focus")));
+        }
+        assert.equal(await flow.locator("[data-stage]:visible").count(), 1);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+        await checkContrastAndSemantics(page);
+      }
+      await flow.getByRole("button", { name: "Start again" }).press("Space");
+      assert.ok(await first.isVisible());
+      assert.ok(await first.locator("h3").evaluate((el) => el.matches(":focus")));
+    }
+    await page.close();
+  }
+});
+
+test("navigation changes the associated content without losing keyboard focus", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const theme of ["light", "dark"]) {
+    const page = await visit(browser, "nav-components", theme, true);
+    await page.setViewportSize({ width: 320, height: 680 });
+    const tabs = page.locator("#utabs [role=tab]");
+    await tabs.first().press("ArrowLeft");
+    for (const key of ["Home", "End", "ArrowRight", "ArrowLeft"]) {
+      await page.keyboard.press(key);
+      const current = page.locator('#utabs [aria-selected="true"]');
+      const panel = page.getByRole("tabpanel");
+      assert.ok(await current.evaluate((el) => el.matches(":focus")));
+      assert.equal(await panel.count(), 1);
+      assert.equal(await panel.getAttribute("id"), await current.getAttribute("aria-controls"));
+      assert.equal(await panel.getAttribute("aria-labelledby"), await current.getAttribute("id"));
+    }
+    const pager = page.locator("#pager");
+    const previous = pager.getByRole("button", { name: "Previous" });
+    const next = pager.getByRole("button", { name: "Next" });
+    assert.ok(await previous.isDisabled());
+    await next.press("Enter");
+    assert.equal(await pager.locator("[aria-current=page]").innerText(), "2");
+    assert.match(await page.locator("#page-result").innerText(), /Page 2 of 3/u);
+    await next.press("Space");
+    assert.ok(await next.isDisabled());
+    assert.ok(await pager.locator("[aria-current=page]").evaluate((el) => el.matches(":focus")));
+    await previous.click();
+    assert.equal(await pager.locator("[aria-current=page]").innerText(), "2");
+    const trigger = page.locator('[aria-controls="ctxmenu"]');
+    const menu = page.locator("#ctxmenu");
+    await trigger.press("ArrowUp");
+    assert.ok(
+      await menu
+        .getByRole("menuitem")
+        .last()
+        .evaluate((el) => el.matches(":focus")),
+    );
+    await page.keyboard.press("Home");
+    await menu.getByRole("menuitem").last().hover();
+    assert.ok(
+      await menu
+        .getByRole("menuitem")
+        .first()
+        .evaluate((el) => el.matches(":focus")),
+    );
+    await page.keyboard.press("Escape");
+    assert.ok(await menu.isHidden());
+    assert.ok(await trigger.evaluate((el) => el.matches(":focus")));
+    await trigger.press("Enter");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    assert.ok(await menu.isHidden());
+    assert.ok(await trigger.evaluate((el) => el.matches(":focus")));
+    assert.match(await page.locator("#action-result").innerText(), /plan.md/u);
+    await trigger.click();
+    await trigger.click();
+    assert.ok(await menu.isHidden(), "clicking the same trigger dismisses the menu");
+    await trigger.press("ArrowDown");
+    await page.keyboard.press("Shift+Tab");
+    assert.ok(await menu.isHidden());
+    assert.ok(await trigger.evaluate((el) => el.matches(":focus")));
+    await trigger.click();
+    await page.keyboard.press("Tab");
+    assert.ok(await menu.isHidden());
+    assert.ok(await page.evaluate(() => document.activeElement?.tagName !== "BODY"));
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+    await page.goto(new globalThis.URL("nav-components.html#ctx", import.meta.url).href);
+    await trigger.press("Enter");
+    await page.locator("#ctx a").click();
+    await page.waitForURL("**/guide.html#editor");
+    assert.ok(await page.locator("details#editor").evaluate((el) => el.hasAttribute("open")));
+    await page.close();
+  }
+});

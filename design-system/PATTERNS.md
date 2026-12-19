@@ -32,6 +32,13 @@ Start from the [surface guide](guide.html) and the [state matrix](controls.html#
 - Validate on submit or blur, retain valid fields and point to the first correction. Do not ask for the same information twice. Allow password managers, paste and accessible authentication paths. Keep help in a consistent place.
 - Check keyboard-only completion, speech output, pointer cancellation, zoom, long translations, increased text spacing, reduced motion and colour-independent meaning against [WCAG 2.2](https://www.w3.org/TR/WCAG22/). A clean automated scan alone cannot establish AA conformance.
 
+## Setup and return
+
+- [Browser approval](flows.html#auth) starts from a trusted launcher or a connected browser. Keep the two contexts distinct. Show the comparison code as selectable text, make expiry audible once and replace expired requests with a clear route to a new one. Never approve on a timer.
+- [First launch](flows.html#onboarding) keeps the required connection step in view until the gateway passes its check. Preserve valid input on failure. Announce what needs attention without echoing credentials. Examples cannot accept secrets.
+- [Model activation](flows.html#settings) returns to the same draft. Checking a model, sending a message and granting permission are separate decisions. Keep the original cursor position, attachments and text.
+- [Navigation](nav-components.html) changes the content associated with its selected tab or page. When a disabled pagination arrow would strand focus, move it to the current page. File actions support keyboard entry, arrow navigation, Escape, Tab and pointer dismissal. A hovered command cannot take focus from a keyboard user.
+
 ## Reading and finding guidance
 
 Use the [reference navigation](index.html) for the design library. Keep theme and contrast controls above the page list, and keep texture behind illustrations and workspace previews only. Paragraphs need a quiet surface. Use the reading measure for instructions. Keep the wider area for comparisons, editor panes and tables.
