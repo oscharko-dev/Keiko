@@ -765,6 +765,8 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "der Pod hat sich während der Neu-Indexierung geändert. Versuche es erneut, um ihn einzubeziehen",
   "localKnowledge.migration.reason.interrupted":
     "die Änderung wurde unterbrochen, zum Beispiel durch einen Neustart. Versuche es erneut, um fortzufahren",
+  "localKnowledge.migration.reason.policyDenied":
+    "die Einstellungen dieses Pods erlauben nicht, seinen Inhalt an ein Embedding-Modell zu senden",
   "localKnowledge.migration.reason.other":
     "das neue Modell konnte ihn nicht verarbeiten. Versuche es erneut, und prüfe die Modellverbindung, wenn es wieder fehlschlägt",
 };

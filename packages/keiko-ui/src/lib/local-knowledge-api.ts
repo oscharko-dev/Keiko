@@ -781,12 +781,15 @@ export async function fetchEmbeddingMigration(options?: {
   );
 }
 
+// `targetModelId` is the model the dialog showed: the server refuses the start when the change
+// would now move to another one, so the person's choices never apply to a model they did not see.
 export async function startEmbeddingMigration(
+  targetModelId: string,
   pods: readonly EmbeddingMigrationPodRequest[],
 ): Promise<EmbeddingMigrationStatusResponse> {
   return fetchJson<EmbeddingMigrationStatusResponse>("/api/local-knowledge/embedding-migration", {
     method: "POST",
-    body: JSON.stringify({ pods }),
+    body: JSON.stringify({ targetModelId, pods }),
   });
 }
 

@@ -25,6 +25,8 @@ const fetchMock = vi.mocked(fetchEmbeddingMigration);
 const startMock = vi.mocked(startEmbeddingMigration);
 const cancelMock = vi.mocked(cancelEmbeddingMigration);
 
+const TARGET = "qwen3-embedding-8b";
+
 const NEEDED: EmbeddingMigrationStatusResponse = {
   active: { modelId: "old-embed" },
   activeConfigured: true,
@@ -102,7 +104,7 @@ describe("EmbeddingMigrationPanel", () => {
     await user.click(start);
 
     await waitFor(() =>
-      expect(startMock).toHaveBeenCalledWith([
+      expect(startMock).toHaveBeenCalledWith(TARGET, [
         { capsuleId: "cap-a", choice: "reindex" },
         { capsuleId: "cap-b", choice: "reindex" },
       ]),
@@ -137,7 +139,7 @@ describe("EmbeddingMigrationPanel", () => {
     await user.click(start);
 
     await waitFor(() =>
-      expect(startMock).toHaveBeenCalledWith([
+      expect(startMock).toHaveBeenCalledWith(TARGET, [
         { capsuleId: "cap-a", choice: "delete" },
         { capsuleId: "cap-b", choice: "leave" },
       ]),
@@ -281,7 +283,7 @@ describe("EmbeddingMigrationPanel", () => {
     await user.click(screen.getByRole("button", { name: "Start re-indexing" }));
 
     await waitFor(() =>
-      expect(startMock).toHaveBeenCalledWith([
+      expect(startMock).toHaveBeenCalledWith(TARGET, [
         { capsuleId: "cap-a", choice: "reindex" },
         { capsuleId: "cap-b", choice: "leave" },
       ]),
@@ -313,7 +315,7 @@ describe("EmbeddingMigrationPanel", () => {
     await user.click(screen.getByRole("button", { name: "Start re-indexing" }));
 
     await waitFor(() =>
-      expect(startMock).toHaveBeenCalledWith([
+      expect(startMock).toHaveBeenCalledWith(TARGET, [
         { capsuleId: "cap-a", choice: "leave" },
         { capsuleId: "cap-b", choice: "reindex" },
       ]),

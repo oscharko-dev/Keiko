@@ -325,7 +325,7 @@ describe("central embedding-model migration routes (#4821)", () => {
     const tmp = tempWorkspace();
     const capsuleId = await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
     const changed = depsFor(tmp, NEW_MODEL);
-    const body = { pods: [{ capsuleId, choice: "reindex" }] };
+    const body = { targetModelId: NEW_MODEL, pods: [{ capsuleId, choice: "reindex" }] };
 
     const [first, second] = await Promise.all([
       handleStartEmbeddingMigration(ctx("POST", body), changed),
@@ -338,13 +338,36 @@ describe("central embedding-model migration routes (#4821)", () => {
     expect(third.status).toBe(409);
   });
 
+  it("refuses choices made for another model than the change now moves to, deletions included", async () => {
+    const tmp = tempWorkspace();
+    const capsuleId = await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
+    const sink = capture();
+
+    const result = await handleStartEmbeddingMigration(
+      ctx(
+        "POST",
+        { targetModelId: "model-shown-earlier", pods: [{ capsuleId, choice: "delete" }] },
+        "corr-migration-target-changed",
+      ),
+      depsFor(tmp, NEW_MODEL),
+    );
+
+    expect(result.status).toBe(409);
+    expect(podModel(tmp, capsuleId)).toBe(OLD_MODEL);
+    const proof = expectActivityLogProof(
+      "embedding-migration.refused.line",
+      formatActivityLogProofLine(lineFor(sink, "embedding-migration.refused")),
+    );
+    expect(proof).toMatchObject({ reason: "target-changed" });
+  });
+
   it("refuses a start that leaves a pod undecided", async () => {
     const tmp = tempWorkspace();
     await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
     const sink = capture();
 
     const result = await handleStartEmbeddingMigration(
-      ctx("POST", { pods: [] }, "corr-migration-refused"),
+      ctx("POST", { targetModelId: NEW_MODEL, pods: [] }, "corr-migration-refused"),
       depsFor(tmp, NEW_MODEL),
     );
 
@@ -368,6 +391,7 @@ describe("central embedding-model migration routes (#4821)", () => {
       ctx(
         "POST",
         {
+          targetModelId: NEW_MODEL,
           pods: [
             { capsuleId: reindexed, choice: "reindex" },
             { capsuleId: kept, choice: "leave" },
@@ -412,6 +436,7 @@ describe("central embedding-model migration routes (#4821)", () => {
     const left = await indexedPod(oldDeps, tmp, "beta");
     const changed = depsFor(tmp, NEW_MODEL);
     const choose = (reindex: string, leave: string): Record<string, unknown> => ({
+      targetModelId: NEW_MODEL,
       pods: [
         { capsuleId: reindex, choice: "reindex" },
         { capsuleId: leave, choice: "leave" },
@@ -427,6 +452,7 @@ describe("central embedding-model migration routes (#4821)", () => {
 
     const touchesHealthy = await handleStartEmbeddingMigration(
       ctx("POST", {
+        targetModelId: NEW_MODEL,
         pods: [
           { capsuleId: left, choice: "leave" },
           { capsuleId: moved, choice: "delete" },
@@ -457,7 +483,7 @@ describe("central embedding-model migration routes (#4821)", () => {
     const changed = depsFor(tmp, NEW_MODEL);
 
     const started = await handleStartEmbeddingMigration(
-      ctx("POST", { pods: [{ capsuleId: deleted, choice: "delete" }] }),
+      ctx("POST", { targetModelId: NEW_MODEL, pods: [{ capsuleId: deleted, choice: "delete" }] }),
       changed,
     );
     expect(started.status).toBe(202);
@@ -475,7 +501,11 @@ describe("central embedding-model migration routes (#4821)", () => {
     const sink = capture();
 
     await handleStartEmbeddingMigration(
-      ctx("POST", { pods: [{ capsuleId, choice: "reindex" }] }, "corr-migration-failed"),
+      ctx(
+        "POST",
+        { targetModelId: NEW_MODEL, pods: [{ capsuleId, choice: "reindex" }] },
+        "corr-migration-failed",
+      ),
       changed,
     );
     await awaitEmbeddingMigrationRun(dbPathOf(tmp));
@@ -520,7 +550,7 @@ describe("central embedding-model migration routes (#4821)", () => {
     expect(before.pods[0]).toMatchObject({ state: "failed", errorCode: "interrupted" });
 
     const retried = await handleStartEmbeddingMigration(
-      ctx("POST", { pods: [{ capsuleId, choice: "reindex" }] }),
+      ctx("POST", { targetModelId: NEW_MODEL, pods: [{ capsuleId, choice: "reindex" }] }),
       changed,
     );
     await awaitEmbeddingMigrationRun(dbPathOf(tmp));
@@ -540,7 +570,7 @@ describe("central embedding-model migration routes (#4821)", () => {
     const changed = depsFor(tmp, NEW_MODEL, { newModelGate: gate });
 
     const starting = handleStartEmbeddingMigration(
-      ctx("POST", { pods: [{ capsuleId, choice: "reindex" }] }),
+      ctx("POST", { targetModelId: NEW_MODEL, pods: [{ capsuleId, choice: "reindex" }] }),
       changed,
     );
     for (let tick = 0; tick < 50; tick += 1) {
@@ -566,7 +596,7 @@ describe("central embedding-model migration routes (#4821)", () => {
     const capsuleId = await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
     const changed = depsFor(tmp, NEW_MODEL, { failBatch: true });
     await handleStartEmbeddingMigration(
-      ctx("POST", { pods: [{ capsuleId, choice: "reindex" }] }),
+      ctx("POST", { targetModelId: NEW_MODEL, pods: [{ capsuleId, choice: "reindex" }] }),
       changed,
     );
     await awaitEmbeddingMigrationRun(dbPathOf(tmp));

@@ -8,14 +8,22 @@ import type {
   KnowledgeCapsuleId,
   KnowledgeSourceId,
 } from "@oscharko-dev/keiko-contracts";
-import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
+import {
+  sealedLocalPodModelUsePolicy,
+  standardPodModelUsePolicy,
+} from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 import type {
   OpenAIEmbeddingAdapter,
   OpenAIEmbeddingBatchOutcome,
   OpenAIEmbeddingOutcome,
 } from "@oscharko-dev/keiko-model-gateway";
 
-import { createCapsule, deleteCapsule, getCapsule } from "./capsule-lifecycle.js";
+import {
+  createCapsule,
+  deleteCapsule,
+  getCapsule,
+  updateCapsuleDetails,
+} from "./capsule-lifecycle.js";
 import { DEFAULT_EMBEDDING, freshStore, sampleCapsuleInput } from "./_support.js";
 import { folderScope, memoryFs } from "./discovery/test-support.js";
 import {
@@ -486,5 +494,51 @@ describe("central embedding-model migration (#4821)", () => {
     expect(count(store, SHADOW, POD_A)).toBe(0);
     expect(listEmbeddingMigrationPods(store).map((pod) => pod.capsuleId)).toEqual([POD_B]);
     expect(readEmbeddingMigrationTarget(store)?.identity.modelId).toBe("other-embedding");
+  });
+
+  it("treats a new embedding space behind the same model id as a new target", async () => {
+    const store = await twoPodStore();
+    startEmbeddingMigration(store, TARGET, [{ capsuleId: POD_A, choice: "reindex" }]);
+    await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+    const sameRouteNewSpace = { ...TARGET, embeddingSpaceFingerprint: "space-2" };
+
+    startEmbeddingMigration(store, sameRouteNewSpace, [{ capsuleId: POD_B, choice: "reindex" }]);
+
+    expect(count(store, SHADOW, POD_A)).toBe(0);
+    expect(readEmbeddingMigrationTarget(store)?.identity.embeddingSpaceFingerprint).toBe("space-2");
+  });
+
+  it("never sends the text of a pod whose policy denies external embeddings", async () => {
+    const store = await twoPodStore();
+    updateCapsuleDetails(store, POD_A, { modelUsePolicy: sealedLocalPodModelUsePolicy() });
+    startEmbeddingMigration(store, TARGET, [
+      { capsuleId: POD_A, choice: "reindex" },
+      { capsuleId: POD_B, choice: "leave" },
+    ]);
+    let sent = 0;
+    const counting = adapterFor(TARGET, (inputs) => {
+      sent += inputs.length;
+      return undefined;
+    });
+
+    const settled = await reembedPodIntoShadow(store, POD_A, options(counting));
+
+    expect(settled).toMatchObject({ state: "failed", errorCode: "policy-denied" });
+    expect(sent).toBe(0);
+    expect(count(store, SHADOW, POD_A)).toBe(0);
+    expect(cutOverEmbeddingMigration(store)).toEqual({ ok: false, reason: "pods-not-ready" });
+  });
+
+  it("reopens a pod whose indexed text changed in place after its shadow re-embed", async () => {
+    const store = await twoPodStoreWithMigration();
+    expect(reopenChangedPods(store, { finalRound: false })).toBe(0);
+    store._internal.db
+      .prepare(
+        "UPDATE chunks SET context_prefix = 'rewritten' WHERE rowid = (SELECT MIN(rowid) FROM chunks WHERE capsule_id = :c)",
+      )
+      .run({ c: String(POD_A) });
+
+    expect(reopenChangedPods(store, { finalRound: false })).toBe(1);
+    expect(cutOverEmbeddingMigration(store)).toEqual({ ok: false, reason: "pods-not-ready" });
   });
 });

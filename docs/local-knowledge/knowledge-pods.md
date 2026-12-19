@@ -486,7 +486,15 @@ after the cutover, and move to the new model with their own full re-index. A pod
 during its re-embed is re-embedded again (up to three rounds, then it fails with
 `changed-during-migration`); a pod deleted meanwhile leaves the change without ending it; a pod
 created meanwhile joins it. Stopping the change drops the shadow work; a failed or interrupted
-run keeps it so that Retry resumes. Either way the old model and every old index stay in service. A second start while one runs is refused.
+run keeps it until the next start. Retry starts again from the same choices and re-indexes the chosen
+pods from the beginning. Either way the old model and every old index stay in service. A second start while one runs is refused.
+
+The start is bound to the model the dialog showed: when the configured model changed since the
+person chose, the start is refused and the dialog asks again. Stored text goes only to the endpoint
+the start verified; if the configuration moves the model to another endpoint, the run stops and the
+pods wait for a new start. A pod whose settings do not allow sending its content to an embedding
+model is never re-indexed by the change; it fails with that reason, exactly as ordinary indexing
+refuses it.
 
 Changing only the reranker needs no re-index and applies to every pod at once.
 

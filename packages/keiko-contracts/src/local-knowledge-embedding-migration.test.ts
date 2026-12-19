@@ -6,6 +6,7 @@ describe("validateEmbeddingMigrationStartRequest (#4821)", () => {
   it("accepts one closed choice per pod", () => {
     expect(
       validateEmbeddingMigrationStartRequest({
+        targetModelId: "qwen3-embedding-8b",
         pods: [
           { capsuleId: "a", choice: "reindex" },
           { capsuleId: "b", choice: "delete" },
@@ -15,6 +16,7 @@ describe("validateEmbeddingMigrationStartRequest (#4821)", () => {
     ).toEqual({
       ok: true,
       value: {
+        targetModelId: "qwen3-embedding-8b",
         pods: [
           { capsuleId: "a", choice: "reindex" },
           { capsuleId: "b", choice: "delete" },
@@ -22,22 +24,27 @@ describe("validateEmbeddingMigrationStartRequest (#4821)", () => {
         ],
       },
     });
-    expect(validateEmbeddingMigrationStartRequest({ pods: [] })).toEqual({
+    expect(validateEmbeddingMigrationStartRequest({ targetModelId: "m", pods: [] })).toEqual({
       ok: true,
-      value: { pods: [] },
+      value: { targetModelId: "m", pods: [] },
     });
   });
 
   it.each([
     ["a non-object", null],
-    ["missing pods", {}],
-    ["pods that are not an array", { pods: "all" }],
-    ["an unknown choice", { pods: [{ capsuleId: "a", choice: "archive" }] }],
-    ["an empty pod id", { pods: [{ capsuleId: "", choice: "leave" }] }],
-    ["a pod entry that is not an object", { pods: ["a"] }],
+    ["missing pods", { targetModelId: "m" }],
+    ["a missing target model", { pods: [] }],
+    ["an empty target model", { targetModelId: "", pods: [] }],
+    ["a target model that is not a string", { targetModelId: 7, pods: [] }],
+    ["a target model longer than the bound", { targetModelId: "m".repeat(513), pods: [] }],
+    ["pods that are not an array", { targetModelId: "m", pods: "all" }],
+    ["an unknown choice", { targetModelId: "m", pods: [{ capsuleId: "a", choice: "archive" }] }],
+    ["an empty pod id", { targetModelId: "m", pods: [{ capsuleId: "", choice: "leave" }] }],
+    ["a pod entry that is not an object", { targetModelId: "m", pods: ["a"] }],
     [
       "a pod listed twice",
       {
+        targetModelId: "m",
         pods: [
           { capsuleId: "a", choice: "leave" },
           { capsuleId: "a", choice: "reindex" },
@@ -53,6 +60,6 @@ describe("validateEmbeddingMigrationStartRequest (#4821)", () => {
       capsuleId: `pod-${String(index)}`,
       choice: "leave",
     }));
-    expect(validateEmbeddingMigrationStartRequest({ pods }).ok).toBe(false);
+    expect(validateEmbeddingMigrationStartRequest({ targetModelId: "m", pods }).ok).toBe(false);
   });
 });

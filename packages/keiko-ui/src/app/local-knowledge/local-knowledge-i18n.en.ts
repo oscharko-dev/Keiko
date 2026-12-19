@@ -748,6 +748,8 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
     "the pod changed during re-indexing. Try again to include it",
   "localKnowledge.migration.reason.interrupted":
     "the change was interrupted, for example by a restart. Try again to continue",
+  "localKnowledge.migration.reason.policyDenied":
+    "this pod's settings do not allow its content to be sent to an embedding model",
   "localKnowledge.migration.reason.other":
     "the new model could not process it. Try again, or check the model connection if it fails again",
 } as const;

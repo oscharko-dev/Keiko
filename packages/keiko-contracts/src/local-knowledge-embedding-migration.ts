@@ -49,6 +49,9 @@ export interface EmbeddingMigrationPodRequest {
 }
 
 export interface EmbeddingMigrationStartRequest {
+  // The model the person saw and confirmed in the dialog. The server starts only when it is still
+  // the model the change would move to, so choices (deletions included) never apply to another one.
+  readonly targetModelId: string;
   readonly pods: readonly EmbeddingMigrationPodRequest[];
 }
 
@@ -57,6 +60,7 @@ export type EmbeddingMigrationStartValidation =
   | { readonly ok: false; readonly errors: readonly string[] };
 
 const MAX_POD_CHOICES = 10_000;
+const MAX_TARGET_MODEL_ID_LENGTH = 512;
 
 function isChoice(value: unknown): value is EmbeddingMigrationRequestChoice {
   return (
@@ -84,7 +88,17 @@ export function validateEmbeddingMigrationStartRequest(
   if (typeof value !== "object" || value === null) {
     return { ok: false, errors: ["request must be an object"] };
   }
-  const pods = (value as Record<string, unknown>).pods;
+  const { pods, targetModelId } = value as Record<string, unknown>;
+  if (
+    typeof targetModelId !== "string" ||
+    targetModelId.length === 0 ||
+    targetModelId.length > MAX_TARGET_MODEL_ID_LENGTH
+  ) {
+    return {
+      ok: false,
+      errors: ["targetModelId must be a non-empty string of at most 512 characters"],
+    };
+  }
   if (!Array.isArray(pods) || pods.length > MAX_POD_CHOICES) {
     return { ok: false, errors: ["pods must be an array of at most 10000 choices"] };
   }
@@ -102,5 +116,7 @@ export function validateEmbeddingMigrationStartRequest(
       parsed.push(result);
     }
   });
-  return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { pods: parsed } };
+  return errors.length > 0
+    ? { ok: false, errors }
+    : { ok: true, value: { targetModelId, pods: parsed } };
 }

@@ -25,6 +25,7 @@ import {
   reopenChangedPods,
   settleInterruptedEmbeddingMigration,
   startEmbeddingMigration,
+  storedEmbeddingProviderMatches,
   type EmbeddingMigrationPod,
   type KnowledgeStore,
 } from "@oscharko-dev/keiko-local-knowledge";
@@ -32,6 +33,7 @@ import { validateEmbeddingMigrationStartRequest } from "@oscharko-dev/keiko-cont
 import {
   type EmbeddingMigrationPodRequest,
   type EmbeddingMigrationPodStatus,
+  type EmbeddingMigrationStartRequest,
   type EmbeddingMigrationStatusResponse,
   type KnowledgeCapsuleId,
 } from "@oscharko-dev/keiko-contracts";
@@ -45,6 +47,7 @@ import type { ModelProviderConfig } from "@oscharko-dev/keiko-model-gateway";
 import { correlationIdOrUnknown } from "./correlation.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
+import { normalizedEndpointFingerprint } from "./embedding-provider-identity.js";
 import { currentGatewayConfig } from "./redaction-secrets.js";
 import {
   InvalidRequest,
@@ -145,6 +148,7 @@ const REFUSAL_REASONS = [
   "already-running",
   "pod-not-left-behind",
   "cancelled-while-starting",
+  "target-changed",
 ] as const;
 type MigrationRefusal = (typeof REFUSAL_REASONS)[number];
 
@@ -287,14 +291,28 @@ function targetProvider(deps: UiHandlerDeps, modelId: string): ModelProviderConf
   );
 }
 
+// The provider for the migration's verified target: the same model id AND the same endpoint the
+// start verified. Content goes only to that endpoint; a configuration that moved the model to
+// another endpoint since the start stops the run instead of re-routing stored text.
+function verifiedTargetProvider(
+  deps: UiHandlerDeps,
+  identity: { readonly modelId: string; readonly provider: string },
+): ModelProviderConfig | undefined {
+  const provider = targetProvider(deps, identity.modelId);
+  if (provider === undefined) return undefined;
+  const configured = `openai-compatible:${normalizedEndpointFingerprint(provider.baseUrl)}`;
+  return storedEmbeddingProviderMatches(identity.provider, configured) ? provider : undefined;
+}
+
+// Returns false when the verified target is no longer the configured endpoint: the run stops and
+// its pods stay pending for a new start, which verifies the endpoint again.
 async function reembedPendingPods(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
-  provider: ModelProviderConfig,
+  identity: { readonly modelId: string; readonly provider: string },
   signal: AbortSignal,
   correlationId: string,
-): Promise<void> {
-  const adapter = localKnowledgeEmbeddingAdapterForProvider(deps, provider);
+): Promise<boolean> {
   const attempted = new Set<string>();
   // Re-listed after every pod: a pod created meanwhile joins the migration and is embedded too.
   for (;;) {
@@ -304,10 +322,16 @@ async function reembedPendingPods(
         entry.state !== "ready" &&
         !attempted.has(String(entry.capsuleId)),
     );
-    if (pod === undefined || signal.aborted) return;
+    if (pod === undefined || signal.aborted) return true;
+    // Resolved again before every pod: content only ever goes to the endpoint the start verified.
+    const provider = verifiedTargetProvider(deps, identity);
+    if (provider === undefined) {
+      refuse(correlationId, "target-changed", { status: 409, body: {} });
+      return false;
+    }
     attempted.add(String(pod.capsuleId));
     const settled = await reembedPodIntoShadow(store, pod.capsuleId, {
-      adapter,
+      adapter: localKnowledgeEmbeddingAdapterForProvider(deps, provider),
       batchSize: DEFAULT_INDEXING_BATCH_SIZE,
       concurrency: DEFAULT_INDEXING_CONCURRENCY,
       now: Date.now,
@@ -346,38 +370,54 @@ const MAX_MIGRATION_ROUNDS = 3;
 async function reembedAndCutOver(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
-  provider: ModelProviderConfig,
+  identity: { readonly modelId: string; readonly provider: string },
   signal: AbortSignal,
   correlationId: string,
 ): Promise<void> {
   for (let round = 1; round <= MAX_MIGRATION_ROUNDS; round += 1) {
-    await reembedPendingPods(deps, store, provider, signal, correlationId);
-    if (signal.aborted) return;
+    const reachable = await reembedPendingPods(deps, store, identity, signal, correlationId);
+    if (!reachable || signal.aborted) return;
     const reopened = reopenChangedPods(store, { finalRound: round === MAX_MIGRATION_ROUNDS });
     if (reopened === 0 || round === MAX_MIGRATION_ROUNDS) break;
   }
   cutOver(store, correlationId);
 }
 
+async function migrateStore(
+  deps: UiHandlerDeps,
+  store: KnowledgeStore,
+  signal: AbortSignal,
+  correlationId: string,
+): Promise<void> {
+  const target = readEmbeddingMigrationTarget(store);
+  if (target === undefined) return;
+  if (verifiedTargetProvider(deps, target.identity) === undefined) {
+    refuse(correlationId, "target-not-configured", { status: 409, body: {} });
+    return;
+  }
+  await reembedAndCutOver(deps, store, target.identity, signal, correlationId);
+}
+
+// Never rejects: opening the store, the run and closing the store each report a failure on the
+// run's correlation. A failed close after a failed run keeps the run's error as the reported one.
 async function runMigration(
   deps: UiHandlerDeps,
   signal: AbortSignal,
   correlationId: string,
 ): Promise<void> {
-  const env = openStoreForDeps(deps);
+  let env: ReturnType<typeof openStoreForDeps> | undefined;
+  let failed = false;
   try {
-    const target = readEmbeddingMigrationTarget(env.store);
-    if (target === undefined) return;
-    const provider = targetProvider(deps, target.identity.modelId);
-    if (provider === undefined) {
-      refuse(correlationId, "target-not-configured", { status: 409, body: {} });
-      return;
-    }
-    await reembedAndCutOver(deps, env.store, provider, signal, correlationId);
+    env = openStoreForDeps(deps);
+    await migrateStore(deps, env.store, signal, correlationId);
   } catch (error) {
+    failed = true;
     reportRunFailure(deps, correlationId, error);
-  } finally {
-    env.close();
+  }
+  try {
+    env?.close();
+  } catch (error) {
+    if (!failed) reportRunFailure(deps, correlationId, error);
   }
 }
 
@@ -487,10 +527,10 @@ function conflictResult(code: string, message: string): RouteResult {
   return { status: 409, body: errorBody(code, message) };
 }
 
-function parseStartRequest(body: unknown): readonly EmbeddingMigrationPodRequest[] {
+function parseStartRequest(body: unknown): EmbeddingMigrationStartRequest {
   const parsed = validateEmbeddingMigrationStartRequest(body);
   if (!parsed.ok) throw new InvalidRequest(parsed.errors.join(" "));
-  return parsed.value.pods;
+  return parsed.value;
 }
 
 // Every pod in the store needs exactly one choice; a choice for a pod that does not exist is
@@ -581,6 +621,10 @@ const REFUSAL_RESPONSES: Partial<
     code: "NO_EMBEDDING_MODEL",
     message: "The new embedding model is not configured.",
   },
+  "target-changed": {
+    code: "MIGRATION_TARGET_CHANGED",
+    message: "The embedding model changed since you chose. Review the change again.",
+  },
 };
 
 function refusalResponse(reason: MigrationRefusal): RouteResult {
@@ -591,26 +635,36 @@ function refusalResponse(reason: MigrationRefusal): RouteResult {
   return conflictResult(response.code, response.message);
 }
 
-function startRefusal(
-  deps: UiHandlerDeps,
-  env: { readonly store: KnowledgeStore; readonly dbPath: string },
+// Without a model change, a run still repairs pods left behind by an earlier one: it re-indexes
+// them onto the active model, which is then also the target. A repair touches only those pods:
+// every other pod is already on the active model and must stay as it is, so a stale dialog can
+// never re-embed or delete it.
+function repairRefusal(
+  status: EmbeddingMigrationStatusResponse,
   choices: readonly EmbeddingMigrationPodRequest[],
-): { readonly refusal: MigrationRefusal } | { readonly provider: ModelProviderConfig } {
-  if (RUNS.has(env.dbPath) || STARTING.has(env.dbPath)) return { refusal: "already-running" };
-  const status = embeddingMigrationStatus(deps, env.store, env.dbPath);
-  if (status.target === undefined) return { refusal: "no-central-model" };
-  // Without a model change, a run still repairs pods left behind by an earlier one: it re-indexes
-  // them onto the active model, which is then also the target.
+): MigrationRefusal | undefined {
+  if (status.needed) return undefined;
   const leftBehind = new Set(
     status.pods.filter((pod) => pod.reindexRequired === true).map((pod) => pod.capsuleId),
   );
-  if (!status.needed && leftBehind.size === 0) return { refusal: "migration-not-needed" };
-  // A repair touches only the pods left behind: every other pod is already on the active model and
-  // must stay as it is, so a stale dialog can never re-embed or delete it.
-  if (!status.needed && choices.some((c) => c.choice !== "leave" && !leftBehind.has(c.capsuleId))) {
-    return { refusal: "pod-not-left-behind" };
-  }
-  const refusal = choicesRefusal(env.store, choices);
+  if (leftBehind.size === 0) return "migration-not-needed";
+  return choices.some((c) => c.choice !== "leave" && !leftBehind.has(c.capsuleId))
+    ? "pod-not-left-behind"
+    : undefined;
+}
+
+function startRefusal(
+  deps: UiHandlerDeps,
+  env: { readonly store: KnowledgeStore; readonly dbPath: string },
+  request: EmbeddingMigrationStartRequest,
+): { readonly refusal: MigrationRefusal } | { readonly provider: ModelProviderConfig } {
+  const choices = request.pods;
+  if (RUNS.has(env.dbPath) || STARTING.has(env.dbPath)) return { refusal: "already-running" };
+  const status = embeddingMigrationStatus(deps, env.store, env.dbPath);
+  if (status.target === undefined) return { refusal: "no-central-model" };
+  // The choices were made for the model the dialog showed; they never apply to another one.
+  if (status.target.modelId !== request.targetModelId) return { refusal: "target-changed" };
+  const refusal = repairRefusal(status, choices) ?? choicesRefusal(env.store, choices);
   if (refusal !== undefined) return { refusal };
   const provider = targetProvider(deps, status.target.modelId);
   return provider === undefined ? { refusal: "target-not-configured" } : { provider };
@@ -627,15 +681,25 @@ function lateRefusal(
   return choicesRefusal(store, choices);
 }
 
+// The endpoint the preflight verified must still be the configured one once it answered: a
+// configuration change during the await never lets stored text reach an unverified endpoint.
+function endpointMovedDuringPreflight(
+  deps: UiHandlerDeps,
+  verified: { readonly modelId: string; readonly provider: string },
+): boolean {
+  return verifiedTargetProvider(deps, verified) === undefined;
+}
+
 async function startMigration(
   deps: UiHandlerDeps,
   correlationId: string,
-  choices: readonly EmbeddingMigrationPodRequest[],
+  request: EmbeddingMigrationStartRequest,
 ): Promise<RouteResult> {
+  const choices = request.pods;
   const env = openStoreForDeps(deps);
   let reserved = false;
   try {
-    const checked = startRefusal(deps, env, choices);
+    const checked = startRefusal(deps, env, request);
     if ("refusal" in checked) {
       return refuse(correlationId, checked.refusal, refusalResponse(checked.refusal));
     }
@@ -646,6 +710,9 @@ async function startMigration(
     reserved = true;
     const verified = await verifiedNewCapsuleEmbeddingIdentity(deps, checked.provider);
     if (!verified.ok) return refuse(correlationId, "target-preflight-failed", verified.result);
+    if (endpointMovedDuringPreflight(deps, verified.identity)) {
+      return refuse(correlationId, "target-changed", refusalResponse("target-changed"));
+    }
     const late = lateRefusal(env.store, choices, reservation);
     if (late !== undefined) return refuse(correlationId, late, refusalResponse(late));
     logStarted(correlationId, checked.provider.modelId, choices);
@@ -663,8 +730,8 @@ export async function handleStartEmbeddingMigration(
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   return runHandler(async () => {
-    const choices = parseStartRequest(await readJsonObject(ctx.req, ctx.correlationId));
-    return startMigration(deps, correlationIdOrUnknown(ctx.correlationId), choices);
+    const request = parseStartRequest(await readJsonObject(ctx.req, ctx.correlationId));
+    return startMigration(deps, correlationIdOrUnknown(ctx.correlationId), request);
   });
 }
 

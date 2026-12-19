@@ -4,7 +4,8 @@
 // the pods were indexed with, the Knowledge Pods hub explains the consequence, asks the person to
 // confirm, and lets them choose per pod (or for all): re-index now, delete, or leave as is. While the
 // change runs, the hub shows each pod's progress and offers to stop it. A run that settles with a
-// failed pod offers a retry that keeps the finished pods, and a pod left as it is in an earlier
+// failed pod offers a retry with the same choices (it re-indexes the chosen pods again), and a pod
+// left as it is in an earlier
 // change stays listed with its own re-index or delete action, so no state is a dead end. Nothing is
 // re-indexed or deleted without that choice; the server owns the migration and its atomic cutover.
 
@@ -157,6 +158,7 @@ function failureReason(code: string | undefined, t: I18nTranslate): string {
   if (code === "incomplete") return t("localKnowledge.migration.reason.incomplete");
   if (code === "changed-during-migration") return t("localKnowledge.migration.reason.changed");
   if (code === "interrupted") return t("localKnowledge.migration.reason.interrupted");
+  if (code === "policy-denied") return t("localKnowledge.migration.reason.policyDenied");
   return t("localKnowledge.migration.reason.other");
 }
 
@@ -637,7 +639,9 @@ function useStartMigration(
     inFlight.current = true;
     setStarting(true);
     setError(null);
-    startEmbeddingMigration(requestedChoices(props.status, props.mode, choices))
+    // The dialog only opens for a status with a target; an absent one is refused by the server.
+    const targetModelId = props.status.target?.modelId ?? "";
+    startEmbeddingMigration(targetModelId, requestedChoices(props.status, props.mode, choices))
       .then(props.onStarted)
       .catch((cause: unknown) => {
         report("Embedding-model change could not be started.", cause);

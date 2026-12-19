@@ -17,7 +17,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import type { OpenAIEmbeddingAdapter } from "@oscharko-dev/keiko-model-gateway";
 
-import { writeCapsuleEmbeddingIdentity } from "./capsule-lifecycle.js";
+import { getCapsule, writeCapsuleEmbeddingIdentity } from "./capsule-lifecycle.js";
 import { readDocumentTextSpan } from "./discovery/persist.js";
 import {
   COUNT_CHUNKS_SQL,
@@ -36,6 +36,7 @@ import { KnowledgeStoreError } from "./errors.js";
 import { embedChunkBatch } from "./indexing/embedding-batcher.js";
 import type { ChunkToEmbed, IndexingLogContext } from "./indexing/types.js";
 import type { KnowledgeLogSink } from "./knowledge-log.js";
+import { resolveCapsuleModelUsePolicy } from "./model-use-policy.js";
 import type { KnowledgeStore } from "./store.js";
 
 const ACTIVE_KEY = "central_embedding:active";
@@ -47,7 +48,12 @@ export interface CentralEmbeddingModelRef {
 
 // Closed failure codes of a pod's shadow re-embed; the embedding batcher's own codes pass through.
 export type EmbeddingMigrationPodErrorCode =
-  "chunk-text-unavailable" | "incomplete" | "cancelled" | "interrupted" | (string & {});
+  | "chunk-text-unavailable"
+  | "incomplete"
+  | "cancelled"
+  | "interrupted"
+  | "policy-denied"
+  | (string & {});
 
 export interface EmbeddingMigrationPod {
   readonly capsuleId: KnowledgeCapsuleId;
@@ -155,12 +161,20 @@ export function listEmbeddingMigrationPods(
 
 const COUNT_SHADOW_SQL = "SELECT COUNT(*) AS n FROM vectors_shadow WHERE capsule_id = :c";
 
+// Every field that defines the embedding space counts: a new space behind the same model route
+// (another revision, normalization, instruction or endpoint fingerprint) is a new target, and its
+// shadow work never mixes with the earlier one.
 function sameTarget(left: EmbeddingModelIdentity, right: EmbeddingModelIdentity): boolean {
   return (
     left.modelId === right.modelId &&
     left.provider === right.provider &&
     left.vectorDimensions === right.vectorDimensions &&
-    left.vectorMetric === right.vectorMetric
+    left.vectorMetric === right.vectorMetric &&
+    left.modelRevision === right.modelRevision &&
+    left.normalization === right.normalization &&
+    left.instructionVersion === right.instructionVersion &&
+    left.dimensionsParam === right.dimensionsParam &&
+    left.embeddingSpaceFingerprint === right.embeddingSpaceFingerprint
   );
 }
 
@@ -355,7 +369,7 @@ async function embedAllStoredChunks(
 }
 
 // Embeds one pod's stored chunks with the target model into `vectors_shadow`. A pod is ready only
-// when every chunk it holds now has a shadow vector. Cancellation leaves it pending, resumable. A pod
+// when every chunk it holds now has a shadow vector. Cancellation leaves it pending for a new start. A pod
 // deleted before or during its re-embed has left the migration with its rows: undefined, no error.
 export async function reembedPodIntoShadow(
   store: KnowledgeStore,
@@ -367,6 +381,14 @@ export async function reembedPodIntoShadow(
   const pod = findPod(store, capsuleId);
   if (pod === undefined) return undefined;
   if (pod.choice !== "reindex") return pod;
+  const capsule = getCapsule(store, capsuleId);
+  if (capsule === undefined) return undefined;
+  // The pod's own policy decides whether its stored text may reach an embedding model, exactly as
+  // ordinary indexing does: a pod that denies external embeddings is never sent, it fails with a
+  // closed reason instead.
+  if (resolveCapsuleModelUsePolicy(capsule).operations.externalEmbeddings === "deny") {
+    return settlePod(store, pod, "failed", "policy-denied");
+  }
   const db = store._internal.db;
   db.prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c").run({ c: String(capsuleId) });
   settlePod(store, pod, "reindexing");
@@ -375,7 +397,7 @@ export async function reembedPodIntoShadow(
     round = await embedAllStoredChunks(store, target.identity, capsuleId, options);
   } catch (error) {
     if (findPod(store, capsuleId) === undefined) return undefined;
-    // A pod is never left "reindexing" by a run that died: it is failed and resumable.
+    // A pod is never left "reindexing" by a run that died: it is failed, and a new start re-embeds it.
     settlePod(store, pod, "failed", "unexpected");
     throw error;
   }
@@ -420,6 +442,8 @@ function podIsReady(db: Db, pod: EmbeddingMigrationPod): boolean {
   if (pod.choice !== "reindex") return true;
   if (pod.state !== "ready") return false;
   const chunks = countRows(db, COUNT_CHUNKS_SQL, pod.capsuleId);
+  // A chunk rewritten in place drops its shadow vector by trigger (schema v35), so a stale vector
+  // shows here as a missing one.
   return countRows(db, COUNT_SHADOW_SQL, pod.capsuleId) === chunks;
 }
 

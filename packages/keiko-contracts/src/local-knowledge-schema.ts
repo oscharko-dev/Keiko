@@ -776,6 +776,16 @@ const VECTOR_IDENTITY_MISMATCH = `
 
 const CREATE_VECTORS_IDENTITY_INSERT_GUARD = `CREATE TRIGGER vectors_identity_bi BEFORE INSERT ON vectors\n${VECTOR_IDENTITY_MISMATCH}`;
 
+// A chunk whose indexed text is rewritten in place (its contextual prefix) makes any shadow vector
+// embedded from the earlier text stale. Removing that vector keeps the pod's shadow count short of
+// its chunk count, so the migration re-embeds the pod instead of cutting over a stale vector.
+const CREATE_CHUNKS_TEXT_STALES_SHADOW = `
+CREATE TRIGGER chunks_text_stales_shadow AFTER UPDATE OF augmented_text, context_prefix ON chunks
+  BEGIN
+    DELETE FROM vectors_shadow WHERE chunk_id = NEW.id;
+  END;
+`.trim();
+
 const CREATE_VECTORS_IDENTITY_UPDATE_GUARD = `CREATE TRIGGER vectors_identity_bu BEFORE UPDATE ON vectors\n${VECTOR_IDENTITY_MISMATCH}`;
 
 const CREATE_PARSER_DIAGNOSTICS = `
@@ -1145,6 +1155,7 @@ export const KNOWLEDGE_CAPSULE_DDL: readonly string[] = [
   CREATE_REPOSITORY_CHUNK_LINE_RANGES,
   CREATE_VECTORS_SHADOW,
   CREATE_EMBEDDING_MIGRATION_PODS,
+  CREATE_CHUNKS_TEXT_STALES_SHADOW,
 ] as const;
 
 // ─── Indexes (scoped-query patterns only — no full-table scans) ──────────────────
@@ -1735,6 +1746,7 @@ export const KNOWLEDGE_CAPSULE_MIGRATIONS: readonly KnowledgeCapsuleMigration[] 
       CREATE_VECTORS_SHADOW,
       CREATE_VECTORS_SHADOW_CAPSULE_DOCUMENT_INDEX,
       CREATE_EMBEDDING_MIGRATION_PODS,
+      CREATE_CHUNKS_TEXT_STALES_SHADOW,
     ],
   },
 ] as const;

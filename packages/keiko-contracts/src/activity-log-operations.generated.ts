@@ -24415,6 +24415,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "already-running",
           "pod-not-left-behind",
           "cancelled-while-starting",
+          "target-changed",
         ],
       },
     },
