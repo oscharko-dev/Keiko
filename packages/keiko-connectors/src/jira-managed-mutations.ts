@@ -736,6 +736,8 @@ async function draftTwin(
   const found = await reconcileJiraDraftItem(request, item, metadata, undefined);
   if (found.kind === "absent") return { kind: "new", item };
   if (found.kind === "refused" && found.initialLookupUnavailable === true) return UNIDENTIFIED;
+  if (!found.attempt.ok && found.attempt.reason !== "conflict")
+    return { kind: "repeat", attempt: found.attempt };
   const receipt = found.kind === "existing" && found.attempt.ok ? found.attempt.receipt : undefined;
   const issueKey = receipt?.issueKey;
   return issueKey === undefined

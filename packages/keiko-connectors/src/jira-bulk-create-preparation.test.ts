@@ -166,11 +166,11 @@ describe("bulk reuses the actual individual create admission owner", () => {
       );
     expect(
       await executeJiraBulkCreate("jira.create-issues", ARGS, request, { prepare }),
-    ).toMatchObject({ ok: false, reason: "conflict" });
+    ).toMatchObject({ ok: false, reason: "unavailable" });
     expect(native.snapshot()).toEqual({ effects: 0 });
   });
 
-  it("stops a native bulk create when the compatibility query fails after an exact hit", async () => {
+  it.each(["permission-denied", "unavailable"] as const)("stops a native bulk create on a failed compatibility query (%s)", async (reason) => {
     const native = preparedFixture();
     native.controls.includeLabels = true;
     let searches = 0;
@@ -181,7 +181,7 @@ describe("bulk reuses the actual individual create admission owner", () => {
         if (searches > 2) return native.request(...args);
         const query = new URLSearchParams(args[0].slice("search?".length)).get("jql") ?? "";
         const label = /labels = "([^"]+)"/u.exec(query)?.[1];
-        if (label === undefined) return { ok: false as const, reason: "unavailable" as const };
+        if (label === undefined) return { ok: false as const, reason };
         const fields = {
           summary: ARGS.issues[0].fields.summary,
           labels: [label, label.replace("keiko-draft-", "keiko-draft-v2-")],
@@ -208,7 +208,7 @@ describe("bulk reuses the actual individual create admission owner", () => {
     const result = await executeJiraBulkCreate("jira.create-issues", ARGS, request, { prepare });
     expect(native.snapshot()).toEqual({ effects: 0 });
     expect(searches).toBe(2);
-    expect(result).toMatchObject({ ok: false, reason: "conflict" });
+    expect(result).toMatchObject({ ok: false, reason });
   });
 
   it("preserves inline-only admission and refuses a plan requiring another native effect", async () => {

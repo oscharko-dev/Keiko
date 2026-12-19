@@ -1806,7 +1806,7 @@ it("refuses a create when two issues carry its draft identity, sending nothing",
   expect(f.http.mock.calls.some(([request]) => request.method === "POST")).toBe(false);
 });
 
-it.each(["failed", "malformed", "second page", "earlier label"] as const)(
+it.each(["failed", "forbidden", "malformed", "second page", "earlier label"] as const)(
   "stops a standalone create after a confirmed draft hit and incomplete lookup (%s)",
   async (failure) => {
     const f = twinFixture([]);
@@ -1817,7 +1817,9 @@ it.each(["failed", "malformed", "second page", "earlier label"] as const)(
       if (!url.pathname.endsWith("/search")) return base(request);
       const label = /labels = "([^"]+)"/u.exec(url.searchParams.get("jql") ?? "")?.[1];
       if (f.searches().length > 1 || label === undefined)
-        return Promise.resolve(failure === "malformed" ? response({}) : response({}, 400));
+        return Promise.resolve(
+          failure === "malformed" ? response({}) : response({}, failure === "forbidden" ? 403 : 400),
+        );
       const fields = {
         summary: TWIN_CREATE.fields.summary,
         ...(failure === "earlier label" ? { description: "Topic blue" } : {}),
@@ -1839,7 +1841,13 @@ it.each(["failed", "malformed", "second page", "earlier label"] as const)(
     const result = await f.run(args);
     expect(f.searches()).toHaveLength(2);
     expect(f.http.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(0);
-    expect(result).toMatchObject({ ok: false, reason: "conflict" });
+    const reason =
+      failure === "forbidden"
+        ? "permission-denied"
+        : failure === "malformed"
+          ? "malformed-payload"
+          : "field-validation";
+    expect(result).toEqual({ ok: false, reason });
   },
 );
 
@@ -1853,7 +1861,7 @@ it("refuses a create after an unreadable initial identity response", async () =>
   );
   const result = await f.run(TWIN_CREATE);
   expect(f.http.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(0);
-  expect(result).toMatchObject({ ok: false, reason: "conflict" });
+  expect(result).toEqual({ ok: false, reason: "malformed-payload" });
 });
 
 it("keeps all 99 supplied labels and the searchable identity", async () => {
@@ -1880,7 +1888,7 @@ it.each([false, true])(
           )
         : (base?.(request) ?? Promise.resolve(response({}, 404))),
     );
-    expect(await f.run(TWIN_CREATE)).toMatchObject({ ok: false, reason: "conflict" });
+    expect(await f.run(TWIN_CREATE)).toEqual({ ok: false, reason: "unavailable" });
     expect(f.http.mock.calls.filter(([req]) => req.method === "POST")).toHaveLength(0);
   },
 );
@@ -1902,7 +1910,7 @@ it("rejects a compatibility result whose total changes between pages", async () 
       }),
     );
   });
-  expect(await f.run(TWIN_CREATE)).toMatchObject({ ok: false, reason: "conflict" });
+  expect(await f.run(TWIN_CREATE)).toEqual({ ok: false, reason: "malformed-payload" });
   expect(f.http.mock.calls.filter(([req]) => req.method === "POST")).toHaveLength(0);
 });
 

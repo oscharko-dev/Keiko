@@ -645,6 +645,37 @@ describe("a draft item's identity binds its relation scope", () => {
   const milestone = (ref: string, description: string): Record<string, unknown> =>
     item(ref, { fields: { summary: "Milestone", description } });
 
+  it.each([true, false])("distinguishes a root from an existing child (labels: %s)", async (labels) => {
+    const jira = syntheticJira({ labels });
+    const child = draft([sibling("child", "SYN-90")]);
+    const root = draft([item("root", { fields: { summary: "Implement logging" } })]);
+    await expect(runItem(jira, child, 0)).resolves.toMatchObject({ ok: true });
+    await expect(runItem(jira, root, 0)).resolves.toMatchObject({
+      ok: true,
+      receipt: { issueKey: "SYN-2" },
+    });
+    await expect(runItem(jira, root, 0)).resolves.toMatchObject({
+      ok: true,
+      receipt: { issueKey: "SYN-2" },
+    });
+    expect(writes(jira)).toBe(2);
+    const summaries = jira.http.mock.calls
+      .map(([request]) => new URL(request.url).searchParams)
+      .filter((params) => params.get("jql")?.includes("summary ~"));
+    expect(summaries.every((params) => params.get("fields")?.split(",").includes("parent"))).toBe(true);
+  });
+
+  it("refuses a child whose parent evidence is withheld during root recovery", async () => {
+    const jira = syntheticJira({ labels: true });
+    await runItem(jira, draft([sibling("child", "SYN-90")]), 0);
+    const issue = jira.issues[0];
+    if (!issue) throw new Error("Missing child");
+    delete issue.fields.parent;
+    const root = draft([item("root", { fields: { summary: "Implement logging" } })]);
+    await expect(runItem(jira, root, 0)).resolves.toMatchObject({ ok: false, reason: "conflict" });
+    expect(writes(jira)).toBe(1);
+  });
+
   it("refuses a copied versioned sibling marker before writing", async () => {
     const second = milestone("two", "Blue");
     const marker = draft([milestone("one", "Blue"), second]).items[1]?.identity.replace(
@@ -1516,6 +1547,26 @@ describe("a draft item's identity binds its relation scope", () => {
 
 describe("a draft item's identity search is complete or refused", () => {
   const exact = (index: number): StoredIssue => stored(index, "Item a");
+
+  it.each([10, 11])("applies the ten-page limit to %i one-row summary pages", async (total) => {
+    const jira = syntheticJira({ labels: true });
+    const original = jira.http.getMockImplementation();
+    if (!original) throw new Error("Missing transport");
+    const pages: number[] = [];
+    jira.http.mockImplementation((request) => {
+      const params = new URL(request.url).searchParams;
+      if (!params.get("jql")?.includes("summary ~")) return original(request);
+      const startAt = Number(params.get("startAt"));
+      pages.push(startAt);
+      return Promise.resolve(
+        response({ startAt, maxResults: 1, total, issues: [stored(startAt, "Item a (copy)")] }),
+      );
+    });
+    const result = await runItem(jira, draft([item("a")]), 0);
+    expect(pages).toHaveLength(10);
+    expect(result).toMatchObject(total === 10 ? { ok: true } : { ok: false, reason: "bounds-exceeded" });
+    expect(writes(jira)).toBe(total === 10 ? 1 : 0);
+  });
 
   it("finds the exact match on a later page instead of creating a duplicate", async () => {
     const near = nearMatches(JIRA_DRAFT_SEARCH_PAGE_SIZE + 5);

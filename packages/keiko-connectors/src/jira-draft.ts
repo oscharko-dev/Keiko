@@ -617,10 +617,9 @@ function searchCandidates(
   label: string | undefined,
   includeLabels = false,
 ): Promise<Candidates> {
-  const fields = ["summary", "description"];
+  const fields = ["summary", "description", item.parent?.fieldId ?? "parent"];
   if (label !== undefined || includeLabels) fields.push("labels");
   if (includeLabels) fields.push("issuelinks");
-  if (item.parent !== undefined) fields.push(item.parent.fieldId);
   return collectCandidates(
     request,
     new URLSearchParams({
@@ -643,10 +642,8 @@ function sameIssueScope(
   parentKey: string | undefined,
 ): boolean {
   if (normalizedSummary(fields) !== normalizedSummary(item.fields)) return false;
-  return (
-    item.parent === undefined ||
-    (parentKey !== undefined && issueKeyOf(fields[item.parent.fieldId]) === parentKey)
-  );
+  if (item.parent === undefined) return fields.parent === undefined || fields.parent === null;
+  return parentKey !== undefined && issueKeyOf(fields[item.parent.fieldId]) === parentKey;
 }
 interface FoundIssue {
   readonly key: string;
@@ -723,7 +720,7 @@ function consistentPage(
   size: number,
   total: number | null,
 ): boolean {
-  if (served > size) return false;
+  if (served > Math.min(size, JIRA_DRAFT_SEARCH_PAGE_SIZE)) return false;
   if (total === null) return true;
   // A page that ends before the total is reached must have served something, or the search stalls.
   return startAt + served <= total && (served > 0 || startAt >= total);
@@ -766,6 +763,7 @@ async function collectCandidates(
   startAt: number,
   collected: readonly Candidate[],
   expectedTotal?: number | null,
+  pageNumber = 1,
 ): Promise<Candidates> {
   const params = new URLSearchParams(base);
   params.set("startAt", String(startAt));
@@ -781,9 +779,12 @@ async function collectCandidates(
   const all = [...collected, ...candidates];
   const next = nextPageStart(page, startAt, issues.length);
   if (next === undefined) return { ok: true, candidates: all };
-  if (next >= JIRA_DRAFT_SEARCH_PAGES_MAX * JIRA_DRAFT_SEARCH_PAGE_SIZE)
+  if (
+    pageNumber >= JIRA_DRAFT_SEARCH_PAGES_MAX ||
+    next >= JIRA_DRAFT_SEARCH_PAGES_MAX * JIRA_DRAFT_SEARCH_PAGE_SIZE
+  )
     return refusedSearch("bounds-exceeded");
-  return collectCandidates(request, base, next, all, page.total);
+  return collectCandidates(request, base, next, all, page.total, pageNumber + 1);
 }
 
 // Merging twins would create one issue where the draft asked for two, and a rerun could not tell
@@ -833,6 +834,7 @@ function differentLegacyWork(
 ): boolean {
   const { fields } = candidate;
   if (normalizedSummary(fields) !== normalizedSummary(item.fields)) return false;
+  if (item.parent === undefined && isSafeAtlassianIdentifier(issueKeyOf(fields.parent))) return true;
   if (item.parent !== undefined) {
     const parent = issueKeyOf(fields[item.parent.fieldId]);
     if (parent === undefined || parentKey === undefined) return false;
