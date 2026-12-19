@@ -9,16 +9,30 @@ import ts from "typescript";
 const root = import.meta.dirname;
 const revision = "6d0c959fa16d2d362bb8a5b116bd472e611e072e";
 const current = process.argv.includes("--working-tree");
+/** @type {{ resolveHostExecutable(command: string): string }} */
+const host = await import(
+  new globalThis.URL("../scripts/lib/host-executable.mjs", import.meta.url).href
+);
+// Resolve git once to a trusted absolute path instead of searching PATH on every call.
+const git = host.resolveHostExecutable("git");
 /** @param {string} path */
 function original(path) {
-  return execFileSync("git", ["show", revision + ":" + path], {
+  return execFileSync(git, ["show", revision + ":" + path], {
     cwd: join(root, ".."),
     encoding: "utf8",
   });
 }
+// Files added to a manifest after the audit revision have no snapshot yet; --working-tree reads them.
+const audited = new Set(
+  execFileSync(git, ["ls-tree", "-r", "--name-only", revision, "--", "packages"], {
+    encoding: "utf8",
+    cwd: join(root, ".."),
+    maxBuffer: 64 * 1024 * 1024,
+  }).split("\n"),
+);
 const selectors = new Set();
 const properties = new Set();
-const sheets = execFileSync("git", ["ls-tree", "--name-only", revision + ":design-system"], {
+const sheets = execFileSync(git, ["ls-tree", "--name-only", revision + ":design-system"], {
   encoding: "utf8",
   cwd: join(root, ".."),
 });
@@ -48,10 +62,9 @@ function styles(source, offset = 0) {
     rule.each((node) => {
       if (node.type !== "decl") return;
       const value = compact(node.value);
-      if (
-        /#[\da-f]{3,8}\b|\b(?:oklch|rgba?|hsla?|color-mix)\(|\d(?:px|r?em|ms|s|pt)\b/iu.test(value)
-      )
-        literals.push(node.prop + "=" + value);
+      const colour = /#[\da-f]{3,8}\b|\b(?:oklch|rgba?|hsla?|color-mix)\(/iu.test(value);
+      const unit = /\d(?:px|r?em|ms|s|pt)\b/iu.test(value);
+      if (colour || unit) literals.push(node.prop + "=" + value);
     });
     const kind = matched ? " shared " : " local ";
     const values = literals.length ? "  | " + literals.join(" · ") : "";
@@ -146,7 +159,8 @@ for (const name of readdirSync(join(root, "surfaces")).filter((file) => file.end
   );
   if (!files.length || files.some((path) => path.includes("..")))
     throw new Error("Invalid manifest " + name);
-  const entries = files.map(entry).filter(Boolean);
+  const indexed = current ? files : files.filter((path) => audited.has(path));
+  const entries = indexed.map(entry).filter(Boolean);
   const header =
     "Source index · " +
     revision.slice(0, 9) +
@@ -157,6 +171,14 @@ for (const name of readdirSync(join(root, "surfaces")).filter((file) => file.end
   const matches = expected === header + entries.join("\n\n") + "\n";
   if (!matches) process.exitCode = 1;
   process.stdout.write(
-    area + (matches ? " matches" : " changed") + " (" + files.length + " files)\n",
+    area +
+      (matches ? " matches" : " changed") +
+      " (" +
+      indexed.length +
+      " files" +
+      (indexed.length < files.length
+        ? ", " + (files.length - indexed.length) + " added since"
+        : "") +
+      ")\n",
   );
 }

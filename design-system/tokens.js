@@ -7,6 +7,12 @@
   );
   const search = get("#search-tokens", window.HTMLInputElement);
   const availability = get("#availability", window.HTMLSelectElement);
+  /** @param {Element} token */
+  function availabilityOf(token) {
+    if (token.hasAttribute("data-reference-only")) return "reference";
+    if (token.hasAttribute("data-component-only")) return "component";
+    return "product";
+  }
   function filter() {
     const query = search.value.trim().toLowerCase();
     let matches = 0;
@@ -16,11 +22,7 @@
       );
       let count = 0;
       for (const token of group.querySelectorAll("code")) {
-        const source = token.hasAttribute("data-reference-only")
-          ? "reference"
-          : token.hasAttribute("data-component-only")
-            ? "component"
-            : "product";
+        const source = availabilityOf(token);
         token.hidden =
           (availability.value !== "all" && availability.value !== source) ||
           (!entire && !token.textContent.includes(query));
