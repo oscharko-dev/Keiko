@@ -534,7 +534,27 @@ describe("AddDocuments — a broad folder asks once with its file count", () => 
     ).toBeNull();
   });
 
-  it("says “more than” when the count was capped", async () => {
+  it("drops the open question once the typed path changes", async () => {
+    useHost({ supported: false, modes: [] });
+    const { connectImpl, onAdded } = renderAdd();
+    connectImpl.mockResolvedValueOnce(BROAD);
+    const user = userEvent.setup();
+    await user.click(await addButton());
+    const input = await screen.findByLabelText(/folder or file/i);
+    await user.type(input, "/Users/olli/Desktop");
+    await user.click(screen.getByRole("button", { name: t("localKnowledge.add.manual.add") }));
+    const title = t("localKnowledge.add.broad.title.location", { folder: "Desktop" });
+    expect(await screen.findByRole("region", { name: title })).toBeVisible();
+
+    await user.type(input, "/Kunde");
+    await user.type(input, "{Backspace>6/}");
+
+    expect(screen.queryByRole("region", { name: title })).toBeNull();
+    expect(input).toHaveFocus();
+    expect(onAdded).not.toHaveBeenCalled();
+  });
+
+  it("says “at least” when the count was capped", async () => {
     const { connectImpl } = renderAdd();
     connectImpl.mockResolvedValueOnce({
       confirmationRequired: { reason: "file-count", fileCount: 500, capped: true },

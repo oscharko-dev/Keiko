@@ -505,9 +505,12 @@ function ManualPathRow({
           disabled={state.busy}
           placeholder={t("localKnowledge.add.manual.placeholder")}
           autoComplete="off"
-          onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-            state.setRootPath(event.target.value)
-          }
+          onChange={(event: ChangeEvent<HTMLInputElement>): void => {
+            // A new entry drops an open broad-folder question: it belonged to the earlier pick,
+            // and going back to that path asks again with a fresh count.
+            state.setPending(null);
+            state.setRootPath(event.target.value);
+          }}
           onKeyDown={(event): void => {
             if (event.key === "Enter") submit();
           }}

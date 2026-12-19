@@ -119,7 +119,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.add.broad.text.exact":
     "With all its subfolders that is {count} files. Should the whole folder go into this pod? For a few documents, choose a smaller folder or single files instead.",
   "localKnowledge.add.broad.text.more":
-    "With all its subfolders that is more than {count} files. Should the whole folder go into this pod? For a few documents, choose a smaller folder or single files instead.",
+    "With all its subfolders that is at least {count} files. Should the whole folder go into this pod? For a few documents, choose a smaller folder or single files instead.",
   "localKnowledge.add.broad.text.unknown":
     "This folder is too large to count its files quickly. Should the whole folder go into this pod? For a few documents, choose a smaller folder or single files instead.",
   "localKnowledge.add.broad.confirm": "Add this folder",

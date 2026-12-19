@@ -253,7 +253,7 @@ describe("SourceRebindControl", () => {
         rebindImpl={rebindImpl}
       />,
     );
-    await user.click(screen.getByRole("button", { name: /rebind/i }));
+    await user.click(screen.getByRole("button", { name: "Choose folder again" }));
     const input = screen.getByLabelText(/replacement folder root/i);
     await user.clear(input);
     await user.type(input, "/Users/olli/Desktop");
@@ -289,7 +289,7 @@ describe("SourceRebindControl", () => {
         rebindImpl={rebindImpl}
       />,
     );
-    await user.click(screen.getByRole("button", { name: /rebind/i }));
+    await user.click(screen.getByRole("button", { name: "Choose folder again" }));
     const input = screen.getByLabelText(/replacement folder root/i);
     await user.clear(input);
     await user.type(input, "/srv/export");

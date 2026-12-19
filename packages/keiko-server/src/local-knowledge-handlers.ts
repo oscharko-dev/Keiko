@@ -3669,13 +3669,23 @@ function assertFilesScopeSizeLimits(root: string, files: readonly string[]): voi
 // native dialog exists) becomes the same single-file scope the native Files… dialog produces, so
 // every guard below (denied paths, size ceiling, dedup) and the source's name treat both alike.
 // Anything else, including a path that does not exist, is left to the guard to refuse.
+function isRegularFileWithoutLink(path: string): boolean {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false })?.isFile() === true;
+  } catch {
+    // An unreadable path is no file this request may read; the source guard refuses it.
+    return false;
+  }
+}
+
 export function typedFileAsFilesScope(scope: KnowledgeSourceScope): KnowledgeSourceScope {
   if (scope.kind !== "folder") return scope;
   if (scope.includeGlobs !== undefined || scope.excludeGlobs !== undefined) return scope;
   // A missing or unreadable path stays a folder scope, and the guard refuses it with its own words.
   // lstat: a link is never taken for a file here, so it cannot point past the denied paths. A path
-  // that vanished meanwhile reads as missing, never as an unhandled error.
-  if (lstatSync(scope.rootPath, { throwIfNoEntry: false })?.isFile() !== true) return scope;
+  // that vanished meanwhile reads as missing, never as an unhandled error; a path the process may
+  // not look at (EACCES) stays a folder scope too, so the guard answers it as invalid input.
+  if (!isRegularFileWithoutLink(scope.rootPath)) return scope;
   return { kind: "files", rootPath: dirname(scope.rootPath), files: [basename(scope.rootPath)] };
 }
 

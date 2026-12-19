@@ -28,7 +28,7 @@ permissions: {}
 # completion this workflow skips (a pull request, another branch, or a run that did not succeed)
 # gets a group of its own, so its skipped run never displaces a pending analysis.
 concurrency:
-  group: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'dev' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && 'sonar-dev-analysis' || format('sonar-dev-analysis-ignored-{0}', github.run_id) }}
+  group: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'dev' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_sha == github.sha && 'sonar-dev-analysis' || format('sonar-dev-analysis-ignored-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
