@@ -152,13 +152,15 @@ export async function publishCoverage(verdict) {
     }
     await appendFile(outputPath, `${outputs.join("\n")}\n`, "utf8");
   }
-  console.log(
-    verdict.reusable
-      ? `coverage of run ${String(verdict.runId)} is reused for the identical tree`
-      : verdict.remainder !== undefined
-        ? `scoped run ${String(verdict.runId)} supplies measured tests; only omitted tests run`
-        : `coverage suites run: ${String(verdict.reason)}`,
-  );
+  if (verdict.reusable) {
+    console.log(`coverage of run ${String(verdict.runId)} is reused for the identical tree`);
+  } else if (verdict.remainder !== undefined) {
+    console.log(
+      `scoped run ${String(verdict.runId)} supplies measured tests; only omitted tests run`,
+    );
+  } else {
+    console.log(`coverage suites run: ${String(verdict.reason)}`);
+  }
 }
 
 const invokedDirectly =

@@ -1,4 +1,5 @@
 import { matchesGlob } from "node:path";
+import { compareStrings } from "./compare-strings.mjs";
 
 // The workspace graph comes from the immutable base checkout. Manifest and other
 // tooling changes cannot narrow the scope of the run that introduces them.
@@ -80,7 +81,7 @@ export function selectPackages(graph, paths) {
   for (const directory of selected) {
     for (const consumer of graph.get(directory)) selected.add(consumer);
   }
-  return [...selected].sort();
+  return [...selected].sort(compareStrings);
 }
 
 /** The empty environment value is the full plan, including on an older base. */
@@ -140,5 +141,5 @@ export function skippedTestPaths(paths, selected) {
         fullGlobs.some((glob) => matchesGlob(path, glob)) &&
         !selectedGlobs.some((glob) => matchesGlob(path, glob)),
     )
-    .sort();
+    .sort(compareStrings);
 }

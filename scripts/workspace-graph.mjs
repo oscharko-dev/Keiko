@@ -86,20 +86,12 @@ export async function collectWorkspacePackages(root, { includeDevDependencies = 
   const repoRootReal = await realpath(repoRoot);
   const rootManifest = await readJson(join(repoRoot, "package.json"));
   const workspacePatterns = normalizeWorkspaces(rootManifest);
-  const packageDirs = new Set();
-  for (const pattern of workspacePatterns) {
-    for (const dir of await expandWorkspacePattern(repoRoot, pattern)) {
-      packageDirs.add(dir);
-    }
-  }
-
-  const packages = [];
-  for (const dir of [...packageDirs].sort((a, b) => a.localeCompare(b))) {
-    const pkg = await readWorkspacePackage(repoRootReal, dir, includeDevDependencies);
-    if (pkg) {
-      packages.push(pkg);
-    }
-  }
-
-  return packages;
+  const expanded = await Promise.all(
+    workspacePatterns.map((pattern) => expandWorkspacePattern(repoRoot, pattern)),
+  );
+  const packageDirs = [...new Set(expanded.flat())].sort((a, b) => a.localeCompare(b));
+  const packages = await Promise.all(
+    packageDirs.map((dir) => readWorkspacePackage(repoRootReal, dir, includeDevDependencies)),
+  );
+  return packages.filter((pkg) => pkg !== null);
 }
