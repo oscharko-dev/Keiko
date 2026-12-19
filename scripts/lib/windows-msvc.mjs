@@ -1,8 +1,5 @@
-// Script-owned MSVC toolchain resolution (#3072/#3075/#3084). The ONE home of the vswhere →
-// vcvars64 import that every Windows native compile in this repository resolves through:
-// the portable launcher, both runtime helpers and the runtime attestation. The approved runtime
-// helpers import their exact toolchain, including when a Developer Command Prompt is already
-// active. No workflow step persists this environment.
+// The launcher, setup bootstrap, runtime helpers and attestation share the admitted Windows
+// toolchain. Import its exact environment even when a Developer Command Prompt is active.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, win32 } from "node:path";
@@ -28,30 +25,6 @@ function vswherePath(baseEnv) {
     );
   }
   return vswhere;
-}
-
-function locateVisualStudioInstallation(baseEnv) {
-  const located = spawnSync(
-    vswherePath(baseEnv),
-    [
-      "-latest",
-      "-products",
-      "*",
-      "-requires",
-      VC_COMPONENT,
-      "-property",
-      "installationPath",
-      // Explicit UTF-8 output: without it vswhere emits the console code page, corrupting a
-      // non-ASCII installation path before it ever reaches vcvars.
-      "-utf8",
-    ],
-    { encoding: "utf8" },
-  );
-  const installationPath = located.stdout?.trim().split(/\r?\n/u)[0] ?? "";
-  if (located.status !== 0 || installationPath === "") {
-    throw new Error("MSVC toolchain not found: Visual Studio C++ Build Tools are not installed");
-  }
-  return installationPath;
 }
 
 function locateRuntimeVisualStudios(baseEnv) {
@@ -80,9 +53,8 @@ function locateRuntimeVisualStudios(baseEnv) {
 }
 
 function importVcvarsEnvironment(baseEnv, installationPath, runtimeArgs) {
-  const file = runtimeArgs === undefined ? "vcvars64.bat" : "vcvarsall.bat";
-  const vcvars = join(installationPath, "VC", "Auxiliary", "Build", file);
-  const argumentsText = runtimeArgs === undefined ? "" : ` ${runtimeArgs.join(" ")}`;
+  const vcvars = join(installationPath, "VC", "Auxiliary", "Build", "vcvarsall.bat");
+  const argumentsText = runtimeArgs.join(" ");
   // IDX55 follow-up (PR #3355 review): this used to read SystemRoot/WINDIR raw and join it onto
   // System32/cmd.exe unvalidated — the exact banned pattern trusted-system-root-usage.test.mjs
   // exists to catch, missed there only because that pin scans packages/*/src, not scripts/. Route
@@ -92,17 +64,17 @@ function importVcvarsEnvironment(baseEnv, installationPath, runtimeArgs) {
     resolveWindowsSystemBinary("cmd.exe", baseEnv),
     // chcp 65001 before `set`: cmd's internal commands emit the OEM code page into a pipe,
     // which corrupts non-ASCII PATH/INCLUDE/LIB values under the UTF-8 decode below.
-    ["/d", "/s", "/c", `""${vcvars}"${argumentsText} >nul && chcp 65001 >nul && set"`],
+    ["/d", "/s", "/c", `""${vcvars}" ${argumentsText} >nul && chcp 65001 >nul && set"`],
     // env: baseEnv, not the implicit process.env — the dump must extend exactly the
     // environment the caller handed in, or the import silently mixes two trust inputs.
     {
       encoding: "utf8",
       windowsVerbatimArguments: true,
       env: baseEnv,
-      ...(runtimeArgs === undefined ? {} : { timeout: TOOL_QUERY_TIMEOUT_MS }),
+      timeout: TOOL_QUERY_TIMEOUT_MS,
     },
   );
-  if (dump.status !== 0) throw new Error(`MSVC environment initialization failed (${file})`);
+  if (dump.status !== 0) throw new Error("MSVC environment initialization failed (vcvarsall.bat)");
   const resolved = { ...baseEnv };
   for (const line of dump.stdout.split(/\r?\n/u)) {
     const separator = line.indexOf("=");
@@ -128,20 +100,6 @@ function importVcvarsEnvironment(baseEnv, installationPath, runtimeArgs) {
     canonical[canonicalKeys.get(key.toUpperCase()) ?? key] = value;
   }
   return canonical;
-}
-
-/**
- * The complete MSVC environment for a Windows native compile: a Developer Command Prompt
- * environment (INCLUDE and LIB present) is used as-is, anything else is imported through
- * vswhere → vcvars64. Throws when no toolchain exists or the import stays incomplete.
- */
-export function resolveWindowsMsvcEnv(baseEnv = process.env) {
-  if (baseEnv.INCLUDE !== undefined && baseEnv.LIB !== undefined) return baseEnv;
-  const resolved = importVcvarsEnvironment(baseEnv, locateVisualStudioInstallation(baseEnv));
-  if (resolved.INCLUDE === undefined || resolved.LIB === undefined) {
-    throw new Error("MSVC environment initialization did not define INCLUDE and LIB");
-  }
-  return resolved;
 }
 
 const PREVIOUS_VCVARS = new Set([
@@ -235,6 +193,17 @@ function usesRuntimeSdk(env, version) {
 
 function windowsPathIdentity(path) {
   return withoutTrailingSeparators(win32.normalize(path)).toLowerCase();
+}
+
+export function assertWindowsRuntimeResourceCompiler(env, compiler) {
+  const sdkRoot = env.WindowsSdkDir ?? "";
+  const expected = win32.join(sdkRoot, "bin", runtimeToolchain.windowsSdk.version, "x64", "rc.exe");
+  if (
+    !win32.isAbsolute(sdkRoot) ||
+    windowsPathIdentity(compiler) !== windowsPathIdentity(expected)
+  ) {
+    throw new Error("The resource compiler is outside the approved Windows SDK.");
+  }
 }
 
 function verifyRuntimeTool(env, name, args, expectedVersion) {

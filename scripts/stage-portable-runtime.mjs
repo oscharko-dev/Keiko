@@ -45,7 +45,8 @@ import {
   writeZipArchiveFromDirectory,
 } from "./lib/zip-archive.mjs";
 import {
-  resolveWindowsMsvcEnv as resolveWindowsMsvcEnvironment,
+  assertWindowsRuntimeResourceCompiler,
+  resolveWindowsRuntimeMsvcEnv,
   windowsToolFromPath as windowsMsvcToolFromPath,
 } from "./lib/windows-msvc.mjs";
 import {
@@ -2236,12 +2237,11 @@ function compileLinuxLauncher(target, destination) {
   ]);
 }
 
-// MSVC toolchain resolution lives in scripts/lib/windows-msvc.mjs — the ONE home shared with
-// the secure-workspace-read, runtime-supervisor, and runtime-attestation builders (#3084).
-// These wrappers keep this script's fail-closed exit semantics and its public surface.
-export function resolveWindowsMsvcEnv(baseEnv = process.env) {
+// The launcher uses the same admitted toolchain as the runtime helpers. Keep staging's
+// bounded diagnostic and exit behavior when the toolchain is unavailable.
+function resolveLauncherMsvcEnv() {
   try {
-    return resolveWindowsMsvcEnvironment(baseEnv);
+    return resolveWindowsRuntimeMsvcEnv();
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));
   }
@@ -2257,18 +2257,18 @@ function windowsToolFromPath(envPath, tool) {
 
 function compileWindowsLauncher(target, destination, generationId) {
   requireWindowsLauncherIconSource();
-  const env = resolveWindowsMsvcEnv();
+  const env = resolveLauncherMsvcEnv();
+  const resourceCompiler = windowsToolFromPath(env.PATH, "rc.exe");
+  assertWindowsRuntimeResourceCompiler(env, resourceCompiler);
   const tempRoot = mkdtempSync(join(tmpdir(), "keiko-windows-launcher-resource-"));
   try {
     const resourcePath = join(tempRoot, "keiko-portable-launcher.res");
     // /Fo keeps the intermediate object out of the checkout (same fix as compileSetupBootstrap in
     // build-windows-portable-setup.mjs, review 3887051433).
     const objectPath = join(tempRoot, "keiko-portable-launcher.obj");
-    run(
-      windowsToolFromPath(env.PATH, "rc.exe"),
-      ["/nologo", `/fo${resourcePath}`, windowsLauncherResourceSource()],
-      { env },
-    );
+    run(resourceCompiler, ["/nologo", `/fo${resourcePath}`, windowsLauncherResourceSource()], {
+      env,
+    });
     run(
       windowsToolFromPath(env.PATH, "cl.exe"),
       [
