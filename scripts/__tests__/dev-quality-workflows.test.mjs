@@ -519,6 +519,12 @@ describe("dev quality workflows", () => {
     );
   });
 
+  it("keeps the reviewed dev analysis trigger anchored when CI cache lines move", () => {
+    const config = parse(readFileSync(resolve(root, ".github/zizmor.yml"), "utf8"));
+    const line = sonarDev.split(/\r?\n/u).findIndex((text) => text.trimEnd() === "on:") + 1;
+    expect(config.rules["dangerous-triggers"].ignore).toContain(`sonar-dev-analysis.yml:${line}`);
+  });
+
   // #4812 (owner decision 2026-12-17): the whole-project analysis of dev is a signal, not a release
   // gate. It runs after a green CI run of a dev push or dispatch, on the head that run proved and
   // the coverage it merged, so neither the `ci` aggregate nor release-advance waits for it.
