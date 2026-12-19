@@ -1043,6 +1043,15 @@ describe("npm runtime admission failure evidence", () => {
 });
 
 describe("native npm runtime qualification", () => {
+  it("coalesces revisions of the same direct PR without cancelling active or separate runs", () => {
+    const current = parse(pullRequestWorkflow);
+    expect(current.concurrency).toMatchObject({
+      "cancel-in-progress": false,
+      group: `\${{ github.event_name == 'pull_request' && startsWith(github.workflow_ref, format('{0}/.github/workflows/coding-workbench-customer-shape.yml@', github.repository)) && format('coding-workbench-customer-shape-pr-{0}', github.event.pull_request.number) || format('coding-workbench-customer-shape-run-{0}-{1}', github.run_id, github.run_attempt) }}`,
+    });
+    expect(current.concurrency.queue ?? "single").toBe("single");
+  });
+
   it("requires the reusable three-target qualification before exposing publication credentials", () => {
     const release = parse(workflow);
     expect(release.jobs["qualify-npm-runtime"]).toMatchObject({

@@ -43,6 +43,17 @@ on:
         type: string
         required: true
 
+
+# Keep the running PR qualification as evidence and replace only its pending revision.
+# Reusable calls inherit the caller's event and workflow ref, so their runs use an independent key.
+concurrency:
+  group: >-
+    ${{ github.event_name == 'pull_request' &&
+    startsWith(github.workflow_ref, format('{0}/.github/workflows/coding-workbench-customer-shape.yml@', github.repository)) &&
+    format('coding-workbench-customer-shape-pr-{0}', github.event.pull_request.number) ||
+    format('coding-workbench-customer-shape-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: false
+
 permissions: {}
 
 jobs:
