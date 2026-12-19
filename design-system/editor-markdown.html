@@ -27,27 +27,42 @@
       /* view switch (top-right of the markdown editor) */
       .vsw {
         display: inline-flex;
-        gap: 2px;
+        gap: var(--space-3);
         background: var(--inset);
         border: 1px solid var(--line-soft);
         border-radius: 8px;
-        padding: 3px;
+        padding: var(--space-3);
       }
       .vsw button {
+        position: relative;
         display: grid;
         place-items: center;
         width: 30px;
         height: 26px;
-        border: 0;
-        border-radius: 6px;
+        border: var(--stroke) solid transparent;
+        border-radius: var(--radius-control);
         background: transparent;
         color: var(--fg-faint);
         cursor: pointer;
+      }
+      @media (any-pointer: coarse) {
+        .ds .main .vsw button {
+          min-width: var(--target-touch);
+          min-height: var(--target-touch);
+        }
+      }
+      @media (forced-colors: active) {
+        .vsw button[aria-pressed="true"] {
+          border: var(--space-1) solid ButtonText;
+          border-radius: 0;
+        }
       }
       .vsw button:hover {
         color: var(--fg);
       }
       .vsw button[aria-pressed="true"] {
+        border-color: currentColor;
+        text-decoration: underline;
         background: var(--card);
         color: var(--accent-text);
         box-shadow: 0 1px 0 0 rgba(0, 0, 0, 0.18);
@@ -57,6 +72,7 @@
       .mdframe .mdbody {
         display: flex;
         min-height: 380px;
+        flex-wrap: wrap;
         background: var(--ed-bg);
       }
       .mdframe .mdcode,
@@ -65,7 +81,7 @@
         min-width: 0;
       }
       .mdframe[data-view="code"] .mdcode {
-        display: flex;
+        display: grid;
         flex: 1;
       }
       .mdframe[data-view="preview"] .mdrender {
@@ -73,13 +89,13 @@
         flex: 1;
       }
       .mdframe[data-view="split"] .mdcode {
-        display: flex;
-        flex: 1;
+        display: grid;
+        flex: 1 1 min(100%, 23rem);
         border-right: 1px solid var(--line);
       }
       .mdframe[data-view="split"] .mdrender {
         display: block;
-        flex: 1;
+        flex: 1 1 min(100%, 23rem);
       }
 
       /* markdown source tokens (code view) */
@@ -257,12 +273,8 @@
         <div class="ey">Guidelines · 15 · Editor</div>
         <h1>Markdown views</h1>
         <p class="lead">
-          Markdown is half the files in an agent repo — prompts, specs, AGENTS.md, docs. So a
-          <code style="font-family: var(--font-mono); color: var(--accent-text)">.md</code> file
-          opens with a three-way view switch: <b style="color: var(--fg)">Code</b> (raw source),
-          <b style="color: var(--fg)">Split</b> (source beside a live preview), and
-          <b style="color: var(--fg)">Preview</b> (the rendered document). One toggle, top-right,
-          that remembers your choice per file.
+          Use Code to edit Markdown, Preview to read the document and Split to compare the two. When
+          the pane narrows, place the source above the preview.
         </p>
       </header>
 
@@ -271,24 +283,39 @@
         <div class="sec-head">
           <div class="num">01 — THE VIEW SWITCH</div>
           <h2>One file, three views</h2>
-          <p>
-            The switch lives at the trailing edge of the editor toolbar — three segments, the active
-            one accent-marked. Click through them: the file below is live.
-          </p>
+          <p>Choose a view to read the same project note as Markdown or rendered text.</p>
         </div>
         <div class="ev-frame mdframe" id="mdDemo" data-view="split">
           <div class="ev-tabs">
-            <div class="ev-tab on"><span class="ev-ft md">MD</span>epic-1319-prompt.md</div>
+            <div class="ev-tab on"><span class="ev-ft md">MD</span>review.md</div>
             <span class="grow"></span>
             <span style="display: flex; align-items: center; padding: 0 10px">
               <span class="vsw" role="group" aria-label="Markdown view">
-                <button type="button" data-view="code" aria-pressed="false" aria-label="Code">
+                <button
+                  type="button"
+                  data-view="code"
+                  aria-pressed="false"
+                  aria-label="Code"
+                  title="Code"
+                >
                   <span class="ico" data-licon="code" data-size="16"></span>
                 </button>
-                <button type="button" data-view="split" aria-pressed="true" aria-label="Split">
+                <button
+                  type="button"
+                  data-view="split"
+                  aria-pressed="true"
+                  aria-label="Split"
+                  title="Split"
+                >
                   <span class="ico" data-licon="split" data-size="16"></span>
                 </button>
-                <button type="button" data-view="preview" aria-pressed="false" aria-label="Preview">
+                <button
+                  type="button"
+                  data-view="preview"
+                  aria-pressed="false"
+                  aria-label="Preview"
+                  title="Preview"
+                >
                   <span class="ico" data-licon="eye" data-size="16"></span>
                 </button>
               </span>
@@ -306,50 +333,47 @@
                 ><span class="ev-gln">13</span><span class="ev-gln">14</span>
               </div>
               <div class="ev-lines">
-                <span class="ev-line"><span class="mdh"># Ship Epic #1319 autonomously</span></span
-                ><span class="ev-line"> </span
-                ><span class="ev-line"><span class="mdh">## Task</span></span
-                ><span class="ev-line"> </span
-                ><span class="ev-line"
-                  >Resolve GitHub Epic <span class="mdc">`#1319`</span> end-to-end from</span
-                ><span class="ev-line"
-                  ><span class="mdc">`origin/release/0.2.0`</span> to a green PR.</span
-                ><span class="ev-line"> </span
-                ><span class="ev-line"><span class="mdh">## Role</span></span
-                ><span class="ev-line"> </span
-                ><span class="ev-line"
-                  >You are the <span class="mdb">**coordinator**</span> for the agent</span
-                ><span class="ev-line">cluster. Prefer these sources:</span
-                ><span class="ev-line"> </span
-                ><span class="ev-line"
-                  ><span class="mdm">-</span> read <span class="mdc">`.claude/agents/`</span></span
-                ><span class="ev-line"
-                  ><span class="mdm">-</span> repository
-                  <span class="mdl">[epic templates](./epics)</span></span
+                <span class="ev-line"><span class="mdh"># Release review</span></span>
+                <span class="ev-line"></span>
+                <span class="ev-line"><span class="mdh">## Scope</span></span>
+                <span class="ev-line"></span>
+                <span class="ev-line"
+                  >Review the changes in <span class="mdc">`client.ts`</span></span
+                >
+                <span class="ev-line">before approving a release.</span>
+                <span class="ev-line"></span>
+                <span class="ev-line"><span class="mdh">## Checks</span></span>
+                <span class="ev-line"></span>
+                <span class="ev-line"
+                  >Start with the <span class="mdb">**latest commit**</span></span
+                >
+                <span class="ev-line">and its test results.</span>
+                <span class="ev-line"></span>
+                <span class="ev-line"
+                  ><span class="mdm">-</span> Read the
+                  <span class="mdl">[diff](workspace.html#review)</span></span
+                >
+                <span class="ev-line"
+                  ><span class="mdm">-</span> Check the
+                  <span class="mdl">[output](workspace.html#terminal)</span></span
                 >
               </div>
             </div>
             <div class="mdr mdrender">
-              <div class="h1">Ship Epic #1319 autonomously</div>
-              <div class="h2">Task</div>
-              <p>
-                Resolve GitHub Epic <code>#1319</code> end-to-end from
-                <code>origin/release/0.2.0</code> to a green PR.
-              </p>
-              <div class="h2">Role</div>
-              <p>
-                You are the <strong>coordinator</strong> for the agent cluster. Prefer these
-                sources:
-              </p>
+              <div class="h1">Release review</div>
+              <div class="h2">Scope</div>
+              <p>Review the changes in <code>client.ts</code> before approving a release.</p>
+              <div class="h2">Checks</div>
+              <p>Start with the <strong>latest commit</strong> and its test results.</p>
               <ul>
-                <li>read <code>.claude/agents/</code></li>
-                <li>repository <a href="#">epic templates</a></li>
+                <li>Read the <a href="workspace.html#review">diff</a></li>
+                <li>Check the <a href="workspace.html#terminal">output</a></li>
               </ul>
             </div>
           </div>
           <div class="ev-status">
             <span class="br"
-              ><span class="ico" data-licon="branch" data-size="13"></span>release/0.2.0</span
+              ><span class="ico" data-licon="branch" data-size="13"></span>docs/review</span
             >
             <span class="sp"></span>
             <span class="it">Markdown</span>
@@ -358,9 +382,8 @@
           </div>
         </div>
         <p class="muted-cap" style="margin-top: 14px">
-          The switch is the same segmented grammar as the rest of the system — active segment on
-          <code>--card</code> with an accent glyph. View choice persists per file, so a spec you
-          always read rendered reopens rendered.
+          Keep the selected view visible without colour. In the product, remember the view for each
+          file.
         </p>
       </section>
 
@@ -449,9 +472,8 @@
           <div class="num">03 — SPLIT VIEW</div>
           <h2>Source beside preview</h2>
           <p>
-            The working view for writing: edit on the left, watch it render on the right. Scrolling
-            is synced by source position, and a thin divider — the same accent group-edge as a code
-            split — marks the seam.
+            Keep source and preview in the same reading order. Align scrolling by source position.
+            Keep the active pane visibly marked.
           </p>
         </div>
         <div class="ev-frame mdframe" data-view="split">
@@ -514,21 +536,20 @@
               <p>Run <code>npm test</code> before every PR.</p>
               <ul class="task">
                 <li>
-                  <span class="ck on"
+                  <span class="ck on" role="img" aria-label="Completed"
                     ><span class="ico" data-licon="check" data-size="11"></span
                   ></span>
                   typecheck passes
                 </li>
-                <li><span class="ck"></span> coverage &gt; 80%</li>
-                <li><span class="ck"></span> changelog updated</li>
+                <li><span class="ck" role="img" aria-label="Open"></span> coverage &gt; 80%</li>
+                <li><span class="ck" role="img" aria-label="Open"></span> changelog updated</li>
               </ul>
             </div>
           </div>
         </div>
         <p class="muted-cap" style="margin-top: 14px">
-          Task-list checkboxes render as real, tickable controls (the one accent moment in the
-          preview). GitHub-flavoured extras — tables, task lists, fenced code — all render; the
-          source stays the source of truth.
+          This preview is read only. The check marks reflect the task list in the source. Edit the
+          Markdown to change a task.
         </p>
       </section>
 
@@ -545,7 +566,7 @@
         </div>
         <div class="ev-frame">
           <div class="ev-tabs">
-            <div class="ev-tab on"><span class="ev-ft md">MD</span>epic-1319-prompt.md</div>
+            <div class="ev-tab on"><span class="ev-ft md">MD</span>review.md</div>
             <span class="grow"></span
             ><span style="display: flex; align-items: center; padding: 0 10px"
               ><span class="vsw"
@@ -557,47 +578,43 @@
                   <span class="ico" data-licon="eye" data-size="16"></span></button></span
             ></span>
           </div>
-          <div class="mdr" style="max-height: 440px">
-            <div class="h1">Create an agent team to ship Epic #1319</div>
-            <div class="h2">Task</div>
-            <p>
-              Resolve GitHub Epic <code>#1319</code> end-to-end from the current state of
-              <code>origin/release/0.2.0</code> to a green PR targeting <code>release/0.2.0</code>.
-            </p>
-            <div class="h2">Role</div>
-            <p>
-              You are the <strong>coordinator</strong> for the project-scoped Claude agent cluster.
-              Before delegating, read the repository's active agent instructions:
-            </p>
+          <div
+            class="mdr"
+            tabindex="0"
+            role="region"
+            aria-label="Rendered document"
+            style="max-height: 440px"
+          >
+            <div class="h1">Release review</div>
+            <div class="h2">Scope</div>
+            <p>Review the changes in <code>client.ts</code> before approving a release.</p>
+            <div class="h2">Checks</div>
+            <p>Start with the <strong>latest commit</strong> and its test results.</p>
             <ul>
-              <li><code>.claude/agents/</code> — team &amp; memory roots</li>
-              <li>repository epic templates</li>
-              <li>architecture decision records</li>
+              <li>Read the <a href="workspace.html#review">diff</a></li>
+              <li>Check the <a href="workspace.html#terminal">output</a></li>
             </ul>
-            <blockquote>
-              If the Epic scope is ambiguous or conflicts with governance, stop and report the
-              blocker. Do not invent product scope.
-            </blockquote>
-            <div class="h3">Definition of done</div>
+            <blockquote>Run the checks again if the code changes.</blockquote>
+            <div class="h3">Review status</div>
             <table>
               <thead>
                 <tr>
-                  <th>Gate</th>
-                  <th>State</th>
+                  <th scope="col">Check</th>
+                  <th scope="col">Result</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td>CI check <code>ci</code></td>
-                  <td>green on PR head</td>
+                  <td>Client tests</td>
+                  <td>2 passed</td>
                 </tr>
                 <tr>
-                  <td>Security / CSP gates</td>
-                  <td>≥ as strict as before</td>
+                  <td>Type check</td>
+                  <td>Passed</td>
                 </tr>
                 <tr>
-                  <td>Epic <code>#1319</code></td>
-                  <td>closed · completed</td>
+                  <td>Review</td>
+                  <td>Awaiting approval</td>
                 </tr>
               </tbody>
             </table>
@@ -686,10 +703,8 @@
         <div class="note" style="margin-top: 16px">
           <span class="tag" style="color: var(--accent-text)">One renderer</span>
           <div>
-            This spec is the single Markdown renderer for the whole product. The editor's Preview is
-            not a special case — it's the same component the
-            <a href="editor-agent.html" style="color: var(--accent-text)">agent</a> uses to show an
-            answer, rendered into the editor frame.
+            Use the same heading order, link styling and code treatments in the editor preview, Chat
+            answers and Coding Workbench summaries.
           </div>
         </div>
       </section>

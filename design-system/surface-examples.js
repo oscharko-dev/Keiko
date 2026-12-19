@@ -1,0 +1,46 @@
+/* Each preview owns its state. Keep the picker outside the changing result. */
+(() => {
+  "use strict";
+  const { get, feedback } = window.reference;
+  const template = get("#preview", window.HTMLTemplateElement);
+  /** @param {Element} figure */
+  function mount(figure) {
+    const heading = get("figcaption", window.HTMLElement, figure);
+    const title = heading.textContent.trim();
+    const result = get("[data-result]", window.HTMLDivElement, figure);
+    const parts = document.importNode(template.content, true);
+    const label = get("label", window.HTMLLabelElement, parts);
+    const picker = get("select", window.HTMLSelectElement, parts);
+    const status = get("output", window.HTMLOutputElement, parts);
+    const failure = get('[role="alert"]', window.HTMLDivElement, parts);
+    picker.setAttribute("aria-label", "Preview · " + title);
+    heading.append(label);
+    figure.append(parts);
+    function show() {
+      const state = picker.value;
+      const message = figure.getAttribute("data-" + state);
+      if (!message) throw new Error("Missing preview for " + title);
+      result.hidden = state === "empty";
+      for (const fragment of result.querySelectorAll("[data-states]")) {
+        fragment.toggleAttribute(
+          "hidden",
+          !fragment.getAttribute("data-states")?.split(" ").includes(state),
+        );
+      }
+      result.setAttribute("aria-busy", String(state === "loading"));
+      if (state === "failed") feedback(status, failure, message, "failed", "error");
+      else if (state === "ready") feedback(status, failure, message, "ok", "success");
+      else feedback(status, failure, message, "", state === "loading" ? "clock" : "info");
+    }
+    picker.addEventListener("change", show);
+    show();
+  }
+  document.querySelectorAll("figure[data-ready]").forEach(mount);
+  function openGuide() {
+    const target = document.getElementById(window.location.hash.slice(1));
+    if (target instanceof window.HTMLDetailsElement) target.open = true;
+  }
+  openGuide();
+  window.addEventListener("hashchange", openGuide);
+  window.addEventListener("pageshow", openGuide);
+})();

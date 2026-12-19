@@ -1,0 +1,73 @@
+Source index · 6d0c959fa · start
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/ClientDiagnosticsRoot.tsx
+components ClientDiagnosticsRoot
+
+packages/keiko-ui/src/app/components/desktop/AppBootPlaceholder.tsx
+components AppBootPlaceholder
+
+packages/keiko-ui/src/app/components/desktop/AppDataNotice.tsx
+components ChatAppDataNotice FilesAppDataNotice
+
+packages/keiko-ui/src/app/components/desktop/AppShellBoundary.module.css
+5 local .surface  | padding=24px · background=var(--bg, #12141a) · color=var(--fg, #e9ecf2)
+18 local .panel  | width=min(560px, 100%) · padding=24px · border=1px solid var(--border, #333a48) · border-radius=12px · background=var(--surface, #1a1d26)
+27 local .title  | margin=0 0 8px · font-size=18px
+33 local .body  | margin=0 0 8px
+38 local .hint  | margin=0 0 16px
+44 local .failure  | margin=0 0 16px
+49 local .actions  | gap=8px
+55 local .action  | padding=8px 14px · border=1px solid var(--border, #333a48) · border-radius=8px
+65 local .action:disabled
+outside base sheets --border
+
+packages/keiko-ui/src/app/components/desktop/AppShellBoundary.tsx
+components AppShellBoundary
+
+packages/keiko-ui/src/app/components/desktop/DynamicChunkLoadFailure.tsx
+components DynamicChunkLoadFailure
+
+packages/keiko-ui/src/app/components/desktop/LazyPairedBrowserBoundary.tsx
+components LazyPairedBrowserBoundary
+
+packages/keiko-ui/src/app/components/desktop/PairedBrowserBoundary.tsx
+components PairedBrowserBoundary
+
+packages/keiko-ui/src/app/components/desktop/ShellFailureNotices.tsx
+components ShellFailureNotices
+
+packages/keiko-ui/src/app/components/desktop/browser/BrowserApproval.module.css
+1 local .cmpNotice, .cmpPanel, .cmpDialog  | border=1px solid var(--border-default) · border-radius=12px · padding=16px
+10 local .cmpNotice, .cmpActions, .cmpHeading  | gap=12px
+19 local .cmpNotice  | margin=12px
+22 local .cmpCompactNotice
+31 local .cmpCompactMessage
+39 local .cmpNotice.cmpCompactNotice button  | padding=4px 8px
+48 local .cmpPanel p, .cmpDialog p
+52 local .cmpPanel h3, .cmpDialog h2
+56 local .cmpPanel ul
+60 local .cmpPanel li  | border-top=1px solid var(--border-default) · padding=12px 0
+64 local .cmpPanel button, .cmpNotice button, .cmpDialog button  | border=1px solid var(--border-default) · border-radius=6px · padding=8px 12px
+74 local .cmpPanel button:disabled, .cmpDialog button:disabled
+79 local .cmpPanel button:focus-visible, .cmpNotice button:focus-visible, .cmpDialog button:focus-visible, .cmpDialog input:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=2px
+86 local .cmpBackdrop  | background=rgb(0 0 0 / 35%) · padding=16px
+95 local .cmpDialog  | width=min(560px, 100%) · box-shadow=0 12px 48px rgb(0 0 0 / 20%)
+103 local .cmpCode  | font-size=24px · letter-spacing=0.2em · margin=12px 0
+109 local .cmpMetadata  | font-size=12px
+114 local .cmpRemember  | gap=8px · margin=16px 0
+
+packages/keiko-ui/src/app/components/desktop/browser/BrowserApprovalDialog.tsx
+components BrowserApprovalDialog ApprovalContent ApprovalRequest
+
+packages/keiko-ui/src/app/components/desktop/browser/BrowserApprovalNotice.tsx
+components BrowserApprovalNotice NoticeMessage BrowserApprovalBanner
+
+packages/keiko-ui/src/app/components/desktop/browser/BrowserApprovalSettings.tsx
+components BrowserApprovalSettings LocalRememberedConnection PendingRequest ApprovedBrowser
+
+packages/keiko-ui/src/app/components/desktop/install/InstallBanner.tsx
+components InstallBanner
+
+packages/keiko-ui/src/app/layout.tsx
+components RootLayout

@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Keiko avatars · Keiko Design System</title>
+    <script>
+      try {
+        var t = localStorage.getItem("keiko-ds-theme");
+        document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
+        var c = localStorage.getItem("keiko-ds-contrast");
+        if (c === "more") document.documentElement.dataset.hc = "more";
+      } catch {
+        // localStorage can throw when storage is disabled or restricted (private browsing,
+        // blocked cookies); the hardcoded fallback below is the complete, correct handling —
+        // there is no logging sink on a static doc page to report to.
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+    <link rel="stylesheet" href="keiko-fonts.css" />
+    <link rel="stylesheet" href="keiko-tokens.css" />
+    <link rel="stylesheet" href="keiko-semantic-tokens.css" />
+    <link rel="stylesheet" href="keiko-editor-tokens.css" />
+    <link rel="stylesheet" href="keiko-dataviz.css" />
+    <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="reference.css" />
+    <link rel="stylesheet" href="avatars.css" />
+  </head>
+  <body class="ds book">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <nav class="nav" data-ds-nav aria-label="Design system"></nav>
+    <script src="lift-glyphs.js"></script>
+    <script src="ds-nav.js"></script>
+
+    <main class="main" id="main">
+      <header class="phero">
+        <div class="ey">Keiko · Foundations</div>
+        <h1>Keiko avatars</h1>
+        <p class="lead">
+          Let the picture introduce an empty workspace. Once the person starts working, give the
+          space back to the task.
+        </p>
+      </header>
+      <nav class="row jump" aria-label="Avatar library">
+        <a href="#scenes">Product scenes</a><a href="#library">Original artwork</a
+        ><a href="#motion">Motion</a>
+      </nav>
+      <section class="stack" id="scenes">
+        <h2>Two places to start</h2>
+        <p>
+          Switch the page theme to inspect each scene. These 1× and 2× WebP renditions preserve the
+          visible pixels and transparency of the shipping images. Keep the proportions and shrink
+          both dimensions when space is tight.
+        </p>
+        <div class="pair">
+          <figure class="box stack">
+            <div class="avatar-stage board">
+              <a href="workspace.html#compose" aria-label="Open the new chat example"
+                ><img
+                  src="../packages/keiko-ui/public/avatar/keiko-avatar-whiteboard.png"
+                  srcset="
+                    assets/avatars/preview/scene-whiteboard.webp    1x,
+                    assets/avatars/preview/scene-whiteboard@2x.webp 2x
+                  "
+                  width="320"
+                  height="240"
+                  alt=""
+              /></a>
+            </div>
+            <figcaption class="stack">
+              <h3>Workspace · whiteboard</h3>
+              <p>
+                Up to 320 × 240. The workspace action starts a new chat. Use a button named “New
+                chat” with a description, visible focus and a static alternative to hover movement.
+                This link opens the composer example.
+              </p>
+            </figcaption>
+          </figure>
+          <figure class="box stack">
+            <div class="avatar-stage desk">
+              <img
+                src="../packages/keiko-ui/public/avatar/keiko-avatar-desk.png"
+                srcset="
+                  assets/avatars/preview/scene-desk.webp    1x,
+                  assets/avatars/preview/scene-desk@2x.webp 2x
+                "
+                width="208"
+                height="154"
+                alt=""
+              />
+            </div>
+            <figcaption class="stack">
+              <h3>Coding Workbench · desk</h3>
+              <p>
+                Up to 208 × 154. Centre the illustration above the first draft and soften the two
+                cut edges. Keep it decorative, outside the tab order and clear of the shared
+                composer. Never put instructions on the laptop.
+              </p>
+            </figcaption>
+          </figure>
+        </div>
+        <p>
+          Use <code>KeikoAvatarScene</code> for the <a href="patterns.html#empty">empty state</a>. A
+          decorative image takes an empty alt attribute. If the image disappears, the primary action
+          must stay named and reachable. Keep status, errors, consent and progress in text. Never
+          place the avatar over a draft or beside every reply.
+        </p>
+      </section>
+      <section class="stack" id="library">
+        <h2>Original artwork</h2>
+        <p>
+          Preview a web rendition or download the original. These files are for design work. Use the
+          small product assets above in the application. Keep text, icons and focus rings outside
+          the image. In a local checkout, copy the named file from
+          <code>design-system/assets/avatars/</code>.
+        </p>
+        <article class="box compact-stack">
+          <h3>Whiteboard</h3>
+          <p>
+            Use as the workspace source. Keep all four columns visible. The coloured notes are
+            decorative and carry no task status.
+          </p>
+          <div class="row apart">
+            <span class="key">2400 × 1800 · PNG · 3.98 MiB</span>
+            <div class="row">
+              <button
+                hidden
+                class="c-btn"
+                type="button"
+                aria-haspopup="dialog"
+                aria-label="Preview Whiteboard"
+                data-art="Keiko points to the first of four columns on a whiteboard."
+              >
+                Preview
+              </button>
+              <code data-original="assets/avatars/planning.png">planning.png</code>
+            </div>
+          </div>
+        </article>
+        <article class="box compact-stack">
+          <h3>Whiteboard · alternate</h3>
+          <p>
+            Use for layout comparisons. Check the fine edges against dark backgrounds before
+            choosing a variant. Prefer the larger source for new exports.
+          </p>
+          <div class="row apart">
+            <span class="key">1448 × 1086 · PNG · 1.83 MiB</span>
+            <div class="row">
+              <button
+                hidden
+                class="c-btn"
+                type="button"
+                aria-haspopup="dialog"
+                aria-label="Preview Whiteboard · alternate"
+                data-art="Keiko presents a whiteboard with a list, clock, search and check mark."
+              >
+                Preview
+              </button>
+              <code data-original="assets/avatars/planning-compact.png">planning-compact.png</code>
+            </div>
+          </div>
+        </article>
+        <article class="box compact-stack">
+          <h3>Desk · Workbench</h3>
+          <p>
+            The laptop reads “Think big, start small”. Keep this English artwork intact. The motto
+            carries no required information.
+          </p>
+          <div class="row apart">
+            <span class="key">2400 × 1800 · PNG · 5.05 MiB</span>
+            <div class="row">
+              <button
+                hidden
+                class="c-btn"
+                type="button"
+                aria-haspopup="dialog"
+                aria-label="Preview Desk · Workbench"
+                data-art="Keiko wears headphones at a laptop marked “Think big, start small”."
+              >
+                Preview
+              </button>
+              <code data-original="assets/avatars/desk-motto.png">desk-motto.png</code>
+            </div>
+          </div>
+        </article>
+        <article class="box compact-stack">
+          <h3>Desk · plain</h3>
+          <p>
+            Choose the plain lid when text would distract or require translation. Do not overlay a
+            title or a progress count.
+          </p>
+          <div class="row apart">
+            <span class="key">2400 × 1800 · PNG · 4.82 MiB</span>
+            <div class="row">
+              <button
+                hidden
+                class="c-btn"
+                type="button"
+                aria-haspopup="dialog"
+                aria-label="Preview Desk · plain"
+                data-art="Keiko works at an unmarked laptop beside a mug."
+              >
+                Preview
+              </button>
+              <code data-original="assets/avatars/desk.png">desk.png</code>
+            </div>
+          </div>
+        </article>
+        <article class="box compact-stack">
+          <h3>Standing portrait</h3>
+          <p>
+            Use the full figure for an introduction. The pale backdrop is part of the picture. Keep
+            it within a frame in dark mode.
+          </p>
+          <div class="row apart">
+            <span class="key">700 × 900 · JPEG · 0.06 MiB</span>
+            <div class="row">
+              <button
+                hidden
+                class="c-btn"
+                type="button"
+                aria-haspopup="dialog"
+                aria-label="Preview Standing portrait"
+                data-art="Keiko stands on a pale background with both fins out."
+              >
+                Preview
+              </button>
+              <code data-original="assets/avatars/portrait.jpeg">portrait.jpeg</code>
+            </div>
+          </div>
+        </article>
+        <article class="box compact-stack">
+          <h3>Pointing guide</h3>
+          <p>
+            Use in a static help illustration. Preserve the black background and the breathing room
+            above the figure. Name the destination in text so direction alone never carries meaning.
+          </p>
+          <div class="row apart">
+            <span class="key">1290 × 2796 · PNG · 0.94 MiB</span>
+            <div class="row">
+              <button
+                hidden
+                class="c-btn"
+                type="button"
+                aria-haspopup="dialog"
+                aria-label="Preview Pointing guide"
+                data-art="Keiko gestures to the right against a black background."
+              >
+                Preview
+              </button>
+              <code data-original="assets/avatars/guide.png">guide.png</code>
+            </div>
+          </div>
+        </article>
+        <article class="box compact-stack">
+          <h3>Peeking portrait</h3>
+          <p>
+            Use sparingly in welcome material. Align the fins to a clear edge. Keep it out of
+            toolbars and away from fields, alerts and privacy controls.
+          </p>
+          <div class="row apart">
+            <span class="key">1254 × 1254 · PNG · 1.13 MiB</span>
+            <div class="row">
+              <button
+                hidden
+                class="c-btn"
+                type="button"
+                aria-haspopup="dialog"
+                aria-label="Preview Peeking portrait"
+                data-art="Keiko looks over an edge with both fins resting on it."
+              >
+                Preview
+              </button>
+              <code data-original="assets/avatars/peek.png">peek.png</code>
+            </div>
+          </div>
+        </article>
+      </section>
+      <section class="stack" id="motion">
+        <h2>Motion by choice</h2>
+        <p>
+          Use the still portrait by default. Preview up to eight seconds here, with a stop control.
+          Reduced motion keeps the still. Never use a looping avatar as a wait indicator, a
+          notification or an animated background.
+        </p>
+        <div class="box stack">
+          <div class="avatar-stage portrait">
+            <img
+              id="portrait"
+              loading="lazy"
+              decoding="async"
+              src="assets/avatars/portrait.jpeg"
+              width="700"
+              height="900"
+              alt="Keiko standing with both fins out"
+            />
+          </div>
+          <div class="row apart">
+            <button type="button" class="c-btn" id="play-avatar" hidden>Play preview</button>
+            <code data-original="assets/avatars/portrait.gif" id="motion-file">portrait.gif</code>
+          </div>
+          <p role="status" tabindex="-1" id="motion-status">
+            Still portrait. The 6.5 MiB original GIF loops.
+          </p>
+          <div class="row"><a href="#library">Back to original artwork</a></div>
+        </div>
+      </section>
+      <dialog id="art-preview" aria-labelledby="art-title">
+        <div class="stack">
+          <div class="row apart">
+            <h2 id="art-title">Preview</h2>
+            <form method="dialog"><button class="c-btn" autofocus>Close</button></form>
+          </div>
+          <div class="avatar-stage"><img id="art" alt="" /></div>
+          <p role="status" id="art-status"></p>
+        </div>
+      </dialog>
+    </main>
+    <script src="theme-control.js"></script>
+    <script src="avatars.js"></script>
+  </body>
+</html>

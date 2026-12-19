@@ -1,0 +1,2273 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Surface guide · Keiko Design System</title>
+    <script>
+      try {
+        var t = localStorage.getItem("keiko-ds-theme");
+        document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
+        var c = localStorage.getItem("keiko-ds-contrast");
+        if (c === "more") document.documentElement.dataset.hc = "more";
+      } catch {
+        // localStorage can throw when storage is disabled or restricted (private browsing,
+        // blocked cookies); the hardcoded fallback below is the complete, correct handling —
+        // there is no logging sink on a static doc page to report to.
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+    <link rel="stylesheet" href="keiko-fonts.css" />
+    <link rel="stylesheet" href="keiko-tokens.css" />
+    <link rel="stylesheet" href="keiko-semantic-tokens.css" />
+    <link rel="stylesheet" href="keiko-editor-tokens.css" />
+    <link rel="stylesheet" href="keiko-dataviz.css" />
+    <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="reference.css" />
+  </head>
+  <body class="ds book">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <nav class="nav" data-ds-nav aria-label="Design system"></nav>
+    <script src="lift-glyphs.js"></script>
+    <script src="ds-nav.js"></script>
+
+    <main class="main" id="main">
+      <header class="phero">
+        <div class="ey">Keiko · Reference / 01</div>
+        <h1>Surface guide</h1>
+        <p class="lead">
+          Find the rules for the screen you are working on. The examples describe the target
+          experience. Only the application decides which features are offered.
+        </p>
+      </header>
+      <div class="stack">
+        <nav class="row jump" aria-label="Reference documents">
+          <a href="AUDIT.md">Gap list</a><a href="PATTERNS.md">Component rules</a
+          ><a href="MIGRATION.md">Migration packages</a><a href="DECISIONS.md">Decisions</a>
+        </nav>
+        <div class="box stack">
+          <h2>Start with the user’s next action</h2>
+          <p>
+            Expand a surface and change the preview state. These local examples use sample data.
+            Each includes usage, mistakes to avoid and keyboard behaviour. Follow the source link to
+            find the implementation files. Apply the same
+            <a href="controls.html#matrix">state rules</a> and
+            <a href="tokens.html">token roles</a> to every entry.
+          </p>
+          <div class="row ok">
+            <span class="mark" data-licon="success" data-size="18" aria-hidden="true"></span>
+            Confirmed success
+          </div>
+          <div class="row todo">
+            <span class="mark" data-licon="alert" data-size="18" aria-hidden="true"></span> Warning
+            or task to complete
+          </div>
+          <div class="row failed">
+            <span class="mark" data-licon="error" data-size="18" aria-hidden="true"></span> Failed
+            operation
+          </div>
+          <div class="row">
+            <span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span> Setup or
+            usage guidance
+          </div>
+        </div>
+      </div>
+      <nav class="row jump" aria-label="Surface groups">
+        <a href="#group-1">Shared controls and workspace</a
+        ><a href="#group-2">Conversations and input</a><a href="#group-3">Coding and execution</a
+        ><a href="#group-4">Files, editing and delivery</a
+        ><a href="#group-5">Knowledge, operations and retained UI</a>
+      </nav>
+      <section class="stack" id="group-1">
+        <h2>Shared controls and workspace</h2>
+        <details id="foundation">
+          <summary>Shared controls and notices</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Choose a project to see its preferences."
+              data-loading="Reading workspace preferences…"
+              data-ready="Preferences saved on this device."
+              data-failed="Saving failed. Review the changes and try again."
+              data-unavailable="This project is read only. Open a writable project to edit."
+            >
+              <figcaption class="row apart"><strong>Workspace preferences</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="ready" class="compact-stack">
+                  <div class="row apart">
+                    <span>Wrap long lines</span><span class="c-chip">On</span>
+                  </div>
+                  <div class="row apart">
+                    <span>Tab width</span><span class="c-chip">2 spaces</span>
+                  </div>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span>Preferences · Project</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span>Pending edit · Tab width 2 spaces</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>Wrap long lines · Read only</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>Button, icon and toggle</h3>
+              <p>
+                Use a verb, one primary action and a pressed or checked mark. Use Lift at text size
+                inside the larger hit area. Never colour Close, Delete or Stop red. Avoid a
+                clickable wrapper around another control.
+              </p>
+              <p>
+                <strong>Access</strong> · Space and Enter activate buttons. A toggle keeps the same
+                name when checked. A disabled action names its prerequisite.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>KeikoSelect and stepper</h3>
+              <p>
+                Show the selected value and units. Clamp increments at the declared bounds and allow
+                direct numeric entry. Do not commit an option on hover or change a number on
+                incidental wheel scroll.
+              </p>
+              <p>
+                <strong>Access</strong> · Open with arrows, move through available choices and
+                restore on Escape. Announce bounds, unavailable options and no matches.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>SetupHint, claim and failure notices</h3>
+              <p>
+                One icon, goal, reason and available action. Resolve model, tools, folder and
+                runtime in that order. Keep a window limit beside the launch action. Do not show an
+                error during an initial read or a banner for a usage question.
+              </p>
+              <p>
+                <strong>Access</strong> · Use one polite output for the changed sentence. Reserve an
+                alert for an urgent failure, outside any busy region.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Semantic wrappers and icons</h3>
+              <p>
+                Retain native lists, fieldsets, headings and output with the narrow reset their host
+                needs. Preserve text while a client-only control loads. Do not reset keyboard
+                defaults or substitute a glyph for a name.
+              </p>
+              <p>
+                <strong>Access</strong> · Suppress duplicate SVG speech. Send copy results to the
+                existing announcer, including a selectable fallback if copying fails.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/foundation.md">Source files</a
+              ><a href="inventory/foundation.txt">Style inventory</a
+              ><a href="components.html">Related reference</a>
+            </div>
+          </div>
+        </details>
+        <details id="dialogs">
+          <summary>Dialogs, sheets and the viewer</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Select a change to preview it."
+              data-loading="Preparing the change preview…"
+              data-ready="Preview ready. The original is unchanged."
+              data-failed="The preview failed. Reopen the change to try again."
+              data-unavailable="The file has moved. Select it from the project again."
+            >
+              <figcaption class="row apart"><strong>Review before applying</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="ready" class="compact-stack">
+                  <div class="ruled compact-stack">
+                    <strong>Replace the draft?</strong
+                    ><span>Project brief · One local edit would be lost.</span
+                    ><a href="workspace.html#review">Try the review dialog</a>
+                  </div>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span>Project brief · One local edit</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span>Project brief · Original unchanged</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>Project brief · Last known location</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>ViewerDialog</h3>
+              <p>
+                Use for one file, patch, report or citation opened for reading. Show title, source,
+                zoom and close before loading. Preserve line and scroll on refresh. Avoid
+                window-local reading panes and repeated modals. Do not steal focus when content
+                arrives after the user moved.
+              </p>
+              <p>
+                <strong>Access</strong> · Focus the labelled frame or scroll region. Transfer to
+                late content only from the waiting frame. Escape closes one layer and restores the
+                opener.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Confirmation and permission</h3>
+              <p>
+                Name the action and object in the question. State consequences, scope and
+                reversibility, then show Cancel and a specific verb. Never default to consent, treat
+                dismissal as approval or confirm a changed scope with stale input.
+              </p>
+              <p>
+                <strong>Access</strong> · Focus the safe choice for irreversible work. Contain Tab
+                both ways. Restore the next logical row if the opener was deleted.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Gateway, import and relationship forms</h3>
+              <p>
+                Use a labelled dialog, input summary, validation beside the field and a stable
+                footer. Preserve safe edits on failure. Avoid displaying credential values in a
+                preview. Do not reopen the retired new-window launcher.
+              </p>
+              <p>
+                <strong>Access</strong> · Focus the first invalid field. Make upload, source and
+                destination available without dragging. List accepted formats before selection.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Command search and sheets</h3>
+              <p>
+                Filter available actions by the active context. Use an anchored menu for short
+                choices and a sheet when detail must wrap. Do not make search an alternative way to
+                reach hidden windows.
+              </p>
+              <p>
+                <strong>Access</strong> · Return focus on Escape, clear a query before leaving if
+                the control says so, and restore the active option after filtering.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/dialogs.md">Source files</a
+              ><a href="inventory/dialogs.txt">Style inventory</a
+              ><a href="patterns.html#viewer">Related reference</a>
+            </div>
+          </div>
+        </details>
+        <details id="start">
+          <summary>Launch, pairing and recovery</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Choose Connect browser to open Keiko on this device."
+              data-loading="Waiting for this browser to connect…"
+              data-ready="This browser is connected."
+              data-failed="Keiko could not connect this browser. Retry or reopen Keiko from its launcher."
+              data-unavailable="Keiko opened a new window or tab. If it opened in another browser or profile, continue there."
+            >
+              <figcaption class="row apart"><strong>Connect this browser</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="ready" class="compact-stack">
+                  <span>Session verified in this profile</span>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span>Connecting…</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span>Keep unsaved work open</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>This tab is still disconnected</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>Required gateway setup</h3>
+              <p>
+                On first run, place setup before the rail and canvas. Explain that a gateway is
+                required. Do not offer dismissal or let Escape enter an unconfigured workspace. Keep
+                entries during an unsuccessful check and offer correction. Once setup succeeds,
+                expose the workspace. A settings visit can be cancelled while idle.
+              </p>
+              <p>
+                <strong>Access</strong> · Focus the gateway address and cycle through visible
+                fields. Announce failed checks beside the form. Return to the invoking settings
+                control on cancel or focus the first workspace action after initial setup.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Launch and boot</h3>
+              <p>
+                Use the theme canvas from first paint, a titled loading region and the browser
+                handoff’s plain Open Keiko link as fallback. Never show a credential, a pairing URL
+                or a fake sign-in prompt. Keep the minimal handoff independent of scripts and fonts.
+              </p>
+              <p>
+                <strong>Access</strong> · Give the page a descriptive title. Announce readiness
+                once. Reach the fallback by Tab.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Browser connection and install</h3>
+              <p>
+                Offer <a href="flows.html#auth">Connect browser</a> when a browser has no session.
+                The trusted launcher opens a window. Wait for Keiko to verify the session in this
+                profile. After a confirmed restart, keep the draft and reconnect if needed. Keep
+                installation optional and separate from connection errors.
+              </p>
+              <p>
+                <strong>Access</strong> · Disable repeated launches while connecting. Announce a
+                failure once. Make Retry keyboard accessible and explain where to continue if
+                another browser received the connection.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Shell boundary and dynamic chunks</h3>
+              <p>
+                Keep the working shell or last view. Offer retry for a failed view, then safe reload
+                with a draft warning. Put storage notices beside affected data. Avoid a blank frame,
+                an automatic reload loop or reporting a pending check as failure.
+              </p>
+              <p>
+                <strong>Access</strong> · Use a named fallback heading and one alert. Keep a
+                keyboard route to support when retry is unavailable.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/start.md">Source files</a
+              ><a href="inventory/start.txt">Style inventory</a
+              ><a href="controls.html">Related reference</a>
+            </div>
+          </div>
+        </details>
+        <details id="shell">
+          <summary>Desktop, rails and workspace</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Start a chat or open Files from the rail."
+              data-loading="Restoring the last layout…"
+              data-ready="Two windows restored."
+              data-failed="Restoring the layout failed. Reopen the windows from the rail."
+              data-unavailable="The session limit is reached. Return to an open session or close one."
+            >
+              <figcaption class="row apart"><strong>Open windows</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="ready" class="compact-stack">
+                  <div class="row">
+                    <span class="c-chip">Chat · Release notes</span
+                    ><span class="c-chip">Files · Project</span>
+                  </div>
+                  <div class="key">Workspace zoom · 100%</div>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span>Workspace · Saved layout</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span>Workspace · Default layout</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>Open windows · Session limit reached</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>When the window shrinks</h3>
+              <p>
+                Use the content area after zoom. Chat below 430 CSS pixels wide uses its mini view.
+                Under 360 wide or 320 high use minimal Chat, keeping the draft when the layout
+                changes. Other windows use the registered minimum width and height. Below either,
+                show the window icon, name and a quiet instruction to enlarge or zoom out.
+              </p>
+              <p>
+                <strong>Access</strong> · Keep keyboard access to resize and zoom. Move focus to the
+                frame when content becomes unavailable. Announce the fallback once and restore the
+                previous control when the pane fits.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>New chat and Files</h3>
+              <p>
+                The rail opens a task-specific dialog for each action. In New chat, select the
+                initial title so typing replaces it. In Files, show the selected folder and Browse
+                together. Cancelling native Browse keeps the previous value. A denied folder leaves
+                the dialog open with a usable next action. Never recreate the retired launcher.
+              </p>
+              <p>
+                <strong>Access</strong> · Focus the first editable field or the dialog itself.
+                Return from Browse to its button. Escape cancels the top dialog and restores its
+                rail trigger. On success, focus the new window.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Window frame and rails</h3>
+              <p>
+                Put workspace zoom in the header. Start from the left rail with New chat, Files and
+                histories. Use active outline, title and session count. Keep the right rail reserve
+                only while present. Do not add a launcher palette or New window button. Never use a
+                dot alone for an outstanding decision.
+              </p>
+              <p>
+                <strong>Access</strong> · Name windows, announce a limit and return to the last
+                active window on close. Give each rail group a name and a visible focus mark.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Canvas and connections</h3>
+              <p>
+                Use restrained grid dots behind opaque windows. Reuse connection lines between
+                labelled endpoints. Preserve positions on resize and allow zoom reset. Do not
+                animate the background while reading or encode an edge only in a line.
+              </p>
+              <p>
+                <strong>Access</strong> · Offer move, resize, align, connect and disconnect without
+                dragging. Provide a textual connections list. Hide decorative shader layers from
+                readers.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Workspace switcher, gates and restoration</h3>
+              <p>
+                Show the bound root, saved layout and affected sessions before replacing anything.
+                Keep unavailable locations removable. Indicate the last successful save. Do not
+                label a tree with a newly requested root until it resolves. Never restore hidden
+                types or a layout belonging to another installation.
+              </p>
+              <p>
+                <strong>Access</strong> · Keep the selector reachable during recovery. Announce
+                copy, paste or restore once. Offer retry without losing the previous arrangement.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Lazy windows and selection</h3>
+              <p>
+                Reserve the window frame on first load. Distinguish loading, unavailable and render
+                failure with a direct retry when supported. Do not reset a neighbouring window or
+                discard a multi-selection because a child failed.
+              </p>
+              <p>
+                <strong>Access</strong> · Keep keyboard focus on the frame until content is usable.
+                State selection count and offer clear selection.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/shell.md">Source files</a
+              ><a href="inventory/shell.txt">Style inventory</a
+              ><a href="patterns.html">Related reference</a>
+            </div>
+          </div>
+        </details>
+      </section>
+      <section class="stack" id="group-2">
+        <h2>Conversations and input</h2>
+        <details id="composer">
+          <summary>Shared composer and attachments</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Use Attach to add a file to the draft."
+              data-loading="Reading the selected document…"
+              data-ready="One file is ready to send."
+              data-failed="Reading the file failed. Keep the draft and choose the file again."
+              data-unavailable="Choose a model that can read images to include this photo."
+            >
+              <figcaption class="row apart"><strong>Draft attachments</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="ready" class="compact-stack">
+                  <div class="row">
+                    <span class="c-chip">notes.txt · Text · 1 KB</span
+                    ><a href="workspace.html#compose">Try attaching and removing</a>
+                  </div>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span>notes.txt · Reading</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span>notes.txt · Could not read</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>photo.jpg · Awaiting an image model</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>ComposerShell and MarkdownComposer</h3>
+              <p>
+                Use the same surface, inset, two-line input, 220 CSS pixel growth limit, notice,
+                wrapping model group and final action group everywhere. Keep toolbar, source chips
+                and attachment strip in shared slots. Never add Chat-only or Workbench-only radius,
+                typography or hover rules. The
+                <a href="DECISIONS.md">proposed shared layout</a> keeps a visible model label in
+                both windows. Wrap the actions first, then shorten a long label while retaining its
+                full name in the picker. Do not shrink targets to keep a row intact.
+              </p>
+              <p>
+                <strong>Access</strong> · The window heading identifies the draft. Give the input an
+                accessible name. Enter submits, Shift + Enter inserts a line and IME confirmation
+                stays native. Picker and editor commands take precedence.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Draft, attachments and paste</h3>
+              <p>
+                Place filename, type, status and Remove before text. Describe rejection beside the
+                item. Keep accepted siblings and draft. Treat SVG as source and show the actual
+                modality constraint. Avoid blanket format refusals and silent partial attachment
+                sends. Never discard edits on a connection failure.
+              </p>
+              <p>
+                <strong>Access</strong> · Offer a picker alongside drop and paste. Name remove
+                actions by file. Restore the next chip or input after removal. Announce accepted and
+                rejected counts.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Markdown source and formatting</h3>
+              <p>
+                Use the editor well and formatting toolbar for selection commands. Preserve caret,
+                undo and line breaks across view changes. Avoid replacing source with rendered HTML
+                or letting the shell consume text editing shortcuts.
+              </p>
+              <p>
+                <strong>Access</strong> · Label toolbar commands, expose toggled formatting and
+                provide a way out of code focus without deleting text.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Speed, start and stop</h3>
+              <p>
+                Show measured rate, units and optional first output time. A quiet needle and text
+                differentiate slow and moderate. Leave unavailable values unmeasured. Never use red
+                for latency or announce every tick. Disable repeated starts while pending and
+                confirm cancellation before returning to idle.
+              </p>
+              <p>
+                <strong>Access</strong> · Show detail on focus or hover and dismiss with Escape.
+                Keep the draft selectable while read-only. Expose one announcement per phase.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/composer.md">Source files</a
+              ><a href="inventory/composer.txt">Style inventory</a
+              ><a href="workspace.html#compose">Related reference</a>
+            </div>
+          </div>
+        </details>
+        <details id="voice">
+          <summary>Voice, playback and presence</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Use Dictate to add speech to your draft."
+              data-loading="Turning the recording into text…"
+              data-ready="Transcript inserted. Review it before sending."
+              data-failed="Transcription failed. Type the message or try recording again."
+              data-unavailable="Microphone access is off. Type in the same draft to continue."
+            >
+              <figcaption class="row apart"><strong>Spoken input</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="ready" class="compact-stack">
+                  <div class="row apart">
+                    <span class="c-badge">Recording ended</span><span class="key">0 min 08 s</span>
+                  </div>
+                  <p>Summarise the change in the release notes.</p>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span>Recording · 8 s</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span>Draft · Check the release notes.</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>Draft · Check the release notes.</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>Dictation and waveform</h3>
+              <p>
+                Place Start dictation beside the draft. Show Listening, Processing and Stopped as
+                text. Insert a confirmed transcript at the caret and preserve the original on
+                failure. Do not turn denied microphone access into an alarm or let an animated wave
+                imply recording.
+              </p>
+              <p>
+                <strong>Access</strong> · Keyboard users can stop and review text. Provide a
+                permission hint. A real device failure names the failed step and a recovery action.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Playback and realtime dialogue</h3>
+              <p>
+                Separate reading aloud from microphone capture. Indicate the active speaker and give
+                pause, resume and stop distinct names. Show unavailability beside the selector.
+                Never start capture on focus or rely on sound alone for state.
+              </p>
+              <p>
+                <strong>Access</strong> · Keep transcript and keyboard controls available. Announce
+                transitions once, restore the previous control and honour reduced motion.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Avatar and aura</h3>
+              <p>
+                Keep decorative artwork behind the empty state. Use a static mark for reduced motion
+                and a quiet outline in high contrast. Never wash text in status colour or cover the
+                draft with a floating avatar.
+              </p>
+              <p>
+                <strong>Access</strong> · Remove decoration from the accessibility tree and pointer
+                order. Keep all instructions in ordinary text.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/voice.md">Source files</a
+              ><a href="inventory/voice.txt">Style inventory</a
+              ><a href="workspace.html#compose">Related reference</a>
+            </div>
+          </div>
+        </details>
+        <details id="chat">
+          <summary>Chat, streaming and history</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Ask a question to begin this chat."
+              data-loading="Waiting for the first words of the answer…"
+              data-ready="Answer complete. The conversation is saved."
+              data-failed="The answer stopped early. Review the partial response before retrying."
+              data-unavailable="Activate a model to send a message. The draft stays editable."
+            >
+              <figcaption class="row apart"><strong>Conversation</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div class="ruled compact-stack">
+                  <strong>You</strong><span>What changed?</span>
+                </div>
+                <div data-states="ready" class="compact-stack">
+                  <div class="ruled compact-stack">
+                    <strong>Keiko</strong><span>The release notes now explain offline setup.</span>
+                  </div>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <strong>Keiko · Partial answer</strong>
+                  <p>The release notes now explain how to…</p>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span class="key">Draft · What changed?</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>Transcript and processing pipeline</h3>
+              <p>
+                Show attributed turns at reading width, optional thinking and named tool
+                disclosures. Keep the request visible during work and preserve scroll when reading
+                earlier content. Avoid live-announcing each token, auto-scrolling away from a
+                selection or replacing partial output with a generic error.
+              </p>
+              <p>
+                <strong>Access</strong> · Use semantic headings, a polite phase line and a Latest
+                button. Expose copy on focus. Provide Find and expand for folded answers.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Choice and workflow handoff</h3>
+              <p>
+                Show the question, scope, destination and retained context before moving to
+                Workbench. Keep an unanswered choice attached to its turn. Never imply that
+                accepting a suggestion authorizes delivery or that an abandoned handoff started a
+                run.
+              </p>
+              <p>
+                <strong>Access</strong> · Group choices with a legend, offer a keyboard cancel route
+                and restore the original turn on failure.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>History and bulk selection</h3>
+              <p>
+                Group sessions by date. Distinguish current from selected. Keep selection count and
+                destructive scope visible while filtering. Confirm deletion and name partial
+                failures. Do not let select all silently include filtered-out sessions or use red
+                before an action fails.
+              </p>
+              <p>
+                <strong>Access</strong> · Use named checkboxes, mixed state on partial selection and
+                an explicit clear action. Focus the next session after deletion.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/chat.md">Source files</a
+              ><a href="inventory/chat.txt">Style inventory</a
+              ><a href="workspace.html#compose">Related reference</a>
+            </div>
+          </div>
+        </details>
+        <details id="evidence">
+          <summary>Sources, context and citations</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Connect a source to ground the answer."
+              data-loading="Checking the cited passage…"
+              data-ready="The citation matches page 4."
+              data-failed="Could not load the cited page. Reopen the source to retry."
+              data-unavailable="The source is outside the current selection. Choose it again to inspect the passage."
+            >
+              <figcaption class="row apart"><strong>Sources for this answer</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="ready" class="compact-stack">
+                  <div class="row apart">
+                    <strong>Release guide.pdf</strong><span class="c-badge">Page 4</span>
+                  </div>
+                  <p>“Start with the included desktop launcher.”</p>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span>Release guide.pdf · Page 4</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span>Release guide.pdf · Page 4</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>Release guide.pdf · Previous source</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>Return from a PDF citation</h3>
+              <p>
+                Return to the matching answer in the originating conversation. Once rendered, centre
+                that answer, focus its citation and briefly mark the target. Clear the mark after
+                1.8 seconds. Repeated returns restart the timer. Never transfer the mark to another
+                chat.
+              </p>
+              <p>
+                <strong>Access</strong> · Fall back to the answer when the marker is absent. Keep
+                the focus outline after the highlight fades and avoid animated scrolling with
+                reduced motion.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Scope pills and connector picker</h3>
+              <p>
+                Give each source a name, scope, connection state and remove action. Recheck
+                availability before enabling. Keep separate repository and change scope. Do not show
+                a stale check as connected or turn an unavailable optional source into a blocking
+                alert.
+              </p>
+              <p>
+                <strong>Access</strong> · Name the menu trigger and checked choices. Move focus to
+                the next surviving option. Announce changed source count once.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Context meter and disclosure</h3>
+              <p>
+                Show measured use with units and an expandable breakdown. State what was trimmed and
+                how to continue. Keep unknown totals indeterminate. Never estimate a percentage from
+                elapsed time or mark a full context as a failed run.
+              </p>
+              <p>
+                <strong>Access</strong> · Use a labelled meter only for a bounded value. Provide
+                text for unknown and a keyboard disclosure with Escape.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Grounded answer, repository references and assessment</h3>
+              <p>
+                Keep inline source numbers in reading order. Show title, location, supporting
+                passage and the distinction between evidence and assessment. Offer reconnect when
+                evidence is missing. Do not present a missing or redacted passage as proof. Preserve
+                code, maths and original document language on copy.
+              </p>
+              <p>
+                <strong>Access</strong> · Give repeated links distinct accessible names. Keep copy
+                feedback polite. Provide a text alternative for diagrams and navigation back to the
+                claim.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>PDF citation and inspection</h3>
+              <p>
+                Open only an available verified preview. Keep page, highlighted passage and source
+                together. Explain expired or unavailable sessions and offer a fresh open when
+                allowed. Do not render an arbitrary remote preview or rely solely on a coloured
+                highlight.
+              </p>
+              <p>
+                <strong>Access</strong> · Provide previous and next page, a page label and a text
+                equivalent for the highlighted passage. Restore the citation on close.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/evidence.md">Source files</a
+              ><a href="inventory/evidence.txt">Style inventory</a
+              ><a href="patterns.html">Related reference</a>
+            </div>
+          </div>
+        </details>
+        <details id="skills">
+          <summary>Skills and template authoring</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Choose a skill to apply in this conversation."
+              data-loading="Reading the skill instructions…"
+              data-ready="The summary skill is active for this conversation."
+              data-failed="The skill could not load. Reopen the saved version."
+              data-unavailable="This skill needs a connection. Add it in Knowledge Pods to continue."
+            >
+              <figcaption class="row apart"><strong>Writing skills</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="ready" class="compact-stack">
+                  <div class="row apart">
+                    <strong>Release summary</strong><span class="c-chip">This chat</span>
+                  </div>
+                  <p>Write one sentence for each user-facing change.</p>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span>Release summary · This chat</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span>Release summary · Inactive</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>Release summary · Connection required</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>Library and workspace panes</h3>
+              <p>
+                Show origin, scope, eligibility and enabled state beside the skill. Offer the
+                prerequisite connection as a quiet hint. Do not imply that authoring a skill
+                activates it or grants tools.
+              </p>
+              <p>
+                <strong>Access</strong> · Keep a labelled toggle per skill. Announce the resulting
+                scope and roll back a failed toggle.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Markdown author and dialog</h3>
+              <p>
+                Use labelled name and source, source and preview modes, and a dirty indication. Save
+                only after field validation and confirm discard. Never silently replace an unsaved
+                draft or style preview as editable source.
+              </p>
+              <p>
+                <strong>Access</strong> · Maintain caret when switching modes and return to the
+                invoking row. Expose parsing errors as linked corrections.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Jira starter templates and rules</h3>
+              <p>
+                Group metadata, trigger, rule rows and tools in reading order. Preview the resulting
+                scope and required fields. Avoid preselected write permissions and unlabelled
+                reorder handles.
+              </p>
+              <p>
+                <strong>Access</strong> · Give every row a number and accessible add, move and
+                remove actions. Announce reordered position.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/skills.md">Source files</a
+              ><a href="inventory/skills.txt">Style inventory</a
+              ><a href="inputs.html">Related reference</a>
+            </div>
+          </div>
+        </details>
+        <details id="jira">
+          <summary>Jira tasks, review and reports</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Choose a Jira task to prepare a change."
+              data-loading="Reading the current task before review…"
+              data-ready="Preview prepared. Nothing has been submitted."
+              data-failed="Jira could not confirm the update. Check the task before retrying."
+              data-unavailable="Connect a Jira Pod to preview a task."
+            >
+              <figcaption class="row apart"><strong>Jira change preview</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="ready" class="compact-stack">
+                  <div class="row apart">
+                    <code>DOC-12</code
+                    ><span class="c-badge c-badge--warn"
+                      ><span class="dot"></span>Review required</span
+                    >
+                  </div>
+                  <div>Add a comment · “The offline guide is ready for review.”</div>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span>DOC-12 · Reading task</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span>DOC-12 · Submission status unknown</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>Jira · No connected source</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>Tool progress and human input</h3>
+              <p>
+                Identify the issue and operation. Ask one concrete question with labelled choices,
+                free text where offered and a cancel path. Do not guess a project or resolve an
+                unanswered choice by timeout.
+              </p>
+              <p>
+                <strong>Access</strong> · Use a legend, keep prior answers on validation and
+                announce the next required step.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Draft, attachment and write approval</h3>
+              <p>
+                Preview destination, current and proposed fields, file names and scope. Require a
+                fresh choice on drift or a changed attachment. Do not treat preview as publication
+                or a read connection as write permission.
+              </p>
+              <p>
+                <strong>Access</strong> · Allow keyboard review of the entire diff. Keep Cancel
+                first and support returning to edit without data loss.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Reports and Pod actions</h3>
+              <p>
+                Group confirmed, failed, skipped and unknown outcomes separately. Offer the linked
+                issue or Pod and refresh before repeating a write. Do not retry uncertain writes
+                automatically or use a green aggregate for partial completion.
+              </p>
+              <p>
+                <strong>Access</strong> · Provide a summary count, descriptive links and focus on
+                the first unresolved item.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/jira.md">Source files</a
+              ><a href="inventory/jira.txt">Style inventory</a
+              ><a href="controls.html">Related reference</a>
+            </div>
+          </div>
+        </details>
+      </section>
+      <section class="stack" id="group-3">
+        <h2>Coding and execution</h2>
+        <details id="intake">
+          <summary>Tasks, history and decisions</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Select a conversation to prepare a task."
+              data-loading="Gathering the selected messages…"
+              data-ready="Task prepared. Review the scope before starting."
+              data-failed="Task preparation failed. Reopen the source conversation."
+              data-unavailable="Choose a repository before starting this task."
+            >
+              <figcaption class="row apart"><strong>Task handoff</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="ready" class="compact-stack">
+                  <strong>Document the installer</strong>
+                  <div class="row">
+                    <span class="c-chip">Project · docs</span
+                    ><span class="c-chip">Ask for approval</span>
+                  </div>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span>Source · Installer discussion</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span>Source · Installer discussion</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>Draft · Document the installer</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>Setup, repository and model</h3>
+              <p>
+                Show the active slot and repository. Offer one unmet setup step, then model
+                activation or repository selection. Keep the old binding visible until a replacement
+                succeeds. Do not flash an error while checking a checkout or reuse another slot’s
+                run state.
+              </p>
+              <p>
+                <strong>Access</strong> · Name each picker, keep its expanded state and restore its
+                trigger. Offer remove for a persistent unavailable registration.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Inbox, history, fork and schedule</h3>
+              <p>
+                Show source, destination, status and last activity. Give forks a parent link. Echo
+                time zone and next scheduled time if known. Never treat issue selection as starting
+                work or carry approvals into a fork.
+              </p>
+              <p>
+                <strong>Access</strong> · Use headings per group and labelled actions. Preserve
+                selection after refresh. Give empty inbox and no search results different actions.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Questions, research and grants</h3>
+              <p>
+                Keep the question as title. Show scope, duration and concrete options. Use neutral
+                action buttons. Recheck pending state after reconnection. No default consent. Never
+                bind number shortcuts while typing or allow a stale approval to act.
+              </p>
+              <p>
+                <strong>Access</strong> · Use fieldset and legend, keyboard buttons and visible key
+                hints only when supported. Announce an expired choice and link to current details.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Skills, MCP, files and issue intake</h3>
+              <p>
+                List available sources with name, origin and selected state. Keep missing setup next
+                to the picker. Preview file and issue references before submission. Avoid implicit
+                tool enablement or hidden truncation of the selected path.
+              </p>
+              <p>
+                <strong>Access</strong> · Offer remove and inspect per item, a keyboard file picker
+                and a named retry for failed discovery.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/intake.md">Source files</a
+              ><a href="inventory/intake.txt">Style inventory</a
+              ><a href="workspace.html">Related reference</a>
+            </div>
+          </div>
+        </details>
+        <details id="workbench">
+          <summary>Coding Workbench and agent runs</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Describe a change and choose a project to begin."
+              data-loading="Reading project files. You can keep reading earlier steps."
+              data-ready="Run finished. One file changed."
+              data-failed="The run failed while saving. Review the file before starting again."
+              data-unavailable="Activate a model to start a run."
+            >
+              <figcaption class="row apart"><strong>Coding run</strong></figcaption>
+              <div data-result class="compact-stack">
+                <strong>Update the guide</strong>
+                <div data-states="loading failed" class="compact-stack" hidden>
+                  <ol>
+                    <li>Read the current guide</li>
+                    <li>Prepared an edit to setup.md</li>
+                  </ol>
+                </div>
+                <div data-states="ready" class="compact-stack">
+                  <ol>
+                    <li>Read the current guide</li>
+                    <li>Edited setup.md</li>
+                  </ol>
+                  <span class="key">Duration · 12 s</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>Draft · Update the guide</span>
+                </div>
+                <a href="workspace.html#waiting">Inspect a waiting run</a>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>Diagrams in a transcript</h3>
+              <p>
+                While preparing a diagram, reserve a stable reading area and keep its source
+                accessible. A drawn diagram follows the theme and has a readable source alternative.
+                For an empty, oversized, unsupported or rejected diagram, show the source verbatim
+                as plain text with a calm reason. Never display partial markup as a successful
+                drawing.
+              </p>
+              <p>
+                <strong>Access</strong> · Label the diagram, make its source reachable by keyboard,
+                preserve focus and scroll position across completion and theme changes, and keep
+                source text selectable.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Frame and dock</h3>
+              <p>
+                The <a href="DECISIONS.md">provisional 1.7 frame</a> shows Changes, History, New
+                task and More. Confirm the final slot order against #4876 before adoption. Give the
+                transcript at least three quarters of normal desktop height where space permits.
+                Dock the active question, one status line and the shared composer. Move location to
+                chips and technical detail to disclosures. Avoid nested scrolling during normal
+                reading. At high zoom let the dock flow below content before it covers focus.
+              </p>
+              <p>
+                <strong>Access</strong> · Use landmarks for transcript and composer. Keep Find,
+                Latest, Copy and Show all reachable without hover. Preserve scroll on incoming
+                output.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Thinking, agent and tool rows</h3>
+              <p>
+                Show one chronological row per call, with subject, status, duration when known and
+                disclosure for arguments, result or diff and error. Group only completed routine
+                calls. Keep subagent brief and result linked. Never fold away a failed check,
+                outstanding approval or file change. Never show raw tool details in history or
+                evidence.
+              </p>
+              <p>
+                <strong>Access</strong> · Expose expanded state and a unique summary. Use selectable
+                mono output with omitted lines counted. Give diagrams and mathematics a text
+                alternative.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Progress, retry and trust</h3>
+              <p>
+                Use one quiet status line for starting, waiting, running, reconnecting and stopping.
+                A hold belongs to the exact call. Show retry facts only when received. Never infer
+                lack of progress from a slow model. Do not count retries as new tasks or claim
+                success after a lost connection.
+              </p>
+              <p>
+                <strong>Access</strong> · Keep a silent timer and announce phase changes. Keep Stop
+                reachable during waits. A blocked policy explains the boundary without a red panel.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Completion and handover</h3>
+              <p>
+                Separate completed, failed, cancelled and taken-over outcomes. Show files, check
+                results, duration and actions only for the scope reported. Mark a skipped check
+                neutrally. Never infer verification from a successful run. Do not offer per-turn
+                Undo without a confirmed turn boundary.
+              </p>
+              <p>
+                <strong>Access</strong> · Put the outcome before action links. Preserve a stopped
+                draft. Focus a relevant detail on review and restore its trigger.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/workbench.md">Source files</a
+              ><a href="inventory/workbench.txt">Style inventory</a
+              ><a href="coding-workbench.html">Related reference</a>
+            </div>
+          </div>
+        </details>
+        <details id="changes">
+          <summary>Changes, review and verification</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="No changed files. Make an edit to see a diff."
+              data-loading="Comparing the saved and current file…"
+              data-ready="Comparison complete. One line replaced."
+              data-failed="Comparison failed. Reload the file versions to try again."
+              data-unavailable="The original version is unavailable. Open the current file instead."
+            >
+              <figcaption class="row apart"><strong>Change review</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="ready" class="compact-stack">
+                  <code>duration.ts</code>
+                  <pre
+                    class="well"
+                  ><span class="remove">− return seconds</span><span class="add">+ return seconds.toFixed(1)</span></pre>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span>duration.ts · Comparing</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span>duration.ts · Current version kept</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>duration.ts · Current version only</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>File list and splitter</h3>
+              <p>
+                Name the review scope, file count and change totals. Give the divider a visible
+                rule, larger target and reset. Stack panes at narrow widths. Do not require drag or
+                drop file selection on resize.
+              </p>
+              <p>
+                <strong>Access</strong> · Use a named separator with range and arrow keys plus
+                explicit width controls. Focus the selected file on return.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Unified and split diffs</h3>
+              <p>
+                Align old and new numbers and signs. Keep word marks, context, omitted counts,
+                binary and unavailable states explicit. Use a single viewer for inspection. Do not
+                paint deletions as errors or show a partial patch as the whole file.
+              </p>
+              <p>
+                <strong>Access</strong> · Offer unified reading order. Keep the focused line
+                mounted, provide jump to line, label scroll regions and expose a plain text
+                fallback.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Line comments and revert</h3>
+              <p>
+                Anchor drafts to path, side and line. Review outstanding comments together. Confirm
+                the affected scope once before revert and refresh after drift. Never move a comment
+                onto a different revision or erase a draft on failure.
+              </p>
+              <p>
+                <strong>Access</strong> · Name comment actions with line and side. Restore that line
+                after cancel. Offer a route back from an invalidated anchor.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Commit, delivery and CI readiness</h3>
+              <p>
+                Separate proposed message, staged scope, checks and remote result. Show skipped,
+                pending, failed and passed individually. Re-read the current revision before a
+                decision. Do not show merge readiness from old checks or treat a draft as sent.
+              </p>
+              <p>
+                <strong>Access</strong> · Expose check names and details as links. On stale review,
+                focus the change summary and require review again.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/changes.md">Source files</a
+              ><a href="inventory/changes.txt">Style inventory</a
+              ><a href="workspace.html#review">Related reference</a>
+            </div>
+          </div>
+        </details>
+        <details id="runtime">
+          <summary>Terminal, commands and runtime</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Choose a command to inspect its output."
+              data-loading="The tests are running. Output will appear here."
+              data-ready="Two tests passed. Exit code 0."
+              data-failed="The test command failed with exit code 1. Review the transcript above."
+              data-unavailable="Choose a runtime to run this command."
+            >
+              <figcaption class="row apart"><strong>Command output</strong></figcaption>
+              <div
+                data-result
+                class="compact-stack"
+                role="region"
+                aria-label="Test command and output"
+              >
+                <strong>Read-only command</strong>
+                <code>npm test -- duration</code>
+                <div data-states="ready" class="compact-stack">
+                  <pre class="well">PASS  duration.test.ts&#10;2 passed</pre>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <pre class="well">
+FAIL  duration.test.ts&#10;Expected 1.5 s, received 2 s&#10;1 failed · exit 1</pre>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <pre class="well">Running duration.test.ts…</pre>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>Not started</span>
+                </div>
+                <a href="workspace.html#terminal">Compare command outcomes</a>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>Terminal and command runner</h3>
+              <p>
+                Select a permitted command, directory and arguments. Put stdout, stderr, exit,
+                duration and truncation in an inspectable result. Keep running and cancelled
+                distinct. Never show a shell prompt, executable output link or red ink merely
+                because stderr has content.
+              </p>
+              <p>
+                <strong>Access</strong> · Name the output region, support select and copy, keep Stop
+                reachable and announce the final status once.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Runtime hub and containers</h3>
+              <p>
+                Show installed, available, in use and unknown separately. Offer a probe before a
+                diagnostic task and group details beneath the result. Do not mark an absent optional
+                engine as failed. Avoid guessing readiness from installation.
+              </p>
+              <p>
+                <strong>Access</strong> · Label each action by runtime and keep the last check time
+                available in text. Retry from the failed row.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Browser session and capture</h3>
+              <p>
+                Display the confirmed location and session state. Distinguish preview, explicit
+                capture and saved result. Explain when the browser must be connected. Do not label
+                requested navigation as complete or a dry run as a saved image.
+              </p>
+              <p>
+                <strong>Access</strong> · Provide keyboard navigation controls, a textual result and
+                a named end-session action.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Plugins, Automations and Mobile previews</h3>
+              <p>
+                Keep example rows and decorative marks labelled Preview. Show real availability only
+                when backed by the service. Do not invite scanning a placeholder or imply that a
+                preview schedule runs.
+              </p>
+              <p>
+                <strong>Access</strong> · Remove decorative shapes from reading order. Keep passive
+                rows out of Tab and link only supported setup paths.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/runtime.md">Source files</a
+              ><a href="inventory/runtime.txt">Style inventory</a
+              ><a href="workspace.html#terminal">Related reference</a>
+            </div>
+          </div>
+        </details>
+      </section>
+      <section class="stack" id="group-4">
+        <h2>Files, editing and delivery</h2>
+        <details id="files">
+          <summary>Files, projects and search</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Choose a folder to browse files."
+              data-loading="Reading the selected folder…"
+              data-ready="Two files loaded."
+              data-failed="Folder read failed. Check access and reopen the folder."
+              data-unavailable="The previous folder is no longer available. Choose another folder."
+            >
+              <figcaption class="row apart"><strong>Project files</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="ready" class="compact-stack">
+                  <div class="c-tree">
+                    <strong>Project / docs</strong>
+                    <ul>
+                      <li>setup.md · Modified</li>
+                      <li>usage.md</li>
+                    </ul>
+                  </div>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span>Project / docs</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span>Project / docs · Last known folder</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>Project / docs · Previous location</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>Root bar and project groups</h3>
+              <p>
+                Use one bound root for heading, tree and actions. Separate the project expand button
+                from opening a conversation. Show unavailable roots with a recovery path. Never
+                label a previous tree with the next requested location or offer writes on a pending
+                binding.
+              </p>
+              <p>
+                <strong>Access</strong> · Expose expanded state and full accessible path. Restore
+                the last selected item per root.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Project tree and menus</h3>
+              <p>
+                Use one indent per depth, distinct disclosure and file-type icons, selected outline,
+                text change marks and full path on inspection. Avoid hover-only actions and
+                interpreting an unreadable folder as empty.
+              </p>
+              <p>
+                <strong>Access</strong> · One tree Tab stop. Up and Down traverse visible items,
+                Right opens or enters, Left closes or returns to parent. Home and End reach
+                boundaries. Shift + F10 opens actions. Escape returns to the row.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Preview and search</h3>
+              <p>
+                Keep query and scope visible. Group results by file with line context and counted
+                omissions. Open one selected result in the shared viewer or the human editor for
+                editing. Do not treat binary, oversized, filtered and failed previews alike.
+              </p>
+              <p>
+                <strong>Access</strong> · Announce final count, support clear and retry, preserve
+                selection on return and provide a text equivalent for non-text previews.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/files.md">Source files</a
+              ><a href="inventory/files.txt">Style inventory</a
+              ><a href="editor-panels.html">Related reference</a>
+            </div>
+          </div>
+        </details>
+        <details id="editor">
+          <summary>Human editor and Monaco</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Open a file from the project tree."
+              data-loading="Loading the editor and document…"
+              data-ready="File saved. The cursor stays on line 2."
+              data-failed="Saving failed. Keep the open buffer and check write access."
+              data-unavailable="The file is read only. Copy the text to keep a separate draft."
+            >
+              <figcaption class="row apart"><strong>Editor tab</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span class="c-chip">duration.ts</span>
+                </div>
+                <div data-states="ready failed unavailable" class="compact-stack">
+                  <div class="row apart">
+                    <span class="c-chip">duration.ts</span
+                    ><span class="key">TypeScript · UTF-8</span>
+                  </div>
+                  <pre class="well">1  const unit = "s"&#10;2  const result = value + unit</pre>
+                  <span class="key">Line 2 · Column 8</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span class="key">Unsaved buffer</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span class="key">Read only</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>Host, groups and tabs</h3>
+              <p>
+                Keep the human editor title bound to its root. Show dirty, pinned, read-only,
+                conflicting and loading states in text or named marks. Offer save, discard and
+                cancel for dirty close. No agent prompt, generated edits or automatic discard. Never
+                use red for closing a tab.
+              </p>
+              <p>
+                <strong>Access</strong> · Use roving tab focus, separate close actions and keyboard
+                tab reordering. Restore the neighbouring tab and last caret on close.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Monaco surface and status bar</h3>
+              <p>
+                Resolve syntax and editor tokens through the existing theme resolver. Keep file,
+                language, selection, indentation and runtime status aligned. Provide the accessible
+                editor view. Never duplicate syntax colours in the host or hide a missing language
+                service behind a success indicator.
+              </p>
+              <p>
+                <strong>Access</strong> · Offer a documented focus exit and Tab trapping toggle.
+                Test high contrast, selection, caret and zoom while the suggestion popup is open.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Breadcrumbs, outline and history</h3>
+              <p>
+                Keep the full symbol path accessible. Match each history entry to a revision and
+                disclose the associated hunk. Show loading, no symbols and failed lookup separately.
+                Do not replace source on preview or silently move the caret as results arrive.
+              </p>
+              <p>
+                <strong>Access</strong> · Use arrow navigation in outlines and a labelled return
+                action from history. Preserve focus when a symbol disappears.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Conflict, compare and recovery</h3>
+              <p>
+                Label current, external and proposed versions. Provide side-by-side and unified
+                representations with signs and original line numbers. Keep local text until a choice
+                succeeds. Avoid automatic overwrite, error-red removal and a success mark before
+                disk confirmation.
+              </p>
+              <p>
+                <strong>Access</strong> · Read both sides in a stable order and announce the new
+                dirty state after resolution. Preserve selection on failed save.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/editor.md">Source files</a
+              ><a href="inventory/editor.txt">Style inventory</a
+              ><a href="editor-chrome.html">Related reference</a>
+            </div>
+          </div>
+        </details>
+        <details id="debug">
+          <summary>Debug, problems and calls</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Start a debug session to see paused frames."
+              data-loading="Reading variables for the selected frame…"
+              data-ready="Execution paused at the breakpoint."
+              data-failed="The adapter failed to read variables. Reconnect to the session."
+              data-unavailable="This runtime has no debug adapter. Open the source file to inspect it."
+            >
+              <figcaption class="row apart"><strong>Paused session</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="ready" class="compact-stack">
+                  <div class="row apart">
+                    <code>formatDuration</code><span class="key">duration.ts · Line 2</span>
+                  </div>
+                  <table aria-label="Local variables">
+                    <tbody>
+                      <tr>
+                        <th scope="row">value</th>
+                        <td>1.5</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">unit</th>
+                        <td>“s”</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span>formatDuration · Line 2</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span>formatDuration · Last paused location</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>duration.ts · Source available</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>Session and breakpoints</h3>
+              <p>
+                Show target, thread, running or paused state and selected frame. Use distinct shapes
+                for enabled, disabled, conditional, log and hit marks. Keep filters and Stop
+                reachable. Do not colour breakpoints as errors or show stale variables as current
+                while running.
+              </p>
+              <p>
+                <strong>Access</strong> · Expose breakpoint actions in a keyboard list. Announce
+                pauses and location, then restore the last frame on return.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Stack, watches and variables</h3>
+              <p>
+                Group by frame and disclose child values. Show evaluation pending, unavailable and
+                failed separately. Confirm edited values only on acknowledgement. Never hide a
+                changed frame during evaluation or display an old result under a new expression.
+              </p>
+              <p>
+                <strong>Access</strong> · Use labelled edit fields and Cancel. Support tree arrows
+                and speak updated values only on request.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Problems, markers and call hierarchy</h3>
+              <p>
+                Pair diagnostic severity, message, source and position. Group by file and
+                distinguish incoming from outgoing calls. Offer retry for failed expansion. Avoid
+                relying on squiggles or hover. Do not equate no calls with a failed provider.
+              </p>
+              <p>
+                <strong>Access</strong> · Open a source line with Enter and return to the same
+                diagnostic. Name recursive and truncated branches and announce result counts.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/debug.md">Source files</a
+              ><a href="inventory/debug.txt">Style inventory</a
+              ><a href="editor-gutter.html">Related reference</a>
+            </div>
+          </div>
+        </details>
+        <details id="delivery">
+          <summary>Git and GitHub delivery</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Stage a change to prepare a commit."
+              data-loading="Checking the branch and its review status…"
+              data-ready="The branch is up to date. Review is still required."
+              data-failed="The push failed. Fetch the branch before trying again."
+              data-unavailable="Choose a remote to publish the branch."
+            >
+              <figcaption class="row apart"><strong>Branch review</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="ready" class="compact-stack">
+                  <div class="row"><code>docs/setup</code><span>into</span><code>dev</code></div>
+                  <div class="row apart">
+                    <span>Required checks · 3 passed</span
+                    ><span class="c-badge c-badge--warn"
+                      ><span class="dot"></span>1 open thread</span
+                    >
+                  </div>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span>docs/setup → dev</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span>docs/setup · Local commits preserved</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>docs/setup · Local branch</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>Repository, branch and sync</h3>
+              <p>
+                Show connected root, branch, ahead and behind counts and pending sync. Confirm
+                worktree effects before a branch mutation. Explain missing credentials via setup. Do
+                not imply a fetch has changed local files or push to a guessed destination.
+              </p>
+              <p>
+                <strong>Access</strong> · Use a searchable named picker. Restore the selected branch
+                and expose pending, cancelled and failed outcomes in words.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Changes, staging and history</h3>
+              <p>
+                Distinguish working tree and index. Show counts and signs, a named revision and
+                scope beside every patch. Use a separate commit message field and review staged
+                content. Do not reuse the conversation composer for a commit or silently stage
+                unrelated files.
+              </p>
+              <p>
+                <strong>Access</strong> · Support individual and bulk keyboard staging, mixed
+                selection and return from diff to the invoking file.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Result cards and pull requests</h3>
+              <p>
+                Keep draft title, body, base, head, revision, review threads and check state
+                separately legible. Open one patch in the viewer. Keep pending comments editable
+                until sent. Do not imply a draft was published or conflate review with merge
+                authority.
+              </p>
+              <p>
+                <strong>Access</strong> · Name external links by repository and item. Reconcile
+                uncertain submission before retry. Tell readers when a result is outdated.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Merge and action sheets</h3>
+              <p>
+                Show target, strategy, blockers and exact revision before confirmation. Disable
+                changed decisions until revalidated. Never offer automatic integration, bypass or a
+                silently selected alternative when checks fail.
+              </p>
+              <p>
+                <strong>Access</strong> · Focus the safe choice. List each blocker with a reason and
+                a navigable remediation. Announce completion after confirmation.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/delivery.md">Source files</a
+              ><a href="inventory/delivery.txt">Style inventory</a
+              ><a href="git-window.html">Related reference</a>
+            </div>
+          </div>
+        </details>
+        <details id="settings">
+          <summary>Settings, model roles and MCP</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Add an MCP server to discover its tools."
+              data-loading="Waiting for the server to list its tools…"
+              data-ready="Tool list loaded. Two tools are available."
+              data-failed="The server rejected the connection. Review its settings and try again."
+              data-unavailable="Sign in to this server to use its tools."
+            >
+              <figcaption class="row apart"><strong>MCP servers</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="ready" class="compact-stack">
+                  <div class="row apart">
+                    <strong>Documentation</strong><span class="c-chip">Local</span>
+                  </div>
+                  <ul>
+                    <li>Search guides</li>
+                    <li>Read a section</li>
+                  </ul>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span>Documentation · Local server</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span>Documentation · Connection offline</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>Documentation · Signed out</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>Record a shortcut</h3>
+              <p>
+                Capture only while its row is listening. Escape, Cancel and leaving the row abandon
+                the recording. Keep the existing binding for a reserved key. Identify every
+                conflicting command and ask the person to choose another shortcut without silently
+                replacing a binding.
+              </p>
+              <p>
+                <strong>Access</strong> · Announce listening and its result. Return explicit
+                cancellation to Record. Let Tab move on when leaving the row. Describe a conflict
+                beside its field and keep correction reachable.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Requested and effective access</h3>
+              <p>
+                Show the requested mode as the selected choice. Label the effective mode separately
+                and explain a deployment ceiling beside it. While policy is unknown, make no
+                assertion of elevated access. The GitHub issue reader requires a separate grant for
+                this checkout. Without a checkout show a repository hint and disable the action.
+                While checking or saving, keep the last confirmed state and block duplicate
+                requests.
+              </p>
+              <p>
+                <strong>Access</strong> · Keep focus at the grant control or its status. Announce
+                the result once. On a failed request, keep the old state and offer a retry for the
+                same checkout. Recheck after a repository switch.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>General, language and appearance</h3>
+              <p>
+                Group by task. Label locale, theme, zoom, wallpaper and movement independently.
+                Preview changes with a reset and state whether saved. Do not change answer language
+                when changing interface language or show success while storage is pending.
+              </p>
+              <p>
+                <strong>Access</strong> · Use native choices, range values with units and keyboard
+                reset. Preserve focus and reading position on locale changes.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Models, gateway and voice</h3>
+              <p>
+                Give each model one row with role, capabilities, activity and actions. Distinguish
+                configured, checked, activated and unavailable. Offer details for a probe and a
+                separate confirmation for changing role. Do not treat an untested endpoint as failed
+                or use an active badge for an unselected model. Keep voice eligibility separate.
+              </p>
+              <p>
+                <strong>Access</strong> · Use one polite check summary, named row actions and focus
+                return from details. Present missing setup as a hint.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>MCP setup, import and authorization</h3>
+              <p>
+                Preview parsed changes and affected servers. Show permission scope and confirmed
+                connection state separately. Keep Jira and GitHub Pod connections in their hub. Do
+                not show credentials in summaries or assume a browser return means authorization
+                succeeded.
+              </p>
+              <p>
+                <strong>Access</strong> · Link corrections to their fields, identify duplicate names
+                and offer keyboard retry, revoke and cancel where supported.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Autonomy, editor profiles and languages</h3>
+              <p>
+                Show all three modes within the deployment ceiling. Explain restrictions beside the
+                choice. Group profile import, shortcuts, snippets, managed languages and debugging
+                by target. Do not suggest that a mode overrides policy or auto-apply a conflicting
+                profile.
+              </p>
+              <p>
+                <strong>Access</strong> · Use a radio legend, readable shortcut equivalents,
+                conflict review and focus return to the changed setting.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/settings.md">Source files</a
+              ><a href="inventory/settings.txt">Style inventory</a
+              ><a href="settings-models.html">Related reference</a>
+            </div>
+          </div>
+        </details>
+      </section>
+      <section class="stack" id="group-5">
+        <h2>Knowledge, operations and retained UI</h2>
+        <details id="pods">
+          <summary>Knowledge Pods and local sources</summary>
+          <div class="stack">
+            <aside class="box compact-stack" aria-label="Embedding model change">
+              <strong>Review the new embedding model</strong>
+              <p class="hint todo">
+                <span class="mark" data-licon="alert" data-size="18" aria-hidden="true"></span>
+                Release guides · 12 documents. Atlas 1 is still answering while you decide whether
+                to switch to Atlas 2.
+              </p>
+              <p>
+                Re-index with the new model, leave this Pod unavailable after the switch, or delete
+                it. Deletion begins when you confirm and start the change. Stopping the switch
+                cannot undo it.
+              </p>
+              <a href="patterns.html#embedding-model-change">Review choices and confirmation</a>
+            </aside>
+            <figure
+              class="box compact-stack"
+              data-empty="Create a Pod with a name to collect local sources."
+              data-loading="Indexing 8 of 12 files. You can leave this window open."
+              data-ready="All 12 files are indexed on this device."
+              data-failed="Indexing failed for one file. Check access and retry that file."
+              data-unavailable="Choose a source folder to enable indexing."
+            >
+              <figcaption class="row apart"><strong>Local Knowledge Pod</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="ready" class="compact-stack">
+                  <div class="row apart">
+                    <strong>Release guides</strong><span class="c-chip">12 files</span>
+                  </div>
+                  <div class="row apart">
+                    <span>Project / docs</span><span class="key">Manual updates</span>
+                  </div>
+                  <a href="controls.html#form">Try creating a Pod</a>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span>Release guides · 8 of 12 files</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span>Release guides · setup.md could not be indexed</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>Release guides · No source folder</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>Confirm and recover a manual refresh</h3>
+              <p>
+                Name the Pod and source before starting. Show Cancel and Refresh together. Confirm
+                once, then replace the choices with progress for that job. A rejected start can be
+                retried. Losing status after a start leaves the outcome unknown. Keep the job
+                identity and latest totals, and offer Check status for that same job. Never start a
+                second refresh on a polling failure.
+              </p>
+              <p>
+                <strong>Access</strong> · Focus Cancel first, then return to Refresh on
+                cancellation. Move focus to the named status when work starts. Announce phase
+                changes and a lost connection once. Keep Check status reachable until the result is
+                known.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Hub and source picker</h3>
+              <p>
+                Ask only for a name when creating. Show kind, readiness, scope and last refresh on
+                each row. Group local, Jira and GitHub sources in the same hub. No sharing
+                placeholders or connections tab under Settings. Never treat a first empty library as
+                a failure.
+              </p>
+              <p>
+                <strong>Access</strong> · Provide a named Create action, search clear and keyboard
+                picker. Focus the new Pod after creation.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Detail, rename and rebind</h3>
+              <p>
+                Show the active source, files, extraction status and consequences before rebinding.
+                Keep the old source until the change succeeds. Avoid resetting edits on refresh or
+                exposing an unbound location as current.
+              </p>
+              <p>
+                <strong>Access</strong> · Focus the name on edit, link duplicate corrections and
+                restore the row on cancel. Provide a browse button alongside drop.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Sets and connector graph</h3>
+              <p>
+                Show selected members, unique counts and a textual list of edges. Pair drag handles
+                with add, remove and move commands. Never infer connectivity from a nearby card or
+                count an unreadable source as indexed.
+              </p>
+              <p>
+                <strong>Access</strong> · Name both endpoints. Announce membership and position
+                changes once. Preserve focus after removal.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Manual refresh and jobs</h3>
+              <p>
+                Show discovery, extraction, indexing and final counts as reported. Distinguish
+                stale, partially refreshed and current. Keep previous results labelled during work.
+                Avoid guessed percentages or an all-clear after a partial refresh.
+              </p>
+              <p>
+                <strong>Access</strong> · Use labelled progress or a phase sentence. Keep job
+                details keyboard accessible, including failures and retry scope.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/pods.md">Source files</a
+              ><a href="inventory/pods.txt">Style inventory</a
+              ><a href="controls.html#form">Related reference</a>
+            </div>
+          </div>
+        </details>
+        <details id="connections">
+          <summary>Jira and GitHub Pod connections</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Add a connection in Knowledge Pods."
+              data-loading="Checking access to the selected repository…"
+              data-ready="Repository access verified. No update has run yet."
+              data-failed="The connection check failed. Review the saved connection and retry."
+              data-unavailable="Authorise this connection before reading the repository."
+            >
+              <figcaption class="row apart"><strong>Pod connection</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="ready" class="compact-stack">
+                  <div class="row apart">
+                    <strong>GitHub · Documentation</strong><span class="c-chip">Read access</span>
+                  </div>
+                  <span class="key">Selected source · release-guides</span>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span>GitHub · Documentation</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span>GitHub · Documentation · Access unverified</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>GitHub · Documentation · Signed out</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>Connection card and editors</h3>
+              <p>
+                Keep provider, account label, verification and source scope together. Explain where
+                to get access. Mask credential input and state whether an existing value will be
+                retained. Never display a credential in a badge, confirmation or report. Do not
+                duplicate settings outside the hub.
+              </p>
+              <p>
+                <strong>Access</strong> · Keep labels visible, support paste, allow correction
+                before submit and announce the result on the edited card.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Repository and scope picker</h3>
+              <p>
+                Filter available choices with a clear action. Separate no matches, no access, stale
+                catalog and load failure. Confirm the selected repository or Jira scope. Do not
+                preselect a broader scope or reuse a selection after the account changes.
+              </p>
+              <p>
+                <strong>Access</strong> · Announce result counts, expose checked state and provide a
+                named refresh. Restore focus after a provider change.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Approvals, sync and row menu</h3>
+              <p>
+                Show pending approvals, sync phase, last good refresh and per-source outcome. Group
+                edit, reconnect, refresh and remove in the same row menu. Never label a saved but
+                unverified connection ready or make removal the initial choice.
+              </p>
+              <p>
+                <strong>Access</strong> · Use a named menu trigger, arrow navigation and Escape.
+                Return to the card or adjacent row after removal. Keep failures available inline.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/connections.md">Source files</a
+              ><a href="inventory/connections.txt">Style inventory</a
+              ><a href="controls.html#collection">Related reference</a>
+            </div>
+          </div>
+        </details>
+        <details id="relationships">
+          <summary>Relationships and impact</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Choose an item to see its relationships."
+              data-loading="Tracing direct dependencies…"
+              data-ready="Two direct relationships found."
+              data-failed="The relationship lookup failed. Reload the selected item."
+              data-unavailable="Select a source with relationship data to inspect impact."
+            >
+              <figcaption class="row apart"><strong>Impact list</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="ready" class="compact-stack">
+                  <strong>Setup guide</strong>
+                  <ul>
+                    <li>References · Installer</li>
+                    <li>Used by · Release checklist</li>
+                  </ul>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span>Setup guide · Direct links</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span>Setup guide · Impact unknown</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>Setup guide · No relationship data</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>List and edge badge</h3>
+              <p>
+                Name source, relationship, direction and target. Show unresolved endpoints
+                explicitly. Use the same names as the canvas. Avoid arrows without words and
+                colour-only link categories.
+              </p>
+              <p>
+                <strong>Access</strong> · Provide an ordered list, keyboard traversal and a labelled
+                create dialog with source and destination selectors.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Inspector and impact</h3>
+              <p>
+                Keep the selected edge visible beside direct and transitive dependants. Indicate the
+                evaluated scope and omitted results. Do not imply completeness after partial
+                traversal or treat a cycle as a failed operation.
+              </p>
+              <p>
+                <strong>Access</strong> · Use nested lists and disclosures. Expose a path back to
+                the selected edge and announce updated counts.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Health</h3>
+              <p>
+                Separate healthy, needs attention, unknown and failed checks. Give an actionable
+                reason with each affected edge. Do not show healthy before a check ran.
+              </p>
+              <p>
+                <strong>Access</strong> · Summarise severity in text and link to individual entries.
+                Restore focus after a retry.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/relationships.md">Source files</a
+              ><a href="inventory/relationships.txt">Style inventory</a
+              ><a href="patterns.html">Related reference</a>
+            </div>
+          </div>
+        </details>
+        <details id="operations">
+          <summary>Trust, updates and diagnostics</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Check for updates to see available packages."
+              data-loading="Verifying the selected package…"
+              data-ready="The package passed verification. Installation has not started."
+              data-failed="Verification failed. Keep the current version and download again."
+              data-unavailable="This installation requires a manual update. Open the update instructions."
+            >
+              <figcaption class="row apart"><strong>Update verification</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="ready" class="compact-stack">
+                  <div class="row apart"><span>Installed version</span><code>1.5.19</code></div>
+                  <div class="row apart"><span>Available version</span><code>1.6.0</code></div>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span>Installed version · 1.5.19</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span>1.6.0 · Package rejected</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>Installed version · 1.5.19</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>Workspace trust and limits</h3>
+              <p>
+                Identify the folder, requested scope, ceiling and any expired decision. Show
+                resource usage with units, limits and a reason when blocked. Never imply that
+                granting trust overrides a hard denial. Avoid body content and raw credentials.
+              </p>
+              <p>
+                <strong>Access</strong> · Use labelled choices, table headers for limits and a
+                keyboard path back without granting access.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Updates and startup notice</h3>
+              <p>
+                Separate available, downloading, verifying, ready, applying, restarting and failed.
+                Keep the last known version and required user step visible. Do not imply a restart
+                is complete without confirmation or automatically rerun a failed installation.
+              </p>
+              <p>
+                <strong>Access</strong> · Announce phase changes, preserve selectable commands, and
+                keep later, retry and recovery reachable when supported.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Timeline, notifications and inspector</h3>
+              <p>
+                Label activity by kind, origin and time. Distinguish declined and stopped from
+                failed. Present active window properties as labelled values. Mark Resources previews
+                explicitly. Do not emit raw tool bodies or sensitive configuration in diagnostics.
+                Never imply a decorative placeholder reports live use.
+              </p>
+              <p>
+                <strong>Access</strong> · Keep current selection stable as events arrive. Offer a
+                jump to newest and an unread count without per-event focus changes.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Support report</h3>
+              <p>
+                State what will be included, optional content, save location and result. Require
+                explicit selection before including content. Never imply automatic upload or show a
+                successful export after cancellation.
+              </p>
+              <p>
+                <strong>Access</strong> · Keep support reachable from a failed shell. Offer retry
+                and a plain-language reference after failure.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/operations.md">Source files</a
+              ><a href="inventory/operations.txt">Style inventory</a
+              ><a href="controls.html">Related reference</a>
+            </div>
+          </div>
+        </details>
+        <details id="hidden">
+          <summary>Hidden and retired surfaces</summary>
+          <div class="stack">
+            <figure
+              class="box compact-stack"
+              data-empty="Start a chat to open the first window."
+              data-loading="Checking which saved windows can be restored…"
+              data-ready="Only available windows were restored."
+              data-failed="Reading the saved layout failed. Start with a new workspace."
+              data-unavailable="No saved window is available here. Open Files or start a chat."
+            >
+              <figcaption class="row apart"><strong>Restored workspace</strong></figcaption>
+              <div data-result class="compact-stack">
+                <div data-states="ready" class="compact-stack">
+                  <div class="row">
+                    <span class="c-chip">Chat</span><span class="c-chip">Files</span>
+                  </div>
+                  <span class="key">2 visible windows</span>
+                </div>
+                <div data-states="loading" class="compact-stack" hidden>
+                  <span>Restoring the workspace</span>
+                </div>
+                <div data-states="failed" class="compact-stack" hidden>
+                  <span>New layout · No windows open</span>
+                </div>
+                <div data-states="unavailable" class="compact-stack" hidden>
+                  <span>Workspace · No windows open</span>
+                </div>
+              </div>
+            </figure>
+            <div class="compact-stack">
+              <h3>Memory, profile, journal and evidence</h3>
+              <p>
+                Keep off the offered interface under #4846. If separately re-enabled, reuse lists,
+                source viewer, labelled edit dialog and a scoped deletion confirmation. Never
+                surface excerpts during a recheck, after revocation or through a restored layout.
+              </p>
+              <p>
+                <strong>Access</strong> · On withdrawal move focus to a surviving parent, remove
+                inaccessible content and announce only the availability change.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Prompt Enhancer and Quality Intelligence</h3>
+              <p>
+                Keep launch, candidates, drift, run, review and export entry points hidden. Retain
+                the form, comparison table, progress and explicit export recipes for source
+                maintenance. Do not advertise unavailable analysis or generated scores.
+              </p>
+              <p>
+                <strong>Access</strong> · Exclude hidden controls from focus and accessibility
+                trees. If restored by a future decision, require labelled comparison and non-colour
+                changes.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Figma manager, view, image and JSON</h3>
+              <p>
+                Keep manager, derived windows and setup fields absent. Reuse shared viewer, source
+                tabs and selectable code rules for retained components. Never revive a derived
+                window through paste, palette, restored layout or deep link.
+              </p>
+              <p>
+                <strong>Access</strong> · A missing destination returns focus to the invoker. Any
+                future image view requires a text equivalent and keyboard zoom.
+              </p>
+            </div>
+            <div class="compact-stack">
+              <h3>Ordinary Editor</h3>
+              <p>
+                Keep only human editing. Historical agent visuals document prior exploration. Do not
+                restore ghost actions, in-editor prompts or agent approval shortcuts.
+              </p>
+              <p>
+                <strong>Access</strong> · Keep review and change navigation in Coding Workbench.
+                Suppress invisible Tab stops.
+              </p>
+            </div>
+            <div class="row jump">
+              <a href="surfaces/hidden.md">Source files</a
+              ><a href="inventory/hidden.txt">Style inventory</a
+              ><a href="DECISIONS.md">Related reference</a>
+            </div>
+          </div>
+        </details>
+      </section>
+    </main>
+    <template id="preview">
+      <label class="row key"
+        >Preview
+        <span class="c-select"
+          ><select>
+            <option value="empty">Empty</option>
+            <option value="loading">Loading</option>
+            <option value="ready" selected>Ready</option>
+            <option value="failed">Failed</option>
+            <option value="unavailable">Unavailable</option></select
+          ><span
+            class="ico chev"
+            data-licon="chevron"
+            data-size="16"
+            aria-hidden="true"
+          ></span></span
+      ></label>
+      <output class="hint"><span class="mark" aria-hidden="true"></span><span></span></output>
+      <div role="alert" class="hint failed">
+        <span class="mark" aria-hidden="true"></span><span></span>
+      </div>
+    </template>
+    <script src="reference.js"></script>
+    <script src="surface-examples.js"></script>
+    <script src="theme-control.js"></script>
+  </body>
+</html>

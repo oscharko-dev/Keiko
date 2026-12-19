@@ -1,7 +1,48 @@
+@import "./surface-tokens.css";
 /* ============================================================
    ds.css — Keiko Design System site chrome + Foundations primitives.
    Loads on top of keiko-tokens.css (tokens are the single source).
    ============================================================ */
+/* Let the browser render native pickers, steppers and scrollbars on the dark canvas. */
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
+/* Paint ink, control edges and surfaces together. Keep ordinary hover and
+   progress transitions available outside a user-initiated palette switch. */
+html[data-palette-switch],
+html[data-palette-switch] *,
+html[data-palette-switch] *::before,
+html[data-palette-switch] *::after {
+  transition-property: none !important;
+}
+/* Auto can change before matchMedia dispatches its event. Exclude colour
+   transitions in the resting style too, including the shared input styles.
+   Keep spatial feedback for switches, sorting, press and elevation. */
+html:not([data-hc="more"])
+  :is(
+    .c-iconbtn,
+    .c-field,
+    .c-toggle,
+    .c-speed-face,
+    .c-msg-close,
+    .tc-opt,
+    .hub-card,
+    .c-table tbody tr,
+    .c-check .bx,
+    .c-radio .rb,
+    .c-stepper button,
+    .c-drop,
+    .kx-ctl,
+    .lib-cell
+  ) {
+  transition-property: none;
+}
+html:not([data-hc="more"]) :is(.c-btn, .c-table th .so, .lift-demo) {
+  transition-property: transform;
+}
+html:not([data-hc="more"]) .c-toggle span {
+  transition-property: left;
+}
 *,
 *::before,
 *::after {
@@ -11,8 +52,6 @@
   margin: 0;
   padding-left: 256px;
   background: var(--bg);
-  background-image: radial-gradient(circle at 1px 1px, var(--grid-dot) 1px, transparent 0);
-  background-size: 24px 24px;
   color: var(--fg);
   font-family: var(--font-ui);
   -webkit-font-smoothing: auto;
@@ -79,7 +118,7 @@ a {
   gap: 10px;
   padding: 8px 10px;
   border-radius: var(--radius-sm);
-  font-size: 13.5px;
+  font-size: var(--text-body);
   color: var(--fg-muted);
   text-decoration: none;
   position: relative;
@@ -182,18 +221,17 @@ a {
   margin: 14px 0 4px;
 }
 .tc-row {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-3);
 }
 .tc-label {
   flex: none;
-  width: 66px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--fg-faint);
+  width: 6em;
+  min-width: max-content;
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
 }
 .tc-seg {
   display: flex;
@@ -264,9 +302,9 @@ a {
 }
 
 .phero {
-  padding: 88px 0 52px;
+  padding: var(--space-12) 0 var(--space-9);
   border-bottom: 1px solid var(--line-soft);
-  margin-bottom: 60px;
+  margin-bottom: var(--space-9);
 }
 .phero .ey {
   font-family: var(--font-mono);
@@ -276,10 +314,11 @@ a {
   color: var(--accent-text);
 }
 .phero h1 {
-  font-size: 50px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: 1.03;
+  font-size: clamp(var(--text-display-sm), 4vw, var(--text-display));
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.023em;
+  line-height: var(--leading-tight);
+  text-wrap: balance;
   margin: 16px 0 0;
 }
 .phero h1 .dim {
@@ -296,7 +335,7 @@ a {
 }
 
 .sec {
-  margin-bottom: 72px;
+  margin-bottom: var(--space-12);
   scroll-margin-top: 24px;
 }
 .sec-head {
@@ -342,13 +381,101 @@ a {
 }
 
 /* ── overview hub cards ─────────────────────────────────────── */
+.ds-paths {
+  display: grid;
+  gap: var(--space-7);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+}
+.ds-paths a {
+  text-decoration: none;
+  border-radius: var(--radius-surface);
+}
+.ds-paths a:hover h2 {
+  text-decoration: underline;
+  text-underline-offset: var(--space-2);
+}
+.ds-paths h2 {
+  margin: var(--space-7) 0 var(--space-4);
+  font-size: var(--text-heading);
+  font-weight: var(--weight-semibold);
+}
+.ds-paths p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-body-lg);
+  line-height: var(--leading-normal);
+}
+.ds-sample {
+  display: flex;
+  gap: var(--space-4);
+  align-items: center;
+  justify-content: center;
+  min-height: calc(var(--space-16) + var(--space-9));
+  background: var(--surface);
+  border: var(--stroke) solid var(--border-default);
+  border-radius: var(--radius-surface);
+}
+.ds-paths a:hover .ds-sample {
+  border-color: var(--control-edge);
+}
+.ds-layout {
+  display: grid;
+  grid-template: var(--space-5) var(--space-10) / var(--space-8) var(--space-16);
+  align-content: center;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+.ds-layout span {
+  border: var(--stroke) solid var(--control-edge);
+  border-radius: var(--space-2);
+}
+.ds-layout span:first-child {
+  grid-column: 1 / -1;
+}
+.ds-layout span:last-child {
+  background: var(--accent-dim);
+  border-color: var(--accent-solid);
+}
+.ds-controls span {
+  display: grid;
+  place-items: center;
+  inline-size: var(--control-height);
+  block-size: var(--control-height);
+  border: var(--stroke) solid var(--control-edge);
+  border-radius: var(--radius-control);
+}
+.ds-controls span:first-child {
+  color: var(--accent-solid-ink);
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+}
+.ds-colours span {
+  block-size: var(--space-10);
+  inline-size: var(--space-8);
+  border-radius: var(--space-2);
+  background: var(--fg);
+}
+.ds-colours span:nth-child(2) {
+  background: var(--fg-muted);
+}
+.ds-colours span:nth-child(3) {
+  background: var(--line-strong);
+}
+.ds-colours span:nth-child(4) {
+  background: var(--accent-line);
+}
+.ds-colours span:last-child {
+  background: var(--accent);
+}
+
 .hub {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 18px;
 }
 .hub-card {
-  padding: 24px;
+  padding: var(--space-8);
+  box-shadow: none;
   text-decoration: none;
   color: inherit;
   display: flex;
@@ -357,14 +484,11 @@ a {
 }
 @media (prefers-reduced-motion: no-preference) {
   .hub-card {
-    transition:
-      border-color 0.14s,
-      transform 0.14s;
+    transition: border-color 0.14s;
   }
 }
 .hub-card:hover {
-  border-color: var(--accent-line);
-  transform: translateY(-2px);
+  border-color: var(--control-edge);
 }
 .hub-card .hc-top {
   display: flex;
@@ -387,7 +511,7 @@ a {
   margin: 0;
 }
 .hub-card p {
-  font-size: 13px;
+  font-size: var(--text-body-lg);
   line-height: 1.5;
   color: var(--fg-muted);
   margin: 0;
@@ -771,5 +895,403 @@ a {
   a {
     text-decoration: none;
     color: inherit;
+  }
+}
+
+/* These roles also cover examples that load the product-bound AI sheet. */
+.ds .ai-stop,
+.ds .ai-permit-h .ic {
+  background: transparent;
+}
+.ds .ai-permit-scope .gr {
+  color: var(--text-secondary);
+}
+.ds .ai-danger,
+.ds .ai-danger-h .ic,
+.ds .ai-danger p code {
+  color: var(--text-primary);
+  background: var(--surface-primary);
+  border-color: var(--control-edge);
+}
+.ds .ai-stop:hover {
+  background: var(--control-hover);
+}
+.ds :focus-visible {
+  outline: var(--focus-width) solid var(--control-focus);
+  outline-offset: var(--control-offset);
+  scroll-margin-block: var(--space-6);
+}
+.ds .nav-item {
+  flex: none;
+  min-block-size: var(--control-height);
+}
+.ds .nav-label,
+.ds .tc-label {
+  font-size: var(--text-label);
+}
+.ds .tc-seg {
+  border-color: var(--control-edge);
+}
+.ds .tc-opt[aria-checked="true"] {
+  text-decoration: underline;
+  text-underline-offset: var(--space-1);
+}
+.nav-browse,
+.nav [hidden] {
+  display: none;
+}
+.nav-browse,
+.nav-search {
+  font: inherit;
+  font-size: var(--text-body);
+  padding: var(--space-4) var(--space-5);
+  background: var(--surface-inset);
+  color: var(--text-primary);
+  border: var(--stroke) solid var(--control-edge);
+  border-radius: var(--radius-control);
+  min-block-size: var(--control-height);
+}
+/* Keep keyboard focus alive until the media query transfers it on reflow. */
+.nav-browse:focus {
+  display: block;
+}
+.nav-browse {
+  cursor: pointer;
+}
+.nav-search {
+  margin-top: var(--space-5);
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+.nav-search::placeholder {
+  color: var(--text-secondary);
+  opacity: 1;
+}
+.nav-count:not(:empty) {
+  color: var(--text-secondary);
+  font-size: var(--text-body-sm);
+  padding: var(--space-4);
+}
+.nav-brand {
+  text-decoration: none;
+}
+#ds-pages {
+  min-inline-size: 0;
+}
+@media (max-width: 900px) {
+  .ds .nav {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-5);
+    border-block-end: var(--stroke) solid var(--line);
+  }
+  .ds .nav-brand {
+    padding: 0;
+    margin: 0;
+    border: 0;
+  }
+  .ds .nav-browse {
+    display: block;
+  }
+  .nav-browse[aria-expanded="false"] + #ds-pages:not(:focus-within) {
+    display: none;
+  }
+  #ds-pages {
+    grid-column: 1 / -1;
+    max-block-size: 60dvh;
+    overflow: auto;
+    padding: var(--space-3);
+  }
+  .ds .nav-item.on::before {
+    left: 0;
+  }
+}
+@media (forced-colors: active) {
+  .ds .nav [aria-current="page"] {
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.2em;
+  }
+  .ds :focus-visible {
+    outline-color: Highlight;
+  }
+}
+
+/* A reference page is also a reading surface. Keep annotations legible on
+   their nested material, including the selected and high-contrast variants. */
+.ds .note.flag {
+  background: var(--surface-primary);
+  border-color: var(--border-default);
+}
+.ds .note code,
+.ds .note a,
+.ds .note .tag {
+  color: var(--text-primary);
+}
+.ds .note .tag {
+  font-size: var(--text-caption);
+}
+.ds .c-tree-row .sz,
+.ds .gw-file .gw-fdir,
+.ds .ev-mi.on .key,
+.ds .ev-ores.on :is(.path, .meta),
+.ds .ev-citem.on :is(.type, .src),
+.ds .ev-find.cur,
+.ds .rl,
+.ds .wb-diff .ln span:nth-child(-n + 2),
+.ds .ed-gutter,
+.ds .ev-gln,
+.ds .gx .gnum,
+.ds .difg .n {
+  color: var(--text-primary);
+}
+.ds button.c-pill {
+  background: var(--surface-inset);
+}
+.ds :is(button, input:not([type="checkbox"], [type="radio"]), select, summary) {
+  min-block-size: var(--target-floor);
+  min-inline-size: var(--target-floor);
+}
+.ds .nav :is(button, input) {
+  min-block-size: var(--control-height);
+}
+@media (max-width: 900px), (any-pointer: coarse) {
+  .ds .nav :is(a, button, input) {
+    min-block-size: var(--target-touch);
+    min-inline-size: var(--target-touch);
+  }
+}
+.ds .main {
+  overflow-wrap: anywhere;
+}
+.ds :is(.ev-grid2, .ev-anat, .wb-run, .demo-row, .sp-grid, .hub) > * {
+  min-inline-size: 0;
+}
+.ds .wb-cmd .hd {
+  flex-wrap: wrap;
+}
+.ds .wb-cmd pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ds .wb-diff {
+  overflow: auto;
+}
+@media (max-width: 640px) {
+  .ds .main {
+    padding-inline: var(--space-5);
+  }
+  .ds .phero {
+    padding-block: var(--space-8);
+  }
+  .ds .note,
+  .ds .c-steps,
+  .ds .ai-tool-head,
+  .ds .ai-controls,
+  .ds .ai-danger-act,
+  .ds .ai-permit-act,
+  .ds .sm-dlg-f,
+  .ds .sm-detail-f,
+  .ds .sm-checks,
+  .ds .sm-actions,
+  .ds .c-msg-actions {
+    flex-wrap: wrap;
+  }
+  .ds .note .tag {
+    max-width: 100%;
+  }
+  .ds .main .demo-card {
+    padding: var(--space-5);
+  }
+  .ds .main .demo-card[style*="grid-template-columns"],
+  .ds .main .ev-frame[style*="grid-template-columns"],
+  .ds .main .wb-states,
+  .ds .main .spec-row {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .ds .main .wb-states > div:nth-child(3n + 1) {
+    font-weight: var(--weight-semibold);
+  }
+  .ds
+    .main
+    :is(
+      .ev-stage,
+      .ev-frame,
+      .ev-pop,
+      .ev-code,
+      .ev-tabs,
+      .ev-grid2,
+      .ev-anat,
+      .wb-run,
+      .card,
+      .sm,
+      .spec-list,
+      .ai-tool,
+      .ai-permit,
+      .ai-danger
+    ) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+  .ds .main :is(.ev-stage, .ev-frame, .ed-demo, .ev-anat, .gw-diff, .ev-tabs, .wb-diff) {
+    overflow: auto;
+  }
+  .ds .main :is(.ac-table, .tbl, .swt, .map-tbl, .sev-table, .sm-rules) :is(td, th) {
+    padding-inline: var(--space-2);
+    white-space: normal;
+  }
+  .ds .main :is(.sev-name, .sev-swatch) {
+    flex-wrap: wrap;
+  }
+  .ds .main .c-steps {
+    min-inline-size: 0;
+  }
+}
+.ds .ev-citem.on .ty,
+.ds .ev-find,
+.ds .ed-find .t-str {
+  color: var(--text-primary);
+}
+.ds .kx-ctl[data-act="close"]:is(:hover, :active, [data-force]) {
+  color: var(--text-primary);
+}
+.ds .kx-ctl[data-act="close"][data-dir] .kx-chip {
+  background: var(--surface-secondary);
+  box-shadow: none;
+}
+@media (max-width: 640px) {
+  .ds .rule-wrap {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ds .hero-controls,
+  .ds .spec-row {
+    flex-wrap: wrap;
+  }
+  .ds .spec-v {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+  .ds .sp-stage {
+    padding-block-start: var(--space-7);
+  }
+}
+.ds .sp-stage {
+  container-type: inline-size;
+}
+.ds .sp-stage .c-speed-face {
+  scroll-margin-block-start: 14rem;
+}
+@container (max-width: 32rem) {
+  .ds .sp-stage .c-speed {
+    display: flex;
+    inline-size: 100%;
+    pointer-events: none;
+  }
+  .ds .sp-stage .c-speed-face,
+  .ds .sp-stage .c-speed-tip {
+    pointer-events: auto;
+  }
+  .ds .sp-stage .c-speed-tip {
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+  }
+}
+.ds #schedule {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  block-size: auto;
+  padding: var(--space-2);
+}
+.ds #schedule .seg {
+  inline-size: 6ch;
+  min-inline-size: var(--target-floor);
+  min-block-size: var(--target-floor);
+  border: var(--stroke) solid var(--control-edge);
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--surface-primary);
+}
+.ds #schedule .seg:last-child {
+  inline-size: 8ch;
+}
+.ds #schedule .seg:focus {
+  color: var(--date-segment-text-active);
+  background: var(--date-segment-surface-active);
+}
+.ds #schedule .seg[aria-invalid="true"] {
+  border-color: var(--control-invalid);
+}
+
+/* Each gutter mark and its source share one intrinsic row, including wrapped
+   lines. Whitespace between syntax spans is HTML indentation, not source. */
+.ds :is(.ed-code, .ev-code:not(.mdcode)) {
+  display: grid;
+}
+.ds :is(.ed-code, .ev-code) {
+  grid-template-columns: max-content minmax(0, 1fr);
+  grid-auto-flow: row dense;
+  align-content: start;
+  min-inline-size: 0;
+  font-size: var(--text-body);
+  overflow-wrap: anywhere;
+}
+.ds :is(.ed-code, .ev-code) > :is(.ed-lines, .ed-gutter, .ev-lines, .ev-gutter) {
+  display: contents;
+}
+.ds :is(.ed-gutter, .ev-gutter) > * {
+  grid-column: 1;
+  white-space: nowrap;
+}
+.ds .ed-gutter > * {
+  padding-inline: var(--space-5);
+}
+.ds :is(.ev-line, .ed-line) {
+  grid-column: 2;
+  min-block-size: 1lh;
+  white-space: normal;
+  padding-inline: var(--space-5);
+}
+.ds
+  :is(.ed-demo, .ev-frame)
+  :is(
+    .ed-status,
+    .ev-status,
+    .ev-titlebar,
+    .ev-crumbs,
+    .ev-tabs,
+    .ed-tabs,
+    .ev-stripe.bottom,
+    .ev-agent-banner
+  ) {
+  height: auto;
+  min-block-size: var(--control-height);
+  flex-wrap: wrap;
+  row-gap: var(--space-2);
+}
+.ds :is(.ev-tab, .ed-tab) {
+  min-block-size: var(--control-height);
+  max-inline-size: 100%;
+  white-space: normal;
+}
+.ds :is(.ev-line, .ed-line).indent {
+  padding-inline-start: calc(var(--space-5) + 2ch);
+}
+.ds :is(.ed-status, .ev-status, .ev-titlebar) > * {
+  white-space: nowrap;
+}
+.ds :is(.ev-status, .ed-status) {
+  padding-block: var(--space-3);
+}
+.ds :is(.ev-frame, .ed-demo) {
+  container-type: inline-size;
+}
+@container (max-width: 32rem) {
+  .ds .ed-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ds :is(.ed-minimap, .ev-minimap) {
+    display: none;
   }
 }

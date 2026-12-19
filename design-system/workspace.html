@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chat &amp; Coding Workbench · Keiko Design System</title>
+    <script>
+      try {
+        var t = localStorage.getItem("keiko-ds-theme");
+        document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
+        var c = localStorage.getItem("keiko-ds-contrast");
+        if (c === "more") document.documentElement.dataset.hc = "more";
+      } catch {
+        // localStorage can throw when storage is disabled or restricted (private browsing,
+        // blocked cookies); the hardcoded fallback below is the complete, correct handling —
+        // there is no logging sink on a static doc page to report to.
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+    <link rel="stylesheet" href="keiko-fonts.css" />
+    <link rel="stylesheet" href="keiko-tokens.css" />
+    <link rel="stylesheet" href="keiko-semantic-tokens.css" />
+    <link rel="stylesheet" href="keiko-editor-tokens.css" />
+    <link rel="stylesheet" href="keiko-dataviz.css" />
+    <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="reference.css" />
+  </head>
+  <body class="ds book">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <nav class="nav" data-ds-nav aria-label="Design system"></nav>
+    <script src="lift-glyphs.js"></script>
+    <script src="ds-nav.js"></script>
+
+    <main class="main" id="main">
+      <header class="phero">
+        <div class="ey">Keiko · Reference / 03</div>
+        <h1>Chat &amp; Coding Workbench</h1>
+        <p class="lead">
+          One place to compose. The surrounding window explains which sources, tools and permissions
+          apply. Try sending a draft or reviewing a change. These local examples never run a command
+          or send text.
+        </p>
+      </header>
+
+      <nav class="row jump" aria-label="Examples">
+        <a href="#compose">Compose</a><a href="#review">Review a change</a
+        ><a href="#terminal">Inspect output</a><a href="#waiting">Long-running work</a>
+      </nav>
+      <section id="compose" class="stack">
+        <h2>Compose a request</h2>
+        <p>
+          Select a state, then type in either window. Test both drafts at once. A failed send keeps
+          the text available for editing.
+        </p>
+        <div class="row">
+          <label for="simulation">Send outcome</label
+          ><span class="c-select"
+            ><select id="simulation">
+              <option value="busy">Wait for a response</option>
+              <option value="failed">Connection failed</option>
+              <option value="done">Delivered</option></select
+            ><span class="ico chev" data-licon="chevron" data-size="16" aria-hidden="true"></span
+          ></span>
+        </div>
+        <div class="pair">
+          <div class="box stack">
+            <div class="row apart">
+              <h3>Chat</h3>
+              <span class="key">Knowledge Pods</span>
+            </div>
+            <p class="hint">
+              <span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span>
+              <span>Answers use the connected sources.</span>
+            </p>
+            <form class="c-composer" aria-label="Chat draft">
+              <div class="c-chip cmp-attachment" hidden>
+                <span>notes.txt · Text · 1 KB · Ready</span>
+                <button class="c-iconbtn" type="button" aria-label="Remove notes.txt">
+                  <span class="ico" data-licon="close" data-size="16" aria-hidden="true"></span>
+                </button>
+              </div>
+              <textarea
+                id="chat"
+                aria-label="Message"
+                rows="2"
+                placeholder="Describe the next step"
+                aria-describedby="chat-note"
+              ></textarea>
+              <div class="c-composer-bar">
+                <div class="cmp-context">
+                  <button class="c-iconbtn" type="button" aria-label="Attach">
+                    <span class="ico" data-licon="plus" data-size="18" aria-hidden="true"></span>
+                  </button>
+                  <button
+                    class="c-pill cmpModelChip"
+                    type="button"
+                    aria-haspopup="dialog"
+                    title="Local model"
+                  >
+                    <svg
+                      class="ico"
+                      aria-hidden="true"
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                    ><span class="cmp-name">Local model</span>
+                  </button>
+                </div>
+                <div class="cmp-actions">
+                  <button class="c-iconbtn" type="button" aria-label="Dictate">
+                    <span class="ico" data-licon="mic" data-size="18" aria-hidden="true"></span>
+                  </button>
+                  <button class="c-composer-send" type="submit" aria-label="Send" disabled>
+                    <span class="ico" data-licon="send" data-size="18" aria-hidden="true"></span>
+                  </button>
+                </div>
+              </div>
+              <output class="hint" id="chat-note"
+                ><span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
+                ><span>Enter sends. Shift + Enter starts a line.</span></output
+              >
+              <div role="alert" class="hint failed">
+                <span aria-hidden="true" class="mark"></span><span></span>
+              </div>
+            </form>
+          </div>
+          <div class="box stack">
+            <div class="row apart">
+              <h3>Coding Workbench</h3>
+              <span class="key">Project · demo</span>
+            </div>
+            <p class="hint">
+              <span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span>
+              <span>Ask for approval before editing files.</span>
+            </p>
+            <form class="c-composer" aria-label="Coding Workbench draft">
+              <div class="c-chip cmp-attachment" hidden>
+                <span>notes.txt · Text · 1 KB · Ready</span>
+                <button class="c-iconbtn" type="button" aria-label="Remove notes.txt">
+                  <span class="ico" data-licon="close" data-size="16" aria-hidden="true"></span>
+                </button>
+              </div>
+              <textarea
+                id="coding"
+                aria-label="Message"
+                rows="2"
+                placeholder="Describe the next step"
+                aria-describedby="coding-note"
+              ></textarea>
+              <div class="c-composer-bar">
+                <div class="cmp-context">
+                  <button class="c-iconbtn" type="button" aria-label="Attach">
+                    <span class="ico" data-licon="plus" data-size="18" aria-hidden="true"></span>
+                  </button>
+                  <button
+                    class="c-pill cmpModelChip"
+                    type="button"
+                    aria-haspopup="dialog"
+                    title="Local model"
+                  >
+                    <svg
+                      class="ico"
+                      aria-hidden="true"
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                    ><span class="cmp-name">Local model</span>
+                  </button>
+                </div>
+                <div class="cmp-actions">
+                  <button class="c-iconbtn" type="button" aria-label="Dictate">
+                    <span class="ico" data-licon="mic" data-size="18" aria-hidden="true"></span>
+                  </button>
+                  <button class="c-composer-send" type="submit" aria-label="Send" disabled>
+                    <span class="ico" data-licon="send" data-size="18" aria-hidden="true"></span>
+                  </button>
+                </div>
+              </div>
+              <output class="hint" id="coding-note"
+                ><span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
+                ><span>Enter sends. Shift + Enter starts a line.</span></output
+              >
+              <div role="alert" class="hint failed">
+                <span aria-hidden="true" class="mark"></span><span></span>
+              </div>
+            </form>
+          </div>
+        </div>
+        <dialog id="models" aria-labelledby="model-title">
+          <form method="dialog" class="stack">
+            <h3 id="model-title">Choose a model</h3>
+            <button class="c-btn" value="local">Local model</button>
+            <button class="c-btn" value="long">
+              Local model with a long display name for repository checks
+            </button>
+            <button class="c-btn" value="clear">Clear selection</button>
+            <button class="c-btn" value="">Cancel</button>
+          </form>
+        </dialog>
+        <details>
+          <summary>Slots, states and key handling</summary>
+          <div class="stack">
+            <p>
+              Both use <code>ComposerShell</code>. Stack attachments, the draft, a single wrapping
+              footer and a polite notice. Align the model picker at the start and the action group
+              at the end. Move the entire group down before labels collide. Keep the same surface,
+              inset, line height, focus, density, Send and Stop in both windows. Keep the model
+              label visible in the <a href="DECISIONS.md">proposed narrow layout</a>. Open the
+              picker to read the full name if the label is truncated.
+            </p>
+            <p>
+              The draft grows up to <code>--composer-limit</code>, then scrolls. A picker consumes
+              Enter before the draft. Let IME confirmation finish. Shift + Enter adds a line. Keep
+              selection available during a pending start. Enable another draft only when the runtime
+              accepts it. Never replay a failed request automatically.
+            </p>
+            <p>
+              Use Clear selection in the model picker to see the setup hint. Attach and Dictate use
+              sample data without opening files or accessing the microphone. In WebKit, try Dictate
+              before editing to keep earlier edits safe when you undo. A busy example retains the
+              draft until you press Stop. Production Stop stays pending until acknowledged. See
+              <a href="surfaces/composer.md">attachment and speed rules</a> and
+              <a href="surfaces/voice.md">voice states</a>.
+            </p>
+          </div>
+        </details>
+      </section>
+      <section class="stack" id="review">
+        <h2>Review a change</h2>
+        <p>
+          Open a file from the tree. Keep the line, root and change scope visible, even when the
+          editor and diff must stack. Review a single item in the
+          <a href="patterns.html#viewer">shared viewer</a>.
+        </p>
+        <div class="box stack">
+          <div class="row apart">
+            <strong class="row"
+              ><span class="mark" data-licon="branch" data-size="18" aria-hidden="true"></span> demo
+              / feature</strong
+            ><button class="c-btn" id="open-review" type="button">Review changes</button>
+          </div>
+          <div class="pair">
+            <div>
+              <details open>
+                <summary>src · 2 files</summary>
+                <div class="compact-stack indented" id="tree">
+                  <button class="c-btn" type="button" aria-pressed="true">
+                    format.ts · Modified</button
+                  ><button class="c-btn" type="button" aria-pressed="false">
+                    format.test.ts · Unchanged
+                  </button>
+                </div>
+              </details>
+            </div>
+            <div class="stack">
+              <div class="row apart">
+                <strong id="file-name">format.ts</strong><span class="key">Read only</span>
+              </div>
+              <pre class="well" id="source">1  export const unit = "s"</pre>
+              <div class="key row apart"><span>TypeScript · UTF-8</span><span>Line 1</span></div>
+            </div>
+          </div>
+          <div class="row ruled apart">
+            <span>1 file changed · +1 −1</span
+            ><span class="row ok" id="review-result"
+              ><span class="mark" data-licon="success" data-size="18" aria-hidden="true"></span>
+              <span>2 tests passed · exit 0</span></span
+            >
+          </div>
+        </div>
+        <dialog id="review-dialog" aria-labelledby="review-title">
+          <header class="row">
+            <span class="ico" data-licon="code" data-size="18" aria-hidden="true"></span>
+            <div class="viewer-name">
+              <h3 id="review-title" title="format.ts">format.ts</h3>
+              <span class="key">src · +1 −1</span>
+            </div>
+            <form method="dialog">
+              <button class="c-iconbtn" aria-label="Close review">
+                <span class="ico" data-licon="close" data-size="18" aria-hidden="true"></span>
+              </button>
+            </form>
+          </header>
+          <div
+            role="region"
+            aria-label="Git diff for format.ts"
+            tabindex="0"
+            autofocus
+            class="viewer-content"
+          >
+            <pre
+              class="well"
+            ><span class="remove">− 1  export const unit = "sec"</span><span class="add">+ 1  export const unit = "s"</span></pre>
+            <p>One line removed and one added.</p>
+          </div>
+        </dialog>
+        <p>
+          Use explicit plus and minus signs, stable old and new line numbers and one path per hunk.
+          A minus sign describes content. Red means a failed operation.
+          <a href="surfaces/changes.md">Windowing, comments, conflicts and rollback</a>.
+        </p>
+      </section>
+      <section class="stack" id="terminal">
+        <h2>Inspect command and test output</h2>
+        <p>
+          The Terminal offers permitted commands and arguments in a named folder. A Workbench tool
+          call shows its input and result in a disclosure. Neither output pane accepts shell input.
+        </p>
+        <div class="box stack">
+          <div class="row apart">
+            <strong class="row"
+              ><span class="mark" data-licon="terminal" data-size="18" aria-hidden="true"></span>
+              demo / npm test</strong
+            >
+            <label
+              >Example result
+              <span class="c-select"
+                ><select id="outcome">
+                  <option>Passed</option>
+                  <option>Failed</option>
+                  <option>Skipped</option>
+                  <option>Stopped</option></select
+                ><span
+                  class="ico chev"
+                  data-licon="chevron"
+                  data-size="16"
+                  aria-hidden="true"
+                ></span></span
+            ></label>
+          </div>
+          <output class="row ok" id="verdict"
+            ><span class="mark" data-licon="success" data-size="18" aria-hidden="true"></span>
+            <span>2 tests passed · exit 0</span></output
+          >
+          <details open>
+            <summary>Command and output</summary>
+            <pre class="well" id="transcript">
+npm test
+stdout   2 passed
+stderr   empty</pre>
+          </details>
+        </div>
+        <p>
+          Use <code>--console-text</code> on <code>--console-surface</code>. Preserve spaces, allow
+          wrapping and selection, name truncated regions, and expose only permitted details. A
+          skipped check has no pass mark. <a href="surfaces/runtime.md">Terminal states</a>.
+        </p>
+      </section>
+      <section class="stack" id="waiting">
+        <h2>Long-running work</h2>
+        <div class="box stack">
+          <div class="row apart">
+            <strong>Verify the formatter</strong><span class="key">Ask for approval</span>
+          </div>
+          <details>
+            <summary>Read 2 files</summary>
+            <pre>
+src/format.ts
+src/format.test.ts</pre>
+          </details>
+          <p class="hint">
+            <span class="mark" data-licon="clock" data-size="18" aria-hidden="true"></span> Waiting
+            for the model. You can keep reading the transcript.
+          </p>
+          <details>
+            <summary>Why is there no percentage?</summary>
+            <p>
+              The provider has given no total. Keep the phase and elapsed time available without
+              announcing every tick. A retry names its cause, attempt and next time only when
+              supplied.
+            </p>
+          </details>
+        </div>
+        <p>
+          For a decision, dock the exact question, its scope and neutral choices above the composer.
+          Never preselect consent. Preserve the reader’s scroll position and offer a Latest action.
+          <a href="surfaces/workbench.md">Transcript and run states</a> ·
+          <a href="coding-workbench.html">Tool rows</a>.
+        </p>
+      </section>
+    </main>
+    <script src="theme-control.js"></script>
+    <script src="reference.js"></script>
+    <script src="workspace.js"></script>
+  </body>
+</html>

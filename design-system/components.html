@@ -152,7 +152,8 @@
           <h2>Buttons</h2>
           <p>
             One primary action per surface (the green fill). Everything else is quieter — bordered,
-            soft-accent, ghost or danger.
+            soft-accent or ghost. Name destructive actions and confirm the consequence on a neutral
+            surface.
           </p>
         </div>
         <div class="card demo-card">
@@ -170,7 +171,7 @@
           <div class="demo-row">
             <button class="c-btn c-btn--primary c-btn--sm">Small</button>
             <button class="c-btn">
-              <span class="ico" data-licon="plus" data-size="15"></span>New window
+              <span class="ico" data-licon="plus" data-size="15"></span>New chat
             </button>
             <button class="c-iconbtn" aria-label="Search">
               <span class="ico" data-licon="search" data-size="18"></span>
@@ -265,9 +266,9 @@
               ><span class="t">Liquid wallpaper</span>
             </div>
             <div class="c-switchrow">
-              <button class="c-toggle" role="switch" aria-checked="false" aria-label="MemoriaViva">
+              <button class="c-toggle" role="switch" aria-checked="false" aria-label="Word wrap">
                 <span></span></button
-              ><span class="t">MemoriaViva</span>
+              ><span class="t">Word wrap</span>
             </div>
           </div>
           <div class="demo-label">Tabs</div>
@@ -300,7 +301,7 @@
         <div class="card demo-card">
           <div class="demo-row" style="margin-bottom: 20px">
             <span class="c-badge c-badge--ok"><span class="dot"></span>Connected</span>
-            <span class="c-badge c-badge--warn"><span class="dot"></span>Pending</span>
+            <span class="c-badge c-badge--warn"><span class="dot"></span>Needs review</span>
             <span class="c-badge c-badge--info"><span class="dot"></span>Running</span>
             <span class="c-badge c-badge--danger"><span class="dot"></span>Failed</span>
             <span class="c-badge"><span class="dot"></span>Idle</span>
@@ -559,6 +560,10 @@
           <div class="num">08 — COMPOSER</div>
           <h2>The composer</h2>
           <p>
+            <a href="workspace.html#compose">Try the same composer in both windows</a>, including
+            blocked, busy and failed sends.
+          </p>
+          <p>
             One composer for Chat and the Coding Workbench — a focusable card with the send action
             as the only filled control. Both surfaces share the same card, type, bar and notices;
             Chat may add controls, never a second look.
@@ -572,18 +577,35 @@
               aria-label="Ask Keiko about your code"
             ></textarea>
             <div class="c-composer-bar">
-              <button class="c-iconbtn" aria-label="Attach">
-                <span class="ico" data-licon="plus" data-size="18"></span>
-              </button>
-              <button class="c-pill">
-                <span class="ico" data-licon="bolt" data-size="14"></span>gpt-oss-120b
-              </button>
-              <button class="c-iconbtn" aria-label="Dictate">
-                <span class="ico" data-licon="mic" data-size="18"></span>
-              </button>
-              <button class="c-composer-send" aria-label="Send">
-                <span class="ico" data-licon="send" data-size="18"></span>
-              </button>
+              <div class="cmp-context">
+                <button class="c-iconbtn" type="button" aria-label="Attach">
+                  <span class="ico" data-licon="plus" data-size="18" aria-hidden="true"></span>
+                </button>
+                <button class="c-pill cmpModelChip" type="button" title="Local model">
+                  <svg
+                    class="ico"
+                    aria-hidden="true"
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.6"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+                    <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                  ><span class="cmp-name">Local model</span>
+                </button>
+              </div>
+              <div class="cmp-actions">
+                <button class="c-iconbtn" type="button" aria-label="Dictate">
+                  <span class="ico" data-licon="mic" data-size="18" aria-hidden="true"></span>
+                </button>
+                <button class="c-composer-send" type="submit" aria-label="Send">
+                  <span class="ico" data-licon="send" data-size="18" aria-hidden="true"></span>
+                </button>
+              </div>
             </div>
           </div>
           <p class="muted-cap" style="margin-top: 18px">
@@ -625,9 +647,12 @@
             <tr>
               <td>Model chip</td>
               <td>
-                One shared chip (<span class="cls">cmpModelChip</span>): cube icon in the text
-                colour, never the accent; between 9 rem and 22 rem wide, ellipsis with the full name
-                as tooltip. In Chat it turns icon-only when the window is narrow.
+                Both windows use <span class="cls">cmpModelChip</span> with a cube in the text
+                colour. The approved narrow Chat bar uses an icon alone with the full name as a
+                tooltip and accessible name to stay on one row.
+                <a href="DECISIONS.md">Pending shared layout</a> · Keep a visible model label up to
+                <code>--composer-chip-limit</code> or the available width. Truncate a long name with
+                an ellipsis. Keep the full name as the accessible name, tooltip and picker entry.
               </td>
             </tr>
             <tr>
@@ -652,9 +677,8 @@
               <td>Themes &amp; languages</td>
               <td>
                 Built from card, input and button tokens only, so light, dark and high contrast
-                follow. Labels are checked in English and German at a narrow window width; the bar
-                stays one row (Chat drops the model chip to its icon, the name kept as tooltip and
-                accessible name).
+                follow. Check English and German at 320 CSS pixels. Both bars wrap the same way.
+                Move actions to the next row before shortening a model label or shrinking a target.
               </td>
             </tr>
           </tbody>
@@ -674,8 +698,8 @@
           <h2>The speed gauge</h2>
           <p>
             A small dial right of the model chip shows how fast the model answers. It is a reading
-            on a scale, like a car's gauge: green fast, amber moderate, red slow. It never speaks up
-            on its own; hover or focus opens the details.
+            on a scale. Use the needle and text to distinguish rates. Green marks fast output. It
+            never speaks up on its own; hover or focus opens the details.
           </p>
           <fieldset class="lang-switch" aria-label="Example language">
             <button type="button" data-lang-set="en" aria-pressed="true">EN</button
@@ -742,7 +766,7 @@
                   <path class="fill" pathLength="100" d="M4.90 18.10 A8.2 8.2 0 1 1 19.10 18.10" />
                   <path class="needle" d="M12 14 V8.6" /></svg></span
               ><span class="sp-tl">Slow</span
-              ><span class="sp-ts">Below 5 tokens/s: red, needle low</span>
+              ><span class="sp-ts">Below 5 tokens/s, needle low</span>
             </div>
             <div class="sp-tile">
               <span class="c-speed" data-level="moderate" aria-hidden="true"
@@ -772,7 +796,7 @@
                   <path class="fill" pathLength="100" d="M4.90 18.10 A8.2 8.2 0 1 1 19.10 18.10" />
                   <path class="needle" d="M12 14 V8.6" /></svg></span
               ><span class="sp-tl">Moderate</span
-              ><span class="sp-ts">5 to 20 tokens/s: amber, needle up</span>
+              ><span class="sp-ts">5 to under 20 tokens/s, needle up</span>
             </div>
             <div class="sp-tile">
               <span class="c-speed" data-level="fast" aria-hidden="true"
@@ -819,13 +843,26 @@
               <div class="sp-comp" lang="en">
                 <div class="sp-ph"><span data-copy="sp.ph.chat">Ask Keiko…</span></div>
                 <div class="c-composer-bar">
-                  <button class="c-iconbtn" aria-label="Attach">
+                  <button class="c-iconbtn" aria-label="Attach" data-copy-label="sp.attach">
                     <span class="ico" data-licon="plus" data-size="18"></span>
                   </button>
-                  <span class="c-pill"
-                    ><span class="ico" data-licon="llm" data-size="14"></span>gpt-4o</span
+                  <span class="c-pill cmpModelChip"
+                    ><svg
+                      class="ico"
+                      aria-hidden="true"
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                    ><span class="cmp-name">gpt-4o</span></span
                   >
-                  <span class="c-speed" data-level="fast" data-open=""
+                  <span class="c-speed" data-level="fast"
                     ><button
                       type="button"
                       class="c-speed-face"
@@ -859,16 +896,17 @@
                       ><span class="row" style="display: block" data-copy="sp.fast.first"
                         >First output after 1.2 s</span
                       ><span class="ft" style="display: block" data-copy="sp.ft"
-                        >Green from 20 tokens/s, amber from 5, red below 5. Estimated from the text
-                        the model streams.</span
+                        >Fast from 20 tokens/s, moderate from 5, slow below 5. Estimated from the
+                        text the model streams.</span
                       ></span
                     >
                   </span>
 
-                  <span class="sp-ctx" title="Context used: 38%"
+                  <span class="sp-ctx"
                     ><svg
                       role="img"
                       aria-label="Context used: 38 percent"
+                      data-copy-label="sp.ctx"
                       width="18"
                       height="18"
                       viewBox="0 0 24 24"
@@ -886,7 +924,7 @@
                         transform="rotate(-90 12 12)"
                       /></svg></span
                   ><span class="c-pill" data-copy="sp.skills">Skills</span>
-                  <button class="c-composer-send" aria-label="Send">
+                  <button class="c-composer-send" aria-label="Send" data-copy-label="sp.send">
                     <span class="ico" data-licon="send" data-size="18"></span>
                   </button>
                 </div>
@@ -903,13 +941,26 @@
                   <span data-copy="sp.ph.wb">Ask Keiko to check something in this project…</span>
                 </div>
                 <div class="c-composer-bar">
-                  <button class="c-iconbtn" aria-label="Attach">
+                  <button class="c-iconbtn" aria-label="Attach" data-copy-label="sp.attach">
                     <span class="ico" data-licon="plus" data-size="18"></span>
                   </button>
-                  <span class="c-pill"
-                    ><span class="ico" data-licon="llm" data-size="14"></span>gpt-4o</span
+                  <span class="c-pill cmpModelChip"
+                    ><svg
+                      class="ico"
+                      aria-hidden="true"
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                    ><span class="cmp-name">gpt-4o</span></span
                   >
-                  <span class="c-speed" data-level="moderate" data-open=""
+                  <span class="c-speed" data-level="moderate"
                     ><button
                       type="button"
                       class="c-speed-face"
@@ -943,8 +994,8 @@
                       ><span class="row" style="display: block" data-copy="sp.moderate.first"
                         >First output after 2.4 s</span
                       ><span class="ft" style="display: block" data-copy="sp.ft"
-                        >Green from 20 tokens/s, amber from 5, red below 5. Estimated from the text
-                        the model streams.</span
+                        >Fast from 20 tokens/s, moderate from 5, slow below 5. Estimated from the
+                        text the model streams.</span
                       ></span
                     >
                   </span>
@@ -952,7 +1003,7 @@
                     ><span class="ico" data-licon="shield" data-size="14"></span
                     ><span data-copy="sp.mode">Ask for approval</span></span
                   >
-                  <button class="c-composer-send" aria-label="Send">
+                  <button class="c-composer-send" aria-label="Send" data-copy-label="sp.send">
                     <span class="ico" data-licon="send" data-size="18"></span>
                   </button>
                 </div>
@@ -968,13 +1019,26 @@
               <div class="sp-comp" lang="en">
                 <div class="sp-ph"><span data-copy="sp.ph.chat">Ask Keiko…</span></div>
                 <div class="c-composer-bar">
-                  <button class="c-iconbtn" aria-label="Attach">
+                  <button class="c-iconbtn" aria-label="Attach" data-copy-label="sp.attach">
                     <span class="ico" data-licon="plus" data-size="18"></span>
                   </button>
-                  <span class="c-pill"
-                    ><span class="ico" data-licon="llm" data-size="14"></span>gpt-4o</span
+                  <span class="c-pill cmpModelChip"
+                    ><svg
+                      class="ico"
+                      aria-hidden="true"
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                    ><span class="cmp-name">gpt-4o</span></span
                   >
-                  <span class="c-speed" data-level="slow" data-open=""
+                  <span class="c-speed" data-level="slow"
                     ><button
                       type="button"
                       class="c-speed-face"
@@ -1008,16 +1072,17 @@
                       ><span class="row" style="display: block" data-copy="sp.slow.first"
                         >First output after 9.8 s</span
                       ><span class="ft" style="display: block" data-copy="sp.ft"
-                        >Green from 20 tokens/s, amber from 5, red below 5. Estimated from the text
-                        the model streams.</span
+                        >Fast from 20 tokens/s, moderate from 5, slow below 5. Estimated from the
+                        text the model streams.</span
                       ></span
                     >
                   </span>
 
-                  <span class="sp-ctx" title="Context used: 38%"
+                  <span class="sp-ctx"
                     ><svg
                       role="img"
                       aria-label="Context used: 38 percent"
+                      data-copy-label="sp.ctx"
                       width="18"
                       height="18"
                       viewBox="0 0 24 24"
@@ -1035,7 +1100,7 @@
                         transform="rotate(-90 12 12)"
                       /></svg></span
                   ><span class="c-pill" data-copy="sp.skills">Skills</span>
-                  <button class="c-composer-send" aria-label="Send">
+                  <button class="c-composer-send" aria-label="Send" data-copy-label="sp.send">
                     <span class="ico" data-licon="send" data-size="18"></span>
                   </button>
                 </div>
@@ -1052,13 +1117,26 @@
                   <span data-copy="sp.ph.wb">Ask Keiko to check something in this project…</span>
                 </div>
                 <div class="c-composer-bar">
-                  <button class="c-iconbtn" aria-label="Attach">
+                  <button class="c-iconbtn" aria-label="Attach" data-copy-label="sp.attach">
                     <span class="ico" data-licon="plus" data-size="18"></span>
                   </button>
-                  <span class="c-pill"
-                    ><span class="ico" data-licon="llm" data-size="14"></span>gpt-4o</span
+                  <span class="c-pill cmpModelChip"
+                    ><svg
+                      class="ico"
+                      aria-hidden="true"
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                    ><span class="cmp-name">gpt-4o</span></span
                   >
-                  <span class="c-speed" data-open=""
+                  <span class="c-speed"
                     ><button
                       type="button"
                       class="c-speed-face"
@@ -1099,10 +1177,11 @@
                     ><span class="ico" data-licon="shield" data-size="14"></span
                     ><span data-copy="sp.mode">Ask for approval</span></span
                   >
-                  <span class="sp-ctx" title="Context used: 38%"
+                  <span class="sp-ctx"
                     ><svg
                       role="img"
                       aria-label="Context used: 38 percent"
+                      data-copy-label="sp.ctx"
                       width="18"
                       height="18"
                       viewBox="0 0 24 24"
@@ -1120,7 +1199,7 @@
                         transform="rotate(-90 12 12)"
                       /></svg></span
                   ><span class="c-pill" data-copy="sp.skills">Skills</span>
-                  <button class="c-composer-send" aria-label="Send">
+                  <button class="c-composer-send" aria-label="Send" data-copy-label="sp.send">
                     <span class="ico" data-licon="send" data-size="18"></span>
                   </button>
                 </div>
@@ -1133,8 +1212,7 @@
           </figure>
         </div>
         <p class="muted-cap" style="margin-top: 10px">
-          Details are shown open here for review; in the product they open on hover or keyboard
-          focus.
+          Hover, focus or tap a gauge to inspect the reading. Press Escape to dismiss the details.
         </p>
         <div class="card" style="padding: 8px 24px; margin-top: 18px">
           <table class="tbl">
@@ -1151,8 +1229,8 @@
               <tr>
                 <th scope="row" class="fgw">Levels</th>
                 <td>
-                  Green from 20 tokens/s, amber between, red below 5 tokens/s. An installation sets
-                  other bounds with
+                  Fast from 20 tokens/s, moderate from 5, slow below 5. An installation sets other
+                  bounds with
                   <span class="cls">KEIKO_MODEL_SPEED_FAST_TOKENS_PER_SECOND</span> and
                   <span class="cls">KEIKO_MODEL_SPEED_SLOW_TOKENS_PER_SECOND</span>; the details
                   name the bounds in force.
@@ -1181,8 +1259,9 @@
                   Level as a word, the rate with its unit, the time to the first output, and the
                   bounds. Opens on hover and on keyboard focus, closes on leave, blur or Escape with
                   focus kept; the pointer can move onto the details. Opens above the composer,
-                  aligned to the gauge's start and never wider than the window. On touch, a tap
-                  opens and a second tap or a tap elsewhere closes. Never opens by itself.
+                  aligned to the gauge's start. Place it below when space above runs out. Keep the
+                  entire reading in the viewport. On touch, a tap opens and a second tap or a tap
+                  elsewhere closes. Never opens by itself.
                 </td>
               </tr>
               <tr>
@@ -1190,9 +1269,8 @@
                 <td>
                   No blinking, no pulse, no sound and no live announcement. The needle moves in
                   <span class="cls">--dur-slow</span> and jumps without motion under
-                  <span class="cls">prefers-reduced-motion</span>. Red here means slow, never an
-                  error; failures stay messages (<a href="messages.html#mapping">severity mapping</a
-                  >).
+                  <span class="cls">prefers-reduced-motion</span>. A slow reading is neutral.
+                  Failures stay messages (<a href="messages.html#mapping">severity mapping</a>).
                 </td>
               </tr>
               <tr>
@@ -1292,6 +1370,9 @@
           "win.wb": "Coding Workbench",
           "sp.ph.chat": "Frag Keiko …",
           "sp.ph.wb": "Lass Keiko etwas in diesem Projekt prüfen …",
+          "sp.attach": "Anhängen",
+          "sp.send": "Senden",
+          "sp.ctx": "Kontext genutzt: 38 Prozent",
           "sp.mode": "Um Genehmigung bitten",
           "sp.skills": "Skills",
           "sp.title": "Modellgeschwindigkeit",
@@ -1303,7 +1384,7 @@
           "sp.moderate.first": "Erste Ausgabe nach 2,4 s",
           "sp.slow.first": "Erste Ausgabe nach 9,8 s",
           "sp.ft":
-            "Grün ab 20 Token/s, Gelb ab 5, Rot unter 5. Geschätzt aus dem Text, den das Modell streamt.",
+            "Schnell ab 20 Token/s, mäßig ab 5, langsam unter 5. Geschätzt aus dem Text, den das Modell streamt.",
           "sp.rest.last": "Letzte Antwort: 31 Token/s",
           "sp.rest.ft": "Live, während das Modell antwortet.",
           "sp.cap.rest": "In Ruhe",
@@ -1350,18 +1431,52 @@
             apply(b.dataset.langSet);
           });
         });
-        // Escape closes the details of the focused gauge, as the spec asks.
-        // Escape hides the details and keeps focus where it is; leaving or blurring resets it.
-        scope.addEventListener("keydown", function (e) {
-          var g = e.target.closest && e.target.closest(".c-speed");
-          if (e.key === "Escape" && g) g.dataset.dismissed = "";
-        });
-        Array.prototype.forEach.call(scope.querySelectorAll(".c-speed"), function (g) {
-          function reset() {
-            delete g.dataset.dismissed;
+        // A single visibility state works for hover, keyboard and touch.
+        var gauges = scope.querySelectorAll(".c-speed-face");
+        gauges.forEach(function (face) {
+          var gauge = face.closest(".c-speed");
+          const tip = gauge.querySelector(".c-speed-tip");
+          function position() {
+            if (!gauge.hasAttribute("data-open")) return;
+            const rect = face.getBoundingClientRect();
+            const gap = 8;
+            const above = rect.top - gap;
+            const below = window.innerHeight - rect.bottom - gap;
+            const height = tip.scrollHeight + 2;
+            const flip = above < height && below > above;
+            gauge.toggleAttribute("data-below", flip);
+            const room = Math.max(0, (flip ? below : above) - gap);
+            tip.style.maxBlockSize = room + "px";
           }
-          g.addEventListener("mouseleave", reset);
-          g.addEventListener("blur", reset);
+          window.addEventListener("scroll", position, { passive: true });
+          window.addEventListener("resize", position);
+          function close() {
+            gauge.removeAttribute("data-open");
+          }
+          function open() {
+            gauge.setAttribute("data-open", "");
+            position();
+          }
+          face.addEventListener("pointerenter", function (event) {
+            if (event.pointerType === "mouse") open();
+          });
+          gauge.addEventListener("pointerleave", function (event) {
+            if (event.pointerType === "mouse" && !face.matches(":focus-visible")) close();
+          });
+          face.addEventListener("focus", function () {
+            if (face.matches(":focus-visible")) open();
+          });
+          face.addEventListener("blur", close);
+          face.addEventListener("click", function () {
+            if (gauge.hasAttribute("data-open")) close();
+            else open();
+          });
+          document.addEventListener("pointerdown", function (event) {
+            if (!gauge.contains(event.target)) close();
+          });
+          document.addEventListener("keydown", function (event) {
+            if (event.key === "Escape") close();
+          });
         });
         apply(new URLSearchParams(location.search).get("lang") === "de" ? "de" : "en");
       })();

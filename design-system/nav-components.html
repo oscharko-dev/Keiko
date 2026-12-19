@@ -20,11 +20,15 @@
     <link rel="stylesheet" href="keiko-fonts.css" />
     <link rel="stylesheet" href="keiko-tokens.css" />
     <link rel="stylesheet" href="keiko-semantic-tokens.css" />
+    <link rel="stylesheet" href="keiko-editor-tokens.css" />
+    <link rel="stylesheet" href="keiko-dataviz.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="reference.css" />
     <link rel="stylesheet" href="keiko-nav.css" />
+    <link rel="stylesheet" href="journeys.css" />
   </head>
-  <body class="ds">
+  <body class="ds book">
     <a class="skip-link" href="#main">Skip to content</a>
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
@@ -32,301 +36,236 @@
 
     <main class="main" id="main">
       <header class="phero">
-        <div class="ey">Components · Navigation</div>
-        <h1>Getting <span class="dim">around.</span></h1>
+        <div class="ey">Keiko · Components</div>
+        <h1>Navigation</h1>
         <p class="lead">
-          The tool rail and file tree already carry the canvas. These complete the reach —
-          breadcrumbs, underline tabs, pagination, a context menu, a back affordance and a step
-          indicator for multi-stage flows.
+          Show where people are, what will change and how to get back. Try each example with the
+          keyboard.
         </p>
       </header>
 
-      <section class="sec" id="crumbs">
-        <div class="sec-head">
-          <div class="num">01 — WAYFINDING</div>
-          <h2>Breadcrumbs &amp; back</h2>
-          <p>
-            Show the path; make the parent one tap away. The current page is unlinked and weighted.
-          </p>
-        </div>
-        <div class="card demo-card demo-stack" style="gap: 18px">
+      <nav class="row jump" aria-label="Examples">
+        <a href="#crumbs">Breadcrumbs</a><a href="#tabs">Tabs</a
+        ><a href="#pager-section">Pagination</a><a href="#ctx">Actions</a><a href="#steps">Steps</a>
+      </nav>
+
+      <section id="crumbs" class="stack">
+        <h2>Breadcrumbs and back</h2>
+        <p>
+          Link each parent to a real destination. Mark the current page with text and keep
+          separators out of the accessible name.
+        </p>
+        <div class="box stack">
           <nav class="c-crumbs" aria-label="Breadcrumb">
-            <a href="#">Workspace</a><span class="sep">/</span> <a href="#">Agents</a
-            ><span class="sep">/</span> <a href="#">Triage Bot</a><span class="sep">/</span>
-            <span aria-current="page">Runs</span>
+            <a href="index.html">Design system</a><span aria-hidden="true" class="sep">/</span
+            ><a href="components.html">Components</a><span aria-hidden="true" class="sep">/</span
+            ><span aria-current="page">Navigation</span>
           </nav>
-          <div>
-            <button class="c-back">
-              <svg
+          <div class="row">
+            <a class="c-back" href="components.html"
+              ><span
+                class="previous-icon"
+                data-licon="chevronR"
+                data-size="16"
                 aria-hidden="true"
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.9"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M14 6 l-6 6 6 6" /></svg
-              >Back to Agents
-            </button>
+              ></span
+              >Back to components</a
+            >
           </div>
         </div>
       </section>
 
-      <section class="sec" id="tabs">
-        <div class="sec-head">
-          <div class="num">02 — TABS</div>
-          <h2>Underline tabs</h2>
-          <p>
-            For switching views within a surface. An accent rule marks the active tab; optional
-            counts ride along in mono.
-          </p>
-        </div>
-        <div class="card demo-card">
-          <div class="c-utabs" role="tablist" aria-label="Agent views" id="utabs">
-            <button class="c-utab" role="tab" aria-selected="true" tabindex="0">
-              Runs<span class="ct">128</span>
+      <section id="tabs" class="stack">
+        <h2>Switch views</h2>
+        <p>
+          Use tabs for related views in the same window. Arrow keys, Home and End select a tab. Tab
+          moves into the panel. When loading would take time, wait for Enter or Space before
+          switching.
+        </p>
+        <div class="box stack">
+          <div class="c-utabs" id="utabs" role="tablist" aria-label="Workspace guides">
+            <button
+              type="button"
+              class="c-utab"
+              id="chat-tab"
+              role="tab"
+              aria-selected="true"
+              aria-controls="chat-panel"
+            >
+              Chat
             </button>
-            <button class="c-utab" role="tab" aria-selected="false" tabindex="-1">Logs</button>
-            <button class="c-utab" role="tab" aria-selected="false" tabindex="-1">Settings</button>
-            <button class="c-utab" role="tab" aria-selected="false" tabindex="-1">
-              Permissions<span class="ct">3</span>
+            <button
+              type="button"
+              class="c-utab"
+              id="code-tab"
+              role="tab"
+              aria-selected="false"
+              tabindex="-1"
+              aria-controls="code-panel"
+            >
+              Code
             </button>
-          </div>
-        </div>
-      </section>
-
-      <section class="sec" id="pager-section">
-        <div class="sec-head">
-          <div class="num">03 — PAGINATION</div>
-          <h2>Pagination</h2>
-          <p>
-            Accent marks the current page; ends disable at the boundaries; a gap collapses long
-            ranges.
-          </p>
-        </div>
-        <div class="card demo-card">
-          <div class="c-pager" id="pager">
-            <button disabled aria-label="Previous">
-              <svg
-                aria-hidden="true"
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.9"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M14 6 l-6 6 6 6" />
-              </svg>
-            </button>
-            <button aria-current="page">1</button>
-            <button>2</button>
-            <button>3</button>
-            <span class="gap">…</span>
-            <button>12</button>
-            <button aria-label="Next">
-              <svg
-                aria-hidden="true"
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.9"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M10 6 l6 6 -6 6" />
-              </svg>
+            <button
+              type="button"
+              class="c-utab"
+              id="files-tab"
+              role="tab"
+              aria-selected="false"
+              tabindex="-1"
+              aria-controls="files-panel"
+            >
+              Files
             </button>
           </div>
-        </div>
-      </section>
-
-      <section class="sec" id="ctx">
-        <div class="sec-head">
-          <div class="num">04 — CONTEXT MENU</div>
-          <h2>Context menu &amp; steps</h2>
-          <p>
-            A right-click menu with shortcuts and a weighted destructive item; a step indicator for
-            wizards.
-          </p>
-        </div>
-        <div
-          class="card demo-card"
-          style="display: grid; grid-template-columns: auto 1fr; gap: 34px; align-items: center"
-        >
           <div
-            class="c-ctx"
-            role="menu"
-            aria-label="Row actions"
-            aria-orientation="vertical"
-            id="ctxmenu"
+            class="compact-stack"
+            role="tabpanel"
+            id="chat-panel"
+            aria-labelledby="chat-tab"
+            tabindex="0"
           >
-            <button class="c-ctx-item" role="menuitem" tabindex="0">
-              <svg
-                aria-hidden="true"
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.7"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M4 4 h16 v16 h-16 z" opacity="0" />
-                <path d="M8 6 h10 M8 12 h10 M8 18 h6 M4.5 6 h.01 M4.5 12 h.01 M4.5 18 h.01" /></svg
-              >Rename<span class="k">⌘R</span>
-            </button>
-            <button class="c-ctx-item" role="menuitem" tabindex="-1">
-              <svg
-                aria-hidden="true"
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.7"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M8 8 V5 a1 1 0 0 1 1-1 h10 a1 1 0 0 1 1 1 v10 a1 1 0 0 1-1 1 h-3" />
-                <rect x="4" y="8" width="12" height="12" rx="1.5" /></svg
-              >Duplicate<span class="k">⌘D</span>
-            </button>
-            <!-- #2721 — the horizontal rule is the element that owns the separator role. Its
-                 class already overrides the user-agent margin and paints the rule with height
-                 plus background; only the inset border it does not set has to be dropped
-                 inline, to keep this one rule minimal rather than adding a border-override class. -->
-            <hr class="c-ctx-sep" style="border: 0" />
-            <button class="c-ctx-item danger" role="menuitem" tabindex="-1">
-              <svg
-                aria-hidden="true"
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.7"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M5 7 h14 M10 7 V5 h4 v2 M6 7 l1 13 h10 l1-13" /></svg
-              >Delete<span class="k">⌫</span>
+            <h3>Chat</h3>
+            <p>Choose the right context before asking about a document.</p>
+            <a href="guide.html#chat">Chat and sources</a>
+          </div>
+          <div
+            class="compact-stack"
+            role="tabpanel"
+            id="code-panel"
+            aria-labelledby="code-tab"
+            tabindex="0"
+            hidden
+          >
+            <h3>Coding Workbench</h3>
+            <p>Review the plan, inspect file changes and read the check results.</p>
+            <a href="guide.html#workbench">Coding Workbench guide</a>
+          </div>
+          <div
+            class="compact-stack"
+            role="tabpanel"
+            id="files-panel"
+            aria-labelledby="files-tab"
+            tabindex="0"
+            hidden
+          >
+            <h3>Files and Editor</h3>
+            <p>Open a project folder to read and edit its files yourself.</p>
+            <a href="guide.html#editor">Editor guide</a>
+          </div>
+        </div>
+      </section>
+
+      <section id="pager-section" class="stack">
+        <h2>Move between pages</h2>
+        <p>
+          Keep the current sort and filters. Announce the page and result count once. When a
+          boundary disables the focused arrow, move focus to the current page number.
+        </p>
+        <div class="box stack">
+          <div id="page-results">
+            <div class="compact-stack">
+              <a href="guide.html#start">First launch</a><a href="guide.html#settings">Settings</a>
+            </div>
+            <div class="compact-stack" hidden>
+              <a href="guide.html#pods">Knowledge Pods</a><a href="guide.html#chat">Chat</a>
+            </div>
+            <div class="compact-stack" hidden>
+              <a href="guide.html#editor">Editor</a
+              ><a href="guide.html#workbench">Coding Workbench</a>
+            </div>
+          </div>
+          <div class="row apart ruled">
+            <output id="page-result" class="key">Page 1 of 3 · Guides 1–2 of 6</output>
+            <nav id="pager" class="c-pager" aria-label="Workspace guides">
+              <button type="button" aria-label="Previous" disabled>
+                <span
+                  class="previous-icon"
+                  data-licon="chevronR"
+                  data-size="16"
+                  aria-hidden="true"
+                ></span>
+              </button>
+              <button type="button" aria-current="page" aria-label="Page 1">1</button>
+              <button type="button" aria-label="Page 2">2</button>
+              <button type="button" aria-label="Page 3">3</button>
+              <button type="button" aria-label="Next">
+                <span data-licon="chevronR" data-size="16" aria-hidden="true"></span>
+              </button>
+            </nav>
+          </div>
+        </div>
+      </section>
+
+      <section id="ctx" class="stack">
+        <h2>File actions</h2>
+        <p>
+          Keep the menu reachable without a right click. Use the up and down arrows to move, Enter
+          to choose and Escape to return. Hover highlights a command without moving keyboard focus.
+        </p>
+        <div class="box stack">
+          <div class="row apart">
+            <strong class="row"
+              ><span class="mark" data-licon="files" data-size="18" aria-hidden="true"></span
+              >plan.md</strong
+            >
+            <button
+              class="c-btn"
+              id="open-actions"
+              type="button"
+              aria-controls="ctxmenu"
+              aria-haspopup="menu"
+              aria-expanded="false"
+            >
+              File actions
+              <span class="mark" data-licon="chevron" data-size="16" aria-hidden="true"></span>
             </button>
           </div>
-          <div class="c-steps">
-            <div class="c-step done">
-              <span class="dot"
-                ><svg
-                  role="img"
-                  aria-label="Completed"
-                  width="12"
-                  height="12"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="3"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <path d="M5 12.5 L10 17.5 L19 6.5" /></svg></span
-              ><span class="lb">Connect</span>
-            </div>
-            <div class="c-step-line"></div>
-            <div class="c-step active">
-              <span class="dot">2</span><span class="lb">Configure</span>
-            </div>
-            <div class="c-step-line"></div>
-            <div class="c-step"><span class="dot">3</span><span class="lb">Review</span></div>
+          <div class="c-ctx" id="ctxmenu" role="menu" aria-labelledby="open-actions" hidden>
+            <button type="button" class="c-ctx-item" role="menuitem" tabindex="-1">
+              <span class="mark" data-licon="files" data-size="18" aria-hidden="true"></span>Preview
+              file
+            </button>
+            <button type="button" class="c-ctx-item" role="menuitem" tabindex="-1">
+              <span class="mark" data-licon="folder" data-size="18" aria-hidden="true"></span>Show
+              path
+            </button>
+            <button type="button" class="c-ctx-item" role="menuitem" tabindex="-1">
+              <span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span>File
+              details
+            </button>
           </div>
+          <output class="key" id="action-result"
+            >Choose an action to inspect the sample file.</output
+          >
+          <a href="guide.html#editor">Read about file navigation</a>
+        </div>
+      </section>
+
+      <section id="steps" class="stack">
+        <h2>Steps in a task</h2>
+        <p>
+          Use an ordered list for a sequence with a known end. Name the current step in text, add a
+          check to completed steps and avoid suggesting that an indicator is a button.
+        </p>
+        <div class="box stack">
+          <ol class="c-steps" aria-label="Gateway setup example">
+            <li class="c-step done">
+              <span class="dot" role="img" aria-label="Completed"
+                ><span data-licon="check" data-size="16" aria-hidden="true"></span></span
+              ><span class="lb">Enter details</span>
+            </li>
+            <li class="c-step active" aria-current="step">
+              <span class="dot">2</span><span class="lb">Check connection</span>
+            </li>
+            <li class="c-step"><span class="dot">3</span><span class="lb">Save</span></li>
+          </ol>
+          <p>Step 2 of 3 · Checking the connection</p>
+          <a href="flows.html#onboarding">Try the gateway example</a>
         </div>
       </section>
     </main>
-
-    <script>
-      // Underline tabs — roving tabindex + arrow / Home / End (WAI-ARIA tabs)
-      (function () {
-        var tabs = Array.prototype.slice.call(document.querySelectorAll("#utabs .c-utab"));
-        function select(t, focus) {
-          tabs.forEach(function (x) {
-            var on = x === t;
-            x.setAttribute("aria-selected", on ? "true" : "false");
-            x.tabIndex = on ? 0 : -1;
-          });
-          if (focus) t.focus();
-        }
-        tabs.forEach(function (t) {
-          t.addEventListener("click", function () {
-            select(t);
-          });
-        });
-        document.getElementById("utabs").addEventListener("keydown", function (e) {
-          var i = tabs.indexOf(document.activeElement);
-          if (i < 0) return;
-          var n;
-          if (e.key === "ArrowRight") n = (i + 1) % tabs.length;
-          else if (e.key === "ArrowLeft") n = (i - 1 + tabs.length) % tabs.length;
-          else if (e.key === "Home") n = 0;
-          else if (e.key === "End") n = tabs.length - 1;
-          else return;
-          e.preventDefault();
-          select(tabs[n], true);
-        });
-      })();
-
-      // Pagination
-      document.querySelectorAll("#pager button:not([disabled])").forEach(function (b) {
-        if (b.hasAttribute("aria-label")) return;
-        b.addEventListener("click", function () {
-          document.querySelectorAll("#pager button").forEach(function (x) {
-            x.removeAttribute("aria-current");
-          });
-          b.setAttribute("aria-current", "page");
-        });
-      });
-
-      // Context menu — roving focus, arrows, Home/End, Esc, type-ahead-free
-      (function () {
-        var menu = document.getElementById("ctxmenu");
-        var items = Array.prototype.slice.call(menu.querySelectorAll(".c-ctx-item"));
-        items.forEach(function (it, i) {
-          it.addEventListener("mouseenter", function () {
-            focusItem(i);
-          });
-        });
-        function focusItem(i) {
-          items.forEach(function (x, j) {
-            x.classList.toggle("active", i === j);
-            x.tabIndex = i === j ? 0 : -1;
-          });
-          if (items[i]) items[i].focus();
-        }
-        menu.addEventListener("keydown", function (e) {
-          var i = items.indexOf(document.activeElement);
-          if (i < 0) i = 0;
-          var n;
-          if (e.key === "ArrowDown") n = (i + 1) % items.length;
-          else if (e.key === "ArrowUp") n = (i - 1 + items.length) % items.length;
-          else if (e.key === "Home") n = 0;
-          else if (e.key === "End") n = items.length - 1;
-          else if (e.key === "Escape") {
-            menu.querySelectorAll(".c-ctx-item").forEach(function (x) {
-              x.classList.remove("active");
-            });
-            return;
-          } else return;
-          e.preventDefault();
-          focusItem(n);
-        });
-      })();
-    </script>
     <script src="theme-control.js"></script>
+    <script src="reference.js"></script>
+    <script src="nav-components.js"></script>
   </body>
 </html>

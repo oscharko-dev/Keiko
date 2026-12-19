@@ -1,0 +1,137 @@
+Source index · 6d0c959fa · hidden
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/components/desktop/MemoryAllowedProbe.tsx
+components MemoryAllowedProbe
+
+packages/keiko-ui/src/app/components/desktop/MemoryDeletionStatus.module.css
+4 local .cmpWarning.cmpWarning  | margin=8px 0 0 · font-size=0.8125rem
+12 local .cmpRegion
+16 local .cmpText  | margin=6px 0 0 · font-size=0.8125rem
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRunMemories.tsx
+components CodingWorkbenchRunMemories OfferedRunMemories RunMemoriesView RunMemoriesDisclosure RunMemoriesBody MemoryStatus RunMemoriesList UnlistedRunMemories
+
+packages/keiko-ui/src/app/components/desktop/widgets/figma/FigmaImageSourceWindow.module.css
+1 local .lazyWidgetScope
+5 local .lazyWidgetScope:global(.figma-image-window)  | background=color-mix(in oklch, var(--background-primary) 90%, black)
+15 local .lazyWidgetScope :global(.figma-image-preview)  | background=color-mix(in oklch, var(--background-primary) 92%, black)
+22 local .lazyWidgetScope :global(.figma-image-missing)  | margin=16px · padding=12px · border=1px solid color-mix(in oklch, var(--feedback-danger) 42%, var(--border-default)) · background=color-mix(in oklch, var(--feedback-danger) 12%, var(--surface-primary)) · font-size=12px
+
+packages/keiko-ui/src/app/components/desktop/widgets/figma/FigmaImageSourceWindow.tsx
+components FigmaImageSourceWindow
+
+packages/keiko-ui/src/app/components/desktop/widgets/figma/FigmaJsonSourceWindow.tsx
+components FigmaJsonSourceWindow
+156 style {NATIVE_BLOCK_STYLE}
+169 style {NATIVE_BLOCK_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/figma/FigmaSnapshotWindow.tsx
+components ScreenCard FigmaViewSourceCard FigmaSnapshotWindow
+1900 style {NATIVE_LIST_STYLE}
+2245 style {JSON_DRAG_BUTTON_STYLE}
+2285 style {NATIVE_BLOCK_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/PromptEnhancerPanel.tsx
+components StringList Section AnalysisSummary ModelRoutingBanner SafetyPanel GroundingPanel EvidencePanel CandidateScorecards CandidateRejections BaselineNotice EnhancedPromptSections PromptEnhancerPanel
+995 style {NATIVE_BLOCK_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/quality-intelligence/CandidateEditForm.tsx
+components TextAreaField InputField SelectField EditActions CandidateEditForm
+
+packages/keiko-ui/src/app/components/desktop/widgets/quality-intelligence/CandidatesPane.tsx
+components StringList CandidateMeta CandidateAccordion CandidateScenario CandidateEvidence GovernedActionButton ReviewControls CandidateView CandidateCard CandidatesPane
+251 style {NATIVE_FIELDSET_RESET_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/quality-intelligence/DriftPanel.tsx
+components DriftIndicator DriftPanel
+
+packages/keiko-ui/src/app/components/desktop/widgets/quality-intelligence/ExportBar.tsx
+components ExportScopeNotice ApprovedOnlyToggle ConnectorHint ExportResultRegions ExportBar
+
+packages/keiko-ui/src/app/components/desktop/widgets/quality-intelligence/QiHubPanel.tsx
+components RunRow RetentionNotice RetentionSettings RunsListBody QiHubPanel
+133 style display alignItems
+141 style flex
+182 style alignSelf minWidth padding fontSize margin flexShrink
+208 style …spread display alignItems gap padding flexShrink
+221 style minWidth padding fontSize flexShrink
+244 style minWidth padding fontSize flexShrink
+
+packages/keiko-ui/src/app/components/desktop/widgets/quality-intelligence/QiHubWindowHost.tsx
+components QiHubWindowHost
+
+packages/keiko-ui/src/app/components/desktop/widgets/quality-intelligence/QiRunCard.tsx
+components SummaryStrip DegradedRunNotice FindingsList CoveragePanel DriftUnavailablePanel GovernanceSection ActionErrorBanner DriftSection RunCasesSection RunCardContent RunCardBody QiRunCard
+892 style {NATIVE_HEADING_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/quality-intelligence/QiRunWindowHost.tsx
+components QiRunWindowHost
+
+packages/keiko-ui/src/app/components/desktop/widgets/quality-intelligence/RunLauncher.tsx
+components SourceKindIcon RunLauncher
+1464 style {NATIVE_BLOCK_STYLE}
+1567 style {NATIVE_BLOCK_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/quality-intelligence/qiShared.tsx
+components ReviewBadge StatusBadge SeverityBadge QualityScoreBadge WeakTestFlag CandidateQualityVerdictNote SkeletonBlock LoadingSkeleton ErrorState
+265 style height width
+273 style display flexDirection gap padding
+
+packages/keiko-ui/src/app/memoriaviva/components/DeleteAllMemories.tsx
+components ConfirmDeleteAll DeleteAllMemories DeletedAllOutput
+
+packages/keiko-ui/src/app/memoriaviva/components/EditMemoryDialog.tsx
+components EditMetadata BodyField DraftRecoveryButton EditMemoryCloseButton EditMemoryDialog
+500 style {NATIVE_DIALOG_STYLE}
+
+packages/keiko-ui/src/app/memoriaviva/components/MemoriaVivaWindow.tsx
+components MemoriaVivaWindow
+
+packages/keiko-ui/src/app/memoriaviva/components/MemoryActions.tsx
+components PinToggleButton MemoryActions
+188 style {NATIVE_FIELDSET_RESET_STYLE}
+
+packages/keiko-ui/src/app/memoriaviva/components/MemoryDetail.tsx
+components LearnedSection BackToMemoriaControl RecordHeader RecordContent RemovedRecordStatus EmptyMemoryDetail LoadErrorAlert ShownRecordContent RemovalStatusRegion MemoryDetail
+
+packages/keiko-ui/src/app/memoriaviva/components/MemoryEnablementControl.module.css
+1 local .cmpSetting
+9 local .cmpNote
+
+packages/keiko-ui/src/app/memoriaviva/components/MemoryEnablementControl.tsx
+components MemoryEnablementControl
+
+packages/keiko-ui/src/app/memoriaviva/components/MemoryEvidence.tsx
+components MemoryEvidence
+
+packages/keiko-ui/src/app/memoriaviva/components/MemoryJournal.module.css
+1 local .mvJournal  | gap=14px
+9 local .mvJournalHeader
+13 local .mvJournalHeading  | gap=4px
+18 local .mvJournalDescription  | font-size=0.82rem
+25 local .mvJournalScroll
+31 local .mvJournalList  | gap=6px
+40 local .mvJournalRow  | gap=10px
+45 local .mvJournalRow:focus-visible  | outline=2px solid var(--accent) · outline-offset=2px
+50 local .mvJournalTrailing  | gap=6px
+58 local .mvJournalIndicator  | font-size=0.72rem
+65 local .mvJournalActions  | gap=6px
+71 local .mvJournalTrailing
+
+packages/keiko-ui/src/app/memoriaviva/components/MemoryJournal.tsx
+components CaptureTime JournalMetadata JournalActions RecordFreeJournalRow JournalRow JournalBody JournalRows MemoryJournal
+
+packages/keiko-ui/src/app/memoriaviva/components/MemoryList.module.css
+1 local .cmpEntries  | padding-inline-end=4px
+12 local .cmpEntries > *
+
+packages/keiko-ui/src/app/memoriaviva/components/MemoryList.tsx
+components MemoryRowScaffold DeleteButton UnusedRow MemoryRow EmptyState MemoryListState MemoryRows MemoryListBody EntriesStatus ShowMore MemoryEntriesPane MemoryEntries EarlierEntries MemoryListHeader MemoryListContent
+747 style {NATIVE_BLOCK_STYLE}
+
+packages/keiko-ui/src/app/memoriaviva/components/MemoryProfile.tsx
+components ProfileFact ProfileEntry MemoryProfile
+
+packages/keiko-ui/src/app/memoriaviva/components/MemorySearch.tsx
+components MemorySearch

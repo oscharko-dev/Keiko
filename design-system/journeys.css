@@ -1,0 +1,129 @@
+/* Pair the live example with short implementation guidance. At zoom the
+   instructions follow the controls in reading order. */
+.journey-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: var(--space-9);
+  align-items: start;
+}
+.journey-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-block-end: var(--space-5);
+  border-block-end: var(--stroke) solid var(--border-default);
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+  font-size: var(--text-body);
+}
+.journey-notes {
+  font-size: var(--text-body);
+  padding-block: var(--space-3);
+}
+.journey-notes strong {
+  display: block;
+  color: var(--text-primary);
+}
+.journey-fields {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+}
+.journey-fields dt {
+  color: var(--text-secondary);
+  font-size: var(--text-body-sm);
+}
+.journey-fields dd {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-body);
+}
+[data-stage] h3 {
+  scroll-margin-block: var(--space-10);
+}
+[data-stage] h3:focus {
+  outline: var(--focus-width) solid var(--control-focus);
+  outline-offset: var(--control-offset);
+  border-radius: var(--radius-control);
+}
+@media (max-width: 70rem) {
+  .journey-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-5);
+  }
+}
+
+/* The same components also appear in compact product chrome. Give the
+   reference controls room for touch, zoom and text spacing. */
+.book :is(.c-pager, .c-utabs, .c-steps) {
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+}
+.book .c-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: var(--space-7);
+}
+.book :is(.c-crumbs a, .c-back, .c-ctx-item, .c-utab, .c-pager button) {
+  min-block-size: var(--target-touch);
+  block-size: auto;
+  min-inline-size: var(--target-touch);
+  white-space: normal;
+}
+.book .c-crumbs a {
+  text-decoration: underline;
+}
+.book .c-ctx {
+  max-inline-size: 100%;
+  justify-self: end;
+}
+.book .c-utab[aria-selected="true"],
+.book .c-pager button[aria-current] {
+  font-weight: var(--weight-semibold);
+  text-decoration: underline;
+  text-underline-offset: var(--space-2);
+}
+.book .c-utab:focus-visible,
+.book .c-ctx-item:focus-visible {
+  outline: var(--focus-width) solid var(--control-focus);
+  outline-offset: calc(-1 * var(--focus-width));
+}
+.book .c-ctx-item .mark {
+  pointer-events: none;
+}
+.book .previous-icon {
+  display: inline-flex;
+  transform: rotate(180deg);
+}
+.book .c-pager {
+  gap: 0;
+}
+.book .c-pager button:disabled {
+  opacity: 1;
+  color: var(--control-disabled);
+}
+.book #page-results a,
+.book [role="tabpanel"] a,
+.book .box > a,
+.journey-notes a {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--target-touch);
+  justify-self: start;
+}
+@media (max-width: 32rem) {
+  .book .c-steps {
+    flex-direction: column;
+    align-items: start;
+    gap: var(--space-4);
+  }
+  .book #pager-section .box {
+    padding-inline: var(--space-3);
+  }
+}
+@media (forced-colors: active) {
+  .book :is(.c-utab, .c-ctx-item):focus-visible,
+  [data-stage] h3:focus {
+    outline-color: Highlight;
+  }
+}

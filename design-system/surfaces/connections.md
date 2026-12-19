@@ -1,0 +1,34 @@
+# Jira and GitHub Pod connections
+
+Provider pickers, approval and sync need a consistent distinction between saved, verified and usable.
+
+[Usage, cautions and accessibility](../guide.html#connections) · [Shared states](../controls.html#matrix) · [Tokens](../tokens.html) · [Source index](../inventory/connections.txt)
+
+- Connection card and editors
+- Repository and scope picker
+- Approvals, sync and row menu
+
+## Migration package 5
+
+- [AtlassianConnectorsApp.tsx](../../packages/keiko-ui/src/app/atlassian-connectors/AtlassianConnectorsApp.tsx)
+- [error.tsx](../../packages/keiko-ui/src/app/atlassian-connectors/error.tsx)
+- [page.tsx](../../packages/keiko-ui/src/app/atlassian-connectors/page.tsx)
+- [AddConnectorForm.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/AddConnectorForm.tsx)
+- [AtlassianConnectorsPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/AtlassianConnectorsPanel.tsx)
+- [ConnectorApprovalsPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorApprovalsPanel.tsx)
+- [ConnectorCard.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorCard.tsx)
+- [ConnectorScopeForm.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorScopeForm.tsx)
+- [ConnectorSyncPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorSyncPanel.tsx)
+- [ConnectorUpdateForm.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorUpdateForm.tsx)
+- [GitHubPodCard.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/GitHubPodCard.tsx)
+- [GitHubPodConnectionFields.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/GitHubPodConnectionFields.tsx)
+- [GitHubPodEditor.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/GitHubPodEditor.tsx)
+- [GitHubPodsPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/GitHubPodsPanel.tsx)
+- [GitHubRepositoryPicker.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/GitHubRepositoryPicker.tsx)
+- [GitHubTokenGuidance.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/GitHubTokenGuidance.tsx)
+- [LivePodCard.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/LivePodCard.tsx)
+- [Notice.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/Notice.tsx)
+- [TextField.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/TextField.tsx)
+- [VerifyConnectionStatus.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/VerifyConnectionStatus.tsx)
+- [connectors.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/connectors.module.css)
+- [sync-summary.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/sync-summary.tsx)

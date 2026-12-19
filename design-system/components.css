@@ -70,6 +70,10 @@
       background 0.13s,
       transform 0.06s;
   }
+  /* Swap primary ink and fill together, including on pointer leave. */
+  .c-btn--primary {
+    transition: transform 0.06s;
+  }
 }
 .c-btn:hover {
   border-color: var(--border-strong);
@@ -85,6 +89,8 @@
 }
 .c-btn--primary:hover {
   background: var(--button-primary-surface-hover);
+  color: var(--accent-solid-ink);
+  box-shadow: inset 0 0 0 var(--stroke) currentColor;
   border-color: transparent;
 }
 .c-btn--accent {
@@ -108,11 +114,11 @@
 }
 .c-btn--danger {
   background: transparent;
-  border-color: color-mix(in oklch, var(--feedback-danger) 45%, transparent);
-  color: var(--feedback-danger);
+  border-color: var(--text-tertiary);
+  color: var(--text-primary);
 }
 .c-btn--danger:hover {
-  background: color-mix(in oklch, var(--feedback-danger) 14%, transparent);
+  background: var(--surface-secondary);
 }
 .c-btn--sm {
   height: var(--control-height-sm);
@@ -351,13 +357,9 @@
   border-radius: 50%;
   background: var(--border-strong);
 }
-.c-badge--ok,
-.c-badge--warn,
-.c-badge--info,
 .c-badge--danger {
-  color: var(--sev);
-  border-color: color-mix(in oklch, var(--sev) 40%, transparent);
-  background: color-mix(in oklch, var(--sev) 12%, transparent);
+  border-color: var(--message-danger-border);
+  background: var(--message-danger-surface);
 }
 .c-badge--ok .dot,
 .c-badge--warn .dot,
@@ -617,10 +619,14 @@
 
 /* ── composer ────────────────────────────────────────────── */
 .c-composer {
+  font: var(--text-body-lg) / var(--leading-normal) var(--font-ui);
+  color: var(--text-primary);
+  min-inline-size: 0;
+  max-inline-size: var(--composer-measure);
   background: var(--card-surface);
-  border: 1px solid var(--card-border);
+  border: var(--stroke) solid var(--control-edge);
   border-radius: var(--radius-floating);
-  padding: 13px 14px 10px;
+  padding: var(--composer-inset);
   box-shadow: var(--card-shadow);
 }
 .c-composer:focus-within {
@@ -630,13 +636,17 @@
     var(--card-shadow);
 }
 .c-composer textarea {
+  display: block;
+  min-block-size: calc(3em + var(--space-3));
+  max-block-size: var(--composer-limit);
+  field-sizing: content;
   width: 100%;
   border: 0;
   background: none;
-  resize: none;
-  outline: none;
+  padding: 3px var(--space-2);
+  resize: vertical;
   color: var(--text-primary);
-  font: 15px/1.5 var(--font-ui);
+  font: var(--text-body-lg) / var(--leading-normal) var(--font-ui);
 }
 .c-composer textarea::placeholder {
   color: var(--input-placeholder);
@@ -644,14 +654,15 @@
 .c-composer-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 8px;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
 }
 .c-composer-send {
   width: var(--control-height);
   height: var(--control-height);
   margin-left: auto;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   display: grid;
   place-items: center;
   border: 0;
@@ -659,13 +670,60 @@
   color: var(--button-primary-text);
   background: var(--button-primary-surface);
 }
-.c-composer-send:hover {
+.c-composer :is(.cmp-context, .cmp-actions) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  max-inline-size: 100%;
+}
+.cmp-attachment {
+  max-inline-size: 100%;
+  margin-bottom: var(--space-3);
+}
+.c-composer .cmp-actions {
+  margin-inline-start: auto;
+}
+.c-composer .c-iconbtn,
+.cmpModelChip .ico {
+  flex: none;
+}
+.c-composer .cmpModelChip {
+  min-inline-size: 0;
+  max-inline-size: var(--composer-chip-limit);
+  height: var(--control-height);
+  border-radius: 10px;
+  cursor: pointer;
+  font: 12.5px var(--font-ui);
+}
+.cmp-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.c-composer .cmpModelChip:enabled:hover {
+  border-color: var(--control-edge);
+}
+.c-composer button:disabled {
+  color: var(--control-disabled);
+  background: var(--surface-inset);
+  border: var(--stroke) dashed var(--control-edge);
+  cursor: default;
+}
+@media (pointer: coarse) {
+  .ds .c-composer button {
+    min-block-size: var(--target-touch);
+    min-inline-size: var(--target-touch);
+  }
+}
+.c-composer-send:enabled:hover {
   background: var(--button-primary-surface-hover);
+  color: var(--accent-solid-ink);
+  box-shadow: inset 0 0 0 var(--stroke) currentColor;
 }
 
 /* ── model speed gauge ─────────────────────────────────────
-   A reading on a scale, not a message: green fast, amber moderate, red slow
-   (owner decision 2026-12-18). It sits right of the model chip, never speaks
+   A reading on a scale, not a message: green fast, neutral otherwise
+   (reference target, see DECISIONS.md). It sits right of the model chip, never speaks
    up on its own, and opens its details on hover or focus. The needle and the
    filled share of the dial carry the level, so colour is never alone. */
 .c-speed {
@@ -688,7 +746,7 @@
   border-radius: 9px;
   background: transparent;
   color: inherit;
-  cursor: default;
+  cursor: pointer;
   transition: background var(--dur-fast);
 }
 .c-speed-face:hover,
@@ -727,12 +785,12 @@
   --speed-turn: 77deg;
 }
 .c-speed[data-level="moderate"] {
-  --speed: var(--feedback-warning);
+  --speed: var(--text-primary);
   --speed-fill: 50;
   --speed-turn: 0deg;
 }
 .c-speed[data-level="slow"] {
-  --speed: var(--feedback-danger);
+  --speed: var(--text-secondary);
   --speed-fill: 22;
   --speed-turn: -67deg;
 }
@@ -750,6 +808,7 @@
   z-index: 5;
   width: max-content;
   max-width: min(260px, calc(100vw - 16px));
+  overflow: auto;
   padding: 10px 12px;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-control);
@@ -766,16 +825,31 @@
     visibility var(--dur-fast);
 }
 /* a bridge over the gap, so the pointer can move onto the details (WCAG 1.4.13) */
-.c-speed-tip::after {
+.c-speed[data-open]::before {
   content: "";
   position: absolute;
-  left: 0;
-  right: 0;
-  top: 100%;
+  pointer-events: auto;
+  inset-inline: 0;
+  bottom: 100%;
   height: 8px;
 }
-.c-speed:hover:not([data-dismissed]) .c-speed-tip,
-.c-speed:has(.c-speed-face:focus-visible):not([data-dismissed]) .c-speed-tip,
+.c-speed[data-below]::before {
+  top: 100%;
+  bottom: auto;
+}
+.c-speed[data-below] .c-speed-tip {
+  top: calc(100% + 8px);
+  bottom: auto;
+}
+.sp-stage:has(.c-speed[data-open]) {
+  position: relative;
+  z-index: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .c-speed-tip {
+    transition: none;
+  }
+}
 .c-speed[data-open] .c-speed-tip {
   opacity: 1;
   visibility: visible;
@@ -828,7 +902,7 @@
 /* ── messages & feedback ─────────────────────────────────── */
 /* message tokens — component tokens of the feedback family, composed only from
    semantic tokens. The one severity -> colour rule (messages.html#mapping): red is
-   reserved for failure, data loss and security risk, and only that level tints its
+   reserved for failure, data loss and failed security checks, and only that level tints its
    surface; every other level is a neutral card whose icon carries the tone. */
 :root {
   --feedback-hint: var(--text-secondary);
@@ -962,7 +1036,7 @@
 
 /* SEVERITY MAP — the one place a level becomes a colour (messages.html#mapping).
    Every feedback component reads --sev from here and nowhere else:
-     danger  red    failed, data lost or at risk, security at risk — nothing else
+     danger  red    operation or security check failed, or data was lost
      warn    amber  to-do, proceed with care, waiting on you, blocked until you act
      info    blue   worth knowing, nothing required
      ok      green  it worked, ready to go

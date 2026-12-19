@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Control states · Keiko Design System</title>
+    <script>
+      try {
+        var t = localStorage.getItem("keiko-ds-theme");
+        document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
+        var c = localStorage.getItem("keiko-ds-contrast");
+        if (c === "more") document.documentElement.dataset.hc = "more";
+      } catch {
+        // localStorage can throw when storage is disabled or restricted (private browsing,
+        // blocked cookies); the hardcoded fallback below is the complete, correct handling —
+        // there is no logging sink on a static doc page to report to.
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+    <link rel="stylesheet" href="keiko-fonts.css" />
+    <link rel="stylesheet" href="keiko-tokens.css" />
+    <link rel="stylesheet" href="keiko-semantic-tokens.css" />
+    <link rel="stylesheet" href="keiko-editor-tokens.css" />
+    <link rel="stylesheet" href="keiko-dataviz.css" />
+    <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="reference.css" />
+  </head>
+  <body class="ds book">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <nav class="nav" data-ds-nav aria-label="Design system"></nav>
+    <script src="lift-glyphs.js"></script>
+    <script src="ds-nav.js"></script>
+
+    <main class="main" id="main">
+      <header class="phero">
+        <div class="ey">Keiko · Reference / 02</div>
+        <h1>Control states</h1>
+        <p class="lead">
+          Use the same focus ring, targets and language from the first hint to the last result.
+          These controls change only this example.
+        </p>
+      </header>
+
+      <div class="row apart">
+        <label class="row"><input type="checkbox" id="density" />Compact density</label>
+        <nav class="row jump" aria-label="Examples">
+          <a href="#form">Form</a><a href="#collection">Table and list</a
+          ><a href="#matrix">States</a>
+        </nav>
+      </div>
+      <section class="stack" id="form">
+        <h2>Create a Knowledge Pod</h2>
+        <p>
+          Ask for a name. Keep the label visible, explain the next action, then validate on submit.
+          The same slot carries a correction or confirmation. No colour block is needed.
+        </p>
+        <div class="pair">
+          <form class="box stack" id="sample-form" novalidate>
+            <label for="sample-name">Pod name</label>
+            <input
+              class="c-field"
+              id="sample-name"
+              required
+              aria-describedby="field-note"
+              autocomplete="off"
+            />
+            <output class="hint" id="field-note" for="sample-name"
+              ><span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
+              ><span>Choose a name you will recognise.</span></output
+            >
+            <div class="row apart">
+              <button class="c-btn c-btn--primary" id="sample-save">Create Pod</button
+              ><button class="c-btn" type="reset">Reset example</button>
+            </div>
+          </form>
+          <div class="box stack">
+            <strong>Setup and usage</strong>
+            <p class="hint">
+              <span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span>
+              <span
+                >Activate a model to ask about these files.
+                <a href="settings-models.html">Open the Models example</a></span
+              >
+            </p>
+            <p class="key">
+              Show only the first unmet step in the window. Place its action next to the hint.
+              Retire the hint once the step is complete.
+            </p>
+          </div>
+        </div>
+      </section>
+      <section class="stack" id="collection">
+        <h2>Read a collection</h2>
+        <p>
+          Use a table to compare the same values. Switch to a list to read one item at a time. Try
+          filtering down to an empty result or recovering from a refresh failure.
+        </p>
+        <div class="box stack">
+          <div class="row apart">
+            <label class="compact-stack"
+              >Filter by name<input class="c-field" id="filter" type="search" autocomplete="off"
+            /></label>
+            <label class="compact-stack"
+              >View<span class="c-select"
+                ><select id="view">
+                  <option>Table</option>
+                  <option>List</option></select
+                ><span
+                  class="ico chev"
+                  data-licon="chevron"
+                  data-size="16"
+                  aria-hidden="true"
+                ></span></span
+            ></label>
+            <label class="compact-stack"
+              >Refresh state<span class="c-select"
+                ><select id="refresh">
+                  <option>Ready</option>
+                  <option>Loading</option>
+                  <option>Failed</option></select
+                ><span
+                  class="ico chev"
+                  data-licon="chevron"
+                  data-size="16"
+                  aria-hidden="true"
+                ></span></span
+            ></label>
+          </div>
+          <output id="result" class="hint"
+            ><span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
+            ><span>2 Pods</span></output
+          >
+          <div id="items">
+            <table>
+              <caption class="key">
+                Local Knowledge Pods
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">State</th>
+                  <th scope="col">Files</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Handbook</th>
+                  <td>
+                    <span class="row ok"
+                      ><span
+                        class="mark"
+                        data-licon="success"
+                        data-size="18"
+                        aria-hidden="true"
+                      ></span>
+                      Ready</span
+                    >
+                  </td>
+                  <td>12</td>
+                </tr>
+                <tr>
+                  <th scope="row">Research</th>
+                  <td>
+                    <span class="row todo"
+                      ><span
+                        class="mark"
+                        data-licon="alert"
+                        data-size="18"
+                        aria-hidden="true"
+                      ></span>
+                      Review source</span
+                    >
+                  </td>
+                  <td>3</td>
+                </tr>
+              </tbody>
+            </table>
+            <ul hidden>
+              <li>Handbook · Ready · 12 files</li>
+              <li>Research · Review source · 3 files</li>
+            </ul>
+          </div>
+          <div class="row">
+            <button class="c-btn" id="clear" disabled>Clear filter</button
+            ><button class="c-btn" id="retry" hidden>Retry refresh</button>
+          </div>
+        </div>
+      </section>
+      <section class="stack">
+        <h2>Show progress only when measured</h2>
+        <div class="box stack">
+          <label class="compact-stack"
+            >Indexing · 8 of 12 files<progress max="12" value="8">8 of 12</progress></label
+          >
+          <p class="hint">
+            <span class="mark" data-licon="clock" data-size="18" aria-hidden="true"></span> Waiting
+            for the source to respond.
+          </p>
+        </div>
+        <p>
+          Use file counts while the denominator is known. When it changes, announce the new scope
+          once. For an unknown wait, use a quiet phase and retain Stop if supported. Never animate a
+          guessed finish time.
+        </p>
+      </section>
+      <section class="stack" id="matrix">
+        <h2>State rules for every component</h2>
+        <p>
+          Apply interaction states to the control that owns the action and work states to the
+          smallest affected region. For read-only content, apply focus and activation to its links
+          or disclosure. Keep passive text out of the tab order.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">State</th>
+              <th scope="col">Treatment and behaviour</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Ready</th>
+              <td>
+                Persistent name, verb and object. Meet 4.5:1 for ordinary text and 3:1 for
+                meaningful edges, icons and focus.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Hover</th>
+              <td>
+                Use --control-hover and a stronger edge. Make every action available on focus and
+                touch. Hover content is dismissible with Escape, hoverable and persistent.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Focus</th>
+              <td>
+                Two-pixel --control-focus outline with --control-offset. Scroll into view clear of
+                sticky chrome. Preserve it through async replacement.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Press and selection</th>
+              <td>
+                A short press changes the edge. For a sustained selection use --control-selected, a
+                mark and the correct checked, pressed, selected or current state.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Disabled</th>
+              <td>
+                Use a native disabled control with a nearby reason. Use aria-disabled only when the
+                trigger must stay reachable and guard every activation path. Keep read-only values
+                selectable.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Loading</th>
+              <td>
+                Keep the trigger and its width. Guard repeat requests. Mark the region busy, leave a
+                polite status outside it and keep cancellation reachable.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Empty</th>
+              <td>
+                Distinguish no items, no matches and missing setup. Offer create, clear filter or
+                the next setup action respectively.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Correction</th>
+              <td>
+                Preserve input. Set aria-invalid and link the field message with aria-describedby.
+                Focus the first invalid field on submit. Use amber only for the correction.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Failure</th>
+              <td>
+                Keep last good content labelled as stale. Name the failed step, consequence and safe
+                retry. Announce an urgent failure once. Do not retry writes with an unknown result.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Conflict</th>
+              <td>
+                Keep both versions and identify their origin. Show an amber review action. Require a
+                choice before any overwrite.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Success or stop</th>
+              <td>
+                Confirm success with a check and a word. Stopped, skipped and refused are neutral.
+                Clear busy before reporting the outcome.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          <a href="PATTERNS.md">Component usage and keyboard contracts</a> ·
+          <a href="messages.html#mapping">Severity mapping</a> ·
+          <a href="workspace.html#review">Modal example</a>
+        </p>
+      </section>
+    </main>
+    <script src="theme-control.js"></script>
+    <script src="reference.js"></script>
+    <script src="controls.js"></script>
+  </body>
+</html>

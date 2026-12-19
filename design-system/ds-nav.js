@@ -9,14 +9,24 @@
 (function () {
   "use strict";
   var GROUPS = [
-    { label: "Overview", items: [["index.html", "Start here"]] },
+    {
+      label: "Overview",
+      items: [
+        ["index.html", "Start here"],
+        ["guide.html", "Surface guide", "knowledge pods settings launch sources"],
+        ["controls.html", "Control states", "forms disabled focus"],
+        ["workspace.html", "Chat &amp; Workbench", "composer attachment dictate"],
+        ["tokens.html", "Token reference", "colour color type spacing radius density"],
+      ],
+    },
     {
       label: "Foundations",
       items: [
         ["foundations.html", "Foundations"],
         ["Keiko Icon System.html", "Icons &middot; Lift"],
-        ["motion.html", "Motion"],
-        ["accessibility.html", "Accessibility"],
+        ["avatars.html", "Keiko avatars"],
+        ["motion.html", "Motion", "animation reduced motion"],
+        ["accessibility.html", "Accessibility", "keyboard WCAG focus"],
         ["a11y-audit.html", "Measured Contrast"],
         ["content.html", "Content &amp; Voice"],
       ],
@@ -25,11 +35,11 @@
       label: "Components",
       items: [
         ["components.html", "Components"],
-        ["inputs.html", "Inputs &amp; Forms"],
+        ["inputs.html", "Inputs &amp; Forms", "forms search combobox"],
         ["nav-components.html", "Navigation"],
         ["data-grid.html", "Table &amp; Data Grid"],
         ["ai-components.html", "AI &amp; Agent"],
-        ["messages.html", "Messages &amp; Feedback"],
+        ["messages.html", "Messages &amp; Feedback", "errors hints warning progress"],
         ["states.html", "States"],
         ["dataviz.html", "Data Visualisation"],
       ],
@@ -38,10 +48,14 @@
       label: "Patterns",
       items: [
         ["patterns.html", "Patterns"],
-        ["flows.html", "Flows"],
-        ["git-window.html", "Git Window"],
-        ["coding-workbench.html", "Coding Workbench"],
-        ["settings-models.html", "Settings &middot; Models"],
+        [
+          "flows.html",
+          "Setup and recovery",
+          "flows connect browser launcher restart retry gateway first launch models",
+        ],
+        ["git-window.html", "Git Window", "commit staging diff"],
+        ["coding-workbench.html", "Coding Workbench", "terminal diff files run test"],
+        ["settings-models.html", "Settings &middot; Models", "providers gateway"],
       ],
     },
     {
@@ -53,7 +67,7 @@
         ["editor-navigation.html", "Navigation &amp; Search"],
         ["editor-panels.html", "Tool Windows"],
         ["editor-markdown.html", "Markdown Views"],
-        ["editor-agent.html", "Agent in Editor"],
+        ["editor-agent.html", "Retired editor concept"],
       ],
     },
     {
@@ -94,33 +108,88 @@
     return file;
   }
 
+  function wireNavigation(nav) {
+    const menu = nav.querySelector(".nav-browse");
+    const search = nav.querySelector(".nav-search");
+    const status = nav.querySelector("[role=status]");
+    const links = Array.from(nav.querySelectorAll(".nav-item"));
+    const groups = nav.querySelectorAll(".nav-group");
+    function filter() {
+      const term = search.value.trim().toLowerCase();
+      let count = 0;
+      for (const link of links) {
+        const words = link.textContent + " " + link.dataset.topics;
+        link.hidden = !words.toLowerCase().includes(term);
+        if (!link.hidden) count++;
+      }
+      for (const group of groups) group.hidden = !group.querySelector(".nav-item:not([hidden])");
+      if (!term) status.textContent = "";
+      else if (!count) status.textContent = "No pages found. Try a shorter name.";
+      else status.textContent = count === 1 ? "1 page" : count + " pages";
+    }
+    const pages = nav.querySelector("#ds-pages");
+    const compact = window.matchMedia("(max-width: 900px)");
+    compact.addEventListener("change", () => {
+      if (compact.matches && pages.contains(document.activeElement)) {
+        menu.setAttribute("aria-expanded", "true");
+        document.activeElement.scrollIntoView({ block: "nearest" });
+      } else if (!compact.matches && document.activeElement === menu) {
+        search.focus();
+      }
+    });
+    search.addEventListener("input", filter);
+    menu.addEventListener("click", () => {
+      const open = menu.getAttribute("aria-expanded") !== "true";
+      menu.setAttribute("aria-expanded", String(open));
+      if (open) search.focus();
+      else menu.focus();
+    });
+    nav.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      if (event.target === search && search.value) {
+        event.preventDefault();
+        search.value = "";
+        filter();
+      } else if (menu.getClientRects().length && menu.getAttribute("aria-expanded") === "true") {
+        menu.setAttribute("aria-expanded", "false");
+        menu.focus();
+      }
+    });
+    window.addEventListener("pageshow", filter);
+  }
+
   function build(nav) {
-    var here = current();
-    var html =
-      '<a class="nav-brand" href="index.html"><img src="assets/keiko-logo.svg" alt="Keiko logo" />' +
-      '<span><span class="bt">Keiko</span><span class="bs">Design System</span></span></a>';
-    GROUPS.forEach(function (g) {
-      html += '<div class="nav-label">' + g.label + "</div>";
-      g.items.forEach(function (it) {
-        var href = it[0],
-          label = it[1];
-        var on = href === here;
+    const here = current();
+    let html =
+      '<a class="nav-brand" href="index.html"><img src="assets/keiko-logo.svg" alt="" />' +
+      '<span><span class="bt">Keiko</span><span class="bs">Design System</span></span></a>' +
+      '<button class="nav-browse" type="button" aria-expanded="false" aria-controls="ds-pages">Browse</button>' +
+      '<div id="ds-pages">' +
+      THEME_TOGGLE +
+      '<input class="nav-search" type="search" aria-label="Find a page" placeholder="Find a page" />' +
+      '<div class="nav-count" role="status"></div>';
+    for (const group of GROUPS) {
+      html += '<div class="nav-group"><div class="nav-label">' + group.label + "</div>";
+      for (const [href, label, topics = ""] of group.items) {
+        const on = href === here;
         html +=
           '<a class="nav-item' +
           (on ? " on" : "") +
           '" href="' +
           href +
+          '" data-topics="' +
+          topics +
           '"' +
           (on ? ' aria-current="page"' : "") +
           '><span class="ni-dot"></span>' +
           label +
           "</a>";
-      });
-    });
-    html += THEME_TOGGLE;
-    html += '<div class="nav-foot">Keiko · v0.4.0</div>';
-    nav.innerHTML = html;
+      }
+      html += "</div>";
+    }
+    nav.innerHTML = html + "</div>";
     nav.setAttribute("aria-label", "Design system");
+    wireNavigation(nav);
   }
 
   var nav = document.querySelector("nav.nav[data-ds-nav]") || document.querySelector("nav.nav");

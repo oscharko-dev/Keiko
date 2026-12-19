@@ -318,6 +318,48 @@
           grid-template-columns: 1fr;
         }
       }
+      @media (max-width: 46rem), (min-width: 901px) and (max-width: 1110px) {
+        .map-table,
+        .map-table tbody,
+        .map-table tr {
+          display: block;
+        }
+        .map-table thead {
+          position: absolute;
+          inline-size: 1px;
+          block-size: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+        }
+        .map-table tbody tr {
+          border-bottom: 1px solid var(--border-default);
+          padding-block: var(--space-4);
+        }
+        .map-table tbody td {
+          display: block;
+          width: auto;
+          border: 0;
+          padding: var(--space-2) 0;
+        }
+        .map-table tbody td::before {
+          display: block;
+          font-size: var(--text-label);
+          font-weight: var(--weight-semibold);
+          color: var(--text-secondary);
+        }
+        .map-table td:first-child::before {
+          content: "State" / "";
+        }
+        .map-table td:nth-child(2)::before {
+          content: "Level" / "";
+        }
+        .map-table td:nth-child(3)::before {
+          content: "Tone" / "";
+        }
+        .map-table td:nth-child(4)::before {
+          content: "Example" / "";
+        }
+      }
     </style>
   </head>
   <body class="ds">
@@ -333,9 +375,9 @@
         <p class="lead">
           How Keiko tells you that something failed, needs your care, needs setting up, or simply
           happened. Five levels, one mapping from state to colour, and one rule above all:
-          <b style="color: var(--fg)">red means a real error</b> — something failed, data is lost or
-          at risk, or security is at risk. Everything else is calm: a neutral card where the icon
-          carries the level, in the precise voice from the content guide.
+          <b style="color: var(--fg)">red means a real error</b> — an operation, integrity check or
+          security check failed, or data was lost. Everything else is calm: a neutral card where the
+          icon carries the level, in the precise voice from the content guide.
         </p>
       </header>
 
@@ -369,10 +411,10 @@
                   >
                 </td>
                 <td class="sev-tok">--feedback-danger</td>
-                <td>Something failed, data is lost or at risk, or security is at risk.</td>
+                <td>An operation failed or data was lost.</td>
                 <td>
-                  An action couldn't complete, work could be lost, or a secret or integrity check is
-                  at stake. Nothing else is red.
+                  Name the failed step and the safe next action. Use a neutral confirmation before
+                  deletion.
                 </td>
               </tr>
               <tr>
@@ -478,17 +520,18 @@
                 </td>
               </tr>
               <tr>
-                <td>Data lost or at risk</td>
+                <td>Data lost</td>
                 <td>Error</td>
                 <td>
                   <span class="sev-swatch" style="--sev-c: var(--feedback-danger)"><i></i>Red</span>
                 </td>
                 <td class="ex">
-                  A write stopped halfway, unsaved changes would be discarded, a delete is final.
+                  A write stopped halfway. Before discarding unsaved changes, ask for confirmation
+                  with a neutral button.
                 </td>
               </tr>
               <tr>
-                <td>Security at risk</td>
+                <td>Security check failed</td>
                 <td>Error</td>
                 <td>
                   <span class="sev-swatch" style="--sev-c: var(--feedback-danger)"><i></i>Red</span>
@@ -570,8 +613,7 @@
           <div class="note">
             <span class="tag" style="color: var(--danger)">Red is earned</span>
             <div>
-              Before you choose the error level, name what failed, what is lost or what is at risk.
-              If you can't name one of the three, it isn't red.
+              Before choosing red, name the actual failure or loss. A pending decision is a to-do.
             </div>
           </div>
           <div class="note">
@@ -586,10 +628,8 @@
         <div class="note" style="margin-top: 16px">
           <span class="tag" style="color: var(--fg-faint)">Readings</span>
           <div>
-            A reading on a scale is not a message. The model
-            <a href="components.html#speed">speed gauge</a> uses the traffic-light scale — green
-            fast, amber moderate, red slow — as a quiet dial that never speaks up; a slow model is
-            never shown as an error message.
+            The model <a href="components.html#speed">speed gauge</a> uses a needle and words. Slow
+            output stays neutral and silent.
           </div>
         </div>
         <div class="note" style="margin-top: 16px">
@@ -1022,7 +1062,7 @@
               <div class="mock-hd">
                 <span class="ico" data-licon="terminal" data-size="15"></span
                 ><span data-copy="win.wb">Coding Workbench</span
-                ><span class="st" data-copy="st.run">Running</span>
+                ><span class="st" data-copy="st.failed">Failed</span>
               </div>
               <div class="mock-bd">
                 <div class="c-msg c-msg--danger c-msg--compact" role="alert">
@@ -1361,6 +1401,7 @@
             "win.wb": "Coding Workbench",
             "st.idle": "Bereit",
             "st.run": "Läuft",
+            "st.failed": "Fehlgeschlagen",
             "chat.empty": "Wie kann ich dir heute helfen?",
             "chat.ph": "Frag Keiko …",
             "wb.ph": "Lass Keiko etwas in diesem Projekt prüfen …",
