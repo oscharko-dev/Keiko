@@ -386,7 +386,7 @@ async function prepareInitialTarget(
   store: KnowledgeStore,
   input: StartAtlassianSyncInput,
 ): Promise<PreparedSyncTarget> {
-  const identity = await resolveNewCapsuleEmbeddingIdentity(deps);
+  const identity = await resolveNewCapsuleEmbeddingIdentity(deps, store);
   if (!identity.ok) {
     throw new AtlassianSyncRequestError(
       409,

@@ -46,6 +46,7 @@ export type {
   ResponseFormat,
   RerankApiDialect,
   RerankerConfig,
+  RetrievalModelsConfig,
   StreamDelta,
   StreamEvent,
   ToolDefinition,
