@@ -36,4 +36,11 @@
     show();
   }
   document.querySelectorAll("figure[data-ready]").forEach(mount);
+  function openGuide() {
+    const target = document.getElementById(window.location.hash.slice(1));
+    if (target instanceof window.HTMLDetailsElement) target.open = true;
+  }
+  openGuide();
+  window.addEventListener("hashchange", openGuide);
+  window.addEventListener("pageshow", openGuide);
 })();

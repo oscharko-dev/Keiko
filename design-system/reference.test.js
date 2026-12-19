@@ -686,6 +686,22 @@ async function primaryHover(page, name) {
 }
 
 /** @param {import("@playwright/test").Page} page */
+async function guideNavigation(page) {
+  const pods = new globalThis.URL("guide.html#pods", import.meta.url).href;
+  await page.goto(pods);
+  const link = page.getByRole("link", { name: "Review choices and confirmation" });
+  assert.ok(await link.isVisible(), "A fragment should open the addressed guide");
+  await link.press("Enter");
+  await page.waitForURL("**/patterns.html#embedding-model-change");
+  await page.goBack();
+  assert.equal(page.url(), pods);
+  assert.ok(await link.isVisible(), "Back should restore the open guide");
+  await page.goto(new globalThis.URL("guide.html#runtime", import.meta.url).href);
+  await page.locator("#runtime[open]").waitFor();
+  assert.equal(await page.locator("details[open]").count(), 2);
+}
+
+/** @param {import("@playwright/test").Page} page */
 async function exerciseSurfaces(page) {
   const summaries = page.locator("details[id] > summary");
   const tiles = page.locator("details[id] > .stack > figure");
@@ -825,17 +841,87 @@ async function shortAvatarPreview(page) {
   }
 }
 
+/** @param {import("@playwright/test").Page} page */
+async function avatarStopVisibility(page) {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const play = page.locator("#play-avatar");
+  await play.waitFor();
+  for (const change of ["scroll", "resize"]) {
+    await page.setViewportSize({ width: 320, height: 256 });
+    await play.focus();
+    await play.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top));
+    await page.keyboard.press("Enter");
+    await page.locator("#portrait[src$='.gif']").waitFor();
+    if (change === "scroll") await page.evaluate(() => window.scrollBy(0, -100));
+    else await page.setViewportSize({ width: 320, height: 90 });
+    const height = await page.evaluate(() => window.innerHeight);
+    const image = await page.locator("#portrait").boundingBox();
+    const button = await play.boundingBox();
+    assert.ok(image && image.y < height && image.y + image.height > 0, change);
+    assert.ok(button && button.y + button.height > height, change);
+    if (change === "scroll") assert.ok(button.y >= height);
+    await page.locator("#portrait[src$='.jpeg']").waitFor({ timeout: 1500 });
+    assert.equal(await play.textContent(), "Play preview");
+  }
+}
+
 test("avatar motion preference and short viewport playback", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   for (const theme of ["dark", "light"]) {
-    for (const check of [avatarFocus, shortAvatarPreview]) {
+    for (const check of [avatarFocus, shortAvatarPreview, avatarStopVisibility]) {
       await t.test(check.name + " " + theme, async (subtest) => {
         const page = await visit(browser, "avatars", theme);
         subtest.after(() => page.close());
         await check(page);
       });
     }
+  }
+});
+
+test("design reference navigation preserves context on small screens", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const theme of ["dark", "light"]) {
+    const page = await visit(browser, "index", theme);
+    await page.setViewportSize({ width: 320, height: 640 });
+    const menu = page.getByRole("button", { name: "Browse" });
+    assert.ok(await menu.isVisible());
+    await menu.press("Enter");
+    const search = page.getByRole("searchbox", { name: "Find a page" });
+    await search.fill("gutter");
+    const matches = page.locator(".nav-item:visible");
+    assert.equal(await matches.count(), 1);
+    await search.press("Tab");
+    assert.ok(await matches.evaluate((el) => el.matches(":focus")));
+    await page.keyboard.press("Escape");
+    assert.ok(await menu.evaluate((el) => el.matches(":focus")));
+    assert.equal(await matches.count(), 0);
+    await menu.press("Space");
+    await search.fill("nosuchpage");
+    assert.match(await page.locator(".nav [role=status]").innerText(), /No pages/u);
+    await search.press("Escape");
+    assert.ok((await matches.count()) >= pages.length);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    assert.ok(await search.isVisible());
+    await search.fill("composer");
+    await search.press("Tab");
+    await page.keyboard.press("Enter");
+    await page.waitForURL("**/workspace.html");
+    assert.equal(await page.locator(".nav [aria-current]").getAttribute("href"), "workspace.html");
+    await page.close();
+  }
+});
+
+test("guide disclosure navigation", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const theme of ["dark", "light"]) {
+    await t.test(theme, async (subtest) => {
+      const page = await visit(browser, "guide", theme);
+      subtest.after(() => page.close());
+      await guideNavigation(page);
+    });
   }
 });
 

@@ -31,3 +31,11 @@ Start from the [surface guide](guide.html) and the [state matrix](controls.html#
 - An empty view explains its purpose and offers one next step. A filtered empty view offers clear. During a refresh keep prior results labelled. On real failure name the failed operation, what remains, and the safest next action. When a write result is unknown, check state before retrying.
 - Validate on submit or blur, retain valid fields and point to the first correction. Do not ask for the same information twice. Allow password managers, paste and accessible authentication paths. Keep help in a consistent place.
 - Check keyboard-only completion, speech output, pointer cancellation, zoom, long translations, increased text spacing, reduced motion and colour-independent meaning against [WCAG 2.2](https://www.w3.org/TR/WCAG22/). A clean automated scan alone cannot establish AA conformance.
+
+## Reading and finding guidance
+
+Use the [reference navigation](index.html) for the design library. Keep theme and contrast controls above the page list, and keep texture behind illustrations and workspace previews only. Paragraphs need a quiet surface. Use the reading measure for instructions. Keep the wider area for comparisons, editor panes and tables.
+
+- **Find a page** filters names and topics locally. Keep group labels with matching links. Announce the count or a recovery hint. Tab to a result, then press Enter. Escape clears a query before it closes the small-screen menu and returns focus to Browse. Never make a global shortcut intercept typing in another example.
+- **Guide links** can address one disclosure, such as [Knowledge Pods](guide.html#pods). Open that disclosure on arrival and on browser Back. Preserve other open examples. Leave focus and scrolling to the browser.
+- **Motion previews** need an accessible alternative at rest. For the [avatar preview](avatars.html#motion), keep both the portrait and the entire Stop target visible throughout playback. Return to the still on clipping, tab hiding or a reduced-motion request. Move focus to the status only if its control disappears while focused.

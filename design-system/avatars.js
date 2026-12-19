@@ -97,10 +97,13 @@
       : message;
     if (moveFocus) status.focus();
   };
-  // Start each preview with a fresh observation, even if the still was offscreen.
-  const observer = new window.IntersectionObserver((entries) => {
-    if (!entries.at(-1)?.isIntersecting && playing) reset();
-  });
+  // Keep the entire Stop target available for as long as the portrait moves.
+  const observer = new window.IntersectionObserver(
+    (entries) => {
+      if (playing && entries.some((entry) => entry.intersectionRatio < 1)) reset();
+    },
+    { threshold: 1 },
+  );
   play.addEventListener("click", () => {
     if (playing || motion.matches) {
       reset();
@@ -113,6 +116,7 @@
     }
     playing = true;
     observer.observe(portrait);
+    observer.observe(play);
     status.textContent = "Loading the animation…";
     portrait.src = file;
   });
