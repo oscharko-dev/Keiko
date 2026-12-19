@@ -18,10 +18,13 @@ described in the [release policy](docs/release/release-policy.md).
   answers never mix two embedding spaces. After the update, Keiko keeps the model most of your pods
   already use. Pods indexed with another model do not answer until they are re-indexed. The
   Knowledge Pods page names them; choose "Re-index these pods" and then "Start re-indexing". Until
-  then, a question to such a pod says that it needs a re-index. #4821
+  then, a question to such a pod says that it needs a re-index. If you replaced the embedding model
+  your pods were indexed with before the update, all of them need a re-index, and the page asks what
+  should happen to each pod. #4821
 - The update changes how Keiko stores Knowledge Pods, and there is no way back with the same data. An
   older Keiko, such as 1.5.19, cannot open them afterwards. If you may want to go back, close Keiko
-  and copy its data folder (`.keiko` in your home folder) before you update. #4821
+  and copy its data folder before you update. That is `.keiko` in your home folder, unless you chose
+  another one. #4821
 
 ### New
 

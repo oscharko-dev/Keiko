@@ -125,8 +125,8 @@ request (GitHub gives those no SonarCloud credential) and when every changed fil
 `sonar-project.properties`. The local scan (`npm run gates:sonar`, run once at the end of a pull
 request) adds the analyzer rules the plugin does not ship. The optional `.githooks/pre-push` hook
 from `node scripts/install-git-hooks.mjs` runs it on every push; each run needs Docker and several
-minutes, so do not use it on a shared or busy machine. The scan is a local check, not a pull-request check: a contributor can skip it, so it
-never stands in for the CI step.
+minutes, so do not use it on a shared or busy machine. The scan is a local check that no workflow
+enforces, so it never stands in for the CI step.
 The full analysis runs on every push to `dev` and on a manual dispatch; a finding there turns the `dev` run
 red and is repaired by the next pull request.
 
