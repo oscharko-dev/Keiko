@@ -233,6 +233,7 @@ export function LivePodActions({
         </button>
       )}
       <ActionsMenu
+        size="sm"
         label={t("atlassianConnectors.live.more", { name: connector.displayName })}
         items={items}
         disabled={ctrl.busy}
