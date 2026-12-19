@@ -52,7 +52,7 @@ import type {
 import { useLocale } from "@/lib/i18n";
 import { Icons } from "@/app/components/desktop/Icons";
 import { DeletePodDialog, type DeletePodTarget } from "./delete-pod-dialog";
-import { DisconnectConfirmDialog, useConfirmDialogEscape } from "./disconnect-dialog";
+import { DisconnectConfirmDialog } from "./disconnect-dialog";
 import { GitHubMark, JiraMark, PodMark, PodSetMark } from "./pod-icon";
 import {
   PodGroupHeading,

@@ -297,7 +297,7 @@ async function indexedBrowserPod(page, capsuleId, expected) {
 }
 
 async function openedBrowserKnowledgePod(page, name, capsuleId, checkpoint) {
-  await page.getByRole("button", { name: "Local Knowledge", exact: true }).click();
+  await page.getByRole("button", { name: "Knowledge Pods", exact: true }).click();
   if (capsuleId !== undefined) {
     const response = await page.request.get(`/api/local-knowledge/capsules/${capsuleId}`);
     assert.equal(response.status(), 200);
@@ -368,7 +368,7 @@ export async function createBrowserKnowledgePod(page, region, documents, options
   const indexed = await indexedBrowserPod(page, capsule.id, expected);
   options.onIndexed?.(indexed);
   options.signal?.throwIfAborted();
-  await page.getByRole("button", { name: "Local Knowledge", exact: true }).click();
+  await page.getByRole("button", { name: "Knowledge Pods", exact: true }).click();
   await region.getByLabel("Grounding mode", { exact: true }).click();
   await page.getByRole("option", { name: `Knowledge Pod: ${name}`, exact: true }).click();
   await expect(region.getByLabel("Grounding mode", { exact: true })).toContainText(name);

@@ -12,7 +12,6 @@ import type {
   KnowledgeCapsuleId,
 } from "@oscharko-dev/keiko-contracts";
 import type { CapsuleDetail as CapsuleDetailData } from "@/lib/local-knowledge-api";
-import { LOCAL_KNOWLEDGE_USE_IN_CHAT_EVENT } from "../connector-drag";
 import { CapsuleDetail, sourceTitle } from "./capsule-detail";
 
 const connectCapsuleSourceMock = vi.fn();

@@ -61,6 +61,7 @@ import {
   type CapsuleActionsProps,
 } from "./capsule-actions";
 import { Icons } from "../../components/desktop/Icons";
+import { PodGlyphs } from "../pod-glyphs";
 import { PodMark } from "../pod-icon";
 import { PodStateLabel, podRowStyles } from "../pod-row";
 import { podState, type PodRowState, type PodStateInput } from "../pod-row-state";
@@ -1588,7 +1589,7 @@ function IndexingRecoverySection({
   return (
     <section className={podRowStyles.cmpMsg} data-tone="warn" aria-label={title}>
       <span className={podRowStyles.cmpMsgIcon} aria-hidden="true">
-        <Icons.alert size={16} />
+        <PodGlyphs.alert size={16} />
       </span>
       <div className={podRowStyles.cmpMsgBody}>
         <p className={podRowStyles.cmpMsgTitle}>{title}</p>
@@ -1933,7 +1934,7 @@ function PartlyReadHint({
   return (
     <section className={podRowStyles.cmpMsg} data-tone="warn" aria-label={title}>
       <span className={podRowStyles.cmpMsgIcon} aria-hidden="true">
-        <Icons.alert size={16} />
+        <PodGlyphs.alert size={16} />
       </span>
       <div className={podRowStyles.cmpMsgBody}>
         <p className={podRowStyles.cmpMsgTitle}>{title}</p>

@@ -65,9 +65,9 @@ async function createPodThroughForm(page, hub, session, options, label) {
 /** Reuse a recorded verified Pod by identity; creation still goes through the existing UI. */
 export async function createPod(page, session, options = {}) {
   const label = options.label ?? "Browser Jira";
-  const trigger = page.getByRole("button", { name: "Local Knowledge", exact: true });
+  const trigger = page.getByRole("button", { name: "Knowledge Pods", exact: true });
   await trigger.click();
-  const hub = page.getByRole("region", { name: /Local Knowledge/ });
+  const hub = page.getByRole("region", { name: /Knowledge Pods/ });
   try {
     const identity =
       options.podId === undefined

@@ -19,16 +19,17 @@ import {
   getWorkspaceCenter,
   type LocalKnowledgeConnectorDragPayload,
 } from "./connector-drag";
+import { PodGlyphs } from "./pod-glyphs";
 import type { PodRowGlyph, PodRowTone } from "./pod-row-state";
 import styles from "./pod-row.module.css";
 
 const GLYPHS: Readonly<Record<PodRowGlyph, (props: { size: number }) => ReactNode>> = {
   success: Icons.success,
   clock: Icons.clock,
-  alert: Icons.alert,
+  alert: PodGlyphs.alert,
   error: Icons.error,
   folder: Icons.folder,
-  key: Icons.key,
+  key: PodGlyphs.key,
   pause: Icons.pause,
 };
 

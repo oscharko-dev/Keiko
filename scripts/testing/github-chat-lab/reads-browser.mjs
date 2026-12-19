@@ -194,8 +194,8 @@ export async function setupChat(page, context, token, repository, modelId = BROW
   await page.reload();
   const { podId } = await createPod(page, token, repository);
   await page
-    .getByRole("region", { name: /^Local Knowledge(?: —.*)?$/u })
-    .getByRole("button", { name: "Minimize Local Knowledge window", exact: true })
+    .getByRole("region", { name: /^Knowledge Pods(?: —.*)?$/u })
+    .getByRole("button", { name: "Minimize Knowledge Pods window", exact: true })
     .press("Enter");
   const { region } = await focusWorkflowChat(page, context, chat.id);
   await connectPodFromPanel(page, region, POD_LABEL);

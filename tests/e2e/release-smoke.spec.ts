@@ -1137,7 +1137,8 @@ test("memory and local-knowledge navigation surfaces load without client errors 
     localKnowledgeWindow.getByRole("heading", { level: 1, name: "Knowledge Pods" }),
   ).toBeVisible();
   await expect(
-    localKnowledgeWindow.getByRole("button", { exact: true, name: "Create Knowledge Pod" }),
+    // The hub's one create menu (design-system/knowledge-pods.html).
+    localKnowledgeWindow.getByRole("button", { exact: true, name: "Create pod" }),
   ).toBeVisible();
 
   assertNoPageErrors();
