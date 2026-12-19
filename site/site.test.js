@@ -228,5 +228,13 @@ test("Static export works at a subpath and loads only local files", async (t) =>
   await open(page, root);
   await checkScroll(page);
   await checkPlayback(page);
+  const added = page.locator(".diff code").last();
+  assert.ok(
+    await added.evaluate((el) => {
+      const css = window.getComputedStyle(el);
+      return css.backgroundColor !== "rgba(0, 0, 0, 0)";
+    }),
+    "The added line must stay highlighted when a cursor joins the diff.",
+  );
   assert.deepEqual(errors, []);
 });
