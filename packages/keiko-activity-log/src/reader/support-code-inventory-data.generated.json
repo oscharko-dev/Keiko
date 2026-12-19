@@ -5586,6 +5586,7 @@
     "server-local",
     "server-system",
     "server.composition",
+    "server.deps.codingMemoryWordBackground",
     "server.deps.persistRemovalsAfterFailure",
     "server.deps.resolveConfig",
     "server.deps.restoreRememberedActivations",
