@@ -241,13 +241,23 @@ and every lexical fusion increment is `lexicalFusionWeight(candidate) * coverage
 candidate that covers nothing adds nothing and never enters fusion on its own.
 
 Exact-only hits (an exact term but no keyword score of their own) rank by the share of the
-question they hold only while the term is selective, that is while no more passages hold it than
-the lexical lane carries. A term that more passages hold identifies none of them, as a source name
-in a long question does ("as reported by TechCrunch"); its hits keep the 1.5.18 order (shortest
-first, full weight) and leave the rest of the question to the dense lane. Ordering such hits by
-question share filled the lane with the passages most like the question and pushed the dense
-answer out of the top ranks (#4882: MultiHop inference questions, Hits@10 99.0 % on 1.5.18 against
-97.8 %).
+question they hold, never by length.
+
+**Dense-leader floor (#4882).** Passages that resemble the question rank high in both lanes and
+collect credit twice. A question that names a source ("as reported by TechCrunch") fills the
+lexical lane with such passages, and they pushed the dense lane's answer, which never names the
+source, out of the results (reference Mac run, MultiHop inference questions, Hits@10 99.0 % on
+1.5.18 against 97.8 %). Fusion therefore keeps a floor for the dense lane's leaders: the candidate
+with best dense rank r (r <= 3; with several query variants, the first such candidate in fused
+order) never falls below fused position 2r, and a lift never takes the first position. The lifted
+score lies between its two new neighbours, so the later score sort keeps the order; diversity
+selection may still reorder the final references. In lexical-only and dense-only mode the floor
+changes nothing. The count 3 and the slot 2r are the one deliberate constant of this amendment,
+chosen as the smallest floor that keeps a dense answer in a four-reference answer. An earlier repair
+that gave source-name hits the 1.5.18 length order cost 3.7 points of MultiHop Hits@4 on the
+reference Mac and was replaced by this floor. The number of lifted leaders is reported as
+`denseLeaderLiftCount` in the retrieval diagnostics and the `search.citations.reconciled` Activity
+Log line.
 
 This keeps the principle above: no new constant and no per-deployment weight. Dense and lexical
 lanes still fuse by rank; coverage only states how much of the question a lexical hit actually
@@ -256,7 +266,8 @@ the whole question keeps full weight. Regression tests: `scoped-vector-search.te
 keyword-only passage that shares one word of a long question behind the best semantic hit", "orders
 exact-term passages by the share of the question they contain, not by their length", "keeps the
 dense answer in the top ranks when the question's exact term is held by more passages than the
-keyword lane carries") and the seeded property test `lexical-normalization.property.test.ts`.
+keyword lane carries", "keeps a dense leader that shares no keyword with the question above its
+fused floor"), `keep-dense-leaders.test.ts` (with a seeded property test of the floor) and the seeded property test `lexical-normalization.property.test.ts`.
 
 ## Amendment (2026-12-17): one central embedding model, no cross-space pod fusion
 

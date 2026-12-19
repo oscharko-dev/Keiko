@@ -3034,11 +3034,13 @@ function logScopedCitationReconciliation(
 function lexicalRankingMetadata(diagnostics: ScopedGroundedResult["retrievalDiagnostics"]): {
   readonly lexicalCandidateCount?: number;
   readonly lexicalPartialCoverageCount?: number;
+  readonly denseLeaderLiftCount?: number;
 } {
   if (diagnostics === undefined) return {};
   return {
     lexicalCandidateCount: diagnostics.lexicalCandidateCount,
     lexicalPartialCoverageCount: diagnostics.lexicalPartialCoverageCount,
+    denseLeaderLiftCount: diagnostics.denseLeaderLiftCount,
   };
 }
 

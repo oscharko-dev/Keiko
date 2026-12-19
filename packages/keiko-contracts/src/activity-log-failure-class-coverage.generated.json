@@ -47077,6 +47077,12 @@
               "required": false
             },
             {
+              "name": "denseLeaderLiftCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "droppedImplicitCount",
               "type": "integer",
               "dataClass": "count",

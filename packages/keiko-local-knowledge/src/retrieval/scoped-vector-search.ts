@@ -892,7 +892,7 @@ interface LexicalCandidate {
   readonly viaOrFallback: boolean;
 }
 
-interface FusedCandidate {
+export interface FusedCandidate {
   readonly chunkId: string;
   readonly capsuleId: KnowledgeCapsuleId;
   readonly score: number;
@@ -901,6 +901,8 @@ interface FusedCandidate {
   readonly denseScore?: number;
   readonly lexicalRank?: number;
   readonly lexicalBm25Score?: number;
+  /** Set when the dense-leader floor lifted this candidate (#4882). */
+  readonly denseLeaderLifted?: true;
 }
 
 const RRF_K = 60;
@@ -1244,33 +1246,11 @@ function keywordCoverage(text: string, coverageOf: CoverageOf): LexicalCoverage 
 }
 
 /**
- * An exact term that only a few passages hold identifies them: they rank by the share of the
- * question they hold, after every keyword match of the same coverage, never by length (#4781,
- * #4798).
+ * Exact-term hits rank by the share of the question they hold, after every keyword match of the
+ * same coverage, never by length (#4781, #4798).
  */
-function selectiveExactRanking(text: string, coverageOf: CoverageOf): LexicalRanking {
+function exactRanking(text: string, coverageOf: CoverageOf): LexicalRanking {
   return { bm25Score: 0, ...keywordCoverage(text, coverageOf) };
-}
-
-/**
- * An exact term that more passages hold than the keyword lane can carry identifies none of them,
- * as a source name in a long question does ("as reported by TechCrunch"). Ordering its hits by the
- * share of the question they hold filled the lane with the passages most like the question and
- * pushed the dense lane's answer out of the top ranks (#4882). Such hits rank as in 1.5.18:
- * shortest first, with full weight, and leave the rest of the question to the dense lane. A hit
- * that holds no other part of the question gets no weight and enters fusion only through the
- * dense lane (CodeRabbit on #4898).
- */
-function unselectiveExactRanking(text: string, coverageOf: CoverageOf): LexicalRanking {
-  // A hit that holds no other part of the question keeps zero weight, so it never displaces a
-  // passage the OR fallback recovered for the rest of the question.
-  const weight = coverageOf(text).coverage > 0 ? 1 : 0;
-  return {
-    bm25Score: text.length / 1_000_000,
-    coverage: weight,
-    heldShare: weight,
-    holdsQuestion: weight > 0,
-  };
 }
 
 function exactLexicalSql(
@@ -1362,17 +1342,11 @@ function readExactLexicalCandidatesForCapsule(
   const held = rows
     .map((row) => ({ row, terms: boundaryExactMatches(row.exact_text, exactTerms) }))
     .filter(({ terms }) => terms.length > 0);
-  // Selectivity is judged on the lane as a whole: the lane carries `limit` passages, and when the
-  // question's exact terms together fill it, none of them separates the answer from the rest.
-  // Judging each term on its own let a rare term in a question with a common source name order
-  // its hits by question share again, which lost 2 of the 16 MultiHop questions
-  // that regressed against 1.5.18 on a local proxy (#4882).
-  const rank = held.length > limit ? unselectiveExactRanking : selectiveExactRanking;
   return held
     .map(({ row, terms }): LexicalCandidate => ({
       chunkId: row.chunk_id,
       capsuleId: row.capsule_id as KnowledgeCapsuleId,
-      ...rank(row.exact_text, coverageOf),
+      ...exactRanking(row.exact_text, coverageOf),
       lexicalPriority: terms.length,
       // Overwritten by `collectLexicalCandidatesPass` with the actual per-pass fallback status.
       viaOrFallback: false,
@@ -1700,9 +1674,8 @@ function lexicalCandidateAsc(a: LexicalCandidate, b: LexicalCandidate): number {
   // one. Which copy of one chunk several legs found keeps its credit is `preferredCopy`'s rule.
   if (a.viaOrFallback !== b.viaOrFallback) return a.viaOrFallback ? 1 : -1;
   if (a.bm25Score !== b.bm25Score) return a.bm25Score - b.bm25Score;
-  // Selective exact-term hits have no keyword score: the share of the question they hold orders
-  // them (unselective ones carry a length score instead), and the chunk id only keeps truly equal
-  // passages deterministic (#4882).
+  // Exact-term hits have no keyword score: the share of the question they hold orders them, and
+  // the chunk id only keeps truly equal passages deterministic (#4882).
   const held = b.heldShare - a.heldShare;
   if (held !== 0) return held;
   return a.chunkId.localeCompare(b.chunkId);
@@ -1745,12 +1718,22 @@ function upsertFusedCandidate(
     });
     return;
   }
+  const denseRank = bestDenseRank(existing.denseRank, patch.denseRank);
   byKey.set(key, {
     ...existing,
     ...patch,
+    ...(denseRank === undefined ? {} : { denseRank }),
     score: existing.score + increment,
     provenance: "both",
   });
+}
+
+// A chunk that several query variants' dense lanes hold keeps its best rank, so a lane leader is
+// never hidden behind its rank in a later lane (#4882).
+function bestDenseRank(left: number | undefined, right: number | undefined): number | undefined {
+  if (left === undefined) return right;
+  if (right === undefined) return left;
+  return Math.min(left, right);
 }
 
 function lexicalFusionWeight(candidate: LexicalCandidate): number {
@@ -1809,7 +1792,39 @@ function fuseCandidates(
       increment,
     );
   });
-  return [...byKey.values()].sort(fusedScoreDesc).slice(0, limit);
+  return keepDenseLeaders([...byKey.values()].sort(fusedScoreDesc)).slice(0, limit);
+}
+
+// The dense lane's leaders keep a floor in the fused order (#4882). Keyword hits that resemble the
+// question also rank high in the dense lane, so they collect credit from both lanes; a question
+// that names a source ("as reported by TechCrunch") fills the keyword lane with such passages and
+// pushed the dense lane's answer, which never names the source, out of the results. The candidate
+// with best dense rank r (r <= DENSE_LEADER_COUNT; with several query variants, the first such
+// candidate in fused order) never falls below fused position 2r. Position 1 is never taken by a
+// lift: it stays with whichever lane earned it. Later diversity selection may still reorder.
+const DENSE_LEADER_COUNT = 3;
+
+/** Exported for tests only. */
+export function keepDenseLeaders(sorted: readonly FusedCandidate[]): readonly FusedCandidate[] {
+  const order = [...sorted];
+  for (let rank = 1; rank <= DENSE_LEADER_COUNT; rank += 1) {
+    const at = order.findIndex((candidate) => candidate.denseRank === rank);
+    const floor = 2 * rank - 1;
+    if (at === -1 || at <= floor) continue;
+    const ahead = order[floor - 1];
+    const anchor = order[floor];
+    const leader = order[at];
+    if (ahead === undefined || anchor === undefined || leader === undefined) continue;
+    order.splice(at, 1);
+    // Later steps re-sort by score and break ties by this order, so the lifted score lies between
+    // the two candidates it lands between and never passes the one ahead of its floor.
+    order.splice(floor, 0, {
+      ...leader,
+      score: (ahead.score + anchor.score) / 2,
+      denseLeaderLifted: true,
+    });
+  }
+  return order;
 }
 
 function denseCandidateLanes(candidates: readonly DenseCandidate[]): readonly DenseCandidate[][] {
@@ -2636,6 +2651,7 @@ function retrievalDiagnostics(
     lexicalOrFallbackUsed: lexical.usedOrFallback,
     lexicalPartialCoverageCount: lexical.candidates.filter((candidate) => candidate.coverage < 1)
       .length,
+    denseLeaderLiftCount: fused.filter((candidate) => candidate.denseLeaderLifted === true).length,
     denseIndex: denseIndexState(state),
     lexicalIndex: lexicalIndexState(lexical),
     vectorIndex: vectorIndexDiagnostics(state.vectorIndexDiagnostics),
@@ -2671,6 +2687,7 @@ export async function searchVectorsForScope(
         queryVariantCount: 0,
         lexicalOrFallbackUsed: false,
         lexicalPartialCoverageCount: 0,
+        denseLeaderLiftCount: 0,
         denseIndex: "missing",
         lexicalIndex: "missing",
         vectorIndex: {
