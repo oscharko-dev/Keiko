@@ -1,3 +1,4 @@
+import { rewindEncryptedFixtureSchema } from "../../../tests/support/memory-migration-fixture.js";
 import { MIGRATIONS } from "./schema.js";
 import { insertPreV17MemoryRow, TEST_CIPHER } from "./_support.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -2252,17 +2253,7 @@ describe("exact body lookup by the keyed fingerprint index (v17)", () => {
     first.insertMemory(makeMemory({ id: "b" as MemoryId, body: "works in Leeds" }));
     first.close();
     const raw = new DatabaseSync(join(dir, MEMORY_DB_FILENAME));
-    raw.exec("DROP INDEX idx_memories_scope_body_hash");
-    raw.exec("DROP INDEX idx_memories_body_hash_pending");
-    raw.exec("DROP INDEX idx_memories_scope_evidence_hash");
-    raw.exec("DROP INDEX idx_tombstones_scope_evidence_hash");
-    raw.exec("ALTER TABLE memories DROP COLUMN evidence_hash");
-    raw.exec("ALTER TABLE memory_tombstones DROP COLUMN evidence_hash");
-    raw.exec("DROP TABLE memory_learning_failures");
-    raw.exec("ALTER TABLE memories DROP COLUMN kind");
-    raw.exec("ALTER TABLE memories DROP COLUMN source_surface");
-    raw.exec("ALTER TABLE memories DROP COLUMN body_hash");
-    raw.exec("PRAGMA user_version = 16");
+    rewindEncryptedFixtureSchema(raw, 16);
     raw.close();
     const events: MemoryVaultLogEvent[] = [];
 
@@ -2568,9 +2559,7 @@ describe("learner metadata (#4205 S1)", () => {
     first.close();
     const raw = new DatabaseSync(join(dir, MEMORY_DB_FILENAME));
     try {
-      raw.exec("DROP TABLE memory_learning_failures");
-      raw.exec("ALTER TABLE memories DROP COLUMN kind");
-      raw.exec("PRAGMA user_version = 19");
+      rewindEncryptedFixtureSchema(raw, 19);
     } finally {
       raw.close();
     }

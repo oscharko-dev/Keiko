@@ -21,16 +21,11 @@ import { MemoryStorageError } from "./errors.js";
 import { SqliteStatePathError } from "@oscharko-dev/keiko-security/fs-hardening";
 import {
   memoryMigrationSnapshot,
+  rewindPlaintextFixtureSchema,
   seedBrokenV12MemoryVault,
 } from "../../../tests/support/memory-migration-fixture.js";
 import { insertMemoryRow } from "./memories.js";
-import {
-  makeRecord,
-  memId,
-  rewindPlaintextFixtureSchema,
-  TEST_CIPHER,
-  TEST_SEALING,
-} from "./_support.js";
+import { makeRecord, memId, TEST_CIPHER, TEST_SEALING } from "./_support.js";
 import type { MemoryVaultLogEvent, MemoryVaultLogSink } from "./vault-log.js";
 import {
   expectActivityLogProof,

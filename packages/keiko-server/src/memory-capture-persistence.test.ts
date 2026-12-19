@@ -1,3 +1,4 @@
+import { rewindEncryptedFixtureSchema } from "../../../tests/support/memory-migration-fixture.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -68,13 +69,7 @@ describe("persistCapturedMemory", () => {
     before.close();
     const raw = new DatabaseSync(dbPath);
     try {
-      // A version 17 store has neither the v18 source surface nor the v19 evidence fingerprints.
-      raw.exec("DROP INDEX idx_memories_scope_evidence_hash");
-      raw.exec("DROP INDEX idx_tombstones_scope_evidence_hash");
-      raw.exec("ALTER TABLE memories DROP COLUMN evidence_hash");
-      raw.exec("ALTER TABLE memory_tombstones DROP COLUMN evidence_hash");
-      raw.exec("ALTER TABLE memories DROP COLUMN source_surface");
-      raw.exec("PRAGMA user_version = 17");
+      rewindEncryptedFixtureSchema(raw, 17);
       expect(raw.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
     } finally {
       raw.close();

@@ -41,3 +41,54 @@ export function memoryMigrationSnapshot(path: string): Readonly<Record<string, u
     db.close();
   }
 }
+
+// Seed encrypted rows with the production writer, then remove each newer schema change once.
+// All vault and server upgrade probes use the same historical layout.
+export function rewindEncryptedFixtureSchema(db: DatabaseSync, version: 16 | 17 | 19): void {
+  db.exec("DROP TABLE memory_learning_failures");
+  db.exec("ALTER TABLE memories DROP COLUMN kind");
+  if (version < 19) {
+    db.exec("DROP INDEX idx_memories_scope_evidence_hash");
+    db.exec("DROP INDEX idx_tombstones_scope_evidence_hash");
+    db.exec("ALTER TABLE memories DROP COLUMN evidence_hash");
+    db.exec("ALTER TABLE memory_tombstones DROP COLUMN evidence_hash");
+    db.exec("ALTER TABLE memories DROP COLUMN source_surface");
+  }
+  if (version < 17) {
+    db.exec("DROP INDEX idx_memories_scope_body_hash");
+    db.exec("DROP INDEX idx_memories_body_hash_pending");
+    db.exec("ALTER TABLE memories DROP COLUMN body_hash");
+  }
+  db.exec(`PRAGMA user_version = ${String(version)}`);
+}
+
+// The two on-disk migration probes seed current encrypted rows before replacing their fields
+// with the historical plaintext fixture. Reopen must then apply every later DDL migration.
+export function rewindPlaintextFixtureSchema(db: DatabaseSync): void {
+  db.exec(`DROP TRIGGER memory_sources_insert;
+    DROP TRIGGER memory_sources_update;
+    DROP TABLE memory_message_sources;`);
+  rewindEncryptedFixtureSchema(db, 16);
+  db.exec("ALTER TABLE memories DROP COLUMN evidence_span");
+  db.exec("ALTER TABLE memories DROP COLUMN source_message_ids_json");
+  db.exec("DROP TABLE IF EXISTS memory_conversation_touches");
+  db.exec("DROP TABLE IF EXISTS memory_access");
+  db.exec("DROP INDEX IF EXISTS idx_tombstones_scope");
+  db.exec("DROP INDEX IF EXISTS idx_tombstones_memory_id");
+  db.exec("DROP TABLE memory_tombstones");
+  db.exec(`
+    CREATE TABLE memory_tombstones (
+      id TEXT NOT NULL PRIMARY KEY,
+      memory_id TEXT NOT NULL,
+      scope_kind TEXT NOT NULL,
+      scope_coordinate TEXT NOT NULL,
+      type TEXT NOT NULL,
+      forgotten_at INTEGER NOT NULL,
+      forgetter_surface TEXT NOT NULL,
+      reason TEXT
+    ) STRICT;
+    CREATE INDEX idx_tombstones_scope ON memory_tombstones(scope_kind, scope_coordinate);
+    CREATE INDEX idx_tombstones_memory_id ON memory_tombstones(memory_id);
+  `);
+  db.exec("PRAGMA user_version = 1");
+}
