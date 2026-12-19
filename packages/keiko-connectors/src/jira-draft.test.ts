@@ -645,25 +645,30 @@ describe("a draft item's identity binds its relation scope", () => {
   const milestone = (ref: string, description: string): Record<string, unknown> =>
     item(ref, { fields: { summary: "Milestone", description } });
 
-  it.each([true, false])("distinguishes a root from an existing child (labels: %s)", async (labels) => {
-    const jira = syntheticJira({ labels });
-    const child = draft([sibling("child", "SYN-90")]);
-    const root = draft([item("root", { fields: { summary: "Implement logging" } })]);
-    await expect(runItem(jira, child, 0)).resolves.toMatchObject({ ok: true });
-    await expect(runItem(jira, root, 0)).resolves.toMatchObject({
-      ok: true,
-      receipt: { issueKey: "SYN-2" },
-    });
-    await expect(runItem(jira, root, 0)).resolves.toMatchObject({
-      ok: true,
-      receipt: { issueKey: "SYN-2" },
-    });
-    expect(writes(jira)).toBe(2);
-    const summaries = jira.http.mock.calls
-      .map(([request]) => new URL(request.url).searchParams)
-      .filter((params) => params.get("jql")?.includes("summary ~"));
-    expect(summaries.every((params) => params.get("fields")?.split(",").includes("parent"))).toBe(true);
-  });
+  it.each([true, false])(
+    "distinguishes a root from an existing child (labels: %s)",
+    async (labels) => {
+      const jira = syntheticJira({ labels });
+      const child = draft([sibling("child", "SYN-90")]);
+      const root = draft([item("root", { fields: { summary: "Implement logging" } })]);
+      await expect(runItem(jira, child, 0)).resolves.toMatchObject({ ok: true });
+      await expect(runItem(jira, root, 0)).resolves.toMatchObject({
+        ok: true,
+        receipt: { issueKey: "SYN-2" },
+      });
+      await expect(runItem(jira, root, 0)).resolves.toMatchObject({
+        ok: true,
+        receipt: { issueKey: "SYN-2" },
+      });
+      expect(writes(jira)).toBe(2);
+      const summaries = jira.http.mock.calls
+        .map(([request]) => new URL(request.url).searchParams)
+        .filter((params) => params.get("jql")?.includes("summary ~"));
+      expect(summaries.every((params) => params.get("fields")?.split(",").includes("parent"))).toBe(
+        true,
+      );
+    },
+  );
 
   it("refuses a child whose parent evidence is withheld during root recovery", async () => {
     const jira = syntheticJira({ labels: true });
@@ -1564,7 +1569,9 @@ describe("a draft item's identity search is complete or refused", () => {
     });
     const result = await runItem(jira, draft([item("a")]), 0);
     expect(pages).toHaveLength(10);
-    expect(result).toMatchObject(total === 10 ? { ok: true } : { ok: false, reason: "bounds-exceeded" });
+    expect(result).toMatchObject(
+      total === 10 ? { ok: true } : { ok: false, reason: "bounds-exceeded" },
+    );
     expect(writes(jira)).toBe(total === 10 ? 1 : 0);
   });
 

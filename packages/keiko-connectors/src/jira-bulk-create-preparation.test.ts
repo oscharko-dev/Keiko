@@ -170,46 +170,49 @@ describe("bulk reuses the actual individual create admission owner", () => {
     expect(native.snapshot()).toEqual({ effects: 0 });
   });
 
-  it.each(["permission-denied", "unavailable"] as const)("stops a native bulk create on a failed compatibility query (%s)", async (reason) => {
-    const native = preparedFixture();
-    native.controls.includeLabels = true;
-    let searches = 0;
-    const request: typeof native.request = vi.fn(
-      async (...args: Parameters<typeof native.request>) => {
-        if (!args[0].startsWith("search?")) return native.request(...args);
-        searches++;
-        if (searches > 2) return native.request(...args);
-        const query = new URLSearchParams(args[0].slice("search?".length)).get("jql") ?? "";
-        const label = /labels = "([^"]+)"/u.exec(query)?.[1];
-        if (label === undefined) return { ok: false as const, reason };
-        const fields = {
-          summary: ARGS.issues[0].fields.summary,
-          labels: [label, label.replace("keiko-draft-", "keiko-draft-v2-")],
-        };
-        return {
-          ok: true as const,
-          status: 200,
-          body: {
-            startAt: 0,
-            maxResults: 50,
-            total: 1,
-            issues: [{ id: "10009", key: "SYN-9", fields }],
-          },
-        };
-      },
-    );
-    const prepare: JiraBulkCreatePorts["prepare"] = (args, trace) =>
-      prepareJiraCreate(
-        request,
-        args,
-        () => permissiveJiraTemplates(["SYN"], SYNTHETIC_ISSUE_TYPES),
-        trace,
+  it.each(["permission-denied", "unavailable"] as const)(
+    "stops a native bulk create on a failed compatibility query (%s)",
+    async (reason) => {
+      const native = preparedFixture();
+      native.controls.includeLabels = true;
+      let searches = 0;
+      const request: typeof native.request = vi.fn(
+        async (...args: Parameters<typeof native.request>) => {
+          if (!args[0].startsWith("search?")) return native.request(...args);
+          searches++;
+          if (searches > 2) return native.request(...args);
+          const query = new URLSearchParams(args[0].slice("search?".length)).get("jql") ?? "";
+          const label = /labels = "([^"]+)"/u.exec(query)?.[1];
+          if (label === undefined) return { ok: false as const, reason };
+          const fields = {
+            summary: ARGS.issues[0].fields.summary,
+            labels: [label, label.replace("keiko-draft-", "keiko-draft-v2-")],
+          };
+          return {
+            ok: true as const,
+            status: 200,
+            body: {
+              startAt: 0,
+              maxResults: 50,
+              total: 1,
+              issues: [{ id: "10009", key: "SYN-9", fields }],
+            },
+          };
+        },
       );
-    const result = await executeJiraBulkCreate("jira.create-issues", ARGS, request, { prepare });
-    expect(native.snapshot()).toEqual({ effects: 0 });
-    expect(searches).toBe(2);
-    expect(result).toMatchObject({ ok: false, reason });
-  });
+      const prepare: JiraBulkCreatePorts["prepare"] = (args, trace) =>
+        prepareJiraCreate(
+          request,
+          args,
+          () => permissiveJiraTemplates(["SYN"], SYNTHETIC_ISSUE_TYPES),
+          trace,
+        );
+      const result = await executeJiraBulkCreate("jira.create-issues", ARGS, request, { prepare });
+      expect(native.snapshot()).toEqual({ effects: 0 });
+      expect(searches).toBe(2);
+      expect(result).toMatchObject({ ok: false, reason });
+    },
+  );
 
   it("preserves inline-only admission and refuses a plan requiring another native effect", async () => {
     const native = preparedFixture();

@@ -838,7 +838,8 @@ function differentLegacyWork(
 ): boolean {
   const { fields } = candidate;
   if (normalizedSummary(fields) !== normalizedSummary(item.fields)) return false;
-  if (item.parent === undefined && isSafeAtlassianIdentifier(issueKeyOf(fields.parent))) return true;
+  if (item.parent === undefined && isSafeAtlassianIdentifier(issueKeyOf(fields.parent)))
+    return true;
   if (item.parent !== undefined) {
     const parent = issueKeyOf(fields[item.parent.fieldId]);
     if (parent === undefined || parentKey === undefined) return false;
