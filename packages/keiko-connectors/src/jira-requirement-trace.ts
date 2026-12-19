@@ -5,9 +5,11 @@
 // offers, and says exactly what it applied: a label the screen cannot take or a description it
 // cannot write is reported as dropped, never counted as traced.
 
-import type {
-  JiraFieldMetadata,
-  JiraMutationAttempt,
+import {
+  JIRA_REQUIREMENT_TRACE_FOOTER_START,
+  JIRA_REQUIREMENT_TRACE_FOOTER_END,
+  type JiraFieldMetadata,
+  type JiraMutationAttempt,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { asArray, asRecord } from "./atlassian-sync-classify.js";
@@ -75,6 +77,15 @@ function ownedFooterBlock(
   if (starts.length !== 1 || ends.length !== 1 || start === undefined || end === undefined)
     return undefined;
   return end > start + trace.footerStart.length ? [start, end + trace.footerEnd.length] : undefined;
+}
+
+/** Only a single, complete trailing trace can have been appended to the draft at creation. */
+export function withoutGeneratedTrace(text: string): string {
+  const block = ownedFooterBlock(text, {
+    footerStart: JIRA_REQUIREMENT_TRACE_FOOTER_START,
+    footerEnd: JIRA_REQUIREMENT_TRACE_FOOTER_END,
+  });
+  return block?.[1] === text.length ? text.slice(0, block[0]).trimEnd() : text;
 }
 
 function appendFooter(text: string, footer: string): string {

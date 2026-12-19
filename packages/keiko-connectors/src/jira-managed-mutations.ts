@@ -675,7 +675,7 @@ function ambiguousTwinRefusal(): Extract<JiraMutationAttempt, { ok: false }> {
     reason: "conflict",
     detail: {
       messages: [
-        "Several issues already match this issue: a Keiko draft created it more than once in this project with this type and summary. Nothing was created. Look them up in Jira instead of creating it again.",
+        "Keiko could not confirm a unique match for this draft. Nothing was created. Check the existing issues in Jira before retrying.",
       ],
     },
   };
@@ -711,7 +711,7 @@ type DraftTwin =
 const UNIDENTIFIED: DraftTwin = { kind: "new", identity: undefined };
 /**
  * Whether a Keiko draft already created exactly this create, found by the draft identity a draft
- * item with the same project, type and summary carries (S19 of epic #4173: the draft recognised
+ * item with the same project, type, summary and description carries (S19 of epic #4173: the draft recognised
  * both epics as existing and said not to create them again, then Gemma created both with
  * jira.create). A match refuses the create and names the existing key; nothing is sent. Otherwise
  * the create carries that same identity, so a later draft of the item recognises the issue instead

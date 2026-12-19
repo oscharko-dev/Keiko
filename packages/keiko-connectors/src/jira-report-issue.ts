@@ -1,6 +1,7 @@
 import {
   isSafeAtlassianIdentifier,
   JIRA_REPORT_REQUIRED_FIELD_RULE,
+  JIRA_REQUIREMENT_LABEL_PREFIX,
   JIRA_REPORT_STATUS_CATEGORIES,
   type JiraReportStatusCategory,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
@@ -95,6 +96,8 @@ function parentKeyOf(
   if (system !== undefined) return system;
   const proposals: ParentProposal[] = [];
   for (const id of plan.parentFieldIds) {
+    // Only an observed value can contradict a key proposed on another issue.
+    if (!Object.hasOwn(fields, id)) continue;
     const proposed = parentFieldKeyOf(fields[id]);
     if (proposed !== undefined) {
       plan.parentFieldsSeen.add(id);
@@ -266,11 +269,27 @@ function dedupeDeviations(items: readonly JiraReportDeviation[]): readonly JiraR
       compareCodePoints(left.subject ?? "", right.subject ?? ""),
   );
 }
-/** A trailing dot, dash or underscore ends a sentence, not an identifier. */
-function trimTrailingSeparators(token: string): string {
-  let end = token.length;
-  while (end > 0 && ".-_".includes(token.charAt(end - 1))) end -= 1;
-  return token.slice(0, end);
+/** Labels are exact. Only prose may add sentence punctuation after an identifier. */
+function collectRequirements(
+  ids: ReadonlySet<string>,
+  labels: readonly string[],
+  prose: readonly string[],
+): readonly string[] {
+  const found = new Set<string>();
+  for (const label of labels) {
+    const id = label.startsWith(JIRA_REQUIREMENT_LABEL_PREFIX)
+      ? label.slice(JIRA_REQUIREMENT_LABEL_PREFIX.length)
+      : label;
+    if (ids.has(id)) found.add(id);
+    else if (ids.has(label)) found.add(label);
+  }
+  for (const text of prose) {
+    for (const [token] of text.matchAll(TOKEN_PATTERN)) {
+      const id = !ids.has(token) && token.endsWith(".") ? token.slice(0, -1) : token;
+      if (ids.has(id)) found.add(id);
+    }
+  }
+  return [...found].sort(compareCodePoints);
 }
 /**
  * Every label the response carries: the trace a write left on the issue and the requirement ids
@@ -295,14 +314,7 @@ function referencedRequirements(
   if (fields.description !== null && typeof fields.description !== "string")
     plan.omittedFields.add("description");
   const description = typeof fields.description === "string" ? fields.description : "";
-  const found = new Set<string>();
-  for (const text of [summary, ...labels, description]) {
-    for (const match of text.matchAll(TOKEN_PATTERN)) {
-      const token = trimTrailingSeparators(match[0]);
-      if (plan.requirementIds.has(token)) found.add(token);
-    }
-  }
-  return [...found].sort(compareCodePoints);
+  return collectRequirements(plan.requirementIds, labels, [summary, description]);
 }
 function checkerFacts(
   key: string,

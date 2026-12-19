@@ -162,6 +162,51 @@ function itemsOf(result: Awaited<ReturnType<typeof executeJiraChatDraft>>): unkn
 }
 
 describe("executeJiraChatDraft (#4178)", () => {
+  it("keeps same-title parents distinct across Chats and a reordered retry", async () => {
+    const jira = syntheticJira();
+    const tree = (ref: string, description: string): CatalogJsonObject[] => [
+      {
+        ref,
+        projectId: "10000",
+        issueTypeId: "10001",
+        fields: { summary: "Shared milestone", description },
+      },
+      {
+        ref: `child${ref}`,
+        projectId: "10000",
+        issueTypeId: "10001",
+        fields: { summary: "Shared child" },
+        parent: { fieldId: "parent", ref },
+      },
+    ];
+    const red = tree("red", "Topic red");
+    const blue = tree("blue", "Topic blue");
+    for (const items of [red, blue]) {
+      const result = await executeJiraChatDraft(execution(jira, { items }));
+      expect(result.data).toMatchObject({ outcome: "succeeded", createdCount: 2 });
+    }
+    expect(jira.issues.map((issue) => issue.fields.description ?? issue.fields.parent)).toEqual([
+      "Topic red",
+      { key: "SYN-1" },
+      "Topic blue",
+      { key: "SYN-3" },
+    ]);
+    const retry = await executeJiraChatDraft(
+      execution(jira, {
+        items: [...tree("first", "Topic blue"), ...tree("second", "Topic red")],
+      }),
+    );
+    expect(itemsOf(retry)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ ref: "first", state: "existing", issueKey: "SYN-3" }),
+        expect.objectContaining({ ref: "childfirst", state: "existing", issueKey: "SYN-4" }),
+        expect.objectContaining({ ref: "second", state: "existing", issueKey: "SYN-1" }),
+        expect.objectContaining({ ref: "childsecond", state: "existing", issueKey: "SYN-2" }),
+      ]),
+    );
+    expect(jira.posts()).toHaveLength(4);
+  });
+
   it("passes each dispatched item ref to the source guard, including link continuations", async () => {
     const jira = syntheticJira();
     const beforeMutation = vi.fn<(itemRef?: string) => boolean>(() => true);

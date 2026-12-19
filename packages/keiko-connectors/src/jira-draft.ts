@@ -7,6 +7,7 @@ import {
   JIRA_FIELD_ID_PATTERN,
   JIRA_REQUIREMENT_REFERENCE_CHARS_MAX,
   isJiraDraftRef,
+  projectJiraDescriptionInput,
   isSafeAtlassianIdentifier,
   type AtlassianConnectorWriteFailureReason,
   type JiraFieldMetadata,
@@ -14,6 +15,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
+import { withoutGeneratedTrace } from "./jira-requirement-trace.js";
 import { compareByCodeUnit } from "./adf-to-text.js";
 import { asArray, asRecord } from "./atlassian-sync-classify.js";
 import { JIRA_ISSUE_LINKS_MAX, parseJiraIssueLinks } from "./jira-issue-links.js";
@@ -45,6 +47,8 @@ interface ParsedJiraDraftItem {
 export interface JiraDraftItem extends ParsedJiraDraftItem {
   /** The deterministic label this item leaves on its issue; see `withIdentities`. */
   readonly identity: string;
+  /** A pre-description label can be reused only after checking the stored work. */
+  readonly previousIdentity?: string;
   /**
    * Another item of the same draft has the same project, issue type, summary and parent. Without a
    * labels field those are all Jira can be searched for, so the two cannot be told apart.
@@ -373,8 +377,10 @@ function relationScope(related: JiraDraftTarget, identities: ReadonlyMap<string,
 function identitySignature(
   item: ParsedJiraDraftItem,
   identities: ReadonlyMap<string, string>,
+  description: string,
 ): string {
   return canonicalise({
+    ...(description.length === 0 ? {} : { description }),
     projectId: item.projectId,
     issueTypeId: item.issueTypeId,
     summary: normalizedSummary(item.fields),
@@ -393,28 +399,39 @@ function identitySignature(
       .sort(compareByCodeUnit),
   });
 }
-/**
- * The deterministic identity each draft item leaves on its issue (items arrive in dependency
- * order, so a referenced item's identity exists before the items that reference it). It depends on
- * where the issue is created, what it is called and what it hangs from — its parent and relations,
- * resolved to the target issue's key or the target item's own identity — but not on the
- * conversation or the draft-local `ref`, so re-running the same draft later reconciles to the
- * issue that exists instead of creating a second one. Items identical in all of that are told
- * apart by their order of occurrence, so two identical siblings stay two issues.
- */
-function withIdentities(ordered: readonly ParsedJiraDraftItem[]): readonly JiraDraftItem[] {
+function draftDescription(item: ParsedJiraDraftItem): string {
+  return projectJiraDescriptionInput(item.fields.description)?.text.replaceAll("\r\n", "\n") ?? "";
+}
+
+/** Dependency order makes parent and link identities independent of the draft-local refs. */
+function identityMap(
+  ordered: readonly ParsedJiraDraftItem[],
+  describe: (item: ParsedJiraDraftItem) => string,
+): ReadonlyMap<string, string> {
   const identities = new Map<string, string>();
   const occurrences = new Map<string, number>();
-  const identified = ordered.map((item) => {
-    const signature = identitySignature(item, identities);
+  for (const item of ordered) {
+    const signature = identitySignature(item, identities, describe(item));
     const occurrence = occurrences.get(signature) ?? 0;
     occurrences.set(signature, occurrence + 1);
     const digest = sha256Hex(
       occurrence === 0 ? signature : canonicalise({ signature, occurrence }),
     );
-    const identity = `${JIRA_DRAFT_IDENTITY_PREFIX}${digest.slice(0, 20)}`;
-    identities.set(item.ref, identity);
-    return { ...item, identity };
+    identities.set(item.ref, `${JIRA_DRAFT_IDENTITY_PREFIX}${digest.slice(0, 20)}`);
+  }
+  return identities;
+}
+
+/** Only identical work depends on occurrence. Keep earlier labels readable across upgrades. */
+function withIdentities(ordered: readonly ParsedJiraDraftItem[]): readonly JiraDraftItem[] {
+  const identities = identityMap(ordered, draftDescription);
+  const previous = identityMap(ordered, () => "");
+  const identified = ordered.map((item) => {
+    const identity = identities.get(item.ref);
+    const previousIdentity = previous.get(item.ref);
+    if (identity === undefined || previousIdentity === undefined)
+      throw new Error("Missing draft identity");
+    return { ...item, identity, ...(previousIdentity === identity ? {} : { previousIdentity }) };
   });
   const searchable = identified.map((item) => unlabelledSignature(item, identities));
   const counts = new Map<string, number>();
@@ -504,23 +521,37 @@ const JQL_QUOTE = String.raw`\"`;
 function jqlString(value: string): string {
   return `"${value.replaceAll("\\", JQL_BACKSLASH).replaceAll('"', JQL_QUOTE)}"`;
 }
-function identityQuery(item: JiraDraftItem, labelled: boolean): string {
+function identityQuery(item: JiraDraftItem, label: string | undefined): string {
   const scope = `project = ${item.projectId} AND issuetype = ${item.issueTypeId}`;
-  if (labelled) return `${scope} AND labels = ${jqlString(item.identity)}`;
+  if (label !== undefined) return `${scope} AND labels = ${jqlString(label)}`;
   // Without a labels field the exact summary is the identity; Jira's text match is only a filter.
   const phrase = '"' + normalizedSummary(item.fields) + '"';
   return `${scope} AND summary ~ ${jqlString(phrase)}`;
 }
-/** What the search reads back: the summary, and the parent field an unlabelled match must share. */
-function searchFields(item: JiraDraftItem, labelled: boolean): string {
-  return labelled || item.parent === undefined ? "summary" : `summary,${item.parent.fieldId}`;
+function searchCandidates(
+  request: JiraMutationRequest,
+  item: JiraDraftItem,
+  label: string | undefined,
+): Promise<Candidates> {
+  const fields = ["summary", "description"];
+  if (item.parent !== undefined) fields.push(item.parent.fieldId);
+  return collectCandidates(
+    request,
+    new URLSearchParams({
+      jql: identityQuery(item, label),
+      fields: fields.join(","),
+      maxResults: String(JIRA_DRAFT_SEARCH_PAGE_SIZE),
+    }),
+    0,
+    [],
+  );
 }
 function issueKeyOf(value: unknown): string | undefined {
   if (typeof value === "string") return value;
   const key = asRecord(value)?.key;
   return typeof key === "string" ? key : undefined;
 }
-function sameUnlabelledIssue(
+function sameIssueScope(
   fields: Readonly<Record<string, unknown>>,
   item: JiraDraftItem,
   parentKey: string | undefined,
@@ -551,15 +582,19 @@ function candidatesOf(issues: readonly unknown[]): readonly Candidate[] | undefi
   const candidates = issues.map(candidateOf);
   return candidates.every((candidate) => candidate !== undefined) ? candidates : undefined;
 }
-function matchingIssues(
-  candidates: readonly Candidate[],
+/** A search hit alone cannot establish which work the issue holds. */
+function matchesStoredWork(
+  candidate: Candidate,
   item: JiraDraftItem,
-  labelled: boolean,
   parentKey: string | undefined,
-): readonly FoundIssue[] {
-  return candidates
-    .filter((candidate) => labelled || sameUnlabelledIssue(candidate.fields, item, parentKey))
-    .map(({ key, id }) => ({ key, id }));
+): boolean {
+  const { fields } = candidate;
+  if (!sameIssueScope(fields, item, parentKey)) return false;
+  const stored = fields.description ?? "";
+  if (typeof stored !== "string") return false;
+  const text = stored.replaceAll("\r\n", "\n");
+  const expected = draftDescription(item);
+  return text === expected || withoutGeneratedTrace(text) === expected.trimEnd();
 }
 
 /** Candidates are read in pages of this size, up to the page ceiling below (500 candidates). */
@@ -666,6 +701,25 @@ export type JiraDraftReconciliation =
   | { readonly kind: "absent" }
   | { readonly kind: "existing"; readonly attempt: JiraMutationAttempt }
   | { readonly kind: "refused"; readonly attempt: JiraMutationAttempt };
+function reconcileCandidates(
+  candidates: readonly Candidate[],
+  item: JiraDraftItem,
+  parentKey: string | undefined,
+  labelled: boolean,
+): JiraDraftReconciliation {
+  const found = !labelled
+    ? candidates.filter(({ fields }) => sameIssueScope(fields, item, parentKey))
+    : candidates;
+  const issue = found[0];
+  if (issue === undefined) return { kind: "absent" };
+  if (found.length > 1 || !matchesStoredWork(issue, item, parentKey))
+    return { kind: "refused", attempt: { ok: false, reason: "conflict" } };
+  return {
+    kind: "existing",
+    attempt: { ok: true, receipt: { issueKey: issue.key, issueId: issue.id } },
+  };
+}
+
 /**
  * Finds the issue this item already created. One match reconciles to it without sending
  * anything; several matches, or a search too large to read completely, refuse the item rather
@@ -678,22 +732,26 @@ export async function reconcileJiraDraftItem(
   parentKey: string | undefined,
 ): Promise<JiraDraftReconciliation> {
   const labelled = labelsWritable(metadata);
-  if (!labelled && item.unlabelledTwin) return { kind: "refused", attempt: UNLABELLED_TWIN };
-  if (!labelled && item.parent !== undefined && parentKey === undefined) return { kind: "absent" };
-  const base = new URLSearchParams({
-    jql: identityQuery(item, labelled),
-    fields: searchFields(item, labelled),
-    maxResults: String(JIRA_DRAFT_SEARCH_PAGE_SIZE),
-  });
-  const candidates = await collectCandidates(request, base, 0, []);
-  if (!candidates.ok) return { kind: "refused", attempt: candidates.attempt };
-  const found = matchingIssues(candidates.candidates, item, labelled, parentKey);
-  if (found.length > 1) return { kind: "refused", attempt: { ok: false, reason: "conflict" } };
-  const issue = found[0];
-  return issue === undefined
-    ? { kind: "absent" }
-    : {
-        kind: "existing",
-        attempt: { ok: true, receipt: { issueKey: issue.key, issueId: issue.id } },
-      };
+  if (!labelled) return searchBySummary(request, item, parentKey);
+  const current = await searchCandidates(request, item, item.identity);
+  if (!current.ok) return { kind: "refused", attempt: current.attempt };
+  if (current.candidates.length > 0 || item.previousIdentity === undefined)
+    return reconcileCandidates(current.candidates, item, parentKey, true);
+  const previous = await searchCandidates(request, item, item.previousIdentity);
+  return previous.ok
+    ? reconcileCandidates(previous.candidates, item, parentKey, true)
+    : { kind: "refused", attempt: previous.attempt };
+}
+
+async function searchBySummary(
+  request: JiraMutationRequest,
+  item: JiraDraftItem,
+  parentKey: string | undefined,
+): Promise<JiraDraftReconciliation> {
+  if (item.unlabelledTwin) return { kind: "refused", attempt: UNLABELLED_TWIN };
+  if (item.parent !== undefined && parentKey === undefined) return { kind: "absent" };
+  const found = await searchCandidates(request, item, undefined);
+  return found.ok
+    ? reconcileCandidates(found.candidates, item, parentKey, false)
+    : { kind: "refused", attempt: found.attempt };
 }

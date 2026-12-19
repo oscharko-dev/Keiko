@@ -1753,12 +1753,16 @@ registry's subset rule is what binds it to the reviewed items. The action digest
 identity checks are unchanged. The tool's `maxResultCount` is the catalog's row ceiling
 (`JIRA_DRAFT_RESULT_ROWS_MAX`), see compact results. Before creating an item the connector searches by a
 deterministic identity label
-(`keiko-draft-<20 hex>` from project, issue type, normalized summary and the item's relation
+(`keiko-draft-<20 hex>` from project, issue type, normalized summary, Jira description before the trace footer, and the item's relation
 scope — its parent field and target, and its links, each resolved to the existing issue's key or to
 the target draft item's own identity, never to the draft-local `ref`; items identical in all of that
 are told apart by their order of occurrence — so two same-summary tasks under different parents are
-two issues). When the create screen offers no labels, the exact summary plus the resolved parent key
-is the identity; links and order of occurrence are invisible to that search, so items of one draft
+two issues). A retry first looks for this identity. When it finds none, it checks the earlier
+label computed without the description, including the earlier labels of related items. Reusing any
+match requires a matching summary, description and resolved parent. A generated trace footer
+is excluded from the description comparison. A mismatch stops the
+item with a conflict. When the create screen offers no labels, the search checks the exact summary
+and the resolved parent key and verifies the description before reuse. In this case links and order of occurrence are invisible to that search, so items of one draft
 that share project, issue type, summary and parent are refused as a `conflict` before any request
 instead of being merged into one issue. The search reads every candidate page (50 per page, at most 10 pages): one match is
 reconciled without a write, but only complete when the issue also carries the item's requested
@@ -1773,7 +1777,7 @@ a model reading the bare outcome as a failure and creating duplicates one by one
 both epics again with `jira.create`). A create that hangs from nothing (no links, and no non-string
 field whose value is an issue key or `{ key }`, so no parent or epic link; a string field holds text
 even when it reads like a key, such as a requirement id: 2026-11-03, S19, Qwen) on a create screen
-with labels is searched by the identity label a draft item with the same project, issue type and summary carries.
+with labels uses the same identity search as a draft item with the same project, type, summary and description.
 A match refuses the create as `conflict` before any write, with the existing issue's receipt and
 `JIRA_EXISTING_GUIDANCE`: report that key, do not create it again or change its fields to get
 another. When the search finds nothing, the create carries that same identity label, so a later draft
@@ -2294,16 +2298,13 @@ and per issue type and status name, own estimates done/total/remaining, unassign
 container (an epic, or any root issue holding non-sub-task work; hierarchy comes from `parent`,
 from app-defined fields the instance lists with an opaque value shape — schema type `any`, a custom
 type, no Jira system role — whose values are issue keys on the issues read, or from caller-named
-`parentFieldIds`; no field id, app or plugin type key is ever named in code, so an instance whose
+`parentFieldIds`. No field id, app or plugin type key is ever named in code, so an instance whose
 hierarchy app uses other type keys reads identically. Every candidate is read: there is no cap on
 their number, and a field list too long for one request is split across requests of at most 4000
-characters of field ids, merged by issue key. After a page, a discovered field whose values were
-free text or objects besides an issue key — or never an issue key — is no longer requested and
-takes back the parents it proposed, because a parent field holds issue keys everywhere or nowhere
-and an app's business field that mentions an issue is no hierarchy; the field metadata cannot state
-a field's role without naming an app, so a caller who knows the field names it in `parentFieldIds`
-and that mapping is never narrowed, and so a crowded instance converges to its few real parent
-fields; a field that stayed empty is kept). A discovered field the caller did not name still rests
+characters of field ids, merged by issue key. Only an observed nonempty value other than an issue
+key or an object carrying one disqualifies a discovered field and retracts its earlier proposals.
+An omitted field or an empty value leaves the other issues' proposals intact. Caller-named
+`parentFieldIds` always keep their mapping. A discovered field the caller did not name still rests
 on the shape of its values alone, however consistent: the report counts such fields that supplied a
 parent as `hierarchy.inferredFieldCount` and states in the summary, the Markdown export, the Jira
 comment and the report card that the relation is not verified, instead of asserting it), epics without members (a container is an
@@ -2330,8 +2331,9 @@ such as `section-missing: Abgrenzung`; a field is named by the instance's own fi
 from the template and never from an issue's text; an unreadable library, or a name that cannot be resolved because the instance's
 field list was not read, makes the report incomplete with reason `template-unreadable` and
 compliance `checker: unavailable` instead of zero deviations), and coverage of declared `requirementIds`
-(a requirement is covered by an issue naming its identifier in summary, labels or description;
-items traced through the covering issue's descendants and, for a container, its linked issues).
+(an issue can name the exact identifier in its summary, description, a bare label or a
+`keiko-req-<id>` trace label. In prose the exact token takes precedence over interpreting a
+final period as punctuation. Coverage includes descendants and, for containers, linked issues).
 **Estimate field selection (#4321 C4, 2026-11-08).** An explicit `estimateFieldId` wins.
 Otherwise, a project report reads its Agile board configurations with the existing item bound
 and worker-pool concurrency bound. A board field is eligible only when the project's create
