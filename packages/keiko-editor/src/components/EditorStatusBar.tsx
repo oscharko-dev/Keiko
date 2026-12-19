@@ -52,7 +52,7 @@ export function EditorStatusBar({ viewModel }: EditorStatusBarProps): ReactEleme
       })}
       <span
         className="ed-sb-live"
-        role="status"
+        role="checkbox"
         aria-live="polite"
         aria-atomic="true"
         data-testid="editor-status-bar-live"
