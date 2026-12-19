@@ -76,7 +76,7 @@ jobs:
         run: |
           if (Get-Command docker -ErrorAction SilentlyContinue) { throw 'docker is still on PATH' }
           if (Get-Command podman -ErrorAction SilentlyContinue) { throw 'podman is still on PATH' }
-          $report = Join-Path $env:RUNNER_TEMP 'windows-governed-checks.json'
+          $report = Join-Path $env:GITHUB_WORKSPACE 'windows-governed-checks.json'
           npx vitest run packages/keiko-server/src/editor/verificationExecution.windows-lab.test.ts --reporter=default --reporter=json --outputFile="$report"
           $tests = $LASTEXITCODE
           node scripts/check-vitest-report-ran.mjs "$report"

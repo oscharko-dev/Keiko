@@ -14,6 +14,7 @@ import {
   detectScripts,
   scriptTableDigest,
 } from "@oscharko-dev/keiko-verification";
+import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { probeBackends } from "@oscharko-dev/keiko-sandbox";
 import { detectWorkspace } from "@oscharko-dev/keiko-workspace";
 import { createCommandRunnerManager } from "../command-runner.js";
@@ -79,6 +80,7 @@ describe.runIf(LAB)("governed checks on Windows without a container runtime (#48
       store.createProject(root, "windows-lab");
       const manager = createCommandRunnerManager({
         store,
+        evidenceStore: createInMemoryEvidenceStore(),
         isWorkspaceTrustedForPackageScripts: () => true,
       });
       const result = await manager.execute({
