@@ -17,3 +17,9 @@ These reference choices let design work continue. They grant no new product perm
 ## Keiko avatar library
 
 Keep the [eight original assets](avatars.html) under descriptive names. The two submitted GIFs are identical. The green orca remains Keiko in product copy. The whiteboard and the desk follow the existing [empty surface contract](patterns.html#empty). The other poses are reference material. New placements need a surface-specific purpose and a review of the still image in both themes. Do not introduce a floating assistant or an animated presence indicator. The motion file is an opt-in design preview and stays out of application bundles and landing page demos.
+
+## Public product site
+
+The [landing page](../site/index.html) is a static export. It uses the project logo and working product examples. The owner chooses the hosting service, domain and production publication date. [Deployment instructions](../site/README.md) keep source files out of the web root.
+
+Use npm for the corporate installation and upgrade example. Registry routing and outbound gateway policy are separate decisions. A proxy address alone did not authorise the CLI metadata request in the isolated check. The site makes no promise that an internal mirror supplies public release metadata. Keep the existing hostname policy intact.
