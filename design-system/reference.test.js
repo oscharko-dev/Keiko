@@ -1711,6 +1711,10 @@ async function readingDefects(page) {
           defects.push("misaligned line " + (i + 1));
       }
     });
+    const path = document.querySelector("#breadcrumbs .ev-crumbs");
+    const menu = document.querySelector("#breadcrumbs .ev-menu");
+    if (path && menu && path.getBoundingClientRect().bottom > menu.getBoundingClientRect().top)
+      defects.push("path obscured");
     const selector =
       ".ev-code, .ed-code, .ev-frame, .ed-demo, .canvas-demo, .vw-win, .ac-table, .ev-console, .gx, .difg";
     for (const el of document.querySelectorAll(selector)) {
@@ -1788,4 +1792,69 @@ test("avatar downloads and previews only use the published artwork catalogue", a
   );
   assert.ok(await page.locator("[data-art]").first().isHidden());
   assert.ok(await page.locator("#play-avatar").isHidden());
+});
+
+test("the gutter key and change markers remain visible in their cells", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await visit(browser, "editor-gutter", "light");
+  for (const width of [320, 910, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const tags = page.locator(".gwell .ev-callout, .gwell .gv > *");
+    assert.equal(await tags.count(), 10);
+    const problems = await tags.evaluateAll((items) =>
+      items.flatMap((item) => {
+        const area = item.closest(".gwell")?.getBoundingClientRect();
+        const rect = item.getBoundingClientRect();
+        if (
+          !area ||
+          rect.top < area.top ||
+          rect.bottom > area.bottom ||
+          rect.left < area.left ||
+          rect.right > area.right ||
+          !rect.width ||
+          !rect.height
+        )
+          return [item.className];
+        return [];
+      }),
+    );
+    assert.deepEqual(problems, []);
+  }
+});
+
+test("Markdown keeps keyboard focus separate from the selected view", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await visit(browser, "editor-markdown", "dark", true);
+  await page.setViewportSize({ width: 320, height: 800 });
+  const switcher = page.getByRole("group", { name: "Markdown view" });
+  const code = switcher.getByRole("button", { name: "Code" });
+  for (const forcedColors of /** @type {const} */ (["none", "active"])) {
+    await page.emulateMedia({ forcedColors });
+    await code.focus();
+    for (const name of ["Code", "Split", "Preview"]) {
+      const button = switcher.getByRole("button", { name });
+      assert.ok(await button.evaluate((el) => el.matches(":focus")));
+      await page.keyboard.press("Enter");
+      assert.equal(await button.getAttribute("aria-pressed"), "true");
+      const focus = await button.evaluate((el) => {
+        if (!(el instanceof window.HTMLButtonElement)) throw new Error("Missing toggle");
+        const s = getComputedStyle(el);
+        return [
+          s.outlineStyle,
+          parseFloat(s.outlineOffset),
+          parseFloat(s.outlineWidth),
+          el.offsetHeight,
+          el.offsetWidth,
+        ];
+      });
+      assert.equal(focus[0], "solid");
+      assert.ok(Number(focus[1]) >= 0 && Number(focus[2]) >= 2);
+      assert.ok(Number(focus[3]) >= 44 && Number(focus[4]) >= 44);
+      assert.equal(await page.locator("#mdDemo .mdcode").isVisible(), name !== "Preview");
+      assert.equal(await page.locator("#mdDemo .mdrender").isVisible(), name !== "Code");
+      await page.keyboard.press("Tab");
+    }
+  }
 });

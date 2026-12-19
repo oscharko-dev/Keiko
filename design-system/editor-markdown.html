@@ -27,29 +27,42 @@
       /* view switch (top-right of the markdown editor) */
       .vsw {
         display: inline-flex;
-        gap: 2px;
+        gap: var(--space-3);
         background: var(--inset);
         border: 1px solid var(--line-soft);
         border-radius: 8px;
-        padding: 3px;
+        padding: var(--space-3);
       }
       .vsw button {
+        position: relative;
         display: grid;
         place-items: center;
         width: 30px;
         height: 26px;
-        border: 0;
-        border-radius: 6px;
+        border: var(--stroke) solid transparent;
+        border-radius: var(--radius-control);
         background: transparent;
         color: var(--fg-faint);
         cursor: pointer;
+      }
+      @media (any-pointer: coarse) {
+        .ds .main .vsw button {
+          min-width: var(--target-touch);
+          min-height: var(--target-touch);
+        }
+      }
+      @media (forced-colors: active) {
+        .vsw button[aria-pressed="true"] {
+          border: var(--space-1) solid ButtonText;
+          border-radius: 0;
+        }
       }
       .vsw button:hover {
         color: var(--fg);
       }
       .vsw button[aria-pressed="true"] {
-        outline: var(--stroke) solid currentColor;
-        outline-offset: calc(-1 * var(--stroke));
+        border-color: currentColor;
+        text-decoration: underline;
         background: var(--card);
         color: var(--accent-text);
         box-shadow: 0 1px 0 0 rgba(0, 0, 0, 0.18);
@@ -523,21 +536,20 @@
               <p>Run <code>npm test</code> before every PR.</p>
               <ul class="task">
                 <li>
-                  <span class="ck on"
+                  <span class="ck on" role="img" aria-label="Completed"
                     ><span class="ico" data-licon="check" data-size="11"></span
                   ></span>
                   typecheck passes
                 </li>
-                <li><span class="ck"></span> coverage &gt; 80%</li>
-                <li><span class="ck"></span> changelog updated</li>
+                <li><span class="ck" role="img" aria-label="Open"></span> coverage &gt; 80%</li>
+                <li><span class="ck" role="img" aria-label="Open"></span> changelog updated</li>
               </ul>
             </div>
           </div>
         </div>
         <p class="muted-cap" style="margin-top: 14px">
-          Task-list checkboxes render as real, tickable controls (the one accent moment in the
-          preview). GitHub-flavoured extras — tables, task lists, fenced code — all render; the
-          source stays the source of truth.
+          This preview is read only. The check marks reflect the task list in the source. Edit the
+          Markdown to change a task.
         </p>
       </section>
 

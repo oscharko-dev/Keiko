@@ -377,19 +377,19 @@
   opacity: 1;
 }
 .ev-vcs {
-  width: 3px;
-  border-radius: 2px;
+  display: inline-block;
   align-self: stretch;
-  margin: 1px 0;
-}
-.ev-vcs.add {
-  background: var(--ed-vcs-added);
+  min-block-size: 1em;
+  border-inline-start: var(--space-2) solid var(--ed-vcs-added);
+  margin-block: var(--stroke);
+  vertical-align: text-bottom;
 }
 .ev-vcs.mod {
-  background: var(--ed-vcs-modified);
+  border-inline-start-style: dashed;
+  border-color: var(--ed-vcs-modified);
 }
 .ev-vcs.stg {
-  background: var(--ed-vcs-staged);
+  border-inline-start: var(--space-3) double var(--ed-vcs-staged);
 }
 .ev-vcs-rem {
   width: 0;
@@ -687,6 +687,19 @@
 }
 
 /* ============================================================ CONTEXT MENU */
+.ev-choices {
+  margin: var(--space-4) var(--space-5);
+  max-inline-size: var(--measure-form);
+  inline-size: fit-content;
+}
+.ev-choices .ev-menu {
+  min-inline-size: 0;
+}
+.ev-choices .ev-mi {
+  min-block-size: var(--control-height);
+  block-size: auto;
+  flex-wrap: wrap;
+}
 .ev-menu {
   min-width: 240px;
   padding: 6px;
@@ -1414,17 +1427,15 @@
   position: relative;
 }
 .ev-callout {
-  position: absolute;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
   display: grid;
   place-items: center;
-  font: 700 11px var(--font-mono);
-  background: var(--accent);
-  color: var(--ink-inverse);
-  box-shadow: 0 0 0 4px var(--bg);
-  z-index: 3;
+  inline-size: var(--target-floor);
+  block-size: var(--target-floor);
+  border-radius: 50%;
+  font: var(--weight-semibold) var(--text-body-sm) var(--font-mono);
+  color: var(--text-primary);
+  background: var(--surface-secondary);
+  border: var(--stroke) solid var(--control-edge);
 }
 .ev-legend {
   display: grid;
