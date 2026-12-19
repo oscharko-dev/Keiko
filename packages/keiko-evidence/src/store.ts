@@ -16,7 +16,6 @@ import {
   readdirSync,
   readFileSync,
   openSync,
-  opendirSync,
   lstatSync,
   mkdirSync,
   rmSync,
@@ -69,6 +68,7 @@ const queuedManifestLockReleases = new Set<string>();
 // Private links have unique names. After idle retries expire, their exact stamps are retried
 // in bounded batches by the next updates to the same evidence directory.
 const deferredStagedManifestReleases = new Map<string, Map<string, string>>();
+const stagingScanPositions = new Map<string, string>();
 const MANIFEST_RELEASES_PER_BATCH = 8;
 const MAX_DEFERRED_STAGING_DIRECTORIES = 32;
 const MAX_DEFERRED_STAGES_PER_DIRECTORY = 32;
@@ -410,7 +410,7 @@ function acquireManifestLock(realBase: string, runId: string): () => void {
   if (pendingReleaseFailure !== undefined) throw pendingReleaseFailure;
   const staging = prepareManifestLockStaging(realBase);
   retryDeferredStagedManifestReleases(staging);
-  reclaimAbandonedStagingLinks(staging);
+  reclaimAbandonedStagingLinks(realBase, staging);
   const deadline = performance.now() + MANIFEST_LOCK_TIMEOUT_MS;
   let stamp = tryPublishManifestLock(staging, lockPath);
   while (stamp === undefined) {
@@ -547,33 +547,44 @@ function retryDeferredStagedManifestReleases(directory: string): void {
   if (deferred.size === 0) deferredStagedManifestReleases.delete(directory);
 }
 
-function reclaimAbandonedStagingLinks(directory: string): void {
+function reclaimAbandonedStagingLinks(realBase: string, directory: string): void {
   try {
-    const entries = opendirSync(directory);
-    try {
-      for (let index = 0; index < MANIFEST_RELEASES_PER_BATCH; index += 1) {
-        const entry = entries.readSync();
-        if (entry === null) break;
-        if (entry.isFile() && STAGED_MANIFEST_LOCK_NAME.test(entry.name))
-          reclaimAbandonedStagingLink(directory, entry.name);
-      }
-    } finally {
-      entries.closeSync();
-    }
+    assertPrivateReclaimParent(realBase);
+    const names = sortedStrings(
+      readdirSync(directory).filter((name) => STAGED_MANIFEST_LOCK_NAME.test(name)),
+    );
+    const last = stagingScanPositions.get(directory);
+    const next = last === undefined ? 0 : names.findIndex((name) => name > last);
+    const start = next < 0 ? 0 : next;
+    const batch = names.slice(start, start + MANIFEST_RELEASES_PER_BATCH);
+    const checkpoint = batch.at(-1);
+    if (checkpoint === undefined) stagingScanPositions.delete(directory);
+    else
+      keepRecentRelease(
+        stagingScanPositions,
+        directory,
+        checkpoint,
+        MAX_DEFERRED_STAGING_DIRECTORIES,
+      );
+    for (const name of batch) reclaimAbandonedStagingLink(directory, name);
   } catch {
     warnPendingManifestLockRelease();
   }
 }
 
 function reclaimAbandonedStagingLink(directory: string, name: string): void {
-  const path = resolveWithinWorkspace(directory, name);
-  const info = lstatSync(path, { throwIfNoEntry: false });
-  if (!info?.isFile() || info.size > 64) return;
-  const stamp = readLockStamp(path);
-  const pid = stamp?.match(/^[1-9]\d*/u)?.[0];
-  const nonce = name.slice(1, -".pidtmp".length);
-  if (pid === undefined || stamp !== `${pid}\n${nonce}\n` || !lockOwnerIsDead(stamp)) return;
-  if (releaseManifestLock(path, stamp) !== undefined) warnPendingManifestLockRelease();
+  try {
+    const path = resolveWithinWorkspace(directory, name);
+    const info = lstatSync(path, { throwIfNoEntry: false });
+    if (!info?.isFile() || info.size > 64) return;
+    const stamp = readLockStamp(path);
+    const pid = stamp?.match(/^[1-9]\d*/u)?.[0];
+    const nonce = name.slice(1, -".pidtmp".length);
+    if (pid === undefined || stamp !== `${pid}\n${nonce}\n` || !lockOwnerIsDead(stamp)) return;
+    if (releaseManifestLock(path, stamp) !== undefined) warnPendingManifestLockRelease();
+  } catch {
+    warnPendingManifestLockRelease();
+  }
 }
 
 function warnPendingManifestLockRelease(): void {

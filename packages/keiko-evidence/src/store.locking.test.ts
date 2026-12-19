@@ -741,6 +741,26 @@ describe("acquireManifestLock — mutual exclusion across processes", () => {
     }
   });
 
+  it("continues bounded staging recovery beyond retained entries", () => {
+    const dir = freshDir();
+    const store = createNodeEvidenceStore(dir);
+    const staging = join(dir, ...STAGING_PATH);
+    mkdirSync(staging, { recursive: true, mode: 0o700 });
+    for (let index = 0; index < 8; index += 1) {
+      const suffix = String(index).padStart(12, "0");
+      writeFileSync(join(staging, `.00000000-0000-4000-8000-${suffix}.pidtmp`), "unconfirmed");
+    }
+    const nonce = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+    const abandoned = join(staging, `.${nonce}.pidtmp`);
+    writeFileSync(abandoned, `2147483646\n${nonce}\n`);
+
+    store.update?.("run-1", () => "[1]");
+    expect(existsSync(abandoned)).toBe(true);
+    store.update?.("run-2", () => "[2]");
+    expect(existsSync(abandoned)).toBe(false);
+    expect(readdirSync(staging)).toHaveLength(8);
+  });
+
   it.each(["new lock", "dead owner"])(
     "reclaims its settled staging link on a later update after idle retries expire (%s)",
     async (priorLock) => {
