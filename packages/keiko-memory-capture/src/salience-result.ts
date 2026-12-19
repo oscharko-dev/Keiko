@@ -91,6 +91,10 @@ function emptyTurn(): TurnRead {
 type Entry = Record<string, unknown>;
 type Check = RawSalienceItem | SalienceDropReason;
 
+function countDrop(drops: Map<SalienceDropReason, number>, reason: SalienceDropReason): void {
+  drops.set(reason, (drops.get(reason) ?? 0) + 1);
+}
+
 function targetOf(value: unknown, limit: number): number | undefined {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= limit
     ? value
@@ -130,6 +134,10 @@ function checkItem(entry: Entry, turn: number, window: WindowRead): Check {
   return readFields(entry, window.envelope, { kind, relevance, type, relation, about });
 }
 
+function nonempty(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
 function readFields(
   entry: Entry,
   envelope: boolean,
@@ -137,8 +145,8 @@ function readFields(
 ): Check {
   const { body, evidence, state, related, earlier } = entry;
   if (!hasExactKeys(entry, KEYS)) return "malformed-item";
-  if (typeof body !== "string" || body.length === 0) return "malformed-item";
-  if (typeof evidence !== "string" || evidence.length === 0) return "no-evidence";
+  if (!nonempty(body)) return "malformed-item";
+  if (!nonempty(evidence)) return "no-evidence";
   if (state !== null && typeof state !== "string") return "malformed-item";
   const decision = rawDecision(entry.decision);
   if (!validChoice(entry, envelope, decision)) return "decision-unstructured";
@@ -157,6 +165,10 @@ function marksChoice(entry: Entry): boolean {
   return entry.type === "decision" || (entry.decision !== null && entry.decision !== undefined);
 }
 
+export function isRejectedChoice(item: RawSalienceItem): boolean {
+  return item.decision === null ? item.type === "decision" : item.decision.status !== "chosen";
+}
+
 function validChoice(entry: Entry, envelope: boolean, decision: RawDecision | null): boolean {
   if (!marksChoice(entry)) return true;
   return envelope && decision !== null;
@@ -170,6 +182,16 @@ function recordEntry(window: WindowRead, value: unknown, position: number): void
     window.unattributedCount += 1;
     return;
   }
+  addToTurn(window, read, value, turn, position);
+}
+
+function addToTurn(
+  window: WindowRead,
+  read: TurnRead,
+  value: Entry,
+  turn: number,
+  position: number,
+): void {
   read.attempted += 1;
   if (read.attempted > MAX_MODEL_ITEMS) {
     read.truncated += 1;
@@ -179,7 +201,7 @@ function recordEntry(window: WindowRead, value: unknown, position: number): void
   const item = checkItem(value, turn, window);
   if (typeof item === "string") {
     window.exact = false;
-    read.drops.set(item, (read.drops.get(item) ?? 0) + 1);
+    countDrop(read.drops, item);
     if (marksChoice(value) && typeof value.evidence === "string")
       read.unreadChoices.push(value.evidence);
     return;
@@ -248,6 +270,19 @@ function resolveItem(
   return { ...item, related, earlier: null };
 }
 
+function reportWindowDrops(
+  answer: SalienceWindowAnswer,
+  turnIndex: number,
+  drops: Map<SalienceDropReason, number>,
+): number {
+  // Report items without a turn once on the opening extraction. They keep the whole window
+  // pending, independently of the turn that carries the diagnostic.
+  const unassigned = turnIndex === 0 && answer.hasList ? answer.unattributedCount : 0;
+  if (unassigned > 0) drops.set("invalid-turn", unassigned);
+  if (!answer.hasList && turnIndex === 0) drops.set("malformed-answer", 1);
+  return unassigned;
+}
+
 /** Preserve answer positions when resolving an earlier item. A missing target never creates a fact. */
 export function salienceTurnAnswer(
   answer: SalienceWindowAnswer,
@@ -259,25 +294,24 @@ export function salienceTurnAnswer(
   const items: SelectedItem[] = [];
   const positions: number[] = [];
   const drops = new Map(turn.drops);
-  // Report items without a turn once on the opening extraction. They keep the whole window
-  // pending, independently of the turn that carries the diagnostic.
-  const unassigned = turnIndex === 0 && answer.hasList ? answer.unattributedCount : 0;
-  if (unassigned > 0) drops.set("invalid-turn", unassigned);
-  if (!answer.hasList && turnIndex === 0) drops.set("malformed-answer", 1);
+  const unassigned = reportWindowDrops(answer, turnIndex, drops);
   const unreadChoices = [...turn.unreadChoices];
+  const valid: WindowEntry[] = [];
   for (const entry of turn.entries) {
-    if (entry.item.relevance === "low") {
-      drops.set("low-relevance", (drops.get("low-relevance") ?? 0) + 1);
-      continue;
-    }
     const item = resolveItem(entry.item, answer.known, extra, earlierFact);
     if (item === undefined) {
-      drops.set("invalid-target", (drops.get("invalid-target") ?? 0) + 1);
+      countDrop(drops, "invalid-target");
       if (entry.item.decision !== null) unreadChoices.push(entry.item.evidence);
       continue;
     }
+    valid.push(entry);
+    if (item.relevance === "low") {
+      countDrop(drops, "low-relevance");
+      if (isRejectedChoice(item)) unreadChoices.push(item.evidence);
+      continue;
+    }
     positions.push(entry.position);
-    items.push({ ...item, relevance: entry.item.relevance });
+    items.push({ ...item, relevance: item.relevance });
   }
   const { truncated } = turn;
   if (truncated > 0) drops.set("truncated", truncated);
@@ -287,7 +321,7 @@ export function salienceTurnAnswer(
     shown: [...answer.known, ...extra],
     unreadChoices,
     drops,
-    ...countsOf({ ...turn, attempted: turn.attempted + unassigned }, drops),
+    ...countsOf({ ...turn, entries: valid, attempted: turn.attempted + unassigned }, drops),
   };
 }
 

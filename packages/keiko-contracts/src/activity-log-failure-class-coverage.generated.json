@@ -49487,7 +49487,8 @@
           "memory.learn.dropped",
           "memory.learn.extraction",
           "memory.learn.relation",
-          "memory.learn.settled"
+          "memory.learn.settled",
+          "memory.recall.window"
         ],
         "end": [],
         "failure": [],
@@ -49509,6 +49510,10 @@
         {
           "op": "memory.learn.settled",
           "mode": "none"
+        },
+        {
+          "op": "memory.recall.window",
+          "mode": "none"
         }
       ],
       "lossSignals": [],
@@ -49516,7 +49521,8 @@
         "memory.learn.dropped",
         "memory.learn.extraction",
         "memory.learn.relation",
-        "memory.learn.settled"
+        "memory.learn.settled",
+        "memory.recall.window"
       ],
       "replayReferences": [],
       "operations": [
@@ -49571,13 +49577,61 @@
               "required": true
             },
             {
+              "name": "attemptedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "decisionCandidateCount",
               "type": "integer",
               "dataClass": "count",
               "required": true
             },
             {
+              "name": "eventCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "highCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "knownFactCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "lastingCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "lowCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "malformedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "mediumCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "planCount",
               "type": "integer",
               "dataClass": "count",
               "required": true
@@ -49607,6 +49661,12 @@
               "required": true
             },
             {
+              "name": "stateCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "subjectOtherCount",
               "type": "integer",
               "dataClass": "count",
@@ -49626,6 +49686,12 @@
             },
             {
               "name": "subjectUnclearCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "truncatedCount",
               "type": "integer",
               "dataClass": "count",
               "required": true
@@ -49707,6 +49773,12 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "storedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
             }
           ],
           "evidenceClasses": ["completeness-state", "count", "loss-state"],
@@ -49715,6 +49787,54 @@
             "causeChain": false
           },
           "proofIds": ["memory.learn.settled.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "memory.recall.window",
+          "owner": "keiko-server",
+          "category": "memory",
+          "lifecycle": "state",
+          "causal": "none",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "activeCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "durationMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": true
+            },
+            {
+              "name": "readLimit",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "windowExceeded",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "duration",
+            "loss-state"
+          ],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["memory.recall.window.line"],
           "replayReferences": [],
           "missingObligations": []
         }

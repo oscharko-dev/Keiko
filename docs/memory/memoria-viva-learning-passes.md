@@ -116,6 +116,13 @@ item's position (`earlier`), which resolves to the stored fact when the later tu
 answer is split per turn and every turn passes the same checks as before: verbatim evidence from its
 own words, the secret floor and the structural relation check.
 
+A readable response parses as one JSON value. An explicit empty list settles the turns. A
+non-list root without an exact items envelope, incomplete JSON and replies above the response
+bound keep the turns pending. Exactness requires every entry to pass the schema and reference
+checks. A partial response still saves valid items. A drop with a known turn is counted for that
+turn. An item without a valid turn number keeps the whole window pending. Only the opening turn
+spends a failed attempt while a shared call cannot identify the responsible turn.
+
 The call asks for `reasoningEffort: "low"` where the model's capability lists that effort, and
 otherwise for the gateway's `reasoningPreference: "low"`: few gateways declare their efforts, so the
 preference is what reaches most installations. The gateway sends that preference only to a
@@ -136,4 +143,6 @@ turns waiting in the Chats it read, at most one page each, and `oldestBacklogAge
 oldest of them had waited; #4844), the learner calls it made (`learnerCallCount`), the duration and, for a cancelled pass, the cancellation
 latency. The learning model call carries the pass id as its parent correlation, and the
 existing `memory.learn.extraction`, `memory.learn.dropped` and `memory.learn.relation` lines carry
-the turn's correlation. No words of the person or of a fact enter the Activity Log.
+the turn's correlation. Extraction counts attempted entries, malformed and truncated entries,
+valid kinds and levels, and admissions. The opening extraction accounts for unassigned entries
+once. Settlement counts new stored facts after policy and duplicate checks. No words of the person or of a fact enter the Activity Log.

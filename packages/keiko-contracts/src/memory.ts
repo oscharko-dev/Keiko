@@ -68,6 +68,7 @@ export {
   isCorrectedMemoryValue,
   isUnconfirmedMemoryUpdate,
   STANDING_FACT_RETENTION_POLICY_KEY,
+  NON_STANDING_FACT_KIND,
   evaluateMemorySuppression,
   isMemoryStatusRecallable,
   memoryWordsText,

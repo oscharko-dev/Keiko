@@ -111,7 +111,7 @@ import type {
 import {
   DEFAULT_BUDGET_TOKENS,
   DEFAULT_STANDING_PROFILE_CAPS,
-  retrieveMemoryContext,
+  type retrieveMemoryContext,
   standingProfileWithout,
   type StandingProfile,
 } from "@oscharko-dev/keiko-memory-retrieval";
@@ -230,7 +230,7 @@ import {
   memoryCapturePolicyForDeps,
   resolveMemoryCaptureAutonomyMode,
 } from "./memory-capture-policy.js";
-import { vaultAsQueryPort } from "./memory-query-port.js";
+import { beginVaultRecall, vaultAsQueryPort } from "./memory-query-port.js";
 import {
   conversationMemoryScopes,
   resolveConversationMemoryContext,
@@ -1564,11 +1564,18 @@ async function retrieveChatMemory(
   {
     profile,
     signal,
-  }: { readonly profile: StandingProfile; readonly signal?: AbortSignal | undefined },
+    correlationId,
+  }: {
+    readonly profile: StandingProfile;
+    readonly signal?: AbortSignal | undefined;
+    readonly correlationId?: string | undefined;
+  },
 ): Promise<ChatMemoryRetrieval> {
-  const port = vaultAsQueryPort(vault);
+  const recall = beginVaultRecall(vault, correlationId);
   if (budgetTokens === 0) {
-    return { retrieval: retrieveMemoryWithZeroBudget(deps, port, scopes, nowMs) };
+    return {
+      retrieval: retrieveMemoryWithZeroBudget(deps, vaultAsQueryPort(vault), scopes, nowMs),
+    };
   }
   const signals = await buildConversationRetrievalSignals(
     deps,
@@ -1579,25 +1586,22 @@ async function retrieveChatMemory(
     semanticRetrievalGateForText(deps, content, memoryCapturePolicyForDeps(deps)),
     signal,
   );
-  const retrieval = retrieveMemoryContext(
-    {
-      scopes,
-      queryText: content,
-      ...(budgetTokens !== undefined ? { budgetTokens } : {}),
-      ...retrievalRequestSignals(signals),
-      fusion: conversationFusionMode(deps),
-      // #4228: only memories the question is about. A profile fact the question names is
-      // retrieved too and then leaves the profile for this answer (standingProfileWithout).
-      strictRelevanceFloor: true,
-      maxIncluded: CHAT_MAX_RETRIEVED_MEMORIES,
-      ...(profile.entries.length > 0
-        ? { standingProfileIds: new Set(profile.entries.map((entry) => entry.id)) }
-        : {}),
-      // Eligibility is evaluated when text is selected, after the asynchronous query finished.
-      nowMs: Date.now(),
-    },
-    port,
-  );
+  const retrieval = recall({
+    scopes,
+    queryText: content,
+    ...(budgetTokens !== undefined ? { budgetTokens } : {}),
+    ...retrievalRequestSignals(signals),
+    fusion: conversationFusionMode(deps),
+    // #4228: only memories the question is about. A profile fact the question names is
+    // retrieved too and then leaves the profile for this answer (standingProfileWithout).
+    strictRelevanceFloor: true,
+    maxIncluded: CHAT_MAX_RETRIEVED_MEMORIES,
+    ...(profile.entries.length > 0
+      ? { standingProfileIds: new Set(profile.entries.map((entry) => entry.id)) }
+      : {}),
+    // Eligibility is evaluated when text is selected, after the asynchronous query finished.
+    nowMs: Date.now(),
+  });
   return {
     retrieval,
     ...(signals.semanticMinScore !== undefined ? { semanticFloor: signals.semanticMinScore } : {}),
@@ -1635,6 +1639,7 @@ export async function buildMemoryResult(
   deps: UiHandlerDeps,
   context: ConversationMemoryRuntimeContext,
   signal?: AbortSignal,
+  correlationId?: string,
 ): Promise<ConversationMemoryResultWire> {
   const memory = memoryRequestForRecall(deps, request.memory);
   if (memory === undefined) return emptyMemoryResult(false);
@@ -1661,7 +1666,7 @@ export async function buildMemoryResult(
     request.content,
     Math.max(0, memoryBudget - profile.tokens),
     nowMs,
-    { profile, signal },
+    { profile, signal, correlationId },
   );
   signal?.throwIfAborted();
   if (!memoryTurnEnabled(deps, memory)) return emptyMemoryResult(false);
@@ -2639,7 +2644,7 @@ async function resolveBufferedMemory(
     memory =
       memoryContext === undefined
         ? emptyMemoryResult(false)
-        : await buildMemoryResult(request, deps, memoryContext, abortSignal);
+        : await buildMemoryResult(request, deps, memoryContext, abortSignal, correlationId);
   } catch (error) {
     const cancelled = requestSignalAborted(abortSignal);
     settleRejectedDesktopChatTurn(deps, prepared, admitted, cancelled ? "cancelled" : "failed");
@@ -4769,7 +4774,13 @@ export async function buildCanonicalTurnMemoryResult(
   // cannot bias memory recall for the same turn.
   const content = options.retrievalContent ?? canonicalTurnCombinedText(request.messages);
   const memory = await answerMemoryResult(deps, request.memory, options.precomputedMemory, () =>
-    buildMemoryResult(canonicalTurnAsSendRequest(request, content), deps, memoryContext),
+    buildMemoryResult(
+      canonicalTurnAsSendRequest(request, content),
+      deps,
+      memoryContext,
+      undefined,
+      options.correlationId,
+    ),
   );
   const actions = await collectCanonicalTurnLocalMemoryActions(
     deps,
@@ -4874,11 +4885,12 @@ function resolveRegenerateMemory(
   deps: UiHandlerDeps,
   prepared: PreparedDesktopChatRegenerate,
   signal: AbortSignal,
+  correlationId: string | undefined,
 ): Promise<ConversationMemoryResultWire> {
   const { memoryRequest, memoryContext } = prepared;
   return memoryContext === undefined
     ? Promise.resolve(emptyMemoryResult(false))
-    : buildMemoryResult(memoryRequest, deps, memoryContext, signal);
+    : buildMemoryResult(memoryRequest, deps, memoryContext, signal, correlationId);
 }
 
 async function buildRegenerateContext(
@@ -5050,7 +5062,7 @@ async function persistRegeneratedChatTurn(
     surface: "desktop-chat",
   });
   try {
-    const memory = await resolveRegenerateMemory(deps, prepared, signal);
+    const memory = await resolveRegenerateMemory(deps, prepared, signal, correlationId);
     const response = await withAdoptedContextWindowRetry(
       deps,
       { modelId, surface: "chat-buffered", correlationId },

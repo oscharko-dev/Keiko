@@ -25,9 +25,11 @@ import {
   FACT_RELATION_LABELS,
 } from "@oscharko-dev/keiko-memory-capture";
 import {
+  effectiveStrength,
   planMemoryMaintenance,
   type MemoryMaintenancePlan,
 } from "@oscharko-dev/keiko-memory-governance";
+import { rankMemories, DEFAULT_RANKING_WEIGHTS } from "@oscharko-dev/keiko-memory-retrieval";
 import {
   createMemoryVault,
   MemoryStoragePreconditionError,
@@ -86,6 +88,8 @@ function ownReason(text: string): OwnReason {
 }
 
 interface ScriptedItem {
+  readonly relevance?: "high" | "medium" | "low";
+  readonly kind?: "event" | "lasting" | "plan" | "state";
   readonly body: string;
   readonly evidence?: string;
   readonly about?: string;
@@ -196,7 +200,7 @@ function makeDeps(
     config: undefined,
     configPresent: false,
     evidenceStore: { put: () => "", list: () => [], get: () => undefined, delete: () => undefined },
-    env: {},
+    env: { KEIKO_MEMORY: "on" },
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => scriptedModel(items),
@@ -378,6 +382,60 @@ describe("durable source replay identity", () => {
       } finally {
         clock.mockRestore();
       }
+    },
+  );
+});
+
+describe("selectivity from learner response through the vault", () => {
+  it.each([
+    ["de", "Ich wohne in Köln", "Ich war in Bonn", "Ich esse gerade"],
+    ["en", "I live in Leeds", "I visited Bath", "I am eating"],
+    ["es", "Vivo en Lugo", "Visité Vigo", "Estoy comiendo"],
+  ])(
+    "stores the selected %s facts with confidence used by ranking and maintenance",
+    async (_, home, event, aside) => {
+      const vault = makeVault();
+      const ctx = context();
+      await say(vault, ctx, [home, event, aside].join(". ") + ".", [
+        { body: event, type: "fact", kind: "event", relevance: "medium" },
+        { body: home, type: "fact", kind: "lasting", relevance: "high" },
+        { body: aside, type: "fact", kind: "state", relevance: "low" },
+      ]);
+      const rows = recordsWith(vault, ctx, "accepted");
+      expect(rows).toHaveLength(2);
+      const lasting = rows.find((record) => record.body === home);
+      const visited = rows.find((record) => record.body === event);
+      if (lasting === undefined || visited === undefined) throw new Error("Missing selected fact");
+      expect(lasting.provenance).toMatchObject({ kind: "lasting", confidence: 0.9 });
+      expect(visited.provenance).toMatchObject({ kind: "event", confidence: 0.7 });
+      const nowMs = lasting.provenance.capturedAt;
+      expect(effectiveStrength(lasting, undefined, nowMs)).toBeGreaterThan(
+        effectiveStrength(visited, undefined, nowMs),
+      );
+      const ranked = rankMemories([visited, lasting], { nowMs, weights: DEFAULT_RANKING_WEIGHTS });
+      expect(ranked.map((entry) => entry.memoryId)).toEqual([lasting.id, visited.id]);
+    },
+  );
+
+  it.each([
+    ["high", "medium", 0.7],
+    ["medium", "high", 0.9],
+  ] as const)(
+    "applies a labelled update from %s to %s without rewriting history",
+    async (from, to, confidence) => {
+      const vault = makeVault();
+      const ctx = context();
+      const old = "I use PostgreSQL 14";
+      const current = "I use PostgreSQL 16";
+      await say(vault, ctx, old, [{ ...stated(old), relevance: from }]);
+      const original = recordsWith(vault, ctx, "accepted")[0];
+      await say(vault, ctx, current, [{ ...changed(current), relevance: to }]);
+      expect(recordsWith(vault, ctx, "accepted")).toMatchObject([
+        { body: current, provenance: { confidence } },
+      ]);
+      expect(recordsWith(vault, ctx, "superseded")).toMatchObject([
+        { body: old, provenance: { confidence: original?.provenance.confidence } },
+      ]);
     },
   );
 });
@@ -753,13 +811,14 @@ describe("what stays out of the way of a learned fact", () => {
     expect(liveBodies(vault, ctx)).toEqual([clause]);
   });
 
-  it("keeps a fact in the person's own scope, whatever scope the model names", async () => {
+  it("drops an unsupported model scope and keeps a valid fact in the person's own scope", async () => {
     const vault = makeVault();
     const ctx = context();
     const fact = "Ich nutze Tabellen";
     const item = { ...stated(fact), scope: "project" } as ScriptedItem;
     await say(vault, ctx, fact, [item]);
-
+    expect(recordsWith(vault, ctx, "accepted")).toEqual([]);
+    await say(vault, ctx, fact, [stated(fact)]);
     expect(recordsWith(vault, ctx, "accepted").map((record) => record.scope.kind)).toEqual([
       "user",
     ]);
@@ -1682,6 +1741,54 @@ describe("a replacement that cannot complete", () => {
 });
 
 describe("learning leaves body-free evidence", () => {
+  it("reports active records and flags only a scope beyond the recall window", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const vault = makeVault();
+    const ctx = context();
+    const body = "I use Vim";
+    await say(vault, ctx, body, [stated(body)]);
+    const first = recordsWith(vault, ctx, "accepted")[0];
+    if (first === undefined) throw new Error("Missing seed");
+    const insert = (index: number): void => {
+      vault.insertMemory({
+        ...first,
+        id: `active-${String(index)}` as MemoryId,
+        body: `Another fact ${String(index)}`,
+      });
+    };
+    for (let i = 1; i < 500; i += 1) insert(i);
+    const request = {
+      content: body,
+      memory: { enabled: true, budgetTokens: 900, context: {} },
+    } as unknown as SendDesktopChatRequest;
+    const recall = async (): Promise<void> => {
+      await buildMemoryResult(request, makeDeps(vault, []), ctx);
+    };
+    await recall();
+    insert(500);
+    await recall();
+    const lines = sink.events
+      .filter((e) => e.op === "memory.recall.window")
+      .map((e) =>
+        expectActivityLogProof("memory.recall.window.line", formatActivityLogProofLine(e)),
+      );
+    expect(lines).toMatchObject([
+      {
+        activeCount: 500,
+        windowExceeded: false,
+        readLimit: 500,
+        durationMs: expect.any(Number) as unknown,
+      },
+      {
+        activeCount: 501,
+        windowExceeded: true,
+        readLimit: 500,
+        durationMs: expect.any(Number) as unknown,
+      },
+    ]);
+    expect(JSON.stringify(lines)).not.toContain(body);
+  });
   it("counts the person's message the fact came from", async () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
@@ -2023,7 +2130,11 @@ describe("a corrected fact stays as history (#4223)", () => {
       nowMs: Date.now() + 400 * DAY_MS,
     });
     expect(recordsWith(vault, ctx, "superseded")).toEqual([]);
+    expect(liveBodies(vault, ctx)).toEqual([]);
+    // A reference to the removed fact is invalid. The same statement with no target is eligible.
     await say(vault, ctx, first, [changed(first)]);
+    expect(liveBodies(vault, ctx)).toEqual([]);
+    await say(vault, ctx, first, [stated(first)]);
     expect(liveBodies(vault, ctx)).toEqual([first]);
   });
 

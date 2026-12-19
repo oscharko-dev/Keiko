@@ -60,7 +60,7 @@ function harness(rawReply: string): Harness {
   };
 }
 
-function parseSalienceItems(raw: string) {
+function parseSalienceItems(raw: string): ReturnType<typeof salienceTurnAnswer>["items"] {
   return salienceTurnAnswer(
     splitSalienceWindowAnswer(raw, { turns: [{ userText: "a" }], known: [] }),
     0,
@@ -821,6 +821,25 @@ describe("a choice the model rejects teaches nothing under any type, in any orde
   ])("E01 one-off choice %s: no outcome at all", async (_, items) => {
     expect(await learn(said, items)).toEqual([]);
   });
+
+  it.each(["negated", "retracted"])(
+    "a low %s choice still protects its evidence in either order",
+    async (status) => {
+      const rejected = fact(ev, ev, {
+        type: "decision",
+        relevance: "low",
+        decision: { status, option: "cork", reason: null },
+      });
+      const other = fact("I use Vim", "I use Vim", { type: "fact" });
+      for (const entries of [
+        [rejected, plain, other],
+        [plain, other, rejected],
+      ]) {
+        const out = await learn(said + " I use Vim.", entries);
+        expect(candidates(out).map((item) => item.proposal.body)).toEqual(["I use Vim"]);
+      }
+    },
+  );
 
   it("E02 a retracted choice teaches nothing", async () => {
     const text = "I prefer Kork. No, Filz instead.";

@@ -75,7 +75,7 @@ import {
 } from "./chat-turn-identity.js";
 import { LOCAL_CONVERSATION_MEMORY_USER_ID } from "./memory-conversation-context.js";
 import { rewindSchemaFixture } from "./store/legacySchemaTestFixture.js";
-import { withMemoryAllowed } from "./test-support/memory-on-store.js";
+import { withMemoryAllowed, memoryTestEnv } from "./test-support/memory-on-store.js";
 
 const POST_JSON_HEADERS = { "Content-Type": "application/json", "X-Keiko-CSRF": "1" } as const;
 const CHAT_MODEL = "example-chat-model";
@@ -204,7 +204,6 @@ function deps(
     config: customModelConfig(CHAT_MODEL),
     configPresent: true,
     evidenceStore: { put: () => "", list: () => [], get: () => undefined, delete: () => undefined },
-    env: {},
     contextProfile: deriveContextProfile({
       maxInputTokens: 1_000_000,
       reservedOutputTokens: 0,
@@ -215,6 +214,7 @@ function deps(
     modelPortFactory: () => model,
     store,
     ...overrides,
+    env: memoryTestEnv(overrides.env),
   };
 }
 

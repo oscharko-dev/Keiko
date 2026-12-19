@@ -12,7 +12,6 @@ import { MEMORY_STATUSES, isMemoryStatusRecallable } from "@oscharko-dev/keiko-c
 import {
   DEFAULT_LIST_BY_SCOPE_MAX_RESULTS,
   renderMemoryContextEntry,
-  retrieveMemoryContext,
   type MemoryRetrievalRequest,
   type MemoryWordBackground,
 } from "@oscharko-dev/keiko-memory-retrieval";
@@ -20,7 +19,7 @@ import { renderedVersionOf } from "./memory-admission.js";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { recordMemoryAudit, recordMemoryAudits } from "./memory-audit-handler.js";
-import { vaultAsQueryPort } from "./memory-query-port.js";
+import { beginVaultRecall } from "./memory-query-port.js";
 import { isValidCorrelationId } from "./correlation.js";
 
 interface WorkflowMemoryPortOptions {
@@ -257,7 +256,6 @@ function workflowRetrievalRequest(
 function createWorkflowContextGetter(
   options: WorkflowMemoryPortOptions,
   now: () => number,
-  queryPort: ReturnType<typeof vaultAsQueryPort>,
 ): MemoryWorkflowPort["getContextForWorkflow"] {
   return (
     scopes: readonly MemoryScope[],
@@ -269,9 +267,9 @@ function createWorkflowContextGetter(
       return Promise.resolve({ text: "", includedMemoryIds: [] });
     }
     const onDemand = contextOptions?.onDemand === true;
-    const result = retrieveMemoryContext(
+    const recall = beginVaultRecall(options.vault, workflowAuditIdentity(options).invocationId);
+    const result = recall(
       workflowRetrievalRequest(options, now(), scopes, { queryText, budgetTokens, onDemand }),
-      queryPort,
     );
     recordWorkflowRetrievalAudits(
       options,
@@ -301,10 +299,9 @@ function createWorkflowContextGetter(
 
 export function createWorkflowMemoryPort(options: WorkflowMemoryPortOptions): MemoryWorkflowPort {
   const now = options.now ?? Date.now;
-  const queryPort = vaultAsQueryPort(options.vault);
 
   return {
-    getContextForWorkflow: createWorkflowContextGetter(options, now, queryPort),
+    getContextForWorkflow: createWorkflowContextGetter(options, now),
     onMemoryUsed(event): void {
       if (options.isEnabled?.() === false) return;
       recordWorkflowUsedAudit(options, now, event);

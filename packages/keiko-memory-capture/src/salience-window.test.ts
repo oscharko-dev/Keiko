@@ -176,8 +176,23 @@ describe("splitSalienceWindowAnswer", () => {
     const many = Array.from({ length: MAX_MODEL_ITEMS + 3 }, () =>
       item(1, "Lives in Berlin", "I live in Berlin"),
     );
-    const split = splitSalienceWindowAnswer(answer(...many), plan);
+    const split = splitSalienceWindowAnswer(
+      answer(...many, item(2, "I use Vim", "I use Vim")),
+      plan,
+    );
     expect(split.turns[0]?.entries.length).toBe(MAX_MODEL_ITEMS);
+    const first = salienceTurnAnswer(split, 0);
+    expect(first.counts).toMatchObject({
+      attemptedCount: MAX_MODEL_ITEMS + 3,
+      truncatedCount: 3,
+      malformedCount: 0,
+      highCount: MAX_MODEL_ITEMS,
+      lastingCount: MAX_MODEL_ITEMS,
+    });
+    expect(first.drops.get("truncated")).toBe(3);
+    const second = salienceTurnAnswer(split, 1);
+    expect(second.positions).toEqual([MAX_MODEL_ITEMS + 4]);
+    expect(second.counts).toMatchObject({ attemptedCount: 1, truncatedCount: 0, highCount: 1 });
   });
 });
 
@@ -250,7 +265,8 @@ describe("salienceTurnAnswer and learnFromSalienceTurnAnswer", () => {
     const turn = salienceTurnAnswer(split, 1);
     expect(turn).toMatchObject({
       items: [],
-      counts: { malformedCount: 1 },
+      counts: { attemptedCount: 1, malformedCount: 1, highCount: 0, lastingCount: 0 },
+      subjectLabels: { self: 0 },
     });
   });
 

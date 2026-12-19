@@ -63,6 +63,11 @@ export function salienceReply(messages, markers) {
       type: found.type,
       relation: "new",
       related: null,
+      kind: "lasting",
+      relevance: "high",
+      earlier: null,
+      state: null,
+      decision: null,
     });
   }
   return JSON.stringify({ items });

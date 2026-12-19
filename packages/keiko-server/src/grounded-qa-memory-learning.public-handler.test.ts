@@ -78,7 +78,7 @@ function scriptedModel(calls: GatewayCallRequest[]): ModelPort {
     call: (request): Promise<NormalizedResponse> => {
       calls.push(request);
       if (systemOf(request) === PROMPT_COMPACTION_SYSTEM) return Promise.resolve(response(SUMMARY));
-      if (isSalienceCall(request)) return Promise.resolve(response('{"facts":[]}'));
+      if (isSalienceCall(request)) return Promise.resolve(response('{"items":[]}'));
       return Promise.resolve(response("Numbers passt dafür."));
     },
   };
@@ -145,7 +145,7 @@ function fixture(calls: GatewayCallRequest[]): {
   const deps: UiHandlerDeps = {
     config,
     configPresent: true,
-    env: {},
+    env: { KEIKO_MEMORY: "on" },
     store,
     memoryVault: vault,
     redactor: buildRedactor({}, config),

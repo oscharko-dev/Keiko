@@ -39,6 +39,32 @@ interface ProposalBuildInput {
   readonly validUntil?: number;
 }
 
+function proposalProvenance(
+  input: ProposalBuildInput,
+  capturedAt: number,
+  confidence: number,
+): MemoryProposal["provenance"] {
+  return {
+    sourceKind: input.sourceKind,
+    ...(input.kind !== undefined && { kind: input.kind }),
+    ...(input.context.sourceSurface === undefined
+      ? {}
+      : { sourceSurface: input.context.sourceSurface }),
+    capturedAt,
+    confidence,
+    sensitivity: input.sensitivity,
+    ...(input.captureRationale !== undefined && { captureRationale: input.captureRationale }),
+    ...(input.context.conversationId !== undefined && {
+      sourceConversationId: input.context.conversationId,
+    }),
+    ...(input.sourceWorkflowRunId !== undefined && {
+      sourceWorkflowRunId: input.sourceWorkflowRunId,
+    }),
+    ...(input.evidenceSpan !== undefined && { evidenceSpan: input.evidenceSpan }),
+    ...(input.sourceMessageIds !== undefined && { sourceMessageIds: input.sourceMessageIds }),
+  };
+}
+
 // Builds a MemoryProposal in the canonical "proposed, no expiry, no payload, no tags" shape.
 // Capture deliberately emits a thin envelope: enriching it with payload/tags/validity is a
 // downstream concern that should not introduce capture-time data the user did not say.
@@ -57,25 +83,7 @@ export function buildProposal(input: ProposalBuildInput, confidence: number): Me
     type: input.type,
     body: input.body,
     tags: [],
-    provenance: {
-      sourceKind: input.sourceKind,
-      ...(input.kind !== undefined && { kind: input.kind }),
-      ...(input.context.sourceSurface === undefined
-        ? {}
-        : { sourceSurface: input.context.sourceSurface }),
-      capturedAt,
-      confidence,
-      sensitivity: input.sensitivity,
-      ...(input.captureRationale !== undefined && { captureRationale: input.captureRationale }),
-      ...(input.context.conversationId !== undefined && {
-        sourceConversationId: input.context.conversationId,
-      }),
-      ...(input.sourceWorkflowRunId !== undefined && {
-        sourceWorkflowRunId: input.sourceWorkflowRunId,
-      }),
-      ...(input.evidenceSpan !== undefined && { evidenceSpan: input.evidenceSpan }),
-      ...(input.sourceMessageIds !== undefined && { sourceMessageIds: input.sourceMessageIds }),
-    },
+    provenance: proposalProvenance(input, capturedAt, confidence),
     validity: {
       validFrom,
       ...(input.validUntil !== undefined && { validUntil: input.validUntil }),

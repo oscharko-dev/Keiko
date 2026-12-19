@@ -14,6 +14,7 @@
 import {
   PROFILE_EXCLUDED_MEMORY_TAG,
   STANDING_FACT_RETENTION_POLICY_KEY,
+  NON_STANDING_FACT_KIND,
   type MemoryId,
   type MemoryRecord,
   type MemoryType,
@@ -101,7 +102,7 @@ export function standingProfileWithout(
 
 // Even a pinned event is about one occurrence and cannot stand for a lasting preference.
 function mayStand(record: MemoryRecord): boolean {
-  return record.provenance.kind !== "event";
+  return record.provenance.kind !== NON_STANDING_FACT_KIND;
 }
 
 /** A fact of a standing type, or one capture marked standing. Pinning is checked separately. */
@@ -120,10 +121,12 @@ export function isStandingFact(record: MemoryRecord): boolean {
  */
 export function standingProfileSuccession(
   origin: MemoryRecord,
-  successor: Pick<MemoryRecord, "tags" | "retentionHint">,
+  successor: Pick<MemoryRecord, "tags" | "retentionHint" | "provenance">,
 ): Pick<Partial<MemoryRecord>, "tags" | "retentionHint"> {
   const standing = (origin.pinned && mayStand(origin)) || isStandingFact(origin);
-  const markStanding = standing && successor.retentionHint === undefined;
+  const kind = successor.provenance.kind;
+  const markStanding =
+    standing && successor.retentionHint === undefined && (kind === undefined || kind === "lasting");
   const removed =
     origin.tags.includes(PROFILE_EXCLUDED_MEMORY_TAG) &&
     !successor.tags.includes(PROFILE_EXCLUDED_MEMORY_TAG);

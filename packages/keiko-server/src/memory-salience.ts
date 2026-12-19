@@ -1,6 +1,6 @@
 // Server-side orchestration for model-assisted salience capture (Keiko "learns from experience").
 //
-// After a chat turn, this module asks the model to extract the durable facts the person stated
+// After a chat turn, this module asks the model to extract the facts the person stated
 // about themselves in natural conversation — IN ADDITION to the regex intent path in
 // chat-handlers.ts. The checks in keiko-memory-capture decide what is admitted; here the outcome
 // reaches the vault: a new fact, a confirmation of a known one, or the replacement of an older one.
@@ -1265,17 +1265,12 @@ function logSalienceCaptureSummary(
   );
 }
 
-interface SalienceCaptureResult {
-  readonly actions: readonly ConversationMemoryActionWire[];
-  readonly summary: SalienceCaptureSummary;
-}
-
 async function persistSalienceActions(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
   outcomes: readonly SalienceOutcome[],
   trace: LearningTrace,
-): Promise<SalienceCaptureResult> {
+): Promise<readonly ConversationMemoryActionWire[]> {
   const actions: ConversationMemoryActionWire[] = [];
   const summary = emptySalienceCaptureSummary();
   // One outcome after the other: a supersession must see what the previous outcome stored.
@@ -1288,8 +1283,15 @@ async function persistSalienceActions(
     tallyStored(summary, outcome, persisted);
     await persistFrom(index + 1);
   };
-  await persistFrom(0);
-  return { actions, summary };
+  try {
+    await persistFrom(0);
+    return actions;
+  } finally {
+    // Committed facts survive a later failure. A replay skips them, so count them now.
+    logSettlement(summary, trace);
+    if (outcomes.length > 0)
+      logSalienceCaptureSummary(trace.mode, summary, deps, trace.correlationId);
+  }
 }
 
 // A refused message is the person's own words and names no team, so its decision belongs to their
@@ -1373,10 +1375,9 @@ async function runSalienceCapture(
     return { kind: "captured", actions: [] };
   }
   const { outcomes, seen, refusals } = extraction;
-  for (const reason of refusals) {
+  for (const reason of refusals)
     recordTurnCaptureRefusal(deps, decisionTrace, context, captureContext.nowMs, reason);
-  }
-  const { actions, summary } = await persistSalienceActions(deps, vault, outcomes, {
+  const actions = await persistSalienceActions(deps, vault, outcomes, {
     surface,
     mode,
     correlationId,
@@ -1390,28 +1391,18 @@ async function runSalienceCapture(
     seen,
     erasedLater: inputs.erasedLater,
   });
-  if (outcomes.length > 0) logSettlement(deps, mode, summary, request, correlationId);
   return { kind: "captured", actions };
 }
 
-// What the turn stored, once every outcome settled: the diagnostic summary and the body-free
-// Activity Log line.
-function logSettlement(
-  deps: UiHandlerDeps,
-  mode: CodingWorkbenchMode,
-  summary: SalienceCaptureSummary,
-  request: SalienceTurnRequest,
-  correlationId: string,
-): void {
-  logSalienceCaptureSummary(mode, summary, deps, correlationId);
+function logSettlement(summary: SalienceCaptureSummary, trace: LearningTrace): void {
   logLearnedSettlement(
     {
       storedCount: summary.accepted,
       decisionCount: summary.decisions,
       reasonAddedCount: summary.reasons,
-      sourceMessageCount: request.sourceMessageId === undefined ? 0 : 1,
+      sourceMessageCount: trace.sourceMessageCount,
     },
-    correlationId,
+    trace.correlationId,
   );
 }
 

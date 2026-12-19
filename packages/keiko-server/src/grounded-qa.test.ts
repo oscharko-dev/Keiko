@@ -5202,7 +5202,7 @@ describe("handleGroundedAsk", () => {
       });
       const runtime = deps(
         model,
-        { KEIKO_MEMORY_LEARNING_IDLE_MS: "600000" },
+        { KEIKO_MEMORY: "on", KEIKO_MEMORY_LEARNING_IDLE_MS: "600000" },
         {
           memoryVault: vault,
           uiDbPath: join(tmp, "keiko-ui.db"),

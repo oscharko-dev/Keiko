@@ -655,6 +655,7 @@
   "memory.learn.settled": "memory-knowledge",
   "memory.maintenance.candidates.selected": "memory-knowledge",
   "memory.recall.left-out": "memory-knowledge",
+  "memory.recall.window": "memory-knowledge",
   "memory.recall.withdrawn": "memory-knowledge",
   "memory.switch.operator.resolved": "memory-knowledge",
   "memory.switch.person.changed": "memory-knowledge",

@@ -23,7 +23,7 @@ import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import type { IncomingMessage } from "node:http";
 import { randomUUID } from "node:crypto";
 import {
-  retrieveMemoryContext,
+  type retrieveMemoryContext,
   type MemoryRetrievalRequest,
 } from "@oscharko-dev/keiko-memory-retrieval";
 import {
@@ -48,7 +48,7 @@ import type {
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { currentAuditRedactString, type UiHandlerDeps } from "./deps.js";
 import { memoryOffRefusal } from "./memory-enablement.js";
-import { vaultAsQueryPort } from "./memory-query-port.js";
+import { beginVaultRecall, vaultAsQueryPort } from "./memory-query-port.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import { errorBody } from "./routes.js";
 import { createMemoryTargetResolver } from "./memory-target-resolver.js";
@@ -249,10 +249,12 @@ async function retrieveConversationMemory(
   vault: MemoryVaultStore,
   scopes: readonly MemoryScope[],
   input: ContextInput,
+  correlationId: string | undefined,
 ): Promise<ReturnType<typeof retrieveMemoryContext>> {
-  const port = vaultAsQueryPort(vault);
+  const recall = beginVaultRecall(vault, correlationId);
   const nowMs = Date.now();
-  if (input.budgetTokens === 0) return retrieveMemoryWithZeroBudget(deps, port, scopes, nowMs);
+  if (input.budgetTokens === 0)
+    return retrieveMemoryWithZeroBudget(deps, vaultAsQueryPort(vault), scopes, nowMs);
   const semanticGate = semanticRetrievalGateForText(
     deps,
     input.queryText,
@@ -266,9 +268,8 @@ async function retrieveConversationMemory(
     nowMs,
     semanticGate,
   );
-  const result = retrieveMemoryContext(
+  const result = recall(
     buildRetrievalRequest(scopes, input, Date.now(), signals, conversationFusionMode(deps)),
-    port,
   );
   return result;
 }
@@ -288,7 +289,7 @@ export async function handleMemoryRetrieveContext(
   const context = resolveConversationMemoryContext(deps, input.projectPath, input.chatId);
   if (isRouteResult(context)) return context;
   const scopes = conversationMemoryScopes(context);
-  const result = await retrieveConversationMemory(deps, vault, scopes, input);
+  const result = await retrieveConversationMemory(deps, vault, scopes, input, ctx.correlationId);
   const settledOff = memoryOffRefusal(deps, ctx.correlationId);
   if (settledOff !== undefined) return settledOff;
   if (result.included.length > 0) {

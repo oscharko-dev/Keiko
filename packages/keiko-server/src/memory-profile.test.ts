@@ -51,7 +51,9 @@ interface Seed {
   readonly type?: MemoryType;
   readonly createdAt?: number;
   readonly validFrom?: number;
-  readonly provenance?: Pick<MemoryRecord["provenance"], "sensitivity" | "confidence">;
+  readonly provenance?: Partial<
+    Pick<MemoryRecord["provenance"], "sensitivity" | "confidence" | "kind">
+  >;
   readonly pinned?: boolean;
   readonly tags?: readonly string[];
   readonly project?: boolean;
@@ -94,6 +96,35 @@ function profileIds(store: MemoryVaultStore): readonly string[] {
 }
 
 describe("standingProfileForUser (#4228)", () => {
+  it.each(["lasting", undefined] as const)(
+    "keeps a %s preference when events fill the read window",
+    (kind) => {
+      const store = vault();
+      seed(store, {
+        id: "tables",
+        body: "I prefer tables.",
+        createdAt: NOW - 10_000,
+        ...(kind === undefined ? {} : { provenance: { kind } }),
+      });
+      for (let i = 0; i < 8; i += 1) {
+        seed(store, {
+          id: `event-${String(i)}`,
+          body: `Journey ${String(i)}.`,
+          createdAt: NOW - 100 + i,
+          pinned: true,
+          standing: true,
+          provenance: { kind: "event" },
+        });
+      }
+      const profile = standingProfileForUser(store, USER, NOW, {
+        maxEntries: 1,
+        maxTokens: 400,
+        entryMaxTokens: 100,
+      });
+      expect(profile.entries.map((entry) => entry.id)).toEqual(["tables"]);
+    },
+  );
+
   it("keeps a stated preference beyond the newest-500 retrieval window", () => {
     const store = vault();
     seed(store, { id: "tables", body: "Bevorzugt Tabellen.", createdAt: NOW - 10_000_000 });

@@ -121,6 +121,8 @@ export interface MemoryRetentionHint {
 // recency and changes only through supersession, forgetting, pinning and unpinning. Capture sets
 // it; the standing profile reads it (#4228).
 export const STANDING_FACT_RETENTION_POLICY_KEY = "standing";
+// The candidate query and the final profile selector apply the same exclusion, even to pins.
+export const NON_STANDING_FACT_KIND: MemoryFactKind = "event";
 
 // ─── Memory record ────────────────────────────────────────────────────────────
 // The central durable contract. Distinguished from chat history (transient, no

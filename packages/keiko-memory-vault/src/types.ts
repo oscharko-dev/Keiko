@@ -360,7 +360,11 @@ export interface MemoryVaultStore {
   // PR-review follow-up (Codex thread 3771684315): O(1) counters for the CLI's report
   // rows so `reembed --limit 1` no longer materialises O(total memories) worth of ids
   // just to compute skipped and remaining.
-  readonly countMemoriesByStatus: (status: MemoryStatus) => number;
+  // Optional scope and clock restrict the count to the same live rows a recall can read.
+  readonly countMemoriesByStatus: (
+    status: MemoryStatus,
+    activeIn?: { readonly scope: MemoryScope; readonly nowMs: number },
+  ) => number;
   readonly countAcceptedMemoriesMissingEmbedding: () => number;
   // PR-review follow-up (Codex thread 3769903807): snapshot the (memoryId, createdAt) pairs
   // of every embedding row at a moment in time. The force reembed pipeline captures this

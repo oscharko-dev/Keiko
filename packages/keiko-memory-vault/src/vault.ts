@@ -57,6 +57,7 @@ import {
   listMemoriesAcrossScopeRows,
   listMemoryScopeRows,
   listMemoryMetadataByScopeRows,
+  countMemoryStatusRows,
   prepareStandingProfileReader,
   listMemoryMetadataAcrossScopeRows,
   listMemoriesByScopeRows,
@@ -1246,18 +1247,23 @@ function buildMemoryReadOps(db: DatabaseSync, opts: ResolvedOptions): MemoryRead
       listMemoryIdsByStatusFromDb(db, status),
     listAcceptedMemoryIdsMissingEmbedding: (limit: number): readonly MemoryId[] =>
       listAcceptedMemoryIdsMissingEmbeddingFromDb(db, limit),
-    countMemoriesByStatus: (status: MemoryStatus): number =>
-      countMemoriesByStatusFromDb(db, status),
+    countMemoriesByStatus: (status, activeIn): number =>
+      countMemoriesByStatusFromDb(db, status, activeIn),
     countAcceptedMemoriesMissingEmbedding: (): number =>
       countAcceptedMemoriesMissingEmbeddingFromDb(db),
   };
 }
 
-function countMemoriesByStatusFromDb(db: DatabaseSync, status: MemoryStatus): number {
-  const row = db.prepare("SELECT COUNT(*) AS n FROM memories WHERE status = ?").get(status) as {
-    readonly n: number;
-  };
-  return row.n;
+function countMemoriesByStatusFromDb(
+  db: DatabaseSync,
+  status: MemoryStatus,
+  activeIn: Parameters<MemoryVaultStore["countMemoriesByStatus"]>[1],
+): number {
+  if (activeIn !== undefined) {
+    gateMemoryScope(activeIn.scope);
+    gateListOptions({ nowMs: activeIn.nowMs });
+  }
+  return countMemoryStatusRows(db, status, activeIn);
 }
 
 function countAcceptedMemoriesMissingEmbeddingFromDb(db: DatabaseSync): number {

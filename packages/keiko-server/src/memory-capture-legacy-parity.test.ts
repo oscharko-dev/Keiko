@@ -113,7 +113,7 @@ function legacyDeps(
     config: undefined,
     configPresent: false,
     evidenceStore: { put: () => "", list: () => [], get: () => undefined, delete: () => undefined },
-    env: {},
+    env: { KEIKO_MEMORY: "on" },
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => fakeModel(TWO_PUBLIC_FACTS),

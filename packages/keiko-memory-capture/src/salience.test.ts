@@ -66,7 +66,7 @@ function harness(reply: string): Harness {
   };
 }
 
-function parseSalienceItems(raw: string) {
+function parseSalienceItems(raw: string): ReturnType<typeof salienceTurnAnswer>["items"] {
   return salienceTurnAnswer(
     splitSalienceWindowAnswer(raw, { turns: [{ userText: "a" }], known: [] }),
     0,

@@ -942,6 +942,17 @@ events. Refused prompts retain measured bounds, and generated/reused drafts shar
 records the previous and current personal settings after a successful write. Both operations carry
 only closed values. `memory.recall.withdrawn` records the deciding switch and whether the server
 removed memory during prompt assembly or left it out of a provider attempt that went on without it.
+`memory.recall.window` records the active count across the requested scopes, the per-scope read
+limit, whether any scope exceeded it, and elapsed milliseconds from signal preparation through
+context assembly. It counts only currently valid accepted records. The query opens no additional
+record bodies to measure overflow. A zero-budget request skips the read.
+
+`memory.learn.extraction` counts attempted, malformed, truncated and admitted entries, including
+counts by closed kind and relevance. An unassigned entry is counted once on the opening extraction.
+`memory.learn.dropped` identifies the reason. `memory.learn.settled` reports new records stored after
+policy and duplication checks. If a later write fails, the count still includes each committed
+record. A retry skips those records. The pass reports its failure limit and any cursor releases.
+
 `memory.recall.left-out` records a Chat provider attempt (first send, outage retry, correction or
 tool round) whose memories no longer all hold as the turn read them: `outcome: "left-out"` with the
 count it left out of the memory and profile blocks before sending, or `outcome: "refused"` with a

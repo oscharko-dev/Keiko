@@ -44,7 +44,7 @@ import {
   type WorkspaceFs,
 } from "@oscharko-dev/keiko-workspace";
 import { readCitationExcerpt } from "@oscharko-dev/keiko-local-knowledge";
-import { retrieveMemoryContext } from "@oscharko-dev/keiko-memory-retrieval";
+import type { retrieveMemoryContext } from "@oscharko-dev/keiko-memory-retrieval";
 import { mapWithConcurrency } from "../bounded-concurrency.js";
 import type { UiHandlerDeps } from "../deps.js";
 import {
@@ -66,7 +66,7 @@ import {
 import { createJiraCodeContextConnector } from "../coding-context/jiraCodeContextConnector.js";
 import { handleGitBlame, handleGitStatus, handleGitStructuredDiff } from "../gitRoutes.js";
 import { openStoreForDeps } from "../local-knowledge-grounded-qa.js";
-import { vaultAsQueryPort } from "../memory-query-port.js";
+import { beginVaultRecall } from "../memory-query-port.js";
 import { memoryEffectivelyEnabled } from "../memory-enablement.js";
 import { memoryCapturePolicyForDeps } from "../memory-capture-policy.js";
 import {
@@ -889,6 +889,7 @@ async function runMemoryRetrieval(
   if (isAborted(ctx.signal)) {
     throw new Error("memory retrieval aborted");
   }
+  const recall = beginVaultRecall(vault, ctx.correlationId);
   const semanticGate = semanticRetrievalGateForText(
     ctx.deps,
     queryText,
@@ -906,18 +907,15 @@ async function runMemoryRetrieval(
   if (isAborted(ctx.signal)) {
     throw new Error("memory retrieval aborted");
   }
-  return retrieveMemoryContext(
-    {
-      scopes,
-      nowMs: ctx.nowMs,
-      maxIncluded: MEMORY_MAX_ENTRIES,
-      budgetTokens: Math.max(1, Math.ceil((ctx.maxBytesPerExcerpt * MEMORY_MAX_ENTRIES) / 4)),
-      ...(queryText !== undefined ? { queryText } : {}),
-      fusion: conversationFusionMode(ctx.deps),
-      ...retrievalRequestSignals(signals),
-    },
-    vaultAsQueryPort(vault),
-  );
+  return recall({
+    scopes,
+    nowMs: ctx.nowMs,
+    maxIncluded: MEMORY_MAX_ENTRIES,
+    budgetTokens: Math.max(1, Math.ceil((ctx.maxBytesPerExcerpt * MEMORY_MAX_ENTRIES) / 4)),
+    ...(queryText !== undefined ? { queryText } : {}),
+    fusion: conversationFusionMode(ctx.deps),
+    ...retrievalRequestSignals(signals),
+  });
 }
 
 function memoryExcerpts(

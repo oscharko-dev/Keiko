@@ -1,3 +1,4 @@
+import type { UiHandlerDeps } from "../deps.js";
 import type { UiStore } from "../store/index.js";
 
 type MemoryDecisionStore = Pick<UiStore, "readMemoryPersonSetting" | "writeMemoryPersonSetting">;
@@ -19,4 +20,9 @@ export function stateMemoryDecision(store: MemoryDecisionStore, decision: Memory
   if (decision === "undecided") {
     Object.defineProperty(store, "readMemoryPersonSetting", { value: () => undefined });
   }
+}
+
+/** The operator enables memory separately from the person's stored decision. */
+export function memoryTestEnv(overrides?: UiHandlerDeps["env"]): UiHandlerDeps["env"] {
+  return { KEIKO_MEMORY: "on", ...overrides };
 }

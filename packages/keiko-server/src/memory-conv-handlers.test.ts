@@ -8,6 +8,9 @@
 // These tests intentionally do NOT spin up the HTTP server — the dispatch layer is shared
 // with the MemoriaViva routes (#211) and is already covered by routes.test.ts.
 
+import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
+import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import { createServerLogger, setServerLogger } from "./observability/index.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -225,6 +228,25 @@ describe("handleMemoryRetrieveContext", () => {
       deps,
     );
     expect(missingChat.status).toBe(400);
+  });
+
+  it("joins the recall window to the API request", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const deps = makeDeps({ memoryVault: makeVault(), env: { KEIKO_MEMORY: "on" } });
+      const chat = registerChat(deps, "window");
+      const correlationId = "7ce9427b-0cfa-48dd-884b-828aac4aa936";
+      await handleMemoryRetrieveContext(
+        { ...makeCtx({ projectPath: chat.projectPath, chatId: chat.chatId }), correlationId },
+        deps,
+      );
+      expect(sink.events.find((e) => e.op === "memory.recall.window")?.correlationId).toBe(
+        correlationId,
+      );
+    } finally {
+      resetServerLogger();
+    }
   });
 
   it("returns an empty contextBlock when the vault has no memories", async () => {

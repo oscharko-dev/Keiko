@@ -213,7 +213,7 @@ function makeDeps(options: DepsOptions): UiHandlerDeps {
       get: () => undefined,
       delete: () => undefined,
     },
-    env: {},
+    env: { KEIKO_MEMORY: "on" },
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => fakeModel(options.model),
@@ -555,7 +555,7 @@ describe("mode-aware memory capture journey", () => {
     expect(readMemories(cappedVault, cappedContext)).toEqual([]);
   });
 
-  it("derives confidence from the person's words, never from what the model claims (#4212)", async () => {
+  it("rejects a model-supplied confidence and uses the closed level instead (#4212)", async () => {
     const vault = makeVault();
     const claimed = JSON.stringify([
       { ...(JSON.parse(PUBLIC_FACT) as object[])[0], confidence: 0.01 },
@@ -563,9 +563,14 @@ describe("mode-aware memory capture journey", () => {
     const deps = makeDeps({ vault, model: claimed, mode: "supervised-coding" });
     const ctx = context();
     await runTurn(deps, ctx, USER_TEXT);
-    await waitForCount(vault, ctx, 1);
+    expect(readMemories(vault, ctx)).toEqual([]);
+    await runTurn(
+      makeDeps({ vault, model: PUBLIC_FACT, mode: "supervised-coding" }),
+      ctx,
+      USER_TEXT,
+    );
     const [record] = readMemories(vault, ctx);
-    expect(record?.provenance.confidence).toBe(0.85);
+    expect(record?.provenance.confidence).toBe(0.9);
     expect(record?.status).toBe("accepted");
   });
 
@@ -792,7 +797,6 @@ describe("explicit remember statement in chat", () => {
           body: content,
           evidence: content,
           type: "fact",
-          scope: "user",
         },
       ]);
       const deps = makeDeps({ vault, model, mode: "autonomous-delivery" });
@@ -1059,11 +1063,10 @@ describe("explicit forget statement in chat", () => {
     const content = JSON.stringify([
       {
         ...SALIENCE_ITEM_DEFAULTS,
-        about: "self",
+        about: scope === "project" ? "team" : "self",
         body: "I ship releases on a fortnightly cadence.",
         evidence: "I ship releases on a fortnightly cadence.",
         type: "fact",
-        scope,
       },
     ]);
     const deps = makeDeps({ vault, model: content, mode: "autonomous-delivery" });
@@ -1089,7 +1092,6 @@ describe("explicit forget statement in chat", () => {
           body: statement,
           evidence: statement,
           type: "preference",
-          scope: "user",
         },
       ]);
       const deps = withPreviousStatement(makeDeps({ vault, model: content, mode }), statement);
@@ -1732,7 +1734,6 @@ describe("explicit forget statement in chat", () => {
           body: fact,
           evidence: fact,
           type: "fact",
-          scope: "user",
         },
       ]);
       const deps = makeDeps({ vault, model: content, mode: "autonomous-delivery" });

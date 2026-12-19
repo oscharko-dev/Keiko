@@ -99,9 +99,9 @@ export function logLearnedExtraction(
   );
 }
 
-// What one learning pass stored once every outcome settled (#4697): new decisions written and
-// reasons added to learned decisions. A candidate refused by policy, the person or a changed record
-// is not counted.
+// Count the turn's committed facts, decisions and reasons even if a later candidate fails (#4697).
+// Replay skips committed records. A candidate refused by policy, the person or a changed record
+// contributes nothing.
 const MEMORY_LEARN_SETTLED_OPERATION = defineActivityLogOperation({
   ...MEMORY_LEARN_OPERATION_BASE,
   op: "memory.learn.settled",
@@ -277,5 +277,32 @@ export function logLearnedRelation(
 ): void {
   getServerLogger().info(
     activityLogEvent(MEMORY_LEARN_RELATION_OPERATION, { correlationId }, fields),
+  );
+}
+
+const MEMORY_RECALL_WINDOW_OPERATION = defineActivityLogOperation({
+  ...MEMORY_LEARN_OPERATION_BASE,
+  op: "memory.recall.window",
+  emitter: "memory-learned-facts-log.logRecallWindow",
+  fields: {
+    activeCount: { type: "integer", dataClass: "count", required: true },
+    readLimit: { type: "integer", dataClass: "count", required: true },
+    windowExceeded: { type: "boolean", dataClass: "closed-enum", required: true },
+    durationMs: { type: "integer", dataClass: "duration", required: true },
+  },
+  proofIds: ["memory.recall.window.line"],
+});
+
+export function logRecallWindow(
+  fields: {
+    readonly activeCount: number;
+    readonly readLimit: number;
+    readonly windowExceeded: boolean;
+    readonly durationMs: number;
+  },
+  correlationId: string,
+): void {
+  getServerLogger().info(
+    activityLogEvent(MEMORY_RECALL_WINDOW_OPERATION, { correlationId }, fields),
   );
 }

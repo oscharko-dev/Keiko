@@ -36,7 +36,7 @@ import {
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
-import { withMemoryAllowed } from "./test-support/memory-on-store.js";
+import { withMemoryAllowed, memoryTestEnv } from "./test-support/memory-on-store.js";
 
 const ATLAS_FACTS = JSON.stringify([
   {
@@ -119,12 +119,12 @@ function makeDeps(overrides: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
     config: undefined,
     configPresent: false,
     evidenceStore: { put: () => "", list: () => [], get: () => undefined, delete: () => undefined },
-    env: {},
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => fakeModel(ATLAS_FACTS),
     store: withMemoryAllowed(createInMemoryUiStore()),
     ...overrides,
+    env: memoryTestEnv(overrides.env),
   };
 }
 
@@ -1001,6 +1001,39 @@ describe("actionsForStoredTurn", () => {
       expect(JSON.stringify(sink.events)).not.toContain("Vim");
     },
   );
+
+  it.each([true, false])("records zero stored facts with an empty list = %s", async (empty) => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const items = empty
+      ? []
+      : [
+          {
+            ...SALIENCE_ITEM_DEFAULTS,
+            about: "self",
+            type: "fact",
+            body: "I use Vim",
+            evidence: "I use Vim",
+            relevance: "low",
+          },
+        ];
+    const deps = makeDeps({
+      memoryVault: makeVault(),
+      modelPortFactory: () => fakeModel(JSON.stringify({ items })),
+    });
+    expect(
+      await actionsForStoredTurn(
+        deps,
+        { content: "I use Vim.", memory: { enabled: true } },
+        context(),
+        "chat-heavy",
+        "ok",
+      ),
+    ).toEqual([]);
+    expect(sink.events.find((e) => e.op === "memory.learn.settled")?.extra).toMatchObject({
+      storedCount: 0,
+    });
+  });
 
   it("forwards assistant text to the salience model marked as context only", async () => {
     const vault = makeVault();

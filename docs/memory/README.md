@@ -74,9 +74,12 @@ message, taken from `accepted` records with sensitivity `public`
 (`gatherKnownFacts`, `MAX_KNOWN_FACTS_SHOWN`). The learner can be a different configured model than
 the chat's.
 
-The learner returns every durable fact the message states, with no fixed number, each with its
-verbatim evidence, a subject (`self` or `team`), a type and a relation to the facts already known (`memory-salience.ts`,
-`keiko-memory-capture/src/salience.ts`). Code then checks the person's own words:
+The model identifies facts about the person worth remembering. Every proposal names the turn,
+quotes the person's words and gives a subject, type, relation, kind and relevance. The reader in
+`salience-result.ts` checks each item independently for both gateway paths. High relevance gives
+0.9 confidence and medium gives 0.7. Low relevance produces no write. The vault retains the kind
+as closed metadata. A lasting fact can carry the standing hint. An event never appears in the
+standing profile. A plan or state has no automatic expiry.
 
 - `fact-admission.ts` checks structure only (#4205 L2): the evidence is the person's verbatim
   words within one sentence and of bounded length, and holds no personal identifier of the secret
@@ -356,6 +359,7 @@ the first prompt returns its receipt. The Activity Log records memory admission 
 | `KEIKO_MEMORY_KEY`                                  | Vault key, base64 of 32 bytes; wins over Keychain and key file                                                       | unset                                              |
 | `KEIKO_MEMORY`                                      | Deployment-wide recall and learning ceiling. `off` and invalid values disable both.                                  | unset (off while MemoriaViva is hidden)            |
 | `KEIKO_MEMORY_LEARNING_IDLE_MS`                     | Pause before a learning pass, 0 to 3,600,000; invalid is ignored                                                     | 15000                                              |
+| `KEIKO_MEMORY_LEARNING_MAX_FAILED_PASSES`           | Positive safe integer for failed attempts per turn, persisted across restarts                                        | 3                                                  |
 | `KEIKO_MEMORY_SALIENCE_MODEL_ID`                    | Model that extracts facts                                                                                            | the chat's selected model                          |
 | `KEIKO_MEMORY_FUSION`                               | `weighted-sum` replaces reciprocal rank fusion                                                                       | reciprocal rank fusion                             |
 | `KEIKO_MEMORY_EMBEDDING_CALIBRATION`                | JSON object of per-model floors and thresholds                                                                       | built-in values                                    |

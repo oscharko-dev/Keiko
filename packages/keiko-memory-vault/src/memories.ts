@@ -10,12 +10,16 @@ import type {
   MemoryRecord,
   MemoryScope,
   MemoryScopeKind,
+  MemoryStatus,
   ProjectId,
   UserId,
   WorkflowDefinitionId,
   WorkspaceId,
 } from "@oscharko-dev/keiko-contracts/memory";
-import { STANDING_FACT_RETENTION_POLICY_KEY } from "@oscharko-dev/keiko-contracts/memory";
+import {
+  NON_STANDING_FACT_KIND,
+  STANDING_FACT_RETENTION_POLICY_KEY,
+} from "@oscharko-dev/keiko-contracts/memory";
 import { memoryRecordToRow, rowToMemoryRecord, type MemoryRow } from "./serialize.js";
 import { scopeCoordinateOf, scopeKindOf } from "./scope-key.js";
 import type {
@@ -557,6 +561,27 @@ export function listMemoriesByScopeRows(
   return rows.map((row) => decodeMemoryRow(row, cipher));
 }
 
+// Count live rows beyond a full retrieval window without decoding additional bodies.
+export function countMemoryStatusRows(
+  db: DatabaseSync,
+  status: MemoryStatus,
+  activeIn?: { readonly scope: MemoryScope; readonly nowMs: number },
+): number {
+  const filters = ["status = ?"];
+  const params: (string | number)[] = [status];
+  if (activeIn !== undefined) {
+    const { scope, nowMs } = activeIn;
+    filters.push("scope_kind = ?", "scope_coordinate = ?", validAtSql());
+    params.push(scopeKindOf(scope), scopeCoordinateOf(scope), nowMs, nowMs);
+  }
+  const row = cachedPrepare(
+    db,
+    `SELECT COUNT(*) AS n FROM memories WHERE ${filters.join(" AND ")}`,
+  ).get(...params);
+  if (typeof row?.n !== "number") throw new Error("Missing memory count");
+  return row.n;
+}
+
 export function listMemoryMetadataByScopeRows(
   db: DatabaseSync,
   scope: MemoryScope,
@@ -788,6 +813,7 @@ export function prepareStandingProfileReader(
       AND m.status = 'accepted' AND m.sensitivity = 'public'
       AND ${validAtSql("m")}
       AND m.confidence > ?
+      AND m.kind IS NOT ?
       AND (m.pinned = 1 OR m.retention_policy_key = ? OR m.type IN (SELECT value FROM json_each(?)))
     ORDER BY m.pinned DESC, confirmations DESC, m.created_at DESC, keiko_profile_id_key(m.id) ASC
     LIMIT ?`;
@@ -799,6 +825,7 @@ export function prepareStandingProfileReader(
       nowMs,
       nowMs,
       minConfidenceExclusive,
+      NON_STANDING_FACT_KIND,
       STANDING_FACT_RETENTION_POLICY_KEY,
       JSON.stringify(types),
       limit,

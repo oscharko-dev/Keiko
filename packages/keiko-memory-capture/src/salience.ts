@@ -1,7 +1,7 @@
 // Model-assisted learning from natural conversation for keiko-memory-capture.
 //
 // The regex intent extractors (intent-explicit.ts) only fire on imperative phrases ("remember that
-// X"). This module learns the durable facts a person states about themselves in ordinary
+// X"). This module learns the facts a person states about themselves in ordinary
 // conversation ("Ich bevorzuge Tabellen") as normalized facts with their verbatim evidence.
 //
 // The model understands the message and proposes the facts worth remembering; code checks only
@@ -701,11 +701,6 @@ const NO_DECISION_PLAN: DecisionPlan = {
 };
 
 // A choice the person did not make, a malformed one, or an item typed as a decision without one.
-function isRejectedChoice(item: RawSalienceItem): boolean {
-  if (item.decision === null) return TYPE_MAP[item.type] === "decision";
-  return item.decision.status !== "chosen";
-}
-
 // Where in the person's message words stand: every place in the message after the same NFC and
 // whitespace normalisation as quotes, whatever spacing each place has. Comparing places, not quotes, also covers what admission widens a quote to.
 type SourceRange = readonly [number, number];
@@ -1054,6 +1049,7 @@ export {
 } from "./salience-result.js";
 import {
   SALIENCE_CONFIDENCE,
+  isRejectedChoice,
   salienceTurnAnswer,
   splitSalienceWindowAnswer,
   type SalienceTurnAnswer,

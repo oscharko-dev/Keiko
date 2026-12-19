@@ -312,22 +312,17 @@ relevance at consolidation.)
   classification; no word or pattern list decides whether a choice was negated, taken back,
   hypothetical or one-off, or whose reason it is, because such rules never converged across review
   rounds (#4684).
-  - _Schema._ A choice is read only from an answer that matches the schema as a whole: the root is
-    exactly the envelope (`{"items": [...]}`, nothing else), it holds at most sixteen items, and
-    every item matches the item schema exactly (non-empty `body` and `evidence`, `type` one of the
-    schema's values, a resolvable `related` number) with its `decision` as `null` or `status`, a
-    non-empty `option`, and `reason` as null or an object of `text`, `by` (`self`, `other`), `mood`
-    (`stated`, `asked`, `supposed`) and `polarity` (`affirmed`, `negated`). Only a Markdown fence
-    around the whole reply is removed before this check; text inside JSON strings is never rewritten.
-    Any other answer (a recovered array, a truncated envelope, an extra root key, one malformed
-    sibling, a `same`, `update` or `contradiction` item that names no fact the model was shown)
-    still feeds ordinary capture, but every
-    choice in it is unstructured. The check is the same whether the gateway enforced the
-    `json_schema` response format (`supportsResponseFormat`) or the model only read the schema in
-    the prompt, because a local model may offer no structured output; the extraction line names the
-    path the request took (`schemaPath`) and counts the decisions and reasons capture proposed;
-    `memory.learn.settled` counts what was stored once policy, novelty and the write settled them. An answer over 64,000 characters is read as none, and only
-    its first sixteen items are checked.
+  - _Schema._ Both model paths share one JSON reader. The learner supplies a numbered turn,
+    nonempty body and evidence, subject, type, kind, relevance, state, relation and its targets,
+    plus the decision field. A choice requires the exact root envelope (`{"items": [...]}`).
+    Its own entry must match the schema, including the closed status and a nonempty option.
+    A reason is either null or the exact object with `text`, `by`, `mood` and `polarity`.
+    A malformed sibling does not invalidate a valid entry. A rejected choice still protects its
+    own evidence from recapture. A target must name a shown fact or a previous turn's earlier
+    item that actually became a fact. No target is valid for `new`.
+    Each turn contributes a 64,000 character response allowance and up to sixteen checked items.
+    The [pass contract](../memory/memoria-viva-learning-passes.md) defines pending turns, drops
+    and retry accounting.
   - _Verification._ A choice is kept only with `status: "chosen"`, its option quoted from its own
     evidence and any reason text quoted from the evidence's own admitted sentence. A quote covers
     whole names (letters, digits and marks of every plane, and `#`, `+`, `_`, so "C" is no quote
@@ -449,9 +444,12 @@ relevance at consolidation.)
   `FACT_DROP_REASONS` stays complete for the Activity Log and older reports. Every item also carries
   a typed `state` (#4792): what is true now when the person told of something they did or reached.
   Since #4205 L4 no rule reads it; the schema of step 2 decides whether it stays.
-- **Confidence** is one fixed value for an admitted learned fact (0.85), never the model's; it is
-  the value a first-person fact received before #4205 L2, so retrieval treats learned facts as
-  before.
+- **Selectivity (#4205 S1).** The learner marks each fact `lasting`, `event`, `plan` or `state`.
+  Only a lasting fact gets the standing hint. An event is stored as a semantic fact and never
+  joins the standing profile. The kind alone never sets an expiry. Relevance is a closed label.
+  The fixed mapping gives high 0.9 and medium 0.7 confidence. A low item cannot create, confirm
+  or update a memory. A model-supplied number is outside the schema. Confidence affects ranking
+  and maintenance strength. The checked relation still determines which fact replaces another.
 - **Relation.** The model labels `new`, `same`, `update` or `contradiction` and names the known
   fact it means; since #4205 L4 no word of any language decides a relation. The same words in the
   same order as a known fact (normalized case, accents and punctuation, `statesSameFact`) confirm

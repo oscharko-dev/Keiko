@@ -186,7 +186,12 @@ function readIdleMs(deps: UiHandlerDeps): number {
     : DEFAULT_MEMORY_LEARNING_IDLE_MS;
 }
 
-type TurnResult = ChatPassOutcome | "released-after-failures";
+type SettledTurn = "done" | "learned" | "released-after-failures";
+type TurnResult = ChatPassOutcome | SettledTurn;
+
+function canAdvance(outcome: TurnResult): outcome is SettledTurn {
+  return outcome === "done" || outcome === "learned" || outcome === "released-after-failures";
+}
 
 type ChatPassOutcome = "done" | "operator-parked" | "cancelled" | "unavailable";
 
@@ -819,18 +824,36 @@ export class MemoryLearningRuntime {
     if (turn === undefined) return "done";
     if (scope.signal.aborted) return "cancelled";
     const outcome = await this.learnWindowHead(turn, rest, chat.selectedModel, scope, windows);
-    if (outcome !== "done" && outcome !== "released-after-failures") return outcome;
-    store.advance(chat.id, turn.end);
+    if (!canAdvance(outcome)) return outcome;
+    this.commitTurn(store, chat.id, turn, outcome, scope.tally);
+    // The siblings of a partially attributed call have already been visited in this pass.
+    if (
+      outcome === "released-after-failures" &&
+      windows.current?.turnIds[0] === turn.user.id &&
+      windows.current.turnIds.length > 1
+    )
+      return "unavailable";
+    return this.learnTurns(store, chat, rest, scope, windows);
+  }
+
+  private commitTurn(
+    store: ChatMemoryLearningStore,
+    chatId: string,
+    turn: LearningTurn,
+    outcome: SettledTurn,
+    tally: LearningPassTally,
+  ): void {
+    store.advance(chatId, turn.end);
+    if (outcome === "learned") tally.learnedTurnCount += 1;
     if (outcome === "released-after-failures") {
-      scope.tally.releasedTurnCount += 1;
-      scope.tally.releaseOutcome = outcome;
+      tally.releasedTurnCount += 1;
+      tally.releaseOutcome = outcome;
     }
     // A failed cursor write must leave the retry budget intact across restart.
     const vault = this.deps.memoryVault;
     if (vault !== undefined && vault.learningFailureCount(turn.user.id) > 0) {
       vault.clearLearningFailures(turn.user.id);
     }
-    return this.learnTurns(store, chat, rest, scope, windows);
   }
 
   // A partial answer still owns the model call for every member. Settle each member through the
@@ -843,16 +866,16 @@ export class MemoryLearningRuntime {
     windows: ChatWindows,
   ): Promise<TurnResult> {
     const outcome = await this.learnTurn(turn, rest, modelId, scope, windows);
-    if (outcome !== "done") return outcome;
+    if (outcome !== "learned") return outcome;
     const window = windows.current;
     if (window?.turnIds[0] !== turn.user.id || window.answer.unattributedCount === 0)
       return outcome;
     for (const member of rest.slice(0, window.turnIds.length - 1)) {
       if (scope.signal.aborted) return "cancelled";
       const other = await this.learnTurn(member, [], modelId, scope, windows);
-      if (other !== "done") return other === "released-after-failures" ? "unavailable" : other;
+      if (other !== "done" && other !== "learned")
+        return other === "released-after-failures" ? "unavailable" : other;
     }
-    delete windows.current;
     return this.settleFailedTurn(turn, scope.tally);
   }
 
@@ -979,9 +1002,8 @@ export class MemoryLearningRuntime {
   ): TurnResult {
     switch (learning.outcome) {
       case "learned":
-        tally.learnedTurnCount += 1;
         tally.actionCount += learning.actions.length;
-        return "done";
+        return "learned";
       case "skipped":
         tally.skippedTurnCount += 1;
         return "done";

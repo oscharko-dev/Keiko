@@ -1317,6 +1317,7 @@
     "keiko-memory-capture/intent-explicit",
     "keiko-memory-capture/policy",
     "keiko-memory-capture/salience",
+    "keiko-memory-capture/salience-result",
     "keiko-memory-capture/salience-window",
     "keiko-memory-capture/scope-inference",
     "keiko-memory-capture/secret-patterns",

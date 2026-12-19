@@ -110,7 +110,6 @@ function modelFact(body: string): string {
       body,
       evidence: body,
       type: "fact",
-      tags: ["surface"],
     },
   ]);
 }
@@ -158,7 +157,7 @@ function depsFor(
     config: undefined,
     configPresent: false,
     evidenceStore,
-    env: {},
+    env: { KEIKO_MEMORY: "on" },
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => fakeModel(modelOutput),

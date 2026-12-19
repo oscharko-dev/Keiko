@@ -114,6 +114,22 @@ describe("selectStandingProfile", () => {
     ).toEqual(["role"]);
   });
 
+  it.each(["event", "plan", "state"] as const)(
+    "prevents %s successors from inheriting the standing hint",
+    (kind) => {
+      const origin = buildRecord({
+        type: "preference",
+        status: "accepted",
+        tags: [PROFILE_EXCLUDED_MEMORY_TAG],
+      });
+      const row = buildRecord({ type: "semantic-fact", status: "accepted", tags: [] });
+      const successor = { ...row, provenance: { ...row.provenance, kind } };
+      expect(standingProfileSuccession(origin, successor)).toEqual({
+        tags: [PROFILE_EXCLUDED_MEMORY_TAG],
+      });
+    },
+  );
+
   it("passes a fact's place in the profile, or its removal, to the fact that supersedes it", () => {
     const record = (options: BuildRecordOptions): MemoryRecord =>
       buildRecord({ status: "accepted", ...options });

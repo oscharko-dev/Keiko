@@ -51,7 +51,11 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
-import { stateMemoryDecision, withMemoryAllowed } from "./test-support/memory-on-store.js";
+import {
+  stateMemoryDecision,
+  withMemoryAllowed,
+  memoryTestEnv,
+} from "./test-support/memory-on-store.js";
 
 const USER_SAID = "User said:\n";
 
@@ -196,12 +200,12 @@ function makeDeps(overrides: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
     config: undefined,
     configPresent: false,
     evidenceStore: { put: () => "", list: () => [], get: () => undefined, delete: () => undefined },
-    env: { KEIKO_MEMORY: "on" },
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => fakeLearner().port,
     memoryVault: makeVault(),
     ...overrides,
+    env: memoryTestEnv(overrides.env),
     store,
   };
 }
@@ -1174,11 +1178,43 @@ describe("memory learning passes", () => {
     );
     expect(bodies(deps, chat)).toEqual(["I live in Berlin", "I use Vim"]);
     expect(advanced).not.toHaveBeenCalled();
+    expect(sink.events.find((e) => e.op === "memory.learn.pass.settled")?.extra).toMatchObject({
+      learnedTurnCount: 0,
+      turnCount: 2,
+      failedTurnCount: 1,
+      actionCount: 2,
+    });
     expect(vaultOf(deps).learningFailureCount(first.userId)).toBe(1);
     expect(sink.events.find((e) => e.op === "memory.learn.dropped")?.extra).toMatchObject({
       reason: "invalid-turn",
       count: 1,
     });
+  });
+
+  it("releases only the head and retries its sibling in a later pass at limit one", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const learner = promptLearner(() => JSON.stringify({ items: [{ turn: 9 }] }));
+    const deps = makeDeps({
+      modelPortFactory: () => learner.port,
+      env: { KEIKO_MEMORY: "on", KEIKO_MEMORY_LEARNING_MAX_FAILED_PASSES: "1" },
+    });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I use Vim.");
+    writeTurn(deps, chat, "I live in Berlin.");
+    const runtime = memoryLearningRuntime(deps);
+    await runtime.runPass("inactivity", undefined);
+    expect(learner.prompts).toHaveLength(1);
+    expect(sink.events.find((e) => e.op === "memory.learn.pass.settled")?.extra).toMatchObject({
+      turnCount: 2,
+      learnedTurnCount: 0,
+      failedTurnCount: 1,
+      releasedTurnCount: 1,
+      actionCount: 0,
+    });
+    expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([chat.chatId]);
+    await runtime.runPass("retry", undefined);
+    expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
   });
 
   it("releases a persistently malformed turn at the configured limit across restarts", async () => {
@@ -1752,6 +1788,34 @@ describe("memory learning passes", () => {
     // The repeat inside the first message adds nothing and counts nothing; only the separate one
     // confirms.
     expect(relations.map((event) => event.extra?.decision)).toEqual(["new", "confirmed"]);
+  });
+
+  it("counts a durable first write even when the second write fails before retry", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const deps = makeDeps();
+    const chat = makeChat(deps);
+    const runtime = memoryLearningRuntime(deps);
+    const vault = vaultOf(deps);
+    const insert = vault.insertMemory.bind(vault);
+    const second = vi
+      .spyOn(vault, "insertMemory")
+      .mockImplementationOnce(insert)
+      .mockImplementationOnce(() => {
+        throw new Error("synthetic second write failure");
+      });
+    writeTurn(deps, chat, "I live in Hamburg. I write Atlas in Rust.");
+    await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("unavailable");
+    second.mockRestore();
+    expect(bodies(deps, chat)).toEqual(["I live in Hamburg."]);
+    expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([chat.chatId]);
+    await expect(runtime.runPass("retry", undefined)).resolves.toBe("completed");
+    expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
+    expect(bodies(deps, chat)).toEqual(["I live in Hamburg.", "I write Atlas in Rust."]);
+    const stored = sink.events
+      .filter((e) => e.op === "memory.learn.settled")
+      .map((e) => e.extra?.storedCount);
+    expect(stored).toEqual([1, 1]);
   });
 
   it("does not count a confirmation again after a cursor failure and restart", async () => {
