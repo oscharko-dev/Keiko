@@ -1,21 +1,21 @@
-// All effects in a scene share one 15-second clock. The HTML alone is the final frame.
+// All effects in a scene share one 17-second clock. The HTML alone is the final frame.
 (() => {
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-  const seconds = 15;
+  const seconds = 17;
 
   /** @param {Animation[]} items @param {HTMLElement} element @param {number} start
    * @param {number} [end] @param {boolean} [slide] @returns {void} */
   function reveal(items, element, start, end = seconds, slide = false) {
     const hidden = { opacity: 0, transform: slide ? "translateY(5px)" : "none" };
     const shown = { opacity: 1, transform: "none" };
-    const fade = Math.min(slide ? 0.38 : 0.14, (end - start) / 2);
+    const fade = Math.min(slide ? 0.48 : 0.16, (end - start) / 2);
     items.push(
       element.animate(
         [
           { ...hidden, offset: 0 },
-          { ...hidden, offset: start / seconds },
+          { ...hidden, offset: start / seconds, easing: "cubic-bezier(.2,.65,.3,1)" },
           { ...shown, offset: (start + fade) / seconds },
-          { ...shown, offset: (end - Math.min(fade, 0.15)) / seconds },
+          { ...shown, offset: (end - (end === seconds ? 0.5 : Math.min(fade, 0.15))) / seconds },
           { ...hidden, offset: end / seconds },
           { ...hidden, offset: 1 },
         ],
@@ -57,9 +57,14 @@
       pointer.animate(
         [
           { opacity: 0, transform: "translate(38px,28px)", offset: 0 },
-          { opacity: 0, transform: "translate(38px,28px)", offset: (time - 1.6) / seconds },
-          { opacity: 1, transform: "translate(0,0)", offset: (time - 0.25) / seconds },
-          { opacity: 1, transform: "scale(.88)", offset: time / seconds },
+          {
+            opacity: 0,
+            transform: "translate(38px,28px)",
+            offset: (time - 1.55) / seconds,
+            easing: "cubic-bezier(.22,.62,.3,1)",
+          },
+          { opacity: 1, transform: "translate(0,0)", offset: (time - 0.16) / seconds },
+          { opacity: 1, transform: "scale(.91)", offset: time / seconds },
           { opacity: 0, transform: "translate(0,0)", offset: (time + 0.6) / seconds },
           { opacity: 0, offset: 1 },
         ],
@@ -96,6 +101,15 @@
           { duration: seconds * 1000, iterations: Infinity },
         ),
       );
+    const indicator = document.createElement("span");
+    indicator.className = "elapsed";
+    scene.append(indicator);
+    items.push(
+      indicator.animate([{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], {
+        duration: seconds * 1000,
+        iterations: Infinity,
+      }),
+    );
     cursor(items, scene);
     return items;
   }
@@ -126,6 +140,14 @@
     if (caption) caption.textContent = title;
   }
 
+  /** @param {HTMLElement} figure @param {HTMLElement} button @returns {void} */
+  function updateControls(figure, button) {
+    if (reduced.matches && document.activeElement === button) {
+      figure.querySelector("figcaption")?.focus({ preventScroll: true });
+    }
+    button.hidden = reduced.matches;
+  }
+
   /** @param {HTMLElement} figure @returns {void} */
   function setup(figure) {
     const [scene] = elements(figure, ".scene");
@@ -138,7 +160,7 @@
     let items;
     /** @returns {void} */
     function refresh() {
-      button.hidden = reduced.matches;
+      updateControls(figure, button);
       const active =
         visible && !document.hidden && !reduced.matches && !paused && !hovered && !focused;
       if (!items && active) items = timeline(scene);

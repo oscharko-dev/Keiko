@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en" id="top">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Blog · Keiko</title>
+    <meta
+      name="description"
+      content="Practical tutorials and field notes about using Keiko for knowledge work and software development."
+    />
+    <link rel="icon" href="../design-system/assets/keiko-logo.svg" />
+    <script src="theme.js"></script>
+    <link rel="stylesheet" href="../design-system/keiko-fonts.css" />
+    <link rel="stylesheet" href="../design-system/keiko-tokens.css" />
+    <link rel="stylesheet" href="../design-system/keiko-semantic-tokens.css" />
+    <link rel="stylesheet" href="../design-system/surface-tokens.css" />
+    <link rel="stylesheet" href="../design-system/components.css" />
+    <link rel="stylesheet" href="site.css" />
+    <script defer src="../design-system/lift-glyphs.js"></script>
+    <link rel="stylesheet" href="library.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="wrap mast">
+      <a href="index.html#top" class="brand"
+        ><img width="34" height="34" alt="" src="../design-system/assets/keiko-logo.svg" />Keiko</a
+      >
+      <nav aria-label="Product">
+        <a href="index.html#pods">Knowledge Pods</a><a href="index.html#chat">Chat</a
+        ><a href="index.html#coding">Coding</a><a href="index.html#enterprise">Enterprise</a>
+      </nav>
+      <div class="tools">
+        <a href="docs.html">Docs</a><a href="blog.html" aria-current="page">Blog</a>
+        <button id="theme" hidden aria-label="Dark mode" type="button">
+          <span aria-hidden="true" data-licon="sun" data-size="20"></span
+          ><span aria-hidden="true" data-licon="moon" data-size="20"></span>
+        </button>
+        <a class="repository" href="https://github.com/oscharko-dev/Keiko"
+          >GitHub <span aria-hidden="true" data-licon="external" data-size="15"></span
+        ></a>
+      </div>
+    </header>
+
+    <main class="wrap journal" id="main">
+      <header>
+        <p class="label">Keiko blog</p>
+        <h1>Inside the workspace</h1>
+        <p class="lead">Tutorials and field notes about working with your documents and code.</p>
+      </header>
+      <div class="stories">
+        <article>
+          <a href="check-a-citation.html"
+            ><div class="art specimen" aria-hidden="true">
+              <div class="sheet">
+                <span
+                  ><span aria-hidden="true" data-licon="files" data-size="18"></span> Release
+                  guide</span
+                ><i></i><i></i><i></i><b>two approvals</b><i></i><i></i>
+              </div>
+              <div class="ref">
+                <span aria-hidden="true" data-licon="compose" data-size="20"></span>
+                <span>Evidence</span> <b>[1]</b>
+              </div>
+            </div>
+            <span class="label">Tutorial · Knowledge Pods</span>
+            <h2>Can you trace an answer back to the rule?</h2>
+            <p>
+              Build a small Knowledge Pod and check a two-part answer against the original text.
+            </p>
+            <span class="more"
+              >Read tutorial
+              <span aria-hidden="true" data-licon="chevronR" data-size="16"></span></span
+          ></a>
+        </article>
+        <article>
+          <a href="test-a-rule.html"
+            ><div class="art patch" aria-hidden="true">
+              <div>
+                <span
+                  ><span aria-hidden="true" data-licon="branch" data-size="18"></span>
+                  src/release.ts</span
+                ><code>− approvals &gt;= 1</code><code>+ approvals &gt;= 2</code>
+              </div>
+              <span class="test-mark"
+                ><span aria-hidden="true" data-licon="check" data-size="24"></span
+              ></span>
+            </div>
+            <span class="label">Field note · Coding Workbench</span>
+            <h2>A passing test can miss half the policy</h2>
+            <p>
+              Turn a sentence in a release guide into a change you can inspect, then test the case a
+              simple count misses.
+            </p>
+            <span class="more"
+              >Read field note
+              <span aria-hidden="true" data-licon="chevronR" data-size="16"></span></span
+          ></a>
+        </article>
+      </div>
+    </main>
+    <footer class="wrap">
+      <a href="#top" class="brand"
+        ><img width="34" height="34" alt="" src="../design-system/assets/keiko-logo.svg" />Keiko</a
+      ><span>maintainer-curated open source</span>
+      <nav aria-label="Resources">
+        <a href="https://github.com/oscharko-dev/Keiko">GitHub</a><a href="docs.html">Docs</a
+        ><a href="blog.html">Blog</a
+        ><a href="https://github.com/oscharko-dev/Keiko/blob/dev/LICENSE">Apache 2.0 licence</a>
+      </nav>
+    </footer>
+  </body>
+</html>

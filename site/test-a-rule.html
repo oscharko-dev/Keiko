@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en" id="top">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>A passing test can miss half the policy · Keiko</title>
+    <meta
+      name="description"
+      content="Turn a sentence in a release guide into a change you can inspect, then test the case a simple count misses."
+    />
+    <link rel="icon" href="../design-system/assets/keiko-logo.svg" />
+    <script src="theme.js"></script>
+    <link rel="stylesheet" href="../design-system/keiko-fonts.css" />
+    <link rel="stylesheet" href="../design-system/keiko-tokens.css" />
+    <link rel="stylesheet" href="../design-system/keiko-semantic-tokens.css" />
+    <link rel="stylesheet" href="../design-system/surface-tokens.css" />
+    <link rel="stylesheet" href="../design-system/components.css" />
+    <link rel="stylesheet" href="site.css" />
+    <script defer src="../design-system/lift-glyphs.js"></script>
+    <link rel="stylesheet" href="library.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="wrap mast">
+      <a href="index.html#top" class="brand"
+        ><img width="34" height="34" alt="" src="../design-system/assets/keiko-logo.svg" />Keiko</a
+      >
+      <nav aria-label="Product">
+        <a href="index.html#pods">Knowledge Pods</a><a href="index.html#chat">Chat</a
+        ><a href="index.html#coding">Coding</a><a href="index.html#enterprise">Enterprise</a>
+      </nav>
+      <div class="tools">
+        <a href="docs.html">Docs</a><a href="blog.html" aria-current="location">Blog</a>
+        <button id="theme" hidden aria-label="Dark mode" type="button">
+          <span aria-hidden="true" data-licon="sun" data-size="20"></span
+          ><span aria-hidden="true" data-licon="moon" data-size="20"></span>
+        </button>
+        <a class="repository" href="https://github.com/oscharko-dev/Keiko"
+          >GitHub <span aria-hidden="true" data-licon="external" data-size="15"></span
+        ></a>
+      </div>
+    </header>
+
+    <main class="wrap post" id="main">
+      <article class="prose">
+        <a href="blog.html">Keiko blog</a>
+        <p class="label">Field note · Coding Workbench</p>
+        <h1>A passing test can miss half the policy</h1>
+        <div class="art patch" aria-hidden="true">
+          <div>
+            <span
+              ><span aria-hidden="true" data-licon="branch" data-size="18"></span>
+              src/release.ts</span
+            ><code>− approvals &gt;= 1</code><code>+ approvals &gt;= 2</code>
+          </div>
+          <span class="test-mark"
+            ><span aria-hidden="true" data-licon="check" data-size="24"></span
+          ></span>
+        </div>
+        <p>
+          A release guide requires two approvals, including the release owner’s. Changing a
+          threshold from one to two fixes the count. Two reviewers who are neither the owner nor
+          authorised to act in that role can still pass a count-only check.
+        </p>
+        <h2>Find the decision point</h2>
+        <p>
+          Open Coding Workbench, choose a practice repository and check the branch. Start in
+          <strong>Ask for approval</strong>. Ask Keiko to locate the approval check and the tests
+          that exercise it. Review its plan before allowing a change.
+        </p>
+        <h2>Make the failure visible</h2>
+        <p>
+          Write down the expected outcomes first. Give Keiko these examples and ask for the smallest
+          relevant test run.
+        </p>
+        <dl>
+          <dt>One approval, from the owner</dt>
+          <dd>Block the release. A second reviewer is missing.</dd>
+          <dt>Two reviewers, neither the owner</dt>
+          <dd>Block the release. The count alone can’t settle this case.</dd>
+          <dt>The owner and a second reviewer</dt>
+          <dd>Allow the release if the other release requirements are met.</dd>
+        </dl>
+        <h2>Inspect the result</h2>
+        <p>
+          Read the diff. Confirm where reviewer identity is checked, including whether that check
+          already exists elsewhere. Inspect the test command and its output after the last edit. A
+          green check only covers the cases that command ran.
+        </p>
+        <p>
+          Keep the decision to deliver the change separate. When an approval appears, check the
+          exact action and destination before granting it.
+        </p>
+        <aside>
+          <p class="label">Read next</p>
+          <a href="check-a-citation.html"
+            >Can you trace an answer back to the rule?
+            <span aria-hidden="true" data-licon="chevronR" data-size="18"></span
+          ></a>
+        </aside>
+      </article>
+    </main>
+    <footer class="wrap">
+      <a href="#top" class="brand"
+        ><img width="34" height="34" alt="" src="../design-system/assets/keiko-logo.svg" />Keiko</a
+      ><span>maintainer-curated open source</span>
+      <nav aria-label="Resources">
+        <a href="https://github.com/oscharko-dev/Keiko">GitHub</a><a href="docs.html">Docs</a
+        ><a href="blog.html">Blog</a
+        ><a href="https://github.com/oscharko-dev/Keiko/blob/dev/LICENSE">Apache 2.0 licence</a>
+      </nav>
+    </footer>
+  </body>
+</html>

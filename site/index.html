@@ -26,71 +26,302 @@
         ><img width="34" height="34" alt="" src="../design-system/assets/keiko-logo.svg" />Keiko</a
       >
       <nav aria-label="Product">
-        <a href="#chat">Chat</a><a href="#coding">Coding</a><a href="#pods">Knowledge Pods</a
-        ><a href="#gateways">Gateways</a><a href="#enterprise">Enterprise</a>
+        <a href="#pods">Knowledge Pods</a><a href="#chat">Chat</a><a href="#coding">Coding</a
+        ><a href="#enterprise">Enterprise</a>
       </nav>
       <div class="tools">
+        <a href="docs.html">Docs</a><a href="blog.html">Blog</a>
         <button id="theme" hidden aria-label="Dark mode" type="button">
           <span aria-hidden="true" data-licon="sun" data-size="20"></span
           ><span aria-hidden="true" data-licon="moon" data-size="20"></span>
         </button>
-        <a href="https://github.com/oscharko-dev/Keiko"
+        <a class="repository" href="https://github.com/oscharko-dev/Keiko"
           >GitHub <span aria-hidden="true" data-licon="external" data-size="15"></span
         ></a>
       </div>
     </header>
+
     <main id="main">
-      <section class="hero wrap" aria-labelledby="headline">
-        <h1 id="headline">Your work, <em>in context.</em></h1>
-        <p>
-          Keiko is a local-first AI workspace that brings Chat, Coding Workbench and Knowledge Pods
-          together on your computer.
-        </p>
-        <details class="install">
-          <summary class="c-btn c-btn--primary">
-            <span aria-hidden="true" data-licon="terminal" data-size="20"></span> Install with npm
-            <span aria-hidden="true" data-licon="chevron" data-size="16"></span>
-          </summary>
-          <div class="install-box">
-            <p>
-              With Node.js 26.13.1 or later in the 26.x series, run these commands in your terminal.
-            </p>
-            <pre><code>npm install -g @oscharko-dev/keiko
-keiko start</code></pre>
-            <a href="https://github.com/oscharko-dev/Keiko/blob/dev/docs/install-with-npm.md"
-              >Read the installation guide
-              <span aria-hidden="true" data-licon="external" data-size="15"></span
-            ></a>
-          </div>
-        </details>
-        <figure
-          class="demo workspace"
-          aria-label="Chat answers a release question with evidence from page 8."
+      <div class="opening">
+        <svg
+          class="tide"
+          width="1600"
+          height="340"
+          viewBox="0 0 1600 340"
+          fill="none"
+          aria-hidden="true"
+          preserveAspectRatio="none"
         >
-          <div class="scene" aria-hidden="true">
-            <div class="desk">
-              <div class="appbar">
-                <img
-                  width="34"
-                  height="34"
-                  alt=""
-                  src="../design-system/assets/keiko-logo.svg"
-                /><span class="space"></span
-                ><span aria-hidden="true" data-licon="search" data-size="18"></span> 100%
-                <span aria-hidden="true" data-licon="lock" data-size="18"></span
-                ><span aria-hidden="true" data-licon="tile" data-size="18"></span
-                ><span aria-hidden="true" data-licon="split" data-size="18"></span>
+          <path d="M-50 135 C410 370 585 210 864 207 S1350 -35 1650 66" />
+          <path d="M-50 145 C410 366 585 220 864 202 S1350 -21 1650 76" />
+          <path d="M-50 155 C410 362 585 230 864 197 S1350 -7 1650 86" />
+          <path d="M-50 165 C410 358 585 240 864 192 S1350 7 1650 96" />
+          <path d="M-50 175 C410 354 585 250 864 187 S1350 21 1650 106" />
+          <path d="M-50 185 C410 350 585 260 864 182 S1350 35 1650 116" />
+          <path d="M-50 195 C410 346 585 270 864 177 S1350 49 1650 126" />
+          <path d="M-50 205 C410 342 585 280 864 172 S1350 63 1650 136" />
+          <path d="M-50 215 C410 338 585 290 864 167 S1350 77 1650 146" />
+          <path d="M-50 225 C410 334 585 300 864 162 S1350 91 1650 156" />
+          <path d="M-50 235 C410 330 585 310 864 157 S1350 105 1650 166" />
+          <path d="M-50 245 C410 326 585 320 864 152 S1350 119 1650 176" />
+          <path d="M-50 255 C410 322 585 330 864 147 S1350 133 1650 186" />
+          <path d="M-50 265 C410 318 585 340 864 142 S1350 147 1650 196" />
+          <path d="M-50 275 C410 314 585 350 864 137 S1350 161 1650 206" />
+          <path d="M-50 285 C410 310 585 360 864 132 S1350 175 1650 216" />
+        </svg>
+        <section class="hero wrap" aria-labelledby="headline">
+          <div class="claim">
+            <h1 id="headline">Ask your docs.<br /><em>Work on code.</em></h1>
+            <p>
+              Keiko is a local-first AI workspace that brings Chat, Knowledge Pods and Coding
+              Workbench together on your computer.
+            </p>
+            <details class="install">
+              <summary class="c-btn c-btn--primary">
+                <span aria-hidden="true" data-licon="terminal" data-size="20"></span> Install with
+                npm
+                <span aria-hidden="true" data-licon="chevron" data-size="16"></span>
+              </summary>
+              <div class="install-box">
+                <p>
+                  With Node.js 26.13.1 or later in the 26.x series, run these commands in your
+                  terminal.
+                </p>
+                <pre><code>npm install -g @oscharko-dev/keiko
+keiko start</code></pre>
+                <a href="docs.html#install"
+                  >Read the installation guide
+                  <span aria-hidden="true" data-licon="chevronR" data-size="15"></span
+                ></a>
               </div>
-              <div class="rail">
-                <span aria-hidden="true" data-licon="compose" data-size="20"></span
-                ><span aria-hidden="true" data-licon="terminal" data-size="20"></span
-                ><span aria-hidden="true" data-licon="files" data-size="20"></span
-                ><span aria-hidden="true" data-licon="archive" data-size="20"></span
-                ><span aria-hidden="true" data-licon="branch" data-size="20"></span
-                ><span aria-hidden="true" data-licon="database" data-size="20"></span
-                ><span aria-hidden="true" data-licon="settings" data-size="20"></span>
+            </details>
+          </div>
+          <figure
+            class="demo workspace"
+            aria-label="Chat answers a release question with evidence from page 8."
+          >
+            <div class="scene" aria-hidden="true">
+              <div class="desk">
+                <div class="appbar">
+                  <img
+                    width="34"
+                    height="34"
+                    alt=""
+                    src="../design-system/assets/keiko-logo.svg"
+                  /><strong>Keiko</strong><span class="space"></span
+                  ><span aria-hidden="true" data-licon="search" data-size="18"></span> 100%
+                  <span aria-hidden="true" data-licon="lock" data-size="18"></span
+                  ><span aria-hidden="true" data-licon="tile" data-size="18"></span
+                  ><span aria-hidden="true" data-licon="split" data-size="18"></span>
+                </div>
+                <div class="rail">
+                  <span aria-hidden="true" data-licon="compose" data-size="20"></span
+                  ><span aria-hidden="true" data-licon="terminal" data-size="20"></span
+                  ><span aria-hidden="true" data-licon="files" data-size="20"></span
+                  ><span aria-hidden="true" data-licon="archive" data-size="20"></span
+                  ><span aria-hidden="true" data-licon="branch" data-size="20"></span
+                  ><span aria-hidden="true" data-licon="database" data-size="20"></span
+                  ><span aria-hidden="true" data-licon="settings" data-size="20"></span>
+                </div>
+                <div class="canvas">
+                  <div class="pane">
+                    <div class="chrome">
+                      <span aria-hidden="true" data-licon="compose" data-size="18"></span
+                      ><strong>Chat</strong><span class="chat-title">Release planning</span
+                      ><span class="space"></span><span class="zoom">100%</span
+                      ><span aria-hidden="true" data-licon="min" data-size="15"></span
+                      ><span aria-hidden="true" data-licon="max" data-size="15"></span
+                      ><span aria-hidden="true" data-licon="close" data-size="15"></span>
+                    </div>
+                    <div class="sources">
+                      <strong>Sources</strong
+                      ><span class="c-pill"
+                        >Knowledge Pod · Release guides
+                        <span data-licon="chevron" data-size="14"></span
+                      ></span>
+                    </div>
+                    <div class="transcript">
+                      <div class="question" data-show="3">
+                        How many approvals do we need to release?
+                      </div>
+                      <div class="answer" data-show="3.5">
+                        <p data-stream="4,7">
+                          You need two approvals, including the release owner’s. [1]
+                        </p>
+                        <div class="source" data-show="7.2" data-point="8.6">
+                          <span aria-hidden="true" data-licon="chevron" data-size="16"></span>
+                          <strong>Knowledge evidence</strong> 1 citation
+                        </div>
+                        <div class="source-file" data-show="8.7">
+                          <span aria-hidden="true" data-licon="files" data-size="18"></span
+                          ><span><strong>[1] Release guide.pdf · Page&nbsp;8</strong></span>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="c-composer">
+                      <div class="draft">
+                        <span data-stream="0.2,2.7" data-until="3"
+                          >How many approvals do we need to release?</span
+                        ><span data-show="3.1">Ask Keiko…</span>
+                      </div>
+                      <div class="c-composer-bar">
+                        <span aria-hidden="true" data-licon="plus" data-size="18"></span>
+                        <span class="c-pill cmpModelChip"
+                          ><span data-licon="llm" data-size="16"></span
+                          ><span class="cmp-name">Local model</span></span
+                        ><span class="context"
+                          ><span aria-hidden="true" data-licon="gauge" data-size="16"></span>
+                          Skills</span
+                        ><span class="space"></span
+                        ><span aria-hidden="true" data-licon="plug" data-size="18"></span
+                        ><span class="cmp-actions"
+                          ><span aria-hidden="true" data-licon="mic" data-size="18"></span
+                          ><span class="c-composer-send"
+                            ><span aria-hidden="true" data-licon="send" data-size="18"></span></span
+                        ></span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
-              <div class="canvas">
+              <svg class="pointer" viewBox="0 0 24 24" width="23" height="23" aria-hidden="true">
+                <path
+                  d="M3 2 21 14 12 15 8 22 Z"
+                  fill="var(--fg)"
+                  stroke="var(--card)"
+                  stroke-linejoin="round"
+                  stroke-width="1.5"
+                />
+              </svg>
+            </div>
+            <figcaption tabindex="-1">
+              <span>Release planning · From question to citation</span
+              ><button
+                hidden
+                class="c-btn playback"
+                type="button"
+                aria-label="Pause workspace demo"
+              >
+                <span aria-hidden="true" data-licon="pause" data-size="15"></span><span>Pause</span>
+              </button>
+            </figcaption>
+          </figure>
+        </section>
+      </div>
+      <div class="wrap story">
+        <div class="chapter">
+          <p class="label">Inside Keiko</p>
+          <h2>One release decision,<br />from policy to test.</h2>
+          <p>
+            A release guide requires two approvals. The code only checks for one. Here’s how to find
+            the difference and test a change.
+          </p>
+        </div>
+        <div class="pages">
+          <section class="feature" id="pods" aria-labelledby="pods-title">
+            <div class="copy">
+              <p class="label">Knowledge Pods</p>
+              <h2 id="pods-title">Give the answer a source.</h2>
+              <p>
+                Add the release guide and checklist to a Knowledge Pod. The files and index stay on
+                your computer. Remote models can receive text for indexing and answers.
+              </p>
+              <a class="more" href="docs.html#knowledge"
+                >Create your first Pod
+                <span data-licon="chevronR" data-size="16" aria-hidden="true"></span
+              ></a>
+            </div>
+            <figure
+              class="demo indexing"
+              aria-label="Index two files and use the guide to answer a question."
+            >
+              <div class="scene" aria-hidden="true">
+                <div class="pane">
+                  <div class="chrome">
+                    <span aria-hidden="true" data-licon="database" data-size="18"></span
+                    ><strong>Knowledge Pods</strong><span class="space"></span
+                    ><span class="zoom">100%</span
+                    ><span aria-hidden="true" data-licon="min" data-size="15"></span
+                    ><span aria-hidden="true" data-licon="max" data-size="15"></span
+                    ><span aria-hidden="true" data-licon="close" data-size="15"></span>
+                  </div>
+                  <div class="body">
+                    <strong>Release guides</strong>
+                    <div class="file" data-show="1" data-point="2.7">
+                      <span aria-hidden="true" data-licon="files" data-size="18"></span> Release
+                      guide.pdf
+                    </div>
+                    <div class="file" data-show="2">
+                      <span aria-hidden="true" data-licon="files" data-size="18"></span>
+                      Checklist.md
+                    </div>
+                    <div class="track" data-show="2.8"><div data-progress></div></div>
+                    <div class="run-state">
+                      <div class="result" data-show="2.8" data-until="6">
+                        <span aria-hidden="true" data-licon="clock" data-size="18"></span> Indexing
+                        documents…
+                      </div>
+                      <div class="result ok" data-show="6">
+                        <span aria-hidden="true" data-licon="check" data-size="18"></span> Ready · 2
+                        documents
+                      </div>
+                    </div>
+                    <div class="reply" data-show="6.7">
+                      <strong
+                        ><span aria-hidden="true" data-licon="compose" data-size="18"></span>
+                        Chat</strong
+                      >
+                      <p data-stream="7,8.7">Can I publish with one approval?</p>
+                      <p data-stream="9,10.6">No. You need two approvals.</p>
+                      <div class="source-file" data-show="10.7">
+                        <span aria-hidden="true" data-licon="files" data-size="18"></span>Release
+                        guide.pdf · Page&nbsp;8
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <svg class="pointer" viewBox="0 0 24 24" width="23" height="23" aria-hidden="true">
+                  <path
+                    d="M3 2 21 14 12 15 8 22 Z"
+                    fill="var(--fg)"
+                    stroke="var(--card)"
+                    stroke-linejoin="round"
+                    stroke-width="1.5"
+                  />
+                </svg>
+              </div>
+              <figcaption tabindex="-1">
+                <span>Index two files and use the guide to answer a question.</span
+                ><button
+                  hidden
+                  class="c-btn playback"
+                  type="button"
+                  aria-label="Pause indexing demo"
+                >
+                  <span aria-hidden="true" data-licon="pause" data-size="15"></span
+                  ><span>Pause</span>
+                </button>
+              </figcaption>
+            </figure>
+          </section>
+          <section class="feature" id="chat" aria-labelledby="chat-title">
+            <div class="copy">
+              <p class="label">Chat</p>
+              <h2 id="chat-title">Read the exact passage.</h2>
+              <p>
+                Who needs to sign off? Ask Chat, then open the citation to compare the answer with
+                the wording on page eight.
+              </p>
+              <a class="more" href="docs.html#citations"
+                >Check a citation
+                <span data-licon="chevronR" data-size="16" aria-hidden="true"></span
+              ></a>
+            </div>
+            <figure
+              class="demo citations"
+              aria-label="Open the cited page and check the approval rule."
+            >
+              <div class="scene" aria-hidden="true">
                 <div class="pane">
                   <div class="chrome">
                     <span aria-hidden="true" data-licon="compose" data-size="18"></span
@@ -100,58 +331,160 @@ keiko start</code></pre>
                     ><span aria-hidden="true" data-licon="max" data-size="15"></span
                     ><span aria-hidden="true" data-licon="close" data-size="15"></span>
                   </div>
-                  <div class="sources">
-                    <strong>Sources</strong
-                    ><span class="c-pill"
-                      >Knowledge Pod · Release guides
-                      <span data-licon="chevron" data-size="14"></span
-                    ></span>
-                  </div>
-                  <div class="transcript">
-                    <div class="question" data-show="3">
-                      How many approvals do we need to release?
+                  <div class="body">
+                    <div class="question">Who needs to sign off?</div>
+                    <p data-stream="0.4,3.8">The release owner and one other reviewer. [1]</p>
+                    <div class="source" data-show="3.9">
+                      <span aria-hidden="true" data-licon="chevron" data-size="16"></span> Knowledge
+                      evidence &nbsp; · &nbsp; 1 citation
                     </div>
-                    <div class="answer" data-show="3.5">
-                      <p data-stream="4,7">
-                        You need two approvals before publishing. One must come from the release
-                        owner. [1]
+                    <div class="source-file" data-show="5.1" data-point="6.7">
+                      <span aria-hidden="true" data-licon="files" data-size="18"></span> Release
+                      guide.pdf · Page&nbsp;8
+                    </div>
+                    <div class="paper" data-show="6.8">
+                      <small>Release guide &nbsp; / &nbsp; 08</small
+                      ><strong>Publishing a release</strong>
+                      <p>
+                        Collect <mark>two approvals, including the release owner’s,</mark> before
+                        publishing.
                       </p>
-                      <div class="source" data-show="7.2" data-point="8.6">
-                        <span aria-hidden="true" data-licon="chevron" data-size="16"></span>
-                        Knowledge evidence · 1 citation
-                      </div>
-                      <div class="source-file" data-show="8.7">
-                        <span aria-hidden="true" data-licon="files" data-size="18"></span
-                        ><span><strong>[1] Release guide.pdf · Page&nbsp;8</strong></span>
-                      </div>
+                    </div>
+                  </div>
+                </div>
+                <svg class="pointer" viewBox="0 0 24 24" width="23" height="23" aria-hidden="true">
+                  <path
+                    d="M3 2 21 14 12 15 8 22 Z"
+                    fill="var(--fg)"
+                    stroke="var(--card)"
+                    stroke-linejoin="round"
+                    stroke-width="1.5"
+                  />
+                </svg>
+              </div>
+              <figcaption tabindex="-1">
+                <span>Open the cited page and check the approval rule.</span
+                ><button
+                  hidden
+                  class="c-btn playback"
+                  type="button"
+                  aria-label="Pause citations demo"
+                >
+                  <span aria-hidden="true" data-licon="pause" data-size="15"></span
+                  ><span>Pause</span>
+                </button>
+              </figcaption>
+            </figure>
+          </section>
+        </div>
+        <section class="handoff" aria-labelledby="turn">
+          <div class="handoff-frame">
+            <p class="label">From Chat to Coding Workbench</p>
+            <h2 id="turn">Turn the evidence into a task.</h2>
+            <p>
+              Start with the number of approvals. Give Keiko a specific task in your repository.
+            </p>
+            <div class="trail">
+              <div class="excerpt">
+                <span><span data-licon="files" data-size="19"></span> Release guide.pdf · 8</span>
+                <p>
+                  Collect <mark>two approvals</mark>, including the release owner’s, before
+                  publishing.
+                </p>
+              </div>
+              <svg viewBox="0 0 220 130" width="220" height="130" fill="none" aria-hidden="true">
+                <path d="M7 65H57C117 65 96 14 150 14H211 M57 65C117 65 96 116 150 116H211" />
+                <path
+                  d="M7 65H57C117 65 96 14 150 14H211 M57 65C117 65 96 116 150 116H211"
+                  pathLength="1"
+                  class="trace"
+                />
+                <circle cx="7" cy="65" r="5" />
+                <circle cx="211" cy="14" r="5" />
+                <circle cx="211" cy="116" r="5" />
+              </svg>
+              <div class="instruction">
+                <span><span data-licon="terminal" data-size="19"></span> Your instruction</span>
+                <p>Require <mark>two approvals</mark>.</p>
+                <p>Run the test.</p>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section class="feature" id="coding" aria-labelledby="coding-title">
+          <div class="copy">
+            <p class="label">Coding Workbench</p>
+            <h2 id="coding-title">Test the approval count.</h2>
+            <p>
+              Follow the plan, inspect the diff and check which test ran. This one covers the count.
+              The release owner’s approval needs a separate test.
+            </p>
+            <a class="more" href="test-a-rule.html"
+              >See what the test missed
+              <span data-licon="chevronR" data-size="16" aria-hidden="true"></span
+            ></a>
+          </div>
+          <figure
+            class="demo workbench"
+            aria-label="The count test passes with a minimum of two approvals."
+          >
+            <div class="scene" aria-hidden="true">
+              <div class="pane">
+                <div class="chrome">
+                  <span aria-hidden="true" data-licon="terminal" data-size="18"></span
+                  ><strong>Coding Workbench</strong><span class="space"></span
+                  ><span class="zoom">100%</span
+                  ><span aria-hidden="true" data-licon="min" data-size="15"></span
+                  ><span aria-hidden="true" data-licon="max" data-size="15"></span
+                  ><span aria-hidden="true" data-licon="close" data-size="15"></span>
+                </div>
+                <div class="body">
+                  <div class="path">
+                    <span aria-hidden="true" data-licon="folder" data-size="18"></span> Release
+                    tools
+                    <span aria-hidden="true" data-licon="branch" data-size="18"></span>
+                    fix/approvals
+                  </div>
+                  <div class="question" data-show="2.8">Require two approvals. Run the test.</div>
+                  <p data-stream="3.1,5.1">
+                    I’ll raise the minimum to two, then run the count test.
+                  </p>
+                  <div class="diff" data-show="5.6" data-point="6.1">
+                    <div class="path">
+                      <span aria-hidden="true" data-licon="chevron" data-size="16"></span> Edit ·
+                      src/release.ts
+                    </div>
+                    <code data-show="6.1">− return approvals &gt;= 1;</code
+                    ><code data-show="6.8">+ return approvals &gt;= 2;</code>
+                  </div>
+                  <div class="command" data-show="7.8">
+                    <span aria-hidden="true" data-licon="terminal" data-size="18"></span
+                    ><code>npm test -- release</code>
+                  </div>
+                  <div class="run-state">
+                    <div class="result" data-show="8" data-until="9.8">
+                      <span aria-hidden="true" data-licon="clock" data-size="18"></span> Running
+                      test…
+                    </div>
+                    <div class="result ok" data-show="9.9">
+                      <span aria-hidden="true" data-licon="check" data-size="18"></span> 1 test
+                      passed
                     </div>
                   </div>
                   <div class="c-composer">
                     <div class="draft">
-                      <span data-stream="0.2,2.7" data-until="3"
-                        >How many approvals do we need to release?</span
-                      ><span data-show="3.1">Ask Keiko…</span>
+                      <span data-stream="0.2,2.6" data-until="2.8"
+                        >Require two approvals. Run the test.</span
+                      ><span data-show="3">Describe the next task…</span>
                     </div>
                     <div class="c-composer-bar">
                       <span aria-hidden="true" data-licon="plus" data-size="18"></span>
                       <span class="c-pill cmpModelChip"
-                        ><svg
-                          class="ico"
-                          aria-hidden="true"
-                          width="14"
-                          height="14"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.6"
-                          stroke-linejoin="round"
-                        >
-                          <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
-                          <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                        ><span data-licon="llm" data-size="16"></span
                         ><span class="cmp-name">Local model</span></span
                       ><span class="context"
-                        ><span aria-hidden="true" data-licon="gauge" data-size="16"></span>
-                        Skills</span
+                        ><span aria-hidden="true" data-licon="shield" data-size="16"></span>
+                        Supervised workspace</span
                       ><span class="space"></span
                       ><span aria-hidden="true" data-licon="plug" data-size="18"></span
                       ><span class="cmp-actions"
@@ -163,366 +496,196 @@ keiko start</code></pre>
                   </div>
                 </div>
               </div>
+              <svg class="pointer" viewBox="0 0 24 24" width="23" height="23" aria-hidden="true">
+                <path
+                  d="M3 2 21 14 12 15 8 22 Z"
+                  fill="var(--fg)"
+                  stroke="var(--card)"
+                  stroke-linejoin="round"
+                  stroke-width="1.5"
+                />
+              </svg>
             </div>
-            <svg class="pointer" viewBox="0 0 24 24" width="23" height="23" aria-hidden="true">
-              <path
-                d="M3 2 21 14 12 15 8 22 Z"
-                fill="var(--fg)"
-                stroke="var(--card)"
-                stroke-linejoin="round"
-                stroke-width="1.5"
-              />
-            </svg>
+            <figcaption tabindex="-1">
+              <span>The count test passes with a minimum of two approvals.</span
+              ><button
+                hidden
+                class="c-btn playback"
+                type="button"
+                aria-label="Pause workbench demo"
+              >
+                <span aria-hidden="true" data-licon="pause" data-size="15"></span><span>Pause</span>
+              </button>
+            </figcaption>
+          </figure>
+        </section>
+      </div>
+      <div class="enterprise">
+        <div class="wrap">
+          <div class="chapter">
+            <p class="label">Deployment</p>
+            <h2>Your infrastructure.<br />Your permissions.</h2>
+            <p>
+              The registry supplies the software. A model connection handles requests. You choose
+              which actions Keiko can take in a workspace.
+            </p>
           </div>
-          <figcaption>
-            <span>Chat answers a release question with evidence from page 8.</span
-            ><button hidden class="c-btn playback" type="button" aria-label="Pause workspace demo">
-              <span aria-hidden="true" data-licon="pause" data-size="15"></span><span>Pause</span>
-            </button>
-          </figcaption>
-        </figure>
-      </section>
-      <section class="feature wrap" id="chat" aria-labelledby="chat-title">
-        <div class="copy">
-          <p class="label">Chat</p>
-          <h2 id="chat-title">See where the answer came from.</h2>
-          <p>
-            Choose a Knowledge Pod for your question. Open the evidence beneath the answer to check
-            the passage in its original context.
-          </p>
-        </div>
-        <figure
-          class="demo citations"
-          aria-label="Open the cited page and check the approval rule."
-        >
-          <div class="scene" aria-hidden="true">
-            <div class="pane">
-              <div class="chrome">
-                <span aria-hidden="true" data-licon="compose" data-size="18"></span
-                ><strong>Chat</strong><span class="chat-title">Release planning</span
-                ><span class="space"></span><span class="zoom">100%</span
-                ><span aria-hidden="true" data-licon="min" data-size="15"></span
-                ><span aria-hidden="true" data-licon="max" data-size="15"></span
-                ><span aria-hidden="true" data-licon="close" data-size="15"></span>
+          <div class="pages">
+            <section class="feature" id="gateways" aria-labelledby="gateways-title">
+              <div class="copy">
+                <p class="label">Gateways and proxies</p>
+                <h2 id="gateways-title">Install on your network.</h2>
+                <p>
+                  Point npm at an approved registry, such as a Nexus proxy. Install and update from
+                  that source. Configure your organisation’s model gateway separately.
+                </p>
+                <a class="more" href="docs.html#network"
+                  >Set up a registry
+                  <span data-licon="chevronR" data-size="16" aria-hidden="true"></span
+                ></a>
               </div>
-              <div class="body">
-                <div class="question">Who needs to sign off?</div>
-                <p data-stream="0.4,3.8">The release owner and one other reviewer. [1]</p>
-                <div class="source" data-show="3.9">
-                  <span aria-hidden="true" data-licon="chevron" data-size="16"></span> Knowledge
-                  evidence &nbsp; · &nbsp; 1 citation
-                </div>
-                <div class="source-file" data-show="5.1" data-point="6.7">
-                  <span aria-hidden="true" data-licon="files" data-size="18"></span> Release
-                  guide.pdf · Page&nbsp;8
-                </div>
-                <div class="paper" data-show="6.8">
-                  <small>Release guide &nbsp; / &nbsp; 08</small
-                  ><strong>Publishing a release</strong>
-                  <p>
-                    Collect <mark>two approvals, including the release owner’s,</mark> before
-                    publishing.
-                  </p>
-                </div>
-              </div>
-            </div>
-            <svg class="pointer" viewBox="0 0 24 24" width="23" height="23" aria-hidden="true">
-              <path
-                d="M3 2 21 14 12 15 8 22 Z"
-                fill="var(--fg)"
-                stroke="var(--card)"
-                stroke-linejoin="round"
-                stroke-width="1.5"
-              />
-            </svg>
-          </div>
-          <figcaption>
-            <span>Open the cited page and check the approval rule.</span
-            ><button hidden class="c-btn playback" type="button" aria-label="Pause citations demo">
-              <span aria-hidden="true" data-licon="pause" data-size="15"></span><span>Pause</span>
-            </button>
-          </figcaption>
-        </figure>
-      </section>
-      <section class="feature wrap" id="coding" aria-labelledby="coding-title">
-        <div class="copy">
-          <p class="label">Coding Workbench</p>
-          <h2 id="coding-title">Follow a change from plan to test.</h2>
-          <p>
-            Give Keiko a task in your repository. Review the plan, inspect the diff and see the
-            result of each check. Choose when Keiko needs your approval.
-          </p>
-        </div>
-        <figure class="demo workbench" aria-label="A change to the approval rule passes its test.">
-          <div class="scene" aria-hidden="true">
-            <div class="pane">
-              <div class="chrome">
-                <span aria-hidden="true" data-licon="terminal" data-size="18"></span
-                ><strong>Coding Workbench</strong><span class="space"></span
-                ><span class="zoom">100%</span
-                ><span aria-hidden="true" data-licon="min" data-size="15"></span
-                ><span aria-hidden="true" data-licon="max" data-size="15"></span
-                ><span aria-hidden="true" data-licon="close" data-size="15"></span>
-              </div>
-              <div class="body">
-                <div class="path">
-                  <span aria-hidden="true" data-licon="folder" data-size="18"></span> Release tools
-                  <span aria-hidden="true" data-licon="branch" data-size="18"></span> fix/approvals
-                </div>
-                <div class="question" data-show="2.8">Require two approvals. Run the test.</div>
-                <p data-stream="3.1,5.1">I’ll update the approval rule, then run its unit test.</p>
-                <div class="diff" data-show="5.6" data-point="6.1">
-                  <div class="path">
-                    <span aria-hidden="true" data-licon="chevron" data-size="16"></span> Edit ·
-                    src/release.ts
-                  </div>
-                  <code data-show="6.1">− return approvals &gt;= 1;</code
-                  ><code data-show="6.8">+ return approvals &gt;= 2;</code>
-                </div>
-                <div class="command" data-show="7.8">
-                  <span aria-hidden="true" data-licon="terminal" data-size="18"></span
-                  ><code>npm test -- release</code>
-                </div>
-                <div class="result" data-show="8" data-until="9.8">
-                  <span aria-hidden="true" data-licon="clock" data-size="18"></span> Running test…
-                </div>
-                <div class="result ok" data-show="9.9">
-                  <span aria-hidden="true" data-licon="check" data-size="18"></span> 1 test passed
-                </div>
-                <div class="c-composer">
-                  <div class="draft">
-                    <span data-stream="0.2,2.6" data-until="2.8"
-                      >Require two approvals. Run the test.</span
-                    ><span data-show="3">Describe the next task…</span>
-                  </div>
-                  <div class="c-composer-bar">
-                    <span aria-hidden="true" data-licon="plus" data-size="18"></span>
-                    <span class="c-pill cmpModelChip"
-                      ><svg
-                        class="ico"
-                        aria-hidden="true"
-                        width="14"
-                        height="14"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.6"
-                        stroke-linejoin="round"
-                      >
-                        <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
-                        <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
-                      ><span class="cmp-name">Local model</span></span
-                    ><span class="context"
-                      ><span aria-hidden="true" data-licon="shield" data-size="16"></span>
-                      Supervised workspace</span
-                    ><span class="space"></span
-                    ><span aria-hidden="true" data-licon="plug" data-size="18"></span
-                    ><span class="cmp-actions"
-                      ><span aria-hidden="true" data-licon="mic" data-size="18"></span
-                      ><span class="c-composer-send"
-                        ><span aria-hidden="true" data-licon="send" data-size="18"></span></span
-                    ></span>
+              <figure
+                class="demo updates"
+                aria-label="Install and update Keiko through your npm registry."
+              >
+                <div class="scene" aria-hidden="true">
+                  <div class="pane">
+                    <div class="chrome">
+                      <span aria-hidden="true" data-licon="terminal" data-size="18"></span
+                      ><strong>Terminal</strong><span class="space"></span
+                      ><span class="zoom">100%</span
+                      ><span aria-hidden="true" data-licon="min" data-size="15"></span
+                      ><span aria-hidden="true" data-licon="max" data-size="15"></span
+                      ><span aria-hidden="true" data-licon="close" data-size="15"></span>
+                    </div>
+                    <div class="body terminal">
+                      <small>npm registry · Corporate Nexus proxy</small>
+                      <code data-stream="0.2,3">$ npm install -g @oscharko-dev/keiko</code>
+                      <code data-stream="3.4,4.2">$ keiko start</code>
+                      <small data-show="4.8">Later · New release available in Nexus</small>
+                      <code data-stream="5,6.1">$ keiko stop</code>
+                      <code data-stream="6.8,10">$ npm install -g @oscharko-dev/keiko@latest</code>
+                      <code data-stream="10.6,11.8">$ keiko start</code>
+                    </div>
                   </div>
                 </div>
-              </div>
-            </div>
-            <svg class="pointer" viewBox="0 0 24 24" width="23" height="23" aria-hidden="true">
-              <path
-                d="M3 2 21 14 12 15 8 22 Z"
-                fill="var(--fg)"
-                stroke="var(--card)"
-                stroke-linejoin="round"
-                stroke-width="1.5"
-              />
-            </svg>
-          </div>
-          <figcaption>
-            <span>A change to the approval rule passes its test.</span
-            ><button hidden class="c-btn playback" type="button" aria-label="Pause workbench demo">
-              <span aria-hidden="true" data-licon="pause" data-size="15"></span><span>Pause</span>
-            </button>
-          </figcaption>
-        </figure>
-      </section>
-      <section class="feature wrap" id="pods" aria-labelledby="pods-title">
-        <div class="copy">
-          <p class="label">Knowledge Pods</p>
-          <h2 id="pods-title">Keep your sources close.</h2>
-          <p>
-            Group local documents into a Pod and index them on your computer. Your files and index
-            stay local. When you use a remote model, relevant passages can go to that provider.
-          </p>
-        </div>
-        <figure
-          class="demo indexing"
-          aria-label="Index two files and use the guide to answer a question."
-        >
-          <div class="scene" aria-hidden="true">
-            <div class="pane">
-              <div class="chrome">
-                <span aria-hidden="true" data-licon="database" data-size="18"></span
-                ><strong>Knowledge Pods</strong><span class="space"></span
-                ><span class="zoom">100%</span
-                ><span aria-hidden="true" data-licon="min" data-size="15"></span
-                ><span aria-hidden="true" data-licon="max" data-size="15"></span
-                ><span aria-hidden="true" data-licon="close" data-size="15"></span>
-              </div>
-              <div class="body">
-                <strong>Release guides</strong>
-                <div class="file" data-show="1" data-point="2.7">
-                  <span aria-hidden="true" data-licon="files" data-size="18"></span> Release
-                  guide.pdf
-                </div>
-                <div class="file" data-show="2">
-                  <span aria-hidden="true" data-licon="files" data-size="18"></span> Checklist.md
-                </div>
-                <div class="track" data-show="2.8"><div data-progress></div></div>
-                <div class="result" data-show="2.8" data-until="6">
-                  <span aria-hidden="true" data-licon="clock" data-size="18"></span> Indexing
-                  documents…
-                </div>
-                <div class="result ok" data-show="6">
-                  <span aria-hidden="true" data-licon="check" data-size="18"></span> Ready · 2
-                  documents
-                </div>
-                <div class="reply" data-show="6.7">
-                  <strong
-                    ><span aria-hidden="true" data-licon="compose" data-size="18"></span>
-                    Chat</strong
+                <figcaption tabindex="-1">
+                  <span>Install and update Keiko through your npm registry.</span
+                  ><button
+                    hidden
+                    class="c-btn playback"
+                    type="button"
+                    aria-label="Pause updates demo"
                   >
-                  <p data-stream="7,8.7">Can I publish with one approval?</p>
-                  <p data-stream="9,10.6">No. You need two approvals.</p>
-                  <div class="source-file" data-show="10.7">
-                    <span aria-hidden="true" data-licon="files" data-size="18"></span>Release
-                    guide.pdf · Page&nbsp;8
+                    <span aria-hidden="true" data-licon="pause" data-size="15"></span
+                    ><span>Pause</span>
+                  </button>
+                </figcaption>
+              </figure>
+            </section>
+            <section class="feature" id="enterprise" aria-labelledby="enterprise-title">
+              <div class="copy">
+                <p class="label">Enterprise</p>
+                <h2 id="enterprise-title">Decide what can run.</h2>
+                <p>
+                  Choose a local model or a company gateway on Windows or macOS. Review a proposed
+                  push before approving it once. The Activity Log records operations with sensitive
+                  details redacted.
+                </p>
+                <a class="more" href="docs.html#permissions"
+                  >Understand approvals
+                  <span data-licon="chevronR" data-size="16" aria-hidden="true"></span
+                ></a>
+              </div>
+              <figure class="demo approval" aria-label="Approve one push to the reviewed branch.">
+                <div class="scene" aria-hidden="true">
+                  <div class="pane">
+                    <div class="chrome">
+                      <span aria-hidden="true" data-licon="terminal" data-size="18"></span
+                      ><strong>Coding Workbench</strong><span class="space"></span
+                      ><span class="zoom">100%</span
+                      ><span aria-hidden="true" data-licon="min" data-size="15"></span
+                      ><span aria-hidden="true" data-licon="max" data-size="15"></span
+                      ><span aria-hidden="true" data-licon="close" data-size="15"></span>
+                    </div>
+                    <div class="body">
+                      <div class="path">
+                        <span aria-hidden="true" data-licon="shield" data-size="18"></span> Ask for
+                        approval
+                      </div>
+                      <p data-stream="0.2,2.7">Push the count change to fix/approvals.</p>
+                      <div class="request" data-show="3">
+                        <strong
+                          ><span aria-hidden="true" data-licon="permission" data-size="18"></span>
+                          Push · Approval required</strong
+                        >
+                        <p>High risk · Check the commit and destination before you approve.</p>
+                        <div class="file">
+                          <span aria-hidden="true" data-licon="branch" data-size="18"></span>
+                          Release tools · fix/approvals · c8d42af
+                        </div>
+                        <div class="choices">
+                          <span class="c-btn c-btn--primary" data-point="8">Approve once</span
+                          ><span class="c-btn">Deny</span>
+                        </div>
+                      </div>
+                      <div class="result ok" data-show="8.2">
+                        <span aria-hidden="true" data-licon="check" data-size="18"></span> Approved
+                        for this action
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
-            </div>
-            <svg class="pointer" viewBox="0 0 24 24" width="23" height="23" aria-hidden="true">
-              <path
-                d="M3 2 21 14 12 15 8 22 Z"
-                fill="var(--fg)"
-                stroke="var(--card)"
-                stroke-linejoin="round"
-                stroke-width="1.5"
-              />
-            </svg>
-          </div>
-          <figcaption>
-            <span>Index two files and use the guide to answer a question.</span
-            ><button hidden class="c-btn playback" type="button" aria-label="Pause indexing demo">
-              <span aria-hidden="true" data-licon="pause" data-size="15"></span><span>Pause</span>
-            </button>
-          </figcaption>
-        </figure>
-      </section>
-      <section class="feature wrap" id="gateways" aria-labelledby="gateways-title">
-        <div class="copy">
-          <p class="label">Gateways and proxies</p>
-          <h2 id="gateways-title">Use your approved network routes.</h2>
-          <p>
-            Use your organisation’s model gateway. For installation and updates, npm can use your
-            corporate proxy or a Nexus repository. When your registry offers a new version, install
-            it from the same source.
-          </p>
-        </div>
-        <figure
-          class="demo updates"
-          aria-label="Install and update Keiko through your npm registry."
-        >
-          <div class="scene" aria-hidden="true">
-            <div class="pane">
-              <div class="chrome">
-                <span aria-hidden="true" data-licon="terminal" data-size="18"></span
-                ><strong>Terminal</strong><span class="space"></span><span class="zoom">100%</span
-                ><span aria-hidden="true" data-licon="min" data-size="15"></span
-                ><span aria-hidden="true" data-licon="max" data-size="15"></span
-                ><span aria-hidden="true" data-licon="close" data-size="15"></span>
-              </div>
-              <div class="body terminal">
-                <small>npm registry · Corporate Nexus proxy</small>
-                <code data-stream="0.2,3">$ npm install -g @oscharko-dev/keiko</code>
-                <code data-stream="3.4,4.2">$ keiko start</code>
-                <small data-show="4.8">Later · New release available in Nexus</small>
-                <code data-stream="5,6.1">$ keiko stop</code>
-                <code data-stream="6.8,10">$ npm install -g @oscharko-dev/keiko@latest</code>
-                <code data-stream="10.6,11.8">$ keiko start</code>
-              </div>
-            </div>
-          </div>
-          <figcaption>
-            <span>Install and update Keiko through your npm registry.</span
-            ><button hidden class="c-btn playback" type="button" aria-label="Pause updates demo">
-              <span aria-hidden="true" data-licon="pause" data-size="15"></span><span>Pause</span>
-            </button>
-          </figcaption>
-        </figure>
-      </section>
-      <section class="feature wrap" id="enterprise" aria-labelledby="enterprise-title">
-        <div class="copy">
-          <p class="label">Enterprise</p>
-          <h2 id="enterprise-title">Set the limits of a task.</h2>
-          <p>
-            Run local models on Windows and macOS. In Ask for approval mode, review a proposed
-            workspace edit before it runs. The Activity Log records operations with sensitive
-            details redacted.
-          </p>
-        </div>
-        <figure class="demo approval" aria-label="Review a proposed edit and approve it once.">
-          <div class="scene" aria-hidden="true">
-            <div class="pane">
-              <div class="chrome">
-                <span aria-hidden="true" data-licon="terminal" data-size="18"></span
-                ><strong>Coding Workbench</strong><span class="space"></span
-                ><span class="zoom">100%</span
-                ><span aria-hidden="true" data-licon="min" data-size="15"></span
-                ><span aria-hidden="true" data-licon="max" data-size="15"></span
-                ><span aria-hidden="true" data-licon="close" data-size="15"></span>
-              </div>
-              <div class="body">
-                <div class="path">
-                  <span aria-hidden="true" data-licon="shield" data-size="18"></span> Ask for
-                  approval
-                </div>
-                <p data-stream="0.2,2.7">Update the release checklist.</p>
-                <div class="request" data-show="3">
-                  <strong
-                    ><span aria-hidden="true" data-licon="permission" data-size="18"></span>
-                    Approval required</strong
+                  <svg
+                    class="pointer"
+                    viewBox="0 0 24 24"
+                    width="23"
+                    height="23"
+                    aria-hidden="true"
                   >
-                  <p>Allow this workspace edit?</p>
-                  <div class="file">
-                    <span aria-hidden="true" data-licon="files" data-size="18"></span> Checklist.md
-                  </div>
-                  <div class="choices">
-                    <span class="c-btn c-btn--primary" data-point="8">Approve once</span
-                    ><span class="c-btn">Deny</span>
-                  </div>
+                    <path
+                      d="M3 2 21 14 12 15 8 22 Z"
+                      fill="var(--fg)"
+                      stroke="var(--card)"
+                      stroke-linejoin="round"
+                      stroke-width="1.5"
+                    />
+                  </svg>
                 </div>
-                <div class="result ok" data-show="8.2">
-                  <span aria-hidden="true" data-licon="check" data-size="18"></span> Approved for
-                  this action
-                </div>
-              </div>
-            </div>
-            <svg class="pointer" viewBox="0 0 24 24" width="23" height="23" aria-hidden="true">
-              <path
-                d="M3 2 21 14 12 15 8 22 Z"
-                fill="var(--fg)"
-                stroke="var(--card)"
-                stroke-linejoin="round"
-                stroke-width="1.5"
-              />
-            </svg>
+                <figcaption tabindex="-1">
+                  <span>Approve one push to the reviewed branch.</span
+                  ><button
+                    hidden
+                    class="c-btn playback"
+                    type="button"
+                    aria-label="Pause approval demo"
+                  >
+                    <span aria-hidden="true" data-licon="pause" data-size="15"></span
+                    ><span>Pause</span>
+                  </button>
+                </figcaption>
+              </figure>
+            </section>
           </div>
-          <figcaption>
-            <span>Review a proposed edit and approve it once.</span
-            ><button hidden class="c-btn playback" type="button" aria-label="Pause approval demo">
-              <span aria-hidden="true" data-licon="pause" data-size="15"></span><span>Pause</span>
-            </button>
-          </figcaption>
-        </figure>
+        </div>
+      </div>
+      <section class="wrap reading" aria-labelledby="learn">
+        <h2 id="learn">Learn with Keiko</h2>
+        <div class="paths">
+          <a href="docs.html"
+            ><span class="label">Documentation</span><strong>Set up a workspace</strong
+            ><span>Install Keiko, connect a model and ask a question.</span
+            ><span class="more"
+              >Read the guide
+              <span data-licon="chevronR" data-size="16" aria-hidden="true"></span></span
+          ></a>
+          <a href="blog.html"
+            ><span class="label">Keiko blog</span><strong>Follow a worked example</strong
+            ><span>Learn how to check a citation and test a release rule.</span
+            ><span class="more"
+              >Explore the blog
+              <span data-licon="chevronR" data-size="16" aria-hidden="true"></span></span
+          ></a>
+        </div>
       </section>
     </main>
     <footer class="wrap">
@@ -530,8 +693,8 @@ keiko start</code></pre>
         ><img width="34" height="34" alt="" src="../design-system/assets/keiko-logo.svg" />Keiko</a
       ><span>maintainer-curated open source</span>
       <nav aria-label="Resources">
-        <a href="https://github.com/oscharko-dev/Keiko">GitHub</a
-        ><a href="https://github.com/oscharko-dev/Keiko/tree/dev/docs">Docs</a
+        <a href="https://github.com/oscharko-dev/Keiko">GitHub</a><a href="docs.html">Docs</a
+        ><a href="blog.html">Blog</a
         ><a href="https://github.com/oscharko-dev/Keiko/blob/dev/LICENSE">Apache 2.0 licence</a>
       </nav>
     </footer>
