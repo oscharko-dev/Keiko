@@ -99,7 +99,8 @@ function seedIndexedDocument(
     });
   store._internal.db
     .prepare(
-      "INSERT INTO vectors (id, capsule_id, source_id, document_id, chunk_id, embedding, embedding_model_provider, embedding_model_id, vector_dimensions, vector_metric, storage_reference, created_at) VALUES (:id, :c, :s, :d, :ch, :emb, 'openai', 'text-embedding-3-small', 1536, 'cosine', :r, 1)",
+      // The vector carries its pod's own model: the schema refuses any other (#4821).
+      "INSERT INTO vectors (id, capsule_id, source_id, document_id, chunk_id, embedding, embedding_model_provider, embedding_model_id, vector_dimensions, vector_metric, storage_reference, created_at) SELECT :id, :c, :s, :d, :ch, :emb, embedding_model_provider, embedding_model_id, vector_dimensions, 'cosine', :r, 1 FROM capsules WHERE id = :c",
     )
     .run({
       id: `vec-${suffix}`,

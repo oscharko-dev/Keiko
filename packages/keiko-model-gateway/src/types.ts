@@ -253,6 +253,10 @@ export interface GroundedAnswersConfig {
 // "on"; only an explicit "off" opts out.
 export type GatewayFeatureSwitch = "on" | "off";
 
+export interface RetrievalModelsConfig {
+  readonly embeddingModelId: string;
+}
+
 export interface GatewayConfig {
   /** File-owned exact connector targets; setup requests cannot create or widen this block. */
   readonly atlassian?: AtlassianNetworkConfig;
@@ -275,6 +279,9 @@ export interface GatewayConfig {
   readonly capabilities?: readonly ModelCapability[] | undefined;
   readonly grounding?: Partial<GroundingLimits> | undefined;
   readonly reranker?: RerankerConfig | undefined;
+  // The ONE central embedding model of Knowledge Pods (#4821). Absent keeps the deterministic
+  // choice: the cheapest configured embedding provider first.
+  readonly retrieval?: RetrievalModelsConfig | undefined;
   readonly egress?: OutboundHttpEgressConfig | undefined;
   readonly figma?: FigmaConnectorConfig | undefined;
   readonly branding?: GatewayBrandingConfig | undefined;

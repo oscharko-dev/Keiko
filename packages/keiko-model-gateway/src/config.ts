@@ -56,6 +56,7 @@ import type {
   RealtimeAuthMode,
   RerankApiDialect,
   RerankerConfig,
+  RetrievalModelsConfig,
   ToolCallingVerification,
   VoicePersona,
   VoicePersonaVoice,
@@ -2089,6 +2090,24 @@ function parseRerankerConfig(
   return config;
 }
 
+// The central embedding model must name a configured provider; a dangling id would silently fall
+// back to another model and re-point every pod, so it fails the configuration instead (#4821).
+function parseRetrievalModelsConfig(
+  raw: Record<string, unknown>,
+  providers: readonly ModelProviderConfig[],
+): { readonly retrieval?: RetrievalModelsConfig } {
+  if (raw.retrieval === undefined) return {};
+  if (!isRecord(raw.retrieval)) throw new ConfigInvalidError("retrieval must be an object");
+  const embeddingModelId = requireNonEmptyString(
+    raw.retrieval.embeddingModelId,
+    "retrieval.embeddingModelId",
+  );
+  if (!providers.some((provider) => provider.modelId === embeddingModelId)) {
+    throw new ConfigInvalidError("retrieval.embeddingModelId must name a configured provider");
+  }
+  return { retrieval: { embeddingModelId } };
+}
+
 function providerOriginMarks(
   raw: Record<string, unknown>,
   path: string,
@@ -2448,6 +2467,7 @@ function buildGatewayConfig(
     ...(capabilities.length === 0 ? {} : { capabilities }),
     ...(grounding !== undefined ? { grounding } : {}),
     ...(reranker !== undefined ? { reranker } : {}),
+    ...parseRetrievalModelsConfig(raw, providers),
     ...(egress !== undefined ? { egress } : {}),
     ...(figma !== undefined ? { figma } : {}),
     ...(branding !== undefined ? { branding } : {}),

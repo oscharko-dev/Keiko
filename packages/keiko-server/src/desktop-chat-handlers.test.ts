@@ -3349,7 +3349,11 @@ describe("desktop chat routes", () => {
     expect(recalled?.status).toBe(acceptedMemory?.status);
     expect(recalled?.capturedAt).toBe(acceptedMemory?.provenance.capturedAt);
     expect(recallBody.messages[1]?.content).toBe("Paul");
-    expect(seenRequests[2]?.messages.at(-1)?.content).toContain("My name is Paul");
+    // The background learner may call the model before or after this turn, so select by question.
+    const recallRequest = seenRequests.find((request) =>
+      request.messages.at(-1)?.content.includes("What is my name?"),
+    );
+    expect(recallRequest?.messages.at(-1)?.content).toContain("My name is Paul");
     memoryVault.close();
   });
 
