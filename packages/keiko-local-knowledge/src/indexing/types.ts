@@ -313,6 +313,9 @@ export interface EmbedBatchOptions {
   // Absent writes the live `vectors` table; a central embedding-model migration writes its target
   // vectors into `vectors_shadow`, which retrieval never reads (#4821).
   readonly vectorTable?: VectorTable;
+  // Asked inside the write transaction: false skips the vector, because the chunk's text changed
+  // while its embedding was requested (#4888). Absent persists every successful outcome.
+  readonly isCurrent?: (chunk: ChunkToEmbed) => boolean;
 }
 
 export interface EmbedBatchResult {

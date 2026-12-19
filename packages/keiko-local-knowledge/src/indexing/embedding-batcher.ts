@@ -904,7 +904,7 @@ function persistOutcomes(
   db.exec("BEGIN");
   try {
     for (const out of outcomes) {
-      if (!out.ok) continue;
+      if (!out.ok || options.isCurrent?.(out.chunk) === false) continue;
       const observed = identityFromAdapter(pinnedIdentity, out.success);
       const row = {
         id: `vec:${String(out.chunk.id)}` as VectorRecord["id"],

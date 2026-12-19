@@ -560,6 +560,41 @@ describe("central embedding-model migration (#4821)", () => {
     expect(cutOverEmbeddingMigration(store)).toEqual({ ok: false, reason: "pods-not-ready" });
   });
 
+  it("never keeps a vector of text that changed while its embedding was requested", async () => {
+    const store = await twoPodStore();
+    startEmbeddingMigration(store, TARGET, [
+      { capsuleId: POD_A, choice: "reindex" },
+      { capsuleId: POD_B, choice: "leave" },
+    ]);
+    const { db, contentCipher } = store._internal;
+    const chunk = db
+      .prepare("SELECT id FROM chunks WHERE capsule_id = :c ORDER BY document_id, order_index")
+      .get({ c: String(POD_A) }) as { readonly id: string };
+    let rewritten = false;
+    const rewriting = adapterFor(TARGET, () => {
+      if (!rewritten) {
+        rewritten = true;
+        db.prepare("UPDATE chunks SET augmented_text = :t WHERE id = :id").run({
+          t: contentCipher.sealText("rewritten while the request was open"),
+          id: chunk.id,
+        });
+      }
+      return undefined;
+    });
+
+    const settled = await reembedPodIntoShadow(store, POD_A, options(rewriting));
+
+    expect(rewritten).toBe(true);
+    expect(settled).toMatchObject({ state: "failed", errorCode: "incomplete" });
+    expect(
+      db.prepare("SELECT 1 FROM vectors_shadow WHERE chunk_id = :id").get({ id: chunk.id }),
+    ).toBeUndefined();
+    expect(cutOverEmbeddingMigration(store)).toEqual({ ok: false, reason: "pods-not-ready" });
+
+    await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
+    expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true });
+  });
+
   it("reopens a pod whose indexed text changed in place after its shadow re-embed", async () => {
     const store = await twoPodStoreWithMigration();
     expect(reopenChangedPods(store, { finalRound: false })).toBe(0);

@@ -23,8 +23,9 @@ described in the [release policy](docs/release/release-policy.md).
   should happen to each pod. #4821
 - The update changes how Keiko stores Knowledge Pods, and there is no way back with the same data. An
   older Keiko, such as 1.5.19, cannot open them afterwards. If you may want to go back, close Keiko
-  and copy its data folder before you update. That is `.keiko` in your home folder, unless you chose
-  another one. #4821
+  and copy its data folder before you update. The folder is called `.keiko` and is in the folder you
+  start Keiko from or in your home folder; if you find both, copy both. If you set another data
+  folder, copy that one. #4821
 
 ### New
 

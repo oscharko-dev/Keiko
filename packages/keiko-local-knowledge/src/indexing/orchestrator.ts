@@ -394,11 +394,7 @@ function documentLogContext(
 // A pod that an embedding-model change moved onto another model while this run was going holds
 // the change's rows now: the run, pinned to the earlier model, never deletes them and cannot add
 // rows of its own, so it ends with the identity-drift error instead of continuing.
-function clearDocumentArtifacts(
-  state: RunState,
-  documentId: DocumentId,
-  options: { readonly deleteChunks: boolean },
-): void {
+function refuseWhenPodMoved(state: RunState): void {
   const db = state.options.store._internal.db;
   if (podMovedSinceRunStart(state, readPodModel(db, state.capsule.id))) {
     throw new IndexingError(
@@ -406,6 +402,14 @@ function clearDocumentArtifacts(
       "the pod moved to another embedding model during the run",
     );
   }
+}
+
+function clearDocumentArtifacts(
+  state: RunState,
+  documentId: DocumentId,
+  options: { readonly deleteChunks: boolean },
+): void {
+  refuseWhenPodMoved(state);
   deleteVectorsForDocument(state.options.store._internal.db, state.capsule.id, documentId);
   if (options.deleteChunks) {
     deleteLexicalRowsForDocument(state.options.store._internal.db, state.capsule.id, documentId);
@@ -1616,6 +1620,7 @@ function chunkPersistedDocument(
     sourceForResult(state, result),
     result.relativePath,
   );
+  refuseWhenPodMoved(state);
   const chunkResult = chunkDocument(
     state.options.store,
     {
@@ -1762,6 +1767,7 @@ function applyIncrementalFastPath(
       };
     }
     if (coverage.vectorCount > 0) {
+      refuseWhenPodMoved(state);
       deleteVectorsForDocument(state.options.store._internal.db, state.capsule.id, documentId);
     }
     return undefined;
@@ -2299,6 +2305,8 @@ async function* handleBoundedDocument(
   const db = state.options.store._internal.db;
   const sourceId = result.sourceId;
   const fingerprint = boundedCurrentFingerprint(state, checkpoint);
+  // The preparation below deletes chunks and vectors without another await in between.
+  refuseWhenPodMoved(state);
   const prepared = prepareBoundedChunksSafely(state, result, documentId, checkpoint, fingerprint);
   if (!("chunkCount" in prepared)) {
     yield* persistedEvents(prepared);

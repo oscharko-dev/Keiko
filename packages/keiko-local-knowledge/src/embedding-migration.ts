@@ -239,15 +239,16 @@ interface StoredChunkRow {
   readonly char_end: number | null;
 }
 
-const SELECT_CHUNKS_SQL = [
+const SELECT_POD_CHUNKS_SQL = [
   "SELECT c.id, c.source_id, c.document_id, c.augmented_text,",
   "  COALESCE(c.character_start, pu.character_start) AS char_start,",
   "  COALESCE(c.character_end, pu.character_end) AS char_end",
   "FROM chunks AS c",
   "JOIN parsed_units AS pu ON pu.capsule_id = c.capsule_id AND pu.id = c.parsed_unit_id",
   "WHERE c.capsule_id = :c",
-  "ORDER BY c.document_id ASC, c.order_index ASC",
 ].join(" ");
+const SELECT_CHUNKS_SQL = `${SELECT_POD_CHUNKS_SQL} ORDER BY c.document_id ASC, c.order_index ASC`;
+const SELECT_CHUNK_SQL = `${SELECT_POD_CHUNKS_SQL} AND c.id = :id`;
 
 // The text a chunk was indexed with: its stored indexed text when there is one, otherwise its span
 // of the stored document text. Undefined when neither is stored.
@@ -267,6 +268,15 @@ function storedChunkText(
     row.char_start,
     row.char_end,
   );
+}
+
+// Whether a chunk still holds the text its embedding was requested for. Indexing can rewrite it while
+// the request is open, before any shadow row exists that the schema trigger could drop.
+function holdsText(store: KnowledgeStore, chunk: ChunkToEmbed): boolean {
+  const row = store._internal.db
+    .prepare(SELECT_CHUNK_SQL)
+    .get({ c: String(chunk.capsuleId), id: String(chunk.id) }) as StoredChunkRow | undefined;
+  return row !== undefined && storedChunkText(store, chunk.capsuleId, row) === chunk.text;
 }
 
 function* storedChunks(
@@ -342,6 +352,7 @@ async function embedRound(
     now: options.now,
     idSource: options.idSource,
     vectorTable: "vectors_shadow",
+    isCurrent: (chunk) => holdsText(store, chunk),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     ...(options.logSink === undefined ? {} : { logSink: options.logSink }),
     ...(options.logContext === undefined ? {} : { logContext: options.logContext }),
