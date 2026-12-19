@@ -19,6 +19,9 @@ described in the [release policy](docs/release/release-policy.md).
   already use. Pods indexed with another model do not answer until they are re-indexed. The
   Knowledge Pods page names them; choose "Re-index these pods" and then "Start re-indexing". Until
   then, a question to such a pod says that it needs a re-index. #4821
+- The update changes how Keiko stores Knowledge Pods, and there is no way back with the same data. An
+  older Keiko, such as 1.5.19, cannot open them afterwards. If you may want to go back, close Keiko
+  and copy its data folder (`.keiko` in your home folder) before you update. #4821
 
 ### New
 

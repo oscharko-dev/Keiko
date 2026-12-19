@@ -1582,6 +1582,114 @@ describe("runIndexingJob — embedding capability preflight", () => {
     }
   });
 
+  it("keeps the vectors a model change wrote during the run when the run restores its snapshot", async () => {
+    await drain(runIndexingJob(buildOptions(fixture)));
+    const db = fixture.store._internal.db;
+    const capsule = String(fixture.capsuleId);
+    const saved = db
+      .prepare("SELECT * FROM vectors WHERE capsule_id = :c")
+      .all({ c: capsule }) as Record<string, string | number | null | Uint8Array>[];
+    // What a cutover does while the run embeds: the pod moves to the new model and its vectors are
+    // replaced by the new model's.
+    const cutOverMidRun = (): void => {
+      db.prepare("DELETE FROM vectors WHERE capsule_id = :c").run({ c: capsule });
+      updateCapsuleEmbeddingModelIdentity(fixture.store, fixture.capsuleId, {
+        ...DEFAULT_EMBEDDING,
+        modelId: "moved-embedding-model",
+      });
+      for (const row of saved) {
+        const moved = {
+          ...row,
+          id: `moved-${String(row.id)}`,
+          embedding_model_id: "moved-embedding-model",
+        };
+        const columns = Object.keys(moved);
+        db.prepare(
+          `INSERT INTO vectors (${columns.join(", ")}) SELECT ${columns.map((c) => `:${c}`).join(", ")} WHERE EXISTS (SELECT 1 FROM chunks WHERE id = :chunk_id)`,
+        ).run(moved);
+      }
+    };
+    let moved = false;
+    const adapter = scriptedAdapter({
+      responder: (req) => {
+        if (!req.input.includes("Lorem")) {
+          return {
+            ok: true,
+            value: {
+              vector: deterministicVector(req.input, DEFAULT_EMBEDDING.vectorDimensions),
+              modelId: DEFAULT_EMBEDDING.modelId,
+            },
+          };
+        }
+        if (!moved) {
+          moved = true;
+          cutOverMidRun();
+        }
+        return { ok: false, kind: "unsupported-model" };
+      },
+    });
+
+    await drain(runIndexingJob(buildOptions(fixture, { embeddingAdapter: adapter, force: true })));
+
+    expect(moved).toBe(true);
+    const duplicates = db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM (SELECT document_id, order_index FROM chunks WHERE capsule_id = :c GROUP BY document_id, order_index HAVING COUNT(*) > 1)",
+      )
+      .get({ c: capsule }) as { readonly n: number };
+    expect(duplicates.n).toBe(0);
+    const survivors = db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM vectors WHERE capsule_id = :c AND embedding_model_id = 'moved-embedding-model'",
+      )
+      .get({ c: capsule }) as { readonly n: number };
+    expect(survivors.n).toBeGreaterThan(0);
+  });
+
+  it("restores a failed forced re-embed onto another model without the old model's vectors", async () => {
+    await drain(runIndexingJob(buildOptions(fixture)));
+    expect(countVectorsForCapsule(fixture.store._internal.db, fixture.capsuleId)).toBeGreaterThan(
+      0,
+    );
+    // The full re-embed route rebinds the pod to the new model before it forces the run.
+    updateCapsuleEmbeddingModelIdentity(fixture.store, fixture.capsuleId, {
+      ...DEFAULT_EMBEDDING,
+      modelId: "replacement-embedding-model",
+    });
+
+    const adapter = scriptedAdapter({
+      responder: (req) => {
+        if (req.input.includes("Lorem")) return { ok: false, kind: "unsupported-model" };
+        return {
+          ok: true,
+          value: {
+            vector: deterministicVector(req.input, DEFAULT_EMBEDDING.vectorDimensions),
+            modelId: "replacement-embedding-model",
+          },
+        };
+      },
+    });
+    const events = await drain(
+      runIndexingJob(buildOptions(fixture, { embeddingAdapter: adapter, force: true })),
+    );
+
+    const terminal = events.at(-1);
+    if (terminal?.kind === "job-failed") {
+      expect(terminal.error.code).toBe("EMBEDDING_ADAPTER_FAILED");
+    }
+    expect(events.some((event) => event.kind === "document-failed")).toBe(true);
+    const db = fixture.store._internal.db;
+    const models = db
+      .prepare("SELECT DISTINCT embedding_model_id AS m FROM vectors WHERE capsule_id = :c")
+      .all({ c: String(fixture.capsuleId) })
+      .map((row) => row.m);
+    expect(models.filter((model) => model !== "replacement-embedding-model")).toEqual([]);
+    const chunks = db
+      .prepare("SELECT COUNT(*) AS n FROM chunks WHERE capsule_id = :c")
+      .get({ c: String(fixture.capsuleId) }) as { readonly n: number };
+    expect(chunks.n).toBeGreaterThan(0);
+  });
+
   it("fails before discovery when the gateway reports different embedding dimensions", async () => {
     await drain(runIndexingJob(buildOptions(fixture)));
     const before = countVectorsForCapsule(fixture.store._internal.db, fixture.capsuleId);

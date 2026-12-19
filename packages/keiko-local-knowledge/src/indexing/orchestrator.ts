@@ -391,11 +391,21 @@ function documentLogContext(
   return { ...state.logContext, documentIdDigest: logDigest(String(documentId)) };
 }
 
+// A pod that an embedding-model change moved onto another model while this run was going holds
+// the change's rows now: the run, pinned to the earlier model, never deletes them and cannot add
+// rows of its own, so it ends with the identity-drift error instead of continuing.
 function clearDocumentArtifacts(
   state: RunState,
   documentId: DocumentId,
   options: { readonly deleteChunks: boolean },
 ): void {
+  const db = state.options.store._internal.db;
+  if (podMovedSinceRunStart(state, readPodModel(db, state.capsule.id))) {
+    throw new IndexingError(
+      "INCOMPATIBLE_EMBEDDING_IDENTITY",
+      "the pod moved to another embedding model during the run",
+    );
+  }
   deleteVectorsForDocument(state.options.store._internal.db, state.capsule.id, documentId);
   if (options.deleteChunks) {
     deleteLexicalRowsForDocument(state.options.store._internal.db, state.capsule.id, documentId);
@@ -543,6 +553,46 @@ function insertRawRow(db: DatabaseSync, table: string, row: RawTableRow): void {
   db.prepare(sql).run(row as Record<string, SqlCellValue>);
 }
 
+// The snapshot's vectors that belong to the pod's current embedding model. A forced re-embed onto
+// another model rebinds the pod before the run, so the pre-run vectors are of the old model; the
+// schema refuses those (#4821), and the restored document is left without vectors for the next
+// re-index instead of mixing two embedding spaces in one pod.
+interface PodModelRow {
+  readonly p: string;
+  readonly m: string;
+  readonly d: number;
+}
+
+function readPodModel(db: DatabaseSync, capsuleId: KnowledgeCapsuleId): PodModelRow | undefined {
+  return db
+    .prepare(
+      "SELECT embedding_model_provider AS p, embedding_model_id AS m, vector_dimensions AS d FROM capsules WHERE id = :c",
+    )
+    .get({ c: String(capsuleId) }) as PodModelRow | undefined;
+}
+
+// True when an embedding-model change moved the pod onto another model while this run was going.
+// The run's snapshot then belongs to a model the pod no longer uses, and the document's current rows
+// (written by the change) are newer than anything the run could restore.
+function podMovedSinceRunStart(state: RunState, pod: PodModelRow | undefined): boolean {
+  if (pod === undefined) return true;
+  const pinned = state.capsule.embeddingModelIdentity;
+  return pod.p !== pinned.provider || pod.m !== pinned.modelId || pod.d !== pinned.vectorDimensions;
+}
+
+function vectorsOfCurrentModel(
+  pod: PodModelRow | undefined,
+  vectors: readonly RawTableRow[],
+): readonly RawTableRow[] {
+  if (pod === undefined) return [];
+  return vectors.filter(
+    (row) =>
+      row.embedding_model_provider === pod.p &&
+      row.embedding_model_id === pod.m &&
+      Number(row.vector_dimensions) === pod.d,
+  );
+}
+
 // Reverts a document to its last known-good state after this run's (re-)processing of it
 // failed. The failed attempt already replaced parsed_units (real re-extraction) or chunks
 // (force/stale re-chunk); deleting parsed_units cascades away whatever partial state it left
@@ -556,6 +606,12 @@ function restoreDocumentSnapshot(
   const db = state.options.store._internal.db;
   db.exec("BEGIN");
   try {
+    const pod = readPodModel(db, state.capsule.id);
+    // Checked before the DELETE, whose cascade would otherwise remove the vectors the change wrote.
+    if (podMovedSinceRunStart(state, pod)) {
+      db.exec("COMMIT");
+      return;
+    }
     db.prepare("DELETE FROM parsed_units WHERE capsule_id = :c AND document_id = :d").run({
       c: String(state.capsule.id),
       d: String(documentId),
@@ -566,7 +622,9 @@ function restoreDocumentSnapshot(
     for (const row of snapshot.repositoryChunkLineRows) {
       insertRawRow(db, "repository_chunk_line_ranges", row);
     }
-    for (const row of snapshot.vectors) insertRawRow(db, "vectors", row);
+    for (const row of vectorsOfCurrentModel(pod, snapshot.vectors)) {
+      insertRawRow(db, "vectors", row);
+    }
     restoreDocumentRow(db, documentId, snapshot.document);
     invalidateVectorIndexStateForCapsules(db, [state.capsule.id]);
     db.exec("COMMIT");

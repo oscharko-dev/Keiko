@@ -330,6 +330,37 @@ describe("selectConfiguredModel — conversation-default preference for chat", (
       }),
     ).toBe("embed-small");
   });
+
+  // #4821: an explicitly configured central embedding model wins every embedding selection.
+  describe("selectConfiguredModel — central embedding model", () => {
+    const embeddings = [
+      rankedChat("embed-large", { kind: "embedding", costClass: "high" }),
+      rankedChat("embed-small", { kind: "embedding", costClass: "low" }),
+      rankedChat("chat-model"),
+    ];
+    const withCentral = (embeddingModelId: string): GatewayConfig => ({
+      ...config(["embed-large", "embed-small", "chat-model"], embeddings),
+      retrieval: { embeddingModelId },
+    });
+
+    it("selects the configured central model over a cheaper embedding model", () => {
+      expect(selectConfiguredModel(withCentral("embed-large"), { kind: "embedding" })).toBe(
+        "embed-large",
+      );
+    });
+
+    it("never binds a chat model named as the central embedding model", () => {
+      expect(selectConfiguredModel(withCentral("chat-model"), { kind: "embedding" })).toBe(
+        "embed-small",
+      );
+    });
+
+    it("leaves every other kind untouched", () => {
+      expect(selectConfiguredModel(withCentral("embed-large"), { kind: "chat" })).toBe(
+        "chat-model",
+      );
+    });
+  });
 });
 
 // Issue #810: multimodal (image-input) selection through the config-aware selector.

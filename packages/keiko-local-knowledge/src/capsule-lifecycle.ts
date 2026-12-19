@@ -33,6 +33,7 @@ import { isSafeStorageReference } from "@oscharko-dev/keiko-contracts/runtime/lo
 import { validateKnowledgePodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 
 import { assertSafeDisplayField, assertSafeOptionalDisplayField } from "./display-validation.js";
+import { enrolPodInRunningMigration } from "./embedding-migration-record.js";
 import { KnowledgeNotFoundError, KnowledgeStoreError } from "./errors.js";
 import type { AuditEventSink } from "./privacy/types.js";
 import type { KnowledgeStore } from "./store.js";
@@ -156,6 +157,8 @@ const DELETE_VERIFICATION_TABLES = [
   "chunks",
   "chunk_lexical_index",
   "vectors",
+  "vectors_shadow",
+  "embedding_migration_pods",
   "parser_diagnostics",
   "indexing_jobs",
 ] as const;
@@ -393,6 +396,7 @@ export function createCapsule(
   db.exec("BEGIN");
   try {
     db.prepare(INSERT_CAPSULE_SQL).run(params);
+    enrolPodInRunningMigration(db, input.id, now);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -462,6 +466,30 @@ export function updateCapsuleState(
   return capsule;
 }
 
+// Writes a pod's embedding identity inside the caller's transaction and returns the changed row
+// count. The central embedding-model cutover (#4821) moves every ready pod in ONE transaction.
+export function writeCapsuleEmbeddingIdentity(
+  db: KnowledgeStore["_internal"]["db"],
+  id: KnowledgeCapsuleId,
+  identity: EmbeddingModelIdentity,
+  now: number,
+): number {
+  const result = db.prepare(UPDATE_EMBEDDING_IDENTITY_SQL).run({
+    id,
+    embedding_model_provider: identity.provider,
+    embedding_model_id: identity.modelId,
+    embedding_model_revision: identity.modelRevision ?? null,
+    embedding_normalization: identity.normalization ?? null,
+    embedding_instruction_version: identity.instructionVersion ?? null,
+    embedding_space_fingerprint: identity.embeddingSpaceFingerprint ?? null,
+    embedding_dimensions_param: identity.dimensionsParam ?? null,
+    vector_dimensions: identity.vectorDimensions,
+    vector_metric: identity.vectorMetric,
+    now,
+  });
+  return Number(result.changes);
+}
+
 export function updateCapsuleEmbeddingModelIdentity(
   store: KnowledgeStore,
   id: KnowledgeCapsuleId,
@@ -471,20 +499,8 @@ export function updateCapsuleEmbeddingModelIdentity(
   const now = store._internal.now();
   db.exec("BEGIN");
   try {
-    const result = db.prepare(UPDATE_EMBEDDING_IDENTITY_SQL).run({
-      id,
-      embedding_model_provider: identity.provider,
-      embedding_model_id: identity.modelId,
-      embedding_model_revision: identity.modelRevision ?? null,
-      embedding_normalization: identity.normalization ?? null,
-      embedding_instruction_version: identity.instructionVersion ?? null,
-      embedding_space_fingerprint: identity.embeddingSpaceFingerprint ?? null,
-      embedding_dimensions_param: identity.dimensionsParam ?? null,
-      vector_dimensions: identity.vectorDimensions,
-      vector_metric: identity.vectorMetric,
-      now,
-    });
-    if (Number(result.changes) === 0) {
+    const changes = writeCapsuleEmbeddingIdentity(db, id, identity, now);
+    if (changes === 0) {
       db.exec("ROLLBACK");
       throw new KnowledgeNotFoundError(`Capsule not found: ${String(id)}`);
     }

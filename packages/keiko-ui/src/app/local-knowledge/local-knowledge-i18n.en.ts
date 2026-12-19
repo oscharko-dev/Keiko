@@ -681,6 +681,78 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.large.phase.complete": "Complete",
   "localKnowledge.detail.large.phase.cancelled": "Cancelled",
   "localKnowledge.detail.large.phase.failed": "Failed",
+  "localKnowledge.migration.title": "Embedding model change",
+  "localKnowledge.migration.needed":
+    "The embedding model changed from {from} to {to}. Each Knowledge Pod needs a new index built with {to}. Until the change completes, pods indexed with {from} keep answering with it.",
+  "localKnowledge.migration.neededUnconfigured":
+    "Your Knowledge Pods were indexed with {from}, which is no longer configured, so they cannot answer. Each pod needs a new index built with {to}.",
+  "localKnowledge.migration.failedSummary":
+    "Re-indexing with {to} failed for {failed} of {total} Knowledge Pods. The change completes once every pod is ready, deleted or left as it is. Until then, pods indexed with {from} keep answering with it.",
+  "localKnowledge.migration.failedSummaryUnconfigured":
+    "Re-indexing with {to} failed for {failed} of {total} Knowledge Pods. The change completes once every pod is ready, deleted or left as it is.",
+  "localKnowledge.migration.repair":
+    "These Knowledge Pods were indexed with another embedding model and do not answer until they are re-indexed with {to}: {names}.",
+  "localKnowledge.migration.choose": "Choose what happens to each pod",
+  "localKnowledge.migration.retry": "Retry",
+  "localKnowledge.migration.repairAction": "Re-index these pods",
+  "localKnowledge.migration.running":
+    "Re-indexing Knowledge Pods with {to}. Until every chosen pod is ready, pods indexed with {from} keep answering with it. Then re-indexed pods answer with {to}, and pods left as they are stop answering until they are re-indexed.",
+  "localKnowledge.migration.runningUnconfigured":
+    "Re-indexing Knowledge Pods with {to}. Re-indexed pods answer again once every chosen pod is ready. Pods left as they are stay unavailable until they are re-indexed.",
+  "localKnowledge.migration.runningRepair":
+    "Re-indexing Knowledge Pods with {to}. These pods answer again once all of them are ready. Every other pod keeps answering.",
+  "localKnowledge.migration.stop": "Stop re-indexing",
+  "localKnowledge.migration.stopping": "Stopping…",
+  "localKnowledge.migration.stopNote":
+    "Stopping keeps {from} for every pod. Pods you chose to delete are already deleted.",
+  "localKnowledge.migration.stopFailed": "Re-indexing could not be stopped. Try again.",
+  "localKnowledge.migration.confirm.title": "Change the embedding model?",
+  "localKnowledge.migration.confirm.body":
+    "Until the change completes, pods indexed with {from} keep answering with it. Then re-indexed pods answer with {to}, deleted pods are gone, and pods left as they are stop answering until they are re-indexed.",
+  "localKnowledge.migration.confirm.bodyUnconfigured":
+    "Your Knowledge Pods were indexed with {from}, which is no longer configured, so they cannot answer now. Re-indexed pods answer with {to} once the change completes. Pods left as they are stay unavailable until they are re-indexed.",
+  "localKnowledge.migration.confirm.counts":
+    "Knowledge Pods affected: {podCount}. Documents: {documentCount}.",
+  "localKnowledge.migration.choose.title": "What should happen to each Knowledge Pod?",
+  "localKnowledge.migration.choose.all": "For all pods",
+  "localKnowledge.migration.choose.pod": "{name} · {documentCount} documents",
+  "localKnowledge.migration.choose.missing":
+    "Choose an option for every pod to continue. Still open: {count}.",
+  "localKnowledge.migration.choice.reindex": "Re-index now",
+  "localKnowledge.migration.choice.delete": "Delete",
+  "localKnowledge.migration.choice.leave": "Leave as is",
+  "localKnowledge.migration.choose.deleteWarning":
+    "Pods to delete: {names}. They are deleted as soon as you start, and stopping does not bring them back.",
+  "localKnowledge.migration.choose.deleteAck":
+    "Delete these pods and everything indexed in them permanently",
+  "localKnowledge.migration.choose.start": "Start re-indexing",
+  "localKnowledge.migration.choose.startDelete": "Start and delete pods ({count})",
+  "localKnowledge.migration.choose.starting": "Starting…",
+  "localKnowledge.migration.back": "Back",
+  "localKnowledge.migration.repairFailed":
+    "Re-indexing with {to} failed for {failed} of these Knowledge Pods. They do not answer until they are re-indexed or deleted.",
+  "localKnowledge.migration.stopNoteUnconfigured":
+    "Stopping leaves every pod unavailable until it is re-indexed. Pods you chose to delete are already deleted.",
+  "localKnowledge.migration.choose.needsAck": "Confirm the deletion to continue.",
+  "localKnowledge.migration.progress": "Progress",
+  "localKnowledge.migration.summary.running": "Re-indexing: {done} of {total} pods ready.",
+  "localKnowledge.migration.summary.failed": "Knowledge Pods not re-indexed: {failed}.",
+  "localKnowledge.migration.state.pending": "Waiting",
+  "localKnowledge.migration.state.reindexing": "Re-indexing: {embedded} of {total} passages",
+  "localKnowledge.migration.state.ready": "Ready",
+  "localKnowledge.migration.state.stopped": "Stopped",
+  "localKnowledge.migration.state.failed": "Failed: {reason}",
+  "localKnowledge.migration.state.left": "Left as is: answers again only after a re-index",
+  "localKnowledge.migration.state.current": "Already on {to}: keeps answering",
+  "localKnowledge.migration.reason.incomplete": "not every passage could be re-indexed",
+  "localKnowledge.migration.reason.changed":
+    "the pod changed during re-indexing. Try again to include it",
+  "localKnowledge.migration.reason.interrupted":
+    "the change was interrupted, for example by a restart. Try again to continue",
+  "localKnowledge.migration.reason.policyDenied":
+    "this pod's settings do not allow its content to be sent to an embedding model",
+  "localKnowledge.migration.reason.other":
+    "the new model could not process it. Try again, or check the model connection if it fails again",
 } as const;
 
 export type LocalKnowledgeMessageCatalog = Readonly<

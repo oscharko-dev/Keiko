@@ -5761,7 +5761,7 @@
         },
         {
           "store": "local-knowledge",
-          "description": "Knowledge schema 34 to 35 adds the active embedding model, a shadow vector table and migration records. A store with pods adopts the model most of its pods were indexed with, so the usual case needs no re-index; only an installation with several embedding models may have pods to re-index. Retrieval refuses a pod indexed with another embedding model or endpoint until it is re-indexed; the Knowledge Pods page names it. Pod content, text and policies carry forward. Restore the matching pre-update backup before downgrading.",
+          "description": "Knowledge schema 34 to 35 adds the active embedding model, a shadow vector table and migration records. A store with pods adopts the model most of its pods were indexed with, so the usual case needs no re-index; only an installation with several embedding models may have pods to re-index. Retrieval refuses a pod indexed with another embedding model or endpoint until it is re-indexed; the Knowledge Pods page names it. Pod content, text and policies carry forward. The change is forward-only: an earlier Keiko refuses a schema-35 store, so a downgrade needs a copy of the data folder made before the update.",
           "remediation": "no-action-required",
           "userActionRequired": false
         },
@@ -5784,6 +5784,7 @@
       "releaseNoteBullets": [
         "Before you update: Keiko no longer publishes a Linux download. On Linux, install Keiko from the npm package. An installed Linux archive from an earlier release keeps working, but it no longer updates itself and tells you to install the npm package (npm install -g @oscharko-dev/keiko). #4851",
         "Before you update: if you use more than one embedding model, some Knowledge Pods may need a re-index after the update. Keiko answers every Knowledge Pod question with one central embedding model and keeps the model most of your pods already use. Pods indexed with another model do not answer until they are re-indexed; the Knowledge Pods page names them and offers Re-index these pods. #4821",
+        "Before you update: the update changes how Keiko stores Knowledge Pods, and an older Keiko, such as 1.5.19, cannot open them afterwards. If you may want to go back, close Keiko and copy its data folder (.keiko in your home folder) before you update. #4821",
         "New: Chat and the Coding Workbench show the model speed in a small gauge next to the model name, coloured while the model answers and grey afterwards, measured exactly in tokens per second. #4868",
         "New: the model can search the Knowledge Pods again with other words while it answers, before it says that the documents do not cover the question. #4831",
         "New: when the configured embedding model changes, the Knowledge Pods page asks first, and for each pod you choose to re-index it, delete it or leave it. Re-indexed pods keep answering with the old model until all of them are ready, then switch together. #4821",

@@ -72,6 +72,15 @@ const INSERT_VECTOR_SQL = [
   "  created_at = excluded.created_at",
 ].join(" ");
 
+// The shadow table a central embedding-model migration builds (#4821) has the same columns; it is
+// never read by retrieval and has no vector-index state to invalidate.
+const INSERT_SHADOW_VECTOR_SQL = INSERT_VECTOR_SQL.replace(
+  "INSERT INTO vectors (",
+  "INSERT INTO vectors_shadow (",
+);
+
+export type VectorTable = "vectors" | "vectors_shadow";
+
 const DELETE_VECTORS_FOR_DOCUMENT_SQL =
   "DELETE FROM vectors WHERE capsule_id = :c AND document_id = :d";
 
@@ -129,6 +138,8 @@ export interface InsertVectorRowOptions {
   // the batch/transaction boundary (see invalidateVectorIndexStateForCapsules). This avoids an O(rows)
   // sequence of redundant dirty-state updates for a document/capsule (GEN-PERF-PERSISTENCE-013).
   readonly invalidateIndexState?: boolean;
+  // Absent writes the live `vectors` table.
+  readonly table?: VectorTable;
 }
 
 export function insertVectorRow(
@@ -140,7 +151,8 @@ export function insertVectorRow(
   // Validate the PLAINTEXT shape (dimensions * 4 bytes) before sealing, so the identity check stays
   // meaningful; the embedding is content (ADR-0047) and is sealed before it touches the BLOB column.
   assertEmbeddingShape(row);
-  statement(db, INSERT_VECTOR_SQL).run({
+  const shadow = options.table === "vectors_shadow";
+  statement(db, shadow ? INSERT_SHADOW_VECTOR_SQL : INSERT_VECTOR_SQL).run({
     id: String(row.id),
     capsule_id: String(row.capsuleId),
     source_id: String(row.sourceId),
@@ -161,7 +173,7 @@ export function insertVectorRow(
   });
   // Default preserves per-row invalidation for any single-row caller; batch callers pass
   // invalidateIndexState:false and mark each distinct capsule dirty after the loop.
-  if (options.invalidateIndexState !== false) {
+  if (!shadow && options.invalidateIndexState !== false) {
     invalidateVectorIndexStateForCapsule(db, row.capsuleId);
   }
 }

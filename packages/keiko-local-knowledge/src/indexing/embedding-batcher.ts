@@ -45,7 +45,6 @@ import {
   type EmbedBatchResult,
   type IndexingLogContext,
 } from "./types.js";
-import type { KnowledgeStore } from "../store.js";
 import { chunkDedupeKey } from "../chunking/chunker.js";
 import { knowledgeErrorKind, startKnowledgeLogTimer } from "../knowledge-log.js";
 import { conservativeTokenEstimatorTokenizer } from "../chunking/token-estimator.js";
@@ -891,12 +890,11 @@ async function buildChunkOutcomes(
 // Wraps the row inserts in a single transaction so a partial INSERT failure rolls back the
 // whole batch. The orchestrator marks the document as failed; subsequent runs can retry.
 function persistOutcomes(
-  store: KnowledgeStore,
+  options: EmbedBatchOptions,
   outcomes: readonly ChunkOutcome[],
-  pinnedIdentity: EmbeddingModelIdentity,
-  idSource: () => string,
-  now: () => number,
 ): readonly VectorRecord[] {
+  const { store, pinnedIdentity, idSource, now } = options;
+  const table = options.vectorTable ?? "vectors";
   const db = store._internal.db;
   const persisted: VectorRecord[] = [];
   // Collect the distinct capsules touched so index-state invalidation runs ONCE per capsule at the
@@ -919,11 +917,14 @@ function persistOutcomes(
         storageReference: idSource(),
         createdAt: now(),
       };
-      insertVectorRow(db, store._internal.contentCipher, row, { invalidateIndexState: false });
+      insertVectorRow(db, store._internal.contentCipher, row, {
+        invalidateIndexState: false,
+        table,
+      });
       touchedCapsules.push(row.capsuleId);
       persisted.push(composeVectorRecord(row));
     }
-    invalidateVectorIndexStateForCapsules(db, touchedCapsules);
+    if (table === "vectors") invalidateVectorIndexStateForCapsules(db, touchedCapsules);
     db.exec("COMMIT");
   } catch (cause) {
     db.exec("ROLLBACK");
@@ -993,13 +994,7 @@ function persistOutcomesLogged(
   elapsed: () => number,
 ): readonly VectorRecord[] {
   try {
-    return persistOutcomes(
-      options.store,
-      outcomes,
-      options.pinnedIdentity,
-      options.idSource,
-      options.now,
-    );
+    return persistOutcomes(options, outcomes);
   } catch (cause) {
     logBatchClosed(options, "error", "embedding.batch.persist-failed", {
       chunkCount,
