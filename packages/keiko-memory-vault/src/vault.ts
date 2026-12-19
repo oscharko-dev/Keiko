@@ -127,6 +127,7 @@ import type {
   MemoryBatchUpdate,
   ForgetTombstoneRefusalOptions,
   BodyLookupOptions,
+  ListMemoriesOptions,
   MemoryDeleteResult,
   MemoryEmbeddingInput,
   MemoryEmbeddingRow,
