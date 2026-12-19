@@ -242,6 +242,10 @@ complete substitute: SonarCloud's `shelldre:S7679` (bind a positional parameter 
 `shelldre:S7688` (`[[` over `[`) have no shellcheck equivalent, so review changed shell by hand
 against those two as well.
 
+**HTML coverage is limited.** The local runner selects SonarCloud's profile for JavaScript,
+TypeScript, CSS, JSON and YAML. It does not provide a verdict for SonarCloud's HTML rules (`Web:*`).
+For `design-system/*.html`, the pull request's hosted SonarCloud check supplies that verdict.
+
 **It is not the full analysis.** The complete verdict stays with SonarCloud on `dev` after
 integration ([`local-gates.md`](local-gates.md)). These things differ by construction:
 
