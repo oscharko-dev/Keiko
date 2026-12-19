@@ -57,5 +57,8 @@ export async function auditPalette() {
 }
 
 if (import.meta.main) {
-  writeFileSync(new globalThis.URL("audit-palette.css", import.meta.url), await auditPalette());
+  writeFileSync(
+    new globalThis.URL("audit-palette.generated.css", import.meta.url),
+    await auditPalette(),
+  );
 }

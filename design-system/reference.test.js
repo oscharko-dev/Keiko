@@ -17,13 +17,14 @@ const pages = readdirSync(here)
 
 test("the normal audit colours follow canonical tokens even under OS high contrast", async () => {
   assert.equal(
-    read("audit-palette.css"),
+    read("audit-palette.generated.css"),
     await auditPalette(),
     "Run node design-system/audit-palette.js",
   );
   for (const name of pages) {
     const markup = read(name + ".html");
-    if (markup.includes("a11y-measure.js")) assert.ok(markup.includes("audit-palette.css"), name);
+    if (markup.includes("a11y-measure.js"))
+      assert.ok(markup.includes("audit-palette.generated.css"), name);
   }
 });
 
