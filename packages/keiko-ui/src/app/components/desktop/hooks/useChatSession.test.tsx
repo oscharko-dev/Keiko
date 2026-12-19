@@ -6368,6 +6368,46 @@ describe("Chat transcript recovery across browser tabs", () => {
     expect(result.current.draft).toBe("");
   });
 
+  it.each([
+    { live: false, edited: false },
+    { live: true, edited: false },
+    { live: false, edited: true },
+    { live: true, edited: true },
+  ])(
+    "retires a resubmitted restored question after a missed refresh (live=$live, edited=$edited)",
+    async ({ live, edited }) => {
+      const { result } = await mountChat(false);
+      vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("offline"));
+      vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
+      act(() => result.current.setDraft("Earlier"));
+      await act(async () => {
+        await result.current.sendMessage({ clientTurnId: "earlier" });
+      });
+      const latest = await pair("current", "Later", "Received");
+      complete(false, latest);
+      vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
+      act(() => result.current.setDraft("Later"));
+      await act(async () => {
+        await result.current.sendMessage({ clientTurnId: "current" });
+      });
+      expect(result.current.draft).toBe("Earlier");
+      const text = edited ? "Different question" : result.current.draft;
+      if (edited && !live) act(() => result.current.setDraft(text));
+      const retry = await pair("retry", text, "Confirmed");
+      complete(false, retry);
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [...latest, ...retry] });
+      await act(async () => {
+        await result.current.sendMessage(
+          live
+            ? { text, clearDraftOnAdmission: true, clientTurnId: "retry" }
+            : { clientTurnId: "retry" },
+        );
+      });
+      expect(result.current.draft).toBe(edited ? "Earlier" : "");
+      if (!edited) expect(result.current.messages).toEqual([...latest, ...retry]);
+    },
+  );
+
   it("shows a restored draft even when the post-commit refresh fails", async () => {
     const { result } = await mountChat(false);
     vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("offline"));

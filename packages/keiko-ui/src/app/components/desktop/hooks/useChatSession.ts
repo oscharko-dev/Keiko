@@ -3450,19 +3450,33 @@ function retainUnconfirmedQuestions(
   return result;
 }
 
-function previousUnconfirmedText(
+function previousUnconfirmedDraft(
   previous: readonly ChatMessage[],
   chatId: string,
   messages: readonly ChatMessage[],
-): string {
+): { readonly text: string; readonly rowIds: ReadonlySet<string> } {
   const admitted = new Set(messages.map((row) => row.canonicalTurnRef));
-  return previous
-    .filter(
-      (row) =>
-        row.chatId === chatId && unconfirmedQuestion(row) && !admitted.has(row.canonicalTurnRef),
-    )
-    .map((row) => row.content)
-    .join("\n\n");
+  const rows = previous.filter(
+    (row) =>
+      row.chatId === chatId && unconfirmedQuestion(row) && !admitted.has(row.canonicalTurnRef),
+  );
+  return {
+    text: rows.map((row) => row.content).join("\n\n"),
+    rowIds: new Set(rows.map((row) => row.id)),
+  };
+}
+
+function retireRestoredQuestions(
+  previous: SessionState,
+  source: SubmittedDraft & { readonly rowIds: ReadonlySet<string> },
+): SessionState {
+  if (previous.activeChat?.id !== source.chatId) return previous;
+  return {
+    ...previous,
+    messages: previous.messages.map((row) =>
+      source.rowIds.has(row.id) ? markDraftRestored(row) : row,
+    ),
+  };
 }
 
 function stillLocal(
@@ -3802,6 +3816,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const [modelServiceRetrying, setModelServiceRetrying] = useState(false);
   const [modelProgress, setModelProgress] = useState<ChatModelProgressView | undefined>(undefined);
   const draftRevisionRef = useRef(0);
+  const restoredDraftRef = useRef<
+    (SubmittedDraft & { readonly rowIds: ReadonlySet<string> }) | undefined
+  >(undefined);
   const onDraftReplaced = useCallback((): void => {
     draftRevisionRef.current += 1;
   }, []);
@@ -4076,6 +4093,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
 
   // Text drafts remain private and keyed by chat. Transient attachments never cross chats.
   const resetComposerForConversationSwitch = useCallback((): void => {
+    restoredDraftRef.current = undefined;
     setSubmittedDraft(undefined);
     clearPendingAttachments();
   }, [clearPendingAttachments]);
@@ -5477,7 +5495,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       if (turn.draftRevision === draftRevisionRef.current) {
         if (decision === "confirmed") {
           setDraft(
-            previousUnconfirmedText(sessionStateRef.current.messages, read.chatId, messages),
+            previousUnconfirmedDraft(sessionStateRef.current.messages, read.chatId, messages).text,
           );
         } else setSubmittedDraft(undefined);
       }
@@ -5810,7 +5828,18 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       const chatId = activeChatIdRef.current;
       if (chatId === undefined || !clearsComposerDraft(options) || canonicalTarget !== undefined)
         return undefined;
-      const revision = setDraft(options?.text ?? storedDraft);
+      // A missed refresh leaves the original rows eligible for recovery. Transfer only
+      // this revision's rows to the new turn, including an immediate live-editor send.
+      const source = restoredDraftRef.current;
+      const text = options?.text ?? storedDraft;
+      if (
+        source?.chatId === chatId &&
+        source.revision === draftRevisionRef.current &&
+        text === storedDraft
+      )
+        setState((previous) => retireRestoredQuestions(previous, source));
+      restoredDraftRef.current = undefined;
+      const revision = setDraft(text);
       setSubmittedDraft({ chatId, revision });
       return revision;
     },
@@ -5889,11 +5918,16 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         input.draftRevision !== draftRevisionRef.current
       )
         return undefined;
-      const previous = previousUnconfirmedText(sessionStateRef.current.messages, input.chatId, []);
-      const revision = setDraft(previous);
+      const { text, rowIds } = previousUnconfirmedDraft(
+        sessionStateRef.current.messages,
+        input.chatId,
+        [],
+      );
+      const revision = setDraft(text);
+      restoredDraftRef.current = { chatId: input.chatId, revision, rowIds };
       // This revision restores another question. Keep it visible until a later
       // transcript confirms it, without masking an edit made in the meantime.
-      return previous === "" ? undefined : revision;
+      return text === "" ? undefined : revision;
     },
     [setDraft],
   );
