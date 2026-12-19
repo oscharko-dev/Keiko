@@ -1,3 +1,4 @@
+import type { GatewayConfig } from "@oscharko-dev/keiko-model-gateway";
 import type { ConversationMemoryActionWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { UiHandlerDeps } from "../deps.js";
 import { resolveMemoryOperatorSwitch } from "../memory-enablement.js";
@@ -43,3 +44,44 @@ export const SALIENCE_ITEM_DEFAULTS = {
   state: null,
   decision: null,
 } as const;
+
+export function salienceConfig(
+  modelId: string,
+  supportsResponseFormat: boolean,
+  supportsSeeding = false,
+): GatewayConfig {
+  return {
+    providers: [
+      {
+        modelId,
+        baseUrl: "https://provider.example/v1",
+        apiKey: "fixture",
+        timeoutMs: 30_000,
+        maxRetries: 0,
+        retryBaseDelayMs: 500,
+      },
+    ],
+    circuitBreaker: { failureThreshold: 5, cooldownMs: 30_000, halfOpenProbes: 2 },
+    capabilities: [
+      {
+        id: modelId,
+        kind: "chat",
+        contextWindow: 64_000,
+        maxOutputTokens: 4_096,
+        toolCalling: true,
+        structuredOutput: true,
+        streaming: false,
+        supportsImageInput: false,
+        supportsDocumentInput: false,
+        workflowEligible: false,
+        costClass: "medium",
+        latencyClass: "standard",
+        throughputHint: "test",
+        preferredUseCases: ["Tests"],
+        knownLimitations: [],
+        supportsResponseFormat,
+        supportsSeeding,
+      },
+    ],
+  };
+}

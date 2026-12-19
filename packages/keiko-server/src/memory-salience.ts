@@ -38,6 +38,7 @@ import {
   REASON_POLARITIES,
   REASON_SPEAKERS,
   SALIENCE_FACT_TYPES,
+  SALIENCE_ITEM_KEYS,
   SALIENCE_LEVELS,
   SALIENCE_SUBJECTS,
   FACT_RELATION_LABELS,
@@ -139,20 +140,7 @@ const SALIENCE_RESPONSE_FORMAT: ResponseFormat = {
         items: {
           type: "object",
           additionalProperties: false,
-          required: [
-            "turn",
-            "kind",
-            "relevance",
-            "body",
-            "evidence",
-            "about",
-            "type",
-            "relation",
-            "related",
-            "earlier",
-            "state",
-            "decision",
-          ],
+          required: SALIENCE_ITEM_KEYS,
           properties: {
             // The turn of the learning window whose words state the fact (#4844).
             turn: { type: "integer", minimum: 1 },

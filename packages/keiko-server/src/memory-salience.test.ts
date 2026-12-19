@@ -8,11 +8,7 @@ import { join } from "node:path";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import type { NormalizedResponse } from "@oscharko-dev/keiko-contracts";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
-import type {
-  GatewayCallRequest,
-  GatewayConfig,
-  GatewayRequest,
-} from "@oscharko-dev/keiko-model-gateway";
+import type { GatewayCallRequest, GatewayRequest } from "@oscharko-dev/keiko-model-gateway";
 import type {
   ConversationId,
   MemoryRecord,
@@ -20,7 +16,11 @@ import type {
   UserId,
   WorkspaceId,
 } from "@oscharko-dev/keiko-contracts/memory";
-import { SALIENCE_ITEM_DEFAULTS, actionsForStoredTurn } from "./test-support/salience-turn.js";
+import {
+  SALIENCE_ITEM_DEFAULTS,
+  actionsForStoredTurn,
+  salienceConfig,
+} from "./test-support/salience-turn.js";
 import { learnStoredTurn } from "./memory-salience.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
@@ -141,47 +141,6 @@ function context(): ConversationMemoryRuntimeContext {
 
 const USER_TEXT =
   "I'm building a fintech app called Atlas. I write Atlas in Rust. I live in Berlin.";
-
-function salienceConfig(
-  modelId: string,
-  supportsResponseFormat: boolean,
-  supportsSeeding = false,
-): GatewayConfig {
-  return {
-    providers: [
-      {
-        modelId,
-        baseUrl: "https://provider.example/v1",
-        apiKey: "test-config-secret-value-1234567890",
-        timeoutMs: 30_000,
-        maxRetries: 0,
-        retryBaseDelayMs: 500,
-      },
-    ],
-    circuitBreaker: { failureThreshold: 5, cooldownMs: 30_000, halfOpenProbes: 2 },
-    capabilities: [
-      {
-        id: modelId,
-        kind: "chat",
-        contextWindow: 64_000,
-        maxOutputTokens: 4_096,
-        toolCalling: true,
-        structuredOutput: true,
-        streaming: false,
-        supportsImageInput: false,
-        supportsDocumentInput: false,
-        workflowEligible: false,
-        costClass: "medium",
-        latencyClass: "standard",
-        throughputHint: "test",
-        preferredUseCases: ["Tests"],
-        knownLimitations: [],
-        supportsResponseFormat,
-        supportsSeeding,
-      },
-    ],
-  };
-}
 
 // Fake port that records every gateway request and answers with a per-request reply, so a test can
 // assert the PRODUCTION wire shape (responseFormat, seed, …) and reply in the shape it mandates.
@@ -708,6 +667,20 @@ describe("actionsForStoredTurn", () => {
     expect(typeof format.name).toBe("string");
     expect((format.name ?? "").length).toBeGreaterThan(0);
     expect(format.schema.type).toBe("object");
+    const item = "properties.items.items";
+    expect(format.schema).toHaveProperty(`${item}.additionalProperties`, false);
+    expect(format.schema).toHaveProperty(
+      `${item}.required`,
+      expect.arrayContaining(["kind", "relevance"]),
+    );
+    expect(format.schema).toHaveProperty(`${item}.properties.kind`, {
+      type: "string",
+      enum: ["lasting", "event", "plan", "state"],
+    });
+    expect(format.schema).toHaveProperty(`${item}.properties.relevance`, {
+      type: "string",
+      enum: ["high", "medium", "low"],
+    });
   });
 
   it.each([
@@ -935,6 +908,62 @@ describe("actionsForStoredTurn", () => {
     ["json-schema", true],
     ["prompt", false],
   ] as const)(
+    "stores plans and states without inventing an expiry on the %s path",
+    async (schemaPath, structured) => {
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+      const vault = makeVault();
+      const ctx = context();
+      const plan = "I plan to study weaving";
+      const state = "I am based in Turin";
+      const base = { ...SALIENCE_ITEM_DEFAULTS, about: "self", type: "fact" };
+      const items = JSON.stringify([
+        { ...base, kind: "plan", relevance: "high", body: plan, evidence: plan },
+        { ...base, kind: "state", relevance: "medium", body: state, evidence: state },
+      ]);
+      const deps = makeDeps({
+        memoryVault: vault,
+        config: salienceConfig("chat-heavy", structured),
+        configPresent: true,
+        modelPortFactory: () =>
+          capturingModel([], ({ responseFormat }) =>
+            structured ? wrapUnderSchemaRequiredKey(responseFormat, items) : items,
+          ),
+      });
+      const request = { content: `${plan}. ${state}.`, memory: { enabled: true } };
+      await actionsForStoredTurn(deps, request, ctx, "chat-heavy", "ok");
+      const records = readMemories(vault, ctx);
+      expect(records).toHaveLength(2);
+      expect(records.find((row) => row.body === plan)?.provenance).toMatchObject({
+        kind: "plan",
+        confidence: 0.9,
+      });
+      expect(records.find((row) => row.body === state)?.provenance).toMatchObject({
+        kind: "state",
+        confidence: 0.7,
+      });
+      for (const row of records) {
+        expect(row.validity.validUntil).toBeUndefined();
+        expect(row.retentionHint?.policyKey).not.toBe("standing");
+      }
+      expect(sink.events.find((e) => e.op === "memory.learn.extraction")?.extra).toMatchObject({
+        schemaPath,
+        attemptedCount: 2,
+        planCount: 1,
+        stateCount: 1,
+        highCount: 1,
+        mediumCount: 1,
+      });
+      expect(sink.events.find((e) => e.op === "memory.learn.settled")?.extra).toMatchObject({
+        storedCount: 2,
+      });
+    },
+  );
+
+  it.each([
+    ["json-schema", true],
+    ["prompt", false],
+  ] as const)(
     "stores only the valid items and counts every drop on the %s path",
     async (schemaPath, structured) => {
       const sink = createBufferedServerLogSink();
@@ -952,6 +981,7 @@ describe("actionsForStoredTurn", () => {
         { ...item, turn: 2 },
         { ...item, relation: "update", related: 1 },
         { ...item, relevance: undefined },
+        { ...item, relevance: "unrated" },
         { ...item, kind: "none" },
         { ...item, relevance: "low" },
       ];
@@ -980,6 +1010,7 @@ describe("actionsForStoredTurn", () => {
         "low-relevance",
         "missing-relevance",
         "unknown-kind",
+        "unknown-relevance",
       ]);
       const line = sink.events.find((e) => e.op === "memory.learn.extraction");
       if (line === undefined) throw new Error("Missing extraction line");
@@ -987,9 +1018,9 @@ describe("actionsForStoredTurn", () => {
         expectActivityLogProof("memory.learn.extraction.line", formatActivityLogProofLine(line)),
       ).toMatchObject({
         schemaPath,
-        attemptedCount: 6,
+        attemptedCount: 7,
         truncatedCount: 0,
-        malformedCount: 4,
+        malformedCount: 5,
         admittedCount: 1,
         highCount: 1,
         lowCount: 1,

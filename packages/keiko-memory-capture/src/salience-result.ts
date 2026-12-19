@@ -19,7 +19,8 @@ export const SALIENCE_LEVELS = ["high", "medium", "low"] as const;
 export const SALIENCE_SUBJECTS = ["self", "team", "other", "unclear"] as const;
 export const SALIENCE_CONFIDENCE = { high: 0.9, medium: 0.7 } as const;
 const MAX_RESPONSE_CHARS = 64_000;
-const KEYS = [
+// Shared by the structured request and both readers. hasExactKeys compares in sorted order.
+export const SALIENCE_ITEM_KEYS = [
   "about",
   "body",
   "decision",
@@ -32,7 +33,7 @@ const KEYS = [
   "state",
   "turn",
   "type",
-];
+] as const satisfies readonly (keyof RawSalienceItem | "turn")[];
 
 export interface RawSalienceItem {
   readonly body: string;
@@ -144,7 +145,7 @@ function readFields(
   labels: Pick<RawSalienceItem, "kind" | "relevance" | "type" | "relation" | "about">,
 ): Check {
   const { body, evidence, state, related, earlier } = entry;
-  if (!hasExactKeys(entry, KEYS)) return "malformed-item";
+  if (!hasExactKeys(entry, SALIENCE_ITEM_KEYS)) return "malformed-item";
   if (!nonempty(body)) return "malformed-item";
   if (!nonempty(evidence)) return "no-evidence";
   if (state !== null && typeof state !== "string") return "malformed-item";

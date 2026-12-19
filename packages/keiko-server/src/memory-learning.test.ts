@@ -2,7 +2,7 @@
 // vault, a fake model port that answers the salience call the way a model following the production
 // prompt would. No network.
 
-import { SALIENCE_ITEM_DEFAULTS } from "./test-support/salience-turn.js";
+import { SALIENCE_ITEM_DEFAULTS, salienceConfig } from "./test-support/salience-turn.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1130,6 +1130,60 @@ describe("memory learning passes", () => {
     ]);
     expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
   });
+
+  it.each([
+    ["prompt", "empty"],
+    ["json-schema", "empty"],
+    ["prompt", "attributed"],
+    ["json-schema", "attributed"],
+  ] as const)(
+    "advances past both turns on the %s path for %s results",
+    async (schemaPath, outcome) => {
+      const structured = schemaPath === "json-schema";
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+      const base = { ...SALIENCE_ITEM_DEFAULTS, about: "self", type: "fact" };
+      const first = "I collect postcards";
+      const second = "I live in Bruges";
+      const items =
+        outcome === "empty"
+          ? []
+          : [
+              { ...base, turn: 1, body: first, evidence: first, kind: "unrecognized" },
+              { ...base, turn: 2, body: second, evidence: second },
+            ];
+      const learner = promptLearner(() => JSON.stringify(structured ? { items } : items));
+      const deps = makeDeps({
+        config: salienceConfig("gpt-test", structured),
+        configPresent: true,
+        modelPortFactory: () => learner.port,
+      });
+      const chat = makeChat(deps);
+      const left = writeTurn(deps, chat, first);
+      const right = writeTurn(deps, chat, second);
+      const store = deps.store.memoryLearning;
+      if (store === undefined) throw new Error("Missing store");
+      const advance = vi.spyOn(store, "advance");
+      await expect(memoryLearningRuntime(deps).runPass("inactivity", undefined)).resolves.toBe(
+        "completed",
+      );
+      expect(learner.prompts).toHaveLength(1);
+      expect(advance).toHaveBeenCalledTimes(2);
+      expect(store.listChatsWithPending(8)).toEqual([]);
+      for (const turn of [left, right])
+        expect(vaultOf(deps).learningFailureCount(turn.userId)).toBe(0);
+      expect(bodies(deps, chat)).toEqual(outcome === "empty" ? [] : [second]);
+      const summaries = sink.events.filter((e) => e.op === "memory.learn.extraction");
+      expect(summaries.map((e) => e.extra?.schemaPath)).toEqual([schemaPath, schemaPath]);
+      expect(summaries.map((e) => e.extra?.malformedCount)).toEqual(
+        outcome === "empty" ? [0, 0] : [1, 0],
+      );
+      const drops = sink.events.filter((e) => e.op === "memory.learn.dropped");
+      expect(drops.map((e) => e.extra?.reason)).toEqual(
+        outcome === "empty" ? [] : ["unknown-kind"],
+      );
+    },
+  );
 
   it("stores valid entries across a partial window without advancing either turn", async () => {
     const sink = createBufferedServerLogSink();
