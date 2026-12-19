@@ -267,6 +267,29 @@ describe(".gitleaks.toml allowlists", () => {
     expect(repositoryConfig).not.toMatch(/TOKEN = "vault-custodied-secret/u);
   });
 
+  it("limits the PR #4831 retrieve-view fixture to its commit, path, rule and line shape", () => {
+    const table = pr4573Exception("made-up credential the retrieve-view test");
+    expect(table.get("condition")).toBe('"AND"');
+    expect(table.get("targetrules")).toBe('["generic-api-key"]');
+    expect(table.get("regextarget")).toBe('"line"');
+    expect(table.get("commits")).toBe('["a5b28ccd5e56a996a387734b2ff8c75dcf333271"]');
+    const path = "packages/keiko-server/src/knowledge-retrieve-view.test.ts";
+    const pathPattern = literalArrayPattern(table, "paths");
+    expect(pathPattern.test(path)).toBe(true);
+    expect(pathPattern.test(`${path}.bak`)).toBe(false);
+    expect(pathPattern.test(`vendor/${path}`)).toBe(false);
+    const name = ["SEC", "RET"].join("");
+    const value = "Ab1".repeat(8);
+    const line = `const ${name} = "${value}";`;
+    const linePattern = literalArrayPattern(table, "regexes");
+    expect(linePattern.test(line)).toBe(true);
+    expect(linePattern.test(line.replace(value, `${value}x`))).toBe(false);
+    expect(linePattern.test(line.replace(value, value.replace("A", "-")))).toBe(false);
+    expect(linePattern.test(line.replace(name, "TOKEN"))).toBe(false);
+    expect(linePattern.test(`  ${line}`)).toBe(false);
+    expect(linePattern.test(`${line} // trailing`)).toBe(false);
+  });
+
   it("limits the PR #4760 provider key to its commit, path, rule and line shape, no literal", () => {
     const table = pr4573Exception("synthetic provider key of the PDF Pod test");
     expect(table.get("condition")).toBe('"AND"');

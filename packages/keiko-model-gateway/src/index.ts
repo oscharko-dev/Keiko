@@ -44,6 +44,7 @@ export type {
   OutboundHttpEgressConfig,
   ProviderAdapter,
   ResponseFormat,
+  RerankApiDialect,
   RerankerConfig,
   StreamDelta,
   StreamEvent,

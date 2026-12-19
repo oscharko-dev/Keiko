@@ -4,6 +4,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../tests/support/activity-log-proof.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -256,6 +260,7 @@ function activityDiagnostics(mode: ActivityDiagnostics["mode"]): ActivityDiagnos
     fusedCandidateBudget: 50,
     queryVariantCount: 1,
     lexicalOrFallbackUsed: false,
+    lexicalPartialCoverageCount: 0,
     denseIndex: "available",
     lexicalIndex: "available",
     vectorIndex: { provider: "brute-force", status: "available" },
@@ -1896,7 +1901,7 @@ describe("local-knowledge reranker diagnostics", () => {
         providers: [testProvider("chat-model"), testProvider(embeddingModelId)],
         circuitBreaker: { failureThreshold: 5, cooldownMs: 30_000, halfOpenProbes: 2 },
         capabilities: [chatCapability("chat-model"), embeddingCapability(embeddingModelId)],
-        grounding: { maxPromptReferences: 2 },
+        grounding: { maxPromptReferences: 2, maxRerankCandidates: 3 },
         reranker: {
           modelId: "qwen3-reranker",
           baseUrl: "https://reranker.example/v1",
@@ -1919,14 +1924,16 @@ describe("local-knowledge reranker diagnostics", () => {
       uiDbPath: join(rescueTmp, "keiko-ui.db"),
       localKnowledgeEmbeddingRequest: adapter.request,
       rerankRequest: (request) => {
+        // The reranker judges the configured pool (3), wider than the answer keeps (2) (#4821).
         expect(request.topN).toBe(2);
-        expect(request.documents).toHaveLength(2);
+        expect(request.documents).toHaveLength(3);
         return Promise.resolve({
           ok: true,
           value: {
             modelId: "qwen3-reranker",
+            // The third passage, outside the two the answer keeps by fused order, ranks first.
             results: [
-              { index: 1, relevanceScore: 42 },
+              { index: 2, relevanceScore: 42 },
               { index: 0, relevanceScore: 41 },
             ],
           },
@@ -1947,6 +1954,10 @@ describe("local-knowledge reranker diagnostics", () => {
       { readonly groundingKind: "local-knowledge" }
     >;
     expect(answer.citations.map((citation) => citation.marker)).toEqual(["[1]", "[2]"]);
+    // The reranker's first pick (the third fused passage, judged only because the pool is wider
+    // than the answer) leads although its fused score is lower.
+    const [first, second] = answer.citations.map((citation) => citation.score);
+    expect(first).toBeLessThan(second ?? 0);
     expect(answer.citations.map((citation) => citation.score)).not.toContain(42);
     expect(answer.citations.map((citation) => citation.score)).not.toContain(41);
     expect(answer.citations.every((citation) => citation.score >= 0 && citation.score <= 1)).toBe(
@@ -1957,8 +1968,8 @@ describe("local-knowledge reranker diagnostics", () => {
       referencesUsed: 2,
       reranker: {
         status: "applied",
-        candidateCount: 2,
-        documentCount: 2,
+        candidateCount: 3,
+        documentCount: 3,
         keptCount: 2,
       },
     });
@@ -2351,7 +2362,7 @@ describe("local-knowledge reranker diagnostics", () => {
           providers: [testProvider("chat-model"), testProvider(embeddingModelId)],
           circuitBreaker: { failureThreshold: 5, cooldownMs: 30_000, halfOpenProbes: 2 },
           capabilities: [chatCapability("chat-model"), embeddingCapability(embeddingModelId)],
-          grounding: { maxPromptReferences: 2 },
+          grounding: { maxPromptReferences: 2, maxRerankCandidates: 2 },
           reranker: {
             modelId: "qwen3-reranker",
             baseUrl: "https://reranker.example/v1",
@@ -2444,7 +2455,7 @@ describe("local-knowledge reranker diagnostics", () => {
         providers: [testProvider("chat-model"), testProvider(embeddingModelId)],
         circuitBreaker: { failureThreshold: 5, cooldownMs: 30_000, halfOpenProbes: 2 },
         capabilities: [chatCapability("chat-model"), embeddingCapability(embeddingModelId)],
-        grounding: { maxPromptReferences: 2 },
+        grounding: { maxPromptReferences: 2, maxRerankCandidates: 2 },
         reranker: {
           modelId: "qwen3-reranker",
           baseUrl: "https://reranker.example/v1",
@@ -4394,5 +4405,129 @@ describe("mapGroundedAskError", () => {
     const envelope = (result.body as ApiError).error;
     expect(envelope.code).toBe("GATEWAY_TRANSPORT");
     expect(envelope.message).not.toContain(sentinel);
+  });
+});
+
+describe("local-knowledge prompt-only follow-up search (#4799)", () => {
+  it("lets a model without a tool turn search again in its own words before it answers", async () => {
+    const embeddingModelId = "text-embedding-3-small";
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: rescueTmp }),
+    });
+    const seeded = await seedCapsuleWithVectors(knowledgeStore, {
+      displayName: "Contract",
+      capsuleId: "cap-follow-up-search",
+      sourceId: "src-follow-up-search",
+      text: "The notice period is three months.",
+      chunkingOptions: { maxTokens: 64, minTokens: 0, overlapTokens: 0 },
+    });
+    updateCapsuleState(knowledgeStore, seeded.capsuleId, "ready");
+    knowledgeStore.close();
+    const project = rescueStore.createProject(rescueTmp, "follow-up-search-project");
+    const created = rescueStore.createChat(project.path, "Follow-up search", "chat-model");
+    const chat = rescueStore.updateChat(created.id, {
+      localKnowledgeScope: { kind: "capsule", capsuleId: seeded.capsuleId, connectedAtMs: 1 },
+    });
+    const answerPrompts: string[] = [];
+    const fakeModel: ModelPort = {
+      call: (request) => {
+        const prompt = request.messages.map((message) => message.content).join("\n");
+        const isQueryTransform = request.messages[0]?.content.includes("Rewrite broad") === true;
+        if (!isQueryTransform) answerPrompts.push(prompt);
+        const content = isQueryTransform
+          ? '{"queries":["notice period"]}'
+          : answerPrompts.length === 1
+            ? "SEARCH: termination period"
+            : "The notice period is three months [1].";
+        return Promise.resolve({
+          modelId: "chat-model",
+          content,
+          finishReason: "stop" as const,
+          toolCalls: [],
+          structuredOutput: null,
+          usage: {
+            requestId: `follow-up-${String(answerPrompts.length)}`,
+            promptTokens: 5,
+            completionTokens: 8,
+            latencyMs: 1,
+            costClass: "medium" as const,
+          },
+        });
+      },
+    };
+    const embeddingInputs: string[] = [];
+    const adapter = scriptedAdapter();
+    const deps: UiHandlerDeps = {
+      config: {
+        providers: [testProvider("chat-model"), testProvider(embeddingModelId)],
+        circuitBreaker: { failureThreshold: 5, cooldownMs: 30_000, halfOpenProbes: 2 },
+        capabilities: [chatCapability("chat-model"), embeddingCapability(embeddingModelId)],
+      },
+      configPresent: true,
+      evidenceStore: {
+        put: () => "",
+        list: () => [],
+        get: () => undefined,
+        delete: () => undefined,
+      },
+      env: {},
+      redactor: (value: unknown): unknown => value,
+      registry: createRunRegistry(),
+      modelPortFactory: () => fakeModel,
+      store: rescueStore,
+      uiDbPath: join(rescueTmp, "keiko-ui.db"),
+      localKnowledgeEmbeddingRequest: (request) => {
+        embeddingInputs.push(request.input);
+        return adapter.request(request);
+      },
+    };
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const result = await handleLocalKnowledgeGroundedAsk(
+        chat,
+        {
+          chatId: chat.id,
+          content: "What is the notice period?",
+          modelId: "chat-model",
+        },
+        deps,
+        new AbortController().signal,
+        undefined,
+        "corr-follow-up-search",
+      );
+
+      expect(result.status, JSON.stringify(result.body)).toBe(200);
+      expect(answerPrompts).toHaveLength(2);
+      expect(answerPrompts[0]).toContain("SEARCH: <search words>");
+      expect(answerPrompts[1]).not.toContain("SEARCH: <search words>");
+      expect(embeddingInputs).toContain("termination period");
+      const answer = result.body as Extract<
+        GroundedAnswer,
+        { readonly groundingKind: "local-knowledge" }
+      >;
+      expect(answer.content).toBe("The notice period is three months [1].");
+      // The single chunk was already shown, so the search found nothing new and the model
+      // was asked to answer from what it had.
+      const reconciled = sink.events.find((event) => event.op === "search.citations.reconciled");
+      expect(
+        expectActivityLogProof(
+          "search.citations.reconciled.line",
+          formatActivityLogProofLine(reconciled ?? {}),
+        ),
+      ).toMatchObject({
+        // The search was dispatched, so it counts although it found nothing new.
+        followUpSearchCount: 1,
+        followUpSearchAddedReferenceCount: 0,
+        followUpSearchOutcome: "stopped-no-new-evidence",
+        // The coverage-weighted keyword ranking behind the answer, as counts (#4798).
+        lexicalCandidateCount: expect.any(Number) as number,
+        lexicalPartialCoverageCount: expect.any(Number) as number,
+      });
+      expect(reconciled?.correlationId).toBe("corr-follow-up-search");
+      expect(sink.lines().join("\n")).not.toContain("termination period");
+    } finally {
+      resetServerLogger();
+    }
   });
 });

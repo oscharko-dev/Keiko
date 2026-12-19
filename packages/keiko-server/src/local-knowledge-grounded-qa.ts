@@ -48,6 +48,8 @@ import {
   resolveScopeModelUsePolicy,
   runGroundedAnswer,
   type AnswerGenerator,
+  type CentralEmbeddingModel,
+  type RetrievalDependencies,
   type AnswerGeneratorInput,
   type KnowledgeStore,
   type QueryTransformer,
@@ -117,6 +119,7 @@ import {
   currentRedactionSecrets,
 } from "./deps.js";
 import { withAdoptedContextWindowRetry } from "./gateway-context-window.js";
+import { centralEmbeddingModel } from "./local-knowledge-handlers.js";
 import { fitKnowledgePrompt } from "./knowledge-prompt-window.js";
 import { sentPromptContext, type SentGroundedPrompt } from "./grounded-prompt-context.js";
 import {
@@ -164,6 +167,8 @@ import {
   type ConversationReadinessAdmission,
 } from "./conversation-readiness-admission.js";
 import { requirementCoverage } from "./requirement-coverage-note.js";
+import { contentRedact } from "./requirement-inventory.js";
+import { citableReferencesFor, followUpCitations } from "./knowledge-retrieval-turn.js";
 
 export const DEFAULT_REFERENCE_BUDGET = DEFAULT_GROUNDING_LIMITS.referenceBudget;
 export const MAX_EXCERPT_CHARS = DEFAULT_GROUNDING_LIMITS.maxExcerptChars;
@@ -335,6 +340,15 @@ function embeddingRequestForProvider(
       ? {}
       : { egress: provider.egress ?? config.egress }),
   };
+}
+
+// Every Knowledge Pod retrieval path binds the ONE central embedding model (#4821); a pod indexed
+// with another model is refused instead of being queried in its own vector space.
+export function centralEmbeddingModelOption(deps: UiHandlerDeps): {
+  readonly centralEmbeddingModel?: CentralEmbeddingModel;
+} {
+  const central = centralEmbeddingModel(currentGatewayConfig(deps));
+  return central === undefined ? {} : { centralEmbeddingModel: central };
 }
 
 export function createEmbeddingAdapter(deps: UiHandlerDeps): OpenAIEmbeddingAdapter | RouteResult {
@@ -714,13 +728,42 @@ function buildReferenceLines(
   for (let i = 0; i < references.length; i += 1) {
     const reference = references[i];
     if (reference === undefined) continue;
-    const rendered = renderConnectorEvidence(reference, store, redactExcerpt, limits);
-    const marker = i + 1;
-    const block = `[${String(marker)}] ${rendered.label}\n\`\`\`text\n${rendered.excerpt}\n\`\`\``;
-    lines.push(block);
-    numericEvidence.push({ marker, excerptText: block });
+    const evidence = numericEvidenceFor(i + 1, reference, store, redactExcerpt, limits);
+    lines.push(evidence.excerptText);
+    numericEvidence.push(evidence);
   }
   return { lines, numericEvidence };
+}
+
+// One reference rendered under its marker, exactly as a prompt shows it; the numeric entailment
+// stage judges a claim citing that marker against this text.
+function numericEvidenceFor(
+  marker: number,
+  reference: RetrievalReference,
+  store: KnowledgeStore,
+  redactExcerpt: (value: string) => string,
+  limits: ReturnType<typeof currentGroundingLimits>,
+): NumericEntailmentEvidence {
+  const rendered = renderConnectorEvidence(reference, store, redactExcerpt, limits);
+  return evidenceBlock(marker, rendered.label, rendered.excerpt);
+}
+
+// A follow-up passage under its marker with the excerpt the retrieval tool delivered, not a
+// re-rendering at the prompt's excerpt bound: the answer model and the judge hold the same text.
+function deliveredNumericEvidence(
+  marker: number,
+  reference: RetrievalReference,
+  excerpt: string,
+  redactExcerpt: (value: string) => string,
+): NumericEntailmentEvidence {
+  const label = renderCitationLabel(reference.citation, (value) =>
+    redactExcerpt(stripUnsafeFormatChars(value)),
+  );
+  return evidenceBlock(marker, label, stripUnsafeFormatChars(excerpt));
+}
+
+function evidenceBlock(marker: number, label: string, excerpt: string): NumericEntailmentEvidence {
+  return { marker, excerptText: `[${String(marker)}] ${label}\n\`\`\`text\n${excerpt}\n\`\`\`` };
 }
 
 interface RenderedConnectorEvidence {
@@ -762,6 +805,13 @@ function localKnowledgePromptSummary(input: AnswerGeneratorInput): string {
   );
 }
 
+// The prompt-only follow-up search offer (#4799) closes the question block, after the citations it
+// refers to. A citation repair never carries it: the repair must answer.
+function followUpSearchLines(input: AnswerGeneratorInput): readonly string[] {
+  const instruction = input.followUpSearchInstruction;
+  return instruction === undefined ? [] : ["", instruction];
+}
+
 function buildLocalKnowledgeMessages(
   question: string,
   input: AnswerGeneratorInput,
@@ -779,7 +829,7 @@ function buildLocalKnowledgeMessages(
   const repairInstruction =
     input.citationRepair === true
       ? ["", localKnowledgeRepairInstruction(assessmentAllowed, repairOriginal)]
-      : [];
+      : followUpSearchLines(input);
   const messages = [
     {
       role: "system",
@@ -983,13 +1033,35 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
     return isGatewayAdmissionRefusal(error);
   }
 
+  /**
+   * The evidence under every marker the answer may cite: the prompt's rendered references, then
+   * each passage a follow-up search of the tool turn returned under its own number, so a numeric
+   * claim citing one of those is judged too instead of passing without evidence.
+   */
   public numericEntailmentEvidence(): readonly NumericEntailmentEvidence[] {
-    return this.renderedNumericEvidence;
+    const followUp = followUpCitations(
+      this.sentReferences.length,
+      this.context.deps.chatToolTurn?.knowledgeCitations,
+    ).map(({ marker, reference, excerpt }) =>
+      deliveredNumericEvidence(marker, reference, excerpt, this.redactExcerpt),
+    );
+    return [...this.renderedNumericEvidence, ...followUp];
   }
 
   /** The references the last prompt carried; a window-fitted prompt may carry fewer. */
   public promptReferences(): readonly RetrievalReference[] {
     return this.sentReferences;
+  }
+
+  /**
+   * The last prompt's references, then every passage a follow-up search of the tool turn returned,
+   * each under the number the model saw (citableReferencesFor).
+   */
+  public citableReferences(): readonly RetrievalReference[] {
+    return citableReferencesFor(
+      this.sentReferences,
+      this.context.deps.chatToolTurn?.knowledgeCitations,
+    );
   }
 
   /**
@@ -1079,6 +1151,9 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
     });
     this.renderedNumericEvidence = fitted.prompt.numericEvidence;
     this.sentReferences = input.references.slice(0, fitted.referenceCount);
+    // Follow-up passages are numbered after every reference this input could ever put into a
+    // prompt, so no re-fitted or repair prompt numbers one of its own references the same way.
+    this.context.deps.chatToolTurn?.knowledgeCitations?.open(input.references.length);
     this.sent = {
       prompt: {
         messages: fitted.prompt.messages,
@@ -1859,7 +1934,12 @@ function createReferenceReranker(
 ): ReferenceReranker {
   return {
     rerank: async (input): Promise<ReferenceRerankerResult> => {
-      const providerCandidates = input.references.slice(0, limits.maxPromptReferences);
+      // The reranker judges a wider pool than the answer keeps, so it can lift a passage fusion
+      // ranked lower (#4821); it never judges fewer than the answer keeps.
+      const providerCandidates = input.references.slice(
+        0,
+        Math.max(limits.maxPromptReferences, limits.maxRerankCandidates),
+      );
       const result = await rerankSelection({
         deps,
         query: input.query.text,
@@ -2931,8 +3011,32 @@ function logScopedCitationReconciliation(
       refusal: enforcedNoEvidenceReason(result) !== undefined,
     },
     correlationId,
-    result.citationRepair === undefined ? {} : { citationRepairDisposition: result.citationRepair },
+    {
+      ...(result.citationRepair === undefined
+        ? {}
+        : { citationRepairDisposition: result.citationRepair }),
+      ...(result.followUpSearch === undefined
+        ? {}
+        : {
+            followUpSearchCount: result.followUpSearch.searchCount,
+            followUpSearchAddedReferenceCount: result.followUpSearch.addedReferenceCount,
+            followUpSearchOutcome: result.followUpSearch.outcome,
+          }),
+      ...lexicalRankingMetadata(result.retrievalDiagnostics),
+    },
   );
+}
+
+// The coverage-weighted keyword ranking behind the answer (#4798), as counts.
+function lexicalRankingMetadata(diagnostics: ScopedGroundedResult["retrievalDiagnostics"]): {
+  readonly lexicalCandidateCount?: number;
+  readonly lexicalPartialCoverageCount?: number;
+} {
+  if (diagnostics === undefined) return {};
+  return {
+    lexicalCandidateCount: diagnostics.lexicalCandidateCount,
+    lexicalPartialCoverageCount: diagnostics.lexicalPartialCoverageCount,
+  };
 }
 
 interface PersistScopedGroundedAnswerInput {
@@ -3069,6 +3173,48 @@ function generatorContext(
   return { deps, correlationId, chatId: chat.id, userMessageId: input.userMessage?.id };
 }
 
+function scopedRetrievalDependencies(
+  deps: UiHandlerDeps,
+  env: Pick<ReturnType<typeof openStoreForDeps>, "store" | "vectorIndex">,
+  embeddingAdapter: OpenAIEmbeddingAdapter,
+  transform: {
+    readonly model: ModelPort;
+    readonly modelId: string;
+    readonly correlationId: string | undefined;
+  },
+): RetrievalDependencies {
+  const { model, modelId, correlationId } = transform;
+  return {
+    store: env.store,
+    embeddingAdapter,
+    ...(correlationId !== undefined ? { logContext: { correlationId } } : {}),
+    queryTransformer: createBroadQueryTransformer(model, modelId, correlationId),
+    vectorIndex: env.vectorIndex,
+    ...centralEmbeddingModelOption(deps),
+  };
+}
+
+// A model in a knowledge tool turn searches again through `knowledge.documents` (view retrieve);
+// every other model may ask for further searches in plain text instead of answering once (#4799).
+export const PROMPT_ONLY_FOLLOW_UP_SEARCHES_MAX = 2;
+
+function promptOnlyFollowUpSearch(deps: UiHandlerDeps): {
+  readonly followUpSearch?: {
+    readonly maxSearches: number;
+    readonly redactQuery: (text: string) => string;
+  };
+} {
+  // The model's words may carry turn context; they reach the embedding model only redacted.
+  return deps.chatToolTurn === undefined
+    ? {
+        followUpSearch: {
+          maxSearches: PROMPT_ONLY_FOLLOW_UP_SEARCHES_MAX,
+          redactQuery: contentRedact(deps),
+        },
+      }
+    : {};
+}
+
 async function runScopedGroundedAnswer(
   chat: Chat,
   input: AskInput,
@@ -3089,16 +3235,15 @@ async function runScopedGroundedAnswer(
   const startedAt = Date.now();
   const result = await runGroundedAnswer(
     {
-      retrieval: {
-        store: env.store,
-        embeddingAdapter,
-        ...(correlationId !== undefined ? { logContext: { correlationId } } : {}),
-        queryTransformer: createBroadQueryTransformer(model, modelId, correlationId),
-        vectorIndex: env.vectorIndex,
-      },
+      retrieval: scopedRetrievalDependencies(deps, env, embeddingAdapter, {
+        model,
+        modelId,
+        correlationId,
+      }),
       answerGenerator: generator,
       referenceReranker: referenceRerankerForScope(deps, env.store, selected, limits),
       citationFaithfulness: scopedCitationFaithfulness(env.store, limits),
+      ...promptOnlyFollowUpSearch(deps),
       signal,
     },
     localKnowledgeQuery(chat, input, deps),

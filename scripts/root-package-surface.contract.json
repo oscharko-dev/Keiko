@@ -540,6 +540,7 @@
     "requestSpeechToText",
     "requestTextToSpeech",
     "requestTextToSpeechStream",
+    "RerankApiDialect",
     "RerankerConfig",
     "RerankErrorKind",
     "RerankOutcome",

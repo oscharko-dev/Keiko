@@ -45,15 +45,28 @@ import type {
   AnswerGeneratorInput,
   ConversationGroundedAnswer,
   ConversationGroundedQuery,
+  FollowUpSearchSummary,
   GroundedCitationRepair,
   ReferenceReranker,
 } from "./types.js";
+import { answerWithFollowUpSearch } from "./follow-up-search.js";
+import type { FollowUpSearchPorts } from "./follow-up-search.js";
 
 export interface GroundedAnswerDependencies {
   readonly retrieval: RetrievalDependencies;
   readonly answerGenerator: AnswerGenerator;
   readonly referenceReranker?: ReferenceReranker | undefined;
   readonly citationFaithfulness?: CitationFaithfulnessOptions | undefined;
+  // Prompt-only follow-up search (#4799): the model may ask for up to `maxSearches` further
+  // searches in the same scope before it answers. Absent means one answer from one retrieval, as
+  // for a caller whose model searches through a tool instead.
+  readonly followUpSearch?:
+    | {
+        readonly maxSearches: number;
+        /** The owner's content redactor: the model's search words leave only through it. */
+        readonly redactQuery: (text: string) => string;
+      }
+    | undefined;
   // Caller-supplied cancellation. Propagates to both retrieval (the embedding call) and
   // the answer generator (the model call) so a single abort cancels the whole pipeline.
   readonly signal?: AbortSignal;
@@ -106,7 +119,7 @@ function attachGenerated(
   const split = splitGeneratedAnswer(text, answerInput.query);
   const attached = attachCitationsToAnswer(
     split.grounded,
-    promptReferencesOf(deps, answerInput.references),
+    deps.answerGenerator.citableReferences?.() ?? promptReferencesOf(deps, answerInput.references),
     deps.citationFaithfulness,
   );
   return split.ownAssessment === undefined
@@ -125,6 +138,9 @@ function buildRetrievalDependencies(deps: GroundedAnswerDependencies): Retrieval
       : {}),
     ...(deps.retrieval.vectorIndex !== undefined
       ? { vectorIndex: deps.retrieval.vectorIndex }
+      : {}),
+    ...(deps.retrieval.centralEmbeddingModel !== undefined
+      ? { centralEmbeddingModel: deps.retrieval.centralEmbeddingModel }
       : {}),
     ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
   };
@@ -180,16 +196,59 @@ async function rerankReferences(
   return { references: reranked.references, diagnostics: reranked.diagnostics };
 }
 
+// ─── First answer, with an optional prompt-only follow-up search ──────────────
+interface FirstAnswer {
+  readonly answerInput: AnswerGeneratorInput;
+  readonly text: string;
+  readonly followUpSearch?: FollowUpSearchSummary;
+}
+
+// The generator's own record of what its last prompt carried, when it fits prompts to a window.
+function promptReferencesPort(
+  generator: AnswerGenerator,
+): Pick<FollowUpSearchPorts, "promptReferences"> {
+  const read = generator.promptReferences;
+  return read === undefined
+    ? {}
+    : { promptReferences: (): readonly RetrievalReference[] => read.call(generator) };
+}
+
+async function firstAnswer(
+  deps: GroundedAnswerDependencies,
+  query: ConversationGroundedQuery,
+  answerInput: AnswerGeneratorInput,
+): Promise<FirstAnswer> {
+  const offered = deps.followUpSearch;
+  if (offered === undefined || offered.maxSearches <= 0 || answerInput.references.length === 0) {
+    return { answerInput, text: await deps.answerGenerator.generate(answerInput) };
+  }
+  // A follow-up search keeps the scope, filters and strategy and only takes the model's words. It
+  // skips the broad-query transformer: the words already are the model's reformulation.
+  const { queryTransformer: _skipped, ...retrieval } = buildRetrievalDependencies(deps);
+  const settled = await answerWithFollowUpSearch(
+    {
+      maxSearches: offered.maxSearches,
+      generate: (input) => deps.answerGenerator.generate(input),
+      search: (text) =>
+        runLocalKnowledgeRetrieval(
+          retrieval,
+          buildRetrievalQuery({ ...query, text: offered.redactQuery(text) }),
+        ),
+      aborted: () => deps.signal?.aborted === true,
+      ...promptReferencesPort(deps.answerGenerator),
+    },
+    answerInput,
+  );
+  return { answerInput: settled.answerInput, text: settled.text, followUpSearch: settled.summary };
+}
+
 // ─── Answer generation + citation-repair retry ────────────────────────────────
 async function generateGroundedAnswerText(
   deps: GroundedAnswerDependencies,
   answerInput: AnswerGeneratorInput,
+  text: string,
 ): Promise<GeneratedAnswer> {
-  const generated = attachGenerated(
-    deps,
-    answerInput,
-    await deps.answerGenerator.generate(answerInput),
-  );
+  const generated = attachGenerated(deps, answerInput, text);
   const sent = promptReferencesOf(deps, answerInput.references);
   if (deps.signal?.aborted === true || !shouldRepairMissingCitations(generated, sent)) {
     return { ...generated, citationRepair: "not-needed" };
@@ -276,6 +335,13 @@ function buildGroundedAnswer(
   };
 }
 
+function withFollowUpSearch(
+  answer: ConversationGroundedAnswer,
+  followUpSearch: FollowUpSearchSummary | undefined,
+): ConversationGroundedAnswer {
+  return followUpSearch === undefined ? answer : { ...answer, followUpSearch };
+}
+
 export async function runGroundedAnswer(
   deps: GroundedAnswerDependencies,
   query: ConversationGroundedQuery,
@@ -304,11 +370,21 @@ export async function runGroundedAnswer(
     ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
   };
 
-  const generated = await generateGroundedAnswerText(deps, answerInput);
-  const built = buildGroundedAnswer(generated, references, pack, retrieval, rerankerDiagnostics);
-  const sentCount = promptReferencesOf(deps, references).length;
-  const answer =
-    sentCount < references.length ? { ...built, promptReferenceCount: sentCount } : built;
+  const first = await firstAnswer(deps, query, answerInput);
+  const answered = first.answerInput;
+  const generated = await generateGroundedAnswerText(deps, answered, first.text);
+  const built = buildGroundedAnswer(
+    generated,
+    answered.references,
+    answered.pack,
+    retrieval,
+    rerankerDiagnostics,
+  );
+  const sentCount = promptReferencesOf(deps, answered.references).length;
+  const answer = withFollowUpSearch(
+    sentCount < answered.references.length ? { ...built, promptReferenceCount: sentCount } : built,
+    first.followUpSearch,
+  );
   if (!answerOnly) return answer;
   return answerOnlyContext
     ? { ...answer, noEvidence: true, answerOnlyContextUsed: true }

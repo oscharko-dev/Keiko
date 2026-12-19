@@ -1372,3 +1372,16 @@ bind the new source. The captures were not kept; the committed Linux captures st
 One reason text of the memory journal changed in the optional message catalogs. No updater text or
 layout changed. All nine Chromium cases passed on macOS arm64 with Node 26.13.1, and the three records
 bind the new sources. The macOS captures were not kept; the committed Linux captures stay.
+
+## Knowledge Pod search texts on 1.5.18 — 2026-12-18 (#4797)
+
+The branch carrying the Knowledge Pod follow-up search label was merged with the 1.5.18 message
+catalogs. No updater text or layout changed. All nine Chromium cases passed on Linux x64 with Node
+26.15.1, and the three records bind the merged sources. The captures were not kept; the committed
+Linux captures stay.
+
+## Knowledge Pod search texts on 1.5.19 — 2026-12-18 (#4797)
+
+The same branch was merged with the 1.5.19 message catalogs. No updater text or layout changed. All
+nine Chromium cases passed on Linux x64 with Node 26.15.1, and the three records bind the merged
+sources. The captures were not kept; the committed Linux captures stay.

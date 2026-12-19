@@ -2731,6 +2731,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.processing.documents": "Dokumentübersicht lesen",
   "chat.processing.source": "Quelle lesen",
   "chat.processing.search": "Quelle durchsuchen",
+  "chat.processing.retrieve": "Dokumente durchsuchen",
   "chat.processing.folder": "Im Ordner nachsehen",
   "chat.processing.folderList": "Ordner ansehen",
   "chat.processing.folderSearch": "Ordner durchsuchen",

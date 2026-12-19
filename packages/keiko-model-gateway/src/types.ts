@@ -154,8 +154,15 @@ export interface ModelProviderConfig {
   readonly circuitBreaker?: CircuitBreakerConfig | undefined;
 }
 
+// The request and response shape a rerank endpoint speaks (#4821). `cohere` (the default) is
+// `POST {baseUrl}/rerank` with `documents` and `top_n`, answered by `results[]`: LiteLLM, vLLM,
+// llama.cpp, Jina, Infinity and Cohere. `tei` is Hugging Face Text Embeddings Inference: `texts`
+// in, a bare `[{ index, score }]` array out.
+export type RerankApiDialect = "cohere" | "tei";
+
 export interface RerankerConfig {
   readonly modelId: string;
+  readonly api?: RerankApiDialect | undefined;
   readonly baseUrl: string;
   readonly apiKey: string;
   readonly apiKeyHeaderName?: string | undefined;

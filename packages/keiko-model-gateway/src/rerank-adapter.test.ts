@@ -56,6 +56,123 @@ describe("requestLiteLLMRerank", () => {
     });
   });
 
+  // #4821: Hugging Face TEI speaks its own shape: `texts` in, a bare array of `{ index, score }` out.
+  it("speaks the TEI shape when the reranker is configured with api tei", async () => {
+    const fetchImpl = vi.fn(() =>
+      Promise.resolve(
+        jsonResponse(
+          DOCUMENTS.map((_text, index) => ({ index, score: [0.12, 0.93, 0.05][index] })),
+        ),
+      ),
+    );
+
+    const outcome = await requestLiteLLMRerank(baseRequest({ fetchImpl, api: "tei" }));
+
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://litellm.local/v1/rerank");
+    expect(JSON.parse(init.body as string)).toEqual({
+      query: QUERY,
+      texts: DOCUMENTS,
+      truncate: true,
+    });
+    expect(outcome).toEqual({
+      ok: true,
+      value: {
+        modelId: "qwen3-reranker",
+        results: [
+          { index: 0, relevanceScore: 0.12 },
+          { index: 1, relevanceScore: 0.93 },
+          { index: 2, relevanceScore: 0.05 },
+        ],
+      },
+    });
+  });
+
+  it("judges a pool larger than TEI's client batch in batches and merges them by score", async () => {
+    const documents = Array.from({ length: 40 }, (_, i) => `passage ${String(i)}`);
+    const bodies: { readonly texts: readonly string[] }[] = [];
+    const fetchImpl = vi.fn((_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(init?.body as string) as { readonly texts: readonly string[] };
+      bodies.push(body);
+      // First batch: its best passage scores 0.5; second batch: its local index 3 scores 0.9,
+      // local index 1 scores 0.2. TEI scores every text it was sent.
+      const scores: Readonly<Record<string, number>> =
+        bodies.length === 1 ? { 4: 0.5, 0: 0.1 } : { 3: 0.9, 1: 0.2 };
+      const answer = body.texts.map((_text, index) => ({
+        index,
+        score: scores[String(index)] ?? 0,
+      }));
+      return Promise.resolve(jsonResponse(answer));
+    });
+
+    const outcome = await requestLiteLLMRerank(
+      baseRequest({ fetchImpl, api: "tei", documents, topN: 3 }),
+    );
+
+    expect(bodies.map((body) => body.texts.length)).toEqual([32, 8]);
+    expect(outcome).toEqual({
+      ok: true,
+      value: {
+        modelId: "qwen3-reranker",
+        results: [
+          { index: 35, relevanceScore: 0.9 },
+          { index: 4, relevanceScore: 0.5 },
+          { index: 33, relevanceScore: 0.2 },
+        ],
+      },
+    });
+  });
+
+  it("fails the whole TEI pool when one batch fails", async () => {
+    const documents = Array.from({ length: 40 }, (_, i) => `passage ${String(i)}`);
+    let calls = 0;
+    const outcome = await requestLiteLLMRerank(
+      baseRequest({
+        api: "tei",
+        documents,
+        fetchImpl: () => {
+          calls += 1;
+          return Promise.resolve(
+            calls === 1
+              ? jsonResponse(documents.slice(0, 32).map((_text, index) => ({ index, score: 0.4 })))
+              : jsonResponse({}, 429),
+          );
+        },
+      }),
+    );
+    expect(outcome).toEqual({ ok: false, kind: "rate-limited" });
+  });
+
+  it.each([
+    ["a TEI reranker answering in the Cohere shape", "tei", { results: [{ index: 0, score: 1 }] }],
+    ["a Cohere reranker answering with a bare array", "cohere", [{ index: 0, relevance_score: 1 }]],
+    [
+      "a TEI reranker repeating an index",
+      "tei",
+      [
+        { index: 0, score: 1 },
+        { index: 0, score: 0.5 },
+      ],
+    ],
+    ["a TEI reranker naming an index outside the texts", "tei", [{ index: 7, score: 1 }]],
+    ["a TEI reranker answering without a score", "tei", [{ index: 0 }]],
+    ["a TEI reranker answering with bare indices", "tei", [0, 1]],
+    ["a TEI reranker answering with no result", "tei", []],
+    [
+      "a TEI reranker answering for fewer texts than it was sent",
+      "tei",
+      [
+        { index: 0, score: 1 },
+        { index: 1, score: 0.5 },
+      ],
+    ],
+  ] as const)("fails closed on %s", async (_name, api, body) => {
+    const outcome = await requestLiteLLMRerank(
+      baseRequest({ api, fetchImpl: () => Promise.resolve(jsonResponse(body)) }),
+    );
+    expect(outcome).toEqual({ ok: false, kind: "invalid-response" });
+  });
+
   it("maps response indices back to original candidate positions in provider order", async () => {
     const outcome = await requestLiteLLMRerank(
       baseRequest({

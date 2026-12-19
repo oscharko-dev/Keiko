@@ -2708,6 +2708,8 @@ const ENV_GROUNDING_OVERRIDES: Partial<GroundingLimits> = ((): Partial<Grounding
   if (hybridMaxCandidates !== undefined) partial.hybridMaxCandidates = hybridMaxCandidates;
   const hybridMaxExcerptBytes = parseEnvPositiveInt(env.KEIKO_GROUNDING_HYBRID_MAX_EXCERPT_BYTES);
   if (hybridMaxExcerptBytes !== undefined) partial.hybridMaxExcerptBytes = hybridMaxExcerptBytes;
+  const maxRerankCandidates = parseEnvPositiveInt(env.KEIKO_GROUNDING_MAX_RERANK_CANDIDATES);
+  if (maxRerankCandidates !== undefined) partial.maxRerankCandidates = maxRerankCandidates;
   return partial;
 })();
 

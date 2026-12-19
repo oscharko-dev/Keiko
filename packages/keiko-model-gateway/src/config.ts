@@ -54,6 +54,7 @@ import type {
   OutboundHttpEgressConfig,
   ProviderEndpointStyle,
   RealtimeAuthMode,
+  RerankApiDialect,
   RerankerConfig,
   ToolCallingVerification,
   VoicePersona,
@@ -2077,6 +2078,7 @@ function parseRerankerConfig(
   }
   const config: RerankerConfig = {
     modelId: rerankerModelId(block, env),
+    ...rerankerApi(block, env),
     baseUrl: rerankerBaseUrl(block, env, egress),
     apiKey,
     apiKeyHeaderName: rerankerHeaderName(block, env),
@@ -2107,6 +2109,13 @@ function providerCredentialOrigin(
       "gateway-connection",
     ]),
   };
+}
+
+function rerankerApi(block: Record<string, unknown>, env: EnvSource): Pick<RerankerConfig, "api"> {
+  const envValue = env.KEIKO_RERANKER_API;
+  const value = envValue !== undefined && envValue.length > 0 ? envValue : block.api;
+  if (value === undefined) return {};
+  return { api: requireEnum<RerankApiDialect>(value, "reranker.api", ["cohere", "tei"]) };
 }
 
 function rerankerCredentialOrigin(value: unknown): Pick<RerankerConfig, "credentialOrigin"> {

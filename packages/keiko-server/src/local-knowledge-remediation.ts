@@ -14,6 +14,7 @@ import {
   listCapsuleSources,
   listCapsules,
   runIndexingJob,
+  storedEmbeddingProviderMatches,
   updateCapsuleEmbeddingModelIdentity,
   type KnowledgeStore,
   type KnowledgeStoreKeyProvider,
@@ -83,8 +84,7 @@ function storedProviderMatchesConfiguredProvider(
   storedProvider: string,
   provider: ModelProviderConfig,
 ): boolean {
-  if (!storedProvider.startsWith("openai-compatible:")) return true;
-  return storedProvider === embeddingProviderIdentity(provider);
+  return storedEmbeddingProviderMatches(storedProvider, embeddingProviderIdentity(provider));
 }
 
 function isEmbeddingProvider(config: GatewayConfig, provider: ModelProviderConfig): boolean {

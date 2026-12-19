@@ -157,6 +157,7 @@ function gatewayDouble(): GatewayDouble {
       const path = String(url);
       const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
         readonly model?: string;
+        readonly input?: unknown;
       };
       const model = body.model ?? "unknown";
       requests.push(`${path.slice(path.lastIndexOf("/") + 1)}:${model}`);
@@ -164,7 +165,14 @@ function gatewayDouble(): GatewayDouble {
         return Promise.resolve(
           rejectEmbedding.has(model)
             ? new Response("cannot embed", { status: 400 })
-            : Response.json({ data: [{ embedding: [3, 4] }], model }),
+            : Response.json({
+                // One vector per input, as a real gateway answers a batch.
+                data: (Array.isArray(body.input) ? body.input : [body.input]).map((_, index) => ({
+                  embedding: [3, 4],
+                  index,
+                })),
+                model,
+              }),
         );
       const status = chatStatus.get(model);
       const error = chatErrors.get(model);
@@ -1039,29 +1047,31 @@ it("reads the Workbench profile of a restored selection passively, and of an exp
   expect(gateway.requestsFor(CHAT_C)).toBe(0);
 });
 
-it("proves a never-probed embedding alias when a Knowledge Pod first binds it, and never binds one that cannot embed", async () => {
+// #4821 (owner decision 2026-12-17): one central embedding model, never a per-pod fallback. The
+// binding proves the central alias itself and refuses when it cannot embed; another alias is never
+// requested in its place.
+it("binds a Knowledge Pod only to the central embedding model, proving it at binding and never falling back", async () => {
   const gateway = gatewayDouble();
-  gateway.rejectEmbedding.add(EMBEDDING_A);
   const deps = composition();
   deps.gatewayConfig?.set(config(), true, "corr-embedding-first-use");
   await vi.waitFor(() => {
     expect(gateway.requestsFor(EMBEDDING_A)).toBeGreaterThan(0);
   });
   await settle();
-  // Startup probed the embedding in use only; the other alias is listed, never probed.
-  expect(gateway.requestsFor(EMBEDDING_B)).toBe(0);
+  const beforeBinding = gateway.requestsFor(EMBEDDING_A);
   const bound = await resolveNewCapsuleEmbeddingIdentity(deps);
-  expect(bound.ok).toBe(true);
-  if (bound.ok) expect(bound.identity.modelId).toBe(EMBEDDING_B);
+  expect(bound.ok, JSON.stringify(bound)).toBe(true);
+  if (bound.ok) expect(bound.identity.modelId).toBe(EMBEDDING_A);
   // Every binding preflights the alias it binds: the proof is the binding's own, never inherited.
-  expect(gateway.requestsFor(EMBEDDING_B)).toBeGreaterThan(0);
-  // An alias that cannot embed is refused, never bound.
-  gateway.rejectEmbedding.add(EMBEDDING_B);
+  expect(gateway.requestsFor(EMBEDDING_A)).toBeGreaterThan(beforeBinding);
+  // A central alias that cannot embed is refused, and no other alias is bound instead.
+  gateway.rejectEmbedding.add(EMBEDDING_A);
   const another = composition();
   another.gatewayConfig?.set(config(), true, "corr-embedding-refused");
   await settle(150);
   const refused = await resolveNewCapsuleEmbeddingIdentity(another);
   expect(refused.ok).toBe(false);
+  expect(gateway.requestsFor(EMBEDDING_B)).toBe(0);
 });
 
 it("opens the Workbench after a default without a verdict without a single request to a model nobody picked", async () => {
