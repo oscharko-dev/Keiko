@@ -78,6 +78,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   commitChatAfterTurn,
+  completedChatContent,
   buildGatewayAssembly,
   prepareDesktopChatPrompt,
   assemblyWithConversationImages,
@@ -333,7 +334,7 @@ async function persistStreamedTurn(
   correlationId: string,
 ): Promise<DesktopChatSendResponse | undefined> {
   const { request, chat, modelId, memoryContext: context } = prepared;
-  const redactedContent = currentContentRedactor(deps)(turn.response.content) as string;
+  const redactedContent = completedChatContent(deps, turn.response, modelId);
   const actions = await collectMemoryActions(deps, request, context, correlationId, userMessage.id);
   if (signal.aborted) return undefined;
   const createdAssistant = createAssistantMessage(

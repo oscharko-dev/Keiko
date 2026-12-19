@@ -5063,6 +5063,83 @@ describe("desktop chat SSE streaming handler", () => {
     expect(store.listMessages(chatId)).toHaveLength(2);
   });
 
+  describe.each(["buffered", "streamed", "regenerated"] as const)(
+    "%s plain Chat completion",
+    (mode) => {
+      const handler = {
+        buffered: handleSendDesktopChat,
+        streamed: handleSendDesktopChatStream,
+        regenerated: handleRegenerateDesktopChat,
+      }[mode];
+
+      function turnInput(chatId: string): IncomingMessage {
+        seedMessage(chatId, "user", "original question");
+        seedMessage(chatId, "assistant", "original answer");
+        return makeReq({
+          chatId,
+          projectPath: projectDir,
+          content: "compute the total",
+          assistantMessageId: store.listMessages(chatId).at(-1)?.id,
+          modelId: CHAT_MODEL,
+          clientTurnId: "plain-completion-check",
+        });
+      }
+
+      it.each(["length", "error", "cancelled"] as const)(
+        "keeps a nonempty prefix ending in %s out of responses and history",
+        async (finishReason) => {
+          const chatId = seedChat();
+          const response = { ...normalizedResponse("The total is 12"), finishReason };
+          const model: ModelPort = {
+            call: () => Promise.resolve(response),
+            async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+              yield { type: "delta", token: response.content };
+              yield { type: "done", response };
+            },
+          };
+          const captured = captureRes();
+          const outcome = await handler(routeContext(turnInput(chatId), captured.res), deps(model));
+          if (mode === "streamed") {
+            expect(eventFrames(parseSse(captured.writes))).toMatchObject([
+              { event: "error", data: { code: "GATEWAY_PROVIDER_ERROR" } },
+            ]);
+          } else {
+            expect(outcome).toMatchObject({
+              status: 502,
+              body: { error: { code: "GATEWAY_PROVIDER_ERROR" } },
+            });
+          }
+          expect(
+            store.listMessages(chatId).filter(({ role }) => role === "assistant"),
+          ).toMatchObject([{ content: "original answer" }]);
+          expect(
+            store.listGatewayMessages(chatId, "", 20).map(({ content }) => content),
+          ).not.toContain(response.content);
+        },
+      );
+
+      it("keeps a newer picker choice when a turn reaches the server late", async () => {
+        const chatId = seedChat();
+        const request = turnInput(chatId);
+        request.headers["x-keiko-chat-model-scope"] = "turn";
+        store.updateChat(chatId, { selectedModel: ALTERNATE_CHAT_MODEL });
+        const { model } = streamingModel("finished the earlier request");
+        const captured = captureRes();
+        const outcome = await handler(
+          routeContext(request, captured.res),
+          deps(model, { config: twoChatModelConfig() }),
+        );
+        if (mode === "streamed") {
+          expect(eventFrames(parseSse(captured.writes))).toMatchObject([{ event: "done" }]);
+        } else {
+          expect(outcome).toMatchObject({ status: 200 });
+        }
+        expect(store.listMessages(chatId).at(-1)?.content).toBe("finished the earlier request");
+        expect(requiredChat(chatId).selectedModel).toBe(ALTERNATE_CHAT_MODEL);
+      });
+    },
+  );
+
   it("emits an error and does not persist a fake assistant when done content is empty", async () => {
     const chatId = seedChat();
     const { model } = streamingModel("");

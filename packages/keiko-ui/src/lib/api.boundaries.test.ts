@@ -21,6 +21,7 @@ import {
   patchChatMessage,
   projectResponseWarningMessage,
   runGatewayReadiness,
+  regenerateDesktopChat,
   sendDesktopChat,
   sendDesktopChatStream,
   setupGateway,
@@ -95,6 +96,18 @@ describe("API BFF boundary helpers", () => {
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
       "/api/chats?projectPath=%2Fworkspace%2Fwith%20space&id=chat%26one",
     );
+  });
+
+  it("scopes the browser model to the current send or regeneration", async () => {
+    const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(jsonResponse(okBody())));
+    vi.stubGlobal("fetch", fetchMock);
+    const input = { chatId: "chat-1", projectPath: "/repo", modelId: "model-a" };
+    await sendDesktopChat({ ...input, content: "question" });
+    await regenerateDesktopChat({ ...input, assistantMessageId: "reply" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init?.headers).toMatchObject({ "x-keiko-chat-model-scope": "turn" });
+    }
   });
 
   it("keeps a caller-supplied voice turn correlation on both chat transports", async () => {
@@ -415,6 +428,7 @@ describe("API BFF boundary helpers", () => {
         method: "POST",
         headers: expect.objectContaining({
           Accept: "text/event-stream",
+          "x-keiko-chat-model-scope": "turn",
           "X-Keiko-CSRF": "1",
         }),
       }),

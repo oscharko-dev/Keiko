@@ -522,16 +522,54 @@ function replaceChatInList(chats: readonly Chat[], updatedChat: Chat): Chat[] {
   return chats.map((chat) => (chat.id === updatedChat.id ? updatedChat : chat));
 }
 
-function restoreChatSelectedModel(
-  chats: readonly Chat[],
-  activeChatId: string,
-  rollbackChats: readonly Chat[],
-): Chat[] {
-  return chats.map((chat) => {
-    if (chat.id !== activeChatId) return chat;
-    const restored = rollbackChats.find((candidate) => candidate.id === activeChatId);
-    return restored !== undefined ? { ...chat, selectedModel: restored.selectedModel } : chat;
+// Sending PATCH requests in picker order also orders the durable writes. Waiting for one
+// chat never delays changes to another. A failed write must release the next choice too.
+const modelWrites = new Map<string, ReturnType<typeof updateChat>>();
+
+async function persistModelChoice(
+  chatId: string,
+  selectedModel: string,
+): ReturnType<typeof updateChat> {
+  const write = (): ReturnType<typeof updateChat> => updateChat(chatId, { selectedModel });
+  if (navigator.locks !== undefined) {
+    const saved = await navigator.locks.request(`keiko:chat:model:${chatId}`, write);
+    return saved;
+  }
+  const pending = modelWrites.get(chatId);
+  const next = pending === undefined ? write() : pending.then(write, write);
+  modelWrites.set(chatId, next);
+  return next.finally(() => {
+    if (modelWrites.get(chatId) === next) modelWrites.delete(chatId);
   });
+}
+
+interface SavedModelChoice {
+  readonly chat: Chat;
+  readonly selectedModel: string | undefined;
+  readonly elected: boolean;
+}
+
+interface PendingModelChoice {
+  readonly selectedModel: string;
+  saved: SavedModelChoice;
+}
+
+function restoreSavedModel(previous: SessionState, saved: SavedModelChoice): SessionState {
+  const restore = (chat: Chat): Chat =>
+    chat.id === saved.chat.id ? { ...chat, selectedModel: saved.chat.selectedModel } : chat;
+  const chats = previous.chats.map(restore);
+  if (previous.activeChat?.id !== saved.chat.id) return { ...previous, chats };
+  return {
+    ...previous,
+    activeChat: restore(previous.activeChat),
+    selectedModel: saved.selectedModel,
+    selectedModelElected: saved.elected,
+    chats,
+  };
+}
+
+function confirmedModelChoice(chat: Chat): SavedModelChoice {
+  return { chat, selectedModel: chat.selectedModel, elected: false };
 }
 
 function removeMessagesByIds(
@@ -1748,13 +1786,24 @@ export interface UseChatSessionResult {
   ) => Promise<LiveCodingSessionMemoryHold | undefined>;
 }
 
-function acknowledgedGroundedRefreshChat(
+function acknowledgedRefreshChat(
   chatId: string,
   refreshed: Chat | undefined,
   before: Chat | undefined,
   acknowledged: Chat | undefined,
 ): Chat | undefined {
-  return acknowledged !== before && acknowledged?.id === chatId ? acknowledged : refreshed;
+  if (acknowledged === before || acknowledged?.id !== chatId) return refreshed;
+  return refreshed !== undefined && refreshed.updatedAt > acknowledged.updatedAt
+    ? refreshed
+    : acknowledged;
+}
+
+function notifyTurnChat(
+  chat: Chat,
+  before: Chat | undefined,
+  acknowledged: Chat | undefined,
+): void {
+  notifyChatUpsert(acknowledgedRefreshChat(chat.id, chat, before, acknowledged) ?? chat);
 }
 
 interface SessionState {
@@ -3695,7 +3744,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   // non-terminal cycle parks here so an unrelated state.messages change does not re-arm the same
   // never-settling run over and over. Cleared per key when a genuinely new run message id appears.
   const runSummaryParkedRef = useRef<Set<string>>(new Set());
-  const selectedModelPersistRef = useRef(0);
+  const pendingChoicesRef = useRef(new Map<string, PendingModelChoice>());
   // COMP-5 — synchronous read of the current model list inside setSelectedModel
   // (which is intentionally `useCallback(..., [])`) without recreating the callback.
   const modelsRef = useRef<readonly ModelCapability[]>(state.models);
@@ -4237,7 +4286,19 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       if (mutation.type === "upsert") {
         if (mutation.chat.id === activeChatIdRef.current)
           acknowledgedChatRef.current = mutation.chat;
-        setState((previous) => applyChatUpsert(previous, mutation.chat));
+        // Each window receives only saved metadata. Keep its own in-flight picker
+        // visible locally and roll back to the latest acknowledgement on failure.
+        const pending = pendingChoicesRef.current.get(mutation.chat.id);
+        const chat =
+          pending === undefined
+            ? mutation.chat
+            : { ...mutation.chat, selectedModel: pending.selectedModel };
+        if (
+          pending !== undefined &&
+          pending.saved.chat.selectedModel !== mutation.chat.selectedModel
+        )
+          pending.saved = confirmedModelChoice(mutation.chat);
+        setState((previous) => applyChatUpsert(previous, chat));
         return;
       }
       if (activeChatIdRef.current === mutation.chatId) activeChatIdRef.current = undefined;
@@ -4330,23 +4391,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
 
   const setSelectedModel = useCallback((id: string) => {
     setError(undefined);
-    // Capture pre-update snapshot so the optimistic write can be rolled back if
-    // the PATCH fails — without this the server and UI diverge permanently.
-    let snapshot:
-      | {
-          selectedModel: string | undefined;
-          selectedModelElected: boolean;
-          activeChat: Chat | undefined;
-          chats: Chat[];
-        }
-      | undefined;
+    const session = sessionStateRef.current;
+    const chat = session.activeChat;
     setState((previous) => {
-      snapshot = {
-        selectedModel: previous.selectedModel,
-        selectedModelElected: previous.selectedModelElected,
-        activeChat: previous.activeChat,
-        chats: previous.chats,
-      };
       return {
         ...previous,
         selectedModel: id,
@@ -4375,56 +4422,27 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }
       return kept;
     });
-    const activeChatId = activeChatIdRef.current;
-    if (activeChatId === undefined) return;
-    const requestId = selectedModelPersistRef.current + 1;
-    selectedModelPersistRef.current = requestId;
-    void updateChat(activeChatId, { selectedModel: id })
+    if (chat === undefined) return;
+    const pending = pendingChoicesRef.current;
+    const choice: PendingModelChoice = {
+      selectedModel: id,
+      saved: pending.get(chat.id)?.saved ?? {
+        chat,
+        selectedModel: session.selectedModel,
+        elected: session.selectedModelElected,
+      },
+    };
+    pending.set(chat.id, choice);
+    void persistModelChoice(chat.id, id)
       .then((result) => {
-        if (selectedModelPersistRef.current !== requestId) return;
-        // Not isStillActiveChat: this compares the active ref against the PATCH RESPONSE's chat
-        // id (result.chat.id), not a stable captured chat id, so the shared predicate is a
-        // different check.
-        if (activeChatIdRef.current !== result.chat.id) return;
+        if (pending.get(chat.id) === choice) pending.delete(chat.id);
         notifyChatUpsert(result.chat);
-        setState((previous) => ({
-          ...previous,
-          selectedModel: result.chat.selectedModel,
-          selectedModelElected: false,
-          activeChat:
-            previous.activeChat?.id === result.chat.id ? result.chat : previous.activeChat,
-          chats: replaceChatInList(previous.chats, result.chat),
-        }));
       })
       .catch((error_): void => {
-        if (selectedModelPersistRef.current !== requestId) return;
-        // MS-F1: skip the rollback when the user has navigated to a different
-        // chat since this PATCH was issued — restoring this chat's old model
-        // would clobber the now-active chat's selection. Not isStillActiveChat: this compares
-        // against the captured-at-send-time local `activeChatId`, not a per-call chat.id.
-        if (activeChatIdRef.current !== activeChatId) return;
-        setError(errorMessage(error_));
-        // Roll back optimistic update so UI stays consistent with the server.
-        if (snapshot !== undefined) {
-          const rollback = snapshot;
-          // MS-F2: restore ONLY the affected chat's selectedModel so concurrent
-          // chat-list updates (re-sorts, new chats) are not discarded by replacing
-          // the whole snapshot array.
-          setState((previous) => ({
-            ...previous,
-            selectedModel:
-              previous.activeChat?.id === activeChatId
-                ? rollback.selectedModel
-                : previous.selectedModel,
-            selectedModelElected:
-              previous.activeChat?.id === activeChatId
-                ? rollback.selectedModelElected
-                : previous.selectedModelElected,
-            activeChat:
-              previous.activeChat?.id === activeChatId ? rollback.activeChat : previous.activeChat,
-            chats: restoreChatSelectedModel(previous.chats, activeChatId, rollback.chats),
-          }));
-        }
+        if (pending.get(chat.id) !== choice) return;
+        pending.delete(chat.id);
+        if (activeChatIdRef.current === chat.id) setError(errorMessage(error_));
+        setState((previous) => restoreSavedModel(previous, choice.saved));
       });
   }, []);
 
@@ -4666,6 +4684,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       resolve: (outcome: SendAttemptOutcome) => void,
       context: StreamFailureContext,
     ): import("@/lib/api").StreamHandlers => {
+      const beforeTurn = acknowledgedChatRef.current;
       let statusFlippedToStreaming = false;
       setModelServiceRetrying(false);
       setModelProgress(undefined);
@@ -4758,15 +4777,13 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           );
           setState((previous) => ({
             ...previous,
-            activeChat: payload.chat,
-            chats: upsertChatIntoList(previous.chats, payload.chat),
             messages: replaceCanonicalTurnMessages(
               previous.messages,
               [optimisticId, tempAssistantId],
               payload.messages,
             ),
           }));
-          notifyChatUpsert(payload.chat);
+          notifyTurnChat(payload.chat, beforeTurn, acknowledgedChatRef.current);
           if (payload.memory !== undefined) setLatestMemory(payload.memory);
           const outcome = completedSendOutcome(payload.messages, payload.attachmentDeliveries);
           if (outcome.status === "failed") setError(EMPTY_MODEL_RESPONSE_USER_MESSAGE);
@@ -4943,6 +4960,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         request.clientTurnId,
         request.retainPendingApproval,
       );
+      const beforeTurn = acknowledgedChatRef.current;
       const stopConsentWatch = watchBufferedConsent(request);
       try {
         updateOwnedSendStatus(signal, "contacting");
@@ -4959,18 +4977,13 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         if (!isStillActiveChat(chat.id)) return outcome;
         setState((previous) => ({
           ...previous,
-          activeChat: result.chat,
-          chats: sortChats([
-            result.chat,
-            ...previous.chats.filter((existing) => existing.id !== result.chat.id),
-          ]),
           messages: replaceCanonicalTurnMessages(
             previous.messages,
             [optimisticId],
             result.messages,
           ),
         }));
-        notifyChatUpsert(result.chat);
+        notifyTurnChat(result.chat, beforeTurn, acknowledgedChatRef.current);
         setLatestMemory(result.memory);
         if (outcome.status === "failed") setError(EMPTY_MODEL_RESPONSE_USER_MESSAGE);
         return outcome;
@@ -5078,7 +5091,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           return { status: "completed", assistantMessageId: result.assistantMessageId };
         }
         if (signal.aborted) return { status: "cancelled" };
-        const refreshedActive = acknowledgedGroundedRefreshChat(
+        const refreshedActive = acknowledgedRefreshChat(
           chat.id,
           chatsPayload.chats.find((candidate) => candidate.id === chat.id),
           acknowledgedBeforeRefresh,
@@ -6098,6 +6111,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       });
       try {
         updateOwnedSendStatus(controller.signal, "contacting");
+        const beforeTurn = acknowledgedChatRef.current;
         const result = await regenerateDesktopChat(
           {
             chatId: chat.id,
@@ -6117,11 +6131,6 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         const replacement = result.messages.find((message) => message.id === assistantMessageId);
         setState((previous) => ({
           ...previous,
-          activeChat: result.chat,
-          chats: sortChats([
-            result.chat,
-            ...previous.chats.filter((existing) => existing.id !== result.chat.id),
-          ]),
           messages:
             replacement === undefined
               ? previous.messages
@@ -6129,7 +6138,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
                   message.id === assistantMessageId ? replacement : message,
                 ),
         }));
-        notifyChatUpsert(result.chat);
+        notifyTurnChat(result.chat, beforeTurn, acknowledgedChatRef.current);
         setLatestMemory(result.memory);
         updateOwnedSendStatus(controller.signal, "completed");
       } catch (error_) {

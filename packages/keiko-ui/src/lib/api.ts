@@ -1530,6 +1530,9 @@ export async function createDesktopChat(
 
 export type SendDesktopChatInput = DesktopChatSendRequestWire;
 
+// Only the picker writes the Chat's model preference. Inference uses the captured model once.
+export const CHAT_TURN_MODEL_HEADERS = { "x-keiko-chat-model-scope": "turn" } as const;
+
 // Issue #152 — accepts an optional AbortSignal so the Conversation Center can
 // cancel an in-flight ungrounded send. RequestInit.signal is `AbortSignal |
 // null` under exactOptionalPropertyTypes; convert at the boundary so callers
@@ -1573,6 +1576,7 @@ export async function sendDesktopChat(
       body: JSON.stringify(input),
       signal: signal ?? null,
       headers: {
+        ...CHAT_TURN_MODEL_HEADERS,
         ...pendingApprovalLeaseHeaders(input.clientTurnId, retainPendingApproval),
         ...chatModelStatusHeaders(signal),
       },
@@ -1654,7 +1658,7 @@ export async function regenerateDesktopChat(
     method: "POST",
     body: JSON.stringify(input),
     signal: signal ?? null,
-    headers: chatModelStatusHeaders(signal),
+    headers: { ...CHAT_TURN_MODEL_HEADERS, ...chatModelStatusHeaders(signal) },
   });
 }
 

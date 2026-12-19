@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import type { ChatDraft, ChatDraftUpdate } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { MAX_DESKTOP_CHAT_INPUT_CHARS } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { CanonicalToolId } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import { createOriginLocksFixture } from "@/test-utils/origin-locks-fixture";
 import { MemoryDetail } from "@/app/memoriaviva/components/MemoryDetail";
 import { forgetMemory } from "@/lib/memory-session-api";
 import { EN_MESSAGES } from "@/lib/i18n-messages.en";
@@ -893,6 +894,33 @@ describe("useChatSession bootstrap", () => {
       });
       expect(vi.mocked(fetchModels).mock.calls.length - before).toBe(2);
     });
+  });
+
+  it("persists rapid picker changes in selection order even when the first write is held", async () => {
+    vi.mocked(fetchModels).mockResolvedValue({
+      models: [model({ id: "chat-a" }), model({ id: "chat-b" })],
+    });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat()] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    const first = deferred<void>();
+    const committed: string[] = [];
+    vi.mocked(updateChat).mockImplementation(async (id, patch) => {
+      const selectedModel = patch.selectedModel ?? "missing";
+      if (selectedModel === "chat-b") await first.promise;
+      committed.push(selectedModel);
+      return { chat: chat({ id, selectedModel }) };
+    });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.activeChat?.id).toBe("chat-1"));
+    act(() => result.current.setSelectedModel("chat-b"));
+    await waitFor(() => expect(updateChat).toHaveBeenCalledTimes(1));
+    act(() => result.current.setSelectedModel("chat-a"));
+    expect(result.current.selectedModel).toBe("chat-a");
+    await act(async () => first.resolve());
+    await waitFor(() => expect(committed).toHaveLength(2));
+    expect(committed).toEqual(["chat-b", "chat-a"]);
+    expect(result.current.activeChat?.selectedModel).toBe("chat-a");
   });
 
   it("restores a non-default model selection once the refreshed catalog confirms it", async () => {
@@ -9012,6 +9040,208 @@ describe("review model selection admission", () => {
   afterEach(() => {
     vi.useRealTimers();
     resetClientDiagnosticWriter();
+  });
+
+  it("keeps a newer title and model returned after an intervening picker acknowledgement", async () => {
+    const { result } = await mountSelectionReview(
+      [model({ streaming: false }), model({ id: "chat-b" }), model({ id: "chat-c" })],
+      [chat()],
+    );
+    const held = deferred<Awaited<ReturnType<typeof sendDesktopChat>>>();
+    vi.mocked(sendDesktopChat).mockReturnValue(held.promise);
+    vi.mocked(updateChat).mockResolvedValue({
+      chat: chat({ selectedModel: "chat-b", updatedAt: 3 }),
+    });
+    let pending: Promise<unknown> | undefined;
+    await act(async () => {
+      pending = result.current.sendMessage({ text: "question" });
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(sendDesktopChat).toHaveBeenCalledOnce();
+    await act(async () => result.current.setSelectedModel("chat-b"));
+    const newer = chat({ selectedModel: "chat-c", title: "question", updatedAt: 4 });
+    await act(async () => {
+      held.resolve({
+        chat: newer,
+        messages: [message(), message({ role: "assistant", id: "answer", content: "done" })],
+      });
+      await pending;
+    });
+    expect(result.current.activeChat).toEqual(newer);
+    expect(result.current.chats).toContainEqual(newer);
+    expect(result.current.selectedModel).toBe("chat-c");
+  });
+
+  it.each(["buffered", "streamed", "regeneration"] as const)(
+    "keeps the picker choice when a %s response arrives after the save",
+    async (transport) => {
+      const current = chat({ updatedAt: 2 });
+      const other = chat({ id: "chat-2" });
+      const { result } = await mountSelectionReview(
+        [model({ streaming: transport === "streamed" }), model({ id: "chat-b" })],
+        [current, other],
+      );
+      const held = deferred<Awaited<ReturnType<typeof sendDesktopChat>>>();
+      vi.mocked(sendDesktopChat).mockReturnValue(held.promise);
+      vi.mocked(regenerateDesktopChat).mockReturnValue(held.promise);
+      vi.mocked(sendDesktopChatStream).mockImplementation(async (_request, _signal, handlers) => {
+        handlers.onDone(await held.promise);
+      });
+      vi.mocked(updateChat).mockResolvedValue({
+        chat: chat({ selectedModel: "chat-b", updatedAt: 4 }),
+      });
+      let pending: Promise<unknown> | undefined;
+      await act(async () => {
+        pending =
+          transport === "regeneration"
+            ? result.current.regenerateMessage("answer")
+            : result.current.sendMessage({ text: "question" });
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      const send = {
+        buffered: sendDesktopChat,
+        streamed: sendDesktopChatStream,
+        regeneration: regenerateDesktopChat,
+      }[transport];
+      expect(send).toHaveBeenCalledOnce();
+      await act(async () => result.current.setSelectedModel("chat-b"));
+      expect(result.current.activeChat?.selectedModel).toBe("chat-b");
+      await act(async () => {
+        held.resolve({
+          chat: chat({ updatedAt: 3 }),
+          messages: [message(), message({ role: "assistant", id: "answer", content: "done" })],
+        });
+        await pending;
+      });
+      expect(result.current.activeChat?.selectedModel).toBe("chat-b");
+      await act(() => result.current.openChat(other));
+      const saved = result.current.chats.find(({ id }) => id === current.id);
+      if (saved === undefined) throw new Error("Missing chat in history");
+      expect(saved.selectedModel).toBe("chat-b");
+      await act(() => result.current.openChat(saved));
+      expect(result.current.selectedModel).toBe("chat-b");
+    },
+  );
+
+  it.each(["buffered", "streamed", "regeneration"] as const)(
+    "adopts a choice saved in another tab before a %s response",
+    async (transport) => {
+      const current = chat({ updatedAt: 2 });
+      const other = chat({ id: "chat-2" });
+      const { result } = await mountSelectionReview(
+        [model({ streaming: transport === "streamed" }), model({ id: "chat-b" })],
+        [current, other],
+      );
+      const reply = {
+        chat: chat({ updatedAt: 4, selectedModel: "chat-b" }),
+        messages: [message(), message({ role: "assistant", id: "answer", content: "done" })],
+      };
+      vi.mocked(sendDesktopChat).mockResolvedValue(reply);
+      vi.mocked(regenerateDesktopChat).mockResolvedValue(reply);
+      vi.mocked(sendDesktopChatStream).mockImplementation(async (_request, _signal, handlers) => {
+        handlers.onDone(reply);
+      });
+      await act(async () => {
+        if (transport === "regeneration") await result.current.regenerateMessage("answer");
+        else await result.current.sendMessage({ text: "question" });
+      });
+      expect(result.current.selectedModel).toBe("chat-b");
+      await act(() => result.current.openChat(other));
+      const saved = result.current.chats.find(({ id }) => id === current.id);
+      if (saved === undefined) throw new Error("Missing chat in history");
+      await act(() => result.current.openChat(saved));
+      expect(result.current.selectedModel).toBe("chat-b");
+    },
+  );
+
+  it("reverts a rejected model in inactive history independently of another picker", async () => {
+    const other = chat({ id: "chat-2", updatedAt: 1 });
+    const { result } = await mountSelectionReview(
+      [model(), model({ id: "chat-b" })],
+      [chat({ updatedAt: 2 }), other],
+    );
+    const held = deferred<Awaited<ReturnType<typeof updateChat>>>();
+    vi.mocked(updateChat)
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValueOnce({
+        chat: { ...other, selectedModel: "chat-b" },
+      });
+    act(() => result.current.setSelectedModel("chat-b"));
+    await act(() => result.current.openChat(other));
+    await act(async () => result.current.setSelectedModel("chat-b"));
+    await act(async () => held.reject(new Error("not saved")));
+    expect(result.current.selectedModel).toBe("chat-b");
+    const first = result.current.chats.find(({ id }) => id === "chat-1");
+    if (first === undefined) throw new Error("Missing chat in history");
+    await act(() => result.current.openChat(first));
+    expect(result.current.selectedModel).toBe("chat-a");
+  });
+
+  it("keeps a pending picker choice local until it is saved", async () => {
+    const { result } = await mountSelectionReview(
+      [model({ streaming: false }), model({ id: "chat-b", streaming: false })],
+      [chat()],
+    );
+    const held = deferred<Awaited<ReturnType<typeof updateChat>>>();
+    vi.mocked(updateChat).mockReturnValueOnce(held.promise);
+    vi.mocked(sendDesktopChat).mockResolvedValue({
+      chat: chat(),
+      messages: [message(), message({ role: "assistant", id: "answer", content: "done" })],
+    });
+    const upserts: string[] = [];
+    const observe = (event: Event): void => {
+      upserts.push((event as CustomEvent<Chat>).detail.selectedModel);
+    };
+    window.addEventListener("keiko:chat-upsert", observe);
+    try {
+      act(() => result.current.setSelectedModel("chat-b"));
+      await act(async () => {
+        await result.current.sendMessage({ text: "question" });
+      });
+      expect(result.current.selectedModel).toBe("chat-b");
+      expect(upserts).toEqual(["chat-a"]);
+    } finally {
+      window.removeEventListener("keiko:chat-upsert", observe);
+      await act(async () => held.reject(new Error("not saved")));
+    }
+    expect(result.current.selectedModel).toBe("chat-a");
+  });
+
+  it("restores the saved model after two rejected choices", async () => {
+    const { result } = await mountSelectionReview(
+      [model(), model({ id: "chat-b" }), model({ id: "chat-c" })],
+      [chat()],
+    );
+    const first = deferred<Awaited<ReturnType<typeof updateChat>>>();
+    vi.mocked(updateChat)
+      .mockReturnValueOnce(first.promise)
+      .mockRejectedValueOnce(new Error("not saved"));
+    act(() => result.current.setSelectedModel("chat-b"));
+    act(() => result.current.setSelectedModel("chat-c"));
+    await act(async () => first.reject(new Error("refused")));
+    expect(updateChat).toHaveBeenCalledTimes(2);
+    expect(result.current.selectedModel).toBe("chat-a");
+    expect(result.current.activeChat?.selectedModel).toBe("chat-a");
+  });
+
+  it("orders the picker write behind a pending save in another browser tab", async () => {
+    const locks = createOriginLocksFixture();
+    const first = deferred<void>();
+    const { result } = await mountSelectionReview([model(), model({ id: "chat-b" })], [chat()]);
+    vi.stubGlobal("navigator", { locks });
+    const held = locks.request("keiko:chat:model:chat-1", () => first.promise);
+    vi.mocked(updateChat).mockResolvedValue({ chat: chat({ selectedModel: "chat-b" }) });
+    try {
+      await act(async () => result.current.setSelectedModel("chat-b"));
+      expect(updateChat).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => {
+        first.resolve();
+        await held;
+      });
+      vi.unstubAllGlobals();
+    }
+    expect(updateChat).toHaveBeenCalledOnce();
   });
 
   it("elects a ready alternative when an automatic choice becomes unready", async () => {
