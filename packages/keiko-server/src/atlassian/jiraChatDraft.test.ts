@@ -772,7 +772,7 @@ describe("executeJiraChatDraft (#4178)", () => {
       {
         key: "SYN-1",
         id: "10001",
-        fields: { summary: "Item epic", labels: [jiraDraftIdentity(epic)] },
+        fields: { summary: "Item epic", description: null, labels: [jiraDraftIdentity(epic)] },
       },
     ]);
     const input = execution(jira);
@@ -825,7 +825,7 @@ describe("executeJiraChatDraft (#4178)", () => {
       {
         key: "SYN-1",
         id: "10001",
-        fields: { summary: "Item epic", labels: [jiraDraftIdentity(epic)] },
+        fields: { summary: "Item epic", description: null, labels: [jiraDraftIdentity(epic)] },
       },
     ]);
     const args = {

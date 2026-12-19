@@ -1336,6 +1336,24 @@ describe("a draft item's identity binds its relation scope", () => {
     },
   );
 
+  it.each([true, false])(
+    "stops when a returned Epic Link has no issue key (labels: %s)",
+    async (labels) => {
+      const jira = syntheticJira({ labels });
+      const fields = { summary: "Milestone", customfield_10001: "SYN-90" };
+      const child = draft([item("child", { fields })]);
+      await runItem(jira, child, 0);
+      const issue = jira.issues[0];
+      if (!issue) throw new Error("Missing child");
+      issue.fields.customfield_10001 = { id: "10090" };
+      await expect(runItem(jira, child, 0)).resolves.toEqual({
+        ok: false,
+        reason: "malformed-payload",
+      });
+      expect(writes(jira)).toBe(1);
+    },
+  );
+
   it("checks a pre-upgrade label against the stored description before reusing its key", async () => {
     const previous = draft([item("old", { fields: { summary: "Milestone" } })]).items[0];
     const jira = syntheticJira({

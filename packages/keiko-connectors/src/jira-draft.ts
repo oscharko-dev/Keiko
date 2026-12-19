@@ -627,16 +627,12 @@ function searchCandidates(
   const fields = ["summary", "description", ...item.parentFields];
   if (label !== undefined || includeLabels) fields.push("labels");
   if (includeLabels) fields.push("issuelinks");
-  return collectCandidates(
-    request,
-    new URLSearchParams({
-      jql: identityQuery(item, label, issueKey),
-      fields: fields.join(","),
-      maxResults: String(JIRA_DRAFT_SEARCH_PAGE_SIZE),
-    }),
-    0,
-    [],
-  );
+  const base = new URLSearchParams({
+    jql: identityQuery(item, label, issueKey),
+    fields: fields.join(","),
+    maxResults: String(JIRA_DRAFT_SEARCH_PAGE_SIZE),
+  });
+  return collectCandidates({ request, base, parentFields: item.parentFields }, 0, []);
 }
 function issueKeyOf(value: unknown): string | undefined {
   if (typeof value === "string") return value;
@@ -686,20 +682,22 @@ interface FoundIssue {
 interface Candidate extends FoundIssue {
   readonly fields: Readonly<Record<string, unknown>>;
 }
-function candidateOf(value: unknown): Candidate | undefined {
+function candidateOf(value: unknown, parentFields: readonly string[]): Candidate | undefined {
   const issue = asRecord(value);
   const key = issue?.key;
   const id = issue?.id;
   if (!isSafeAtlassianIdentifier(key) || !numericId(id)) return undefined;
   const fields = asRecord(issue?.fields) ?? {};
-  const parent = fields.parent;
-  if (parent !== undefined && parent !== null && !isSafeAtlassianIdentifier(issueKeyOf(parent)))
+  if (parentFields.some((id) => compareParent(fields[id], undefined) === "unknown"))
     return undefined;
   return { key, id, fields };
 }
 /** Every candidate of a page with its identity, or undefined while any one of them lacks it. */
-function candidatesOf(issues: readonly unknown[]): readonly Candidate[] | undefined {
-  const candidates = issues.map(candidateOf);
+function candidatesOf(
+  issues: readonly unknown[],
+  parentFields: readonly string[],
+): readonly Candidate[] | undefined {
+  const candidates = issues.map((issue) => candidateOf(issue, parentFields));
   return candidates.every((candidate) => candidate !== undefined) ? candidates : undefined;
 }
 /** A search hit alone cannot establish which work the issue holds. */
@@ -801,29 +799,32 @@ function searchLimitReached(pageNumber: number, next: number): boolean {
  * of the candidates would create a duplicate of an issue on a page that was never read.
  */
 async function collectCandidates(
-  request: JiraMutationRequest,
-  base: URLSearchParams,
+  search: {
+    readonly request: JiraMutationRequest;
+    readonly base: URLSearchParams;
+    readonly parentFields: readonly string[];
+  },
   startAt: number,
   collected: readonly Candidate[],
   expectedTotal?: number | null,
   pageNumber = 1,
 ): Promise<Candidates> {
-  const params = new URLSearchParams(base);
+  const params = new URLSearchParams(search.base);
   params.set("startAt", String(startAt));
-  const response = await request(`search?${params.toString()}`, "GET");
+  const response = await search.request(`search?${params.toString()}`, "GET");
   if (!response.ok)
     return refusedSearch(response.reason, startAt === 0 && response.httpStatus === undefined);
   const issues = asArray(response.body?.issues);
   if (issues === undefined) return refusedSearch("malformed-payload");
   const page = readSearchPage(response.body, startAt, issues.length, expectedTotal);
-  const candidates = candidatesOf(issues);
+  const candidates = candidatesOf(issues, search.parentFields);
   if (page === undefined || candidates === undefined) return refusedSearch("malformed-payload");
 
   const all = [...collected, ...candidates];
   const next = nextPageStart(page, startAt, issues.length);
   if (next === undefined) return { ok: true, candidates: all };
   if (searchLimitReached(pageNumber, next)) return refusedSearch("bounds-exceeded");
-  return collectCandidates(request, base, next, all, page.total, pageNumber + 1);
+  return collectCandidates(search, next, all, page.total, pageNumber + 1);
 }
 
 // Merging twins would create one issue where the draft asked for two, and a rerun could not tell
