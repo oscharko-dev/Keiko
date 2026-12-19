@@ -972,9 +972,9 @@ describe("local-knowledge handlers", () => {
       const { tmp, docsRoot } = seeded();
       // lstat throws for this path although `throwIfNoEntry` is off, as it does for EACCES.
       const unreadable = `${join(docsRoot, "alpha.md")}\u0000`;
-      expect(typedFileAsFilesScope({ kind: "folder", rootPath: unreadable, recursive: true }).kind).toBe(
-        "folder",
-      );
+      expect(
+        typedFileAsFilesScope({ kind: "folder", rootPath: unreadable, recursive: true }).kind,
+      ).toBe("folder");
       expect((await connectTyped(tmp, unreadable)).status).toBe(400);
     });
 

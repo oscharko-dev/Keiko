@@ -2984,7 +2984,9 @@ describe("searchVectorsForScope — citation fields", () => {
     );
 
     expect(outcome.diagnostics.denseLeaderLiftCount).toBeGreaterThan(0);
-    const documentIds = outcome.references.map((reference) => reference.citation.documentId);
+    const documentIds: readonly string[] = outcome.references.map(
+      (reference) => reference.citation.documentId,
+    );
     // Dense rank 2 sits no lower than fused position 4, and the first position is untouched.
     expect(documentIds.indexOf("doc-answer")).toBeGreaterThan(0);
     expect(documentIds.indexOf("doc-answer")).toBeLessThanOrEqual(3);
