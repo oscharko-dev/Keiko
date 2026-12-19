@@ -13,6 +13,7 @@
     "reference.d.ts",
     "reference.js",
     "reference.test.js",
+    "inventory.js",
     "workspace.js",
     "controls.js",
     "tokens.js"

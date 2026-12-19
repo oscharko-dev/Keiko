@@ -919,14 +919,6 @@ a {
   .ds .main .wb-states > div:nth-child(3n + 1) {
     font-weight: var(--weight-semibold);
   }
-  .ds .c-speed-tip {
-    max-inline-size: min(62vw, 14rem);
-    white-space: normal;
-  }
-  .ds .sp-stage .c-speed-tip {
-    left: 0;
-    max-inline-size: min(54vw, 14rem);
-  }
   .ds
     .main
     :is(
@@ -986,24 +978,14 @@ a {
     min-inline-size: 0;
     overflow-wrap: anywhere;
   }
-  .ds .sp-stage .c-speed-tip {
-    left: 50%;
-    transform: translateX(-50%);
-  }
   .ds .sp-stage {
     padding-block-start: var(--space-7);
   }
-  .ds .sp-stage .c-speed[data-open] {
+  .ds .sp-stage .c-speed {
     display: flex;
-    flex-direction: column;
-    align-items: start;
-    gap: var(--space-4);
-    width: 100%;
+    inline-size: 100%;
   }
-  .ds .sp-stage .c-speed[data-open] .c-speed-tip {
-    position: static;
-    transform: none;
-    width: 100%;
+  .ds .sp-stage .c-speed-tip {
     max-inline-size: 100%;
   }
 }

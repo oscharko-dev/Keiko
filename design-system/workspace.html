@@ -162,7 +162,8 @@
               Both use <code>ComposerShell</code>. Stack attachments, the draft, a single wrapping
               footer and a polite notice. Align the model picker at the start and the action group
               at the end. Move the entire group down before labels collide. Keep the same surface,
-              inset, line height, focus, density, Send and Stop in both windows.
+              inset, line height, focus, density, Send and Stop in both windows. Keep the model
+              label visible. Open the picker to read the full name if the label is truncated.
             </p>
             <p>
               The draft grows up to <code>--composer-limit</code>, then scrolls. A picker consumes
@@ -213,9 +214,9 @@
           </div>
           <div class="row ruled apart">
             <span>1 file changed · +1 −1</span
-            ><span class="row ok"
+            ><span class="row ok" id="review-result"
               ><span class="mark" data-licon="success" data-size="18" aria-hidden="true"></span>
-              Tests passed</span
+              <span>2 tests passed · exit 0</span></span
             >
           </div>
         </div>

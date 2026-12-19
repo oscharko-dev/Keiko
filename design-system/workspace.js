@@ -12,6 +12,7 @@
     const idle = status.textContent.trim();
     const setStatus = window.reference.announce.bind(window.reference, status);
     function ready() {
+      model.title = model.selectedOptions[0].text;
       send.disabled = !draft.readOnly && (!draft.value.trim() || model.selectedIndex !== 0);
     }
     /** @param {boolean} busy */
@@ -96,9 +97,11 @@
   ];
   outcome.addEventListener("change", () => {
     const [tone, glyph, summary, text] = states[outcome.selectedIndex];
-    const verdict = get("#verdict", window.HTMLOutputElement);
-    window.reference.announce(verdict, summary, tone, glyph);
-    verdict.className = "row " + tone;
+    for (const selector of ["#verdict", "#review-result"]) {
+      const verdict = get(selector, window.HTMLElement);
+      window.reference.announce(verdict, summary, tone, glyph);
+      verdict.className = "row " + tone;
+    }
     get("#transcript", window.HTMLPreElement).textContent =
       outcome.value === "Skipped" ? text : "npm test\n" + text;
   });

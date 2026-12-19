@@ -55,6 +55,7 @@ async function visit(browser, name, theme) {
   const page = await browser.newPage({
     viewport: { width: 1280, height: 960 },
     reducedMotion: "reduce",
+    hasTouch: name === "components",
   });
   page.setDefaultTimeout(5000);
   await page.addInitScript((value) => localStorage.setItem("keiko-ds-theme", value), theme);
@@ -133,7 +134,13 @@ async function exerciseComposer(page) {
   await page.locator("#simulation").selectOption("done");
   await input.press("Enter");
   assert.equal(await input.inputValue(), "");
-  await page.locator("#outcome").selectOption({ label: "Skipped" });
+  for (const label of ["Failed", "Stopped", "Passed", "Skipped"]) {
+    await page.locator("#outcome").selectOption({ label });
+    assert.equal(
+      await page.locator("#review-result").innerText(),
+      await page.locator("#verdict").innerText(),
+    );
+  }
   assert.match(await page.locator("#transcript").innerText(), /No command ran/u);
   await page.locator("#open-review").click();
   await page.keyboard.press("Escape");
@@ -145,18 +152,148 @@ async function exerciseControls(page) {
   await page.locator("#density").check();
   await page.locator("#sample-save").click();
   assert.equal(await page.locator("#sample-name").getAttribute("aria-invalid"), "true");
-  await page.locator("#sample-name").fill("Handbook");
+  const input = page.locator("#sample-name");
+  await input.fill("   ");
+  assert.equal(await input.getAttribute("aria-invalid"), "true");
+  await input.fill("Handbook");
+  await input.press("Tab");
+  assert.equal(await input.getAttribute("aria-invalid"), null);
+  assert.match(await page.locator("#field-note").innerText(), /Choose a name/u);
   await page.locator("#sample-save").click();
   assert.match(await page.locator("#field-note").innerText(), /created/u);
-  await page.locator("#filter").fill("no matches");
-  assert.equal(await page.locator("#items").isVisible(), false);
-  await page.locator("#clear").click();
+  for (const label of ["Table", "List"]) {
+    await page.locator("#view").selectOption({ label });
+    await page.locator("#filter").fill("no matches");
+    await page.locator("#refresh").selectOption({ label: "Failed" });
+    assert.equal(await page.locator("#items").isVisible(), false);
+    assert.match(await page.locator("#result").innerText(), /Refresh failed. No matches. Clear/u);
+    await page.locator("#retry").click();
+    assert.equal(await page.locator("#filter").inputValue(), "no matches");
+    assert.match(await page.locator("#result").innerText(), /^No matches/u);
+    await page.locator("#clear").click();
+  }
   await page.locator("#view").selectOption({ label: "List" });
   assert.equal(await page.locator("#items li:visible").count(), 2);
   await page.locator("#refresh").selectOption({ label: "Failed" });
   await page.locator("#retry").click();
   assert.equal(await page.locator("#result").innerText(), "2 Pods");
   await page.locator("#view").selectOption({ label: "Table" });
+}
+
+/** @param {import("@playwright/test").Page} page */
+async function narrowComposer(page) {
+  const name = "Local model with a long display name for repository checks";
+  const layouts = await page.locator(".c-composer").evaluateAll(
+    (forms, label) =>
+      forms.map((form) => {
+        const model = form.querySelector("select");
+        const button = form.querySelector("button");
+        if (!model || !button) throw new Error("Missing composer action");
+        model.options[0].text = label;
+        model.dispatchEvent(new window.Event("change"));
+        const picker = model.getBoundingClientRect();
+        const action = button.getBoundingClientRect();
+        return {
+          label: model.title,
+          width: picker.width,
+          action: action.width,
+          wrapped: action.top >= picker.bottom,
+          fits: form.scrollWidth <= form.clientWidth,
+        };
+      }),
+    name,
+  );
+  assert.deepEqual(layouts[0], layouts[1]);
+  assert.equal(layouts[0].label, name);
+  assert.ok(layouts[0].wrapped && layouts[0].fits && layouts[0].width > layouts[0].action);
+}
+
+/** @param {import("@playwright/test").Page} page */
+async function modelsLayout(page) {
+  for (const lang of ["en", "de"]) {
+    await page.locator('[data-lang-set="' + lang + '"]').click();
+    for (const width of [320, 480, 768, 920, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      const broken = await page.locator(".sm, .sm-dlg-wrap").evaluateAll((figures) =>
+        figures
+          .filter((figure) => {
+            const bounds = figure.getBoundingClientRect();
+            return Array.from(figure.querySelectorAll("*")).some((node) => {
+              const rect = node.getBoundingClientRect();
+              return (
+                node.clientWidth > 0 &&
+                (node.scrollWidth > node.clientWidth + 1 ||
+                  rect.left < bounds.left - 1 ||
+                  rect.right > bounds.right + 1)
+              );
+            });
+          })
+          .map((figure) => figure.id),
+      );
+      assert.deepEqual(broken, [], lang + " at " + width);
+      const overlap = await page.locator(".sm-checks > *").evaluateAll((checks) => {
+        const rects = checks.map((check) => check.getBoundingClientRect());
+        return rects.some((a, i) =>
+          rects
+            .slice(i + 1)
+            .some(
+              (b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom,
+            ),
+        );
+      });
+      assert.equal(overlap, false);
+    }
+  }
+}
+
+/** @param {import("@playwright/test").Page} page */
+async function exerciseGauges(page) {
+  for (const gauge of await page.locator(".c-speed:has(button)").all()) {
+    const button = gauge.locator("button");
+    const detail = gauge.getByRole("tooltip", { includeHidden: true });
+    assert.equal(await detail.isVisible(), false);
+    await gauge.locator("..").locator("button").first().focus();
+    await page.keyboard.press("Tab");
+    assert.equal(await detail.isVisible(), true);
+    await page.keyboard.press("Escape");
+    assert.equal(await detail.isVisible(), false);
+    assert.equal(await button.evaluate((el) => el.matches(":focus")), true);
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await detail.isVisible(), true);
+    await page.keyboard.press("Tab");
+    assert.equal(await detail.isVisible(), false);
+    await button.tap();
+    assert.equal(await detail.isVisible(), true);
+    await button.tap();
+    assert.equal(await detail.isVisible(), false);
+    await button.tap();
+    await page.locator("#speed h2").tap();
+    assert.equal(await detail.isVisible(), false);
+  }
+}
+
+/** @param {import("@playwright/test").Page} page
+ * @param {string} name */
+async function exercisePage(page, name) {
+  if (name === "workspace") await exerciseComposer(page);
+  if (name === "messages") {
+    const status = page.locator("#mock-wb-error .st");
+    assert.equal((await status.textContent())?.trim(), "Failed");
+    await page.locator('[data-lang-set="de"]').click();
+    assert.equal((await status.textContent())?.trim(), "Fehlgeschlagen");
+    await page.locator('[data-lang-set="en"]').click();
+  }
+  if (name === "controls") await exerciseControls(page);
+  if (name === "guide")
+    await page
+      .locator("details")
+      .evaluateAll((nodes) => nodes.forEach((node) => node.setAttribute("open", "")));
+  if (name === "tokens") {
+    const failed = await page.evaluate(() => window.referenceContrastFailures);
+    assert.deepEqual(failed, []);
+  }
+  if (name === "components") await exerciseGauges(page);
 }
 
 test("reference interactions, keyboard, contrast and reflow", async (t) => {
@@ -167,24 +304,10 @@ test("reference interactions, keyboard, contrast and reflow", async (t) => {
       await t.test(name + " " + theme, async () => {
         const page = await visit(browser, name, theme);
         try {
-          if (name === "workspace") await exerciseComposer(page);
-          if (name === "messages") {
-            const status = page.locator("#mock-wb-error .st");
-            assert.equal((await status.textContent())?.trim(), "Failed");
-            await page.locator('[data-lang-set="de"]').click();
-            assert.equal((await status.textContent())?.trim(), "Fehlgeschlagen");
-            await page.locator('[data-lang-set="en"]').click();
-          }
-          if (name === "controls") await exerciseControls(page);
-          if (name === "guide")
-            await page
-              .locator("details")
-              .evaluateAll((nodes) => nodes.forEach((node) => node.setAttribute("open", "")));
-          if (name === "tokens") {
-            const failed = await page.evaluate(() => window.referenceContrastFailures);
-            assert.deepEqual(failed, []);
-          }
+          await exercisePage(page, name);
           await accessibility(page);
+          if (name === "settings-models") await modelsLayout(page);
+          if (name === "workspace") await narrowComposer(page);
         } finally {
           await page.close();
         }

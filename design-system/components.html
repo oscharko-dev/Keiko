@@ -630,9 +630,10 @@
             <tr>
               <td>Model chip</td>
               <td>
-                One shared chip (<span class="cls">cmpModelChip</span>): cube icon in the text
-                colour, never the accent; between 9 rem and 22 rem wide, ellipsis with the full name
-                as tooltip. In Chat it turns icon-only when the window is narrow.
+                Both windows use <span class="cls">cmpModelChip</span> with a cube in the text
+                colour. Keep a visible model label up to <code>--composer-chip-limit</code> or the
+                available width. Truncate a long name with an ellipsis. Keep the full name
+                accessible in the picker. Never collapse the model to an icon.
               </td>
             </tr>
             <tr>
@@ -657,9 +658,8 @@
               <td>Themes &amp; languages</td>
               <td>
                 Built from card, input and button tokens only, so light, dark and high contrast
-                follow. Labels are checked in English and German at a narrow window width; the bar
-                stays one row (Chat drops the model chip to its icon, the name kept as tooltip and
-                accessible name).
+                follow. Check English and German at 320 CSS pixels. Both bars wrap the same way.
+                Move actions to the next row before shortening a model label or shrinking a target.
               </td>
             </tr>
           </tbody>
@@ -830,7 +830,7 @@
                   <span class="c-pill"
                     ><span class="ico" data-licon="llm" data-size="14"></span>gpt-4o</span
                   >
-                  <span class="c-speed" data-level="fast" data-open=""
+                  <span class="c-speed" data-level="fast"
                     ><button
                       type="button"
                       class="c-speed-face"
@@ -914,7 +914,7 @@
                   <span class="c-pill"
                     ><span class="ico" data-licon="llm" data-size="14"></span>gpt-4o</span
                   >
-                  <span class="c-speed" data-level="moderate" data-open=""
+                  <span class="c-speed" data-level="moderate"
                     ><button
                       type="button"
                       class="c-speed-face"
@@ -979,7 +979,7 @@
                   <span class="c-pill"
                     ><span class="ico" data-licon="llm" data-size="14"></span>gpt-4o</span
                   >
-                  <span class="c-speed" data-level="slow" data-open=""
+                  <span class="c-speed" data-level="slow"
                     ><button
                       type="button"
                       class="c-speed-face"
@@ -1063,7 +1063,7 @@
                   <span class="c-pill"
                     ><span class="ico" data-licon="llm" data-size="14"></span>gpt-4o</span
                   >
-                  <span class="c-speed" data-open=""
+                  <span class="c-speed"
                     ><button
                       type="button"
                       class="c-speed-face"
@@ -1138,8 +1138,7 @@
           </figure>
         </div>
         <p class="muted-cap" style="margin-top: 10px">
-          Details are shown open here for review; in the product they open on hover or keyboard
-          focus.
+          Hover, focus or tap a gauge to inspect the reading. Press Escape to dismiss the details.
         </p>
         <div class="card" style="padding: 8px 24px; margin-top: 18px">
           <table class="tbl">
@@ -1354,18 +1353,35 @@
             apply(b.dataset.langSet);
           });
         });
-        // Escape closes the details of the focused gauge, as the spec asks.
-        // Escape hides the details and keeps focus where it is; leaving or blurring resets it.
-        scope.addEventListener("keydown", function (e) {
-          var g = e.target.closest && e.target.closest(".c-speed");
-          if (e.key === "Escape" && g) g.dataset.dismissed = "";
-        });
-        Array.prototype.forEach.call(scope.querySelectorAll(".c-speed"), function (g) {
-          function reset() {
-            delete g.dataset.dismissed;
+        // A single visibility state works for hover, keyboard and touch.
+        var gauges = scope.querySelectorAll(".c-speed-face");
+        gauges.forEach(function (face) {
+          var gauge = face.closest(".c-speed");
+          function close() {
+            gauge.removeAttribute("data-open");
           }
-          g.addEventListener("mouseleave", reset);
-          g.addEventListener("blur", reset);
+          function open() {
+            gauge.setAttribute("data-open", "");
+          }
+          gauge.addEventListener("pointerenter", function (event) {
+            if (event.pointerType === "mouse") open();
+          });
+          gauge.addEventListener("pointerleave", function (event) {
+            if (event.pointerType === "mouse" && !face.matches(":focus-visible")) close();
+          });
+          face.addEventListener("focus", function () {
+            if (face.matches(":focus-visible")) open();
+          });
+          face.addEventListener("blur", close);
+          face.addEventListener("click", function () {
+            gauge.toggleAttribute("data-open");
+          });
+          document.addEventListener("pointerdown", function (event) {
+            if (!gauge.contains(event.target)) close();
+          });
+          document.addEventListener("keydown", function (event) {
+            if (event.key === "Escape") close();
+          });
         });
         apply(new URLSearchParams(location.search).get("lang") === "de" ? "de" : "en");
       })();

@@ -363,7 +363,7 @@ section {
   color: var(--accent-text);
 }
 .dd-dont .dd-tag {
-  color: var(--danger);
+  color: var(--fg-muted);
 }
 .dd-row {
   display: flex;

@@ -8,13 +8,14 @@
   const input = get("#sample-name", window.HTMLInputElement);
   const field = get("#field-note", window.HTMLOutputElement);
   const initial = field.textContent;
+  const hasName = () => input.value.trim().length > 0;
   const reset = () => {
     input.removeAttribute("aria-invalid");
     window.reference.announce(field, initial);
   };
   get("#sample-form", window.HTMLFormElement).addEventListener("submit", (event) => {
     event.preventDefault();
-    if (input.value.trim()) {
+    if (hasName()) {
       input.removeAttribute("aria-invalid");
       window.reference.announce(field, "Pod created in this example.", "ok", "success");
     } else {
@@ -24,7 +25,8 @@
     }
   });
   input.addEventListener("input", () => {
-    if (!input.hasAttribute("aria-invalid") && field.textContent !== initial) reset();
+    if (input.hasAttribute("aria-invalid") && !hasName()) return;
+    if (field.textContent !== initial) reset();
   });
   get("#sample-form", window.HTMLFormElement).addEventListener("reset", reset);
 
@@ -54,17 +56,17 @@
     const state = get("#refresh", window.HTMLSelectElement).value;
     items.setAttribute("aria-busy", String(state === "Loading"));
     get("#retry", window.HTMLButtonElement).hidden = state !== "Failed";
+    const empty = "No matches. Clear the filter to see all Pods.";
     if (state === "Failed")
       window.reference.announce(
         summary,
-        "Refresh failed. Showing saved results.",
+        "Refresh failed. " + (count ? "Showing saved results." : empty),
         "failed",
         "error",
       );
     else if (state === "Loading")
       window.reference.announce(summary, "Refreshing saved results.", "", "clock");
-    else if (count === 0)
-      window.reference.announce(summary, "No matches. Clear the filter to see all Pods.");
+    else if (count === 0) window.reference.announce(summary, empty);
     else window.reference.announce(summary, count === 1 ? "1 Pod" : count + " Pods");
   }
   get("#clear", window.HTMLButtonElement).addEventListener("click", () => {

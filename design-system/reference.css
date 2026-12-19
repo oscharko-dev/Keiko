@@ -200,6 +200,7 @@
 }
 .book .c-composer .c-composer-send {
   width: auto;
+  border: var(--stroke) solid transparent;
   display: inline-flex;
   align-items: center;
   gap: var(--space-3);
@@ -220,6 +221,7 @@
 }
 .book .c-composer select {
   max-inline-size: min(100%, var(--composer-chip-limit));
+  text-overflow: ellipsis;
 }
 .book .c-composer-bar {
   margin-block-start: var(--space-5);

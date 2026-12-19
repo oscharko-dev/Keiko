@@ -220,7 +220,6 @@
       }
       .sm-checks {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 6px 18px;
       }
       .sm-detail-f {
@@ -229,12 +228,6 @@
         align-items: center;
         gap: 12px;
         color: var(--fg-muted);
-      }
-      .sm-menu {
-        position: absolute;
-        right: 14px;
-        top: 46px;
-        z-index: 2;
       }
       .sm-rel {
         position: relative;
@@ -332,13 +325,67 @@
         text-transform: uppercase;
         letter-spacing: 0.05em;
       }
-      @media (max-width: 760px) {
-        .sm-row,
-        .sm-row--role {
+      /* The available pane can be narrow even on a desktop with the rail open. */
+      .sm {
+        container-type: inline-size;
+        overflow-wrap: anywhere;
+      }
+      .sm-tabs,
+      .sm-act,
+      .sm-detail-f,
+      .sm-dlg-f,
+      .sm-sec-h {
+        flex-wrap: wrap;
+      }
+      .sm-name,
+      .sm-st,
+      .sm-pick,
+      .sm .c-btn,
+      .sm-dlg .c-btn {
+        white-space: normal;
+      }
+      .sm-pick,
+      .sm .c-btn,
+      .sm-dlg .c-btn {
+        block-size: auto;
+        min-block-size: var(--control-height);
+        padding-block: var(--space-2);
+      }
+      .sm-pick {
+        flex-wrap: wrap;
+      }
+      .sm-body,
+      .sm-sec,
+      .sm-detail {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .sm-checks {
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+      }
+      .sm .sm-menu {
+        position: static;
+        margin: 0 var(--space-5) var(--space-5) auto;
+        max-inline-size: calc(100% - 2 * var(--space-5));
+      }
+      @container (max-width: 44rem) {
+        .sm-row {
           grid-template-columns: 28px minmax(0, 1fr);
         }
         .sm-row > :nth-child(n + 3) {
-          grid-column: 2;
+          grid-column: 1 / -1;
+        }
+        .sm-detail {
+          margin-inline: var(--space-4);
+        }
+        .sm-act,
+        .sm-detail-f {
+          justify-content: flex-start;
+        }
+        .sm-val {
+          justify-self: start;
+        }
+        .sm-body {
+          padding-inline: var(--space-5);
         }
       }
     </style>
@@ -357,7 +404,8 @@
           Settings → Models is where a person connects the model gateway, decides which model does
           which job, and activates and checks each model. It reads top to bottom in that order:
           connection, roles, models. Every row has the same shape, every button the same height, and
-          colour only speaks when something really failed.
+          status uses an icon and words. These static layouts show the connection, menu and dialog
+          states without changing any settings.
         </p>
         <fieldset class="lang-switch" aria-label="Example language">
           <button type="button" data-lang-set="en" aria-pressed="true">EN</button

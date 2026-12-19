@@ -7,7 +7,7 @@ interface Window {
   };
   reference: {
     get<T extends HTMLElement>(selector: string, type: new () => T, parent?: ParentNode): T;
-    announce(output: HTMLOutputElement, text: string, tone?: string, glyph?: string): void;
+    announce(output: HTMLElement, text: string, tone?: string, glyph?: string): void;
   };
   referenceContrastFailures: string[];
 }

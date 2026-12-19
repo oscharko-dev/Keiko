@@ -94,3 +94,9 @@ The text files are a snapshot. A path starts a group. Numbers are one-based sour
 ## How to verify
 
 Open [Start here](index.html) locally. Follow the guide to the affected entry, change appearance, try compact density and use Tab through the relevant example. Run `node --test design-system/reference.test.js` with the repository dependencies and Playwright Chromium installed. It checks inventory membership, published token coverage and all reference pages in light and dark. The [migration plan](MIGRATION.md) covers product validation and inventory refresh.
+
+### Reproducing the style snapshot
+
+Run `node design-system/inventory.js` from a checkout with the audit commit in its Git history. It reads the 24 manifests, parses the original root stylesheets with PostCSS and visits each listed source at the audit revision with PostCSS or TypeScript. It compares all 24 indexes byte for byte and exits unsuccessfully on drift. Nothing is written.
+
+Use `node design-system/inventory.js --working-tree` to compare the same paths in the current checkout against those indexes. A difference names the affected area. Review the changed sources alongside their recorded lines and the surface guide. The command keeps the baseline selectors and properties fixed. A rename or deletion needs reconciliation in the manifest. Run the separate reference test for newly added TSX and CSS paths. Check new imperative TypeScript styling and changes in the window offer policy by hand. Keep each historical snapshot paired with its source revision.

@@ -36,7 +36,7 @@
         <h1>Inputs &amp; <span class="dim">forms.</span></h1>
         <p class="lead">
           The field, select, toggle and search in Components, completed: checkbox, radio, slider,
-          stepper, combobox, tag input, file upload and a segmented date field. One
+          stepper, combobox, tag input, file upload and a native date field. One
           <code style="font-family: var(--font-mono); color: var(--accent-text)">--input-*</code>
           token set and one two-tone focus ring underneath all of them.
         </p>
@@ -276,7 +276,7 @@
           <h2>File upload &amp; date field</h2>
           <p>
             A dashed dropzone that lights up on hover/drag, an uploaded-file row with progress, and
-            a segmented date input.
+            a native date input.
           </p>
         </div>
         <div
@@ -326,56 +326,19 @@
             </div>
           </div>
           <div class="demo-stack">
-            <div class="c-label">Schedule</div>
-            <div class="c-datefield">
-              <span
-                class="seg"
-                tabindex="0"
-                role="spinbutton"
-                aria-label="Day"
-                aria-valuemin="1"
-                aria-valuemax="31"
-                aria-valuenow="21"
-                >21</span
-              ><span class="sep">/</span
-              ><span
-                class="seg"
-                tabindex="0"
-                role="spinbutton"
-                aria-label="Month"
-                aria-valuemin="1"
-                aria-valuemax="12"
-                aria-valuenow="6"
-                >06</span
-              ><span class="sep">/</span
-              ><span
-                class="seg"
-                tabindex="0"
-                role="spinbutton"
-                aria-label="Year"
-                aria-valuemin="2026"
-                aria-valuemax="2030"
-                aria-valuenow="2026"
-                >2026</span
-              >
-              <button class="cal" aria-label="Open calendar">
-                <svg
-                  aria-hidden="true"
-                  width="15"
-                  height="15"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.7"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <rect x="4" y="5.5" width="16" height="15" rx="2" />
-                  <path d="M4 9.5 H20 M8 3.5 V7 M16 3.5 V7" />
-                </svg>
-              </button>
+            <label class="c-label" for="schedule">Schedule</label>
+            <input
+              id="schedule"
+              class="c-datefield"
+              type="date"
+              min="2026-01-01"
+              max="2030-12-31"
+              value="2026-06-21"
+              aria-describedby="schedule-hint"
+            />
+            <div class="c-field-hint" id="schedule-hint">
+              Runs at 09:00 in the workspace timezone. Choose a date from 2026 to 2030.
             </div>
-            <div class="c-field-hint">Runs at 09:00 in the workspace timezone.</div>
           </div>
         </div>
       </section>
