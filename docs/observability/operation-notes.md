@@ -1458,6 +1458,20 @@ line: one closed word (`config-unsupported`, `filter-driver`, `attribute-filter`
 `attribute-encoding`, `attribute-ident`, `attribute-line-ending`, `attribute-unreadable` or
 `content-conversion`) that names which check refused, never a path, an attribute value or a setting.
 
+## Changing the central embedding model
+
+One change of the central Knowledge Pod embedding model (#4821) shares the correlation of the
+request that started it. `embedding-migration.started` counts the person's choices
+(`reindexPodCount`, `deletePodCount`, `leavePodCount`). `embedding-migration.pod-settled` records
+each re-embedded pod's closed `podState` with its `chunkCount` and `embeddedCount`, and a failed pod's
+`podErrorKind`. `embedding-migration.cut-over` counts the pods moved onto the new model and the pods
+left on their old index (`movedPodCount`, `leftPodCount`). `embedding-migration.refused` names one
+closed `reason` (`no-central-model`, `migration-not-needed`, `undecided-pods`, `unknown-pod`,
+`target-preflight-failed`, `target-not-configured`, `no-migration`, `pods-not-ready`,
+`already-running`). `embedding-migration.cancelled` counts the dropped shadow vectors, and
+`embedding-migration.run-failed` records a run that threw, with its `failureKind`, frames and cause
+chain; the old model stays active. No line carries a model endpoint, a pod name or id, or any text.
+
 ## Knowledge Pods, memory recall and signed runtime admission in a Coding run
 
 `coding-runtime.knowledge-pod` records one Knowledge Pod binding of a native run: `action` is `bind`
@@ -1711,15 +1725,14 @@ Keiko lists every model a gateway offers through metadata requests, which cost n
 an inference request only to a model a person activated (#4351, owner decision 2026-11-13; manual
 activation, product decision 2026-11-16): a check loads the model, which on a shared gateway evicts
 a model somebody else is using. Startup checks no chat model and starts no tool-calling proof; every
-chat model is inactive until the person activates it in Settings > Models and then stays activated across restarts until a product update or a changed connection (owner decision 2026-11-28; `gateway.activation.persistence` records the restored count and the count discarded per closed reason, body-free)
-(per model or "Activate all"), and that activation is its readiness check. Saving the configuration again deactivates only the models whose connection or credential
+chat model is inactive until the person activates it from its row in Settings > Models, one model at a time, and then stays activated across restarts and updates until a changed connection, Deactivate or a proven failure (owner decisions 2026-11-28 and 2026-12-18; `gateway.activation.persistence` records the restored count and the count discarded per closed reason, body-free), and that activation is its readiness check. Saving the configuration again deactivates only the models whose connection or credential
 changed or that were removed (`gateway.activation.persistence`, reason `configuration-changed`, with a count), and the person can deactivate an activated model there again (Deactivate,
 `POST /api/gateway/readiness/deactivation`): that sends nothing to the provider, the model leaves the
 Chat picker and is refused until it is activated anew, and a deactivation while that model's check
 still runs is refused (`gateway.readiness.deactivation` records the closed outcome: `deactivated`, `not-activated`, `check-running`,
 `unknown-model`, `bad-request`, or `record-failed`). `record-failed` means the process deactivated the model but the activation record could not be rewritten; the route answers
 500 `RECORD_FAILED`, the record is withdrawn whole so the model cannot come back at a restart, and a repeated Deactivate retries it. The discard reasons of `gateway.activation.persistence` are `first-start`, `unreadable`,
-`format-changed` (a record of an older file format, never migrated), `foreign-installation`, `product-changed`, `configuration-changed`, `credential-changed`, `deactivated`, `invalidated` and `capacity`. The record holds at most 512 activations, exactly what a restart reads back; any activation beyond that is not stored and is counted under `capacity` at the write, and entries past that bound in a record found at start are counted under `capacity` too, once, when the record is rewritten without them. `unreadable` also counts entries inside an otherwise accepted record that failed to parse; they are dropped by the rewrite, and a failed rewrite of such a record never withdraws its valid entries. The `product-changed` line counts the whole record (valid, malformed and past-the-bound entries). The `unreadable`, `format-changed` and `foreign-installation` lines carry the number of entries the discarded record held (0 only when the file could not be parsed at all). Only activated models are offered by the Chat picker and elected as an automatic
+`format-changed` (a record of an older file format, never migrated), `foreign-installation`, `configuration-changed`, `credential-changed`, `deactivated`, `invalidated` and `capacity`. The record holds at most 512 activations, exactly what a restart reads back; any activation beyond that is not stored and is counted under `capacity` at the write, and entries past that bound in a record found at start are counted under `capacity` too, once, when the record is rewritten without them. `unreadable` also counts entries inside an otherwise accepted record that failed to parse; they are dropped by the rewrite, and a failed rewrite of such a record never withdraws its valid entries. An update keeps the record and only restamps its product version (owner decision 2026-12-18); a failed restamp is reported on `gateway.activation.persist` and keeps the record. The `unreadable`, `format-changed` and `foreign-installation` lines carry the number of entries the discarded record held (0 only when the file could not be parsed at all). Only activated models are offered by the Chat picker and elected as an automatic
 default (Chat create and the Workbench prefer activated models over a better-ranked inactive one);
 a pick or a Send in Chat and a pick or Start in the Coding Workbench never start a basic-chat check.
 The Workbench proves tool calling and context only for an activated model. Startup still probes the
@@ -1796,6 +1809,32 @@ sends its probe only for a model a person has used: an actual model call complet
 current configuration generation, or an explicit Settings check passed (a startup observation is not
 use). Operator procedure:
 [`docs/troubleshooting/model-does-not-call-tools.md`](../troubleshooting/model-does-not-call-tools.md).
+
+### The model choices of the Coding Workbench and Chat (#4849)
+
+The server keeps the model a person chose, so a restart, another browser, another port or an update
+still offers it; only a new installation forgets it (owner decision 2026-12-18). Each surface has
+its own file beside `keiko.config.json`: `coding-model-choice.json` for the Coding Workbench
+(`GET`/`PUT /api/coding-workbench/model-choice`) and `chat-model-choice.json` for the default model
+of a new Chat. A file holds a digest of the model id salted with the surface and the installation
+identity, never the id; a read gives back the configured model whose digest matches, so a model that
+left the configuration resolves to no choice and the elected default stands until it returns.
+
+- Coding Workbench: only a person's explicit pick is saved, never an elected default, and only a
+  configured model is accepted (404 otherwise). A choice an older Keiko kept in the browser
+  (`keiko.codingWorkbench.model`) is handed to the server once and then removed from the browser.
+- Chat: the chat model of a Chat created with an explicit model, and of every completed turn, is
+  remembered; a special-purpose (OCR) model is not, while a general chat model is configured, so an
+  OCR Chat never replaces the person's general pick. A new Chat without an explicit model starts
+  with the remembered model while it is configured and conversation-ready, ahead of the configured
+  default model, and never when it sits in a worse conversation-default rank tier than the elected
+  default. An unchanged choice is not written again; a lost or replaced record is written at the
+  next turn.
+
+`gateway.model-choice.persistence` records each read and write with a closed `surface`
+(`coding-workbench`, `chat`), `action` (`read`, `write`) and `outcome` (`saved`, `restored`, `none`,
+`not-configured`, `unreadable`, `failed`), body-free; a failed file read or write also leaves a
+redacted operator diagnostic.
 
 ## Chat scope, context selection and gateway admission
 

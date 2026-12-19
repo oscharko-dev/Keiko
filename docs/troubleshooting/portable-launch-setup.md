@@ -45,8 +45,9 @@ Gatekeeper, quarantine, or organization-managed notarization policy is blocking 
 **Resolution**
 
 - Use signed Windows artifacts and signed/notarized macOS artifacts for production releases.
-- Use only the Sigstore-qualified `linux-x64` artifact on Linux and preserve its executable modes
-  while extracting it.
+- On Linux, an installed `linux-x64` artifact from a release before #4851 keeps working but receives
+  no further archives; install Keiko from npm instead. Preserve the executable modes of such an
+  artifact while extracting it.
 - Keep the ZIP artifact, manifest, checksums, signing evidence, and release notes together.
 - If an organization blocks public GitHub downloads, distribute the same reviewed release assets
   through an organization-approved mirror or software portal.

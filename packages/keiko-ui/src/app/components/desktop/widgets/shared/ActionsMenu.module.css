@@ -1,0 +1,46 @@
+/* Secondary actions behind one "⋯" button (shared/ActionsMenu.tsx). */
+.cmpActionsMenu {
+  position: relative;
+}
+
+.cmpActionsMenuList {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  right: 0;
+  display: grid;
+  min-width: 180px;
+  padding: 4px;
+  border: 1px solid var(--popover-border);
+  border-radius: 10px;
+  background: var(--popover-surface);
+  box-shadow: var(--popover-shadow);
+}
+
+.cmpActionsMenuItem {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+  white-space: nowrap;
+  color: var(--text-primary);
+  background: transparent;
+  cursor: pointer;
+}
+
+.cmpActionsMenuItem:hover,
+.cmpActionsMenuItem:focus-visible {
+  background: var(--menu-item-surface-hover);
+}
+
+.cmpActionsMenuItem:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.cmpActionsMenuItem[data-danger="true"] {
+  color: var(--feedback-danger);
+}

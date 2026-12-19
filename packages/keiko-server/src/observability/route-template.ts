@@ -71,14 +71,15 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "completions config connect connection connections containers content " +
     "context control copy correct create credentials deactivate " +
     "deactivation debug delete dependencies description-draft desktop diagnostics diff directories " +
-    "document download draft drafts dryrun-figma dryrun-jira edit editor editor-target enablement end " +
+    "document download draft drafts dryrun-figma dryrun-jira edit editor editor-target " +
+    "embedding-migration enablement end " +
     "evaluate events evidence exception-breakpoints execute executions explain export fetch " +
     "figma files focus folder follow-up forget gateway git git-change github-authorization github-connectors " +
     "git-delivery grounded handoff health history hot-exit human-inputs image " +
     "impact import inbox index initialize inline-completion instrumentation issue " +
     "jira-drafts jira-reports jira-templates jobs journey json language local local-branch " +
     "local-history local-knowledge local-session lsp maintenance manual-citation manual-pods mark-ready mcp memories " +
-    "servers chat-write-approval memory merge messages model-policy model-status models " +
+    "servers chat-write-approval memory merge messages model-choice model-policy model-status models " +
     "native-file-dialog navigate open open-browser operations options order orphans packs pair pairing-failure " +
     "patch-apply pause pin pods policy pr pr-description preflight preview producer profile " +
     "profiles projects prompt-enhancement propose prove pull push " +

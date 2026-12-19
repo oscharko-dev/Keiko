@@ -1,12 +1,13 @@
-# Local SonarQube — run this before every pull request
+# Local SonarQube — run this once at the end of every pull request
 
 ```bash
 npm run gates:sonar
 ```
 
-**Run it before you open or update a pull request against `dev`. Not after. Not "if the diff looks
-risky".** After `node scripts/install-git-hooks.mjs` (once per checkout), `.githooks/pre-push`
-runs it on every push and stops the push on a finding or on a scan that cannot run. The scan reads
+**Run it once, when a pull request with code against `dev` is complete. Not "if the diff looks
+risky", and not on every push** (AGENTS.md §3). The `.githooks/pre-push` hook is optional and not
+meant for shared or busy machines: after `node scripts/install-git-hooks.mjs` it runs the scan on
+every push and stops the push on a finding or on a scan that cannot run. The scan reads
 the working tree, so the hook first refuses a push whose commit is not the checked-out `HEAD` or
 whose tree holds an uncommitted or untracked change: the tree it analyzes is then exactly the commit
 that leaves the machine.
@@ -174,7 +175,7 @@ escapes brackets. The runner passes each complete property as one quoted argumen
 selected route files in the separate source and test inventories.
 
 ```bash
-npm run gates:sonar          # findings on your diff — the pre-push question
+npm run gates:sonar          # findings on your diff
 npm run gates:sonar:all      # every finding in the project
 npm run gates:sonar:stop     # stop the server, keep its cache
 ./docker/gates/run-sonar.sh --base main   # diff against another base

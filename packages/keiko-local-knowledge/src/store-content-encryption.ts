@@ -264,10 +264,19 @@ function assertVectorOpens(row: VectorSweepRow, cipher: StoreContentCipher): voi
   }
 }
 
-function sealVectorColumn(db: DatabaseSync, cipher: StoreContentCipher): void {
-  const select = db.prepare("SELECT embedding, vector_dimensions FROM vectors WHERE rowid = :id");
-  const update = db.prepare("UPDATE vectors SET embedding = :e WHERE rowid = :id");
-  for (const id of collectRowIds(db, "vectors")) {
+// Both vector tables hold embeddings, which are content (ADR-0047): the live `vectors` and the
+// `vectors_shadow` rows a central embedding-model migration builds (#4821).
+const VECTOR_TABLES = ["vectors", "vectors_shadow"] as const;
+type VectorTable = (typeof VECTOR_TABLES)[number];
+
+function sealVectorColumns(db: DatabaseSync, cipher: StoreContentCipher): void {
+  for (const table of VECTOR_TABLES) sealVectorColumn(db, cipher, table);
+}
+
+function sealVectorColumn(db: DatabaseSync, cipher: StoreContentCipher, table: VectorTable): void {
+  const select = db.prepare(`SELECT embedding, vector_dimensions FROM ${table} WHERE rowid = :id`);
+  const update = db.prepare(`UPDATE ${table} SET embedding = :e WHERE rowid = :id`);
+  for (const id of collectRowIds(db, table)) {
     const row = select.get({ id }) as VectorSweepRow | undefined;
     if (row === undefined) continue;
     if (row.embedding.byteLength === row.vector_dimensions * BYTES_PER_FLOAT32) {
@@ -322,10 +331,14 @@ function sealBlobColumn(db: DatabaseSync, cipher: StoreContentCipher): void {
 }
 
 function assertVectorColumnSealed(db: DatabaseSync, cipher: StoreContentCipher): void {
-  const select = db.prepare("SELECT embedding, vector_dimensions FROM vectors WHERE rowid = :id");
-  for (const id of collectRowIds(db, "vectors")) {
-    const row = select.get({ id }) as VectorSweepRow | undefined;
-    if (row !== undefined) assertVectorOpens(row, cipher);
+  for (const table of VECTOR_TABLES) {
+    const select = db.prepare(
+      `SELECT embedding, vector_dimensions FROM ${table} WHERE rowid = :id`,
+    );
+    for (const id of collectRowIds(db, table)) {
+      const row = select.get({ id }) as VectorSweepRow | undefined;
+      if (row !== undefined) assertVectorOpens(row, cipher);
+    }
   }
 }
 
@@ -340,7 +353,7 @@ function assertBlobColumnSealed(db: DatabaseSync, cipher: StoreContentCipher): v
 function sealReconstructiveContent(db: DatabaseSync, cipher: StoreContentCipher): void {
   ensureSectionPathHashes(db, cipher);
   sealTextColumns(db, cipher);
-  sealVectorColumn(db, cipher);
+  sealVectorColumns(db, cipher);
   sealBlobColumn(db, cipher);
 }
 

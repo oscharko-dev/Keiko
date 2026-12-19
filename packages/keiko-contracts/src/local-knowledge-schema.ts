@@ -8,7 +8,7 @@
 // --------------------
 //   * `LOCAL_KNOWLEDGE_SCHEMA_VERSION` (string `"1"`, from `local-knowledge.ts`) pins the
 //     *in-memory* type-contract surface. A breaking type change adds a new literal member.
-//   * `LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION` (integer `34`, here) pins the *on-disk* DDL and is
+//   * `LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION` (integer `35`, here) pins the *on-disk* DDL and is
 //     stored via `PRAGMA user_version`. The two evolve independently — a new column with a
 //     non-breaking JS-side mapping bumps only the DB version; a contract-breaking type
 //     addition bumps only the string version.
@@ -46,7 +46,7 @@
 //   migration below v33) keeps running exactly as before: batched with its neighbors in the
 //   shared migration transaction, foreign keys enforced throughout.
 
-export const LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION = 34 as const;
+export const LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION = 35 as const;
 
 // ─── DDL statements (applied in declared order) ──────────────────────────────────
 // node:sqlite from Node 22 ships SQLite ≥ 3.45 which supports `STRICT`. Each statement is
@@ -669,6 +669,40 @@ CREATE TABLE vectors (
 ) STRICT;
 `.trim();
 
+// vectors_shadow holds the vectors a central embedding-model migration builds for the TARGET model
+// (#4821). Retrieval never reads it and it carries no vector-index-state trigger: the old `vectors`
+// rows keep answering until one cutover transaction moves every ready pod's shadow rows into
+// `vectors` at once. The same lineage cascades apply, so a deleted pod, document or chunk takes its
+// shadow rows with it.
+const CREATE_VECTORS_SHADOW = CREATE_VECTORS.replace(
+  "CREATE TABLE vectors (",
+  "CREATE TABLE vectors_shadow (",
+);
+
+// embedding_migration_pods records each pod's choice and progress in a central embedding-model
+// migration (#4821). `delete` is carried out at once through ordinary pod deletion, so only the two
+// lasting choices are stored. Counts and closed codes only, never content.
+const CREATE_EMBEDDING_MIGRATION_PODS = `
+CREATE TABLE embedding_migration_pods (
+  capsule_id TEXT PRIMARY KEY NOT NULL,
+  choice TEXT NOT NULL CHECK (choice IN ('reindex', 'leave')),
+  state TEXT NOT NULL CHECK (state IN ('pending', 'reindexing', 'ready', 'failed')),
+  chunk_count INTEGER NOT NULL DEFAULT 0,
+  embedded_count INTEGER NOT NULL DEFAULT 0,
+  error_code TEXT,
+  updated_at INTEGER NOT NULL,
+  FOREIGN KEY (capsule_id) REFERENCES capsules(id) ON DELETE CASCADE
+) STRICT;
+`.trim();
+
+const CREATE_VECTORS_SHADOW_CAPSULE_DOCUMENT_INDEX =
+  "CREATE INDEX idx_vectors_shadow_capsule_document ON vectors_shadow(capsule_id, document_id);";
+
+// The chunk lineage of a shadow vector: the text-change trigger and the chunk cascade find a
+// chunk's shadow row through it instead of scanning every outstanding shadow vector.
+const CREATE_VECTORS_SHADOW_CHUNK_INDEX =
+  "CREATE INDEX idx_vectors_shadow_chunk ON vectors_shadow(capsule_id, chunk_id);";
+
 // vector_index_state records runtime vector-index materialization. The native ANN index is
 // runtime-local so encrypted stores do not gain a second persistent plaintext vector copy, while
 // this durable state lets reindex/delete flows invalidate the cache and diagnostics explain whether
@@ -724,6 +758,40 @@ CREATE TRIGGER vectors_index_state_ad AFTER DELETE ON vectors BEGIN
   WHERE capsule_id = old.capsule_id AND status <> 'dirty';
 END;
 `.trim();
+
+// A live vector belongs to its pod's embedding model, whatever path writes it (#4821): an indexing
+// job that read the pod before a central model change, or a snapshot restore after it, must never
+// mix two embedding spaces in one pod. The cutover writes the pod's new identity before it moves
+// the shadow rows in, so its own inserts pass. A vector of no existing pod is left to the lineage
+// foreign keys, which refuse it.
+const VECTOR_IDENTITY_MISMATCH = `
+  WHEN EXISTS (
+    SELECT 1 FROM capsules AS c
+    WHERE c.id = new.capsule_id
+      AND (
+        c.embedding_model_provider <> new.embedding_model_provider
+        OR c.embedding_model_id <> new.embedding_model_id
+        OR c.vector_dimensions <> new.vector_dimensions
+      )
+  )
+  BEGIN
+    SELECT RAISE(ABORT, 'vector embedding identity differs from its pod');
+  END;
+`.trim();
+
+const CREATE_VECTORS_IDENTITY_INSERT_GUARD = `CREATE TRIGGER vectors_identity_bi BEFORE INSERT ON vectors\n${VECTOR_IDENTITY_MISMATCH}`;
+
+// A chunk whose indexed text is rewritten in place (its contextual prefix) makes any shadow vector
+// embedded from the earlier text stale. Removing that vector keeps the pod's shadow count short of
+// its chunk count, so the migration re-embeds the pod instead of cutting over a stale vector.
+const CREATE_CHUNKS_TEXT_STALES_SHADOW = `
+CREATE TRIGGER chunks_text_stales_shadow AFTER UPDATE OF augmented_text, context_prefix ON chunks
+  BEGIN
+    DELETE FROM vectors_shadow WHERE capsule_id = NEW.capsule_id AND chunk_id = NEW.id;
+  END;
+`.trim();
+
+const CREATE_VECTORS_IDENTITY_UPDATE_GUARD = `CREATE TRIGGER vectors_identity_bu BEFORE UPDATE ON vectors\n${VECTOR_IDENTITY_MISMATCH}`;
 
 const CREATE_PARSER_DIAGNOSTICS = `
 CREATE TABLE parser_diagnostics (
@@ -1078,6 +1146,8 @@ export const KNOWLEDGE_CAPSULE_DDL: readonly string[] = [
   CREATE_VECTORS_INDEX_STATE_INSERT_TRIGGER,
   CREATE_VECTORS_INDEX_STATE_UPDATE_TRIGGER,
   CREATE_VECTORS_INDEX_STATE_DELETE_TRIGGER,
+  CREATE_VECTORS_IDENTITY_INSERT_GUARD,
+  CREATE_VECTORS_IDENTITY_UPDATE_GUARD,
   CREATE_PARSER_DIAGNOSTICS,
   CREATE_INDEXING_JOBS,
   CREATE_SCHEMA_META,
@@ -1088,6 +1158,9 @@ export const KNOWLEDGE_CAPSULE_DDL: readonly string[] = [
   CREATE_REPOSITORY_POD_RUNS,
   CREATE_REPOSITORY_FILE_FINGERPRINTS,
   CREATE_REPOSITORY_CHUNK_LINE_RANGES,
+  CREATE_VECTORS_SHADOW,
+  CREATE_EMBEDDING_MIGRATION_PODS,
+  CREATE_CHUNKS_TEXT_STALES_SHADOW,
 ] as const;
 
 // ─── Indexes (scoped-query patterns only — no full-table scans) ──────────────────
@@ -1126,6 +1199,8 @@ export const KNOWLEDGE_CAPSULE_INDEXES: readonly string[] = [
   CREATE_EXTRACTION_CHECKPOINTS_JOB_INDEX,
   CREATE_DOCUMENT_TEXT_WINDOWS_SPAN_INDEX,
   CREATE_DOCUMENT_BLOBS_DOCUMENT_INDEX,
+  CREATE_VECTORS_SHADOW_CAPSULE_DOCUMENT_INDEX,
+  CREATE_VECTORS_SHADOW_CHUNK_INDEX,
 ] as const;
 
 // Runtime deletion primitive (#193 uses this inside a transaction). The cascade chain in
@@ -1662,6 +1737,25 @@ export const KNOWLEDGE_CAPSULE_MIGRATIONS: readonly KnowledgeCapsuleMigration[] 
       "fingerprint already refuses the resume.",
     up: [ADD_EXTRACTION_CHECKPOINTS_LEARNED_FURNITURE],
   },
+  {
+    version: 35,
+    reason:
+      "Change the ONE central embedding model without a gap (#4821): a shadow vector table the " +
+      "target model is embedded into while the old vectors keep answering, and a per-pod record " +
+      "of the person's choice (re-index or leave) and its progress. The active model lives in " +
+      "schema_meta; one cutover transaction moves every ready pod onto the target at once. A " +
+      "live vector whose embedding identity differs from its pod's is refused by trigger, so a " +
+      "job or restore racing the cutover can never mix two embedding spaces in one pod.",
+    up: [
+      CREATE_VECTORS_IDENTITY_INSERT_GUARD,
+      CREATE_VECTORS_IDENTITY_UPDATE_GUARD,
+      CREATE_VECTORS_SHADOW,
+      CREATE_VECTORS_SHADOW_CAPSULE_DOCUMENT_INDEX,
+      CREATE_VECTORS_SHADOW_CHUNK_INDEX,
+      CREATE_EMBEDDING_MIGRATION_PODS,
+      CREATE_CHUNKS_TEXT_STALES_SHADOW,
+    ],
+  },
 ] as const;
 
 // Expected table/index names; consumers can iterate to assert presence without re-parsing
@@ -1705,6 +1799,8 @@ export const KNOWLEDGE_CAPSULE_TABLES: readonly string[] = [
   "repository_pod_runs",
   "repository_file_fingerprints",
   "repository_chunk_line_ranges",
+  "vectors_shadow",
+  "embedding_migration_pods",
 ] as const;
 
 export const KNOWLEDGE_CAPSULE_INDEX_NAMES: readonly string[] = [
@@ -1742,4 +1838,6 @@ export const KNOWLEDGE_CAPSULE_INDEX_NAMES: readonly string[] = [
   "idx_extraction_checkpoints_job",
   "idx_document_text_windows_span",
   "idx_document_blobs_created_document",
+  "idx_vectors_shadow_capsule_document",
+  "idx_vectors_shadow_chunk",
 ] as const;

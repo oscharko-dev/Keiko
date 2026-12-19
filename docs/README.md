@@ -343,6 +343,7 @@ Primary docs:
 - [owner-decisions.md](owner-decisions.md) — long form of the owner decisions AGENTS.md §1 summarizes
 - [observability/operation-notes.md](observability/operation-notes.md) — what individual Activity Log
   operations record
+- [feature-contracts.md](feature-contracts.md) — per-feature contracts that contributors follow
 - [command-runner/security-notes.md](command-runner/security-notes.md)
 - [container-runtime/security-notes.md](container-runtime/security-notes.md)
 - [troubleshooting/README.md](troubleshooting/README.md)
@@ -379,8 +380,9 @@ Rules:
   Coding Workbench contract and ADR-0124, ADR-0125, and ADR-0138; do not reconstruct them locally.
 - The macOS development lane is explicitly opted in and confined to repositories that carry the
   checkout marker. It never substitutes for packaged qualification (ADR-0140).
-- Packaged installs are release-qualified only for the fixed `linux-x64`, `windows-x64`,
-  `macos-arm64`, and `macos-x64` ZIP targets; unsupported targets fail closed (ADR-0163).
+- Packaged installs are release-qualified only for the fixed `windows-x64`, `macos-arm64`, and
+  `macos-x64` ZIP targets; `linux-x64` is no longer released (ADR-0183 D2), and unsupported targets
+  fail closed (ADR-0163).
 
 ### Historical records, planning baselines, and delivery evidence
 

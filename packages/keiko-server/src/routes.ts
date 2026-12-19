@@ -373,6 +373,11 @@ import {
   handleUpdateLocalKnowledgeCapsule,
 } from "./local-knowledge-handlers.js";
 import {
+  handleCancelEmbeddingMigration,
+  handleGetEmbeddingMigration,
+  handleStartEmbeddingMigration,
+} from "./local-knowledge-embedding-migration.js";
+import {
   handleGetHtmlManualPodJob,
   handleRefreshHtmlManualPod,
 } from "./manual/manual-pod-routes.js";
@@ -470,6 +475,7 @@ import { GIT_CHANGE_ROUTE_GROUP } from "./gitChangeRoutes.js";
 import { handleDownloadSupportReport } from "./support-report-download.js";
 import { handleCreateSupportReport } from "./support-report-routes.js";
 import { handleClientDiagnosticIngest } from "./client-diagnostics-routes.js";
+import { handleGetCodingModelChoice, handlePutCodingModelChoice } from "./model-choice-handlers.js";
 
 // A route handler returns the HTTP status and the JSON body to serialize, or STREAMING when it has
 // written directly to the ServerResponse (SSE) and the server must not write a JSON body.
@@ -1460,6 +1466,22 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     pattern: "/api/local-knowledge/capsules/:capsuleId/reindex",
     handler: handleReindexLocalKnowledgeCapsule,
   },
+  // #4821: changing the ONE central embedding model of all Knowledge Pods.
+  {
+    method: "GET",
+    pattern: "/api/local-knowledge/embedding-migration",
+    handler: handleGetEmbeddingMigration,
+  },
+  {
+    method: "POST",
+    pattern: "/api/local-knowledge/embedding-migration",
+    handler: handleStartEmbeddingMigration,
+  },
+  {
+    method: "POST",
+    pattern: "/api/local-knowledge/embedding-migration/cancel",
+    handler: handleCancelEmbeddingMigration,
+  },
   // Retained HTML manual refresh and job status for existing pods.
   {
     method: "POST",
@@ -1900,6 +1922,18 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     method: "POST",
     pattern: "/api/gateway/readiness/deactivation",
     handler: handleGatewayDeactivation,
+  },
+  // #4849: the Coding Workbench's model choice lives on the server, so every browser and port
+  // offers the model the person chose last.
+  {
+    method: "GET",
+    pattern: "/api/coding-workbench/model-choice",
+    handler: handleGetCodingModelChoice,
+  },
+  {
+    method: "PUT",
+    pattern: "/api/coding-workbench/model-choice",
+    handler: handlePutCodingModelChoice,
   },
   // #4443: an explicit saved text citation can resolve an ordinary Editor target.
   {

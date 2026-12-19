@@ -1,0 +1,129 @@
+/* The one product button. Mirrors design-system/components.css .c-btn and its variants on the same
+   tokens; a surface adopts it instead of styling its own buttons. */
+.cmpButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  height: var(--control-height);
+  padding: 0 var(--control-pad-x);
+  border: 1px solid var(--button-secondary-border);
+  border-radius: var(--radius-control);
+  background: var(--button-secondary-surface);
+  color: var(--button-secondary-text);
+  font: var(--weight-medium) var(--text-body-sm) / 1 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cmpButton {
+    transition:
+      border-color var(--dur-fast),
+      background var(--dur-fast),
+      color var(--dur-fast);
+  }
+}
+
+.cmpButton:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--button-secondary-surface-hover);
+}
+
+.cmpButton:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.cmpButton:disabled {
+  cursor: not-allowed;
+  opacity: var(--opacity-disabled);
+}
+
+.cmpButton_default {
+  /* the base above */
+}
+
+.cmpButton_primary {
+  border-color: transparent;
+  background: var(--button-primary-surface);
+  color: var(--button-primary-text);
+  font-weight: var(--weight-semibold);
+}
+
+.cmpButton_primary:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--button-primary-surface-hover);
+}
+
+.cmpButton_accent {
+  border-color: var(--border-accent);
+  background: var(--surface-accent-subtle);
+  color: var(--accent-on-tint);
+}
+
+.cmpButton_accent:hover:not(:disabled) {
+  border-color: var(--action-primary);
+  background: var(--surface-accent-glow);
+}
+
+.cmpButton_ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--action-tertiary-text);
+}
+
+.cmpButton_ghost:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--surface-secondary);
+  color: var(--text-primary);
+}
+
+.cmpButton_danger {
+  border-color: color-mix(in oklch, var(--feedback-danger) 45%, transparent);
+  background: transparent;
+  color: var(--feedback-danger);
+}
+
+.cmpButton_danger:hover:not(:disabled) {
+  border-color: color-mix(in oklch, var(--feedback-danger) 45%, transparent);
+  background: color-mix(in oklch, var(--feedback-danger) 14%, transparent);
+}
+
+.cmpButtonSm {
+  height: var(--control-height-sm);
+  padding: 0 var(--space-3);
+  font-size: var(--text-caption);
+}
+
+.cmpButtonIcon {
+  width: var(--control-height);
+  padding: 0;
+}
+
+.cmpButtonSm.cmpButtonIcon {
+  width: var(--control-height-sm);
+}
+
+.cmpButtonAligned {
+  min-width: 7.75rem;
+}
+
+@media (forced-colors: active) {
+  .cmpButton {
+    border-color: ButtonText;
+  }
+
+  /* The accent fill and its dark ink are theme colours; name the person's own system pair. */
+  .cmpButton_primary,
+  .cmpButton_primary:hover:not(:disabled) {
+    border-color: ButtonText;
+    color: ButtonText;
+    background: ButtonFace;
+  }
+
+  .cmpButton:disabled {
+    border-color: GrayText;
+    color: GrayText;
+  }
+}

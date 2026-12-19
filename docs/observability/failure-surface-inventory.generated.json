@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "7b688d7edd292cf76c7f38623037ec76b775a846c5217adf8b506edbe231d36d"
+    "catalogDigest": "f48e11a062bd334ff82bb980076bc3876b45734743b5da8f0460ba30439cc286"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 838,
-    "proofCount": 864,
-    "resolvedProofCount": 864,
-    "failureClassCount": 449,
+    "operationCount": 845,
+    "proofCount": 871,
+    "resolvedProofCount": 871,
+    "failureClassCount": 450,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -361,6 +361,7 @@
         "gateway.instance.reused",
         "gateway.instance.unavailable",
         "gateway.log.sink-failed",
+        "gateway.model-choice.persistence",
         "gateway.prompt.admission",
         "gateway.prompt.admission-failed",
         "gateway.prompt.counter-cooldown",
@@ -652,6 +653,12 @@
       "operations": [
         "consolidation.log.sink-failed",
         "consolidation.summary.fallback",
+        "embedding-migration.cancelled",
+        "embedding-migration.cut-over",
+        "embedding-migration.pod-settled",
+        "embedding-migration.refused",
+        "embedding-migration.run-failed",
+        "embedding-migration.started",
         "embedding.batch.budgeting-failed",
         "embedding.batch.cancelled",
         "embedding.batch.completed",
@@ -1331,6 +1338,7 @@
     "http-request-body": ["bff.crash"],
     "indexing-cancellation": ["memory-knowledge.crash"],
     "indexing-detached-run": ["memory-knowledge.dependency-failure"],
+    "embedding-migration": ["memory-knowledge.crash"],
     "indexing-job-cancelled": ["memory-knowledge.dependency-failure"],
     "indexing-job-failed": ["memory-knowledge.dependency-failure"],
     "indexing-job-stall": ["memory-knowledge.dependency-failure"],
@@ -2493,6 +2501,24 @@
     "editor.workspace-watch.health-changed.transitions": [
       "packages/keiko-server/src/editor/watch/workspaceWatchService.test.ts"
     ],
+    "embedding-migration.cancelled.line": [
+      "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
+    ],
+    "embedding-migration.cut-over.line": [
+      "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
+    ],
+    "embedding-migration.pod-settled.line": [
+      "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
+    ],
+    "embedding-migration.refused.line": [
+      "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
+    ],
+    "embedding-migration.run-failed.line": [
+      "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
+    ],
+    "embedding-migration.started.line": [
+      "packages/keiko-server/src/local-knowledge-embedding-migration.test.ts"
+    ],
     "embedding.batch.array-unsupported.emitted-line": [
       "packages/keiko-model-gateway/src/openai-embedding-adapter.logging.test.ts"
     ],
@@ -2693,6 +2719,7 @@
     "gateway.log.sink-failed.emitted-line": [
       "packages/keiko-model-gateway/src/observability.test.ts"
     ],
+    "gateway.model-choice.persistence.line": ["packages/keiko-server/src/model-choice.test.ts"],
     "gateway.prompt.admission.bounds": [
       "packages/keiko-model-gateway/src/gateway-prompt-admission.test.ts",
       "packages/keiko-model-gateway/src/gateway.test.ts",

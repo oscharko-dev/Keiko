@@ -1,6 +1,6 @@
 {
   "name": "@oscharko-dev/keiko-contracts",
-  "version": "1.5.19",
+  "version": "1.6.0",
   "type": "module",
   "license": "Apache-2.0",
   "description": "Internal workspace package: shared Keiko contracts. Not published independently.",
@@ -98,6 +98,10 @@
     "./release-impact": {
       "types": "./dist/release-impact.d.ts",
       "import": "./dist/release-impact.js"
+    },
+    "./runtime/local-knowledge-embedding-migration": {
+      "types": "./dist/local-knowledge-embedding-migration.d.ts",
+      "import": "./dist/local-knowledge-embedding-migration.js"
     },
     "./runtime/atlassian-connectors": {
       "types": "./dist/atlassian-connectors.d.ts",

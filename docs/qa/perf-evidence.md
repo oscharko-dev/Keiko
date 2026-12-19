@@ -14,11 +14,14 @@ The committed performance evidence documents live in `docs/release/`:
 
 ## When evidence must be regenerated
 
-Never on a pull request (ADR-0139 D10, amended by #4808). Committed evidence is judged after
+Never on an ordinary pull request (ADR-0139 D10, amended by #4808). Committed evidence is judged after
 integration: `prepack` runs the integrity and toolchain checks for every target
 (`check:perf-evidence:editor`, `check:perf-evidence:workspace`,
 `check:perf-evidence:coding-runtime`, `check:tool-catalog-performance`) when the release tarball is
-staged and blocks the release on drift, and `nightly-perf-evidence` reports drift first. The integrity check validates
+staged and blocks the release on drift, and `nightly-perf-evidence` reports drift first. The
+release-cut pull request (the one that changes the root package version) runs the same checks and
+fails on them before the tag; any other pull request gets a warning annotation only
+(`scripts/check-release-pr-evidence.mjs`, ADR-0139 amendment 2026-12-18). The integrity check validates
 canonical structure, budgets, stamps, the pinned-baseline anchor, and the measurement-toolchain
 digest, and deliberately does **not** require the recorded source tree, lockfile, or working tree to
 match HEAD. Per-PR performance protection comes from the deterministic bundle gates

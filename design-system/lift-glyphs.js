@@ -415,6 +415,9 @@
         "M7 13.5 L11 19.7 a1.8 1.8 0 0 0 2.7 -1.9 L13 14.2 H18.4 a1.8 1.8 0 0 0 1.8 -2.2 L18.3 7 a1.8 1.8 0 0 0 -1.8 -1.5 H7",
       ),
     clock: P(ring(12, 12, 8.2, -90, 26)) + P("M12 7.4 V12 L15.4 13.8"),
+    /* gauge: open dial (the seam is the open bottom) + needle; the composer's
+       model-speed gauge draws the same geometry with a moving needle */
+    gauge: P(arc(12, 14, 8.2, 150, 390)) + P("M12 14 L15.5 10.5"),
 
     /* — connectivity · plugins — */
     plug:

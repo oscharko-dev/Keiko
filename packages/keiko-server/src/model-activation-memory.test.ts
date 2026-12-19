@@ -70,7 +70,7 @@ function provider(overrides: Partial<ModelProviderConfig> = {}): ModelProviderCo
 
 const ACTIVATED_AT = "2026-11-28T10:00:00.000Z";
 
-describe("model activation memory (owner decision 2026-11-28)", () => {
+describe("model activation memory (owner decisions 2026-11-28, 2026-12-18)", () => {
   let dir: string;
   let events: ServerLogEvent[];
 
@@ -139,14 +139,24 @@ describe("model activation memory (owner decision 2026-11-28)", () => {
     }
   });
 
-  it("discards every record when the product changed (update)", () => {
+  // Owner decision 2026-12-18: only a new installation forgets an activation, an update keeps it.
+  it("keeps every activation across an update and restamps the record", () => {
     activate(memory(), provider());
-    expect(restoredIds(memory({ productVersion: "1.5.11" }), provider())).toEqual([]);
+    expect(restoredIds(memory({ productVersion: "1.5.11" }), provider())).toEqual(["chat-a"]);
+    expect(changeLines().filter((line) => line.change === "discarded")).toEqual([]);
+    const record = readFileSync(join(dir, MODEL_ACTIVATION_FILE), "utf8");
+    expect(record).toContain("1.5.11");
+    // A downgrade keeps it too; only the installation, connection and credential bind it.
+    expect(restoredIds(memory({ productVersion: "1.5.10" }), provider())).toEqual(["chat-a"]);
+  });
+
+  it("still discards an activation across an update when its connection changed", () => {
+    activate(memory(), provider());
+    const changed = provider({ baseUrl: "http://127.0.0.1:4001/v1" });
+    expect(restoredIds(memory({ productVersion: "1.5.11" }), changed)).toEqual([]);
     expect(changeLines()).toContainEqual(
-      expect.objectContaining({ change: "discarded", reason: "product-changed", count: 1 }),
+      expect.objectContaining({ change: "discarded", reason: "configuration-changed", count: 1 }),
     );
-    // The discard is final: the old build's record does not come back after a downgrade.
-    expect(restoredIds(memory({ productVersion: "1.5.10" }), provider())).toEqual([]);
   });
 
   it("discards the record when the endpoint changed", () => {
@@ -812,17 +822,18 @@ describe("model activation memory (owner decision 2026-11-28)", () => {
       });
     });
 
-    it("counts the whole record under product-changed", () => {
+    it("keeps the valid entries of an older version's record and drops only the malformed", () => {
       activate(memory({ productVersion: "1.5.9" }), provider());
       const record = join(dir, MODEL_ACTIVATION_FILE);
       const stored = JSON.parse(readFileSync(record, "utf8")) as { entries: unknown[] };
       stored.entries.push({ garbage: true });
       writeFileSync(record, JSON.stringify(stored), { mode: 0o600 });
       events.length = 0;
-      restoredIds(memory({ productVersion: "1.5.10" }), provider());
+      expect(restoredIds(memory({ productVersion: "1.5.10" }), provider())).toEqual(["chat-a"]);
       expect(changeLines()).toContainEqual(
-        expect.objectContaining({ change: "discarded", reason: "product-changed", count: 2 }),
+        expect.objectContaining({ change: "discarded", reason: "unreadable", count: 1 }),
       );
+      expect(readFileSync(record, "utf8")).not.toContain("garbage");
     });
 
     it("reports a refusal again after the overflow dropped to zero and returned", () => {
@@ -849,18 +860,36 @@ describe("model activation memory (owner decision 2026-11-28)", () => {
     });
   });
 
+  describe("an update restamp that could not be written", () => {
+    afterEach(() => {
+      writer.failures = 0;
+    });
+
+    it("keeps the record restorable and withdraws nothing", () => {
+      activate(memory(), provider());
+      writer.failures = 1;
+      const upgraded = memory({ productVersion: "1.5.11" });
+      expect(restoredIds(upgraded, provider())).toEqual(["chat-a"]);
+      expect(upgraded.recorded()).toBe(true);
+      expect(existsSync(join(dir, MODEL_ACTIVATION_FILE))).toBe(true);
+      // The next start restamps again and still restores the activation.
+      expect(restoredIds(memory({ productVersion: "1.5.11" }), provider())).toEqual(["chat-a"]);
+      expect(readFileSync(join(dir, MODEL_ACTIVATION_FILE), "utf8")).toContain("1.5.11");
+    });
+  });
+
   describe("a startup discard that could not be written", () => {
     afterEach(() => {
       writer.failures = 0;
     });
 
-    it("withdraws the incompatible record so a downgrade cannot restore it", () => {
+    it("withdraws the incompatible record so the old connection cannot restore it", () => {
       activate(memory(), provider());
       writer.failures = 1;
-      const upgraded = memory({ productVersion: "1.5.11" });
-      expect(restoredIds(upgraded, provider())).toEqual([]);
-      expect(upgraded.recorded()).toBe(true);
-      expect(restoredIds(memory({ productVersion: "1.5.10" }), provider())).toEqual([]);
+      const moved = memory();
+      expect(restoredIds(moved, provider({ baseUrl: "http://127.0.0.1:4001/v1" }))).toEqual([]);
+      expect(moved.recorded()).toBe(true);
+      expect(restoredIds(memory(), provider())).toEqual([]);
     });
 
     it("stays pending while neither the rewrite nor the withdrawal lands, then settles", () => {
@@ -870,14 +899,14 @@ describe("model activation memory (owner decision 2026-11-28)", () => {
       // A directory where the record belongs refuses the rewrite and the removal alike.
       rmSync(record);
       mkdirSync(join(record, "blocker"), { recursive: true });
-      const upgraded = memory({ productVersion: "1.5.11" });
-      expect(restoredIds(upgraded, provider())).toEqual([]);
+      const upgraded = memory();
+      expect(restoredIds(upgraded, provider({ baseUrl: "http://127.0.0.1:4001/v1" }))).toEqual([]);
       expect(upgraded.recorded()).toBe(false);
       expect(upgraded.settle("invalidated", "corr-blocked")).toBe(false);
       rmSync(record, { recursive: true });
       writeFileSync(record, saved, { mode: 0o600 });
       expect(upgraded.settle("invalidated", "corr-retry")).toBe(true);
-      expect(restoredIds(memory({ productVersion: "1.5.10" }), provider())).toEqual([]);
+      expect(restoredIds(memory(), provider())).toEqual([]);
     });
   });
 

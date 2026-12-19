@@ -199,6 +199,32 @@ describe("bounded large-document indexing", () => {
     expect(countVectorsForDocument(store._internal.db, capsuleId, documentId)).toBeGreaterThan(0);
   });
 
+  it("keeps chunks and vectors when the pod moved to another model during extraction", async () => {
+    const content = syntheticDoc(6, 12);
+    await drain(runIndexingJob(options(content)));
+    const db = store._internal.db;
+    const chunkIds = (): readonly unknown[] =>
+      db.prepare("SELECT id FROM chunks WHERE capsule_id = :c ORDER BY id").all({ c: capsuleId });
+    const before = chunkIds();
+    const vectors = countVectorsForDocument(db, capsuleId, documentId);
+    expect(vectors).toBeGreaterThan(0);
+
+    let moved = false;
+    const run = runIndexingJob(options(content, { chunkingOptions: { maxTokens: 40 } }));
+    for await (const event of run) {
+      if (event.kind !== "document-discovered") continue;
+      // What a cutover does to the pod while the run extracts the document.
+      moved = true;
+      db.prepare("UPDATE capsules SET embedding_model_id = 'moved-model' WHERE id = :c").run({
+        c: capsuleId,
+      });
+    }
+
+    expect(moved).toBe(true);
+    expect(chunkIds()).toEqual(before);
+    expect(countVectorsForDocument(db, capsuleId, documentId)).toBe(vectors);
+  });
+
   it("uses the configured embedding identity for the bounded vectors", async () => {
     const content = syntheticDoc(4, 12);
     await drain(runIndexingJob(options(content)));

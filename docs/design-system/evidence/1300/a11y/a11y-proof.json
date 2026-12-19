@@ -134,8 +134,8 @@
   ],
   "postCssSha256": "d52ececafab284bdd30038631838e2bcfa3351006cd85ceb307424ea711393fe",
   "run": {
-    "generatedAt": "2026-12-18T15:09:36.438Z",
-    "repoHeadSha": "c0c3b78d75d9e77ffc1b863d1c02438b395a25bb"
+    "generatedAt": "2026-12-18T18:17:52.948Z",
+    "repoHeadSha": "87173312e8f86477d253f0b375c2f7b9306210ac"
   },
   "gate": "zero serious/critical violations, zero undispositioned axe incomplete rules, and deterministic focus/name/keyboard/motion/forced-colors checks passing in every theme/contrast/motion mode",
   "coverage": "contrast (color-contrast), name/role/value (aria-*, label, button-name, link-name), keyboard semantics (tablist/grid/listbox roles), reduced-motion, forced-colors, prefers-contrast",

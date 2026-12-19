@@ -6,18 +6,27 @@ content changes. Read the matching entry before you change that area. Where an A
 ADR is the architectural record; this page keeps the binding detail agents previously found in
 AGENTS.md.
 
-## Model activation (2026-11-28)
+## Model activation (2026-11-28, amended 2026-12-18)
 
 Verbatim (German): "eigentlich ist es so gewollt, dass die aktivierten Modelle sich gemerkt werden
 und nur beim Erststart oder wenn irgendein Update durchgeführt wurde, wo es sich nicht verhindern
 lässt, die Modelle wieder aktiviert werden müssen. Also eigentlich sollte sich Keiko einmal
 aktivierte Modelle merken."
 
+Amendment 2026-12-18, verbatim (German): "wenn der Erststart erfolgt ist und die Models hinterlegt
+sind, muss sichergestellt werden, dass Keiko das nicht mehr vergisst, wenn neu gestartet wird, der
+Browser gewechselt wird oder sonstige Dinge passieren. Außer natürlich, wenn neu installiert wird,
+also komplett weggeschmissen wird alles."
+
 Binding rules: Keiko remembers a model a person activated in Settings > Models (or the Coding
-Workbench notice). The record is bound to the installation, the product version and the model's
-configuration and credential digest, and is restored at the next start without sending any request
-(startup loads no model). Only a first start, a product update, a changed endpoint, model or
-credential of that model (a configuration saved again keeps every unchanged model), Deactivate, or a proven failure of the model discards it and requires a new activation.
+Workbench notice). The record is bound to the installation and the model's configuration and
+credential digest, and is restored at the next start without sending any request (startup loads no
+model). An update keeps it. Only a first start (a new installation), a changed endpoint, model or
+credential of that model (a configuration saved again keeps every unchanged model), Deactivate, or a
+proven failure of the model discards it and requires a new activation; a failure after an update
+shows the calm activation hint, never an alarm. The model choices follow the same rule: the server
+keeps the Coding Workbench's model and the default model of a new Chat, so another browser, port or
+an update still offers them (#4849).
 A tool-calling proof is never inferred from the record. Activation stays the person's act: Keiko
 never activates a model by itself. Amends ADR-0171 D2.
 
@@ -191,7 +200,7 @@ local. Replies to existing review comments follow the ordinary connector policy.
 includes a visible “Prepared with Keiko” disclosure. A template can omit its own provenance details.
 See [ADR-0128 D4](adr/ADR-0128-atlassian-connector-authority-and-security-design.md#d4--action-class-mapping-table).
 
-## Linux desktop is a community tier (2026-11-12)
+## Linux desktop is a community tier (2026-11-12, amended 2026-12-18)
 
 Keiko promises feature
 parity for macOS and Windows only. Design, implement and qualify new or changed
@@ -199,8 +208,10 @@ operating-system features (supervision, sandbox and egress confinement, credenti
 ownership, native dialogs, launcher, installer, update handoff, runtime activation) for those two.
 On Linux such a feature reuses an existing implementation or reports itself unavailable through
 its existing closed disposition and fails closed; never block a macOS or Windows delivery on Linux
-qualification. Keep building and publishing `keiko-linux-x64.zip` and every gate on it. Existing
-Linux capabilities, tests and CI jobs stay, and a red Linux job is fixed, never skipped. Linux
+qualification. Since 2026-12-18 (#4851) `keiko-linux-x64.zip` is no longer built or published: no
+customer used it. Release only `windows-x64`, `macos-arm64` and `macos-x64`; a Linux install that
+asks for an update is told to use the npm package. Existing Linux capabilities, tests and CI jobs
+that development and CI use stay, and a red Linux job is fixed, never skipped. Linux
 remains the development and CI platform (§3, §9). See
 [ADR-0183](adr/ADR-0183-linux-desktop-community-tier.md).
 
@@ -398,6 +409,20 @@ per-run control again is removed, not retained. A private window mode for Chat a
 Workbench, in which Memory neither reads nor learns, may later reuse the per-run selection
 (ADR-0146 D4e).
 
+## Red only for real errors (2026-12-18)
+
+Keiko's colours follow a car's lights: green means it works or may go, amber means attention or a
+to-do, and red means a real error: something failed, data is lost or at risk, or security is at
+risk. A blocked step is not an error. A setup, configuration or usage state (no model active, a
+model that cannot use tools, no folder chosen, an entry Keiko cannot use) is a calm hint that says
+why something does not work yet and what to do; it is never red and never a coloured block. Only the
+error level tints its card; warning, hint, info and success are neutral cards whose icon carries the
+level. One mapping decides the level of every state, kept in the design system's
+[`messages.html`](../design-system/messages.html#mapping) and the severity map of
+`design-system/components.css`; the product follows it with one module that turns a state into a
+level, and no component picks a colour on its own. The one exception is the model speed gauge
+in the composer (see the slow-gateways decision): a reading on a scale, where red means slow.
+
 ## Memory is off until a person allows it (2026-12-17)
 
 An installation without a stored **Allow memory** decision runs without MemoriaViva on every surface:
@@ -434,6 +459,15 @@ release and the head on the same quiet host settles the change under the standin
 (#4852). The conditions, how the new ceiling is derived and what the pull request records are in
 [the performance evidence runbook](qa/perf-evidence.md). A head with a worse median or tail stays a
 regression to profile.
+
+## Releases follow a written policy, and the version is derived (2026-12-18)
+
+From 1.6.0, the release after 1.5.19, Keiko follows strict Semantic Versioning, a weekly release
+train from `dev` and written release criteria, and every release has a curated, user-facing
+changelog entry in `CHANGELOG.md` that the GitHub Release shares. Nobody chooses a version number:
+it follows from the Conventional Commits titles since the last release tag, so any maintainer or
+agent can cut a release. The rules are in [the release policy](release/release-policy.md) and
+AGENTS.md §11 (#4871).
 
 ## Keiko answers in the language of the question (2026-12-17)
 
@@ -499,6 +533,15 @@ connection is alive; slowness alone never ends a Chat turn, a Coding run or a to
   redaction holds a paragraph back, and the turn's stream carries those counts per model step as
   `model-progress` frames (counts only, at most twice a second), so one long paragraph or a tool
   round that publishes only at its end still shows the model's speed.
+- **The speed indicator lives in the composer (2026-12-18).** It replaces the pill beside the Chat
+  answer and below the Workbench run and becomes a permanent, quiet gauge
+  directly right of the model chip in the Chat and Coding Workbench composer: a dial whose needle and
+  fill show the level in green, amber or red, grey at rest. Hover or keyboard focus opens the
+  details (level, estimated rate with unit, time to the first text, bounds; at rest the last answer's
+  rate in that window, kept in memory only); it never blinks, pulses or opens
+  by itself, and the rate is not printed in the bar. Spec:
+  [`components.html#speed`](../design-system/components.html#speed). This is the one place red
+  stands for "slow" rather than an error, because it is a reading on a scale, not a message.
 
 ## Keiko never works in its own folders (2026-12-18)
 

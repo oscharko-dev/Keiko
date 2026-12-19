@@ -803,7 +803,7 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       });
 
       expect(lastRun.status).toBe(1);
-      expect(lastRun.stderr).toContain("exactly the four first-class ZIP assets");
+      expect(lastRun.stderr).toContain("exactly the 3 first-class ZIP assets");
       expect(lastRun.calls.some((line) => line.startsWith('npm ["publish"'))).toBe(false);
       expect(lastRun.calls.some((line) => line.startsWith('npm ["dist-tag","add"'))).toBe(false);
     });

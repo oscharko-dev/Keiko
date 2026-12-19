@@ -637,7 +637,7 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
         initState: { published: true, tagged: true },
         portableFixtureOptions: {
           mutateManifest: (candidate, target) => {
-            if (target.platformTarget === "linux-x64") {
+            if (target.platformTarget === "macos-x64") {
               candidate.artifact.platformTarget = "windows-x64";
             }
           },
@@ -695,9 +695,7 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       });
 
       expect(lastRun.status).toBe(1);
-      expect(lastRun.stderr).toContain(
-        "portable assets manifest must list exactly four artifacts.",
-      );
+      expect(lastRun.stderr).toContain("portable assets manifest must list exactly 3 artifacts.");
       expect(lastRun.stderr).toContain("missing portable asset entry for macos-x64.");
       expect(lastRun.calls.some((line) => line.startsWith('gh ["release","upload"'))).toBe(false);
       expect(lastRun.calls.some((line) => line.startsWith('npm ["publish"'))).toBe(false);
@@ -711,7 +709,7 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
         npmBody: npmStub(viewBody, { failOnPublish: true }),
         initState: { published: true, tagged: true },
         portableFixtureOptions: {
-          // Append a fifth artifact: the four real targets remain untouched and well-formed.
+          // Append a fourth artifact: the three released targets remain untouched and well-formed.
           mutateBundle: (bundle) => {
             bundle.artifacts.push({ platformTarget: "freebsd-x64" });
           },
@@ -719,12 +717,29 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       });
 
       expect(lastRun.status).toBe(1);
-      expect(lastRun.stderr).toContain(
-        "portable assets manifest must list exactly four artifacts.",
-      );
+      expect(lastRun.stderr).toContain("portable assets manifest must list exactly 3 artifacts.");
       expect(lastRun.calls.some((line) => line.startsWith('gh ["release","upload"'))).toBe(false);
       expect(lastRun.calls.some((line) => line.startsWith('npm ["publish"'))).toBe(false);
       expect(lastRun.calls.some((line) => line.startsWith('npm ["dist-tag","add"'))).toBe(false);
+    });
+
+    it("refuses a Linux archive in the bundle, which is no longer released (#4851)", () => {
+      const viewBody =
+        'if (argv.includes("version")) { process.stdout.write(VERSION + "\\n"); process.exit(0); }';
+      lastRun = runPublish({
+        npmBody: npmStub(viewBody, { failOnPublish: true }),
+        initState: { published: true, tagged: true },
+        portableFixtureOptions: {
+          mutateBundle: (bundle) => {
+            bundle.artifacts[0].platformTarget = "linux-x64";
+          },
+        },
+      });
+
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain("unsupported portable platformTarget linux-x64.");
+      expect(lastRun.calls.some((line) => line.startsWith('gh ["release","upload"'))).toBe(false);
+      expect(lastRun.calls.some((line) => line.startsWith('npm ["publish"'))).toBe(false);
     });
 
     it("rejects a portable assets manifest with a duplicate platformTarget before npm publish or dist-tag mutation", () => {

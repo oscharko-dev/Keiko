@@ -1,0 +1,64 @@
+# Changelog
+
+From 1.6.0 on, this file holds one entry per Keiko release, written for the people who use Keiko.
+The GitHub Release of each version carries the same text. Earlier releases keep their notes in
+[GitHub Releases](https://github.com/oscharko-dev/Keiko/releases). How versions are numbered is
+described in the [release policy](docs/release/release-policy.md).
+
+## 1.6.0
+
+### Before you update
+
+- Keiko no longer publishes a Linux download. On Linux, install Keiko from the npm package. An
+  installed Linux archive from an earlier release keeps working, but it no longer updates itself and
+  tells you to install the npm package with `npm install -g @oscharko-dev/keiko`. macOS and Windows
+  downloads are unchanged. #4851
+- If you use more than one embedding model, some Knowledge Pods may need a re-index after the
+  update. Keiko now answers every Knowledge Pod question with one central embedding model, so
+  answers never mix two embedding spaces. After the update, Keiko keeps the model most of your pods
+  already use. Pods indexed with another model do not answer until they are re-indexed. The
+  Knowledge Pods page names them; choose "Re-index these pods" and then "Start re-indexing". Until
+  then, a question to such a pod says that it needs a re-index. If you replaced the embedding model
+  your pods were indexed with before the update, all of them need a re-index, and the page asks what
+  should happen to each pod. #4821
+- The update changes how Keiko stores Knowledge Pods, and there is no way back with the same data. An
+  older Keiko, such as 1.5.19, cannot open them afterwards. If you may want to go back, close Keiko
+  and copy its data folder before you update. The folder is called `.keiko` and is in the folder you
+  start Keiko from or in your home folder; if you find both, copy both. If you set another data
+  folder, copy that one. #4821
+
+### New
+
+- Speed gauge: Chat and the Coding Workbench show the speed of the model in a small gauge next to
+  the model name. It is coloured while the model answers and grey afterwards with the last measured
+  speed. Hover over it, focus it or tap it to see the details. The value is measured exactly in
+  tokens per second. #4868
+- Keiko can search your Knowledge Pods again while it answers. When the first passages are not
+  enough, the model searches with other words before it answers or says that the documents do not
+  cover the question. #4831
+- Changing the embedding model is safe. When the configured embedding model changes, the Knowledge
+  Pods page asks before anything happens, and for each pod you choose to re-index it, delete it or
+  leave it. Re-indexed pods keep answering with the old model until all of them are ready, then
+  switch together. #4821
+
+### Improved
+
+- Knowledge Pod answers find the right passage more reliably. Keiko ranks a passage by how much of
+  your question it covers, so a single shared word counts for little. If you use a reranker, it now
+  judges more passages before Keiko picks the best ones. #4831
+- Keiko indexes Knowledge Pods with many short documents in fewer model requests when the embedding
+  model accepts several texts at once. #4831
+- Settings > Models is easier to read. It shows the gateway connection, the model roles and the
+  models grouped by kind. Each model has one status word, and every row uses the same buttons and
+  menu. You activate models one at a time, from their own row. #4821
+- Messages are calmer. Red appears only for a real error, a risk of data loss or a security risk.
+  Setup steps and things that still need doing appear as hints with a next step. #4821
+- Keiko remembers your models. An activated model stays activated after an update. Keiko forgets it
+  when you install Keiko anew, change the connection or its credentials, deactivate it, or a check
+  proves that it fails. #4849
+- The Coding Workbench remembers the model you chose, also in another browser, on another port and
+  after an update. A new Chat starts with the chat model you used last. #4849
+
+### Fixed
+
+- A model check that did not finish no longer shows the whole gateway as failed. #4821

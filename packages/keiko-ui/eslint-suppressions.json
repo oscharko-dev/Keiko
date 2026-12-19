@@ -1395,7 +1395,7 @@
       "count": 1
     },
     "max-lines-per-function": {
-      "count": 7
+      "count": 2
     }
   },
   "src/app/components/desktop/widgets/panels/WorkspaceSnippetsPanel.tsx": {

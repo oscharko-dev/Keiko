@@ -46,8 +46,8 @@ Reuse / gap rationale:
 
 Required:
 
-- [ ] The minimum loop and every touched-area gate from [AGENTS.md §3](https://github.com/oscharko-dev/Keiko/blob/dev/AGENTS.md#3-the-green-bar--how-to-know-a-change-is-actually-done) ran green locally; commands and results are listed below.
-- [ ] `npm run gates:sonar` ran on this diff and reported no finding ([local Sonar](https://github.com/oscharko-dev/Keiko/blob/dev/docs/qa/local-sonar.md)).
+- [ ] The minimum loop and every touched-area gate from [AGENTS.md §3](https://github.com/oscharko-dev/Keiko/blob/dev/AGENTS.md#3-the-green-bar--how-to-know-a-change-is-actually-done) ran green, the heavy ones once at the end (locally or in CI); commands and results are listed below.
+- [ ] `npm run gates:sonar` ran locally on the complete diff and reported no finding ([local Sonar](https://github.com/oscharko-dev/Keiko/blob/dev/docs/qa/local-sonar.md)).
 - [ ] Changed product runtime behavior leaves body-free Activity Log evidence through an existing log port, a test asserts its `op` / `correlationId` / `errorKind`, new operations are in the regenerated catalog and `npm run check:activity-log` passes ([AGENTS.md §8](https://github.com/oscharko-dev/Keiko/blob/dev/AGENTS.md#8-logging-is-part-of-every-change--and-the-first-thing-you-read-when-something-breaks)); or no product runtime behavior changed, stated below.
 - [ ] UI text uses the i18n API with English and German entries and `npm run check:ui-i18n` passes; or no UI production source changed.
 - [ ] Visible UI changes include light and dark screenshots (English and German where text changed) and update the surface's [design-system](https://github.com/oscharko-dev/Keiko/blob/dev/docs/design-system/design-agent.md) page; or nothing visible changed.
@@ -72,6 +72,7 @@ Not applicable, with reason:
 ## Review and closure
 
 - [ ] The PR implements only the linked issue scope.
+- [ ] Every push was reviewed independently before it was pushed, its hard blockers were fixed first, its other findings are in the day's `Review follow-ups YYYY-MM-DD` issue with a severity, and its review note is on this PR ([AGENTS.md §11](https://github.com/oscharko-dev/Keiko/blob/dev/AGENTS.md)).
 - [ ] Every review thread is resolved before merge, never without a reply, and only after the producing reviewer accepted one of two outcomes on the current head: an evidenced fix whose reply names the fix reference, or an evidenced refutation whose reply names the guard, line or call that disproves the finding. Temporary containment never resolves a finding ([review settlement](https://github.com/oscharko-dev/Keiko/blob/dev/docs/qa/review-settlement.md)); checks are repeated on the exact head after the latest change.
 - [ ] The linked issue records the reuse, extension, generalization or new-gap rationale before closure.
 - [ ] Acceptance criteria and closure evidence in the issue are updated only where evidence exists.
@@ -94,4 +95,4 @@ Risk sets review depth only; it does not change required checks or owner-only in
 ## Learning
 
 - Confirmed failure class and regression proof, if applicable:
-- [EXPERIENCE.md](https://github.com/oscharko-dev/Keiko/blob/dev/EXPERIENCE.md) entry updated, or why no durable lesson is needed (routine success needs no entry):
+- A new test or gate for the trap, or a dated line in [AGENTS.md §9](https://github.com/oscharko-dev/Keiko/blob/dev/AGENTS.md), or why no durable lesson is needed (routine success needs none):

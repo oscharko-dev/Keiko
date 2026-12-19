@@ -269,6 +269,12 @@ embedding space. Callers that name no central model (offline evaluation) keep th
 per-identity lanes. Regression tests: `scoped-vector-search.test.ts` ("one central embedding
 model (#4821)").
 
+The central model is the store's **active** model, recorded when the store is first asked (its
+pods' most common model, or the configured one while it holds no pods). A changed configuration
+names only the target: the pods are re-embedded into a shadow table while the old index answers,
+and one transaction cuts every chosen pod over and makes the target active, so no question ever
+combines the two spaces (`embedding-migration.ts`, `local-knowledge-embedding-migration.ts`).
+
 ## Related
 
 - [ADR-0034](ADR-0034-hybrid-multi-source-grounding.md): establishes the hybrid merge layer and
