@@ -69,9 +69,22 @@ export interface WindowReads {
   readonly spent: () => number;
 }
 
-export interface WindowPosition {
+interface Offset {
   readonly page: number;
   readonly index: number;
+}
+
+interface Verification {
+  readonly page: number;
+  readonly anchors: readonly string[];
+}
+
+/** The cursor names the main list position. The server also remembers an interrupted pass. */
+export interface WindowPosition extends Offset {
+  readonly pass?:
+    | { readonly kind: "catch-up" | "closing"; readonly offset: Offset }
+    | ({ readonly kind: "verify" } & Verification)
+    | { readonly kind: "main" };
 }
 
 /** What was carried from the earlier calls of one question; held by Keiko, never by the model. */
@@ -180,8 +193,8 @@ function stopped(walk: Walk, next: WindowPosition | undefined): WindowChunk {
 }
 
 /** Where a walk stands, as a cursor can carry it: past the last row of a page is the next page. */
-function parkedAt(at: WindowPosition): WindowPosition {
-  return at.index >= GITHUB_AUDIT_LIST_PAGE_SIZE ? { page: at.page + 1, index: 0 } : at;
+function parkedAt({ page, index }: Offset): Offset {
+  return index >= GITHUB_AUDIT_LIST_PAGE_SIZE ? { page: page + 1, index: 0 } : { page, index };
 }
 
 function overBudget(walk: Walk, reads: WindowReads): boolean {
@@ -296,18 +309,19 @@ async function step(walk: Walk, context: Context): Promise<WindowChunk | Refused
 function front(
   walk: Walk,
   base: Base,
-  parked: WindowPosition,
-  done: Lane["done"],
+  parked: Offset,
+  kind: "catch-up" | "closing",
+  from: Offset = { page: 1, index: 0 },
 ): Promise<WindowChunk | Refused> {
   const since = base.startedAt - GITHUB_AUDIT_CLOCK_MARGIN_MS;
   const lane: Lane = {
     ends: (listed) =>
       listEndsBefore(base.window, listed) ||
       (listed.updatedAt !== undefined && listed.updatedAt < since),
-    done,
-    parked: () => parked,
+    done: (last) => (kind === "closing" ? settle(last, base, parked) : main(last, base, parked)),
+    parked: (at) => ({ ...parked, pass: { kind, offset: parkedAt(at) } }),
   };
-  return step(restart(walk, { page: 1, index: 0 }), { ...base, lane });
+  return step(restart(walk, from), { ...base, lane });
 }
 
 /**
@@ -346,41 +360,47 @@ function runsOnRecent(page: ListPage, base: Base): boolean {
 }
 
 /**
- * The list from its first page for as long as its rows were updated since the question started:
- * whether one of the window is there that is not read yet, or that the budget parked the look.
+ * Resume a long closing check. New activity sorts ahead of an unchanged row, so once
+ * we reach a row from the checked prefix we can pick up where we left off. Retain one
+ * marker per page for at most a call's worth of pages, never the source rows.
  */
-async function recentUnread(
+async function settle(
   walk: Walk,
   base: Base,
-  page: number,
-): Promise<"moved" | "quiet" | "parked" | Refused> {
-  if (page > 1 && overBudget(walk, base.reads)) return "parked";
+  at: Offset,
+  resume?: Verification,
+  page = 1,
+  anchors: readonly string[] = [],
+): Promise<WindowChunk | Refused> {
+  if (overBudget(walk, base.reads))
+    return stopped(walk, { ...at, pass: { kind: "verify", page, anchors } });
   const list = await base.reads.listPage(page);
   if ("refused" in list) return list;
-  if (movedToFront(list, walk, base)) return "moved";
-  return runsOnRecent(list, base) ? recentUnread(walk, base, page + 1) : "quiet";
-}
-
-/**
- * The end of the walk: the list's newest pages are read once more, and while they show a pull
- * request that moved to the front during the last pass, the front is read again. Each repeat reads
- * at least one more pull request, so it ends; the budget can park it, never skip it.
- */
-async function settle(walk: Walk, base: Base, at: WindowPosition): Promise<WindowChunk | Refused> {
-  if (overBudget(walk, base.reads)) return stopped(walk, at);
-  const seen = await recentUnread(walk, base, 1);
-  if (typeof seen !== "string") return seen;
-  if (seen === "parked") return stopped(walk, at);
-  if (seen === "quiet") return stopped(walk, undefined);
-  return front(walk, base, at, (final) => settle(final, base, at));
+  if (movedToFront(list, walk, base)) return front(walk, base, at, "closing");
+  if (!runsOnRecent(list, base)) return stopped(walk, undefined);
+  const rows = list.rows.map((row) => canonicalise(listedPull(row)));
+  const last = rows.at(-1);
+  const kept =
+    last !== undefined && page <= GITHUB_AUDIT_WINDOW_READS_PER_CALL ? [...anchors, last] : anchors;
+  if (resume !== undefined && rows.some((row) => resume.anchors.includes(row))) {
+    const next = Math.max(page + 1, resume.page);
+    return settle(walk, base, at, undefined, next, [...kept, ...resume.anchors.slice(page)]);
+  }
+  return settle(walk, base, at, resume, page + 1, kept);
 }
 
 /** The window itself from a position; once read out, the front is read again before it is done. */
 function main(walk: Walk, base: Base, from: WindowPosition): Promise<WindowChunk | Refused> {
   const lane: Lane = {
     ends: (listed) => listEndsBefore(base.window, listed),
-    done: (last, at) => front(last, base, at, (final) => settle(final, base, at)),
-    parked: (at) => parkedAt({ page: at.page, index: at.index }),
+    done: (last, at) => front(last, base, at, "closing"),
+    parked: (at) => {
+      const next = parkedAt(at);
+      // A long catch-up can consume the whole budget before the first main row.
+      return next.page === from.page && next.index === from.index
+        ? { ...next, pass: { kind: "main" } }
+        : next;
+    },
   };
   return step(restart(walk, from), { ...base, lane });
 }
@@ -403,8 +423,10 @@ export function readWindowChunk(
     reviewerUnknown: 0,
     dismissalsGaps: NO_DISMISSALS_GAPS,
   };
-  const resumed = from.position.page > 1 || from.position.index > 0;
-  const resume: Lane["done"] = (walk) => main(walk, base, from.position);
-  // A continuation first catches up with what moved to the front while the question was away.
-  return resumed ? front(start, base, from.position, resume) : main(start, base, from.position);
+  const { page, index, pass } = from.position;
+  const at = { page, index };
+  if (pass?.kind === "verify") return settle(start, base, at, pass);
+  if (pass?.kind === "main") return main(start, base, at);
+  if (pass !== undefined) return front(start, base, at, pass.kind, pass.offset);
+  return page > 1 || index > 0 ? front(start, base, at, "catch-up") : main(start, base, at);
 }
