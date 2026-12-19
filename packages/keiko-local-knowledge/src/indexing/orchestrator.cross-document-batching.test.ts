@@ -420,6 +420,34 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     );
   });
 
+  // CodeRabbit on #4831: a document the failed shared call still answered in full settled after the
+  // retries alone of the documents before it and reset the breaker their timeouts had raised, so a
+  // gateway that stopped answering after that shared call never tripped it.
+  it("keeps retry failures that came after the shared call's answer", async () => {
+    const recorded = recordingAdapter((inputs) => {
+      if (inputs.some((input) => input.includes(POISON)))
+        return { ok: false, kind: "invalid-response" };
+      if (inputs.length === 1) return { ok: false, kind: "timeout" };
+      return undefined;
+    });
+    // One flush of 64 single-chunk documents near the chunk limit exceeds one request's token
+    // budget, so it takes two requests: the first carries the poisoned document, the second answers.
+    const body = (index: number): string =>
+      `Document ${String(index)}: ${Array.from({ length: 330 }, () => "alpha").join(" ")}`;
+    const files: Record<string, string> = { "a-00-poison.txt": `${POISON} ${body(0)}` };
+    for (let index = 1; index < 64; index += 1)
+      files[`a-${String(index).padStart(2, "0")}.txt`] = body(index);
+    const run = await indexFiles(files, recorded.adapter, { batchSize: 64 });
+    const [first, second] = recorded.calls;
+    expect(first).toBeGreaterThan(1);
+    expect((first ?? 0) + (second ?? 0)).toBe(64);
+    expect(run.vectorsOf("a-63.txt")).toBe(1);
+    const terminal = run.events.at(-1);
+    expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).toBe(
+      EMBEDDING_GATEWAY_UNAVAILABLE_CODE,
+    );
+  });
+
   // Audit of #4831: a document cancelled while it was embedded alone after a failed shared call
   // lost its stored vectors and kept no pre-run state.
   it("gives a document cancelled during its retry alone its stored vectors back", async () => {

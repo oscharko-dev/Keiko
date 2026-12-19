@@ -908,6 +908,9 @@ interface EmbedDocumentResult {
   // True for every document after the first that one failed shared call failed: the outage
   // breaker counts failed gateway calls, so that call is already counted (audit of #4831).
   readonly outageAlreadyCounted?: true;
+  // True for a document a failed shared call still answered in full. That answer reset the breaker
+  // before any retry alone, so settling it must not erase a later retry's failure (#4831).
+  readonly answerAlreadyCounted?: true;
 }
 
 function cancellationError(): IndexingJobError {
@@ -1152,7 +1155,7 @@ async function settleFailedFlush(
   batch: EmbedBatchResult,
   flush: EmbeddingFlushInfo,
 ): Promise<readonly EmbedDocumentResult[]> {
-  const transientOnly = sharedCallUnanswered(state, batch);
+  const transientOnly = sharedCallUnanswered(state, group, batch);
   const results: EmbedDocumentResult[] = [];
   let fatal: readonly IndexingJobError[] = [];
   let sharedCallCounted = false;
@@ -1163,10 +1166,10 @@ async function settleFailedFlush(
   };
   for (const entry of group) {
     if (hasEveryVector(batch.vectors, entry)) {
-      results.push(documentResultFrom(batch.vectors, entry.documentId));
-      // The gateway answered for this document, which resets the breaker when the group settles.
-      outage.counted = 0;
-      outage.failedCalls = 0;
+      results.push({
+        ...documentResultFrom(batch.vectors, entry.documentId),
+        answerAlreadyCounted: true,
+      });
     } else if (fatal.length > 0 || transientOnly || cancellationRequested(state)) {
       const shared = fatal.length === 0;
       const errors = shared ? batch.errors : fatal;
@@ -1185,12 +1188,18 @@ async function settleFailedFlush(
   return results;
 }
 
-// Whether the shared call failed only transiently. A deterministic rejection is an answer: the
-// gateway is alive, so the streak an earlier outage left ends here, for this group's retries and for
-// the run, before any document is retried alone.
-function sharedCallUnanswered(state: RunState, batch: EmbedBatchResult): boolean {
+// Whether the shared call failed only transiently. A deterministic rejection, or a document the
+// call still answered in full, is an answer: the gateway is alive, so the streak an earlier outage
+// left ends here, for this group's retries and for the run, before any document is retried alone.
+// Retries come after that answer, so their failures count from zero and are never reset by it.
+function sharedCallUnanswered(
+  state: RunState,
+  group: readonly PendingEmbeddingDocument[],
+  batch: EmbedBatchResult,
+): boolean {
   const transientOnly = batch.errors.every((error) => error.transient === true);
-  if (!transientOnly) state.consecutiveTransientEmbedFailures = 0;
+  const answeredOne = group.some((entry) => hasEveryVector(batch.vectors, entry));
+  if (!transientOnly || answeredOne) state.consecutiveTransientEmbedFailures = 0;
   return transientOnly;
 }
 
@@ -1825,6 +1834,7 @@ function isCancellationOnlyEmbedResult(state: RunState, embedResult: EmbedDocume
 // (standard flushes and bounded large documents) route through applyEmbedResult, so this is
 // the single owning site.
 function trackGatewayEvidence(state: RunState, embedResult: EmbedDocumentResult): void {
+  if (embedResult.answerAlreadyCounted === true) return;
   const evidential = embedResult.errors.filter((error) => error.code !== "CANCELLED");
   if (evidential.length === 0) {
     if (embedResult.vectorCount > 0) state.consecutiveTransientEmbedFailures = 0;

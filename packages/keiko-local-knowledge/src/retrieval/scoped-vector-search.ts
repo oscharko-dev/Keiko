@@ -2632,10 +2632,13 @@ export async function searchVectorsForScope(
   }
 
   const state = emptyState();
-  const capsules = admitCentralEmbeddingPods(state, scopeCapsules, options.centralEmbeddingModel, {
-    sourceFilter: scope.sourceFilter,
-    chunkFilter: options.chunkFilter,
-  });
+  const capsules = admitCentralEmbeddingPods(
+    store,
+    state,
+    scopeCapsules,
+    options.centralEmbeddingModel,
+    { sourceFilter: scope.sourceFilter, chunkFilter: options.chunkFilter },
+  );
   const profile = profileQuery(query, options.strategy);
   // No admitted pod, no model call: the refused pods are not searched at all.
   const searchQueries =
@@ -2702,6 +2705,7 @@ export async function searchVectorsForScope(
 }
 
 function admitCentralEmbeddingPods(
+  store: KnowledgeStore,
   state: SearchState,
   capsules: readonly KnowledgeCapsule[],
   central: CentralEmbeddingModel | undefined,
@@ -2717,7 +2721,7 @@ function admitCentralEmbeddingPods(
     }
     // A refused pod is never searched. It names re-indexing only when the source and chunk filters
     // leave it something to search: re-indexing a pod the search cannot reach would not answer it.
-    if (scopeExcludesCapsule(scope, capsule)) continue;
+    if (scopeExcludesCapsule(store, scope, capsule)) continue;
     state.foreignEmbeddingPodCount += 1;
     state.anyIdentityIncompatible = true;
     markLaneStatus(laneStateFor(state, capsule), "identity-incompatible");
@@ -2731,9 +2735,35 @@ interface ReachableScope {
   readonly chunkFilter: readonly string[] | undefined;
 }
 
-function scopeExcludesCapsule(scope: ReachableScope, capsule: KnowledgeCapsule): boolean {
+function scopeExcludesCapsule(
+  store: KnowledgeStore,
+  scope: ReachableScope,
+  capsule: KnowledgeCapsule,
+): boolean {
   if (scope.chunkFilter?.length === 0) return true;
-  return sourceFilterForCapsule(scope.sourceFilter, capsule)?.length === 0;
+  const sourceFilter = sourceFilterForCapsule(scope.sourceFilter, capsule);
+  if (sourceFilter?.length === 0) return true;
+  if (scope.chunkFilter === undefined) return false;
+  // A chunk filter names chunks, not pods: it reaches this pod only if one of its chunks is here.
+  return !capsuleHoldsFilteredChunk(store, capsule.id, sourceFilter, scope.chunkFilter);
+}
+
+function capsuleHoldsFilteredChunk(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  sourceFilter: readonly KnowledgeSourceId[] | undefined,
+  chunkFilter: readonly string[],
+): boolean {
+  const row = store._internal.db
+    .prepare(
+      [
+        "SELECT 1 AS hit FROM chunks",
+        `WHERE capsule_id = :c${sourceFilterClause(sourceFilter, "")}`,
+        "AND id IN (SELECT CAST(value AS TEXT) FROM json_each(:chunk_filter_json)) LIMIT 1",
+      ].join(" "),
+    )
+    .get({ c: String(capsuleId), ...sourceParams(sourceFilter), ...chunkParams(chunkFilter) });
+  return row !== undefined;
 }
 
 function sourceFilterForCapsule(

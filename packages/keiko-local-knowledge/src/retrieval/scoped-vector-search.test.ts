@@ -3656,6 +3656,75 @@ describe("searchVectorsForScope — one central embedding model (#4821)", () => 
     expect(outcome.noEvidenceReason).not.toBe("incompatible-embedding-identity");
   });
 
+  // CodeRabbit on #4831: a chunk filter that names only the central pod's chunks still counted the
+  // refused pod, so a below-threshold search named re-indexing instead of the threshold.
+  it("does not name re-indexing for a refused pod the chunk filter does not reach", async () => {
+    const { store } = getFixture();
+    const central = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-central",
+      sourceId: "src-central",
+      documentId: "doc-central",
+      identity: centralIdentity,
+      text: "The quarterly travel policy covers rail tickets.",
+    });
+    await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-foreign",
+      sourceId: "src-foreign",
+      documentId: "doc-foreign",
+      identity: foreignIdentity,
+      text: "Zebra rollout checklist names the zebra rollout owner.",
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      {
+        capsuleIds: ["cap-central" as KnowledgeCapsuleId, "cap-foreign" as KnowledgeCapsuleId],
+      },
+      "zebra rollout owner",
+      {
+        topK: 5,
+        minScore: 2,
+        centralEmbeddingModel: CENTRAL,
+        chunkFilter: central.chunkIds.map(String),
+      },
+    );
+
+    expect(outcome.references).toEqual([]);
+    expect(outcome.noEvidenceReason).toBe("below-min-score");
+  });
+
+  it("names re-indexing for a refused pod the chunk filter reaches", async () => {
+    const { store } = getFixture();
+    await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-central",
+      sourceId: "src-central",
+      documentId: "doc-central",
+      identity: centralIdentity,
+      text: "The quarterly travel policy covers rail tickets.",
+    });
+    const foreign = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-foreign",
+      sourceId: "src-foreign",
+      documentId: "doc-foreign",
+      identity: foreignIdentity,
+      text: "Zebra rollout checklist names the zebra rollout owner.",
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      {
+        capsuleIds: ["cap-central" as KnowledgeCapsuleId, "cap-foreign" as KnowledgeCapsuleId],
+      },
+      "zebra rollout owner",
+      { topK: 5, centralEmbeddingModel: CENTRAL, chunkFilter: foreign.chunkIds.map(String) },
+    );
+
+    expect(outcome.references).toEqual([]);
+    expect(outcome.noEvidenceReason).toBe("incompatible-embedding-identity");
+  });
+
   it("keeps the refused pod out of the keyword lane even when its text matches best", async () => {
     const { store } = getFixture();
     await seedPair(store);

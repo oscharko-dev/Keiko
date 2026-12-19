@@ -452,7 +452,11 @@ spaces are never combined in one answer. Pod health reports `pinned-model-not-ce
 a pod, and a full re-embed moves it onto the central model even when its earlier model is still
 configured. Pods indexed before the endpoint fingerprint existed are compared by model id alone.
 With an unchanged gateway the compatibility contract above still holds (no re-index on opening
-Keiko); changing the central embedding model is the one event that asks for re-indexing.
+Keiko); changing the central embedding model is the one event that asks for re-indexing. One
+upgrade case is the exception: a pod that an earlier version bound to a later embedding model in
+the preferred order (because the first one was unavailable when the pod was created) is refused
+on the first start after the upgrade, even with an unchanged gateway. Pod health names such pods
+with `pinned-model-not-central`, and a full re-embed of each moves it onto the central model.
 
 ### Embedding many short documents together
 
