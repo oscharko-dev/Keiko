@@ -4,23 +4,44 @@
 // catalogue test and the lab report both use these functions, so a reference the static test
 // accepts is the reference the report counts.
 
-// `test(` as a call of its own, never `regex.test(` or `foo.test(`.
-const TEST_CALL = /(?<![.\w])test\(\s*([`"'])/gu;
+import ts from "typescript";
 
-function withoutComments(source) {
-  return source.replace(/\/\*[\s\S]*?\*\//gu, "").replace(/(^|[^:])\/\/.*$/gmu, "$1");
+function parse(source) {
+  return ts.createSourceFile("journey.ts", source, ts.ScriptTarget.Latest);
+}
+
+function templateTextParts(literal) {
+  return [literal.head.text, ...literal.templateSpans.map((span) => span.literal.text)];
+}
+
+function hasLiteralText(parts) {
+  return parts.some((part) => part.trim() !== "");
 }
 
 /** Every active `test(` title in a spec source; skipped, fixme, only and commented tests are not. */
 export function sourceTestTitles(source) {
-  const code = withoutComments(source);
+  const tree = parse(source);
   const titles = [];
-  for (const match of code.matchAll(TEST_CALL)) {
-    const quote = match[1];
-    const start = match.index + match[0].length;
-    const end = code.indexOf(quote, start);
-    if (end > start) titles.push(code.slice(start, end));
+  function visit(node) {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "test"
+    ) {
+      const title = node.arguments[0];
+      if (title && ts.isStringLiteralLike(title) && title.text.length > 0) {
+        titles.push(title.text);
+      } else if (
+        title &&
+        ts.isTemplateExpression(title) &&
+        hasLiteralText(templateTextParts(title))
+      ) {
+        titles.push(title.getText(tree).slice(1, -1));
+      }
+    }
+    ts.forEachChild(node, visit);
   }
+  visit(tree);
   return titles;
 }
 
@@ -28,13 +49,19 @@ function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-/** An anchored pattern for the concrete titles a source title produces. */
-function concreteTitlePattern(sourceTitle) {
-  const parts = sourceTitle.split(/\$\{[^}]*\}/u).map(escapeRegExp);
-  return new RegExp(`^${parts.join(".+")}$`, "u");
+function templateParts(title) {
+  const tree = parse(`\`${title}\``);
+  const [statement] = tree.statements;
+  if (tree.parseDiagnostics.length || !statement || !ts.isExpressionStatement(statement)) return [];
+  const literal = statement.expression;
+  if (!ts.isTemplateExpression(literal) || literal.end !== tree.end) return [];
+  return templateTextParts(literal);
 }
 
 /** Whether a concrete (reported) test title is one the catalogue's source title names. */
 export function namesConcreteTitle(sourceTitle, concreteTitle) {
-  return concreteTitlePattern(sourceTitle).test(concreteTitle);
+  if (!sourceTitle.includes("${")) return sourceTitle === concreteTitle;
+  const parts = templateParts(sourceTitle);
+  if (!hasLiteralText(parts)) return false;
+  return new RegExp(`^${parts.map(escapeRegExp).join(".+")}$`, "su").test(concreteTitle);
 }

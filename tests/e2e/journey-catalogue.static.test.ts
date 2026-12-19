@@ -95,4 +95,27 @@ describe("journey catalogue (#4857)", () => {
     expect(namesConcreteTitle("sends a chat message", "sends a chat message twice")).toBe(false);
     expect(namesConcreteTitle("${name}", "")).toBe(false);
   });
+
+  it("keeps comment punctuation and escaped quotes inside test titles", () => {
+    const source = [
+      String.raw`test("keeps \"quoted\" // and /* literal text */", async () => {});`,
+      String.raw`const ignored = 'test("inside a string", async () => {});';`,
+      "// test('inside a comment', async () => {});",
+      "fixtures.test('a member call', async () => {});",
+      "test('a later test', async () => {});",
+    ].join("\n");
+    expect(sourceTestTitles(source)).toStrictEqual([
+      'keeps "quoted" // and /* literal text */',
+      "a later test",
+    ]);
+  });
+
+  it("matches template expressions with nested braces and requires a literal part", () => {
+    const title = 'opens ${format({ label: "a } b" })} chats in ${locale}';
+    expect(sourceTestTitles(`test(\`${title}\`, async () => {});`)).toStrictEqual([title]);
+    expect(namesConcreteTitle(title, "opens three chats in en")).toBe(true);
+    expect(namesConcreteTitle(title, "opens three tabs in en")).toBe(false);
+    expect(sourceTestTitles("test(`${name}`, async () => {});")).toStrictEqual([]);
+    expect(namesConcreteTitle("${name}", "an unrelated title")).toBe(false);
+  });
 });

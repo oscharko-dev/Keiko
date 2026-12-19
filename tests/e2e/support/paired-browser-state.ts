@@ -1,4 +1,5 @@
 import { request, type FullConfig } from "@playwright/test";
+import { compareProductVersions } from "@oscharko-dev/keiko-contracts/runtime/version";
 import { chmod, rm, writeFile } from "node:fs/promises";
 import { FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET } from "./file-history-2531.js";
 import { artifactUnderTest } from "./artifact-under-test.js";
@@ -9,11 +10,10 @@ import { artifactUnderTest } from "./artifact-under-test.js";
  * older path applies only when the lab runs an installed release older than 1.5.16 (a negative
  * control, #4857); every current build must still issue the workspace cookie.
  */
-function pairedSessionCookiePath(): string {
-  const version = artifactUnderTest()?.productVersion;
+export function pairedSessionCookiePath(version?: string): string {
   if (version === undefined) return "/api/workspace";
-  const [major = 0, minor = 0, patch = 0] = version.split(/[.-]/u).map(Number);
-  const beforePairedWorkspace = major * 1e6 + minor * 1e3 + patch < 1_005_016;
+  const release = version.replace(/-.*$/u, "");
+  const beforePairedWorkspace = compareProductVersions(release, "1.5.16") < 0;
   return beforePairedWorkspace ? "/api/chats" : "/api/workspace";
 }
 
@@ -38,7 +38,7 @@ export default async function preparePairedBrowserState(
       }),
     });
     const state = await context.storageState();
-    const sessionPath = pairedSessionCookiePath();
+    const sessionPath = pairedSessionCookiePath(artifactUnderTest()?.productVersion);
     if (
       !response.ok() ||
       !state.cookies.some(

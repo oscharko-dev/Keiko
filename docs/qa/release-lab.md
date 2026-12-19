@@ -35,14 +35,18 @@ test pairing secret, and no `NODE_ENV` or development switch. Without the variab
 exactly as before.
 
 The default output folder is `.keiko-lab/release/` (ignored by git). A run replaces only a missing or
-empty folder or one it wrote itself. Exit code 0 means every selected case passed, 1 a case failed or
-was flaky, 2 the lab could not produce a trustworthy result (install, start or report missing, or
-no case passed).
+empty folder or one it wrote itself. Exit code 0 means at least one case ran and every executed case
+passed. Exit code 1 means a case failed or was flaky, even when it was the only case. Exit code 2
+means the lab could not produce trustworthy evidence, for example when the artifact could not start,
+the report was missing, or every selected case was skipped.
 
 ### Reading the result
 
-`<out>/result.json` and `<out>/summary.md` are body-free: product version, how it was installed,
-the lab version, test counts and every journey's state.
+`<out>/result.json` and `<out>/summary.md` are body-free. The report includes the product and lab
+versions, install source, toolchain, test counts and each journey's state. The summary links the
+journey to its user finding and notes any coverage gaps. For failed or flaky cases it records the
+case title and available trace paths relative to the checkout. The JSON result marks an exit-2
+report with `trustworthy: false`.
 
 | State        | Meaning                                                                  |
 | ------------ | ------------------------------------------------------------------------ |
@@ -53,20 +57,26 @@ the lab version, test counts and every journey's state.
 | `not-run`    | The journey has cases, none ran (they live in another lane or `--grep`)  |
 | `gap`        | The catalogue names the goal, no case exists yet                         |
 
-The lab version is the catalogue's `labVersion` number plus a digest of the tracked sources under
-`tests/e2e/` and `scripts/testing/release-lab/`. It changes with any journey or lab change, so a
-result is only compared with another of the same lab version; an instrument change never reads as
-product progress.
+The lab version is the catalogue's `labVersion` number plus a digest of present tracked and
+untracked non-ignored sources under `tests/e2e/` and `scripts/testing/release-lab/`. It hashes the
+bytes of each file, including binary fixtures. Compare results that share a lab version so an
+instrument change never reads as product progress.
 
 ## The journey catalogue
 
 `tests/e2e/journeys/catalogue.json` counts coverage in user goals, not code lines. Each journey has
 a goal in the person's words, a status (`covered`, `partial` with the missing part in `gap`, or
-`gap`), its cases and the user findings it guards. A case names a spec file and a test title exactly
-as written in the source; `${…}` placeholders stand for every concrete title they produce.
+`gap`), its cases and the user findings it guards. A case names a spec file and the literal text of
+its test title. A parameterised title includes its `${…}` expressions as written in the source and
+at least one literal part. A final placeholder can match any non-empty suffix.
 `tests/e2e/journey-catalogue.static.test.ts` fails when a case names no active test or a status
 disagrees with its cases. The same matcher
 (`scripts/testing/release-lab/journey-match.mjs`) decides what the report counts.
+
+A `covered` catalogue entry reports `green` once all its cases pass. A `partial` entry retains its
+coverage gap even when its cases all pass. A journey covered only in other lanes reports `not-run`
+in Tier 1. Run outcomes also distinguish test failures, incomplete selections and wholly skipped
+cases as described in the state table.
 
 To add a journey: append it with the next free id and its cases, or as a `gap` without cases.
 

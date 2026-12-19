@@ -19,10 +19,11 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, parse, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertCmdQuotable, hostCommand } from "./windows-command.mjs";
 
@@ -31,8 +32,8 @@ const PACKAGE_NAME = "@oscharko-dev/keiko";
 const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const INSTALL_TIMEOUT_MS = 900_000;
 
-function flagValue(argv, index, flag) {
-  const value = argv[index];
+export function flagValue(argv, index, flag) {
+  const value = argv[index + 1];
   if (value === undefined || value === "" || value.startsWith("--")) {
     throw new Error(`${flag} needs a value`);
   }
@@ -44,14 +45,14 @@ function readArgs(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === "--out") {
-      index += 1;
       options.out = flagValue(argv, index, "--out");
-    } else if (argument === "--from") {
       index += 1;
+    } else if (argument === "--from") {
       options.from = flagValue(argv, index, "--from");
+      index += 1;
       if (options.from === "tarball" || options.from === "npm") {
-        index += 1;
         options.source = flagValue(argv, index, `--from ${options.from}`);
+        index += 1;
       }
     } else {
       throw new Error(`unknown argument: ${String(argument)}`);
@@ -113,11 +114,42 @@ const OWNER_MARKER = ".keiko-release-lab-output";
 const OWNER_RECORD = "keiko release lab output directory\n";
 
 function ownedByReleaseLab(out) {
+  const marker = join(out, OWNER_MARKER);
+  return lstatIfPresent(marker)?.isFile() === true && readFileSync(marker, "utf8") === OWNER_RECORD;
+}
+
+function artifactPaths(out) {
+  const installDir = join(out, "install");
+  const packageRoot = join(installDir, "node_modules", "@oscharko-dev", "keiko");
+  return { installDir, packageRoot, bin: join(packageRoot, "dist", "cli", "index.js") };
+}
+
+function matchesArtifactRecord(record, { installDir, bin }) {
+  return (
+    record?.schemaVersion === 1 &&
+    ["checkout", "tarball", "npm"].includes(record.from) &&
+    typeof record.productVersion === "string" &&
+    VERSION_PATTERN.test(record.productVersion) &&
+    record.installDir === installDir &&
+    record.bin === bin
+  );
+}
+
+function verifyOldRecord(out) {
+  const file = join(out, "artifact.json");
+  const stat = lstatIfPresent(file);
+  if (!stat) return;
+  const invalid = () =>
+    new Error("The output directory has an invalid artifact record; choose another --out.");
+  if (!stat.isFile()) throw invalid();
+  let record;
   try {
-    return readFileSync(join(out, OWNER_MARKER), "utf8") === OWNER_RECORD;
-  } catch {
-    return false;
+    record = JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw invalid();
   }
+  if (!matchesArtifactRecord(record, artifactPaths(out))) throw invalid();
 }
 
 /**
@@ -125,36 +157,63 @@ function ownedByReleaseLab(out) {
  * before (it holds the owner record). Anything else is refused rather than deleted.
  */
 export function claimOutputDirectory(out) {
-  if (existsSync(out) || lstatExists(out)) {
-    if (lstatSync(out).isSymbolicLink()) {
-      throw new Error(`${out} is a symbolic link; choose a real directory as --out`);
-    }
-    const empty = readdirSync(out).length === 0;
-    if (!empty && !ownedByReleaseLab(out)) {
-      throw new Error(
-        `${out} is not empty and was not claimed by this release lab version; ` +
-          "delete it yourself or choose another --out",
-      );
-    }
-    if (!empty) rmSync(out, { recursive: true, force: true });
-  }
-  mkdirSync(out, { recursive: true });
-  writeFileSync(join(out, OWNER_MARKER), OWNER_RECORD);
+  const path = resolve(out);
+  if (assertLabOutputPath(path)) resetExistingDirectory(path);
+  mkdirSync(path, { recursive: true });
+  writeFileSync(join(path, OWNER_MARKER), OWNER_RECORD);
 }
 
-function lstatExists(path) {
+export function assertLabOutputPath(out) {
+  const path = resolve(out);
+  const stat = lstatIfPresent(path);
+  if (!stat) return false;
+  if (stat.isSymbolicLink())
+    throw new Error(`${path} is a symbolic link; choose a real directory as --out`);
+  if (!stat.isDirectory()) throw new Error("--out must name a directory");
+  const canonical = realpathSync(path);
+  if (canonical === parse(canonical).root || canonical === realpathSync(process.cwd())) {
+    throw new Error(
+      "Choose a dedicated --out directory outside the filesystem root and working directory itself.",
+    );
+  }
+  return true;
+}
+
+function resetExistingDirectory(path) {
+  if (readdirSync(path).length === 0) return;
+  if (!ownedByReleaseLab(path)) {
+    throw new Error(
+      `${path} is not empty and was not claimed by this release lab version; choose another --out`,
+    );
+  }
+  verifyOldRecord(path);
+  rmSync(path, { recursive: true, force: true });
+}
+
+function lstatIfPresent(path) {
   try {
-    lstatSync(path);
-    return true;
-  } catch {
-    return false;
+    return lstatSync(path);
+  } catch (error) {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
   }
 }
 
-function stageTarball(options, workDir) {
+export function assertCheckoutBuilt(root) {
+  if (
+    lstatIfPresent(join(root, "dist"))?.isDirectory() &&
+    lstatIfPresent(join(root, "dist", "ui", "static", "index.html"))?.isFile()
+  )
+    return;
+  throw new Error(
+    "The checkout is missing built artifacts. Run npm run build && npm run prepare:bin && npm run build:ui first.",
+  );
+}
+
+function stageTarball(options, workDir, npmConfig) {
   if (options.from === "tarball") return resolve(options.source);
   if (options.from === "npm") {
-    run("npm", ["pack", `${PACKAGE_NAME}@${options.source}`, "--silent"], workDir);
+    run("npm", ["pack", `${PACKAGE_NAME}@${options.source}`, "--silent", ...npmConfig], workDir);
     const packed = readdirSync(workDir).find((name) => name.endsWith(".tgz"));
     if (packed === undefined) throw new Error("npm pack produced no tarball");
     return join(workDir, packed);
@@ -179,16 +238,25 @@ function stageTarball(options, workDir) {
 
 export function prepareArtifact(options) {
   const out = resolve(options.out);
+  if (options.from === "checkout") assertCheckoutBuilt(repoRoot);
   claimOutputDirectory(out);
   const workDir = join(out, "pack");
-  const installDir = join(out, "install");
+  const { installDir, packageRoot, bin } = artifactPaths(out);
   mkdirSync(workDir, { recursive: true });
   mkdirSync(installDir, { recursive: true });
-  const tarball = stageTarball(options, workDir);
-  run("npm", ["init", "-y"], installDir);
-  run("npm", ["install", tarball, "--ignore-scripts", "--no-audit", "--no-fund"], installDir);
-  const packageRoot = join(installDir, "node_modules", "@oscharko-dev", "keiko");
-  const bin = join(packageRoot, "dist", "cli", "index.js");
+  const npmConfig = [];
+  if (options.from === "npm") {
+    const configPath = join(workDir, "lab.npmrc");
+    writeFileSync(configPath, "");
+    npmConfig.push("--userconfig", configPath);
+  }
+  const tarball = stageTarball(options, workDir, npmConfig);
+  run("npm", ["init", "-y", ...npmConfig], installDir);
+  run(
+    "npm",
+    ["install", tarball, "--ignore-scripts", "--no-audit", "--no-fund", ...npmConfig],
+    installDir,
+  );
   if (!existsSync(bin)) throw new Error(`installed package has no CLI at ${bin}`);
   const { version } = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8"));
   const record = {
