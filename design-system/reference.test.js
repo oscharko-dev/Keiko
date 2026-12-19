@@ -99,7 +99,23 @@ async function visit(browser, name, theme, hasTouch = name === "components") {
   });
   page.setDefaultTimeout(5000);
   await page.addInitScript((value) => localStorage.setItem("keiko-ds-theme", value), theme);
+  if (name === "tokens" || name === "a11y-audit") {
+    await page.addInitScript(() => {
+      window.paletteWrites = 0;
+      new window.MutationObserver((records) => {
+        window.paletteWrites += records.length;
+      }).observe(document, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["data-theme", "data-hc"],
+      });
+    });
+  }
   await page.goto(new globalThis.URL(name + ".html", import.meta.url).href);
+  if (name === "tokens" || name === "a11y-audit") {
+    const writes = await page.evaluate(() => window.paletteWrites);
+    assert.ok(writes <= 14, name + " palette writes on load: " + writes);
+  }
   await page.evaluate(() => document.fonts.ready);
   assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
   const wrongScheme = await page
@@ -113,6 +129,29 @@ async function visit(browser, name, theme, hasTouch = name === "components") {
     );
   assert.deepEqual(wrongScheme, []);
   return page;
+}
+
+/** @param {import("@playwright/test").Page} page */
+async function checkContrastBatch(page) {
+  const values = await page.evaluate(() => {
+    const api = window.KeikoA11y;
+    const cases = [
+      { fg: "rgba(0,0,0,0.5)", bg: "rgba(255,255,255,0.5)", base: "white", min: 4.5 },
+      { fg: "var(--text-primary)", bg: "var(--surface-primary)", min: 4.5 },
+      { fg: "var(--missing-demo-token)", bg: "white", min: 3 },
+    ];
+    const root = document.documentElement;
+    const before = [root.dataset.theme, root.dataset.hc];
+    const batch = api.measureBatch(cases);
+    const after = [root.dataset.theme, root.dataset.hc];
+    return { before, after, batch, separate: cases.map((pair) => api.measure(pair)) };
+  });
+  assert.deepEqual(values.after, values.before);
+  assert.deepEqual(values.batch, values.separate);
+  assert.ok(values.batch[0].min > 3.9 && values.batch[0].min < 4.1);
+  assert.equal(values.batch[2].unresolved, true);
+  assert.equal(values.batch[2].pass, false);
+  assert.ok(Number.isNaN(values.batch[2].min));
 }
 
 /** @param {import("@playwright/test").Page} page */
@@ -747,6 +786,9 @@ async function exercisePage(page, name) {
     await search.fill("busy imagery");
     assert.equal(await page.locator("#found").innerText(), "2 tokens");
     await search.clear();
+    await page.getByText("Contrast checks across four modes", { exact: true }).click();
+    assert.match(await page.locator("#measurement").innerText(), /^136 checks passed/u);
+    await checkContrastBatch(page);
     const failed = await page.evaluate(() => window.referenceContrastFailures);
     assert.deepEqual(failed, []);
     const filter = page.locator("#availability");
@@ -990,6 +1032,26 @@ async function gitPatchWithExplanation(page, touch) {
     else await file.press("ArrowRight");
     assert.ok(await patch.evaluate((el) => el.matches(":focus")));
     await checkVisiblePatchLine(patch);
+    const firstPage = await patch.evaluate((el) => ({
+      visible: el.getBoundingClientRect().bottom <= window.innerHeight + 1,
+      height: el.clientHeight,
+    }));
+    assert.ok(firstPage.visible, "The whole scroll viewport fits on screen");
+    if (!touch) {
+      await patch.evaluate((el) => {
+        el.removeAttribute("data-page-read");
+        function settled() {
+          if (el.scrollTop === 0) return;
+          el.removeEventListener("scrollend", settled);
+          el.setAttribute("data-page-read", "true");
+        }
+        el.addEventListener("scrollend", settled);
+      });
+      await page.keyboard.press("PageDown");
+      await page.locator(".gw-diff[data-page-read]").waitFor();
+      const advance = await patch.evaluate((el) => el.scrollTop);
+      assert.ok(advance > 0 && advance <= firstPage.height);
+    }
     if (touch) await page.locator(".gw-back").tap();
     else await page.keyboard.press("Escape");
     assert.ok(await file.evaluate((el) => el.matches(":focus")));

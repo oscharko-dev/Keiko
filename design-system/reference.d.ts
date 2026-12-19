@@ -1,9 +1,24 @@
+interface ContrastPair {
+  fg: string;
+  bg: string;
+  base?: string;
+  min: number;
+}
+interface ContrastResult {
+  ratios: Record<string, number>;
+  min: number;
+  pass: boolean;
+  aaa: boolean;
+  unresolved: boolean;
+}
 interface Window {
+  paletteWrites: number;
   axe: typeof import("axe-core");
   LiftGlyph: { svg(name: string, size: number): string };
   KeikoA11y: {
     MODES: string[];
-    measure(pair: { fg: string; bg: string; min: number }): { pass: boolean };
+    measure(pair: ContrastPair): ContrastResult;
+    measureBatch(pairs: ContrastPair[]): ContrastResult[];
   };
   reference: {
     get<T extends HTMLElement>(selector: string, type: new () => T, parent?: ParentNode): T;

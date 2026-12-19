@@ -41,6 +41,7 @@
     }
   }
   function checkContrast() {
+    /** @type {string[]} */
     const failures = [];
     /** @type {Array<[string, number]>} */
     const pairs = [
@@ -59,38 +60,33 @@
       "surface-secondary",
       "surface-inset",
     ];
-    for (const [text, min] of pairs) {
-      for (const surface of materials) {
-        const result = window.KeikoA11y.measure({
-          fg: "var(--" + text + ")",
-          bg: "var(--" + surface + ")",
-          min,
-        });
-        if (!result.pass) failures.push(text + " on " + surface);
-      }
-    }
-    for (const [ink, fill] of [
-      ["button-primary-text", "button-primary-surface"],
-      ["accent-solid-ink", "button-primary-surface-hover"],
-    ]) {
-      const result = window.KeikoA11y.measure({
+    const cases = pairs.flatMap(([ink, min]) => materials.map((fill) => ({ ink, fill, min })));
+    cases.push(
+      { ink: "button-primary-text", fill: "button-primary-surface", min: 4.5 },
+      { ink: "accent-solid-ink", fill: "button-primary-surface-hover", min: 4.5 },
+    );
+    const results = window.KeikoA11y.measureBatch(
+      cases.map(({ ink, fill, min }) => ({
         fg: "var(--" + ink + ")",
         bg: "var(--" + fill + ")",
-        min: 4.5,
-      });
+        min,
+      })),
+    );
+    results.forEach((result, index) => {
+      const { ink, fill } = cases[index];
       if (!result.pass) failures.push(ink + " on " + fill);
-    }
-    const checks = (pairs.length * materials.length + 2) * window.KeikoA11y.MODES.length;
+    });
+    const checks = cases.length * window.KeikoA11y.MODES.length;
     get("#measurement", window.HTMLParagraphElement).textContent = failures.length
       ? "Needs review · " + failures.join(", ")
       : checks +
         " checks passed in light, dark and both high contrast modes. Primary buttons at rest and on hover, secondary text and hints meet 4.5:1. Control edges, focus and status glyphs meet 3:1 across canvas, card, nested and inset surfaces.";
     return failures;
   }
-  window.referenceContrastFailures = checkContrast();
   availability.addEventListener("change", filter);
   search.addEventListener("input", filter);
   filter();
+  window.referenceContrastFailures = checkContrast();
   update();
   new window.MutationObserver(update).observe(root, {
     attributes: true,

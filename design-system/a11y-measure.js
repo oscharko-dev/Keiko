@@ -125,44 +125,54 @@
     return v;
   }
 
-  /* Measure one check across all four modes.
-     check = { fg, bg, base?, min } — base is the opaque surface a
-     translucent bg/fg is composited over (default --card).
-     KEIKO-0404: when any input expression fails to resolve (resolveLive returns null),
-     mark the whole check unresolved rather than feed fabricated colours into over()/
-     ratio() to emit a fake pass/fail verdict. The ratio for the affected mode is set to
-     NaN so consumers that call `.toFixed(2)` render a visible "NaN" placeholder instead
-     of crashing on undefined. */
-  function measure(check) {
-    var baseExpr = check.base || "var(--card)";
-    var out = { ratios: {}, min: Infinity, pass: true, unresolved: false };
-    var s = snapshot();
-    MODES.forEach(function (m) {
-      setMode(m);
-      var fg = resolveLive(check.fg);
-      var bgRaw = resolveLive(check.bg);
-      var baseRGB = resolveLive(baseExpr);
-      if (fg === null || bgRaw === null || baseRGB === null) {
-        out.unresolved = true;
-        out.ratios[m] = NaN;
-        return;
-      }
-      var bg = bgRaw[3] < 1 ? over(bgRaw, baseRGB) : bgRaw;
-      var fgC = fg[3] < 1 ? over(fg, bg) : fg;
-      var r = ratio(fgC, bg);
-      out.ratios[m] = r;
-      if (r < out.min) out.min = r;
-    });
-    restore(s);
-    if (out.unresolved) {
-      out.min = NaN;
-      out.pass = false;
-      out.aaa = false;
-    } else {
-      out.pass = out.min >= check.min;
-      out.aaa = out.min >= (check.min >= 4.5 ? 7 : 4.5);
+  // Composite translucent inputs over the selected base. An unresolved
+  // expression invalidates the verdict even if the other palettes passed.
+  function measureMode(check, out, mode, read) {
+    var fg = read(check.fg);
+    var background = read(check.bg);
+    var base = read(check.base || "var(--card)");
+    if (fg === null || background === null || base === null) {
+      out.unresolved = true;
+      out.ratios[mode] = NaN;
+      return;
     }
-    return out;
+    var bg = background[3] < 1 ? over(background, base) : background;
+    var ink = fg[3] < 1 ? over(fg, bg) : fg;
+    out.ratios[mode] = ratio(ink, bg);
+    out.min = Math.min(out.min, out.ratios[mode]);
+  }
+
+  function measureBatch(checks) {
+    var saved = snapshot();
+    var results = checks.map(function () {
+      return { ratios: {}, min: Infinity, unresolved: false };
+    });
+    try {
+      MODES.forEach(function (mode) {
+        setMode(mode);
+        var colors = new Map();
+        function read(expr) {
+          if (!colors.has(expr)) colors.set(expr, resolveLive(expr));
+          return colors.get(expr);
+        }
+        checks.forEach(function (check, index) {
+          measureMode(check, results[index], mode, read);
+        });
+      });
+    } finally {
+      restore(saved);
+    }
+    results.forEach(function (out, index) {
+      var minimum = checks[index].min;
+      if (out.unresolved) out.min = NaN;
+      out.pass = out.min >= minimum;
+      out.aaa = out.min >= (minimum >= 4.5 ? 7 : 4.5);
+    });
+    return results;
+  }
+
+  function measure(check) {
+    return measureBatch([check])[0];
   }
 
   window.KeikoA11y = {
@@ -170,6 +180,7 @@
     ratio: ratio,
     resolve: resolve,
     measure: measure,
+    measureBatch: measureBatch,
     MODES: MODES,
     // Exposed for the KEIKO-0404 regression pin (design-system pages have no test harness
     // co-located; the pure sentinel comparator is testable without a real browser or jsdom).

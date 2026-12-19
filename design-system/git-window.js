@@ -126,7 +126,9 @@
     diff.scrollTop = 0;
     part(".gw-diffhdr").scrollIntoView({ block: "start" });
     const firstLine = part(".gw-code", diff).getBoundingClientRect();
-    if (firstLine.top < 0 || firstLine.bottom > window.innerHeight)
+    const pane = diff.getBoundingClientRect();
+    const clippedPage = diff.scrollHeight > diff.clientHeight && pane.bottom > window.innerHeight;
+    if (clippedPage || firstLine.top < 0 || firstLine.bottom > window.innerHeight)
       diff.scrollIntoView({ block: "start" });
   }
 

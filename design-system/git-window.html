@@ -1020,7 +1020,7 @@
         min-block-size: min(660px, 80dvh);
       }
       .gw-diff {
-        max-block-size: 34rem;
+        max-block-size: min(34rem, 100dvh - 2 * var(--space-6));
       }
       @container (max-width: 56rem) {
         .gw-win,
@@ -1077,7 +1077,7 @@
           min-inline-size: 0;
         }
         .gw-diff {
-          min-block-size: 10rem;
+          min-block-size: min(10rem, 60dvh);
         }
       }
     </style>
