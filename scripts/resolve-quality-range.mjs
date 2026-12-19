@@ -53,7 +53,7 @@ function candidateBase(base, head, eventName, git, fallbackBaseRef) {
       "new-branch push base could not be resolved against the fallback base ref",
     );
   }
-  if (eventName === "workflow_dispatch") {
+  if (eventName === "workflow_dispatch" || eventName === "schedule") {
     return requireImmutableSha(
       git(["rev-parse", "--verify", `${head}^`]),
       "run base could not be resolved to the head's parent",

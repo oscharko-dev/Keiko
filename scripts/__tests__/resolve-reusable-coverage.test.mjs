@@ -9,6 +9,7 @@ import {
   REUSABLE_COVERAGE_ARTIFACTS,
   acceptCoverageArtifacts,
   publishCoverage,
+  remainingCoverage,
   resolveReusableCoverage,
 } from "../resolve-reusable-coverage.mjs";
 
@@ -87,6 +88,38 @@ describe("acceptCoverageArtifacts", () => {
     ],
   ])("refuses %s", (_name, payload) => {
     expect(acceptCoverageArtifacts(payload).reusable).toBe(false);
+  });
+});
+
+describe("scoped coverage supplement", () => {
+  const proof = { head: "a".repeat(40), tree: "b".repeat(40) };
+  const names = ["keiko-editor", "keiko-server", "keiko-ui", "keiko-sdk"];
+  const record = { ...proof, packages: ["keiko-editor", "keiko-server", "keiko-ui"] };
+  const artifacts = complete().filter(({ name }) => !name.startsWith("coverage-blob-scripts-"));
+
+  it("plans only missed package tests and retains the previously measured UI", () => {
+    expect(remainingCoverage(record, proof, names, artifacts)).toEqual({
+      packages: ["keiko-sdk"],
+      ui: true,
+    });
+    expect(
+      remainingCoverage({ ...record, packages: ["keiko-editor"] }, proof, names, artifacts),
+    ).toEqual({ packages: ["keiko-server", "keiko-sdk"], ui: false });
+  });
+
+  it("requires the exact proving tree and every artifact it will consume", () => {
+    expect(
+      remainingCoverage({ ...record, tree: "c".repeat(40) }, proof, names, artifacts),
+    ).toBeNull();
+    expect(remainingCoverage(record, proof, names, artifacts.slice(1))).toBeNull();
+    expect(
+      remainingCoverage(
+        record,
+        proof,
+        names,
+        artifacts.filter(({ name }) => name !== "coverage-report-ui"),
+      ),
+    ).toBeNull();
   });
 });
 

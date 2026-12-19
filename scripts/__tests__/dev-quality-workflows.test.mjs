@@ -254,6 +254,7 @@ describe("dev quality workflows", () => {
       if: "${{ github.event_name == 'pull_request' && github.base_ref == 'dev' }}",
       id: "sonar-pull-request-scope",
       env: {
+        KEIKO_CI_TEST_PACKAGES: "${{ needs.change-scope.outputs.test-packages }}",
         BASE_SHA: "${{ github.event.pull_request.base.sha }}",
         HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
         SONAR_TOKEN_AVAILABLE: "${{ secrets.SONAR_TOKEN != '' }}",
@@ -858,6 +859,7 @@ describe("dev quality workflows", () => {
     // cannot read `needs.verified-tree.outputs` without declaring it. Set equality is kept so the
     // NEXT addition still has to be justified here rather than slipping through.
     expect(declaredNeeds).toEqual([
+      "change-scope",
       "coverage-packages",
       "coverage-scripts",
       "coverage-ui",
@@ -875,7 +877,7 @@ describe("dev quality workflows", () => {
     expect(coverageJob).toContain(
       "if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (needs.verified-tree.outputs.tree-verified != 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}",
     );
-    expect(coverageJob).toContain('if [ "${entry#*:}" != "success" ]');
+    expect(coverageJob).toContain('if [ "${entry#*:}" != "$expected" ]');
     expect(coverageJob).toContain("needs.coverage-packages.result");
     expect(coverageJob).toContain("needs.coverage-scripts.result");
     expect(coverageJob).toContain("needs.coverage-ui.result");
@@ -958,7 +960,7 @@ describe("dev quality workflows", () => {
       expect(job["timeout-minutes"]).toBe(30);
       const measure = job.steps.find((step) => step.name === "Measure script coverage shard");
       expect(measure.run).toBe(
-        `npm run test:coverage:scripts:shard -- --shard=\${{ matrix.shard }}/${SCRIPT_SHARDS} --reporter=github-actions`,
+        `npm run test:coverage:scripts:shard -- --shard=\${{ matrix.shard }}/${SCRIPT_SHARDS} --reporter=github-actions --reporter=./scripts/lib/ci-test-failure-reporter.mjs`,
       );
     });
 
@@ -1053,7 +1055,7 @@ describe("dev quality workflows", () => {
       const gate = stepNamed("Require every coverage suite to have executed");
       expect(gate.env.SCRIPTS_RESULT).toBe("${{ needs.coverage-scripts.result }}");
       expect(gate.run).toContain('"scripts:${SCRIPTS_RESULT}"');
-      expect(gate.run).toContain('if [ "${entry#*:}" != "success" ]');
+      expect(gate.run).toContain('if [ "${entry#*:}" != "$expected" ]');
     });
   });
 
@@ -1240,7 +1242,7 @@ describe("dev quality workflows", () => {
 
     expect(osExpression).toBe("${{ fromJSON(needs.change-scope.outputs.cross-platform-os) }}");
     expect(ciWorkflow.jobs["change-scope"].outputs["cross-platform-os"]).toBe(
-      "${{ steps.classify.outputs.cross-platform-os }}",
+      "${{ steps.select.outputs.cross-platform-os || steps.classify.outputs.cross-platform-os }}",
     );
   });
 

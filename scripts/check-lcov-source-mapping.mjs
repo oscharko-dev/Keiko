@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 
 import { parseChangedFiles } from "./check-mutation-scope.mjs";
+import { coverageSelection, selectLcovReports } from "./lib/ci-test-selection.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 import {
   isCoverableProductSource,
@@ -55,6 +56,11 @@ export function missingCoverageMappings(changedPaths, mappedSources) {
   return changedPaths.filter((path) => isExecutableSource(path) && !mappedSources.has(path));
 }
 
+function scopedSources(files, selection) {
+  if (selection === null) return files;
+  return files.filter((file) => selection.some((name) => file.startsWith(`packages/${name}/`)));
+}
+
 export function runLcovSourceMapping(input) {
   const execute = input.execute ?? execFileSync;
   const read = input.read ?? readFileSync;
@@ -67,12 +73,12 @@ export function runLcovSourceMapping(input) {
       { encoding: "utf8", cwd: root },
     ),
   );
-  const reports = (input.reports ?? defaultReports).map((path) =>
+  const selection = input.selection ?? coverageSelection();
+  const reports = (input.reports ?? selectLcovReports(defaultReports, selection)).map((path) =>
     read(resolve(root, path), "utf8"),
   );
   const mapped = parseLcovSources(reports, root);
-  const trackedProduction = scope.files.filter(isExecutableSource);
-  const missing = missingCoverageMappings(trackedProduction, mapped);
+  const missing = missingCoverageMappings(scopedSources(scope.files, selection), mapped);
   if (missing.length > 0) throw new Error(`LCOV mapping missing for: ${missing.join(", ")}`);
   const changedMissing = missingCoverageMappings(changed, mapped);
   if (changedMissing.length > 0) {

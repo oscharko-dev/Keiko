@@ -1,0 +1,22 @@
+name: Nightly test control
+
+on:
+  schedule:
+    - cron: "37 2 * * *"
+
+permissions: {}
+
+jobs:
+  full-control:
+    # A reusable-workflow call prefixes its job contexts with this name. A scheduled
+    # verdict cannot replace CI's protected PR or release evidence on the same SHA.
+    name: Nightly full control
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      # In the called workflow only the push-only, code-free provenance job can
+      # request these permissions. That job is skipped for this schedule.
+      attestations: write
+      id-token: write

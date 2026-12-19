@@ -1,0 +1,137 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { URL, fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { resolveHostExecutable } from "../lib/host-executable.mjs";
+
+const selector = fileURLToPath(new URL("../select-ci-tests.mjs", import.meta.url));
+
+function write(root, path, text) {
+  const file = join(root, path);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+}
+
+function fixture(root, version) {
+  const hooks = join(root, ".empty-hooks");
+  mkdirSync(hooks);
+  const git = (...args) =>
+    execFileSync(
+      resolveHostExecutable("git"),
+      [
+        "-c",
+        "user.name=Selector fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        `core.hooksPath=${hooks}`,
+        ...args,
+      ],
+      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    ).trim();
+  const manifest = (name, dependencyFields) => JSON.stringify({ name, ...dependencyFields });
+  const rootManifest = (version) => JSON.stringify({ version, workspaces: ["packages/*"] });
+  git("init", "--initial-branch=dev");
+  write(root, "package.json", rootManifest("1.0.0"));
+  write(root, "packages/keiko-editor/package.json", manifest("editor"));
+  write(
+    root,
+    "packages/keiko-ui/package.json",
+    manifest("browser", { devDependencies: { editor: "*" } }),
+  );
+  write(
+    root,
+    "packages/keiko-cli/package.json",
+    manifest("cli", { optionalDependencies: { browser: "*" } }),
+  );
+  write(
+    root,
+    "packages/keiko-tools/package.json",
+    manifest("tools", { peerDependencies: { cli: "*" } }),
+  );
+  write(root, "packages/keiko-sdk/package.json", manifest("sdk"));
+  write(root, "packages/keiko-editor/src/range.ts", "export const offset = 1;");
+  write(root, "packages/keiko-ui/src/app/page.test.ts", "// dependent test");
+  write(root, "packages/keiko-sdk/src/index.test.ts", "// skipped test");
+  git("add", ".");
+  git("commit", "-m", "base");
+  const base = git("rev-parse", "HEAD");
+  git("switch", "-c", "topic");
+  write(root, "packages/keiko-editor/src/range.ts", "export const offset = 2;");
+  write(root, "package.json", rootManifest(version));
+  git("add", ".");
+  git("commit", "-m", "candidate patch");
+  const head = git("rev-parse", "HEAD");
+  const tree = git("rev-parse", "HEAD^{tree}");
+  const candidate = git("commit-tree", tree, "-p", base, "-p", head, "-m", "candidate merge");
+  git("switch", "dev");
+  return { base, head, candidate, tree };
+}
+
+function evaluate(root, { base, head, candidate }, overrides) {
+  const output = join(root, "outputs");
+  writeFileSync(output, "");
+  const event = join(root, "event.json");
+  writeFileSync(event, JSON.stringify({ number: 42 }));
+  execFileSync(process.execPath, [selector], {
+    cwd: root,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_BASE_REF: "dev",
+      GITHUB_HEAD_REF: "topic",
+      GITHUB_OUTPUT: output,
+      GITHUB_EVENT_PATH: event,
+      RUNNER_TEMP: root,
+      GITHUB_STEP_SUMMARY: "",
+      KEIKO_CHANGE_BASE_SHA: base,
+      KEIKO_CHANGE_HEAD_SHA: head,
+      KEIKO_CANDIDATE_SHA: candidate,
+      KEIKO_CI_FULL_TESTS: "",
+      ...overrides,
+    },
+  });
+  return readFileSync(output, "utf8");
+}
+
+describe("the GitHub CI selector entry point", () => {
+  it.each([
+    ["same candidate", "1.0.0", {}, false],
+    ["off switch", "1.0.0", { KEIKO_CI_FULL_TESTS: "true" }, true],
+    ["nightly", "1.0.0", { GITHUB_EVENT_NAME: "schedule" }, true],
+    ["release cut", "1.1.0", {}, true],
+    ["invalid candidate", "1.0.0", { KEIKO_CANDIDATE_SHA: "bad" }, true],
+  ])("selects the safe plan for %s", (_label, version, overrides, full) => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-select-ci-"));
+    try {
+      const commits = fixture(root, version);
+      const output = evaluate(root, commits, overrides);
+      if (full) {
+        expect(output).toContain("test-scope=full");
+        expect(output).toContain("test-packages=\n");
+        expect(output).toContain("browser-engines-relevant=true");
+        return;
+      }
+      expect(output).toContain(
+        'test-packages=["keiko-cli","keiko-editor","keiko-tools","keiko-ui"]',
+      );
+      expect(JSON.parse(readFileSync(join(root, "ci-skipped-tests/skipped.json"), "utf8"))).toEqual(
+        {
+          pr: 42,
+          head: commits.head,
+          base: commits.base,
+          tree: commits.tree,
+          paths: ["packages/keiko-sdk/src/index.test.ts"],
+          packages: ["keiko-cli", "keiko-editor", "keiko-tools", "keiko-ui"],
+        },
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

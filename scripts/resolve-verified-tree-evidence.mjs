@@ -192,6 +192,8 @@ export function acceptMergedPullCandidate(pull, sha) {
  * @param {string} workflowFile
  * @param {string} token
  * @param {(runId: number) => Promise<boolean>} [alsoRequired] a further binding the run must prove
+ * @param {readonly string[]} [omittedJobs] jobs intentionally absent from an identical scoped plan
+ * @param {boolean} [separateDevCoverage] dev's coverage job independently requires complete artifacts
  * @returns {Promise<{ runId: number } | null>}
  */
 export async function resolveGreenPullRequestRun(
@@ -200,6 +202,8 @@ export async function resolveGreenPullRequestRun(
   workflowFile,
   token,
   alsoRequired = async () => true,
+  omittedJobs = [],
+  separateDevCoverage = false,
 ) {
   const runs = await api(
     `/repos/${repo}/actions/workflows/${workflowFile}/runs?head_sha=${headSha}&event=pull_request&status=success&per_page=20`,
@@ -215,7 +219,13 @@ export async function resolveGreenPullRequestRun(
       continue;
     }
     if (
-      (await candidateProvedEveryReusedJob(repo, run.id, token)) &&
+      (await candidateProvedEveryReusedJob(
+        repo,
+        run.id,
+        token,
+        omittedJobs,
+        separateDevCoverage,
+      )) &&
       (await alsoRequired(run.id))
     ) {
       return { runId: run.id };
@@ -231,9 +241,17 @@ export async function resolveGreenPullRequestRun(
  * @param {string} repo
  * @param {number} runId
  * @param {string} token
+ * @param {readonly string[]} [omittedJobs]
+ * @param {boolean} [separateDevCoverage]
  * @returns {Promise<boolean>}
  */
-export async function candidateProvedEveryReusedJob(repo, runId, token) {
+export async function candidateProvedEveryReusedJob(
+  repo,
+  runId,
+  token,
+  omittedJobs = [],
+  separateDevCoverage = false,
+) {
   const payload = await api(`/repos/${repo}/actions/runs/${runId}/jobs?per_page=100`, token);
   const jobs = /** @type {{ jobs?: unknown }} */ (payload).jobs;
   if (!Array.isArray(jobs)) {
@@ -245,11 +263,22 @@ export async function candidateProvedEveryReusedJob(repo, runId, token) {
       .map((job) => /** @type {{ name?: unknown }} */ (job).name)
       .filter((name) => typeof name === "string"),
   );
-  const everyNamedJobPassed = REUSED_JOB_NAMES.every((name) => succeeded.has(name));
+  const missing = REUSED_JOB_NAMES.filter(
+    (name) => !omittedJobs.includes(name) && !succeeded.has(name),
+  );
   const everyPrefixedJobPassed = REUSED_JOB_PREFIXES.every((prefix) =>
     [...succeeded].some((name) => name.startsWith(prefix)),
   );
-  return everyNamedJobPassed && everyPrefixedJobPassed;
+  if (!everyPrefixedJobPassed) return false;
+  if (missing.length === 0) return true;
+  if (!separateDevCoverage || !missing.every(isOptionalScopedCoverageJob)) return false;
+  // An identical scoped tree proved its non-coverage checks. On a dev push the coverage
+  // chain still checks for every full artifact and measures the full input if any are absent.
+  return runRecordedArtifact(repo, runId, "ci-skipped-tests-v1", token);
+}
+
+function isOptionalScopedCoverageJob(name) {
+  return name.startsWith("Coverage shard (scripts ") || name === "Coverage suite (keiko-ui)";
 }
 
 /**
@@ -316,7 +345,15 @@ export function candidateTreeArtifactName(treeSha, baseSha) {
  * @returns {Promise<boolean>}
  */
 export async function runRecordedCandidateTree(repo, runId, candidate, token) {
-  const name = candidateTreeArtifactName(candidate.treeSha, candidate.baseSha);
+  return runRecordedArtifact(
+    repo,
+    runId,
+    candidateTreeArtifactName(candidate.treeSha, candidate.baseSha),
+    token,
+  );
+}
+
+async function runRecordedArtifact(repo, runId, name, token) {
   const payload = await api(
     `/repos/${repo}/actions/runs/${runId}/artifacts?name=${name}&per_page=100`,
     token,
@@ -328,7 +365,8 @@ export async function runRecordedCandidateTree(repo, runId, candidate, token) {
   return artifacts.some(
     (artifact) =>
       /** @type {{ name?: unknown, workflow_run?: { id?: unknown } }} */ (artifact).name === name &&
-      /** @type {{ workflow_run?: { id?: unknown } }} */ (artifact).workflow_run?.id === runId,
+      /** @type {{ workflow_run?: { id?: unknown } }} */ (artifact).workflow_run?.id === runId &&
+      /** @type {{ expired?: unknown }} */ (artifact).expired !== true,
   );
 }
 
@@ -355,8 +393,27 @@ export async function resolvePullRequestEditEvidence(repo, token, workflowFile) 
   const treeSha = requireEnv("KEIKO_CANDIDATE_TREE_SHA");
   const candidate = { treeSha, baseSha: edit.baseSha };
   candidateTreeArtifactName(candidate.treeSha, candidate.baseSha);
-  const green = await resolveGreenPullRequestRun(repo, edit.headSha, workflowFile, token, (runId) =>
-    runRecordedCandidateTree(repo, runId, candidate, token),
+  const scope = process.env.KEIKO_TEST_SCOPE ?? "";
+  if (scope !== "full" && !/^[a-f0-9]{64}$/u.test(scope)) {
+    return { verified: false, reason: "test plan is unavailable" };
+  }
+  const omittedJobs =
+    scope === "full"
+      ? []
+      : REUSED_JOB_NAMES.filter(
+          (name) =>
+            name.startsWith("Coverage shard (scripts ") ||
+            (process.env.KEIKO_TEST_UI === "false" && name === "Coverage suite (keiko-ui)"),
+        );
+  const green = await resolveGreenPullRequestRun(
+    repo,
+    edit.headSha,
+    workflowFile,
+    token,
+    async (runId) =>
+      (await runRecordedCandidateTree(repo, runId, candidate, token)) &&
+      (await runRecordedArtifact(repo, runId, `ci-test-plan-${scope}`, token)),
+    omittedJobs,
   );
   if (green === null) {
     return {
@@ -402,7 +459,16 @@ export async function resolveEvidence() {
       reason: `tree differs from pull request #${pull.number} head (${integrationTree} != ${candidateTree})`,
     };
   }
-  const green = await resolveGreenPullRequestRun(repo, pull.headSha, workflowFile, token);
+  const separateDevCoverage = eventName === "push" && process.env.GITHUB_REF === "refs/heads/dev";
+  const green = await resolveGreenPullRequestRun(
+    repo,
+    pull.headSha,
+    workflowFile,
+    token,
+    undefined,
+    [],
+    separateDevCoverage,
+  );
   if (green === null) {
     return {
       verified: false,

@@ -79,6 +79,29 @@ describe("LCOV source mapping", () => {
     expect(logs).toEqual(["lcov-source-mapping: PASS - 2 changed files."]);
   });
 
+  it("reads only selected reports but still maps every changed source", () => {
+    const selected = "packages/keiko-editor/src/range.ts";
+    const omitted = "packages/keiko-server/src/routes.ts";
+    const read = vi.fn(() => `SF:${selected}\n`);
+    const scope = {
+      base: "base",
+      head: "head",
+      log: vi.fn(),
+      read,
+      root: "/repo",
+      selection: ["keiko-editor"],
+      verifyScope: () => ({ files: [selected, omitted] }),
+    };
+    expect(runLcovSourceMapping({ ...scope, execute: () => `M\t${selected}\n` })).toEqual({
+      changed: [selected],
+      missing: [],
+    });
+    expect(read).toHaveBeenCalledExactlyOnceWith("/repo/coverage/packages/lcov.info", "utf8");
+    expect(() => runLcovSourceMapping({ ...scope, execute: () => `M\t${omitted}\n` })).toThrow(
+      `Changed LCOV mapping missing for: ${omitted}`,
+    );
+  });
+
   it("throws with every missing source path", () => {
     expect(() =>
       runLcovSourceMapping({

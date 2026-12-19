@@ -2,6 +2,7 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
+import { UI_TEST_GLOBS } from "../../scripts/lib/ci-test-selection.mjs";
 
 const uiRoot = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(uiRoot, "..", "..");
@@ -22,14 +23,7 @@ export default defineConfig({
     // false-RED risk for the required coverage gate. Parity enforced by
     // scripts/__tests__/vitest-config-parity.test.mjs.
     testTimeout: 15_000,
-    include: [
-      "packages/keiko-ui/src/app/**/*.test.ts",
-      "packages/keiko-ui/src/app/**/*.test.tsx",
-      "packages/keiko-ui/src/components/**/*.test.tsx",
-      "packages/keiko-ui/src/lib/**/*.test.ts",
-      "packages/keiko-ui/src/lib/**/*.test.tsx",
-      "packages/keiko-ui/__tests__/**/*.test.ts",
-    ],
+    include: UI_TEST_GLOBS,
     exclude: ["node_modules/**", "packages/keiko-ui/out/**", "packages/keiko-ui/.next/**"],
     coverage: {
       provider: "v8",
