@@ -126,6 +126,41 @@ function tombstoneDeps(vault: MemoryVaultStore): UiHandlerDeps {
   });
 }
 
+function bindTechnicalRecall(
+  vault: MemoryVaultStore,
+  evidenceStore: EvidenceStore,
+  scopes: readonly MemoryScope[],
+): { readonly ask: () => ReturnType<typeof invokeRunTool>; readonly close: () => Promise<void> } {
+  const recall = createCodingMemoryRecall(undefined);
+  recall.attach({});
+  recall.useProjectMemory(
+    createCodingRuntimeProjectMemoryPort({
+      evidenceStore,
+      vault,
+      redactString: (value) => value,
+      wordBackground: () => ({ documentCount: 0, documentsStating: () => 0 }),
+    }),
+  );
+  const binding = recall.resolve(scopes);
+  if (binding === undefined) throw new Error("Missing recall binding");
+  const runId = "run-operator-technical-name";
+  const connection = recall.connections(undefined, binding, { runId, currentScopes: () => [] });
+  return {
+    ask: () =>
+      invokeRunTool(
+        connection,
+        CODING_MEMORY_SERVER_NAME,
+        "tools/call",
+        {
+          name: CODING_MEMORY_RECALL_TOOL,
+          arguments: { question: "Explain CI", technicalName: "CI" },
+        },
+        runId,
+      ),
+    close: () => recall.close(),
+  };
+}
+
 let activeVaults: MemoryVaultStore[] = [];
 let tmpDirs: string[] = [];
 
@@ -864,7 +899,7 @@ describe("memory handlers", () => {
     const newer = Array.from({ length: 501 }, (_, index) =>
       makeMemory(`new-${String(index)}`, "Garden calendula.", { scope: scopes[0] }),
     );
-    vault.applyGraphMutation({ inserts: [record, ...newer] });
+    vault.applyGraphMutation({ inserts: [record, ...newer], updates: [], edges: [] });
     const evidenceStore = createInMemoryEvidenceStore();
     const deps = makeDeps({
       memoryVault: vault,
@@ -879,36 +914,12 @@ describe("memory handlers", () => {
     expect((await edit("1X")).status).toBe(400);
     expect((await edit("CI")).status).toBe(200);
     expect(vault.getMemory(record.id)?.payload).toEqual({ ...payload, technicalName: "CI" });
-    const recall = createCodingMemoryRecall(undefined);
-    recall.attach({});
-    recall.useProjectMemory(
-      createCodingRuntimeProjectMemoryPort({
-        evidenceStore,
-        vault,
-        redactString: (value) => value,
-        wordBackground: () => ({ documentCount: 0, documentsStating: () => 0 }),
-      }),
-    );
+    const recall = bindTechnicalRecall(vault, evidenceStore, scopes);
     try {
-      const binding = recall.resolve(scopes);
-      if (binding === undefined) throw new Error("Missing recall binding");
-      const runId = "run-operator-technical-name";
-      const connection = recall.connections(undefined, binding, { runId, currentScopes: () => [] });
-      const ask = () =>
-        invokeRunTool(
-          connection,
-          CODING_MEMORY_SERVER_NAME,
-          "tools/call",
-          {
-            name: CODING_MEMORY_RECALL_TOOL,
-            arguments: { question: "Explain CI", technicalName: "CI" },
-          },
-          runId,
-        );
-      expect((await ask()).structuredContent?.text).toContain(record.body);
+      expect((await recall.ask()).structuredContent?.text).toContain(record.body);
       expect((await edit(null)).status).toBe(200);
       expect(vault.getMemory(record.id)?.payload).toEqual(payload);
-      expect((await ask()).structuredContent?.memoryCount).toBe(0);
+      expect((await recall.ask()).structuredContent?.memoryCount).toBe(0);
     } finally {
       await recall.close();
     }
