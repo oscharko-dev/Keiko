@@ -194,6 +194,24 @@ export default defineConfig(
     linterOptions: { reportUnusedDisableDirectives: "off" },
   },
   { files: ["**/*.{js,cjs}"], ...tseslint.configs.disableTypeChecked },
+  // Static site scripts ship as plain JavaScript. Their return types live in JSDoc
+  // and are checked by the strict site/tsconfig.json project.
+  {
+    files: ["site/*.js"],
+    rules: { "@typescript-eslint/explicit-function-return-type": "off" },
+  },
+  {
+    files: ["site/demos.js", "site/theme.js", "site/site.test.js"],
+    languageOptions: {
+      globals: {
+        document: "readonly",
+        window: "readonly",
+        IntersectionObserver: "readonly",
+        Element: "readonly",
+        HTMLElement: "readonly",
+      },
+    },
+  },
   // The design-system pages are legacy static-HTML measurement fixtures whose JS runs feature
   // detection under try/catch to survive being loaded in a browser that lacks the API. An empty
   // catch there is a deliberate probe-and-continue, not a swallowed error — the alternative would

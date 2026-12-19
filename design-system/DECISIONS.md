@@ -40,3 +40,9 @@ These are 2× lossless WebP captures from Chromium of the interactive study with
 | Saved memories and history                  | [Light list](examples/mem-view-light.webp)              | [Dark list](examples/mem-view-dark.webp)              |
 | Use and learning controls in both composers | [Light composers](examples/mem-conversation-light.webp) | [Dark composers](examples/mem-conversation-dark.webp) |
 | Narrow layout at 320 CSS pixels             | [Light mobile](examples/mem-mobile-light.webp)          | [Dark mobile](examples/mem-mobile-dark.webp)          |
+
+## Public product site
+
+The [landing page](../site/index.html) is a static export. It uses the project logo and working product examples. The owner chooses the hosting service, domain and production publication date. [Deployment instructions](../site/README.md) keep source files out of the web root.
+
+Use npm for the corporate installation and upgrade example. Registry routing and outbound gateway policy are separate decisions. A proxy address alone did not authorise the CLI metadata request in the isolated check. The site makes no promise that an internal mirror supplies public release metadata. Keep the existing hostname policy intact.
