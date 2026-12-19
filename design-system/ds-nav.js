@@ -49,6 +49,7 @@
       items: [
         ["patterns.html", "Patterns"],
         ["flows.html", "Flows"],
+        ["memory.html", "Memory &middot; Proposal", "memoriaviva evidence consent forget"],
         ["git-window.html", "Git Window", "commit staging diff"],
         ["coding-workbench.html", "Coding Workbench", "terminal diff files run test"],
         ["settings-models.html", "Settings &middot; Models", "providers gateway"],
