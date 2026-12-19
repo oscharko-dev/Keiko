@@ -247,16 +247,18 @@ A pod answer is not one-shot. `knowledge.documents` view `retrieve` takes the mo
 (`query`, up to 200 characters) and returns up to 8 passages ranked by Keiko's hybrid retrieval over
 the attached Pods: each with a stable `passageId`, the document name, its `documentScope` for a
 following `read`, a page or section location, up to 1,200 characters of untrusted text, and `isNew`
-when the turn has not seen it (#4799). The model can search again with other words as often as it
-needs. A turn (or Coding run) has 24 searches as a runaway guard, every successful search names
-`remainingSearches` (the `no-new-evidence` and `retrieval-budget-spent` refusals carry only `reason`
-and `nextStep`), and two searches in a row that add no new passage end the follow-ups with the
-closed refusal `no-new-evidence`; a spent budget refuses with `retrieval-budget-spent`. A search
-that finds nothing answers `evidence: "none-found"`, the closed signal a later central "Ask Human"
-tool acts on; this view never asks the person itself. Every search uses the central embedding model
-and the pod guard above, the same scope, policy and redaction as the other views, and keyword search
-alone when no embedding model is configured. `knowledge.documents.operation` records
-`operation: "retrieve"` with `newPassageCount` and `remainingSearchCount`, never the query or passage text.
+when the turn has not seen it (#4799). A passage whose excerpt cannot be shown safely carries
+`sourceUnavailable: true` instead of `text` and has no `cite` number, because no excerpt of it
+reached the model. The model can search again with other words as often as it needs. A turn (or
+Coding run) has 24 searches as a runaway guard, every successful search names `remainingSearches`
+(the `no-new-evidence` and `retrieval-budget-spent` refusals carry only `reason` and `nextStep`),
+and two searches in a row that add no new passage end the follow-ups with the closed refusal
+`no-new-evidence`; a spent budget refuses with `retrieval-budget-spent`. A search that finds nothing
+answers `evidence: "none-found"`, the closed signal a later central "Ask Human" tool acts on; this
+view never asks the person itself. Every search uses the central embedding model and the pod guard
+above, the same scope, policy and redaction as the other views, and keyword search alone when no
+embedding model is configured. `knowledge.documents.operation` records `operation: "retrieve"` with
+`newPassageCount` and `remainingSearchCount`, never the query or passage text.
 
 A model without a knowledge tool turn (no verified tool calling) gets the same second chance in
 plain text. Its answer prompt offers up to 2 further searches: a reply that is exactly one line
@@ -470,12 +472,14 @@ still in force. A document larger than the batch is embedded on its own as befor
 transport keeps one document per flush. Each document is still finalized on its own. If a shared
 call fails deterministically, every document it left incomplete is embedded alone, so only the
 document whose input is refused fails. `INCOMPATIBLE_EMBEDDING_IDENTITY` fails every document of the
-group and is not retried per document; a cancellation is batch-wide too, but settles nothing (each
-document gets its pre-run state back). If the shared call fails only transiently, each document it
-left incomplete fails, but the failed call advances the outage breaker once, not once per document
-(the later documents carry `outageAlreadyCounted`); all of them are settled and reported before the
-breaker ends the run. Cancellation and every early end give waiting documents their pre-run state
-back. `indexing.document.embedding-started` records `flushDocumentCount`, `flushChunkCount` and
+group and is not retried per document; a cancellation of the shared call is batch-wide too, but
+settles nothing (each document gets its pre-run state back). A cancellation during the retries alone
+keeps the documents already stored; only the documents not yet settled get their pre-run state back.
+If the shared call fails only transiently, each document it left incomplete fails, but the failed
+call advances the outage breaker once, not once per document (the later documents carry
+`outageAlreadyCounted`); all of them are settled and reported before the breaker ends the run.
+Cancellation and every early end give waiting documents their pre-run state back.
+`indexing.document.embedding-started` records `flushDocumentCount`, `flushChunkCount` and
 `isolationRetry` for a shared flush.
 
 ## Retrieval activity projection
