@@ -46,8 +46,8 @@ Reuse / gap rationale:
 
 Required:
 
-- [ ] The minimum loop and every touched-area gate from [AGENTS.md §3](https://github.com/oscharko-dev/Keiko/blob/dev/AGENTS.md#3-the-green-bar--how-to-know-a-change-is-actually-done) ran green locally; commands and results are listed below.
-- [ ] `npm run gates:sonar` ran on this diff and reported no finding ([local Sonar](https://github.com/oscharko-dev/Keiko/blob/dev/docs/qa/local-sonar.md)).
+- [ ] The minimum loop and every touched-area gate from [AGENTS.md §3](https://github.com/oscharko-dev/Keiko/blob/dev/AGENTS.md#3-the-green-bar--how-to-know-a-change-is-actually-done) ran green, the heavy ones once at the end (locally or in CI); commands and results are listed below.
+- [ ] `npm run gates:sonar` ran locally on the complete diff and reported no finding ([local Sonar](https://github.com/oscharko-dev/Keiko/blob/dev/docs/qa/local-sonar.md)).
 - [ ] Changed product runtime behavior leaves body-free Activity Log evidence through an existing log port, a test asserts its `op` / `correlationId` / `errorKind`, new operations are in the regenerated catalog and `npm run check:activity-log` passes ([AGENTS.md §8](https://github.com/oscharko-dev/Keiko/blob/dev/AGENTS.md#8-logging-is-part-of-every-change--and-the-first-thing-you-read-when-something-breaks)); or no product runtime behavior changed, stated below.
 - [ ] UI text uses the i18n API with English and German entries and `npm run check:ui-i18n` passes; or no UI production source changed.
 - [ ] Visible UI changes include light and dark screenshots (English and German where text changed) and update the surface's [design-system](https://github.com/oscharko-dev/Keiko/blob/dev/docs/design-system/design-agent.md) page; or nothing visible changed.

@@ -125,7 +125,13 @@ describe("barrel surface", () => {
     // *enumerations*. The store-only enumerations (`listCapsules`, `listCapsuleSets`)
     // are PERMITTED — they enumerate the top-level Foundry-IQ entities themselves, not
     // their internals. Anything else MUST be capsule-scoped.
-    const allowedStoreOnly = new Set(["listCapsules", "listCapsuleSets"]);
+    // `listEmbeddingMigrationPods` (#4821) is the store-wide central embedding-model migration:
+    // one row per pod with its choice, a closed state and counts, never pod internals.
+    const allowedStoreOnly = new Set([
+      "listCapsules",
+      "listCapsuleSets",
+      "listEmbeddingMigrationPods",
+    ]);
     const listNames = Object.keys(api).filter((name) => name.startsWith("list"));
     for (const name of listNames) {
       const fn = (api as Record<string, unknown>)[name];

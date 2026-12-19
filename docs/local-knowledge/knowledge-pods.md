@@ -443,24 +443,70 @@ Three clarifications on the current behavior:
 
 ### One central embedding model
 
-Every Knowledge Pod question is embedded with ONE central embedding model: the first of the Model
-Gateway's embedding models in the preferred order (cheapest cost class first, the configured order
-breaking ties) that also binds pod creation and a full re-embed (#4821). Retrieval refuses, as a
-whole, any pod whose index was built with another model or through another endpoint: neither its
-dense lane nor its keyword lane contributes, no question vector is requested for it, its embedding
-lane reports `identity-incompatible`, and a question to such pods alone answers with the
-`incompatible-embedding-identity` re-index state. Two embedding spaces are never combined in one
-answer. Pod health names the cause, for example `pinned-model-not-central` when the pod's model is
-configured but is not the central one, `gateway-provider-mismatch` when the model id still matches
-but its endpoint changed, and `pinned-model-not-configured` when the pod's model is no longer
-configured at all (`configured-model-not-embedding` when it is configured but is not an embedding
-model). A full re-embed moves it onto the central model even when its earlier model is still
-configured. Pods indexed before the endpoint fingerprint existed are compared by model id alone.
-With an unchanged gateway the compatibility contract above still holds (no re-index on opening
-Keiko); changing the central embedding model is the one event that asks for re-indexing. A pod that
-an earlier version indexed with a configured embedding model other than today's central one is
-refused even with an unchanged gateway: pod health names it with one of the causes above, and a full
-re-embed moves it onto the central model.
+Every Knowledge Pod question is embedded with ONE central embedding model (#4821). There is no
+per-pod embedding model or reranker, and the Create dialog still asks only for a name.
+
+**Configured and active model.** The Model Gateway configuration names the central model with
+`retrieval.embeddingModelId`; without it, the first embedding model in the preferred order
+(cheapest cost class first, the configured order breaking ties) is central. The knowledge store
+records the model its pods actually use, the **active** model. The first time a store with pods is
+asked, it adopts the model most of its pods were indexed with, so an upgrade never re-points
+existing pods. A store with no pods simply follows the configured model. After that, only a
+completed change moves the active model: editing the configuration never re-points the query model
+on its own.
+
+**Index guard.** Questions are embedded with the active model while it is still configured,
+otherwise with the configured one. Retrieval refuses, as a whole, any pod whose index was built with
+another model or through another endpoint: neither its dense lane nor its keyword lane contributes,
+no question vector is requested for it, its embedding lane reports `identity-incompatible`, and a
+question to such pods alone answers with the `incompatible-embedding-identity` re-index state. Two
+embedding spaces are never combined in one answer. Pod health names the cause:
+`pinned-model-not-central` when the pod's model is configured but is not the active one,
+`gateway-provider-mismatch` when the model id still matches but its endpoint changed,
+`pinned-model-not-configured` when the pod's model is no longer configured at all, and
+`configured-model-not-embedding` when it is configured but is not an embedding model. A full
+re-embed moves it onto the active model. New pods, including connector
+pods, bind only the active model after its own preflight, never another configured model in its
+place; while the active model has left the configuration and the change is unfinished, a new pod is
+refused with a message that points to the Knowledge Pods hub. Pods indexed before the endpoint
+fingerprint existed are compared by model id alone.
+
+**Changing the model.** When the configured model differs from the active one, the Knowledge Pods
+hub shows a banner naming both models. Its dialog first confirms the change with the number of
+pods and documents affected, then asks for every pod, or all at once: re-index now, delete, or
+leave as is. Start stays disabled until every pod has a choice, and deleting needs its own
+acknowledgement of exactly the pods to delete. Nothing is re-indexed or deleted without that
+choice; a configuration edit on its own changes nothing.
+
+The chosen pods are re-embedded with the new model into a separate shadow table while the old
+vectors keep answering. When every chosen pod is complete, one transaction moves them all onto the
+new model and makes it active: a question sees either the old model everywhere or the new one
+everywhere. Pods left as they are keep their old index, refuse questions with the re-index state
+after the cutover, and move to the new model with their own full re-index. A pod that changes
+during its re-embed is re-embedded again (up to three rounds, then it fails with
+`changed-during-migration`); a pod deleted meanwhile leaves the change without ending it; a pod
+created meanwhile joins it. Stopping the change drops the shadow work; a failed or interrupted
+run keeps it until the next start. Retry starts again from the same choices and re-indexes the chosen
+pods from the beginning. Either way the old model and every old index stay in service. A second start while one runs is refused.
+
+The start is bound to the model the dialog showed: when the configured model changed since the
+person chose, the start is refused and the dialog asks again. Stored text goes only to the endpoint
+the start verified; if the configuration moves the model to another endpoint, the run stops and the
+pods wait for a new start. A pod whose settings do not allow sending its content to an embedding
+model is never re-indexed by the change; it fails with that reason, exactly as ordinary indexing
+refuses it.
+
+Changing only the reranker needs no re-index and applies to every pod at once.
+
+The gateway configuration names the central embedding model next to the existing central
+reranker. `embeddingModelId` must name a configured provider; a configuration that names none
+fails to load:
+
+```json
+{
+  "retrieval": { "embeddingModelId": "qwen3-embedding-8b" }
+}
+```
 
 ### Embedding many short documents together
 

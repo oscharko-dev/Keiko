@@ -10,7 +10,7 @@
 # every pushed commit must be HEAD and the tree must hold no uncommitted or untracked change.
 # Otherwise an uncommitted repair could hide a finding in the commit that leaves the machine.
 #
-# Installed once per checkout with `node scripts/install-git-hooks.mjs`.
+# Optional (ADR-0131 amendment 2026-12-19): install it with `node scripts/install-git-hooks.mjs`.
 set -euo pipefail
 
 zero_sha="0000000000000000000000000000000000000000"

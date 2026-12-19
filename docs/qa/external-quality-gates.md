@@ -22,7 +22,7 @@ The stable protected set contains nine checks:
 Socket is independently required. The full SonarCloud analysis runs after integration on every push
 to `dev`, not on pull requests (ADR-0131, amended 2026-11-21); a pull request is held by the
 `SonarJS rules on the changed files` step and by the SonarCloud analysis of its changed files inside
-`ci` (ADR-0131, amended 2026-12-05); the local pre-push scan supplements them and can be skipped. CodeRabbit is supplemental: its provider status
+`ci` (ADR-0131, amended 2026-12-05); the local `gates:sonar` scan supplements them; it is mandatory for the author, but no workflow enforces it. CodeRabbit is supplemental: its provider status
 is not required because quota can omit current-head review. When it emits an inline finding, the
 defect must be repaired, or the finding refuted with evidence that CodeRabbit accepts on the current
 head, and GitHub's required conversation-resolution rule blocks merge until the
@@ -87,7 +87,7 @@ SonarCloud is no longer required (ADR-0131 amendment 2026-11-21). Its full analy
 exact-SHA validator `scripts/check-sonar-main-quality-gate.mjs` run on every push to `dev` and on a
 manual dispatch; pull requests are held by `check:sonar-rules` and by the SonarCloud analysis of
 their changed files with `scripts/check-sonar-pr-quality-gate.mjs` inside `ci` (ADR-0131 amendment
-2026-12-05), supplemented by the skippable local pre-push scan. Socket retains its two independently App-bound required contexts. Their current plan and
+2026-12-05), supplemented by the local `gates:sonar` scan. Socket retains its two independently App-bound required contexts. Their current plan and
 producer identities are checked during branch-protection audits; repository secrets, endpoints, and
 finding bodies never enter committed evidence.
 

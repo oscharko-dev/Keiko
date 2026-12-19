@@ -45,7 +45,6 @@ import {
   type EmbedBatchResult,
   type IndexingLogContext,
 } from "./types.js";
-import type { KnowledgeStore } from "../store.js";
 import { chunkDedupeKey } from "../chunking/chunker.js";
 import { knowledgeErrorKind, startKnowledgeLogTimer } from "../knowledge-log.js";
 import { conservativeTokenEstimatorTokenizer } from "../chunking/token-estimator.js";
@@ -200,7 +199,7 @@ async function runBounded<T, R>(
       const i = nextIndex;
       nextIndex += 1;
       const input = inputs[i] as T;
-      outputs[i] = await work(input, i);
+      outputs[i] = await work(input, i); // NOSONAR typescript:S9382 -- each worker takes the next input only after its last one finished, which bounds concurrency
     }
   }
   const workers: Promise<void>[] = [];
@@ -346,7 +345,7 @@ async function embedChunkWithRetry(
     } catch {
       return attempted.outcome; // aborted mid-backoff; the abort gate converts this to CANCELLED
     }
-    attempted = await attemptOnce();
+    attempted = await attemptOnce(); // NOSONAR typescript:S9382 -- the backoff must end before the next attempt
   }
   logEmbeddingRetry(
     options,
@@ -570,7 +569,7 @@ async function embedArrayBatchWithRetry(
     } catch {
       break; // aborted mid-backoff; the abort gate converts this to CANCELLED
     }
-    attempted = await attemptOnce();
+    attempted = await attemptOnce(); // NOSONAR typescript:S9382 -- the backoff must end before the next attempt
   }
   return mergeCompletedPrefix(state.completed, attempted.outcome);
 }
@@ -891,12 +890,11 @@ async function buildChunkOutcomes(
 // Wraps the row inserts in a single transaction so a partial INSERT failure rolls back the
 // whole batch. The orchestrator marks the document as failed; subsequent runs can retry.
 function persistOutcomes(
-  store: KnowledgeStore,
+  options: EmbedBatchOptions,
   outcomes: readonly ChunkOutcome[],
-  pinnedIdentity: EmbeddingModelIdentity,
-  idSource: () => string,
-  now: () => number,
 ): readonly VectorRecord[] {
+  const { store, pinnedIdentity, idSource, now } = options;
+  const table = options.vectorTable ?? "vectors";
   const db = store._internal.db;
   const persisted: VectorRecord[] = [];
   // Collect the distinct capsules touched so index-state invalidation runs ONCE per capsule at the
@@ -906,7 +904,7 @@ function persistOutcomes(
   db.exec("BEGIN");
   try {
     for (const out of outcomes) {
-      if (!out.ok) continue;
+      if (!out.ok || options.isCurrent?.(out.chunk) === false) continue;
       const observed = identityFromAdapter(pinnedIdentity, out.success);
       const row = {
         id: `vec:${String(out.chunk.id)}` as VectorRecord["id"],
@@ -919,11 +917,14 @@ function persistOutcomes(
         storageReference: idSource(),
         createdAt: now(),
       };
-      insertVectorRow(db, store._internal.contentCipher, row, { invalidateIndexState: false });
+      insertVectorRow(db, store._internal.contentCipher, row, {
+        invalidateIndexState: false,
+        table,
+      });
       touchedCapsules.push(row.capsuleId);
       persisted.push(composeVectorRecord(row));
     }
-    invalidateVectorIndexStateForCapsules(db, touchedCapsules);
+    if (table === "vectors") invalidateVectorIndexStateForCapsules(db, touchedCapsules);
     db.exec("COMMIT");
   } catch (cause) {
     db.exec("ROLLBACK");
@@ -993,13 +994,7 @@ function persistOutcomesLogged(
   elapsed: () => number,
 ): readonly VectorRecord[] {
   try {
-    return persistOutcomes(
-      options.store,
-      outcomes,
-      options.pinnedIdentity,
-      options.idSource,
-      options.now,
-    );
+    return persistOutcomes(options, outcomes);
   } catch (cause) {
     logBatchClosed(options, "error", "embedding.batch.persist-failed", {
       chunkCount,
