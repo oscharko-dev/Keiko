@@ -18,7 +18,12 @@ import type {
 import { STANDING_FACT_RETENTION_POLICY_KEY } from "@oscharko-dev/keiko-contracts/memory";
 import { memoryRecordToRow, rowToMemoryRecord, type MemoryRow } from "./serialize.js";
 import { scopeCoordinateOf, scopeKindOf } from "./scope-key.js";
-import type { ListMemoriesOptions, MemoryMetadata, MemoryVaultStore } from "./types.js";
+import type {
+  BodyLookupOptions,
+  ListMemoriesOptions,
+  MemoryMetadata,
+  MemoryVaultStore,
+} from "./types.js";
 import type { MemoryContentCipher } from "./cipher.js";
 import { MemoryStorageError } from "./errors.js";
 import { cachedPrepare } from "./statements.js";
@@ -30,8 +35,9 @@ INSERT INTO memories (
   tags_json, source_kind, source_surface, source_conversation_id, source_workflow_run_id,
   source_evidence_manifest_id, captured_at, capture_rationale, model_provider,
   model_id, model_revision, retention_policy_key, retention_retain_until,
-  retention_notes, evidence_span, source_message_ids_json, created_at, updated_at, body_hash
-) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+  retention_notes, evidence_span, source_message_ids_json, created_at, updated_at, body_hash,
+  evidence_hash
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 `;
 
 const SELECT_BY_ID_SQL = "SELECT * FROM memories WHERE id = ?";
@@ -93,7 +99,8 @@ UPDATE memories SET
   evidence_span = ?,
   source_message_ids_json = ?,
   updated_at = ?,
-  body_hash = ?
+  body_hash = ?,
+  evidence_hash = ?
 WHERE id = ?
 `;
 
@@ -102,6 +109,13 @@ WHERE id = ?
 export interface MemoryRowSealing {
   readonly cipher: MemoryContentCipher;
   readonly bodyHash: (body: string) => string;
+}
+
+// The keyed fingerprint of the person's words a learned fact rests on (v19), or null for a fact
+// without such words.
+function evidenceHashOf(record: MemoryRecord, sealing: MemoryRowSealing): string | null {
+  const evidence = record.provenance.evidenceSpan;
+  return evidence === undefined || evidence.trim().length === 0 ? null : sealing.bodyHash(evidence);
 }
 
 function bindValues(
@@ -144,6 +158,7 @@ function bindValues(
     r.created_at,
     r.updated_at,
     sealing.bodyHash(record.body),
+    evidenceHashOf(record, sealing),
   ];
 }
 
@@ -253,6 +268,7 @@ export function updateMemoryRow(
     r.source_message_ids_json,
     r.updated_at,
     sealing.bodyHash(record.body),
+    evidenceHashOf(record, sealing),
     r.id,
   );
   if (info.changes === 0) {
@@ -567,7 +583,7 @@ export function listMemoryMetadataByBodyHashRows(
   scope: MemoryScope,
   body: string,
   sealing: MemoryRowSealing,
-  options: ListMemoriesOptions,
+  options: BodyLookupOptions,
   nowMs: number,
 ): readonly MemoryMetadata[] {
   return inOneReadSnapshot(db, () =>
@@ -593,8 +609,14 @@ interface BodyHashRead {
   readonly scope: MemoryScope;
   readonly body: string;
   readonly sealing: MemoryRowSealing;
-  readonly options: ListMemoriesOptions;
+  readonly options: BodyLookupOptions;
   readonly nowMs: number;
+}
+
+// The fingerprint columns a lookup compares: the body's, and with `alsoEvidence` a learned fact's
+// evidence too (v19).
+function fingerprintPredicate(alsoEvidence: boolean): string {
+  return alsoEvidence ? "(body_hash = ? OR evidence_hash = ?)" : "body_hash = ?";
 }
 
 function readMemoryMetadataByBodyHash(
@@ -602,16 +624,21 @@ function readMemoryMetadataByBodyHash(
   { scope, body, sealing, options, nowMs }: BodyHashRead,
 ): readonly MemoryMetadata[] {
   const bodyHash = sealing.bodyHash(body);
+  const alsoEvidence = options.alsoEvidence === true;
   const pending = pendingScopeIdsWithBodyHash(db, scope, bodyHash, sealing);
   const params: (string | number)[] = [scopeKindOf(scope), scopeCoordinateOf(scope), bodyHash];
+  if (alsoEvidence) params.push(bodyHash);
   const where: string[] = ["scope_kind = ?", "scope_coordinate = ?"];
   if (pending.length === 0) {
-    where.push("body_hash = ?");
+    where.push(fingerprintPredicate(alsoEvidence));
   } else {
-    where.push("(body_hash = ? OR memories.id IN (SELECT value FROM json_each(?)))");
+    where.push(
+      `(${fingerprintPredicate(alsoEvidence)} OR memories.id IN (SELECT value FROM json_each(?)))`,
+    );
     params.push(JSON.stringify(pending));
   }
-  appendListFilters(where, params, options, nowMs);
+  const { alsoEvidence: _alsoEvidence, ...listOptions } = options;
+  appendListFilters(where, params, listOptions, nowMs);
   const sql = buildListSql(where, options, METADATA_COLUMNS, "memories.id");
   const rows = cachedPrepare(db, sql).all(...params) as unknown as readonly MemoryMetadataRow[];
   return rows.map(metadataRowToMemoryMetadata);

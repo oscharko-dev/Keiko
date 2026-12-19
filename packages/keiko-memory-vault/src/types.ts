@@ -62,6 +62,8 @@ export interface MemoryTombstone {
   readonly forgottenAt: number;
   readonly forgetterSurface: string;
   readonly bodyHash?: string;
+  // The keyed fingerprint of the person's words a learned fact rested on (v19).
+  readonly evidenceHash?: string;
   readonly reviewerId?: MemoryReviewerId;
   readonly originalStatus?: MemoryStatus;
   readonly reason?: string;
@@ -168,6 +170,10 @@ export interface MemoryDeleteResult {
   readonly tombstone: MemoryTombstone | undefined;
 }
 
+export interface BodyLookupOptions extends ListMemoriesOptions {
+  readonly alsoEvidence?: boolean;
+}
+
 export interface ListMemoriesOptions {
   /** Records whose persisted source message IDs contain this exact message. */
   readonly sourceMessageId?: string;
@@ -268,11 +274,12 @@ export interface MemoryVaultStore {
   ) => readonly MemoryMetadata[];
   // The memories of one scope whose body is this one, after the same normalisation a forget
   // tombstone is keyed on (case, punctuation and spacing do not count). Found by index, so the
-  // answer does not depend on how many newer facts the scope holds.
+  // answer does not depend on how many newer facts the scope holds. With `alsoEvidence`, a learned
+  // fact whose evidence is these words is found too (v19).
   readonly listMemoryMetadataByBody: (
     scope: MemoryScope,
     body: string,
-    options?: ListMemoriesOptions,
+    options?: BodyLookupOptions,
   ) => readonly MemoryMetadata[];
   /** Eligible personal profile rows in pin, confirmation, recency and UTF-16 ID order. */
   readonly listStandingProfileCandidates: (

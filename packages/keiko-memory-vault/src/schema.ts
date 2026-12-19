@@ -70,7 +70,11 @@ import {
 // same vault-keyed fingerprint as a forget tombstone; the vault fills it for older rows once it opens
 // with its key.
 // v18 preserves the surface on which a fact was learned. Historical rows keep their existing metadata.
-export const MEMORY_VAULT_SCHEMA_VERSION = 18;
+// v19 = keyed fingerprint of a learned fact's evidence, on memories and forget tombstones. A learned
+// fact's body is the model's statement since #4205 build step 1, so a forget or a rejection also
+// refuses the person's same words when the model states them differently. Rows written before keep
+// no evidence fingerprint: their body was the person's words and its fingerprint already covers them.
+export const MEMORY_VAULT_SCHEMA_VERSION = 19;
 
 const ENCRYPTION_VERSION = 2;
 
@@ -362,6 +366,16 @@ const MIGRATION_SQL: Readonly<Record<number, string>> = {
     'plain', 'knowledge-pod', 'connected-folder', 'hybrid', 'tool', 'attachment',
     'voice', 'coding', 'editor-context', 'git-description', 'workflow'
   ));`,
+  19: `
+ALTER TABLE memories ADD COLUMN evidence_hash TEXT;
+CREATE INDEX IF NOT EXISTS idx_memories_scope_evidence_hash
+  ON memories(scope_kind, scope_coordinate, evidence_hash)
+  WHERE evidence_hash IS NOT NULL;
+ALTER TABLE memory_tombstones ADD COLUMN evidence_hash TEXT;
+CREATE INDEX IF NOT EXISTS idx_tombstones_scope_evidence_hash
+  ON memory_tombstones(scope_kind, scope_coordinate, evidence_hash)
+  WHERE evidence_hash IS NOT NULL;
+`,
 };
 
 // KEIKO-0573: exported so a co-located test can assert strict ascending version order across the

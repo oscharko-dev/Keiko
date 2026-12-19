@@ -37,7 +37,6 @@ const MEMORY_LEARN_EXTRACTION_OPERATION = defineActivityLogOperation({
     admittedCount: { type: "integer", dataClass: "count", required: true },
     knownFactCount: { type: "integer", dataClass: "count", required: true },
     sourceMessageCount: { type: "integer", dataClass: "count", required: true },
-    statedPreferenceCount: { type: "integer", dataClass: "count", required: false },
     // How the model was asked (#4697): the gateway enforced the schema, or the prompt carried it.
     schemaPath: {
       type: "string",
@@ -65,7 +64,6 @@ export function logLearnedExtraction(
     readonly admittedCount: number;
     readonly knownFactCount: number;
     readonly sourceMessageCount: number;
-    readonly statedPreferenceCount?: number;
     readonly schemaPath: (typeof MEMORY_LEARN_SCHEMA_PATHS)[number];
     readonly decisionCandidateCount: number;
     readonly reasonCandidateCount: number;
@@ -203,6 +201,7 @@ export const MEMORY_LEARN_CHANGE_BASES = [
   "completed-change",
   "validity-changed",
   "details-added",
+  "labelled-change",
 ] as const satisfies readonly FactChangeBasis[];
 
 const MEMORY_LEARN_RELATION_OPERATION = defineActivityLogOperation({

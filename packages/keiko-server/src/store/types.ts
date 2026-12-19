@@ -169,6 +169,12 @@ export type GatewayHistoryVisitor = (
   order?: GatewayHistoryOrder,
 ) => boolean | undefined;
 
+/** How often the person's messages state a word: counts only, read from the local word index. */
+export interface MessageWordCounts {
+  readonly documentCount: number;
+  readonly documentsStating: (word: string) => number;
+}
+
 export interface UiStore {
   readonly jiraReportExports?: JiraReportExportStore;
   readonly chatToolReadGrants?: ChatReadGrantStore;
@@ -251,6 +257,8 @@ export interface UiStore {
     terms: readonly GatewayHistorySearchTerm[],
     visit: GatewayHistoryVisitor,
   ) => GatewayHistorySearchResult;
+  /** How often the person's messages state a word, as counts only (memory recall, #4841). */
+  readonly messageWordCounts: () => MessageWordCounts;
   readonly chatHistoryRevision: (chatId: string) => number;
   readonly readChatContinuityCheckpoint: (chatId: string) => ChatContinuityCheckpoint | undefined;
   /** Compare and swap inside the private database; undefined expects no existing checkpoint. */

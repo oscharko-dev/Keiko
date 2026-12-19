@@ -5,6 +5,7 @@ import {
   type CaptureMemoryResolver,
 } from "@oscharko-dev/keiko-memory-capture";
 import {
+  memoryWordsText,
   personMemoryTags,
   type ConversationId,
   type MemoryRecord,
@@ -78,8 +79,16 @@ function tokensMatch(targetTokens: readonly string[], bodyTokens: readonly strin
   );
 }
 
+// A target names a fact by its statement or, for a learned fact, by the person's words it rests on
+// (#4205 build step 1).
 function matchesTarget(target: string, record: MemoryRecord): boolean {
-  const haystack = `${record.body} ${personMemoryTags(record.tags).join(" ")}`;
+  const tags = personMemoryTags(record.tags).join(" ");
+  const evidence = record.provenance.evidenceSpan?.trim() ?? "";
+  const texts = evidence.length === 0 ? [record.body] : [record.body, evidence];
+  return texts.some((text) => matchesText(target, `${text} ${tags}`));
+}
+
+function matchesText(target: string, haystack: string): boolean {
   const normalizedTarget = normalizePhrase(target);
   const normalizedHaystack = normalizePhrase(haystack);
   if (
@@ -170,7 +179,7 @@ export function forgetTargetNamesRecord(target: string, record: MemoryRecord): b
 }
 
 function namesRecord(target: string, record: MemoryRecord): boolean {
-  const body = tokenize(`${record.body} ${personMemoryTags(record.tags).join(" ")}`);
+  const body = tokenize(`${memoryWordsText(record)} ${personMemoryTags(record.tags).join(" ")}`);
   const words = tokenize(target);
   return (
     words.length > 0 &&

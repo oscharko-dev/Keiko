@@ -56,6 +56,7 @@ import type {
   MemoryType,
 } from "@oscharko-dev/keiko-contracts";
 import {
+  CORRECTED_MEMORY_REASON,
   MEMORY_FORGET_REASON_EXPLICIT_USER_REQUEST,
   MEMORY_FORGET_REASON_USER_REQUEST,
   MEMORY_SCOPE_KINDS,
@@ -1365,7 +1366,7 @@ async function commitMemoryCorrection(
   existing: MemoryRecord,
   input: EditInput,
 ): Promise<RouteResult> {
-  const reason = "The person corrected this memory.";
+  const reason = CORRECTED_MEMORY_REASON;
   const nowMs = Math.max(Date.now(), existing.updatedAt + 1);
   const refusal = memoryCorrectionRefusal(ctx, existing, input, nowMs);
   if (refusal !== undefined) return refusal;
