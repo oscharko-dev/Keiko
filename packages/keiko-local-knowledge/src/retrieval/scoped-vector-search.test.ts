@@ -2738,6 +2738,67 @@ describe("searchVectorsForScope — citation fields", () => {
     ]);
   });
 
+  // #4882: exact-term passages whose coverage saturates tied on every ranking key, so the order
+  // fell through to the chunk id, which begins with the document path. Passages of whichever
+  // document sorted first took the top keyword ranks, ahead of the passage that holds the most of
+  // the question.
+  it("orders exact-term passages of equal coverage by how much of the question they hold, never by their document name", async () => {
+    const { store } = getFixture();
+    const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
+    const seed = async (documentId: string, text: string, first = false): Promise<void> => {
+      await seedCapsuleWithVectors(store, {
+        capsuleId: "cap-tie",
+        sourceId: "src-tie",
+        documentId,
+        text,
+        chunkingOptions: flat,
+        skipCapsule: !first,
+        skipSource: !first,
+        unitId: `unit-${documentId}`,
+        contentHash: documentId.padEnd(64, "0"),
+      });
+    };
+    await seed("doc-a-1", "ACME-7 Zentrion memo", true);
+    await seed("doc-a-2", "ACME-7 Zentrion memo follow-up");
+    await seed("doc-a-3", "ACME-7 Zentrion memo archive");
+    await seed(
+      "doc-z",
+      "ACME-7 Zentrion rideshare safety review: the quarterly report covers drivers, background " +
+        "checks, insurance terms, regional pricing, customer support and the incident log.",
+    );
+    // Short passages full of the question's common words fill the keyword lane's candidate
+    // limit, so the answer passage enters the keyword lane only through its identifier.
+    for (let i = 0; i < 120; i += 1) {
+      await seed(
+        `doc-m-${String(i).padStart(3, "0")}`,
+        `rideshare safety criticized rideshare safety ${String(i)}`,
+      );
+    }
+    const adapter = scriptedAdapter({
+      responder: (req): OpenAIEmbeddingOutcome =>
+        isEmbeddingCapabilityProbe(req.input)
+          ? {
+              ok: true,
+              value: {
+                vector: deterministicVector(req.input, DEFAULT_EMBEDDING.vectorDimensions),
+                modelId: req.modelId,
+              },
+            }
+          : { ok: false, kind: "transport" },
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: ["cap-tie" as KnowledgeCapsuleId] },
+      "ACME-7 Zentrion rideshare safety criticized",
+      { topK: 4 },
+    );
+
+    expect(outcome.diagnostics.mode).toBe("lexical-degraded");
+    expect(outcome.references[0]?.citation.documentId).toBe("doc-z");
+  });
+
   it("does not discount a strict lexical match when a different chained-question leg needed the OR fallback", async () => {
     const { store } = getFixture();
     // Leg 1 ("ADR-0036 reciprocal rank fusion") strict-AND matches this document cleanly — no

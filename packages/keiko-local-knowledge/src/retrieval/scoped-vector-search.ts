@@ -45,7 +45,8 @@ import type { StoreContentCipher } from "../store-content-cipher.js";
 import { shapeEmbeddingQuery } from "./embedding-query-shaping.js";
 import {
   isExactTerm,
-  lexicalGroupCoverage,
+  lexicalGroupMatch,
+  type LexicalGroupMatch,
   lexicalGroupWeight,
   type LexicalCoverageWeights,
   lexicalQueryTermGroups,
@@ -876,6 +877,10 @@ interface LexicalCandidate {
   // lane and scales the candidate's weight in fusion, so one common word never counts like a
   // passage that matches the whole question.
   readonly coverage: number;
+  // Share of the question's weight this passage holds, in [0, 1]. Unlike `coverage` it never
+  // saturates, so it orders passages of equal coverage by how much of the question each holds,
+  // never by their chunk id (#4882).
+  readonly heldShare: number;
   // True when THIS candidate came from the OR recall fallback rather than a strict AND/exact
   // match. Set once per collection pass (see `collectLexicalCandidates`) and carried on the
   // candidate itself — NOT derived from the merged multi-leg `LexicalCollection.usedOrFallback`
@@ -1126,7 +1131,7 @@ function buildFtsOrFallbackQuery(profile: QueryProfile): string | undefined {
 }
 
 // How much of the query a passage's text covers; see `lexicalGroupCoverage`.
-type CoverageOf = (text: string) => number;
+type CoverageOf = (text: string) => LexicalGroupMatch;
 
 // The keyword rows of every admitted capsule of the scope, or those matching `matchQuery`.
 function countLexicalRowsForScope(
@@ -1182,9 +1187,9 @@ function coverageForScope(
     });
     return { groups: weighed, identifying: lexicalGroupWeight(1, rows), absent };
   };
-  return (text): number => {
+  return (text): LexicalGroupMatch => {
     weights ??= weigh();
-    return lexicalGroupCoverage(text, groups, weights);
+    return lexicalGroupMatch(text, groups, weights);
   };
 }
 
@@ -1221,7 +1226,7 @@ function readFtsCandidatesForCapsule(
     capsuleId: row.capsule_id as KnowledgeCapsuleId,
     bm25Score: row.bm25_score,
     lexicalPriority: 0,
-    coverage: coverageOf(row.exact_text),
+    ...coverageOf(row.exact_text),
     // Overwritten by `collectLexicalCandidatesPass` with the actual per-pass fallback status.
     viaOrFallback: false,
   }));
@@ -1325,7 +1330,7 @@ function readExactLexicalCandidatesForCapsule(
         // same coverage and priority, never by the length of its text (#4781).
         bm25Score: 0,
         lexicalPriority: matchCount,
-        coverage: coverageOf(row.exact_text),
+        ...coverageOf(row.exact_text),
         // Overwritten by `collectLexicalCandidatesPass` with the actual per-pass fallback status.
         viaOrFallback: false,
       };
@@ -1424,6 +1429,7 @@ function mergeExactLexicalCandidates(
             ...candidate,
             bm25Score: existing.bm25Score,
             coverage: Math.max(candidate.coverage, existing.coverage),
+            heldShare: Math.max(candidate.heldShare, existing.heldShare),
           };
     if (existing === undefined || lexicalCandidateAsc(promoted, existing) < 0) {
       byKey.set(key, promoted);
@@ -1442,7 +1448,7 @@ interface LexicalMatch {
 // A strict AND match contains every term group by construction, so it covers the whole query
 // even where the index tokenizer and the query analysis split an identifier differently.
 function lexicalMatchCoverage(match: LexicalMatch): CoverageOf {
-  if (match.requiresAllGroups) return () => 1;
+  if (match.requiresAllGroups) return () => ({ coverage: 1, heldShare: 1 });
   return match.coverageOf;
 }
 
@@ -1652,6 +1658,10 @@ function lexicalCandidateAsc(a: LexicalCandidate, b: LexicalCandidate): number {
   // one. Which copy of one chunk several legs found keeps its credit is `preferredCopy`'s rule.
   if (a.viaOrFallback !== b.viaOrFallback) return a.viaOrFallback ? 1 : -1;
   if (a.bm25Score !== b.bm25Score) return a.bm25Score - b.bm25Score;
+  // Exact-term hits have no keyword score: the share of the question they hold orders them, and
+  // the chunk id only keeps truly equal passages deterministic (#4882).
+  const held = b.heldShare - a.heldShare;
+  if (held !== 0) return held;
   return a.chunkId.localeCompare(b.chunkId);
 }
 
