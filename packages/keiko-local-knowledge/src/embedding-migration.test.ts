@@ -493,7 +493,7 @@ describe("central embedding-model migration (#4821)", () => {
       )
       .all({ c: String(POD_A), k: "chunk" });
 
-    expect(plan.map((row) => String(row["detail"])).join(" ")).toContain(
+    expect(plan.map((row) => String(row.detail)).join(" ")).toContain(
       "idx_vectors_shadow_chunk",
     );
   });
