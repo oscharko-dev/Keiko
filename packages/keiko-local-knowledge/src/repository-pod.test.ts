@@ -14,6 +14,7 @@ import { join } from "node:path";
 
 import type {
   DocumentId,
+  EmbeddingModelIdentity,
   KnowledgeCapsuleId,
   KnowledgeSourceId,
   ManualRefreshOutcome,
@@ -35,6 +36,7 @@ import {
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 import { DEFAULT_EMBEDDING, freshStore } from "./_support.js";
+import { updateCapsuleEmbeddingModelIdentity } from "./capsule-lifecycle.js";
 import { documentIdFor } from "./discovery/types.js";
 import {
   listRepositoryChunkLineRanges,
@@ -769,5 +771,47 @@ describe("repository pod evidence vocabulary parity (M2.12)", () => {
       expect(KNOWN_REPOSITORY_OUTCOMES).toContain(asShared);
       expect(manualOutcomeProof).toContain(asShared);
     }
+  });
+});
+
+describe("repository pod full re-embed", () => {
+  // #4885 FU-1219-11: a full re-embed or rebuild reached the repository branch without `force`,
+  // so every unchanged file kept the previous model's vectors while the run reported success.
+  const LARGE: EmbeddingModelIdentity = { ...DEFAULT_EMBEDDING, modelId: "text-embedding-3-large" };
+
+  function largeAdapter(): OpenAIEmbeddingAdapter {
+    return scriptedAdapter({
+      identity: LARGE,
+      responder: (): OpenAIEmbeddingOutcome => ({
+        ok: true,
+        value: { vector: VECTOR, modelId: LARGE.modelId },
+      }),
+    });
+  }
+
+  function vectorModels(relativePath: string): readonly string[] {
+    const rows = store._internal.db
+      .prepare(
+        "SELECT DISTINCT embedding_model_id AS m FROM vectors WHERE capsule_id = :c AND document_id = :d",
+      )
+      .all({ c: CAPSULE_ID, d: documentId(relativePath) }) as unknown as readonly {
+      readonly m: string;
+    }[];
+    return rows.map((row) => row.m);
+  }
+
+  it("moves unchanged files to the new embedding model when the refresh is forced", async (): Promise<void> => {
+    createShell();
+    await refreshRepositoryPod(indexingDeps(countingAdapter()), { runId: "initial" });
+    expect(vectorModels("src/app.ts")).toEqual([DEFAULT_EMBEDDING.modelId]);
+    updateCapsuleEmbeddingModelIdentity(store, CAPSULE_ID, LARGE);
+
+    const result = await refreshRepositoryPod(
+      { ...indexingDeps(countingAdapter()), embeddingAdapter: largeAdapter(), force: true },
+      { runId: "forced" },
+    );
+
+    expect(result.run.outcome).not.toBe("failed");
+    expect(vectorModels("src/app.ts")).toEqual([LARGE.modelId]);
   });
 });

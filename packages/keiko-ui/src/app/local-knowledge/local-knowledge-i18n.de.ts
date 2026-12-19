@@ -300,6 +300,16 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.rename.nameRequired": "Der Anzeigename ist erforderlich.",
   "localKnowledge.detail.rename.button": "Umbenennen",
   "localKnowledge.detail.rename.buttonFor": "Knowledge Pod {name} umbenennen",
+  "localKnowledge.add.broad.title.location":
+    "„{folder}“ ist ein ganzer Benutzer- oder Laufwerksordner",
+  "localKnowledge.add.broad.title.count": "„{folder}“ enthält sehr viele Dateien",
+  "localKnowledge.add.broad.text.exact":
+    "Mit allen Unterordnern sind das {count} Dateien. Soll der ganze Ordner in diesen Pod? Für einzelne Dokumente wähle lieber einen kleineren Ordner oder einzelne Dateien.",
+  "localKnowledge.add.broad.text.more":
+    "Mit allen Unterordnern sind das mehr als {count} Dateien. Soll der ganze Ordner in diesen Pod? Für einzelne Dokumente wähle lieber einen kleineren Ordner oder einzelne Dateien.",
+  "localKnowledge.add.broad.text.unknown":
+    "Der Ordner ist zu groß, um seine Dateien schnell zu zählen. Soll der ganze Ordner in diesen Pod? Für einzelne Dokumente wähle lieber einen kleineren Ordner oder einzelne Dateien.",
+  "localKnowledge.add.broad.confirm": "Ordner hinzufügen",
   "localKnowledge.detail.rebind.button": "Quelle neu verbinden",
   "localKnowledge.detail.rebind.repositoryRoot": "Neuer Repository-Stamm",
   "localKnowledge.detail.rebind.sharedRoot": "Neuer gemeinsamer Stammordner",

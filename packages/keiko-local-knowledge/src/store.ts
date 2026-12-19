@@ -12,7 +12,7 @@
 // Crash-safe write tradeoffs documented inline next to each PRAGMA call.
 
 import { randomUUID } from "node:crypto";
-import { existsSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -402,6 +402,30 @@ const isSqliteCorruptionError = (error: unknown): boolean =>
 const errorRecord = (error: unknown): Record<string, unknown> =>
   sharedErrorRecord(error, unwrapKnowledgeStoreError);
 
+// The files this process already proved sound with `PRAGMA quick_check`, by device and inode. The
+// server opens the store for every request, and quick_check reads the whole file: on a 1 GB store
+// each request spent about a second in it and a run's polling kept the server busy for a minute, so
+// a person's Pause waited that long. The check stays where it belongs, on the first open of each
+// file in this process; a file put in its place (a restore, a quarantine) is a new file and is
+// checked again, and corruption found later still surfaces as SQLITE_CORRUPT on the read it hits.
+const quickCheckedFiles = new Set<string>();
+
+function fileIdentity(dbPath: string): string | undefined {
+  if (dbPath === ":memory:") return undefined;
+  // A file that does not exist yet is checked every time; the open itself creates or reports it.
+  const stats = statSync(dbPath, { bigint: true, throwIfNoEntry: false });
+  if (stats === undefined) return undefined;
+  // An inode number is reused once its file is gone; its birth time tells the new file apart.
+  return `${stats.dev.toString()}:${stats.ino.toString()}:${stats.birthtimeNs.toString()}`;
+}
+
+function assertQuickCheckOnce(db: DatabaseSync, dbPath: string): void {
+  const identity = fileIdentity(dbPath);
+  if (identity !== undefined && quickCheckedFiles.has(identity)) return;
+  assertQuickCheckOk(db);
+  if (identity !== undefined) quickCheckedFiles.add(identity);
+}
+
 function assertQuickCheckOk(db: DatabaseSync): void {
   const rows = db.prepare("PRAGMA quick_check").all() as readonly Record<string, unknown>[];
   const values = rows
@@ -457,7 +481,7 @@ function tryOpenAndMigrate(dbPath: string, logSink?: KnowledgeLogSink): OpenAtte
   }
   try {
     applyDurabilityPragmas(db);
-    assertQuickCheckOk(db);
+    assertQuickCheckOnce(db, dbPath);
     if (hasAnyUserContent(db) && !expectedV1TablesPresent(db)) {
       // Pre-existing foreign schema or a partial install missing even the v1 tables is not
       // proven SQLite corruption. Refuse to overwrite it; an operator can inspect it in place.

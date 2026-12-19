@@ -1,0 +1,57 @@
+/* Knowledge Pod row and message styles (design-system/knowledge-pods.html). */
+
+/* The design system's inline message (design-system/components.css .c-msg): neutral for a calm
+   hint, amber for attention. The level sits on the icon tile and a tinted border only. */
+.cmpMsg {
+  --sev: var(--text-tertiary);
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 13px 15px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control, 8px);
+  background: var(--surface-primary);
+}
+
+.cmpMsg[data-tone="warn"] {
+  --sev: var(--feedback-warning);
+  border-color: color-mix(in oklch, var(--sev, var(--text-tertiary)) 40%, var(--border-default));
+  background: color-mix(in oklch, var(--sev, var(--text-tertiary)) 8%, var(--surface-primary));
+}
+
+.cmpMsgIcon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: color-mix(in oklch, var(--sev, var(--text-tertiary)) 15%, transparent);
+  color: var(--sev, var(--text-tertiary));
+}
+
+.cmpMsgBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.cmpMsgTitle {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cmpMsgText {
+  margin: 2px 0 0;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.cmpMsgActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}

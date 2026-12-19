@@ -23,6 +23,8 @@ import type {
   LocalKnowledgeCapsuleSetListEntry as CapsuleSetListEntryBase,
   LocalKnowledgeCapsuleSetsResponse as CapsuleSetsResponse,
   LocalKnowledgeCapsulesResponse as CapsulesResponse,
+  LocalKnowledgeSourceConfirmation,
+  LocalKnowledgeSourceConfirmationResponse,
   KnowledgePodSummary,
   KnowledgePodSetReadinessReasonCode,
   KnowledgePodModelUseOperation,
@@ -557,16 +559,42 @@ export async function cancelIndexing(
 
 export type ConnectCapsuleSourceScope = KnowledgeSourceScope;
 
+/**
+ * What adding a folder answers: the pod as it is now, or (for a whole top-level folder or one with
+ * very many files) the file count the person confirms before the folder is added.
+ */
+export type SourceConnectResponse =
+  CapsuleDetailResponse | LocalKnowledgeSourceConfirmationResponse;
+
+/** The confirmation a connect or rebind asked for, or undefined once the folder was added. */
+export function sourceConfirmationOf(
+  response: SourceConnectResponse,
+): LocalKnowledgeSourceConfirmation | undefined {
+  return "confirmationRequired" in response ? response.confirmationRequired : undefined;
+}
+
+export interface SourceConnectOptions {
+  /** The person saw the file count of a broad folder and still adds it. */
+  readonly confirmBroadFolder?: boolean;
+}
+
+function confirmationBody(options: SourceConnectOptions | undefined): {
+  readonly confirmBroadFolder?: true;
+} {
+  return options?.confirmBroadFolder === true ? { confirmBroadFolder: true } : {};
+}
+
 export async function connectCapsuleSource(
   capsuleId: KnowledgeCapsuleId,
   scope: ConnectCapsuleSourceScope,
   displayName?: string,
-): Promise<CapsuleDetailResponse> {
-  return fetchJson<CapsuleDetailResponse>(
+  options?: SourceConnectOptions,
+): Promise<SourceConnectResponse> {
+  return fetchJson<SourceConnectResponse>(
     `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}/connection`,
     {
       method: "POST",
-      body: JSON.stringify({ scope, displayName }),
+      body: JSON.stringify({ scope, displayName, ...confirmationBody(options) }),
     },
   );
 }
@@ -592,12 +620,13 @@ export async function rebindCapsuleSourceRoot(
   capsuleId: KnowledgeCapsuleId,
   sourceId: string,
   rootPath: string,
-): Promise<CapsuleDetailResponse> {
-  return fetchJson<CapsuleDetailResponse>(
+  options?: SourceConnectOptions,
+): Promise<SourceConnectResponse> {
+  return fetchJson<SourceConnectResponse>(
     `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}/sources/${encodeURIComponent(sourceId)}/root`,
     {
       method: "PATCH",
-      body: JSON.stringify({ rootPath }),
+      body: JSON.stringify({ rootPath, ...confirmationBody(options) }),
     },
   );
 }

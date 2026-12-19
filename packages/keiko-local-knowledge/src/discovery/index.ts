@@ -19,6 +19,15 @@ export {
 export { walkSource, type WalkYield } from "./walk.js";
 
 export {
+  BROAD_SOURCE_FILE_COUNT,
+  assessSourceBreadth,
+  isBroadSourceLocation,
+  type SourceBreadth,
+  type SourceBreadthOptions,
+  type SourceBreadthReason,
+} from "./source-breadth.js";
+
+export {
   extractDocument,
   type ExtractDocumentDeps,
   type ExtractDocumentParams,

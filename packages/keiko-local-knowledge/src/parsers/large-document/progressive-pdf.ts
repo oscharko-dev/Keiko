@@ -361,6 +361,7 @@ async function extractPdfWindow(
     lastPageNumber: lastPage,
     diagnostics,
     learnedFurniture: [...state.furniture],
+    totalPages: doc.numPages,
   };
   state.windowIndex += 1;
   return window;
@@ -510,13 +511,15 @@ async function* pdfExtractWindows(
   for (let firstPage = resumeFromPage + 1; firstPage <= doc.numPages; firstPage += windowPages) {
     if (options.signal?.aborted === true) return;
     const lastPage = Math.min(firstPage + windowPages - 1, doc.numPages);
+    // Each window gets its own parser deadline: the bound catches a stalled window, never the
+    // total length of a healthy document (owner decision 2026-11-24, work-ending limits).
     yield extractPdfWindow(doc, {
       firstPage,
       lastPage,
       state,
       ctx,
       parserOptions,
-      startedAt,
+      startedAt: options.now(),
       pageLabels,
     });
   }

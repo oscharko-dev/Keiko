@@ -31,6 +31,9 @@ export interface LargeDocumentResourcePolicy {
   readonly maxParserObjects: number;
   readonly maxChunkCount: number;
   readonly maxEmbeddingBatchCount: number;
+  // Longest time one unit of work may run without finishing: a whole standard-path document, or
+  // one page window of a progressive document. It catches a stalled parser; it never ends a
+  // healthy large document that keeps finishing windows (owner decision 2026-11-24).
   readonly maxWallClockMs: number;
   readonly cancellationDeadlineMs: number;
   readonly maxRetryCount: number;
@@ -229,6 +232,9 @@ export interface ExtractionCheckpointRecord {
   // back by reading that window again. Absent when the stored value cannot be read, which makes the
   // checkpoint unusable for a resume, never a run that knows nothing.
   readonly learnedFurniture?: readonly string[] | undefined;
+  // The document's real page count once the progressive parser has opened it. Body-free: a count.
+  // Absent on rows written before it was stored and on strategies that do not know it up front.
+  readonly totalPages?: number | undefined;
   readonly createdAt: number;
   readonly updatedAt: number;
 }
@@ -302,9 +308,13 @@ export function checkpointCompatibility(
 export interface LargeDocumentJobProgress {
   readonly documentId: DocumentId;
   readonly safeDisplayName: string;
+  // The document's size in bytes, when its row is stored. A count.
+  readonly sizeBytes?: number;
   readonly strategy: LargeDocumentExtractionStrategy;
   readonly phase: ExtractionPhase;
   readonly processedPages: number;
+  // The real page count, once known. Absent means "not known yet", never zero pages.
+  readonly totalPages?: number;
   readonly extractedTextBytes: number;
   readonly chunkCount: number;
   readonly embeddedChunkCount: number;

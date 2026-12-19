@@ -46,20 +46,25 @@ large-document path hooks in.
 `LargeDocumentResourcePolicy` (`keiko-contracts`) separates every bounded
 dimension instead of collapsing them into the single parser `maxBytes` constant:
 
-| Dimension                      | Field                            | Default    |
-| ------------------------------ | -------------------------------- | ---------- |
-| Raw file bytes                 | `maxRawFileBytes`                | 1 GiB      |
-| Extracted text bytes           | `maxExtractedTextBytes`          | 256 MiB    |
-| Parser pages / units           | `maxParserUnits`                 | 200,000    |
-| Parser objects                 | `maxParserObjects`               | 25,000,000 |
-| Chunk count                    | `maxChunkCount`                  | 2,000,000  |
-| Embedding batch count          | `maxEmbeddingBatchCount`         | 100,000    |
-| Wall-clock runtime             | `maxWallClockMs`                 | 60 min     |
-| Cancellation deadline          | `cancellationDeadlineMs`         | 15 s       |
-| Retry count                    | `maxRetryCount`                  | 3          |
-| Persisted storage growth       | `maxPersistedStorageGrowthBytes` | 512 MiB    |
-| Large-file preflight threshold | `largeFileThresholdBytes`        | 64 MiB     |
-| Page window size               | `extractionWindowPages`          | 16         |
+| Dimension                                                         | Field                            | Default    |
+| ----------------------------------------------------------------- | -------------------------------- | ---------- |
+| Raw file bytes                                                    | `maxRawFileBytes`                | 1 GiB      |
+| Extracted text bytes                                              | `maxExtractedTextBytes`          | 256 MiB    |
+| Parser pages / units                                              | `maxParserUnits`                 | 200,000    |
+| Parser objects                                                    | `maxParserObjects`               | 25,000,000 |
+| Chunk count                                                       | `maxChunkCount`                  | 2,000,000  |
+| Embedding batch count                                             | `maxEmbeddingBatchCount`         | 100,000    |
+| Stall bound per unit of work                                      | `maxWallClockMs`                 | 60 min     |
+| Cancellation deadline                                             | `cancellationDeadlineMs`         | 15 s       |
+| Retry count (crashes only; a pause or clean shutdown spends none) | `maxRetryCount`                  | 3          |
+| Persisted storage growth                                          | `maxPersistedStorageGrowthBytes` | 512 MiB    |
+| Large-file preflight threshold                                    | `largeFileThresholdBytes`        | 64 MiB     |
+| Page window size                                                  | `extractionWindowPages`          | 16         |
+
+`maxWallClockMs` bounds one unit of work: a whole standard-path document, or one page window of
+a progressive document. A large document that keeps finishing windows runs as long as it needs;
+only a window that makes no progress within the bound stops with partial coverage. A fixed bound
+on the total run would end healthy work (owner decision 2026-11-24, work-ending limits).
 
 The defaults live in `DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY` and are validated
 by `validateLargeDocumentResourcePolicy`, so they are configurable through Local

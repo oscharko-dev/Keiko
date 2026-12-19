@@ -2,10 +2,12 @@
 // safety, corrupted-DB quarantine, migration runner, durability pragmas.
 
 import {
+  copyFileSync,
   existsSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -221,6 +223,61 @@ describe("openKnowledgeStore — restart safety", () => {
     } finally {
       second.close();
     }
+  });
+});
+
+// The server opens the store for every request. quick_check reads the whole file, so running it on
+// every open made each request on a 1 GB store cost about a second and kept Pause waiting a minute.
+describe("openKnowledgeStore — integrity check once per file", () => {
+  function quickChecksDuring(open: () => void): number {
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    try {
+      open();
+      return prepare.mock.calls.filter(([sql]) => /quick_check/iu.test(sql)).length;
+    } finally {
+      prepare.mockRestore();
+    }
+  }
+
+  it("checks a file on its first open in the process and not on the next ones", () => {
+    const dbPath = join(tmp, "capsules.db");
+    expect(
+      quickChecksDuring(() => {
+        openKnowledgeStore({ dbPath }).close();
+      }),
+    ).toBe(1);
+    expect(
+      quickChecksDuring(() => {
+        openKnowledgeStore({ dbPath }).close();
+      }),
+    ).toBe(0);
+    expect(
+      quickChecksDuring(() => {
+        openKnowledgeStore({ dbPath }).close();
+      }),
+    ).toBe(0);
+  });
+
+  it("checks again when another file takes the path's place", () => {
+    const dbPath = join(tmp, "capsules.db");
+    openKnowledgeStore({ dbPath }).close();
+    // A restored copy: same content, a new file.
+    const other = join(tmp, "restored.db");
+    copyFileSync(dbPath, other);
+    rmSync(dbPath);
+    renameSync(other, dbPath);
+    expect(
+      quickChecksDuring(() => {
+        openKnowledgeStore({ dbPath }).close();
+      }),
+    ).toBe(1);
+  });
+
+  it("still quarantines a file that is corrupt on its first open", () => {
+    const dbPath = join(tmp, "capsules.db");
+    writeFileSync(dbPath, "this is not sqlite");
+    openKnowledgeStore({ dbPath }).close();
+    expect(readdirSync(tmp).some((name) => name.startsWith("capsules.db.corrupt."))).toBe(true);
   });
 });
 

@@ -7,32 +7,51 @@
 // logs or diagnostics.
 
 import { ApiError, fetchNativeFileDialogCapability, openNativeFileDialog } from "./api";
-import type { NativeFileDialogRequest } from "./types";
+import type {
+  NativeFileDialogCapability,
+  NativeFileDialogRequest,
+  NativeFileDialogSelection,
+} from "./types";
 
-let cachedSupport: boolean | undefined;
-let pendingSupport: Promise<boolean> | undefined;
+const UNSUPPORTED: NativeFileDialogCapability = { supported: false, modes: [] };
 
-// Whether the BFF host platform can open native dialogs. Success is memoized for the session
-// (platform support cannot change under a running BFF); failures are NOT cached so a transient
-// fetch problem does not permanently hide the Browse buttons.
-export async function nativeFileDialogSupported(): Promise<boolean> {
-  if (cachedSupport !== undefined) return cachedSupport;
-  pendingSupport ??= fetchNativeFileDialogCapability()
+let cachedCapability: NativeFileDialogCapability | undefined;
+let pendingCapability: Promise<NativeFileDialogCapability> | undefined;
+
+// An older server answers without `modes`: it opens exactly the three separate dialogs.
+function normalizedCapability(capability: NativeFileDialogCapability): NativeFileDialogCapability {
+  if (!capability.supported) return UNSUPPORTED;
+  if (Array.isArray(capability.modes)) return capability;
+  return { supported: true, modes: ["open-file", "open-files", "open-directory"] };
+}
+
+// What the BFF host platform can open: whether it has native dialogs at all, and which modes (only
+// macOS lists the combined files-and-folders dialog). Success is memoized for the session (platform
+// support cannot change under a running BFF); failures are NOT cached so a transient fetch problem
+// does not permanently hide the Browse buttons.
+export async function nativeFileDialogCapability(): Promise<NativeFileDialogCapability> {
+  if (cachedCapability !== undefined) return cachedCapability;
+  pendingCapability ??= fetchNativeFileDialogCapability()
     .then((capability) => {
-      cachedSupport = capability.supported;
-      return capability.supported;
+      cachedCapability = normalizedCapability(capability);
+      return cachedCapability;
     })
-    .catch(() => false)
+    .catch(() => UNSUPPORTED)
     .finally(() => {
-      pendingSupport = undefined;
+      pendingCapability = undefined;
     });
-  return pendingSupport;
+  return pendingCapability;
+}
+
+// Whether the BFF host platform can open native dialogs.
+export async function nativeFileDialogSupported(): Promise<boolean> {
+  return (await nativeFileDialogCapability()).supported;
 }
 
 // Test seam: capability caching is module state, so hermetic tests reset it between cases.
 export function resetNativeFileDialogCapabilityCacheForTests(): void {
-  cachedSupport = undefined;
-  pendingSupport = undefined;
+  cachedCapability = undefined;
+  pendingCapability = undefined;
 }
 
 export type NativeDialogPickOutcome =
@@ -47,6 +66,9 @@ export type NativeDialogPickOutcome =
       // an inert `rejectedCount: 0` on every existing fixture -- only `pickWithNativeDialog`
       // itself sets it, always. Absent is exactly equivalent to 0.
       readonly rejectedCount?: number | undefined;
+      // The validated selections with their kind (file or folder), in dialog order. Only the
+      // combined files-and-folders mode mixes kinds; `paths` stays the plain list.
+      readonly selections?: readonly NativeFileDialogSelection[] | undefined;
     }
   | { readonly kind: "cancelled" }
   | { readonly kind: "busy" }
@@ -101,6 +123,7 @@ export async function pickWithNativeDialog(
       kind: "picked",
       paths: response.selections.map((selection) => selection.path),
       rejectedCount: response.rejectedSelectionCount,
+      selections: response.selections,
     };
   } catch (error) {
     if (error instanceof ApiError) {
