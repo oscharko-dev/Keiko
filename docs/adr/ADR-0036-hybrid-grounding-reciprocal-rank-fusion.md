@@ -238,16 +238,25 @@ Each lexical candidate now carries its **coverage**, the share of the query's te
 contains (`lexicalGroupCoverage`, measured on the same index terms the keyword index stores; a
 strict AND match covers every group by construction). The lexical lane is ordered by coverage first,
 and every lexical fusion increment is `lexicalFusionWeight(candidate) * coverage * rrf(rank)`. A
-candidate that covers nothing adds nothing and never enters fusion on its own. Exact-only hits no
-longer carry a length-derived score.
+candidate that covers nothing adds nothing and never enters fusion on its own.
+
+Exact-only hits (an exact term but no keyword score of their own) rank by the share of the
+question they hold only while the term is selective, that is while no more passages hold it than
+the lexical lane carries. A term that more passages hold identifies none of them, as a source name
+in a long question does ("as reported by TechCrunch"); its hits keep the 1.5.18 order (shortest
+first, full weight) and leave the rest of the question to the dense lane. Ordering such hits by
+question share filled the lane with the passages most like the question and pushed the dense
+answer out of the top ranks (#4882: MultiHop inference questions, Hits@10 99.0 % on 1.5.18 against
+97.8 %).
 
 This keeps the principle above: no new constant and no per-deployment weight. Dense and lexical
 lanes still fuse by rank; coverage only states how much of the question a lexical hit actually
 matched, so a weak coincidence cannot outrank a clearly better semantic hit, while a passage matching
 the whole question keeps full weight. Regression tests: `scoped-vector-search.test.ts` ("keeps a
 keyword-only passage that shares one word of a long question behind the best semantic hit", "orders
-exact-term passages by the share of the question they contain, not by their length") and the seeded
-property test `lexical-normalization.property.test.ts`.
+exact-term passages by the share of the question they contain, not by their length", "keeps the
+dense answer in the top ranks when the question's exact term is held by more passages than the
+keyword lane carries") and the seeded property test `lexical-normalization.property.test.ts`.
 
 ## Amendment (2026-12-17): one central embedding model, no cross-space pod fusion
 

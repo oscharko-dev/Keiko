@@ -881,6 +881,9 @@ interface LexicalCandidate {
   // saturates, so it orders passages of equal coverage by how much of the question each holds,
   // never by their chunk id (#4882).
   readonly heldShare: number;
+  // Whether the passage holds any of the question's words. Decides whether a strict pass found
+  // evidence or the OR recall fallback must run, independently of how the passage ranks.
+  readonly holdsQuestion: boolean;
   // True when THIS candidate came from the OR recall fallback rather than a strict AND/exact
   // match. Set once per collection pass (see `collectLexicalCandidates`) and carried on the
   // candidate itself — NOT derived from the merged multi-leg `LexicalCollection.usedOrFallback`
@@ -1226,10 +1229,43 @@ function readFtsCandidatesForCapsule(
     capsuleId: row.capsule_id as KnowledgeCapsuleId,
     bm25Score: row.bm25_score,
     lexicalPriority: 0,
-    ...coverageOf(row.exact_text),
+    ...keywordCoverage(row.exact_text, coverageOf),
     // Overwritten by `collectLexicalCandidatesPass` with the actual per-pass fallback status.
     viaOrFallback: false,
   }));
+}
+
+type LexicalCoverage = Pick<LexicalCandidate, "coverage" | "heldShare" | "holdsQuestion">;
+type LexicalRanking = LexicalCoverage & Pick<LexicalCandidate, "bm25Score">;
+
+function keywordCoverage(text: string, coverageOf: CoverageOf): LexicalCoverage {
+  const match = coverageOf(text);
+  return { ...match, holdsQuestion: match.coverage > 0 };
+}
+
+/**
+ * An exact term that only a few passages hold identifies them: they rank by the share of the
+ * question they hold, after every keyword match of the same coverage, never by length (#4781,
+ * #4798).
+ */
+function selectiveExactRanking(text: string, coverageOf: CoverageOf): LexicalRanking {
+  return { bm25Score: 0, ...keywordCoverage(text, coverageOf) };
+}
+
+/**
+ * An exact term that more passages hold than the keyword lane can carry identifies none of them,
+ * as a source name in a long question does ("as reported by TechCrunch"). Ordering its hits by the
+ * share of the question they hold filled the lane with the passages most like the question and
+ * pushed the dense lane's answer out of the top ranks (#4882). Such hits rank as in 1.5.18:
+ * shortest first, with full weight, and leave the rest of the question to the dense lane.
+ */
+function unselectiveExactRanking(text: string, coverageOf: CoverageOf): LexicalRanking {
+  return {
+    bm25Score: text.length / 1_000_000,
+    coverage: 1,
+    heldShare: 1,
+    holdsQuestion: coverageOf(text).coverage > 0,
+  };
 }
 
 function exactLexicalSql(
@@ -1319,23 +1355,19 @@ function readExactLexicalCandidatesForCapsule(
       ...chunkParams(chunkFilter),
       ...exactParams,
     }) as unknown as readonly ExactLexicalIndexCandidateRow[];
-  return rows
-    .map((row): LexicalCandidate | undefined => {
-      const matchCount = boundaryExactMatchCount(row.exact_text, exactTerms);
-      if (matchCount === 0) return undefined;
-      return {
-        chunkId: row.chunk_id,
-        capsuleId: row.capsule_id as KnowledgeCapsuleId,
-        // No keyword score of its own: an exact-only hit ranks after every keyword match of the
-        // same coverage and priority, never by the length of its text (#4781).
-        bm25Score: 0,
-        lexicalPriority: matchCount,
-        ...coverageOf(row.exact_text),
-        // Overwritten by `collectLexicalCandidatesPass` with the actual per-pass fallback status.
-        viaOrFallback: false,
-      };
-    })
-    .filter((candidate): candidate is LexicalCandidate => candidate !== undefined)
+  const held = rows
+    .map((row) => ({ row, matchCount: boundaryExactMatchCount(row.exact_text, exactTerms) }))
+    .filter(({ matchCount }) => matchCount > 0);
+  const rank = held.length > limit ? unselectiveExactRanking : selectiveExactRanking;
+  return held
+    .map(({ row, matchCount }): LexicalCandidate => ({
+      chunkId: row.chunk_id,
+      capsuleId: row.capsule_id as KnowledgeCapsuleId,
+      ...rank(row.exact_text, coverageOf),
+      lexicalPriority: matchCount,
+      // Overwritten by `collectLexicalCandidatesPass` with the actual per-pass fallback status.
+      viaOrFallback: false,
+    }))
     .sort(lexicalCandidateAsc)
     .slice(0, limit);
 }
@@ -1430,6 +1462,7 @@ function mergeExactLexicalCandidates(
             bm25Score: existing.bm25Score,
             coverage: Math.max(candidate.coverage, existing.coverage),
             heldShare: Math.max(candidate.heldShare, existing.heldShare),
+            holdsQuestion: candidate.holdsQuestion || existing.holdsQuestion,
           };
     if (existing === undefined || lexicalCandidateAsc(promoted, existing) < 0) {
       byKey.set(key, promoted);
@@ -1562,7 +1595,7 @@ function collectLexicalCandidates(
   // because a co-selected sealed/denied sibling is also present.
   // A row that covers none of the question never enters fusion, so only covering rows count as
   // found: an exact phrase of stop words alone must not suppress the recovery below.
-  if (strict.queryError || strict.candidates.some((candidate) => candidate.coverage > 0))
+  if (strict.queryError || strict.candidates.some((candidate) => candidate.holdsQuestion))
     return strict;
   const fallbackQuery = buildFtsOrFallbackQuery(profile);
   if (fallbackQuery === undefined) return strict;
@@ -1658,8 +1691,9 @@ function lexicalCandidateAsc(a: LexicalCandidate, b: LexicalCandidate): number {
   // one. Which copy of one chunk several legs found keeps its credit is `preferredCopy`'s rule.
   if (a.viaOrFallback !== b.viaOrFallback) return a.viaOrFallback ? 1 : -1;
   if (a.bm25Score !== b.bm25Score) return a.bm25Score - b.bm25Score;
-  // Exact-term hits have no keyword score: the share of the question they hold orders them, and
-  // the chunk id only keeps truly equal passages deterministic (#4882).
+  // Selective exact-term hits have no keyword score: the share of the question they hold orders
+  // them (unselective ones carry a length score instead), and the chunk id only keeps truly equal
+  // passages deterministic (#4882).
   const held = b.heldShare - a.heldShare;
   if (held !== 0) return held;
   return a.chunkId.localeCompare(b.chunkId);

@@ -2799,6 +2799,89 @@ describe("searchVectorsForScope — citation fields", () => {
     expect(outcome.references[0]?.citation.documentId).toBe("doc-z");
   });
 
+  // #4882: a source name in a long question ("as reported by TechCrunch") is an exact term that
+  // more passages hold than the keyword lane can carry. Ordering its hits by the share of the
+  // question they held filled the lane with the passages most like the question, and their
+  // combined dense and keyword credit pushed the dense lane's answer, which never names the
+  // source, out of the top ranks (MultiHop inference questions, 1.5.18 99.0 % vs 97.8 %).
+  it("keeps the dense answer in the top ranks when the question's exact term is held by more passages than the keyword lane carries", async () => {
+    const { store } = getFixture();
+    const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
+    const pod = { capsuleId: "cap-source-name", sourceId: "src-source-name" };
+    const seed = async (documentId: string, text: string, index: number): Promise<string> => {
+      const seeded = await seedCapsuleWithVectors(store, {
+        ...pod,
+        documentId,
+        text,
+        skipCapsule: index > 0,
+        skipSource: index > 0,
+        unitId: `unit-${documentId}`,
+        contentHash: index.toString(16).padStart(64, "0"),
+        chunkingOptions: flat,
+      });
+      const chunk = seeded.chunkIds[0];
+      if (chunk === undefined) throw new Error("expected a seeded chunk");
+      return chunk;
+    };
+    const answer = await seed(
+      "doc-answer",
+      "Google faces a class action over search deals that siphon publisher revenue.",
+      0,
+    );
+    const lookalikes: string[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      lookalikes.push(
+        await seed(
+          `doc-lookalike-${String(i)}`,
+          `TechCrunch reports that the company was sued by news publishers over search engine deals, anticompetitive conduct and lost revenue, part ${String(i)} of the coverage.`,
+          i + 1,
+        ),
+      );
+    }
+    const mentions: string[] = [];
+    for (let i = 0; i < 50; i += 1) {
+      mentions.push(await seed(`doc-mention-${String(i)}`, `TechCrunch note ${String(i)}.`, i + 4));
+    }
+    const fillers: string[] = [];
+    for (let i = 0; i < 40; i += 1) {
+      fillers.push(
+        await seed(`doc-filler-${String(i)}`, `Unrelated filler passage ${String(i)}.`, i + 54),
+      );
+    }
+    const capsuleId = pod.capsuleId as KnowledgeCapsuleId;
+    setChunkVector(store, capsuleId, answer, vectorBlob(1, 0));
+    lookalikes.forEach((chunk, i) => {
+      const x = 0.99 - i * 0.01;
+      setChunkVector(store, capsuleId, chunk, vectorBlob(x, Math.sqrt(1 - x * x)));
+    });
+    fillers.forEach((chunk, i) => {
+      const x = 0.6 - i * 0.005;
+      setChunkVector(store, capsuleId, chunk, vectorBlob(x, Math.sqrt(1 - x * x)));
+    });
+    mentions.forEach((chunk) => {
+      setChunkVector(store, capsuleId, chunk, vectorBlob(-1, 0));
+    });
+    const adapter = scriptedAdapter({
+      responder: (request): OpenAIEmbeddingOutcome =>
+        fixedQueryVectorOutcome(request, new Float32Array(vectorBlob(1, 0).buffer)),
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      adapter,
+      { capsuleIds: [capsuleId] },
+      "Which company, as reported by TechCrunch, was sued by news publishers over search engine deals and anticompetitive conduct that cost them revenue?",
+      { topK: 3 },
+    );
+
+    expect(outcome.diagnostics.strategy).toBe("exact");
+    // The 53 passages holding "TechCrunch" overflow the keyword lane, or the test proves nothing.
+    expect(outcome.diagnostics.lexicalCandidateBudget).toBeLessThan(53);
+    expect(outcome.references.map((reference) => reference.citation.documentId)).toContain(
+      "doc-answer",
+    );
+  });
+
   it("does not discount a strict lexical match when a different chained-question leg needed the OR fallback", async () => {
     const { store } = getFixture();
     // Leg 1 ("ADR-0036 reciprocal rank fusion") strict-AND matches this document cleanly — no
