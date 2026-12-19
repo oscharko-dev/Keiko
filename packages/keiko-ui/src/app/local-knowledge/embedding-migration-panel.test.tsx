@@ -288,7 +288,7 @@ describe("EmbeddingMigrationPanel", () => {
     );
   });
 
-  it("keeps a pod left behind after the change reachable: re-index or delete it", async () => {
+  it("names pods indexed with another model and re-indexes them with one click on Start", async () => {
     fetchMock.mockResolvedValue({
       ...NEEDED,
       active: { modelId: "qwen3-embedding-8b" },
@@ -302,11 +302,14 @@ describe("EmbeddingMigrationPanel", () => {
     );
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Re-index or delete these pods" }));
+    expect(screen.getByText(/indexed with another embedding model/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Re-index these pods" }));
     expect(screen.queryByRole("group", { name: "Alpha · 3 documents" })).toBeNull();
     const beta = screen.getByRole("group", { name: "Beta · 2 documents" });
     expect(within(beta).queryByRole("radio", { name: "Leave as is" })).toBeNull();
-    await user.click(within(beta).getByRole("radio", { name: "Re-index now" }));
+    // Re-index is preselected, delete is not: Start needs no further choice.
+    expect(within(beta).getByRole("radio", { name: "Re-index now" })).toBeChecked();
+    expect(within(beta).getByRole("radio", { name: "Delete" })).not.toBeChecked();
     await user.click(screen.getByRole("button", { name: "Start re-indexing" }));
 
     await waitFor(() =>

@@ -705,10 +705,10 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.failedSummaryUnconfigured":
     "Bei {failed} von {total} Knowledge Pods ist die Neu-Indexierung mit {to} fehlgeschlagen. Der Wechsel ist abgeschlossen, sobald jeder Pod fertig, gelöscht oder unverändert gelassen ist.",
   "localKnowledge.migration.repair":
-    "Diese Knowledge Pods wurden bei einem früheren Wechsel unverändert gelassen und antworten erst wieder, wenn sie mit {to} neu indexiert sind: {names}.",
+    "Diese Knowledge Pods wurden mit einem anderen Embedding-Modell indexiert und antworten erst wieder, wenn sie mit {to} neu indexiert sind: {names}.",
   "localKnowledge.migration.choose": "Für jeden Pod entscheiden",
   "localKnowledge.migration.retry": "Erneut versuchen",
-  "localKnowledge.migration.repairAction": "Diese Pods neu indexieren oder löschen",
+  "localKnowledge.migration.repairAction": "Diese Pods neu indexieren",
   "localKnowledge.migration.running":
     "Die Knowledge Pods werden mit {to} neu indexiert. Bis jeder gewählte Pod fertig ist, antworten alle Pods weiter mit {from}. Danach antworten neu indexierte Pods mit {to}, und unverändert gelassene Pods antworten erst nach einer Neu-Indexierung wieder.",
   "localKnowledge.migration.runningUnconfigured":

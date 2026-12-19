@@ -485,8 +485,8 @@ everywhere. Pods left as they are keep their old index, refuse questions with th
 after the cutover, and move to the new model with their own full re-index. A pod that changes
 during its re-embed is re-embedded again (up to three rounds, then it fails with
 `changed-during-migration`); a pod deleted meanwhile leaves the change without ending it; a pod
-created meanwhile joins it. Stopping the change, or a failure, drops the shadow work and leaves
-the old model and every old index in service. A second start while one runs is refused.
+created meanwhile joins it. Stopping the change drops the shadow work; a failed or interrupted
+run keeps it so that Retry resumes. Either way the old model and every old index stay in service. A second start while one runs is refused.
 
 Changing only the reranker needs no re-index and applies to every pod at once.
 

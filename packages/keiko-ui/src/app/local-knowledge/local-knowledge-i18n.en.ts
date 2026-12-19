@@ -691,10 +691,10 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.failedSummaryUnconfigured":
     "Re-indexing with {to} failed for {failed} of {total} Knowledge Pods. The change completes once every pod is ready, deleted or left as it is.",
   "localKnowledge.migration.repair":
-    "These Knowledge Pods were left as they were in an earlier change and do not answer until they are re-indexed with {to}: {names}.",
+    "These Knowledge Pods were indexed with another embedding model and do not answer until they are re-indexed with {to}: {names}.",
   "localKnowledge.migration.choose": "Choose what happens to each pod",
   "localKnowledge.migration.retry": "Retry",
-  "localKnowledge.migration.repairAction": "Re-index or delete these pods",
+  "localKnowledge.migration.repairAction": "Re-index these pods",
   "localKnowledge.migration.running":
     "Re-indexing Knowledge Pods with {to}. Until every chosen pod is ready, all pods keep answering with {from}. Then re-indexed pods answer with {to}, and pods left as they are stop answering until they are re-indexed.",
   "localKnowledge.migration.runningUnconfigured":

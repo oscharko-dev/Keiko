@@ -56,7 +56,7 @@ const CHOICE_KEYS: Readonly<Record<EmbeddingMigrationRequestChoice, LocalKnowled
 type Choices = Readonly<Record<string, EmbeddingMigrationRequestChoice>>;
 type Step = "confirm" | "choose";
 // "change": the configured model differs from the active one. "repair": the model is current, but
-// pods left as they were in an earlier change still need a re-index.
+// pods indexed with another model (left in an earlier change, or from before the upgrade) still need a re-index.
 type Mode = "change" | "repair";
 
 function reindexRequiredPods(
@@ -797,14 +797,22 @@ function useDialogFocus(
 }
 
 // A retry starts from the choices of the run that settled: a failed or finished pod keeps
-// "re-index", a pod left as it is keeps "leave". The person can still change any of them.
-function previousChoices(pods: readonly EmbeddingMigrationPodStatus[]): Choices {
+// "re-index", a pod left as it is keeps "leave". A repair starts with "re-index" for every pod
+// that does not answer, so re-indexing them is one click on Start; deleting is never preselected.
+// The person can still change any of them.
+function initialChoices(pods: readonly EmbeddingMigrationPodStatus[], mode: Mode): Choices {
   return Object.fromEntries(
-    pods.flatMap((pod) => (pod.choice === undefined ? [] : [[pod.capsuleId, pod.choice]])),
+    pods.flatMap((pod) => {
+      if (pod.choice !== undefined) return [[pod.capsuleId, pod.choice]];
+      return mode === "repair" && pod.reindexRequired === true ? [[pod.capsuleId, "reindex"]] : [];
+    }),
   );
 }
 
-function useDialogChoices(pods: readonly EmbeddingMigrationPodStatus[]): {
+function useDialogChoices(
+  pods: readonly EmbeddingMigrationPodStatus[],
+  mode: Mode,
+): {
   readonly choices: Choices;
   readonly setChoices: (next: Choices) => void;
   readonly toDelete: ReturnType<typeof podsToDelete>;
@@ -812,7 +820,7 @@ function useDialogChoices(pods: readonly EmbeddingMigrationPodStatus[]): {
   readonly acknowledge: (value: boolean) => void;
   readonly startEnabled: boolean;
 } {
-  const [choices, setChoices] = useState<Choices>(() => previousChoices(pods));
+  const [choices, setChoices] = useState<Choices>(() => initialChoices(pods, mode));
   const [acknowledgedKey, setAcknowledgedKey] = useState<string | null>(null);
   const toDelete = podsToDelete(pods, choices);
   const acknowledged = acknowledgedKey === toDelete.key;
@@ -884,7 +892,7 @@ function MigrationDialog(props: DialogProps): ReactNode {
   const [step, setStep] = useState<Step>(initialStep);
   const pods = podsToDecide(status, mode);
   const { choices, setChoices, toDelete, acknowledged, acknowledge, startEnabled } =
-    useDialogChoices(pods);
+    useDialogChoices(pods, mode);
   const { starting, error, start } = useStartMigration(props, choices);
   const cancel = useGuardedCancel(starting, props.onCancel);
   useDialogFocus(dialogRef, cancelRef, cancel);
