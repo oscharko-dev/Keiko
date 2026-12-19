@@ -128,6 +128,10 @@ export interface VerificationDeps {
   readonly dependencyInstallTarget?: DependencyBootstrapDeps["dependencyInstallTarget"];
   readonly resolveDependencyInstallTarget?: DependencyBootstrapDeps["resolveDependencyInstallTarget"];
   readonly sharedHostPlatform?: DependencyBootstrapDeps["sharedHostPlatform"];
+  // ADR-0043 D22 (#4878): the governed steps run on this host itself (Seatbelt), against the
+  // person's own tree that the run's shell uses too. Their install is then the host tree's install,
+  // under the host-shell rules: for this host as it is, leaving a tree Keiko did not install alone.
+  readonly stepsShareHostTree?: boolean | undefined;
   // The bounded, redacted output of a step that did not pass (and of a failed dependency
   // bootstrap), handed over as it happens and never written into the report: the report is
   // persisted as body-free evidence, while the caller may forward the excerpt to the actor that
@@ -933,12 +937,16 @@ function hostShellConsumes(plan: VerificationPlan, deps: VerificationDeps): bool
 
 // Who the bootstrap installs for, or undefined when it installs for nobody (#4519, #4522): the
 // governed steps when one of them can run on this host, else the native runtime's shell where
-// `hostShellConsumes` says so; otherwise nothing is installed for a step that cannot run.
+// `hostShellConsumes` says so; otherwise nothing is installed for a step that cannot run. Steps
+// that run on this host itself share the host's tree with that shell, so they install as the shell
+// does (ADR-0043 D22, #4878).
 function bootstrapConsumer(
   plan: VerificationPlan,
   deps: VerificationDeps,
 ): VerificationDependencyConsumer | undefined {
-  if (someStepCanRun(plan, deps)) return "verification-steps";
+  if (someStepCanRun(plan, deps)) {
+    return deps.stepsShareHostTree === true ? "host-shell" : "verification-steps";
+  }
   return hostShellConsumes(plan, deps) ? "host-shell" : undefined;
 }
 
@@ -1064,9 +1072,14 @@ function forHostShell(outcome: DependencyBootstrapOutcome): boolean {
 
 // A bootstrap for the steps that did not succeed leaves them without their dependencies. One for the
 // run's own shell leaves the steps as they are (#4522): none of them can run here, and the report
-// keeps why, while the summary names the install the shell lacks.
-function stepsLackDependencies(outcome: DependencyBootstrapOutcome): boolean {
-  return !dependenciesReady(outcome) && !forHostShell(outcome);
+// keeps why, while the summary names the install the shell lacks. Steps that share the host's tree
+// (#4878) lack what that tree lacks.
+function stepsLackDependencies(
+  outcome: DependencyBootstrapOutcome,
+  deps: Pick<VerificationDeps, "stepsShareHostTree">,
+): boolean {
+  if (dependenciesReady(outcome)) return false;
+  return deps.stepsShareHostTree === true || !forHostShell(outcome);
 }
 
 // Every planned step, unexecuted, when the bootstrap left the workspace without its dependencies.
@@ -1270,7 +1283,7 @@ export async function runVerification(
     (deps.dependencyBootstrap ?? "off") === "auto"
       ? await bootstrapDependencies(plan, deps, baseSpawn)
       : undefined;
-  if (bootstrap !== undefined && stepsLackDependencies(bootstrap)) {
+  if (bootstrap !== undefined && stepsLackDependencies(bootstrap, deps)) {
     const results = dependenciesUnavailableResults(plan, bootstrap);
     return finishReport(workspaceRoot, results, false, startedAtMs, now, bootstrap.summary);
   }

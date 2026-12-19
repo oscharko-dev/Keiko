@@ -276,8 +276,9 @@ const EDITOR_VERIFICATION_DEPENDENCIES_OPERATION = defineActivityLogOperation({
       required: false,
       values: VERIFICATION_DEPENDENCY_REFUSAL_REASONS,
     },
-    // Who the tree was installed for (#4522): `host-shell` is the native runtime's own shell on this
-    // host. Absent is the governed verifier's own steps, as on every line before it.
+    // Who the tree was installed for (#4522): `host-shell` is the host's own tree, which the native
+    // runtime's shell and Seatbelt steps share (#4878). Absent is the governed verifier's own steps
+    // in their execution root, as on every line before it.
     consumer: {
       type: "string",
       dataClass: "closed-enum",

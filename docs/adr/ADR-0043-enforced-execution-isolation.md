@@ -727,7 +727,9 @@ for it and the steps are reported as isolation unavailable, never as missing dep
 reads the workspace's `package.json`; when it declares dependencies and npm's own hidden lockfile
 (`node_modules/.package-lock.json`) is absent or older than the manifest or a lockfile, or Keiko
 has not recorded a completed install for that tree, it runs
-the fixed base command `npm install --ignore-scripts --no-audit --no-fund --no-progress --loglevel=error`
+the fixed base command
+`npm install --ignore-scripts --no-save --no-audit --no-fund --no-progress --loglevel=error` (`--no-save`
+for every consumer since D22)
 with the server-owned target flags described below, through the same keiko-tools command boundary
 as every step (`DEPENDENCY_INSTALL_COMMAND_RULES`: `npm install` and nothing else, no leading flags, `-c`/`--call` denied), under
 `DEPENDENCY_INSTALL_LIMITS` (20 minutes wall time since the 2026-11-24 owner decision, 1 MiB output) and with **host network**. This is the
@@ -807,7 +809,10 @@ orchestrator installs for that shell instead (`consumer: "host-shell"` on the su
 install. Windows enables this consumer with its own proof (#4496); until then a Windows native run
 keeps the plan above. The steps are still refused for isolation and the report keeps
 that refusal; the shell then runs the project's own check, which the native policy reads as the
-run's evidence (ADR-0137). This install:
+run's evidence (ADR-0137). Since D22 (#4878) a Mac without a container runtime runs its steps under
+Seatbelt, so this paragraph's "no step can run" holds only where Seatbelt's descendant owner is
+missing; Seatbelt steps share the host's tree with the shell and install it under the same
+`host-shell` rules below. This install:
 
 - installs for the host as it is: no target probe, no target flags and no foreign-target check, since
   the tree is for the host itself, and its receipt is bound to the host identity;
@@ -1630,6 +1635,23 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   the step settles against an unconfined positive control. The macOS native-boundary lane runs the
   functional Coding Workbench journeys whose verification must pass on a runner without a container
   runtime; before D22 they were excluded there because that runner refused every check.
+- **Docker installed, not running.** A Docker whose engine does not answer is no backend (#4519).
+  The run then goes to the backend the host has without it, Seatbelt with its descendant owner on
+  macOS as on Windows its supervisor's step backend, instead of being refused; a host with no
+  other enforcing backend stays refused for that Docker. The steps run with exactly the backends
+  the probe planned with, so the unserved Docker never takes them back.
+- **The person's tree.** Seatbelt steps run on this host, against the person's own `node_modules`,
+  which the run's shell uses too. Their D17 install is that tree's install, under the host-shell
+  rules of #4522 (consumer `host-shell`): for this host as it is, without a target probe, leaving a
+  finished tree Keiko did not install alone, and refusing what such an install cannot give. A
+  refused or failed install skips the steps as dependencies unavailable. These rules are stricter
+  than a container's: a project that needs install scripts, or a Yarn or pnpm root without its
+  tree, is refused here where a container step would install it, and a finished tree Keiko did not
+  install (even one built for another platform) is used as it is. Every governed install, for
+  any consumer, passes `--no-save`: npm writes neither `package.json` nor a lockfile, and only the
+  tree under `node_modules` changes. A step that runs package scripts still needs the person's
+  script trust (ADR-0147) outside Full access; the run waits for that grant as for any governed
+  check.
 - **Scope.** D9's file, network, signal and process-info restrictions are unchanged. On Windows
   the same class is closed by D20's governed-command amendment (#4878).
 

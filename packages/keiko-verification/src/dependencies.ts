@@ -77,9 +77,14 @@ export const DEPENDENCY_INSTALL_COMMAND_RULES: readonly CommandRule[] = Object.f
   },
 ]);
 
+// Every governed install passes `--no-save` (#4522, #4878): npm then writes neither package.json nor
+// a lockfile (a project without one does not gain one), so the person's own files stay as they are
+// and only the tree under `node_modules` changes. That holds for every consumer, because the
+// governed steps install into the person's folder too (Seatbelt on macOS, a container or bubblewrap elsewhere).
 export const DEPENDENCY_INSTALL_ARGS: readonly string[] = Object.freeze([
   "install",
   "--ignore-scripts",
+  "--no-save",
   "--no-audit",
   "--no-fund",
   "--no-progress",
@@ -543,22 +548,10 @@ function effectiveTargetIdentity(target: DependencyInstallTarget | undefined): s
   );
 }
 
-// An install for the run's own shell (#4522) also passes `--no-save`: npm then writes neither
-// package.json nor a lockfile (a project without one does not gain one), so the person's own files
-// stay as they are and only the tree under `node_modules` changes.
-export const DEPENDENCY_HOST_SHELL_ARGS: readonly string[] = Object.freeze([
-  ...DEPENDENCY_INSTALL_ARGS,
-  "--no-save",
-]);
-
-function dependencyInstallArgs(
-  target: DependencyInstallTarget | undefined,
-  consumer: VerificationDependencyConsumer | undefined,
-): readonly string[] {
-  const base = consumer === "host-shell" ? DEPENDENCY_HOST_SHELL_ARGS : DEPENDENCY_INSTALL_ARGS;
-  if (target === undefined) return base;
+function dependencyInstallArgs(target: DependencyInstallTarget | undefined): readonly string[] {
+  if (target === undefined) return DEPENDENCY_INSTALL_ARGS;
   return [
-    ...base,
+    ...DEPENDENCY_INSTALL_ARGS,
     `--os=${target.os}`,
     `--cpu=${target.cpu}`,
     ...(target.libc === "none" ? [] : [`--libc=${target.libc}`]),
@@ -1276,7 +1269,7 @@ async function installBehindProxy(
     const result = await runCommand(
       {
         command: "npm",
-        args: dependencyInstallArgs(deps.dependencyInstallTarget, deps.consumer),
+        args: dependencyInstallArgs(deps.dependencyInstallTarget),
         cwd: undefined,
         timeoutMs: DEPENDENCY_INSTALL_LIMITS.wallTimeMs,
         signal: deps.signal ?? new AbortController().signal,

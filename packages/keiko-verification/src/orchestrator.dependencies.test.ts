@@ -21,7 +21,7 @@ import {
   scriptChildClose,
 } from "./_support.js";
 import { isVerificationReport } from "@oscharko-dev/keiko-contracts/runtime/verification";
-import { DEPENDENCY_APPROVED_REGISTRY, DEPENDENCY_HOST_SHELL_ARGS } from "./dependencies.js";
+import { DEPENDENCY_APPROVED_REGISTRY, DEPENDENCY_INSTALL_ARGS } from "./dependencies.js";
 
 const roots: string[] = [];
 
@@ -550,7 +550,7 @@ describe("runVerification — install for the run's own shell (#4522)", () => {
 
     expect(probes).toBe(0);
     expect(spawn.calls()).toHaveLength(1);
-    expect(spawn.calls()[0]?.args).toEqual([...DEPENDENCY_HOST_SHELL_ARGS]);
+    expect(spawn.calls()[0]?.args).toEqual([...DEPENDENCY_INSTALL_ARGS]);
     expect(report.dependencies).toMatchObject({ state: "installed", consumer: "host-shell" });
     expect(report.results).toHaveLength(1);
     expectIsolationDenied(report.results[0]);
@@ -785,6 +785,114 @@ describe("runVerification — install for the run's own shell (#4522)", () => {
     );
     expect(spawn.calls()).toEqual([]);
     expect(report.dependencies?.refusalReason).toBe("install-target-foreign");
+    expect(report.dependencies?.consumer).toBeUndefined();
+  });
+});
+
+// #4878 (ADR-0043 D22): on a Mac without a container runtime the governed steps run under Seatbelt
+// on this host, against the person's own tree, the one the run's shell uses too. Their install is
+// that tree's install: for this host as it is (no probe of a step target), `--no-save`, and a tree
+// Keiko did not install is left alone, exactly as for the shell.
+describe("runVerification — steps that share the host's tree (#4878)", () => {
+  const HOST_STEPS: Partial<VerificationDeps> = {
+    dependencyBootstrap: "auto",
+    networkEnforcement: "enforce-or-fail-closed",
+    enforcedNetworkAvailable: true,
+    stepsShareHostTree: true,
+  };
+
+  it("installs as the host's tree, without a target probe, and then runs the step", async () => {
+    const workspace = makeDependencyWorkspace({ test: "vitest run" });
+    const spawn = sequencedSpawn([{ stdout: "added 1 package\n", exitCode: 0 }, { exitCode: 0 }]);
+    const npm: SpawnFn = (command, args, options) => {
+      if (args[0] === "install") writeInstalledTree(workspace.root);
+      return spawn.fn(command, args, options);
+    };
+    let probes = 0;
+    const report = await runVerification(
+      dependencyTestPlan(workspace),
+      testDeps(workspace, npm, {
+        ...HOST_STEPS,
+        resolveDependencyInstallTarget: () => {
+          probes += 1;
+          return Promise.resolve(TARGET_RUNTIME);
+        },
+      }),
+    );
+
+    expect(probes).toBe(0);
+    expect(spawn.calls()[0]?.args).toEqual([...DEPENDENCY_INSTALL_ARGS]);
+    expect(report.dependencies).toMatchObject({ state: "installed", consumer: "host-shell" });
+    expect(report.results[0]?.status).toBe("passed");
+  });
+
+  it("leaves a finished tree Keiko did not install alone, and still runs the step", async () => {
+    const workspace = makeDependencyWorkspace({ test: "vitest run" });
+    writeInstalledTree(workspace.root);
+    const spawn = sequencedSpawn([{ exitCode: 0 }]);
+    const report = await runVerification(
+      dependencyTestPlan(workspace),
+      testDeps(workspace, spawn.fn, HOST_STEPS),
+    );
+
+    expect(spawn.calls()).toHaveLength(1);
+    expect(spawn.calls()[0]?.args).not.toContain("install");
+    expect(report.dependencies).toMatchObject({ state: "none", consumer: "host-shell" });
+    expect(report.results[0]?.status).toBe("passed");
+  });
+
+  it("runs no step on a tree whose install Keiko refused", async () => {
+    const workspace = makeDependencyWorkspace({ test: "vitest run" });
+    writeFileSync(
+      join(workspace.root, "package-lock.json"),
+      JSON.stringify({
+        name: "demo",
+        lockfileVersion: 3,
+        packages: {
+          "": { name: "demo", dependencies: { "left-pad": "1.1.0" } },
+          "node_modules/left-pad": {
+            version: "1.1.0",
+            resolved: `${DEPENDENCY_APPROVED_REGISTRY}left-pad/-/left-pad-1.1.0.tgz`,
+            integrity: `sha512-${"A".repeat(86)}==`,
+          },
+        },
+      }),
+      "utf8",
+    );
+    const spawn = sequencedSpawn([]);
+    const report = await runVerification(
+      dependencyTestPlan(workspace),
+      testDeps(workspace, spawn.fn, HOST_STEPS),
+    );
+
+    expect(spawn.calls()).toEqual([]);
+    expect(report.dependencies).toMatchObject({
+      state: "refused",
+      refusalReason: "lockfile-mismatch",
+      consumer: "host-shell",
+    });
+    expect(report.results[0]?.status).toBe("skipped");
+    expect(report.overallStatus).not.toBe("passed");
+  });
+
+  it("keeps installing for the steps' own target where they do not share the host's tree", async () => {
+    const workspace = makeDependencyWorkspace({ test: "vitest run" });
+    const spawn = sequencedSpawn([{ exitCode: 0 }, { exitCode: 0 }]);
+    const npm: SpawnFn = (command, args, options) => {
+      if (args[0] === "install") writeInstalledTree(workspace.root);
+      return spawn.fn(command, args, options);
+    };
+    const report = await runVerification(
+      dependencyTestPlan(workspace),
+      testDeps(workspace, npm, {
+        ...HOST_STEPS,
+        stepsShareHostTree: false,
+        dependencyInstallTarget: TARGET_RUNTIME,
+      }),
+    );
+
+    expect(spawn.calls()[0]?.args).toContain("--os=linux");
+    expect(report.dependencies?.state).toBe("installed");
     expect(report.dependencies?.consumer).toBeUndefined();
   });
 });

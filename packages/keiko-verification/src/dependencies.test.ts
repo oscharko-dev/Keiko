@@ -22,7 +22,6 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/verification";
 import {
   DEPENDENCY_APPROVED_REGISTRY,
-  DEPENDENCY_HOST_SHELL_ARGS,
   DEPENDENCY_INSTALL_ARGS,
   planDependencyBootstrap,
   runDependencyBootstrap,
@@ -1739,10 +1738,14 @@ describe("dependency bootstrap for the run's own shell", () => {
     );
     expect(result.summary).toMatchObject({ state: "installed", consumer: "host-shell" });
     expect(isVerificationDependencySummary(result.summary)).toBe(true);
-    expect(rec.calls()[0]?.args).toEqual([...DEPENDENCY_HOST_SHELL_ARGS]);
+    expect(rec.calls()[0]?.args).toEqual([...DEPENDENCY_INSTALL_ARGS]);
+    expect(rec.calls()[0]?.args).toContain("--no-save");
   });
 
-  it("keeps the governed steps' install and report unchanged", async () => {
+  // #4878: the governed steps install into the person's own folder as well (Seatbelt on macOS, the
+  // Windows step copy, bubblewrap on Linux), so their install leaves package.json and the lockfile
+  // exactly as the person had them, like the shell's.
+  it("installs for the governed steps with --no-save too, and keeps their report", async () => {
     const root = installedTargetFixture();
     const rec = recordingSpawn();
     scriptChildClose(rec.child, { exitCode: 0 });
@@ -1752,6 +1755,7 @@ describe("dependency bootstrap for the run's own shell", () => {
     );
     expect("consumer" in result.summary).toBe(false);
     expect(rec.calls()[0]?.args).toEqual([...DEPENDENCY_INSTALL_ARGS]);
+    expect(rec.calls()[0]?.args).toContain("--no-save");
   });
 
   it("binds the shell's tree to this host, apart from a container target's", async () => {

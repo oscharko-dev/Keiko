@@ -260,8 +260,9 @@ function resolveWindowsStepSync(
 
 /**
  * The execution-root backend a verification run gets on this host, and whether it can enforce. A
- * Docker that is installed but not served is no backend; on Windows the supervisor's step backend
- * then takes the run, as on a host without a container runtime (#4496, ADR-0043 D20).
+ * Docker that is installed but not served is no backend: the run then goes to the backend the host
+ * has without it, as on a host without a container runtime (Seatbelt with its descendant owner on
+ * macOS, the supervisor's step backend on Windows; #4496, #4878, ADR-0043 D20 and D22).
  */
 export function planIsolationProbe(
   cwd: string,
@@ -281,9 +282,23 @@ export function planIsolationProbe(
   const backend = decision.attestation.backend;
   if (backend !== "container-docker") return { available: enforced, backend };
   if (enforced && dockerServed()) return { available: true, backend };
-  return availability.windowsAppContainer === true
-    ? planIsolationProbe(cwd, { ...availability, docker: false }, platform, dockerServed)
-    : { available: false, backend };
+  return withoutUnservedDocker(cwd, availability, platform) ?? { available: false, backend };
+}
+
+// The run's backend once an installed Docker proved not served, or undefined when the host has no
+// other enforcing backend: then the run stays refused for the Docker it named, exactly as before.
+function withoutUnservedDocker(
+  cwd: string,
+  availability: BackendAvailability,
+  platform: NodeJS.Platform,
+): NetworkIsolationProbe | undefined {
+  const fallback = planIsolationProbe(
+    cwd,
+    { ...availability, docker: false },
+    platform,
+    () => false,
+  );
+  return fallback.available ? fallback : undefined;
 }
 
 export function probeNetworkIsolation(
@@ -330,24 +345,47 @@ export async function probeNetworkIsolationServed(
   if (host === undefined) return { ...probe, available: false };
   const engine = await localDockerEngineAnswer(host);
   if (engine === "answered") return { ...probe, engine };
-  return availability.windowsAppContainer === true
-    ? planIsolationProbe(cwd, { ...availability, docker: false }, platform, served)
-    : { ...probe, available: false, engine };
+  return (
+    withoutUnservedDocker(cwd, availability, platform) ?? { ...probe, available: false, engine }
+  );
 }
 
 /**
- * The backends a verification run's steps select from. A run the probe gave the Windows step
- * backend runs its steps with exactly the backends the probe planned with: a Docker that is
- * installed but not served must not take the steps back (#4496). A supervisor that is gone when the
- * steps start leaves the run without an enforcing backend, a closed refusal.
+ * The backends a verification run's steps select from. A run the probe gave another backend than
+ * an installed Docker runs its steps with exactly the backends the probe planned with: a Docker that
+ * is installed but not served must not take the steps back (#4496, #4878). A supervisor that is
+ * gone when the steps start leaves the run without an enforcing backend, a closed refusal. Steps
+ * under Seatbelt run on this host against the person's own tree, which the bootstrap then installs
+ * as the host's tree (ADR-0043 D22).
  */
-export function windowsStepRunDeps(
+export function probedStepRunDeps(
   probe: NetworkIsolationProbe,
   supervisor: WindowsStepSupervisor | undefined,
   installed?: BackendAvailability,
+): Pick<
+  VerificationDeps,
+  "enforcedNetworkAvailable" | "sandboxAvailability" | "stepsShareHostTree"
+> {
+  if (probe.backend === "windows-appcontainer")
+    return windowsStepBackends(probe, supervisor, installed);
+  const hostTree =
+    probe.available && probe.backend === "seatbelt" ? { stepsShareHostTree: true } : {};
+  if (probe.backend === "container-docker") return { enforcedNetworkAvailable: probe.available };
+  const scanned = installed ?? probeBackends();
+  return scanned.docker
+    ? {
+        enforcedNetworkAvailable: probe.available,
+        sandboxAvailability: { ...scanned, docker: false },
+        ...hostTree,
+      }
+    : { enforcedNetworkAvailable: probe.available, ...hostTree };
+}
+
+function windowsStepBackends(
+  probe: NetworkIsolationProbe,
+  supervisor: WindowsStepSupervisor | undefined,
+  installed: BackendAvailability | undefined,
 ): Pick<VerificationDeps, "enforcedNetworkAvailable" | "sandboxAvailability"> {
-  if (probe.backend !== "windows-appcontainer")
-    return { enforcedNetworkAvailable: probe.available };
   if (supervisor === undefined) return { enforcedNetworkAvailable: false };
   return {
     enforcedNetworkAvailable: probe.available,
@@ -648,7 +686,7 @@ async function runInGovernedStepCopy<T>(
 ): Promise<T> {
   const supervisor = stepNode.supervisor;
   if (supervisor === undefined) return run(undefined);
-  const { sandboxAvailability } = windowsStepRunDeps(timed.probe, supervisor, timed.installed);
+  const { sandboxAvailability } = probedStepRunDeps(timed.probe, supervisor, timed.installed);
   const copy = privateStepWorkspace(args.workspace, activityLog, args.correlationId);
   try {
     return await run({
@@ -851,7 +889,7 @@ function verificationDeps(
   stepCopy: PrivateStepWorkspace | undefined,
   installed: BackendAvailability | undefined,
 ): VerificationDeps {
-  const runDeps = windowsStepRunDeps(probe, windowsStepSupervisor, installed);
+  const runDeps = probedStepRunDeps(probe, windowsStepSupervisor, installed);
   return {
     workspace: args.workspace,
     resolveDependencyInstallTarget: verificationRuntimeTargetResolver(

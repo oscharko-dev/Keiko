@@ -130,8 +130,9 @@ const VERIFICATION_DEPENDENCY_REFUSAL_REASON_SET: ReadonlySet<unknown> = new Set
 /**
  * Who the bootstrap installs for (#4522). `verification-steps` is the governed verifier's own steps
  * (ADR-0043 D17), in its execution root and for that root's measured target. `host-shell` is the
- * native coding runtime's shell on this host, which runs the project's check itself when the host
- * can isolate no governed step: the tree is installed for this host's own target.
+ * host's own tree, installed for this host's own target: the native coding runtime's shell, which
+ * runs the project's check itself when the host can isolate no governed step, and since ADR-0043 D22
+ * (#4878) the governed steps that run under Seatbelt on this host against that same tree.
  */
 export const VERIFICATION_DEPENDENCY_CONSUMERS = ["verification-steps", "host-shell"] as const;
 export type VerificationDependencyConsumer = (typeof VERIFICATION_DEPENDENCY_CONSUMERS)[number];
