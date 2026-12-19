@@ -369,8 +369,7 @@ async function settle(
   base: Base,
   at: Offset,
   resume?: Verification,
-  page = 1,
-  anchors: readonly string[] = [],
+  { page, anchors }: Verification = { page: 1, anchors: [] },
 ): Promise<WindowChunk | Refused> {
   if (overBudget(walk, base.reads))
     return stopped(walk, { ...at, pass: { kind: "verify", page, anchors } });
@@ -384,9 +383,12 @@ async function settle(
     last !== undefined && page <= GITHUB_AUDIT_WINDOW_READS_PER_CALL ? [...anchors, last] : anchors;
   if (resume !== undefined && rows.some((row) => resume.anchors.includes(row))) {
     const next = Math.max(page + 1, resume.page);
-    return settle(walk, base, at, undefined, next, [...kept, ...resume.anchors.slice(page)]);
+    return settle(walk, base, at, undefined, {
+      page: next,
+      anchors: [...kept, ...resume.anchors.slice(page)],
+    });
   }
-  return settle(walk, base, at, resume, page + 1, kept);
+  return settle(walk, base, at, resume, { page: page + 1, anchors: kept });
 }
 
 /** The window itself from a position; once read out, the front is read again before it is done. */

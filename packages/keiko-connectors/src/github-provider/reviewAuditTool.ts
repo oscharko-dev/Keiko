@@ -306,6 +306,11 @@ interface Unconnected {
 }
 
 /** The connection, repository and page a call names, or why it names none. */
+function auditPageNumber(value: unknown): number | undefined {
+  const page = value === undefined ? 1 : positive(value);
+  return page !== undefined && page <= PAGE_MAX ? page : undefined;
+}
+
 function connect<Context extends ManagedMcpInvocationContext>(
   options: GitHubReviewAuditOptions<Context>,
   requested: CatalogJsonObject,
@@ -324,8 +329,8 @@ function connect<Context extends ManagedMcpInvocationContext>(
     };
   const binding = options.binding(context);
   if (binding === undefined) return { reason: "connector-scope-missing" };
-  const page = args.page === undefined ? 1 : positive(args.page);
-  if (page === undefined || page > PAGE_MAX) return { reason: "invalid-arguments" };
+  const page = auditPageNumber(args.page);
+  if (page === undefined) return { reason: "invalid-arguments" };
   const repository = resolveGitHubRepository(binding.scope, args.repository);
   if (repository === undefined)
     return { reason: unresolvedGitHubRepositoryReason(args.repository) };
