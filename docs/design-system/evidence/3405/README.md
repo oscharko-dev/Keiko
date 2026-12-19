@@ -1399,3 +1399,10 @@ The release branch merged the Knowledge Pod search label into the 1.6.0 message 
 text or layout changed. All nine Chromium cases passed on macOS arm64 with Node 26.13.1, and the
 three records bind the merged sources. The macOS captures were not kept; the committed Linux
 captures stay.
+
+## Lazily loaded window texts leave the core catalog — 2026-12-19 (#4902)
+
+The update texts that only the update window and its startup notice read moved from the core message
+catalogs into the optional widget catalogs; no text changed. The nine Chromium cases passed in the
+Linux gates image with Node 26.13.1, and the three records were renewed from a clean clone of commit
+`2352e7425`. The committed captures were kept.

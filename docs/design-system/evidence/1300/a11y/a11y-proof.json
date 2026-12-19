@@ -45,7 +45,7 @@
     },
     {
       "path": "docs/design-system/evidence/1300/browser/capture.mjs",
-      "sha256": "bdd1d8bfe8c3e65b2f0707b6ffbd2e9a5d2605d43a14d24b4916292d2ac7f564"
+      "sha256": "31bbda44af9c633f07fc64e51e35eddb82d7e9ae2cf5ce7faf7088b6ce2f31df"
     },
     {
       "path": "docs/design-system/evidence/1300/component-fixture-data.json",
@@ -134,8 +134,8 @@
   ],
   "postCssSha256": "d52ececafab284bdd30038631838e2bcfa3351006cd85ceb307424ea711393fe",
   "run": {
-    "generatedAt": "2026-12-18T18:17:52.948Z",
-    "repoHeadSha": "87173312e8f86477d253f0b375c2f7b9306210ac"
+    "generatedAt": "2026-12-19T15:31:45.052Z",
+    "repoHeadSha": "2352e742534f9e8ca60fd6d7a5fd8260d79c4a01"
   },
   "gate": "zero serious/critical violations, zero undispositioned axe incomplete rules, and deterministic focus/name/keyboard/motion/forced-colors checks passing in every theme/contrast/motion mode",
   "coverage": "contrast (color-contrast), name/role/value (aria-*, label, button-name, link-name), keyboard semantics (tablist/grid/listbox roles), reduced-motion, forced-colors, prefers-contrast",

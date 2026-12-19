@@ -151,6 +151,15 @@ re-exports unchanged. The export measured 348,314 B in 21 initial scripts afterw
 870 B under the ceiling); a local Windows export of the merged head had measured the same 350,615 B
 as CI/Linux.
 
+Issue #4902 reclaims margin from the message catalogs. The core catalogs load with every page, and
+about half of their texts were read only by windows and dialogs that load later. Eighty of them, read
+only by windows that already load the optional widget catalog (the update window and its startup
+notice, the connected evidence inspection, the gateway setup dialog, grounded answers, repository
+references and the chat window), moved into that catalog, English and German alike. `dev` at
+`6d0c959fa` measured 348,145 B in 21 initial scripts, 1,039 B under the ceiling; the pinned Linux
+gates container measured 346,742 B afterwards (-1,403 B, 2,442 B under the ceiling). The texts are
+unchanged, and core texts that a window reads through the core translator stay in the core catalog.
+
 **Why the editor package is bundle-excluded from the published product tarball.** `keiko-editor` is a
 browser-tier workspace consumed by `keiko-ui`, whose runtime artifact is copied into `dist/ui/static`;
 it is intentionally listed in `EXPECTED_BUNDLE_EXCLUSIONS` in `check-package-surface.mjs` and is not

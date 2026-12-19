@@ -2,53 +2,6 @@ export const EN_MESSAGES = {
   "chat.pendingCancellation.unconfirmed": "Cancellation could not be confirmed. Try Stop again.",
   "chat.pendingObservation.unknown":
     "The status of this review is unknown. Reload the page to check it again.",
-  "grounded.uncertainty.memoryKind": "Memory context",
-  "grounded.files.capabilityUnattached":
-    "This model does not reliably add citations itself. No evidence citations were attached to this answer.",
-  "grounded.promptCounters.one":
-    "{citations} citation · {inPrompt} files in prompt · {ranking} omitted for relevance or budget · {eligibility} ineligible",
-  "grounded.promptCounters.other":
-    "{citations} citations · {inPrompt} files in prompt · {ranking} omitted for relevance or budget · {eligibility} ineligible",
-  "grounded.promptCounters.unrecorded": "not recorded",
-  "grounded.retrieval.semantic": "Semantic retrieval was used.",
-  "grounded.retrieval.lexical": "Retrieval used text matching only.",
-  "grounded.retrieval.reranker":
-    "Relevance refinement was unavailable; the initial ranking was used.",
-  "grounded.retrieval.scopeApplied": "Folder context was included.",
-  "grounded.retrieval.scopeOverflow": "The folder context exceeded the request capacity.",
-  "grounded.retrieval.scopeRefused":
-    "Additional whole-folder context was not used for this request.",
-  "grounded.retrieval.scopeIncomplete": "The folder could not be fully inspected.",
-  "grounded.retrieval.lowConfidence": "No confident evidence match was found.",
-  "grounded.files.inspection": "Connected evidence inspection",
-  "grounded.files.inspect": "Inspect files",
-  "grounded.files.assembled": "Files assembled for this answer",
-  "grounded.files.omitted": "Omitted files",
-  "grounded.files.path": "Scope-relative file",
-  "grounded.files.lines": "Lines",
-  "grounded.files.bytes": "Excerpt bytes",
-  "grounded.files.reason": "Reason",
-  "grounded.files.scope": "Scope: {scope}",
-  "grounded.files.root": "Connected root folder",
-  "grounded.files.loading": "Loading evidence…",
-  "grounded.files.failed": "Unable to load evidence. Close and reopen this section to retry.",
-  "grounded.files.manifestBoundary":
-    "These are the files recorded by retrieval before prompt fitting. The prompt counter above records how many files actually reached the model.",
-  "grounded.files.boundedDetail":
-    "The manifest retains a bounded list of omissions. The summary reports the full recorded total.",
-  "grounded.files.capability": "This model does not add citations itself; Keiko attaches evidence.",
-  "grounded.files.copy": "Copy",
-  "grounded.files.copyPath": "Copy path: {path}",
-  "grounded.files.copied": "Path copied.",
-  "grounded.files.copyFailed": "Copy failed. Select the path and copy it manually.",
-  "grounded.uncertainty.warningReference": "See the citation warning above.",
-  "grounded.uncertainty.memoryContext": "The answer used memory context without citing it.",
-  "grounded.coverage.file":
-    "This answer covers the connected file. It could not be fully searched (recorded exclusions: {detail}).",
-  "grounded.reference.cited": "Cited evidence",
-  "grounded.reference.readUncited": "Read, not cited",
-  "grounded.reference.unknown": "Read status unknown",
-  "grounded.reference.unread": "Not read",
   "editor.taskWorkspaceAccess.checking": "Connecting to the task workspace…",
   "editor.taskWorkspaceAccess.checkingDescription":
     "Keiko is checking this browser's local workspace access.",
@@ -161,22 +114,11 @@ export const EN_MESSAGES = {
   "common.working": "Working…",
   "common.tryAgain": "Try again",
   "common.dismiss": "Dismiss",
-  "common.on": "on",
-  "common.off": "off",
   "common.close": "Close",
-  "common.advanced": "advanced",
   "gatewaySetup.loading.title": "Preparing model gateway setup",
   "gatewaySetup.loading.description":
     "Loading the local setup controls. No provider request has been started.",
   "gatewaySetup.loading.error": "The setup controls could not be loaded.",
-  "gatewaySetup.workflowEligibleModels": "Coding-safe workflow models",
-  "gatewaySetup.workflowEligibleModelsPlaceholder":
-    "Paste explicitly approved coding model names, one per line",
-  "gatewaySetup.unusable.unsupported": " Not used (mode declared by the gateway): {models}.",
-  "gatewaySetup.unusable.dropped": " Embedding verification failed, not stored: {models}.",
-  "gatewaySetup.unusable.unverified": " Kept but unverified as embedding models: {models}.",
-  "gatewaySetup.unusable.unverifiedChat":
-    " Kept, but not verified as chat models: {models}. Choose one in Chat or the Coding Workbench to check it, or verify it in Settings > Models.",
   // The shell undo stack records panel toggles only — no window move/resize/maximize/close reaches
   // it — so the empty-stack labels name that scope instead of promising window changes.
   "shell.command.undo.target": "Undo: {target}",
@@ -631,9 +573,6 @@ export const EN_MESSAGES = {
     "Chat grounding is blocked after a timeout. Reload the chat before trying again.",
   "chat.grounding.connectSourceFailed":
     "Keiko could not connect that source. Check that it is still available and try again.",
-  "chat.grounding.sourceUpdatePending": "Updating connected sources. Your draft is preserved.",
-  "chat.grounding.sourceUpdateFailed":
-    "Could not update connected sources. Reconnect the source before sending; your draft is preserved.",
   "chat.grounding.connectKnowledgeFailed":
     "Keiko could not connect that knowledge source. Check that it is still available and try again.",
   "chat.grounding.gitChangeSavedRefreshUnavailable":
@@ -656,46 +595,16 @@ export const EN_MESSAGES = {
   "footer.windowAction": "{action} {title} window{suffix}",
   "settings.title": "Settings",
   "updates.notice.loadFailed": "The update notice could not be loaded. Open Updates to check.",
-  "updates.versionUnknown": "unknown",
 
   "updates.status.current": "Keiko is up to date",
-  "updates.status.available": "Update available",
-  "updates.status.critical": "Critical update available",
-  "updates.status.unavailable": "Update status unavailable",
-  "updates.status.releaseUnavailable": "Update check unavailable",
-  "updates.status.installing": "Installing update",
-  "updates.status.restart": "Restart required",
-  "updates.status.success": "Update installed",
-  "updates.status.failed": "Update failed",
 
   "updates.remediation.none": "No action required",
-  "updates.remediation.restart": "Restart required",
-  "updates.remediation.repair": "Local state repair",
-  "updates.remediation.reindex": "Local Knowledge Reindex",
-  "updates.remediation.migration": "Migration required",
-  "updates.remediation.manualReview": "Review required",
 
   "updates.manual.copySelected": "Text selected. Use your system copy shortcut.",
 
   "updates.manual.copyFailed": "Copy failed. Select the text and copy it manually.",
 
   "updates.actionStatus.notNeeded": "Not needed",
-  "updates.actionStatus.pending": "Pending",
-  "updates.actionStatus.running": "Running",
-  "updates.actionStatus.completed": "Completed",
-  "updates.actionStatus.failed": "Failed",
-  "updates.actionStatus.deferred": "Deferred",
-  "updates.actionStatus.manualReview": "Review required",
-  "updates.featureState.ready": "Ready",
-  "updates.featureState.degraded": "Degraded",
-  "updates.featureState.unavailable": "Unavailable",
-  "updates.featureState.manualReview": "Review required",
-  "updates.phase.preparing": "Preparing update",
-  "updates.phase.running": "Installing update",
-  "updates.phase.restartRequired": "Restart required",
-  "updates.phase.succeeded": "Update installed",
-  "updates.phase.failed": "Update failed",
-  "updates.phase.cancelled": "Update cancelled",
   "select.placeholder": "Select an option",
   "workspace.empty.newChat": "Start a new chat",
   "workspace.notice.dismiss": "Dismiss workspace notice",
