@@ -51,13 +51,24 @@ describe("sentencesOf", () => {
   });
 });
 
-describe("known sentence boundary gaps (#4205 D8, until S3)", () => {
-  it.each([
-    ["Spanish opening question mark", "Tomo té ¿Y tú?", "Tomo té"],
-    ["Arabic question mark", "هل تحب الشاي؟ أحب القهوة", "أحب القهوة"],
-    ["Thai without a stop", "ฉันชอบชา ฉันไม่ชอบกาแฟ", "ฉันชอบชา"],
-  ])("widens a quote across the %s", (_script, turn, quote) => {
-    expect(sentencesOf(turn)).toEqual([turn]);
-    expect(sentenceHolding(turn, quote)?.text).toBe(turn);
-  });
+describe("sentence boundaries (#4205 D8)", () => {
+  const cases = [
+    ["Spanish opening question mark", "Tomo té", "¿Y tú?", "té", "Tomo té"],
+    ["Arabic question mark", "هل تحب الشاي؟", "أحب القهوة", "القهوة", "أحب القهوة"],
+    ["Thai without a stop", "ฉันชอบชา", "ฉันไม่ชอบกาแฟ", "ชา", "ฉันชอบชา"],
+  ] as const;
+
+  it.fails.each(cases)(
+    "separates the two sentences in %s (known gap, #4205 S3)",
+    (_case, first, second) => {
+      expect(sentencesOf(`${first} ${second}`)).toEqual([first, second]);
+    },
+  );
+
+  it.fails.each(cases)(
+    "keeps a quote within its own sentence in %s (known gap, #4205 S3)",
+    (_case, first, second, quote, sentence) => {
+      expect(sentenceHolding(`${first} ${second}`, quote)?.text).toBe(sentence);
+    },
+  );
 });

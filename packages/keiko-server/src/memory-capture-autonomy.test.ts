@@ -1405,11 +1405,9 @@ describe("explicit forget statement in chat", () => {
     expect(readMemories(vault, ctx)).toHaveLength(1);
   });
 
-  it.each([
-    ["an ordinary statement", "Ich mag Kaffee."],
-    ["an Arabic question (known gap #4205 D8 until S7)", "كيف تحب أن تعرض الأرقام؟"],
-    ["a Japanese question (known gap #4205 D8 until S7)", "数字をどう表示しますか？"],
-  ])("does not take a memory the answer drew on for %s", async (_case, statement) => {
+  async function memoriesAfterContextualForget(
+    statement: string,
+  ): Promise<readonly MemoryRecord[]> {
     const vault = makeVault();
     const ctx = context();
     const learned = await learnedFact(vault, ctx, "autonomous-delivery", "user");
@@ -1421,8 +1419,26 @@ describe("explicit forget statement in chat", () => {
 
     await collectMemoryActions(deps, turnRequest("Vergiss das."), ctx);
 
-    expect(readMemories(vault, ctx)).toHaveLength(1);
+    return readMemories(vault, ctx);
+  }
+
+  it("does not take a memory the answer drew on for an ordinary statement", async () => {
+    expect(await memoriesAfterContextualForget("Ich mag Kaffee.")).toHaveLength(1);
   });
+
+  it("forgets the memory the answer drew on for a question", async () => {
+    expect(await memoriesAfterContextualForget("Wie arbeiten wir?")).toHaveLength(0);
+  });
+
+  it.fails.each([
+    ["Arabic", "كيف تحب أن تعرض الأرقام؟"],
+    ["Japanese", "数字をどう表示しますか？"],
+  ])(
+    "forgets the memory the answer drew on for a question in %s (known gap, #4205 S7)",
+    async (_language, question) => {
+      expect(await memoriesAfterContextualForget(question)).toHaveLength(0);
+    },
+  );
 
   it("asks instead of forgetting when the bare reference is said again", async () => {
     const vault = makeVault();

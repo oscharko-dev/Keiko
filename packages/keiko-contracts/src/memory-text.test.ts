@@ -1,31 +1,44 @@
 import { describe, expect, it } from "vitest";
 import { normalizeMemoryText, sameMemoryWord, tokenizeMemoryText } from "./memory-text.js";
 
-describe("known lexical gaps (#4205 D9, until step 6)", () => {
-  it.each([
+describe("lexical distinctions (#4205 D9)", () => {
+  it.fails.each([
     ["Hindi", "दिन", "दीन"],
     ["Thai", "กี่", "ก"],
     ["Arabic", "عَلَم", "عِلْم"],
-  ])("loses meaning-bearing marks in %s", (_language, first, second) => {
-    expect(normalizeMemoryText(first)).toBe(normalizeMemoryText(second));
-  });
+    ["German", "Maße", "Masse"],
+  ])(
+    "keeps distinct %s words apart during normalization (known gap, #4205 step 6)",
+    (_language, first, second) => {
+      expect(normalizeMemoryText(first)).not.toBe(normalizeMemoryText(second));
+    },
+  );
 
-  it("folds German sharp s into two letters", () => {
-    expect(normalizeMemoryText("Maße")).toBe(normalizeMemoryText("Masse"));
-  });
+  it.fails(
+    "distinguishes port from portal despite their shared prefix (known gap, #4205 step 6)",
+    () => {
+      expect(sameMemoryWord("port", "portal")).toBe(false);
+    },
+  );
 
-  it("treats a shared prefix as an inflection even for unrelated words", () => {
-    expect(sameMemoryWord("port", "portal")).toBe(true);
+  it("distinguishes port from portable", () => {
     expect(sameMemoryWord("port", "portable")).toBe(false);
   });
 
-  it.each([
+  const unsegmented = [
     ["Chinese", "我喜欢喝茶", "喝茶"],
     ["Japanese", "東京に住む", "東京"],
     ["Thai", "ฉันชอบชา", "ชา"],
-  ])("cannot find a partial term inside unsegmented %s", (_language, text, term) => {
-    const tokens = tokenizeMemoryText(text);
-    expect(tokens).toEqual([normalizeMemoryText(text)]);
-    expect(tokens).not.toContain(normalizeMemoryText(term));
+  ] as const;
+
+  it.each(unsegmented)("retains whole-token matches for %s text", (_language, text) => {
+    expect(tokenizeMemoryText(text)).toContain(normalizeMemoryText(text));
   });
+
+  it.fails.each(unsegmented)(
+    "finds a term inside unsegmented %s text (known gap, #4205 step 6)",
+    (_language, text, term) => {
+      expect(tokenizeMemoryText(text)).toContain(normalizeMemoryText(term));
+    },
+  );
 });
