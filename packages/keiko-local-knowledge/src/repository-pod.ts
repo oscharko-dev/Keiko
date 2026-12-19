@@ -304,6 +304,7 @@ function runRepositoryIndexing(
         ? {}
         : { embeddingPreflightCacheScope: deps.embeddingPreflightCacheScope }),
       store: deps.store,
+      force: deps.force === true,
       discoveryOptions,
       ...(deps.auditSink === undefined ? {} : { auditSink: deps.auditSink }),
       ...(deps.logSink === undefined ? {} : { logSink: deps.logSink }),
@@ -313,7 +314,6 @@ function runRepositoryIndexing(
       ...(deps.contextualRetrieval === undefined
         ? {}
         : { contextualRetrieval: deps.contextualRetrieval }),
-      ...(deps.force === true ? { force: true } : {}),
     }),
     deps.onIndexEvent,
   );

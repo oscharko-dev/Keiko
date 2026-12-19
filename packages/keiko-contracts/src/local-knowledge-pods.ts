@@ -213,39 +213,6 @@ export interface KnowledgePodSummary {
   readonly connectorSource?: AtlassianConnectorPodSource;
 }
 
-/**
- * The latest processing run of a pod, so a list row can say where it stands (running, paused,
- * interrupted, partly read, failed, done) without opening the pod. Body-free: a status, counts,
- * times and a closed error code; never a path, a file name or a message.
- */
-export interface LocalKnowledgeCapsuleRunSummary {
-  readonly status: IndexingJobStatus;
-  readonly startedAt: number;
-  readonly finishedAt?: number;
-  readonly totalDocuments: number;
-  readonly processedDocuments: number;
-  readonly failedDocuments: number;
-  readonly skippedDocuments: number;
-  readonly lastErrorCode?: string;
-  /**
-   * Present only when the run stopped because Keiko was closed and the server can continue it from
-   * its checkpoint (`mode: "resume"` with this id). Its absence on a running row means it runs.
-   */
-  readonly resumeJobId?: string;
-  /** Documents whose place inside them is kept by a large-document checkpoint. */
-  readonly resumableDocuments: number;
-  /**
-   * The large document a running run is reading now: its step and counts only, so a list row can
-   * say about how long is left. Absent while no large document is under way.
-   */
-  readonly largeDocument?: LocalKnowledgeRunLargeDocument;
-}
-
-export type LocalKnowledgeRunLargeDocument = Pick<
-  LargeDocumentJobProgress,
-  "documentId" | "phase" | "processedPages" | "totalPages" | "chunkCount" | "embeddedChunkCount"
->;
-
 export interface LocalKnowledgeCapsuleListEntry {
   readonly id: KnowledgeCapsuleId;
   readonly displayName: string;
@@ -1237,3 +1204,36 @@ function validateSourceKinds(value: unknown, errors: string[]): void {
     }
   }
 }
+
+/**
+ * The latest processing run of a pod, so a list row can say where it stands (running, paused,
+ * interrupted, partly read, failed, done) without opening the pod. Body-free: a status, counts,
+ * times and a closed error code; never a path, a file name or a message.
+ */
+export interface LocalKnowledgeCapsuleRunSummary {
+  readonly status: IndexingJobStatus;
+  readonly startedAt: number;
+  readonly finishedAt?: number;
+  readonly totalDocuments: number;
+  readonly processedDocuments: number;
+  readonly failedDocuments: number;
+  readonly skippedDocuments: number;
+  readonly lastErrorCode?: string;
+  /**
+   * Present only when the run stopped because Keiko was closed and the server can continue it from
+   * its checkpoint (`mode: "resume"` with this id). Its absence on a running row means it runs.
+   */
+  readonly resumeJobId?: string;
+  /** Documents whose place inside them is kept by a large-document checkpoint. */
+  readonly resumableDocuments: number;
+  /**
+   * The large document a running run is reading now: its step and counts only, so a list row can
+   * say about how long is left. Absent while no large document is under way.
+   */
+  readonly largeDocument?: LocalKnowledgeRunLargeDocument;
+}
+
+export type LocalKnowledgeRunLargeDocument = Pick<
+  LargeDocumentJobProgress,
+  "documentId" | "phase" | "processedPages" | "totalPages" | "chunkCount" | "embeddedChunkCount"
+>;
