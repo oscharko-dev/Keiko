@@ -299,6 +299,33 @@ describe("bounded large-document indexing", () => {
     expect(mostOpen).toBe(4);
   });
 
+  // CodeRabbit on #4898: a NaN batch size made every slice empty, so the batch loop never
+  // advanced and the job never ended.
+  it.each([
+    { batchSize: Number.NaN, concurrency: undefined },
+    { batchSize: undefined, concurrency: Number.NaN },
+    { batchSize: Number.NEGATIVE_INFINITY, concurrency: Number.POSITIVE_INFINITY },
+  ])(
+    "finishes a job with batch size $batchSize and concurrency $concurrency on the defaults",
+    async ({ batchSize, concurrency }) => {
+      const events = await drain(
+        runIndexingJob(
+          options(syntheticDoc(6, 12), {
+            ...(batchSize === undefined ? {} : { batchSize }),
+            ...(concurrency === undefined ? {} : { concurrency }),
+            progressiveExtractors: [
+              syntheticProgressiveExtractor({ totalPages: 6, pageChars: 12, pagesPerWindow: 2 }),
+            ],
+          }),
+        ),
+      );
+
+      expect(events.some((event) => event.kind === "job-failed")).toBe(false);
+      expect(events.at(-1)?.kind).toBe("job-completed");
+      expect(countVectorsForDocument(store._internal.db, capsuleId, documentId)).toBeGreaterThan(0);
+    },
+  );
+
   it("fails with a controlled checkpoint when the embedding batch policy is exceeded", async () => {
     const content = syntheticDoc(6, 12);
     const events = await drain(

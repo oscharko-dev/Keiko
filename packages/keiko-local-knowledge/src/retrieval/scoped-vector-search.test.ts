@@ -2403,6 +2403,54 @@ describe("searchVectorsForScope — citation fields", () => {
     );
   });
 
+  // CodeRabbit on #4898: past the keyword lane's limit the exact phrase is unselective, and its
+  // hits that hold nothing else of the question must keep zero weight, or they push the passage
+  // the OR fallback recovered out of the lane when the dense lane is down.
+  it("still recovers through OR fallback when more non-covering exact hits exist than the lane carries", async () => {
+    const { store } = getFixture();
+    const flat = { maxTokens: 400, minTokens: 0, overlapTokens: 0 };
+    for (let i = 0; i < 45; i += 1) {
+      await seedCapsuleWithVectors(store, {
+        capsuleId: "cap-phrase-many",
+        sourceId: "src-phrase-many",
+        documentId: `doc-phrase-${String(i)}`,
+        text: `Flowers grow in the garden, bed ${String(i)}.`,
+        skipCapsule: i > 0,
+        skipSource: i > 0,
+        unitId: `unit-phrase-${String(i)}`,
+        contentHash: i.toString(16).padStart(64, "0"),
+        chunkingOptions: flat,
+      });
+    }
+    const procedure = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-phrase-many",
+      sourceId: "src-phrase-many",
+      documentId: "doc-procedure",
+      text: "The rollout procedure starts on Monday.",
+      skipCapsule: true,
+      skipSource: true,
+      unitId: "unit-procedure",
+      contentHash: "f".repeat(64),
+      chunkingOptions: flat,
+    });
+    const failing = scriptedAdapter({
+      responder: (): OpenAIEmbeddingOutcome => ({ ok: false, kind: "rate-limited" }),
+    });
+
+    const outcome = await searchVectorsForScope(
+      store,
+      failing,
+      { capsuleIds: ["cap-phrase-many" as KnowledgeCapsuleId] },
+      '"in the" rollout zebra',
+      { topK: 3 },
+    );
+
+    expect(outcome.diagnostics.lexicalCandidateBudget).toBeLessThan(45);
+    expect(outcome.references.map((ref) => String(ref.chunkId))).toContain(
+      String(procedure.chunkIds[0]),
+    );
+  });
+
   it("keeps weak OR fallback overlap from overriding dense rank order", async () => {
     const { store } = getFixture();
     const target = await seedCapsuleWithVectors(store, {
