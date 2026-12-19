@@ -241,7 +241,8 @@ describe("useVoiceDialogMode — persona default and persistence", () => {
 
   it("keeps a session-only voice across an empty capability probe", () => {
     const { result, rerender } = renderHook(
-      (options: { capability: VoiceCapabilityResolution | undefined }) => useVoiceDialogMode(options),
+      (options: { capability: VoiceCapabilityResolution | undefined }) =>
+        useVoiceDialogMode(options),
       { initialProps: { capability: FULL_REALTIME as VoiceCapabilityResolution | undefined } },
     );
     const setItem = vi.fn(() => {

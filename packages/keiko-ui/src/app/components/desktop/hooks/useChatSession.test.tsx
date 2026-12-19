@@ -1307,7 +1307,9 @@ describe("useChatSession bootstrap", () => {
     });
     expect(result.current.activeChat?.id).toBe(created.id);
     expect(result.current.chats).toHaveLength(103);
-    expect(vi.mocked(fetchChats).mock.calls.filter(([path]) => path === target.path)).toHaveLength(1);
+    expect(vi.mocked(fetchChats).mock.calls.filter(([path]) => path === target.path)).toHaveLength(
+      1,
+    );
     expect(result.current.chats.at(-1)).toEqual(earlier.at(-1));
   });
 
@@ -5543,7 +5545,9 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
     const stage = async (name: string): Promise<void> => {
       await act(async () => {
         expect(
-          await result.current.addPendingAttachment(new File(["text"], name, { type: "text/plain" })),
+          await result.current.addPendingAttachment(
+            new File(["text"], name, { type: "text/plain" }),
+          ),
         ).toEqual({ ok: true });
       });
     };

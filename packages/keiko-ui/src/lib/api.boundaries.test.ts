@@ -124,7 +124,8 @@ describe("API BFF boundary helpers", () => {
       const cursor = params.get("cursor");
       if (cursor === "3") rows.splice(199, 1);
       const available = rows.filter(({ id }) => 202 - Number(id) < Number(cursor ?? "203"));
-      const nextCursor = available.length > 100 ? String(202 - Number(available[99]?.id)) : undefined;
+      const nextCursor =
+        available.length > 100 ? String(202 - Number(available[99]?.id)) : undefined;
       return Promise.resolve(jsonResponse({ chats: available.slice(0, 100), nextCursor }));
     });
     vi.stubGlobal("fetch", request);
@@ -134,20 +135,29 @@ describe("API BFF boundary helpers", () => {
 
   it("keeps a chat touched during the history walk and orders equal times stably", async () => {
     const row = okBody().chat as object;
-    const request = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse({
-        chats: [{ ...row, id: "first", updatedAt: 10 }, { ...row, id: "second", updatedAt: 10 }],
-        nextCursor: "5",
-      }))
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          chats: [
+            { ...row, id: "first", updatedAt: 10 },
+            { ...row, id: "second", updatedAt: 10 },
+          ],
+          nextCursor: "5",
+        }),
+      )
       .mockResolvedValueOnce(jsonResponse({ chats: [{ ...row, id: "touched", updatedAt: 20 }] }));
     vi.stubGlobal("fetch", request);
     const result = await fetchChats("/repo");
     expect(result.chats.map(({ id }) => id)).toEqual(["touched", "first", "second"]);
-    expect(request.mock.calls[1]?.[0]).toBe("/api/chats?projectPath=%2Frepo&history=1&limit=100&cursor=5");
+    expect(request.mock.calls[1]?.[0]).toBe(
+      "/api/chats?projectPath=%2Frepo&history=1&limit=100&cursor=5",
+    );
   });
 
   it.each(["5", "6", "0", "invalid"])("rejects a stalled or invalid cursor %s", async (cursor) => {
-    const request = vi.fn<typeof fetch>()
+    const request = vi
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(jsonResponse({ chats: [], nextCursor: "5" }))
       .mockResolvedValueOnce(jsonResponse({ chats: [], nextCursor: cursor }));
     vi.stubGlobal("fetch", request);
