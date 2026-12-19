@@ -1173,6 +1173,34 @@ describe("useChatSession bootstrap", () => {
     expect(removeSpy.mock.calls.filter(([event]) => event === "keiko:chat-delete")).toHaveLength(1);
   });
 
+  it.each([true, false])(
+    "retains the older history after creation (automatic %s)",
+    async (autoCreate) => {
+      const created = chat({ id: "new", updatedAt: 200 });
+      const earlier = Array.from({ length: 102 }, (_, index) =>
+        chat({ id: `older-${String(index)}`, updatedAt: 150 - index, status: "closed" }),
+      );
+      vi.mocked(fetchModels).mockResolvedValue({ models: [model()] });
+      vi.mocked(fetchProjects).mockResolvedValue({ projects: [project()] });
+      vi.mocked(fetchChats).mockResolvedValue({ chats: earlier });
+      vi.mocked(createDesktopChat).mockResolvedValue({
+        chat: created,
+        project: project(),
+        projects: [project()],
+        chats: [created, ...earlier.slice(0, 99)],
+        messages: [],
+      });
+      const { result } = renderHook(() => useChatSession({ autoCreate }));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      if (!autoCreate)
+        await act(async () => {
+          await result.current.openNewChat();
+        });
+      expect(result.current.chats).toHaveLength(103);
+      expect(result.current.chats.at(-1)).toEqual(earlier.at(-1));
+    },
+  );
+
   it("creates the first chat when auto-create is enabled and no chats exist", async () => {
     const created = chat({ id: "chat-created", title: "New chat", updatedAt: 30 });
     const upsertListener = vi.fn();
@@ -6406,6 +6434,91 @@ describe("useChatSession canonical Voice FIFO", () => {
     }
   });
 
+  it("delivers speech and typed turns in a healthy chat while another chat stays closed", async () => {
+    await import("./canonical-voice-queue-delivery");
+    const closed = chat({ id: "chat-a", updatedAt: 2 });
+    const healthy = chat({ id: "chat-b", updatedAt: 1 });
+    const { result } = await setupVoiceQueueSession([closed, healthy]);
+    const requests: string[] = [];
+    vi.mocked(sendDesktopChat).mockImplementation((request) => {
+      requests.push(request.chatId);
+      if (request.chatId === closed.id)
+        return Promise.reject(new ApiError("CHAT_CLOSED", "Chat is closed", 409));
+      return Promise.resolve(completedTurn(request.content, "answer", request.chatId));
+    });
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        void result.current.enqueueCanonicalVoiceTurn?.(
+          canonicalVoiceTurn("one", "closed-a", closed),
+        );
+      });
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(result.current.canonicalVoiceTurnRequiresRetry).toBe(true);
+      await act(() => result.current.openChat(healthy));
+      act(() => {
+        void result.current.enqueueCanonicalVoiceTurn?.(
+          canonicalVoiceTurn("two", "healthy-b", healthy),
+        );
+      });
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(requests).toEqual(["chat-a", "chat-b"]);
+      expect(result.current.canonicalVoiceTurnRequiresRetry).toBe(false);
+      await act(async () => {
+        result.current.retryPendingCanonicalVoiceTurn?.();
+        await result.current.sendMessage({ text: "three" });
+      });
+      expect(requests).toEqual(["chat-a", "chat-b", "chat-b"]);
+      await act(() => result.current.openChat(closed));
+      expect(result.current.canonicalVoiceTurnRequiresRetry).toBe(true);
+      act(() => result.current.discardPendingCanonicalVoiceTurn?.());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("discards one failed spoken turn and delivers the second accepted question", async () => {
+    const { result } = await setupVoiceQueueSession();
+    vi.mocked(sendDesktopChat).mockImplementation((request) =>
+      request.clientTurnId === "first-final"
+        ? Promise.reject(new TypeError("network unavailable"))
+        : Promise.resolve(completedTurn(request.content, "second-answer")),
+    );
+    vi.useFakeTimers();
+    try {
+      let first: Promise<SendMessageOutcome> | undefined;
+      let next: Promise<SendMessageOutcome> | undefined;
+      act(() => {
+        first = result.current.enqueueCanonicalVoiceTurn?.(
+          canonicalVoiceTurn("first question", "first-final"),
+        );
+      });
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      act(() => {
+        next = result.current.enqueueCanonicalVoiceTurn?.(
+          canonicalVoiceTurn("second question", "second-final"),
+        );
+      });
+      await act(() => vi.advanceTimersByTimeAsync(10000));
+      expect(result.current.canonicalVoiceTurnRequiresRetry).toBe(true);
+      expect(sendDesktopChat).toHaveBeenCalledTimes(3);
+      act(() => result.current.discardPendingCanonicalVoiceTurn?.());
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      await expect(first).resolves.toMatchObject({ status: "cancelled" });
+      expect(
+        vi.mocked(sendDesktopChat).mock.calls.map(([request]) => request.clientTurnId),
+      ).toEqual(["first-final", "first-final", "first-final", "second-final"]);
+      await expect(next).resolves.toMatchObject({ status: "completed" });
+      expect(result.current.messages.map(({ content }) => content)).toEqual([
+        "second question",
+        "Answer: second question",
+      ]);
+      expect(result.current.canonicalVoiceTurnRequiresRetry).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the suspended head retry visible and actionable after switching chats", async () => {
     const chatA = chat({ id: "chat-a", updatedAt: 2 });
     const chatB = chat({ id: "chat-b", updatedAt: 1 });
@@ -6444,22 +6557,37 @@ describe("useChatSession canonical Voice FIFO", () => {
       });
 
       expect(rendered.result.current.activeChat?.id).toBe("chat-b");
+      expect(rendered.result.current.canonicalVoiceTurnRequiresRetry).toBe(false);
+      await act(() => vi.advanceTimersByTimeAsync(5000));
       expect(rendered.result.current.canonicalVoiceTurnRequiresRetry).toBe(true);
-      expect(requestIds).toEqual(["voice-a", "voice-a", "voice-a"]);
+      expect(requestIds).toEqual([
+        "voice-a",
+        "voice-a",
+        "voice-a",
+        "voice-b",
+        "voice-b",
+        "voice-b",
+      ]);
 
       serviceAvailable = true;
-      act(() => {
+      await act(async () => {
         rendered.result.current.retryPendingCanonicalVoiceTurn?.();
+        await expect(second).resolves.toEqual({
+          status: "completed",
+          assistantMessageId: "assistant-b",
+        });
       });
-      await expect(first).resolves.toEqual({
-        status: "completed",
-        assistantMessageId: "assistant-a",
+      expect(rendered.result.current.canonicalVoiceTurnRequiresRetry).toBe(false);
+      await act(() => rendered.result.current.openChat(chatA));
+      expect(rendered.result.current.canonicalVoiceTurnRequiresRetry).toBe(true);
+      await act(async () => {
+        rendered.result.current.retryPendingCanonicalVoiceTurn?.();
+        await expect(first).resolves.toEqual({
+          status: "completed",
+          assistantMessageId: "assistant-a",
+        });
       });
-      await expect(second).resolves.toEqual({
-        status: "completed",
-        assistantMessageId: "assistant-b",
-      });
-      expect(requestIds.slice(-2)).toEqual(["voice-a", "voice-b"]);
+      expect(requestIds.slice(-2)).toEqual(["voice-b", "voice-a"]);
     } finally {
       vi.useRealTimers();
     }

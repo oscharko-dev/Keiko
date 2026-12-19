@@ -1277,15 +1277,12 @@ interface CanonicalVoiceSettledDelivery {
   readonly outcome: SendMessageOutcome;
 }
 
-interface CanonicalVoiceOutboxStatus {
-  // The chat that owns the head-of-queue spoken turn whose bounded delivery window ran out. The
-  // outbox itself is page-scoped, but its suspension is reported per chat: a single wedged turn must
-  // never disable typed sending in every other conversation on the page.
-  readonly suspendedChatId: string | undefined;
-  // Bumped on every membership change so a chat-scoped gate derived from the queue re-renders even
-  // when the suspended chat itself does not change.
-  readonly revision: number;
-}
+// One bounded page outbox, with independent FIFO delivery and recovery for each conversation.
+type CanonicalVoiceOutboxStatus = ReadonlySet<string>;
+type VoiceOutboxSubscriber = (
+  suspended: CanonicalVoiceOutboxStatus,
+  removed: readonly CanonicalVoiceQueueItem[],
+) => void;
 
 interface CanonicalVoicePageOutbox {
   readonly queueRef: { current: CanonicalVoiceQueueItem[] };
@@ -1304,7 +1301,7 @@ interface CanonicalVoicePageOutbox {
     { readonly key: string; readonly runtimeOwner: symbol; readonly abort: () => void } | undefined;
   readonly runtimes: Map<symbol, CanonicalVoiceDeliveryRuntimeRegistration>;
   readonly wakes: Set<() => void>;
-  readonly statusSubscribers: Set<(status: CanonicalVoiceOutboxStatus) => void>;
+  readonly statusSubscribers: Set<VoiceOutboxSubscriber>;
   status: CanonicalVoiceOutboxStatus;
 }
 
@@ -1324,26 +1321,23 @@ const canonicalVoicePageOutbox: CanonicalVoicePageOutbox = {
   runtimes: new Map(),
   wakes: new Set(),
   statusSubscribers: new Set(),
-  status: { suspendedChatId: undefined, revision: 0 },
+  status: new Set(),
 };
 
-function publishCanonicalVoicePageOutboxStatus(suspendedChatId: string | undefined): void {
-  canonicalVoicePageOutbox.status = {
-    suspendedChatId,
-    revision: canonicalVoicePageOutbox.status.revision + 1,
-  };
+function publishCanonicalVoicePageOutboxStatus(
+  suspended: CanonicalVoiceOutboxStatus,
+  removed: readonly CanonicalVoiceQueueItem[] = [],
+): void {
+  canonicalVoicePageOutbox.status = suspended;
   for (const subscriber of canonicalVoicePageOutbox.statusSubscribers) {
-    subscriber(canonicalVoicePageOutbox.status);
+    subscriber(suspended, removed);
   }
 }
 
-function setCanonicalVoicePageOutboxSuspended(suspendedChatId: string | undefined): void {
-  if (canonicalVoicePageOutbox.status.suspendedChatId === suspendedChatId) return;
-  publishCanonicalVoicePageOutboxStatus(suspendedChatId);
-}
-
-function canonicalVoicePageOutboxSuspended(): boolean {
-  return canonicalVoicePageOutbox.status.suspendedChatId !== undefined;
+function nextCanonicalVoiceTurn(): CanonicalVoiceQueueItem | undefined {
+  return canonicalVoicePageOutbox.queueRef.current.find(
+    (item) => !canonicalVoicePageOutbox.status.has(item.target.chat.id),
+  );
 }
 
 function releaseCanonicalVoiceProjectionByKey(key: string): void {
@@ -1416,13 +1410,10 @@ function removeCanonicalVoicePageOutboxItems(
     canonicalVoicePageOutbox.queueBytesRef.current - removedBytes,
   );
   removeCanonicalVoiceQueueItems(queue, removedKeys);
-  // Suspension outlives a removal only while the suspended chat still owns a queued turn; once its
-  // last item is gone there is nothing left for the user to retry or discard.
-  const suspendedChatId = canonicalVoicePageOutbox.status.suspendedChatId;
-  const stillSuspended =
-    suspendedChatId !== undefined && canonicalVoicePageOutboxHasPendingTurn(suspendedChatId);
-  publishCanonicalVoicePageOutboxStatus(stillSuspended ? suspendedChatId : undefined);
-  if (!stillSuspended) wakeCanonicalVoicePageOutbox();
+  const suspended = new Set(canonicalVoicePageOutbox.status);
+  for (const item of removed) suspended.delete(item.target.chat.id);
+  publishCanonicalVoicePageOutboxStatus(suspended, removed);
+  if (nextCanonicalVoiceTurn() !== undefined) wakeCanonicalVoicePageOutbox();
 }
 
 function purgeCanonicalVoicePageOutboxChat(chatId: string): void {
@@ -1448,28 +1439,23 @@ function purgeCanonicalVoicePageOutboxProject(projectPath: string): void {
 // The local human's escape hatch from a wedged spoken turn. Terminal by intent: the identity is
 // cached as settled so a replayed final resolves from that cache instead of re-entering the queue,
 // and the transcript is released from the outbox without ever reaching another store. Reports
-// whether the discarded set owned the active delivery, so the caller can stop that request too
-// instead of paying for an answer nobody will ever read.
-function discardCanonicalVoicePageOutboxChat(chatId: string): {
+// whether this turn owned the active delivery, so the caller can stop that request too.
+function discardCanonicalVoicePageOutboxHead(chatId: string): {
   readonly discarded: boolean;
   readonly ownedActiveDelivery: boolean;
 } {
-  const removed = canonicalVoicePageOutbox.queueRef.current.filter(
-    (item) => item.target.chat.id === chatId,
+  const item = canonicalVoicePageOutbox.queueRef.current.find(
+    (candidate) => candidate.target.chat.id === chatId,
   );
-  if (removed.length === 0) return { discarded: false, ownedActiveDelivery: false };
-  const activeKey = canonicalVoicePageOutbox.activeDelivery?.key;
-  const ownedActiveDelivery =
-    activeKey !== undefined && removed.some((item) => item.key === activeKey);
+  if (item === undefined) return { discarded: false, ownedActiveDelivery: false };
+  const ownedActiveDelivery = item.key === canonicalVoicePageOutbox.activeDelivery?.key;
   const outcome: SendMessageOutcome = {
     status: "cancelled",
     userPersisted: false,
     interrupted: true,
   };
-  for (const item of removed) {
-    cacheCanonicalVoiceSettledDelivery(item.key, { contentDigest: item.contentDigest, outcome });
-  }
-  removeCanonicalVoicePageOutboxItems(removed, outcome);
+  cacheCanonicalVoiceSettledDelivery(item.key, { contentDigest: item.contentDigest, outcome });
+  removeCanonicalVoicePageOutboxItems([item], outcome);
   return { discarded: true, ownedActiveDelivery };
 }
 
@@ -1497,7 +1483,7 @@ export function clearCanonicalVoicePageOutboxForTests(): void {
   canonicalVoicePageOutbox.activeDelivery = undefined;
   canonicalVoicePageOutbox.runtimes.clear();
   canonicalVoicePageOutbox.wakes.clear();
-  setCanonicalVoicePageOutboxSuspended(undefined);
+  publishCanonicalVoicePageOutboxStatus(new Set());
   canonicalVoicePageOutbox.statusSubscribers.clear();
 }
 
@@ -1795,6 +1781,20 @@ function chatBelongsToSessionCatalog(previous: SessionState, chat: Chat): boolea
   );
 }
 
+// Creation returns the newest page only. Keep older entries from the same project in History.
+function historyAfterCreation(
+  previous: readonly Chat[],
+  created: Awaited<ReturnType<typeof createDesktopChat>>,
+): Chat[] {
+  const chats = new Map(
+    previous
+      .filter((chat) => chat.projectPath === created.project.path)
+      .map((chat) => [chat.id, chat]),
+  );
+  for (const chat of created.chats) chats.set(chat.id, chat);
+  return sortChats(Array.from(chats.values()));
+}
+
 // The full session state a successful create rebases onto — module scope so openNewChat stays
 // a thin wire-up. `preservedSelection` carries provenance: an omitted modelId let the server
 // elect, so the created chat's model is an ELECTED selection, not a deliberate one.
@@ -1806,7 +1806,7 @@ function sessionAfterChatCreate(
   return {
     ...state,
     projects: Array.from(created.projects),
-    chats: sortChats(created.chats),
+    chats: historyAfterCreation(state.chats, created),
     messages: Array.from(created.messages),
     activeProject: created.project,
     activeChat: created.chat,
@@ -2605,7 +2605,7 @@ async function bootstrapSession(autoCreate: boolean): Promise<Partial<SessionSta
     selectedModelElected: true,
     projects: Array.from(created.projects),
     activeProject: created.project,
-    chats: sortChats(created.chats),
+    chats: historyAfterCreation(sortedChats, created),
     activeChat: created.chat,
     messages: Array.from(created.messages),
   };
@@ -5767,7 +5767,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           send: sender,
           waitForSendSlot: () =>
             selectedRuntime.registration.waitForSendSlotRef.current(itemController.signal),
-          onDeliveryDelayed: selectedRuntime.registration.onDeliveryDelayed,
+          onDeliveryDelayed: () => {
+            if (selectedRuntime.registration.activeChatIdRef.current === item.target.chat.id)
+              selectedRuntime.registration.onDeliveryDelayed();
+          },
           onUserPersisted: () => {
             releaseCanonicalVoiceProjection(item);
           },
@@ -5790,13 +5793,14 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       delivery: CanonicalVoiceQueueDelivery | undefined,
       signal: AbortSignal,
     ): boolean => {
-      if (delivery === undefined) return false;
+      const index = canonicalVoiceQueueRef.current.indexOf(item);
+      if (index < 0) return !signal.aborted;
+      if (delivery === undefined || delivery.kind === "aborted") return false;
       if (delivery.kind === "suspended") {
-        setCanonicalVoicePageOutboxSuspended(item.target.chat.id);
-        return false;
-      }
-      if (delivery.kind === "aborted") {
-        return !signal.aborted && canonicalVoiceQueueRef.current[0] !== item;
+        publishCanonicalVoicePageOutboxStatus(
+          new Set(canonicalVoicePageOutbox.status).add(item.target.chat.id),
+        );
+        return true;
       }
       const { outcome } = delivery;
       if (signal.aborted && !canonicalVoiceOutcomeIsPersisted(outcome)) return false;
@@ -5806,13 +5810,11 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }
       item.resolve(outcome);
       canonicalVoiceDeliveriesRef.current.delete(item.key);
-      if (canonicalVoiceQueueRef.current[0] === item) {
-        canonicalVoiceQueueRef.current.shift();
-        canonicalVoicePageOutbox.queueBytesRef.current = Math.max(
-          0,
-          canonicalVoicePageOutbox.queueBytesRef.current - item.byteLength,
-        );
-      }
+      canonicalVoiceQueueRef.current.splice(index, 1);
+      canonicalVoicePageOutbox.queueBytesRef.current = Math.max(
+        0,
+        canonicalVoicePageOutbox.queueBytesRef.current - item.byteLength,
+      );
       return true;
     },
     [
@@ -5828,7 +5830,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     if (
       loading ||
       canonicalVoicePageOutbox.drainingOwner !== undefined ||
-      canonicalVoicePageOutboxSuspended()
+      nextCanonicalVoiceTurn() === undefined
     )
       return;
     canonicalVoicePageOutbox.drainingOwner = owner;
@@ -5839,7 +5841,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         !signal.aborted &&
         canonicalVoiceQueueRef.current.length > 0
       ) {
-        const item = canonicalVoiceQueueRef.current[0];
+        const item = nextCanonicalVoiceTurn();
         if (item === undefined) break;
         const delivery = await requestQueuedCanonicalVoiceDelivery(item, signal);
         if (!settleQueuedCanonicalVoiceDelivery(item, delivery, signal)) break;
@@ -5848,7 +5850,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       if (canonicalVoicePageOutbox.drainingOwner === owner) {
         canonicalVoicePageOutbox.drainingOwner = undefined;
       }
-      if (canonicalVoiceQueueRef.current.length > 0 && !canonicalVoicePageOutboxSuspended()) {
+      if (nextCanonicalVoiceTurn() !== undefined) {
         wakeCanonicalVoicePageOutbox();
       }
     }
@@ -5864,11 +5866,23 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   };
 
   useEffect(() => {
-    const observeStatus = (status: CanonicalVoiceOutboxStatus): void => {
+    const observeStatus: VoiceOutboxSubscriber = (status, removed) => {
       setCanonicalVoiceOutboxStatus(status);
+      if (removed.length === 0) return;
+      setState((previous) => {
+        const ids = removed
+          .filter((item) => item.target.chat.id === previous.activeChat?.id)
+          .map((item) => item.optimistic.id);
+        return ids.length === 0
+          ? previous
+          : {
+              ...previous,
+              messages: removeMessagesByIds(previous.messages, ids),
+            };
+      });
     };
     canonicalVoicePageOutbox.statusSubscribers.add(observeStatus);
-    observeStatus(canonicalVoicePageOutbox.status);
+    observeStatus(canonicalVoicePageOutbox.status, []);
     return (): void => {
       canonicalVoicePageOutbox.statusSubscribers.delete(observeStatus);
     };
@@ -5879,7 +5893,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     const wake = (): void => {
       if (
         canonicalVoiceQueueControllerRef.current.signal.aborted ||
-        canonicalVoicePageOutboxSuspended()
+        nextCanonicalVoiceTurn() === undefined
       )
         return;
       drainCanonicalVoiceQueueRef.current();
@@ -6016,7 +6030,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           ? previous
           : { ...previous, messages: [...previous.messages, optimistic] },
       );
-      if (!canonicalVoicePageOutboxSuspended()) launchChatWork(drainCanonicalVoiceQueue());
+      launchChatWork(drainCanonicalVoiceQueue());
       return promise;
     },
     [
@@ -6031,24 +6045,24 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   );
 
   const retryPendingCanonicalVoiceTurn = useCallback((): void => {
-    if (!canonicalVoicePageOutboxSuspended() || canonicalVoiceQueueRef.current.length === 0) return;
+    const chatId = activeChatIdRef.current;
+    const suspended = new Set(canonicalVoicePageOutbox.status);
+    if (chatId === undefined || !suspended.delete(chatId)) return;
     setError(undefined);
-    setCanonicalVoicePageOutboxSuspended(undefined);
+    publishCanonicalVoicePageOutboxStatus(suspended);
     launchChatWork(drainCanonicalVoiceQueue());
-  }, [canonicalVoiceQueueRef, drainCanonicalVoiceQueue]);
+  }, [drainCanonicalVoiceQueue]);
 
   const discardPendingCanonicalVoiceTurn = useCallback((): void => {
     const chatId = activeChatIdRef.current;
     if (chatId === undefined) return;
-    const { discarded, ownedActiveDelivery } = discardCanonicalVoicePageOutboxChat(chatId);
+    const { discarded, ownedActiveDelivery } = discardCanonicalVoicePageOutboxHead(chatId);
     if (!discarded) return;
     // Reached only when the discard took the turn whose request is on the wire (the wedged case has
     // no delivery in flight). Scoped to that turn: the interrupt is a no-op unless Voice still owns
     // the send, so a typed composer send is never touched.
     if (ownedActiveDelivery) interruptCanonicalVoiceDelivery();
     setError(undefined);
-    // A head-of-line wedge in another chat leaves the outbox suspended and this drain returns
-    // immediately; otherwise the queue resumes with the remaining turns.
     launchChatWork(drainCanonicalVoiceQueue());
   }, [drainCanonicalVoiceQueue, interruptCanonicalVoiceDelivery]);
 
@@ -6056,13 +6070,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     return canonicalVoiceQueueRef.current.length >= CANONICAL_VOICE_QUEUE_REGULAR_MAX_ITEMS;
   }, [canonicalVoiceQueueRef]);
 
-  // #2842 — the outbox suspends page-wide because its FIFO is page-wide, but the composer gate is
-  // per chat: only a conversation that still owns a queued spoken turn is asked to retry or discard.
-  // Every other chat keeps a live composer. The status object's revision is what makes a membership
-  // change (an enqueue here, a discard elsewhere) publish a fresh identity and re-derive this gate.
   const canonicalVoiceTurnRequiresRetry =
-    canonicalVoiceOutboxStatus.suspendedChatId !== undefined &&
     state.activeChat !== undefined &&
+    canonicalVoiceOutboxStatus.has(state.activeChat.id) &&
     canonicalVoicePageOutboxHasPendingTurn(state.activeChat.id);
 
   const regenerateMessage = useCallback(

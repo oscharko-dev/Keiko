@@ -88,6 +88,26 @@ describe("API BFF boundary helpers", () => {
     vi.unstubAllGlobals();
   });
 
+  it("loads both history tabs across all project pages with a stable boundary", async () => {
+    const rows = Array.from({ length: 202 }, (_, index) => ({
+      ...(okBody().chat as object),
+      id: `chat&${String(index)}`,
+      title: `Topic ${String(index)}`,
+      updatedAt: 1,
+      ...(index === 201 ? { status: "closed" } : {}),
+    }));
+    const fetchMock = vi.fn<typeof fetch>((input) => {
+      const before = new URL(String(input), "https://example.invalid").searchParams.get("before");
+      const offset = rows.findIndex(({ id }) => id === before) + 1;
+      return Promise.resolve(jsonResponse({ chats: rows.slice(offset, offset + 100) }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await fetchChats("/repo");
+    expect(result.chats).toHaveLength(202);
+    expect(result.chats.slice(-2)).toEqual(rows.slice(-2));
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it("selects a chat by encoded identity without requesting a larger list page", async () => {
     const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(jsonResponse({ chats: [] })));
     vi.stubGlobal("fetch", fetchMock);
