@@ -49,9 +49,10 @@ export async function openBrowser(chat, origin) {
 }
 async function createPodThroughForm(page, hub, session, options, label) {
   const tokenFile = options.tokenFile ?? join(session.directory, "secrets", "api-token");
-  await hub.getByRole("button", { name: "Create Jira Pod", exact: true }).click();
+  await hub.getByRole("button", { name: "Create pod", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Jira\b/u }).click();
   stage("hub-open");
-  const form = hub.getByTestId("acx-add-form");
+  const form = page.getByTestId("acx-add-form");
   await form.getByLabel("Label", { exact: true }).fill(label);
   await form
     .getByLabel("Base URL", { exact: true })

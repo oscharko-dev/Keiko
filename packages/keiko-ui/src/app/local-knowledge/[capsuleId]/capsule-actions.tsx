@@ -64,7 +64,6 @@ import { correlationIdOf } from "@/lib/client-error-summary";
 import { bffRequestErrorKind } from "@/lib/http";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import detailStyles from "../capsule-detail.module.css";
-import { Explainable } from "../detail-help";
 import { openInChat, placeOnCanvasItems, podRowStyles } from "../pod-row";
 import { AddDocuments } from "./add-documents";
 import type { PodRowStateKind } from "../pod-row-state";

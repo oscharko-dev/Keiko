@@ -16,9 +16,7 @@ import {
   useId,
   useRef,
   useState,
-  type DragEvent,
   type SubmitEvent,
-  type RefObject,
   type ReactNode,
 } from "react";
 import type {
@@ -30,10 +28,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { useDialogTabTrap } from "@/app/components/desktop/hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "@/app/components/desktop/hooks/useModalInteractionLock";
-import {
-  NATIVE_DIALOG_STYLE,
-  NATIVE_FIELDSET_RESET_STYLE,
-} from "@/app/components/desktop/native-element-styles";
+import { NATIVE_DIALOG_STYLE } from "@/app/components/desktop/native-element-styles";
 import {
   knowledgePodGuidanceText,
   manualRefreshReasonText,
@@ -237,7 +232,7 @@ function CreateCapsuleDialog({
             <input
               id={inputId}
               ref={inputRef}
-              className="mc-dialog-input"
+              className={podRowStyles.cmpDialogInput}
               value={name}
               disabled={busy}
               autoComplete="off"

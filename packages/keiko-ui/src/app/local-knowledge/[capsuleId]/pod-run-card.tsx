@@ -189,6 +189,23 @@ function runDocuments(detail: CapsuleDetail | null): RunDocuments {
   return { startedAt: job.startedAt, finished: Math.min(total, finishedDocuments(job)), total };
 }
 
+/** A large document shows its own steps; otherwise the run's time line stands alone. */
+function RunProgressLine({
+  doc,
+  time,
+}: {
+  readonly doc: ReturnType<typeof currentLargeDocument>;
+  readonly time: string | undefined;
+}): ReactNode {
+  if (doc !== undefined) return <LargeDocumentCard doc={doc} time={time} />;
+  if (time === undefined) return null;
+  return (
+    <div className={styles.cmpTime} data-testid="pod-run-time">
+      {time}
+    </div>
+  );
+}
+
 export function PodRunCard({ detail, now }: PodRunCardProps): ReactNode {
   const t = useTranslate();
   const health = detail?.largeDocumentHealth;
@@ -213,15 +230,7 @@ export function PodRunCard({ detail, now }: PodRunCardProps): ReactNode {
           <Bar value={finished / total} />
         </div>
       ) : null}
-      {doc === undefined ? (
-        time === undefined ? null : (
-          <div className={styles.cmpTime} data-testid="pod-run-time">
-            {time}
-          </div>
-        )
-      ) : (
-        <LargeDocumentCard doc={doc} time={time} />
-      )}
+      <RunProgressLine doc={doc} time={time} />
       {health === undefined ? null : <LargeDocumentList health={health} />}
       {/* A large document keeps its place over a restart, so its note says so; others are short. */}
       <p className={styles.cmpHelp}>

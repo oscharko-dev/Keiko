@@ -132,6 +132,23 @@ const PARTLY_READ: CapsuleDetailData = {
   } as CapsuleHealth,
 };
 
+// The same two failed documents, but the run's last error says the search model was not reached.
+const PARTLY_READ_SEARCH_MODEL: CapsuleDetailData = {
+  ...PARTLY_READ,
+  indexingJobs: [
+    {
+      id: "job-model",
+      status: "running",
+      startedAt: 1,
+      totalDocuments: 5,
+      processedDocuments: 1,
+      failedDocuments: 2,
+      skippedDocuments: 0,
+      lastError: { code: "EMBEDDING_GATEWAY_UNAVAILABLE", message: "unreachable", transient: true },
+    },
+  ] as unknown as CapsuleDetailData["indexingJobs"],
+};
+
 const NO_SEARCH_MODEL: CapsuleDetailData = {
   ...CONNECTED_POD,
   health: {
@@ -468,6 +485,18 @@ describe("CapsuleDetail — partly read and search model hints", () => {
     const dialog = screen.getByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: /repair/i }));
     await waitFor(() => expect(repairCapsuleImpl).toHaveBeenCalledExactlyOnceWith(ID));
+  });
+
+  it("names a search model outage as the cause instead of unreadable documents", async () => {
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(PARTLY_READ_SEARCH_MODEL)} />);
+    const title = await screen.findByText("The search model is not reachable");
+    const hint = title.closest("[data-tone]");
+    expect(hint).toHaveAttribute("data-tone", "warn");
+    expect(
+      within(hint as HTMLElement).getByText(/2 documents could not be made searchable yet\./u),
+    ).toBeVisible();
+    expect(screen.queryByText("2 documents could not be read")).toBeNull();
+    expect(within(hint as HTMLElement).getByRole("button", { name: "Try again" })).toBeVisible();
   });
 
   it("shows the calm search model hint, with one action, when no search model is active", async () => {

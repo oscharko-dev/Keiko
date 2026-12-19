@@ -51,6 +51,7 @@ import {
   type I18nTranslate,
   type LocalKnowledgeMessageKey,
 } from "../local-knowledge-i18n";
+import { failureCause, type FailureCause } from "../failure-cause";
 import Link from "next/link";
 import { STATUS_LABEL_KEYS } from "../connector-graph-types";
 import { useResumeAction } from "./use-resume-action";
@@ -302,7 +303,7 @@ function MetricCard({
   readonly value: ReactNode;
   readonly meta: ReactNode;
   readonly help?: string;
-  readonly tone?: "neutral" | "ok" | "warn" | "danger";
+  readonly tone?: ContextualTone;
 }): ReactNode {
   const card = (
     <div className="lkd-metric-card" data-tone={tone}>
@@ -792,7 +793,7 @@ function ContextualHealthCallout({
   live,
 }: {
   readonly message: string;
-  readonly tone: "neutral" | "ok" | "warn" | "danger";
+  readonly tone: ContextualTone;
   readonly live: boolean;
 }): ReactNode {
   if (live) {
@@ -1911,6 +1912,30 @@ function PodPageHeader({
   );
 }
 
+/** The hint's words name the real cause: a search model outage is not an unreadable file. */
+function partlyReadWords(
+  failed: number,
+  cause: FailureCause,
+  t: I18nTranslate,
+): { readonly title: string; readonly description: string } {
+  if (cause === "search-model") {
+    return {
+      title: t("localKnowledge.detail.partial.searchModel.title"),
+      description:
+        failed === 1
+          ? t("localKnowledge.detail.partial.searchModel.description.one")
+          : t("localKnowledge.detail.partial.searchModel.description.many", { count: failed }),
+    };
+  }
+  return {
+    title:
+      failed === 1
+        ? t("localKnowledge.detail.partial.title.one")
+        : t("localKnowledge.detail.partial.title.many", { count: failed }),
+    description: t("localKnowledge.detail.partial.description"),
+  };
+}
+
 /**
  * Some documents could not be read while the rest answers: an amber hint with one action, never a
  * red block (red is for a run that failed as a whole).
@@ -1927,10 +1952,11 @@ function PartlyReadHint({
   const t = useTranslate();
   const failed = data.health.failedDocuments;
   if (failed <= 0 || data.capsule.lifecycleState === "error") return null;
-  const title =
-    failed === 1
-      ? t("localKnowledge.detail.partial.title.one")
-      : t("localKnowledge.detail.partial.title.many", { count: failed });
+  const { title, description } = partlyReadWords(
+    failed,
+    failureCause(data.indexingJobs[0]?.lastError?.code),
+    t,
+  );
   return (
     <section className={podRowStyles.cmpMsg} data-tone="warn" aria-label={title}>
       <span className={podRowStyles.cmpMsgIcon} aria-hidden="true">
@@ -1938,7 +1964,7 @@ function PartlyReadHint({
       </span>
       <div className={podRowStyles.cmpMsgBody}>
         <p className={podRowStyles.cmpMsgTitle}>{title}</p>
-        <p className={podRowStyles.cmpMsgText}>{t("localKnowledge.detail.partial.description")}</p>
+        <p className={podRowStyles.cmpMsgText}>{description}</p>
         <div className={podRowStyles.cmpMsgActions}>
           <button
             type="button"
@@ -2066,7 +2092,7 @@ function lastRunMeta(data: CapsuleDetailData, locale: string, t: I18nTranslate):
 }
 
 /** Summary cards are neutral when all is well; only a warning or a failure tints one (calm hints). */
-function calmTone(tone: "neutral" | "ok" | "warn" | "danger"): "neutral" | "warn" | "danger" {
+function calmTone(tone: ContextualTone): "neutral" | "warn" | "danger" {
   return tone === "ok" ? "neutral" : tone;
 }
 

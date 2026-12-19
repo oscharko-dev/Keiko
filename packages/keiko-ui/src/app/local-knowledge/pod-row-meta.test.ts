@@ -60,6 +60,22 @@ describe("rowRunMeta", () => {
         de,
       ),
     ).toBe("4 von 5 eingelesen · 1 Dokument nicht lesbar");
+    // Documents the search model could not take are not unreadable files.
+    expect(
+      rowRunMeta(
+        {
+          ...base,
+          kind: "partly-read",
+          run: run({
+            status: "succeeded",
+            processedDocuments: 3,
+            failedDocuments: 2,
+            lastErrorCode: "EMBEDDING_ADAPTER_FAILED",
+          }),
+        },
+        de,
+      ),
+    ).toBe("3 von 5 eingelesen · Das Suchmodell ist nicht erreichbar");
     expect(
       rowRunMeta(
         {

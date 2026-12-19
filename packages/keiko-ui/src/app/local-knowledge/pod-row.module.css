@@ -259,11 +259,13 @@
    Rows inside the frame are separated by a hairline, not drawn as cards.
    --------------------------------------------------------------------------- */
 
+/* No overflow clip: a row's ⋯ menu opens over the rows below and past the frame's edge. The first
+   group band takes the frame's top corners instead of a clip. */
 .cmpFrame {
+  --cmp-frame-radius: var(--radius-md, 10px);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md, 10px);
+  border-radius: var(--cmp-frame-radius);
   background: var(--surface-primary);
-  overflow: hidden;
 }
 
 /* A group header sits on the raised card surface, a step above the rows (knowledge-pods.html). */
@@ -276,6 +278,38 @@
 
 .cmpFrame .cmpGroup:first-child {
   border-top: 0;
+}
+
+.cmpFrame > :first-child .cmpGroup:first-child,
+.cmpFrame > .cmpGroup:first-child {
+  border-radius: calc(var(--cmp-frame-radius) - 1px) calc(var(--cmp-frame-radius) - 1px) 0 0;
+}
+
+/* The dialogs' one-line name field: the shell's field look (globals.css .mc-dialog-textarea). */
+.cmpDialogInput {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--control-height, 36px);
+  padding: 8px 10px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-sm);
+  background: var(--input-surface);
+  color: var(--input-text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
+.cmpDialogInput[aria-invalid="true"] {
+  border-color: var(--input-border-error);
+}
+
+.cmpDialogInput:disabled {
+  opacity: 0.6;
+}
+
+.cmpDialogInput:focus-visible {
+  outline: var(--focus-width, 2px) solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .cmpFrame .cmpPodList {
@@ -493,7 +527,7 @@
 }
 
 /* The design system's inline message (design-system/components.css .c-msg): neutral for a calm
-   hint, amber for attention. The level sits on the icon tile and a tinted border only. */
+   hint, amber for attention. The level sits on the icon tile only. */
 .cmpMsg {
   --sev: var(--text-tertiary);
   display: flex;
@@ -505,10 +539,10 @@
   background: var(--surface-primary);
 }
 
+/* Amber names attention on the icon only; the card stays neutral, as .c-msg--warn does. A tinted
+   card is the danger level's alone (design-system/messages.html#mapping). */
 .cmpMsg[data-tone="warn"] {
   --sev: var(--feedback-warning);
-  border-color: color-mix(in oklch, var(--sev, var(--text-tertiary)) 40%, var(--border-default));
-  background: color-mix(in oklch, var(--sev, var(--text-tertiary)) 8%, var(--surface-primary));
 }
 
 .cmpMsgIcon {

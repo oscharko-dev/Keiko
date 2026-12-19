@@ -4,18 +4,12 @@
 
 import type { LocalKnowledgeCapsuleRunSummary } from "@oscharko-dev/keiko-contracts";
 import type { I18nTranslate } from "./local-knowledge-i18n";
+import { failureCause } from "./failure-cause";
 import { currentDocumentNumber, finishedDocuments, share } from "./pod-run-model";
 import type { PodRowStateKind } from "./pod-row-state";
 import { processedAtText } from "./processed-at";
 import { roundRemaining } from "./run-eta";
 import { spanText } from "./run-span-text";
-
-// A run that stopped because the search model could not be reached says so; any other stop is
-// named plainly, never with the server's own message.
-const SEARCH_MODEL_UNREACHABLE: ReadonlySet<string> = new Set([
-  "EMBEDDING_GATEWAY_UNAVAILABLE",
-  "EMBEDDING_ADAPTER_FAILED",
-]);
 
 function processingMeta(
   run: LocalKnowledgeCapsuleRunSummary,
@@ -46,14 +40,18 @@ function partlyReadMeta(run: LocalKnowledgeCapsuleRunSummary, t: I18nTranslate):
     total: run.totalDocuments,
     count: run.failedDocuments,
   };
+  // Documents the search model could not take are not unreadable files: name the real cause.
+  if (failureCause(run.lastErrorCode) === "search-model")
+    return t("localKnowledge.pod.meta.partlyReadSearchModel", values);
   return run.failedDocuments === 1
     ? t("localKnowledge.pod.meta.partlyRead.one", values)
     : t("localKnowledge.pod.meta.partlyRead.many", values);
 }
 
+// A run that stopped because the search model could not be reached says so; any other stop is
+// named plainly, never with the server's own message.
 function failedMeta(run: LocalKnowledgeCapsuleRunSummary, t: I18nTranslate): string {
-  const code = run.lastErrorCode;
-  return code !== undefined && SEARCH_MODEL_UNREACHABLE.has(code)
+  return failureCause(run.lastErrorCode) === "search-model"
     ? t("localKnowledge.pod.meta.failedSearchModel")
     : t("localKnowledge.pod.meta.failed");
 }

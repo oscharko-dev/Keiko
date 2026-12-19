@@ -35,6 +35,8 @@ export type JiraBrowserLocale = "en" | "de";
 export const JIRA_BROWSER_COPY = {
   en: {
     hub: "Knowledge Pods",
+    createMenu: "Create pod",
+    connected: "Connected",
     create: "Create Jira Pod",
     label: "Name",
     url: "Address",
@@ -49,6 +51,8 @@ export const JIRA_BROWSER_COPY = {
   },
   de: {
     hub: "Knowledge Pods",
+    createMenu: "Pod erstellen",
+    connected: "Verbunden",
     create: "Jira Pod erstellen",
     label: "Name",
     url: "Adresse",
@@ -128,7 +132,7 @@ export async function openJiraChat(
 interface CreateOptions {
   readonly locale?: JiraBrowserLocale;
   readonly activate?: (control: Locator) => Promise<void>;
-  readonly inspectForm?: (form: Locator, hub: Locator) => Promise<void>;
+  readonly inspectForm?: (form: Locator) => Promise<void>;
 }
 
 async function assertCreatedPodVerified(
@@ -155,12 +159,13 @@ async function assertCreatedPodVerified(
   expect(credential.livePod.verificationStatus).toBe("ok");
   expect(credential.livePod.verificationRevision).toBeGreaterThan(0);
   expect(credential.livePod.verificationInProgress).toBe(false);
-  // The healthy embedded card keeps its secondary Verify action in the menu, without a chip.
+  // The healthy row keeps its secondary Verify action in the menu and says "Connected", like every
+  // pod row (design-system/knowledge-pods.html#states).
   await activate(card.getByRole("button", { name: `${copy.more} ${name}`, exact: true }));
   const verify = card.getByRole("menuitem", { name: copy.verify, exact: true });
   await expect(verify).toBeVisible();
   await verify.press("Escape");
-  await expect(card.getByTestId("acx-pod-state")).toHaveCount(0);
+  await expect(card.getByTestId("acx-pod-state")).toHaveText(copy.connected);
 }
 
 export async function createAndConnect(
@@ -173,9 +178,12 @@ export async function createAndConnect(
   const activate = options.activate ?? ((control: Locator): Promise<void> => control.click());
   await activate(page.getByRole("button", { name: copy.hub, exact: true }));
   const hub = page.getByRole("region", { name: new RegExp(copy.hub, "u") });
-  await activate(hub.getByRole("button", { name: copy.create, exact: true }));
-  const form = hub.getByTestId("acx-add-form");
-  await options.inspectForm?.(form, hub);
+  // The hub's one create menu (design-system/knowledge-pods.html#create), then its Jira kind.
+  await activate(hub.getByRole("button", { name: copy.createMenu, exact: true }));
+  await activate(page.getByRole("menuitem", { name: /^Jira\b/u }));
+  // The Jira form opens as a dialog over the hub (portaled outside its region).
+  const form = page.getByTestId("acx-add-form");
+  await options.inspectForm?.(form);
   await form.getByLabel(copy.label, { exact: true }).fill(name);
   await form.getByLabel(copy.url, { exact: true }).fill(fixture().jiraBaseUrl);
   await form.getByLabel(copy.token, { exact: true }).fill("synthetic-jira-browser-fixture-pat");

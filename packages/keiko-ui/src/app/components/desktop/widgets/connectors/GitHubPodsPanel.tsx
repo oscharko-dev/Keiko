@@ -11,11 +11,15 @@ import { ConnectDialog } from "./ConnectDialog";
 import { GitHubMark } from "@/app/local-knowledge/pod-icon";
 import styles from "./connectors.module.css";
 
+/** The pod being edited, a new one, or none. */
+type GitHubPodEditing = GitHubPodView | "new" | undefined;
+
 /**
  * The GitHub Pods section. In the Knowledge Pods overview (`createRequest` set) it is the GitHub
  * group: it shows only while it has a pod, the overview's one Create pod menu opens its editor, and
  * it has no create button of its own.
  */
+
 export function GitHubPodsPanel({
   createRequest,
   onPodCount,
@@ -70,7 +74,7 @@ function GitHubPodEditing({
   pods,
   onClose,
 }: {
-  readonly editing: GitHubPodView | "new" | undefined;
+  readonly editing: GitHubPodEditing;
   readonly connections: ReturnType<typeof useGitHubConnections>;
   readonly pods: readonly GitHubPodView[];
   readonly onClose: () => void;
@@ -116,8 +120,8 @@ function retryBoth(
 interface GitHubPodsPanelState {
   readonly catalog: ReturnType<typeof useGitHubPodsCatalog>;
   readonly connections: ReturnType<typeof useGitHubConnections>;
-  readonly editing: GitHubPodView | "new" | undefined;
-  readonly setEditing: (editing: GitHubPodView | "new" | undefined) => void;
+  readonly editing: GitHubPodEditing;
+  readonly setEditing: (editing: GitHubPodEditing) => void;
 }
 
 /** The pods, the connections and the open editor; the overview's Create request opens a new one. */
@@ -130,7 +134,7 @@ function useGitHubPodsPanel(
     onPodCount?.(catalog.pods.length);
   }, [catalog.pods.length, onPodCount]);
   const connections = useGitHubConnections();
-  const [editing, setEditing] = useState<GitHubPodView | "new">();
+  const [editing, setEditing] = useState<GitHubPodEditing>();
   useEffect(() => {
     if (createRequest !== undefined && createRequest > 0) setEditing("new");
   }, [createRequest]);
@@ -141,7 +145,7 @@ function useGitHubPodsPanel(
 function hiddenInOverview(
   catalog: ReturnType<typeof useGitHubPodsCatalog>,
   connections: ReturnType<typeof useGitHubConnections>,
-  editing: GitHubPodView | "new" | undefined,
+  editing: GitHubPodEditing,
 ): boolean {
   if (editing !== undefined || catalog.failed || connections.failed) return false;
   return catalog.pods.length === 0;

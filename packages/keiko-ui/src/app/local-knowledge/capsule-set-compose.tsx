@@ -23,6 +23,7 @@ import {
 import { createCapsuleSet, type CapsuleListEntry } from "@/lib/local-knowledge-api";
 import { STATUS_LABEL_KEYS } from "./connector-graph-types";
 import { formatError } from "./format-error";
+import podRowStyles from "./pod-row.module.css";
 
 function focusablesIn(root: HTMLElement): readonly HTMLElement[] {
   return Array.from(
@@ -233,7 +234,7 @@ export function CapsuleSetComposeDialog({
             <span className="mc-dialog-label">{t("localKnowledge.set.nameLabel")}</span>
             <input
               id={nameId}
-              className="mc-dialog-input"
+              className={podRowStyles.cmpDialogInput}
               value={name}
               disabled={busy}
               autoComplete="off"

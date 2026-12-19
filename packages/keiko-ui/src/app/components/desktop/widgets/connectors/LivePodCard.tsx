@@ -197,16 +197,16 @@ function verifyAnnouncementContent(
   );
 }
 
-function repairAction(state: LivePodState): "verify" | "refresh" | undefined {
+/** The one repair a live pod row offers, if any. */
+type RepairAction = "verify" | "refresh" | undefined;
+
+function repairAction(state: LivePodState): RepairAction {
   if (state.kind === "unknown") return "refresh";
   if (state.kind === "unverified" || state.kind === "failed") return "verify";
   return undefined;
 }
 
-function useMenuItems(
-  ctrl: CardController,
-  repair: "verify" | "refresh" | undefined,
-): ActionsMenuItem[] {
+function useMenuItems(ctrl: CardController, repair: RepairAction): ActionsMenuItem[] {
   const t = useTranslate();
   const items: ActionsMenuItem[] = [];
   if (repair !== "verify") {
@@ -255,7 +255,7 @@ function livePodPayload(
 // (the repair while one is needed, Use in chat when connected), a visible delete that opens the
 // card's own remove confirmation, and Place on canvas in the menu.
 function embeddedNextLabel(
-  repair: "verify" | "refresh" | undefined,
+  repair: RepairAction,
   t: ReturnType<typeof useTranslate>,
   lk: ReturnType<typeof useLocalKnowledgeTranslate>,
 ): string {
@@ -265,7 +265,7 @@ function embeddedNextLabel(
 }
 
 function runEmbeddedNext(
-  repair: "verify" | "refresh" | undefined,
+  repair: RepairAction,
   ctrl: CardController,
   payload: LocalKnowledgeConnectorDragPayload | undefined,
 ): void {
@@ -282,7 +282,7 @@ function EmbeddedLivePodActions({
 }: {
   readonly connector: AtlassianConnectorMetadata;
   readonly ctrl: CardController;
-  readonly repair: "verify" | "refresh" | undefined;
+  readonly repair: RepairAction;
   readonly items: ActionsMenuItem[];
 }): ReactNode {
   const t = useTranslate();

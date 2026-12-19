@@ -178,8 +178,8 @@
 /* KEIKO-0186 P1: the sanitized-to-nothing-presentable state must read as a warning, not as
    ordinary preview text, so a reviewer notices content existed but could not be shown safely. */
 .scope :global(.acx-content-preview-unavailable) {
-  border-color: color-mix(in oklch, var(--feedback-warning) 45%, var(--border-strong));
-  background: color-mix(in oklch, var(--feedback-warning) 12%, var(--surface-primary));
+  border-color: var(--border-strong);
+  background: var(--feedback-warning-surface);
   color: var(--text-primary);
   font-weight: 600;
 }
@@ -327,8 +327,8 @@
 }
 
 .scope :global(.acx-notice[data-tone="warning"]) {
-  border-color: color-mix(in oklch, var(--feedback-warning) 45%, var(--border-strong));
-  background: color-mix(in oklch, var(--feedback-warning) 12%, var(--surface-primary));
+  border-color: var(--border-strong);
+  background: var(--feedback-warning-surface);
 }
 
 .scope :global(.acx-notice[data-tone="danger"]) {
@@ -506,4 +506,20 @@
   gap: 8px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* Forced colours: the accent fill and its dark ink are theme colours, so the connect forms' primary
+   step names the person's own system pair, as the shared Button does (Button.module.css). */
+@media (forced-colors: active) {
+  .scope :global(.lk-btn-primary),
+  .scope :global(.lk-btn-primary:hover:not(:disabled)) {
+    border-color: ButtonText;
+    color: ButtonText;
+    background: ButtonFace;
+  }
+
+  .scope :global(.lk-btn-primary:disabled) {
+    border-color: GrayText;
+    color: GrayText;
+  }
 }
