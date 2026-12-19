@@ -356,6 +356,9 @@ contribute; this section binds everyone who does, every maintainer included, per
   link to the follow-up entries.
 - No reviewer model or tool is prescribed. The review adds to the gates (§3), CI and CodeRabbit and
   never replaces them.
+- **Every maintainer reviews with the one reviewer-auditor brief,**
+  [`docs/qa/reviewer-auditor.md`](docs/qa/reviewer-auditor.md). It is a living document: improve it
+  there, never in a private copy.
 
 ### Cycles
 
