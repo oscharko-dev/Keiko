@@ -206,11 +206,12 @@ describe("disjoint CI test and coverage lanes", () => {
     const { NON_LCOV_SCRIPTS } = await import(
       resolve(repoRoot, "scripts/sonar-analysis-scope.mjs")
     );
-    const excludedSources = scr.test.coverage.exclude.filter(
-      (entry) => /\.m?js$/u.test(entry) && !entry.includes("*"),
-    );
-    expect(excludedSources.length).toBeGreaterThan(0);
-    for (const entry of excludedSources) {
+    // Only these two globs may exclude script paths; every other entry is an exact file that
+    // NON_LCOV_SCRIPTS owns. A new glob of any shape fails here instead of hiding scripts.
+    const allowedGlobs = new Set(["scripts/__tests__/**", "scripts/**/*.config.{js,mjs}"]);
+    const fileEntries = scr.test.coverage.exclude.filter((entry) => !allowedGlobs.has(entry));
+    expect(fileEntries.length).toBeGreaterThan(0);
+    for (const entry of fileEntries) {
       expect(NON_LCOV_SCRIPTS.has(entry), `${entry} must be owned by NON_LCOV_SCRIPTS`).toBe(true);
     }
   });
