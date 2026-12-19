@@ -92,14 +92,16 @@ get recorded, so a measurement-only regeneration would drop every one of them.
 
 ## Pull-request selection
 
-The `Change scope` job runs `scripts/select-ci-tests.mjs` from the exact base of the
-pull request. For an eligible workspace source change it measures the changed
+The `Change scope` job reads the exact Node pin, verifies Node and npm, and runs
+`scripts/select-ci-tests.mjs` from the same base revision of the pull request.
+For an eligible workspace source change it measures the changed
 workspace and every reverse dependency. Root integration tests still run because npm
 workspace dependencies do not describe them. Browser journeys and platform qualification
 keep their existing owning lanes. Full Vitest coverage for a verified documentation
 or back-end change preserves the existing platform and browser classification.
-The gate applies every existing package, file and
-release floor for the measured workspaces. In a full run, script tests run once in their
+The gate applies every existing package, file and release floor for the measured
+workspaces. Only full runs can rewrite the baseline or refresh its source inventory.
+In a full run, script tests run once in their
 own lane, which supplies the absolute script floors and SonarCloud's script coverage. A byte-identical
 merge to `dev` can combine still-available scoped blobs with the omitted tests'
 coverage, avoiding a second execution of previously measured tests. Scoped reuse
@@ -113,7 +115,8 @@ and changes outside the source allowlist also use full coverage.
 
 A scoped run keeps its skipped Vitest file inventory for 30 days. A green test
 control that freshly measures the full suite settles eligible scoped evidence for later
-runs in that interval. A dev coverage supplement can report escapes in the tests it
+runs in that interval only when the green commit is an ancestor of the current control.
+An unavailable commit leaves the evidence open. A dev coverage supplement can report escapes in the tests it
 measures. When the next eligible
 full control fails, its job summary names matching skipped files and source runs.
 A failure on the same candidate or identical integrated tree confirms an escape.
