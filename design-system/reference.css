@@ -80,7 +80,7 @@
   border-radius: var(--radius-surface);
   background: var(--surface-primary);
   color: var(--text-primary);
-  box-shadow: var(--panel-depth);
+  box-shadow: var(--card-shadow);
   min-inline-size: 0;
 }
 .book .key {
@@ -150,7 +150,7 @@
   padding-block-start: var(--space-3);
 }
 .book .mark {
-  color: var(--hint-mark);
+  color: var(--feedback-hint);
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -165,7 +165,7 @@
   color: var(--feedback-danger);
 }
 .book .hint {
-  color: var(--hint-ink);
+  color: var(--feedback-hint);
   font-size: var(--text-body);
   display: flex;
   gap: var(--space-4);
@@ -184,6 +184,7 @@
 }
 .book .c-composer {
   min-inline-size: 0;
+  max-inline-size: var(--composer-measure);
   border-color: var(--control-edge);
 }
 .book .c-composer textarea {
@@ -248,7 +249,7 @@
 }
 .book dialog {
   inline-size: min(var(--measure-dialog), calc(100% - var(--space-9)));
-  box-shadow: var(--floating-depth);
+  box-shadow: var(--modal-shadow);
   max-block-size: 90dvh;
   overflow: auto;
 }

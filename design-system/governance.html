@@ -320,6 +320,14 @@
           <div class="num">03 — RULES</div>
           <h2>Contribution &amp; deprecation</h2>
           <p>How a change enters the system, and how one leaves it.</p>
+          <p>
+            Check the reference from the repository root with
+            <code>node --test design-system/reference.test.js</code>. This separate Chromium suite
+            exercises each page in both themes. Reproduce the
+            <a href="AUDIT.md">source inventory</a> with
+            <code>node design-system/inventory.js</code>. Review keyboard flow and the visible
+            result at narrow widths before submitting the change.
+          </p>
         </div>
         <div
           class="card demo-card"

@@ -38,7 +38,7 @@
     const pairs = [
       ["text-primary", 4.5],
       ["text-secondary", 4.5],
-      ["hint-ink", 4.5],
+      ["feedback-hint", 4.5],
       ["control-focus", 3],
       ["control-edge", 3],
       ["feedback-warning", 3],

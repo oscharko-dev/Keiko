@@ -36,7 +36,7 @@
         <h1>Inputs &amp; <span class="dim">forms.</span></h1>
         <p class="lead">
           The field, select, toggle and search in Components, completed: checkbox, radio, slider,
-          stepper, combobox, tag input, file upload and a native date field. One
+          stepper, combobox, tag input, file upload and a segmented date field. One
           <code style="font-family: var(--font-mono); color: var(--accent-text)">--input-*</code>
           token set and one two-tone focus ring underneath all of them.
         </p>
@@ -276,7 +276,7 @@
           <h2>File upload &amp; date field</h2>
           <p>
             A dashed dropzone that lights up on hover/drag, an uploaded-file row with progress, and
-            a native date input.
+            a segmented date input.
           </p>
         </div>
         <div
@@ -326,25 +326,101 @@
             </div>
           </div>
           <div class="demo-stack">
-            <label class="c-label" for="schedule">Schedule</label>
+            <div class="c-label" id="schedule-title">Schedule</div>
+            <div class="c-datefield" id="schedule" role="group" aria-labelledby="schedule-title">
+              <input
+                type="number"
+                class="seg"
+                min="1"
+                max="31"
+                value="21"
+                required
+                role="spinbutton"
+                aria-label="Day"
+                aria-valuemin="1"
+                aria-valuemax="31"
+                aria-valuenow="21"
+                aria-describedby="schedule-hint schedule-note"
+              /><span aria-hidden="true" class="sep">/</span
+              ><input
+                type="number"
+                class="seg"
+                min="1"
+                max="12"
+                value="6"
+                required
+                role="spinbutton"
+                aria-label="Month"
+                aria-valuemin="1"
+                aria-valuemax="12"
+                aria-valuenow="6"
+                aria-describedby="schedule-hint schedule-note"
+              /><span aria-hidden="true" class="sep">/</span
+              ><input
+                type="number"
+                class="seg"
+                min="2026"
+                max="2030"
+                value="2026"
+                required
+                role="spinbutton"
+                aria-label="Year"
+                aria-valuemin="2026"
+                aria-valuemax="2030"
+                aria-valuenow="2026"
+                aria-describedby="schedule-hint schedule-note"
+              />
+            </div>
+            <div class="c-field-hint" id="schedule-hint">
+              Day / month / year · 2026–2030. Runs at 09:00 in the workspace timezone.
+            </div>
+            <output class="c-field-hint" id="schedule-note"></output>
+            <label class="c-label" for="calendar">Or choose the same date from the calendar</label>
             <input
-              id="schedule"
+              id="calendar"
               class="c-datefield"
               type="date"
               min="2026-01-01"
               max="2030-12-31"
               value="2026-06-21"
-              aria-describedby="schedule-hint"
+              aria-describedby="schedule-note"
             />
-            <div class="c-field-hint" id="schedule-hint">
-              Runs at 09:00 in the workspace timezone. Choose a date from 2026 to 2030.
-            </div>
           </div>
         </div>
       </section>
     </main>
 
     <script>
+      // Native spin controls support typing, pasting and arrow keys.
+      const schedule = document.getElementById("schedule");
+      const [day, month, year] = schedule.querySelectorAll("input");
+      const calendar = document.getElementById("calendar");
+      function checkSchedule() {
+        const parts = [day, month, year];
+        const inRange = parts.every((part) => part.validity.valid);
+        const date = new Date(
+          Date.UTC(year.valueAsNumber, month.valueAsNumber - 1, day.valueAsNumber),
+        );
+        const invalidDay = inRange && date.getUTCMonth() !== month.valueAsNumber - 1;
+        for (const part of parts) {
+          if (part.value) part.setAttribute("aria-valuenow", part.value);
+          else part.removeAttribute("aria-valuenow");
+          const invalid = !part.validity.valid || (part === day && invalidDay);
+          part.setAttribute("aria-invalid", String(invalid));
+        }
+        calendar.value = inRange && !invalidDay ? date.toISOString().slice(0, 10) : "";
+        const note = document.getElementById("schedule-note");
+        if (!inRange) note.textContent = "Enter a day, month and year within the stated range.";
+        else note.textContent = invalidDay ? "Choose a day that exists in this month." : "";
+      }
+      schedule.addEventListener("input", checkSchedule);
+      calendar.addEventListener("change", function () {
+        const date = calendar.valueAsDate;
+        day.value = date ? String(date.getUTCDate()) : "";
+        month.value = date ? String(date.getUTCMonth() + 1) : "";
+        year.value = date ? String(date.getUTCFullYear()) : "";
+        checkSchedule();
+      });
       // slider readouts
       var sl1 = document.getElementById("sl1"),
         sv1 = document.getElementById("sv1");

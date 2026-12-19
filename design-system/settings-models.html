@@ -425,7 +425,13 @@
             person activates and checks each model.
           </p>
         </div>
-        <figure class="sm mock" id="mock-overview" lang="en" aria-label="Settings, Models tab">
+        <figure
+          class="sm mock"
+          id="mock-overview"
+          lang="en"
+          aria-label="Settings, Models tab"
+          data-label="overview"
+        >
           <div class="sm-tabs">
             <span aria-current="page" data-copy="tab.models">Models</span><span>MCP</span
             ><span data-copy="tab.general">General</span><span>Editor</span
@@ -540,7 +546,11 @@
                   <div class="sm-act">
                     <button class="c-btn c-btn--sm c-btn--ghost" data-copy="act.check">
                       Check again</button
-                    ><button class="c-iconbtn" aria-label="More actions for qwen3-32b">
+                    ><button
+                      class="c-iconbtn"
+                      aria-label="More actions for qwen3-32b"
+                      data-label="model0"
+                    >
                       <span class="ico" data-licon="ellipsis" data-size="16"></span>
                     </button>
                   </div>
@@ -562,7 +572,11 @@
                   <div class="sm-act">
                     <button class="c-btn c-btn--sm c-btn--accent" data-copy="act.activate">
                       Activate</button
-                    ><button class="c-iconbtn" aria-label="More actions for gpt-oss-120b">
+                    ><button
+                      class="c-iconbtn"
+                      aria-label="More actions for gpt-oss-120b"
+                      data-label="model1"
+                    >
                       <span class="ico" data-licon="ellipsis" data-size="16"></span>
                     </button>
                   </div>
@@ -584,7 +598,11 @@
                   <div class="sm-act">
                     <button class="c-btn c-btn--sm c-btn--accent" data-copy="act.activate">
                       Activate</button
-                    ><button class="c-iconbtn" aria-label="More actions for llama-3.3-70b-instruct">
+                    ><button
+                      class="c-iconbtn"
+                      aria-label="More actions for llama-3.3-70b-instruct"
+                      data-label="model2"
+                    >
                       <span class="ico" data-licon="ellipsis" data-size="16"></span>
                     </button>
                   </div>
@@ -730,6 +748,7 @@
                   ><button
                     class="c-iconbtn"
                     aria-label="More actions for qwen3-32b"
+                    data-label="model0"
                     aria-expanded="true"
                   >
                     <span class="ico" data-licon="ellipsis" data-size="16"></span>
@@ -798,7 +817,11 @@
                 >
                 <div class="sm-act">
                   <button class="c-btn c-btn--sm" data-copy="act.retry">Try again</button
-                  ><button class="c-iconbtn" aria-label="More actions for gpt-oss-120b">
+                  ><button
+                    class="c-iconbtn"
+                    aria-label="More actions for gpt-oss-120b"
+                    data-label="model1"
+                  >
                     <span class="ico" data-licon="ellipsis" data-size="16"></span>
                   </button>
                 </div>
@@ -820,7 +843,11 @@
                 <div class="sm-act">
                   <button class="c-btn c-btn--sm c-btn--accent" disabled data-copy="act.activate">
                     Activate</button
-                  ><button class="c-iconbtn" aria-label="More actions for llama-3.3-70b-instruct">
+                  ><button
+                    class="c-iconbtn"
+                    aria-label="More actions for llama-3.3-70b-instruct"
+                    data-label="model2"
+                  >
                     <span class="ico" data-licon="ellipsis" data-size="16"></span>
                   </button>
                 </div>
@@ -1136,6 +1163,10 @@
             "act.check": "Erneut prüfen",
             "act.activate": "Aktivieren",
             "act.retry": "Erneut versuchen",
+            model0: "Weitere Aktionen für qwen3-32b",
+            model1: "Weitere Aktionen für gpt-oss-120b",
+            model2: "Weitere Aktionen für llama-3.3-70b-instruct",
+            overview: "Einstellungen, Registerkarte Modelle",
             "menu.deep": "Gründlich prüfen (dauert länger)",
             "menu.copy": "Prüfbericht kopieren",
             "menu.deact": "Deaktivieren",
@@ -1173,12 +1204,22 @@
         nodes.forEach(function (n) {
           n.dataset.en = n.textContent;
         });
+        const labels = document.querySelectorAll("[data-label]");
+        labels.forEach((node) => {
+          node.dataset.english = node.getAttribute("aria-label");
+        });
         var mocks = Array.prototype.slice.call(document.querySelectorAll(".mock"));
         var buttons = Array.prototype.slice.call(document.querySelectorAll("[data-lang-set]"));
         function apply(lang) {
           var table = COPY[lang];
           nodes.forEach(function (n) {
             n.textContent = table ? table[n.dataset.copy] || n.dataset.en : n.dataset.en;
+          });
+          labels.forEach((node) => {
+            node.setAttribute(
+              "aria-label",
+              table ? table[node.dataset.label] : node.dataset.english,
+            );
           });
           mocks.forEach(function (m) {
             m.setAttribute("lang", table ? lang : "en");

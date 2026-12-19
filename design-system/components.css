@@ -351,13 +351,9 @@
   border-radius: 50%;
   background: var(--border-strong);
 }
-.c-badge--ok,
-.c-badge--warn,
-.c-badge--info,
 .c-badge--danger {
-  color: var(--sev);
-  border-color: color-mix(in oklch, var(--sev) 40%, transparent);
-  background: color-mix(in oklch, var(--sev) 12%, transparent);
+  border-color: var(--message-danger-border);
+  background: var(--message-danger-surface);
 }
 .c-badge--ok .dot,
 .c-badge--warn .dot,

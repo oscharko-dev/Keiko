@@ -981,11 +981,50 @@ a {
   .ds .sp-stage {
     padding-block-start: var(--space-7);
   }
+}
+.ds .sp-stage {
+  container-type: inline-size;
+}
+.ds .sp-stage .c-speed-face {
+  scroll-margin-block-start: 14rem;
+}
+@container (max-width: 32rem) {
   .ds .sp-stage .c-speed {
     display: flex;
     inline-size: 100%;
+    pointer-events: none;
+  }
+  .ds .sp-stage .c-speed-face,
+  .ds .sp-stage .c-speed-tip {
+    pointer-events: auto;
   }
   .ds .sp-stage .c-speed-tip {
     max-inline-size: 100%;
+    overflow-wrap: anywhere;
   }
+}
+.ds #schedule {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  block-size: auto;
+  padding: var(--space-2);
+}
+.ds #schedule .seg {
+  inline-size: 6ch;
+  min-inline-size: var(--target-floor);
+  min-block-size: var(--target-floor);
+  border: var(--stroke) solid var(--control-edge);
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--surface-primary);
+}
+.ds #schedule .seg:last-child {
+  inline-size: 8ch;
+}
+.ds #schedule .seg:focus {
+  color: var(--date-segment-text-active);
+  background: var(--date-segment-surface-active);
+}
+.ds #schedule .seg[aria-invalid="true"] {
+  border-color: var(--control-invalid);
 }

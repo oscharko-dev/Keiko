@@ -65,7 +65,12 @@
         "error",
       );
     else if (state === "Loading")
-      window.reference.announce(summary, "Refreshing saved results.", "", "clock");
+      window.reference.announce(
+        summary,
+        count ? "Refreshing saved results." : "Refreshing. " + empty,
+        "",
+        "clock",
+      );
     else if (count === 0) window.reference.announce(summary, empty);
     else window.reference.announce(summary, count === 1 ? "1 Pod" : count + " Pods");
   }

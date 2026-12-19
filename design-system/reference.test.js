@@ -127,13 +127,25 @@ async function exerciseComposer(page) {
   const input = boxes.first().locator("textarea");
   await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
   assert.equal(await input.getAttribute("readonly"), null);
-  await page.locator("#simulation").selectOption("failed");
-  await input.press("Enter");
-  assert.match(await input.inputValue(), /Review the tests/u);
-  assert.match(await boxes.first().locator("output").innerText(), /failed/u);
-  await page.locator("#simulation").selectOption("done");
-  await input.press("Enter");
-  assert.equal(await input.inputValue(), "");
+  for (const box of await boxes.all()) {
+    const draft = box.locator("textarea");
+    const alert = box.getByRole("alert");
+    const status = box.getByRole("status");
+    assert.equal((await alert.textContent())?.trim(), "");
+    await page.locator("#simulation").selectOption("failed");
+    await draft.press("Enter");
+    assert.match(await draft.inputValue(), /Review the tests/u);
+    assert.match(await alert.innerText(), /Connection failed/u);
+    assert.equal((await status.textContent())?.trim(), "");
+    await draft.fill("Try again");
+    assert.equal((await alert.textContent())?.trim(), "");
+    assert.match(await status.innerText(), /Enter sends/u);
+    await page.locator("#simulation").selectOption("done");
+    await draft.press("Enter");
+    assert.equal(await draft.inputValue(), "");
+    assert.match(await status.innerText(), /Delivered/u);
+    assert.equal((await alert.textContent())?.trim(), "");
+  }
   for (const label of ["Failed", "Stopped", "Passed", "Skipped"]) {
     await page.locator("#outcome").selectOption({ label });
     assert.equal(
@@ -145,6 +157,29 @@ async function exerciseComposer(page) {
   await page.locator("#open-review").click();
   await page.keyboard.press("Escape");
   assert.equal(await page.evaluate(() => document.activeElement?.id), "open-review");
+}
+
+/** @param {import("@playwright/test").Page} page */
+async function badgeLevels(page) {
+  const values = await page.locator("#badges .c-badge").evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const dot = node.querySelector(".dot");
+      if (!dot) throw new Error("Missing badge mark");
+      const style = getComputedStyle(node);
+      return {
+        label: node.textContent.trim(),
+        surface: [style.backgroundColor, style.color, style.borderColor],
+        mark: getComputedStyle(dot).backgroundColor,
+      };
+    }),
+  );
+  assert.deepEqual(
+    values.map((value) => value.label),
+    ["Connected", "Needs review", "Running", "Failed", "Idle"],
+  );
+  for (const value of values.slice(0, 3)) assert.deepEqual(value.surface, values[4].surface);
+  assert.notDeepEqual(values[3].surface, values[4].surface);
+  assert.equal(new Set(values.map((value) => value.mark)).size, values.length);
 }
 
 /** @param {import("@playwright/test").Page} page */
@@ -164,6 +199,8 @@ async function exerciseControls(page) {
   for (const label of ["Table", "List"]) {
     await page.locator("#view").selectOption({ label });
     await page.locator("#filter").fill("no matches");
+    await page.locator("#refresh").selectOption({ label: "Loading" });
+    assert.match(await page.locator("#result").innerText(), /Refreshing. No matches. Clear/u);
     await page.locator("#refresh").selectOption({ label: "Failed" });
     assert.equal(await page.locator("#items").isVisible(), false);
     assert.match(await page.locator("#result").innerText(), /Refresh failed. No matches. Clear/u);
@@ -210,8 +247,16 @@ async function narrowComposer(page) {
 
 /** @param {import("@playwright/test").Page} page */
 async function modelsLayout(page) {
-  for (const lang of ["en", "de"]) {
+  for (const lang of ["de", "en"]) {
     await page.locator('[data-lang-set="' + lang + '"]').click();
+    assert.equal(
+      await page.locator("#mock-overview").getAttribute("aria-label"),
+      lang === "en" ? "Settings, Models tab" : "Einstellungen, Registerkarte Modelle",
+    );
+    assert.equal(
+      await page.locator("#mock-details [data-label]").first().getAttribute("aria-label"),
+      lang === "en" ? "More actions for qwen3-32b" : "Weitere Aktionen für qwen3-32b",
+    );
     for (const width of [320, 480, 768, 920, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       const broken = await page.locator(".sm, .sm-dlg-wrap").evaluateAll((figures) =>
@@ -273,6 +318,99 @@ async function exerciseGauges(page) {
   }
 }
 
+/** @param {import("@playwright/test").Page} page */
+async function gaugeHover(page) {
+  await page.setViewportSize({ width: 320, height: 900 });
+  const button = page.locator(".c-speed-face").first();
+  const tip = page.locator("#sp-t1");
+  await button.scrollIntoViewIfNeeded();
+  const bounds = await button.boundingBox();
+  assert.ok(bounds);
+  await page.mouse.move(bounds.x + 180, bounds.y + 15);
+  assert.equal(await tip.isVisible(), false);
+  await button.hover();
+  await tip.hover();
+  assert.equal(await tip.isVisible(), true);
+  await page.mouse.move(bounds.x + 180, bounds.y + 15);
+  assert.equal(await tip.isVisible(), false);
+}
+
+/** @param {import("@playwright/test").Page} page */
+async function gaugeBounds(page) {
+  for (const lang of ["de", "en"]) {
+    await page.locator('[data-lang-set="' + lang + '"]').click();
+    const speed = page.locator("#speed");
+    assert.equal(
+      await speed
+        .getByRole("button", { name: lang === "en" ? "Attach" : "Anhängen", exact: true })
+        .count(),
+      4,
+    );
+    assert.equal(
+      await speed
+        .getByRole("button", { name: lang === "en" ? "Send" : "Senden", exact: true })
+        .count(),
+      4,
+    );
+    assert.equal(
+      await speed
+        .getByRole("img", {
+          name: lang === "en" ? "Context used: 38 percent" : "Kontext genutzt: 38 Prozent",
+        })
+        .count(),
+      3,
+    );
+    for (const width of [320, 900, 901, 980, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const face of await page.locator(".c-speed-face").all()) {
+        await face.focus();
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Shift+Tab");
+        const tip = face.locator("..").locator(".c-speed-tip");
+        assert.ok(await tip.isVisible());
+        const fits = await tip.evaluate((node) => {
+          const stage = node.closest(".sp-stage")?.getBoundingClientRect();
+          const rect = node.getBoundingClientRect();
+          return (
+            stage &&
+            rect.left >= stage.left &&
+            rect.right <= stage.right &&
+            rect.left >= 0 &&
+            rect.right <= window.innerWidth &&
+            node.scrollWidth <= node.clientWidth
+          );
+        });
+        assert.ok(fits, lang + " at " + width);
+        await page.keyboard.press("Escape");
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      }
+    }
+  }
+}
+
+/** @param {import("@playwright/test").Page} page */
+async function exerciseSchedule(page) {
+  const day = page.getByRole("spinbutton", { name: "Day" });
+  const month = page.getByRole("spinbutton", { name: "Month" });
+  const year = page.getByRole("spinbutton", { name: "Year" });
+  const calendar = page.locator("#calendar");
+  await day.press("ArrowUp");
+  assert.equal(await day.getAttribute("aria-valuenow"), "22");
+  assert.equal(await calendar.inputValue(), "2026-06-22");
+  await day.fill("31");
+  assert.equal(await day.getAttribute("aria-invalid"), "true");
+  assert.equal(await calendar.inputValue(), "");
+  await calendar.fill("2028-02-29");
+  assert.equal(await day.inputValue(), "29");
+  assert.equal(await month.inputValue(), "2");
+  assert.equal(await year.inputValue(), "2028");
+  assert.equal(await day.getAttribute("aria-invalid"), "false");
+  await year.press("ArrowUp");
+  assert.match(await page.locator("#schedule-note").innerText(), /exists in this month/u);
+  await day.press("ArrowDown");
+  assert.equal(await calendar.inputValue(), "2029-02-28");
+}
+
 /** @param {import("@playwright/test").Page} page
  * @param {string} name */
 async function exercisePage(page, name) {
@@ -293,7 +431,13 @@ async function exercisePage(page, name) {
     const failed = await page.evaluate(() => window.referenceContrastFailures);
     assert.deepEqual(failed, []);
   }
-  if (name === "components") await exerciseGauges(page);
+  if (name === "inputs") await exerciseSchedule(page);
+  if (name === "components") {
+    await badgeLevels(page);
+    await exerciseGauges(page);
+    await gaugeHover(page);
+    await gaugeBounds(page);
+  }
 }
 
 test("reference interactions, keyboard, contrast and reflow", async (t) => {

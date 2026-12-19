@@ -9,8 +9,15 @@
     const model = get("select", window.HTMLSelectElement, form);
     const send = get("button", window.HTMLButtonElement, form);
     const status = get("output", window.HTMLOutputElement, form);
-    const idle = status.textContent.trim();
-    const setStatus = window.reference.announce.bind(window.reference, status);
+    const idle = status.textContent;
+    const failure = get('[role="alert"]', window.HTMLDivElement, form);
+    /** @param {string} text */
+    function setStatus(text, tone = "", glyph = "info") {
+      const failed = tone === "failed";
+      const other = failed ? status : failure;
+      for (const child of other.children) child.textContent = "";
+      window.reference.announce(failed ? failure : status, text, tone, glyph);
+    }
     function ready() {
       model.title = model.selectedOptions[0].text;
       send.disabled = !draft.readOnly && (!draft.value.trim() || model.selectedIndex !== 0);

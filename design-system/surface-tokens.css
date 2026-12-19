@@ -9,6 +9,10 @@
   --measure-form: 36rem;
   --measure-dialog: 32rem;
   --workbench-column: 64rem;
+}
+
+/* Common interactive states share the product palette. */
+:root {
   --control-edge: var(--text-tertiary);
   --control-focus: var(--text-primary);
   --control-offset: var(--space-1);
@@ -16,20 +20,36 @@
   --control-hover: var(--surface-secondary);
   --control-selected: var(--surface-inset);
   --control-invalid: var(--feedback-warning);
-  --hint-ink: var(--text-secondary);
-  --hint-mark: var(--text-secondary);
   --progress-track: var(--surface-inset);
   --progress-ink: var(--text-secondary);
+}
+
+/* Keep layout variables with the elements that consume them. */
+.c-composer {
   --composer-inset: var(--space-6);
   --composer-limit: 220px;
   --composer-measure: 46rem;
   --composer-chip-limit: 22rem;
+}
+.book {
   --console-surface: var(--surface-inset);
   --console-text: var(--text-primary);
   --console-size: var(--text-body-sm);
+}
+:root {
   --change-removed: var(--text-secondary);
   --change-removed-line: color-mix(in srgb, var(--change-removed) 9%, transparent);
   --change-added-line: color-mix(in srgb, var(--accent-text) 9%, transparent);
+}
+.book {
+  --tree-indent: var(--space-6);
+  --splitter-target: var(--target-floor);
+  --splitter-rule: var(--control-edge);
+}
+
+/* Resolve editor text and marks on their actual wells. */
+html:root {
+  --date-segment-text-active: var(--text-primary);
   --ed-border: var(--border-default);
   --ed-scrollbar-track: var(--surface-inset);
   --ed-scrollbar-thumb: var(--control-edge);
@@ -38,11 +58,6 @@
   --ed-inlay-bg: var(--surface-secondary);
   --ed-inlay-value-fg: var(--text-primary);
   --ed-inlay-value-bg: var(--surface-primary);
-  --tree-indent: var(--space-6);
-  --splitter-target: var(--target-floor);
-  --splitter-rule: var(--control-edge);
-  --panel-depth: var(--card-shadow);
-  --floating-depth: var(--modal-shadow);
 }
 
 /* Supersede legacy uses of failure red in reference pages only. */
