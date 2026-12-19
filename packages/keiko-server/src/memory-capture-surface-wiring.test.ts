@@ -1,6 +1,6 @@
 // Issue #2550 reachability pin. The sibling `voice-passive-capture journey`
 // (memory-capture-projection.journey.test.ts) proves everything DOWNSTREAM of the capture-surface
-// parameter by handing `captureSalientFromTurn` the literal "voice" itself — a test-only seam. That
+// parameter by handing `actionsForStoredTurn` the literal "voice" itself — a test-only seam. That
 // leaves the decisive question unanswered: does anything in the product ever pass it? Before this
 // pin both production call sites hardcoded "desktop" and no wire field could carry the origin, so
 // every voice-originated capture was filed as desktop and the Journal could not tell them apart —

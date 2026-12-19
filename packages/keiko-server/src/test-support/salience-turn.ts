@@ -1,0 +1,33 @@
+import type { ConversationMemoryActionWire } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { UiHandlerDeps } from "../deps.js";
+import { resolveMemoryOperatorSwitch } from "../memory-enablement.js";
+import { learnStoredTurn, type StoredLearningTurn } from "../memory-salience.js";
+
+/** Exercise the pass's actual single-turn path with a stored turn and no live gateway. */
+export async function actionsForStoredTurn(
+  deps: UiHandlerDeps,
+  request: StoredLearningTurn["request"],
+  context: StoredLearningTurn["context"],
+  modelId: string,
+  assistantText: string,
+  surface: StoredLearningTurn["surface"] = "desktop",
+  correlationId = "test-assistant-turn",
+): Promise<readonly ConversationMemoryActionWire[]> {
+  const env = { KEIKO_MEMORY: "on", ...deps.env };
+  const memoryOperatorSwitch =
+    deps.memoryOperatorSwitch ?? resolveMemoryOperatorSwitch(env.KEIKO_MEMORY);
+  const result = await learnStoredTurn(
+    { ...deps, env, memoryOperatorSwitch },
+    {
+      request,
+      context,
+      modelId,
+      assistantText,
+      surface,
+      correlationId,
+      parentCorrelationId: "test-pass",
+    },
+    new AbortController().signal,
+  );
+  return result.actions;
+}

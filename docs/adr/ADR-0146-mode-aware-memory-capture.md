@@ -45,8 +45,7 @@ later and are recorded where they changed: memory is off until the person switch
 settings; switching it on by default is planned as step 2 of #4205 and is not built), and
 natural conversation is learned in passes after the turn, not at message time (D4d).
 
-MemoriaViva turn capture (`captureSalientFromTurn` in
-`packages/keiko-server/src/memory-salience.ts`) was live and default-on: every desktop and
+MemoriaViva turn capture in `packages/keiko-server/src/memory-salience.ts` was live and default-on: every desktop and
 voice chat turn was scanned for salient candidates and, subject to a single boolean gate
 (`request.memory.enabled` and a provisioned vault), persisted through
 `persistSalienceActions` → `persistCandidate`. At the time of #2546 (historical; D2 and D3 below were amended by #4206) the persisted `status` a candidate received
@@ -600,10 +599,8 @@ See the [operator settings](../memory/README.md#configuration).
 
 ### D5 — Capture stays failure-contained and diagnostics stay content-free
 
-Mode resolution cannot throw (it delegates to the total canonical clamp helper) and
-`planMemoryMaintenance` is a pure function; if either path ever throws, it is caught by
-the capture's try/catch boundary (`captureSalientFromTurn`, or `learnStoredTurn` in a learning
-pass), which yields no actions and leaves the chat response unaffected — capture failure never breaks a turn, mode-aware or not. Where mode
+The learning pass catches capture failures in `learnStoredTurn` and reports the outcome
+without affecting the chat response. Where mode
 resolution cannot determine an effective mode (D1's fail-closed fallback), the outcome is
 `governed-assist`. A failed UI hydration also explicitly restores `governed-assist`, while a failed
 persist leaves the previously persisted selection unchanged and surfaces a content-free error.

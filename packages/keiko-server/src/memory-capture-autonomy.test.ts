@@ -1,5 +1,5 @@
 // Mode-aware memory capture journey (issue #2546, Memory M1.1). Drives the REAL exported
-// collectMemoryActions / captureSalientFromTurn against an in-process vault and a fake ModelPort —
+// collectMemoryActions / actionsForStoredTurn against an in-process vault and a fake ModelPort —
 // no network, no real model — and asserts ONLY content-free facts: statuses, counts, scopes,
 // proposed-record visibility (through the exported handleListMemories projection), next-turn
 // retrieval visibility (through the real accepted-only gatherExistingBodies dedup read), and the
@@ -30,7 +30,7 @@ import {
   type SendDesktopChatRequest,
 } from "./chat-handlers.js";
 import { makeMemoryRecord } from "@oscharko-dev/keiko-contracts/memory-fixtures";
-import { captureSalientFromTurn } from "./memory-salience.js";
+import { actionsForStoredTurn } from "./test-support/salience-turn.js";
 import { handleListMemories } from "./memory-handlers.js";
 import type { RouteContext } from "./routes.js";
 import {
@@ -245,7 +245,7 @@ async function runTurn(
   // Canonical chat now starts fallible model-assisted salience only after the Assistant commit.
   // Drive that post-commit phase explicitly so this journey remains deterministic and never infers
   // completion from a background timer.
-  const salient = await captureSalientFromTurn(deps, request, ctx, "gpt-test", "ok");
+  const salient = await actionsForStoredTurn(deps, request, ctx, "gpt-test", "ok");
   return [...deterministic, ...salient];
 }
 
@@ -296,7 +296,7 @@ function proposedProjection(deps: UiHandlerDeps): {
   return { total: body.total, statuses: body.memories.map((memory) => memory.status) };
 }
 
-// A one-turn salience request. Driving captureSalientFromTurn directly (vs the background
+// A one-turn salience request. Driving actionsForStoredTurn directly (vs the background
 // collectMemoryActions path) makes multi-turn retrieval sequencing deterministic and awaitable.
 function salienceRequest(
   mode?: CodingWorkbenchMode,
@@ -455,7 +455,7 @@ describe("mode-aware memory capture journey", () => {
     });
     const ctx = context();
 
-    const actions = await captureSalientFromTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
+    const actions = await actionsForStoredTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
 
     expect(actions).toEqual([{ kind: "rejected", reason: "operator-restriction" }]);
     expect(readMemories(vault, ctx)).toEqual([]);
@@ -468,7 +468,7 @@ describe("mode-aware memory capture journey", () => {
     const heldVault = makeVault();
     const heldDeps = makeDeps({ vault: heldVault, model: TEAM_FACT });
     const heldContext = context();
-    const refused = await captureSalientFromTurn(
+    const refused = await actionsForStoredTurn(
       heldDeps,
       salienceRequest(undefined, TEAM_SENTENCE),
       heldContext,
@@ -481,7 +481,7 @@ describe("mode-aware memory capture journey", () => {
     const openVault = makeVault();
     const openDeps = makeDeps({ vault: openVault, model: TEAM_FACT, mode: "supervised-coding" });
     const openContext = context();
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       openDeps,
       salienceRequest(undefined, TEAM_SENTENCE),
       openContext,
@@ -529,7 +529,7 @@ describe("mode-aware memory capture journey", () => {
       mode: "autonomous-delivery",
     });
     const allowedContext = context();
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       allowedDeps,
       salienceRequest("supervised-coding", TEAM_SENTENCE),
       allowedContext,
@@ -541,7 +541,7 @@ describe("mode-aware memory capture journey", () => {
     const cappedVault = makeVault();
     const cappedDeps = makeDeps({ vault: cappedVault, model: TEAM_FACT });
     const cappedContext = context();
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       cappedDeps,
       salienceRequest("autonomous-delivery", TEAM_SENTENCE),
       cappedContext,
@@ -584,9 +584,9 @@ describe("mode-aware memory capture journey", () => {
       const diagnostics = recordingDiagnosticsSink();
       const deps = makeDeps({ vault, model: SECRET_ONLY, mode, diagnostics });
       const ctx = context();
-      // captureSalientFromTurn is awaited directly (like the throwing test) so the secret-drop
+      // actionsForStoredTurn is awaited directly (like the throwing test) so the secret-drop
       // path settles deterministically before assertions.
-      const actions = await captureSalientFromTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
+      const actions = await actionsForStoredTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
       expect(actions).toEqual([]);
       expect(readMemories(vault, ctx)).toHaveLength(0);
       // AC "one content-free rejection outcome": the secret net drops the body silently inside
@@ -609,8 +609,8 @@ describe("mode-aware memory capture journey", () => {
     const vault = makeVault();
     const deps = makeDeps({ vault, model: PUBLIC_FACT, mode: "governed-assist" });
     const ctx = context();
-    const first = await captureSalientFromTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
-    const second = await captureSalientFromTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
+    const first = await actionsForStoredTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
+    const second = await actionsForStoredTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
     expect(first).toEqual([{ kind: "rejected", reason: "operator-restriction" }]);
     expect(second).toEqual(first);
     expect(readMemories(vault, ctx)).toEqual([]);
@@ -639,7 +639,7 @@ describe("mode-aware memory capture journey", () => {
     expect(proposedProjection(deps).total).toBe(0);
 
     // The extractor re-derives the identical fact from ordinary conversation on a later turn.
-    const second = await captureSalientFromTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
+    const second = await actionsForStoredTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
     expect(second).toEqual([{ kind: "rejected", reason: "suppressed-by-rejection" }]);
     expect(readByStatus(vault, ctx, "proposed")).toHaveLength(0);
     expect(readMemories(vault, ctx)).toHaveLength(1);
@@ -654,12 +654,12 @@ describe("mode-aware memory capture journey", () => {
     const vault = makeVault();
     const deps = makeDeps({ vault, model: PUBLIC_FACT, mode: "supervised-coding" });
     const ctx = context();
-    const first = await captureSalientFromTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
+    const first = await actionsForStoredTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
     expect(first).toHaveLength(1);
     expect(readByStatus(vault, ctx, "accepted")).toHaveLength(1);
     // The ACCEPTED fact IS in the accepted-only retrieval snapshot, so re-emitting it next turn is
     // deduped by gatherExistingBodies — nothing new is captured and the count stays at one.
-    const second = await captureSalientFromTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
+    const second = await actionsForStoredTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
     expect(second).toEqual([]);
     expect(readMemories(vault, ctx)).toHaveLength(1);
   });
@@ -682,7 +682,7 @@ describe("mode-aware memory capture journey", () => {
     expect(actions).toEqual([]);
     // The salience boundary swallows the throw and persists nothing (awaited directly for a
     // deterministic settle — the failure-containment invariant, mode-independent).
-    const salience = await captureSalientFromTurn(
+    const salience = await actionsForStoredTurn(
       { ...deps, modelPortFactory: () => throwingModel },
       { content: USER_TEXT, memory: { enabled: true } },
       ctx,
@@ -787,7 +787,7 @@ describe("explicit remember statement in chat", () => {
       const deps = makeDeps({ vault, model, mode: "autonomous-delivery" });
       const request = { ...salienceRequest("autonomous-delivery"), content };
 
-      await captureSalientFromTurn(deps, request, ctx, "fake-model", "ok");
+      await actionsForStoredTurn(deps, request, ctx, "fake-model", "ok");
 
       expect(readMemories(vault, ctx)).toHaveLength(0);
     }
@@ -1055,7 +1055,7 @@ describe("explicit forget statement in chat", () => {
       },
     ]);
     const deps = makeDeps({ vault, model: content, mode: "autonomous-delivery" });
-    await captureSalientFromTurn(
+    await actionsForStoredTurn(
       deps,
       { ...salienceRequest(mode), ...(sourceMessageId === undefined ? {} : { sourceMessageId }) },
       ctx,
@@ -1090,7 +1090,7 @@ describe("explicit forget statement in chat", () => {
       expect(persisted).toMatchObject({ outcome: "forgotten", surface: "chat" });
       expect(sink.lines().join("\n")).not.toContain("Tabellen");
 
-      await captureSalientFromTurn(deps, salienceRequest(mode), ctx, "fake-model", "ok");
+      await actionsForStoredTurn(deps, salienceRequest(mode), ctx, "fake-model", "ok");
       expect(readMemories(vault, ctx)).toHaveLength(0);
     }
   });
@@ -1405,7 +1405,11 @@ describe("explicit forget statement in chat", () => {
     expect(readMemories(vault, ctx)).toHaveLength(1);
   });
 
-  it("does not take a memory the answer drew on for an ordinary statement", async () => {
+  it.each([
+    ["an ordinary statement", "Ich mag Kaffee."],
+    ["an Arabic question (known gap #4205 D8 until S7)", "كيف تحب أن تعرض الأرقام؟"],
+    ["a Japanese question (known gap #4205 D8 until S7)", "数字をどう表示しますか？"],
+  ])("does not take a memory the answer drew on for %s", async (_case, statement) => {
     const vault = makeVault();
     const ctx = context();
     const learned = await learnedFact(vault, ctx, "autonomous-delivery", "user");
@@ -1413,7 +1417,7 @@ describe("explicit forget statement in chat", () => {
     const [record] = readMemories(vault, ctx);
     if (record === undefined) throw new Error("expected a memory");
     vault.recordUse([record.id], asked + 1, ctx.conversationId);
-    const deps = withPreviousStatement(learned, "Ich mag Kaffee.", asked);
+    const deps = withPreviousStatement(learned, statement, asked);
 
     await collectMemoryActions(deps, turnRequest("Vergiss das."), ctx);
 
@@ -1690,7 +1694,7 @@ describe("explicit forget statement in chat", () => {
         { about: "self", body: fact, evidence: fact, type: "fact", scope: "user" },
       ]);
       const deps = makeDeps({ vault, model: content, mode: "autonomous-delivery" });
-      await captureSalientFromTurn(
+      await actionsForStoredTurn(
         deps,
         {
           ...salienceRequest("autonomous-delivery"),
@@ -1750,7 +1754,7 @@ describe("explicit forget statement in chat", () => {
     const deps = withPreviousStatement(learned, USER_TEXT, Date.now() - 60_000);
     await collectMemoryActions(deps, turnRequest("Vergiss das."), ctx);
 
-    await captureSalientFromTurn(deps, salienceRequest("autonomous-delivery"), ctx, "m", "ok");
+    await actionsForStoredTurn(deps, salienceRequest("autonomous-delivery"), ctx, "m", "ok");
 
     expect(readMemories(vault, ctx)).toHaveLength(0);
   });
