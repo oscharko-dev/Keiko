@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
 
+import { changedPaths, resolveVerdict } from "../check-documentation-only-change.mjs";
 import { runSelector } from "../select-ci-tests.mjs";
 
 function write(root, path, text) {
@@ -13,7 +14,7 @@ function write(root, path, text) {
   writeFileSync(file, text);
 }
 
-function fixture(root, version) {
+function fixture(root, version, path = "packages/keiko-editor/src/range.ts") {
   const hooks = join(root, ".empty-hooks");
   mkdirSync(hooks);
   const git = (...args) =>
@@ -53,6 +54,7 @@ function fixture(root, version) {
     manifest("tools", { peerDependencies: { cli: "*" } }),
   );
   write(root, "packages/keiko-sdk/package.json", manifest("sdk"));
+  write(root, "packages/keiko-evaluations/package.json", manifest("evaluations"));
   write(root, "packages/keiko-editor/src/range.ts", "export const offset = 1;");
   write(root, "packages/keiko-ui/src/app/page.test.ts", "// dependent test");
   write(root, "packages/keiko-sdk/src/index.test.ts", "// skipped test");
@@ -60,7 +62,7 @@ function fixture(root, version) {
   git("commit", "-m", "base");
   const base = git("rev-parse", "HEAD");
   git("switch", "-c", "topic");
-  write(root, "packages/keiko-editor/src/range.ts", "export const offset = 2;");
+  write(root, path, "export const offset = 2;");
   write(root, "package.json", rootManifest(version));
   git("add", ".");
   git("commit", "-m", "candidate patch");
@@ -98,6 +100,55 @@ async function evaluate(root, { base, head, candidate }, overrides) {
 }
 
 describe("the GitHub CI selector entry point", () => {
+  it.each([
+    ["docs/adr/example.md", true],
+    ["packages/keiko-evaluations/src/report.ts", false],
+    ["packages/keiko-sdk/src/index.ts", false],
+  ])("keeps the existing platform and browser classification for %s", async (path, docs) => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-select-ci-"));
+    try {
+      const commits = fixture(root, "1.0.0", path);
+      const classification = resolveVerdict(commits.base, commits.head, (base, head) =>
+        changedPaths(base, head, root),
+      );
+      expect(classification).toMatchObject({
+        documentationOnly: docs,
+        browserEnginesRelevant: false,
+      });
+      const output = await evaluate(root, commits, {});
+      expect(output).toContain("test-scope=full");
+      expect(output).not.toMatch(
+        /^(?:documentation-only|browser-engines-relevant|windows-relevant|cross-platform-os)=/mu,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    "package-lock.json",
+    "scripts/__tests__/example.test.mjs",
+    ".github/workflows/ci.yml",
+    "packages/keiko-security/src/redaction.ts",
+    "packages/keiko-server/src/store/db.ts",
+    "packages/keiko-ui/src/lib/updater.ts",
+    "docs/release/notes.md",
+    "packages/keiko-evaluations/package.json",
+    "packages/keiko-unknown/src/index.ts",
+  ])("forces all lanes for protected or unknown input %s", async (path) => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-select-ci-"));
+    try {
+      const commits = fixture(root, "1.0.0", path);
+      const output = await evaluate(root, commits, {});
+      expect(output).toContain("test-scope=full");
+      expect(output).toContain("browser-engines-relevant=true");
+      expect(output).toContain("documentation-only=false");
+      expect(output).toContain('cross-platform-os=["macos-latest","windows-latest"]');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     ["same candidate", "1.0.0", {}, false],
     ["off switch", "1.0.0", { KEIKO_CI_FULL_TESTS: "true" }, true],

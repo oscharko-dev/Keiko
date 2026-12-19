@@ -96,11 +96,15 @@ The `Change scope` job runs `scripts/select-ci-tests.mjs` from the exact base of
 pull request. For an eligible workspace source change it measures the changed
 workspace and every reverse dependency. Root integration tests still run because npm
 workspace dependencies do not describe them. Browser journeys and platform qualification
-keep their existing owning lanes. The gate applies every existing package, file and
+keep their existing owning lanes. Full Vitest coverage for a verified documentation
+or back-end change preserves the existing platform and browser classification.
+The gate applies every existing package, file and
 release floor for the measured workspaces. In a full run, script tests run once in their
 own lane, which supplies the absolute script floors and SonarCloud's script coverage. A byte-identical
 merge to `dev` can combine still-available scoped blobs with the omitted tests'
-coverage, avoiding a second execution of previously measured tests.
+coverage, avoiding a second execution of previously measured tests. Scoped reuse
+requires a single unexpired plan artifact matching the receipt's exact package list.
+Missing or mismatched evidence restores full measurement.
 
 Set the repository Actions variable `KEIKO_CI_FULL_TESTS=true` to restore full runs.
 The nightly CI run and release cuts always use full coverage. Repository-wide inputs,

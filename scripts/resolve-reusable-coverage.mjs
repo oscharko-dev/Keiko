@@ -12,7 +12,7 @@ import { pathToFileURL } from "node:url";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { api, requireEnv } from "./resolve-verified-tree-evidence.mjs";
-import { coverageSelection } from "./lib/ci-test-selection.mjs";
+import { coverageSelection, testPlanScope } from "./lib/ci-test-selection.mjs";
 import { collectWorkspacePackages } from "./workspace-graph.mjs";
 
 /** Every artifact `Coverage and SonarCloud` downloads, as the coverage jobs name them. */
@@ -73,7 +73,8 @@ export function remainingCoverage(record, proof, workspaces, artifacts) {
   const selected = coverageSelection(JSON.stringify(record.packages));
   if (selected.some((name) => !workspaces.includes(name))) return null;
   const ui = selected.includes("keiko-ui");
-  const required = ui ? [...PACKAGE_ARTIFACTS, UI_ARTIFACT] : PACKAGE_ARTIFACTS;
+  const required = [...PACKAGE_ARTIFACTS, `ci-test-plan-${testPlanScope(selected)}`];
+  if (ui) required.push(UI_ARTIFACT);
   if (!acceptCoverageArtifacts({ artifacts }, required).reusable) return null;
   const packages = workspaces.filter((name) => name !== "keiko-ui" && !selected.includes(name));
   return { packages, ui };
@@ -88,12 +89,19 @@ async function resolveScopedCoverage({ repo, runId, token, artifacts, readScope 
   const path = `/repos/${repo}/actions/runs/${runId}/artifacts?name=${SKIP_ARTIFACT}&per_page=100`;
   if (!acceptCoverageArtifacts(await api(path, token), [SKIP_ARTIFACT]).reusable) return null;
   const record = await readScope(repo, runId, token);
+  if (!Array.isArray(record?.packages)) return null;
+  const plan = `ci-test-plan-${testPlanScope(record.packages)}`;
+  const proofArtifacts = await api(
+    `/repos/${repo}/actions/runs/${runId}/artifacts?name=${plan}&per_page=100`,
+    token,
+  );
+  if (!Array.isArray(proofArtifacts?.artifacts)) return null;
   const workspaces = await collectWorkspacePackages(process.cwd());
   return remainingCoverage(
     record,
     proof,
     workspaces.map(({ dir }) => basename(dir)),
-    artifacts,
+    [...artifacts, ...proofArtifacts.artifacts],
   );
 }
 

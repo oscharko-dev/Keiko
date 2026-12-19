@@ -1,4 +1,7 @@
+import { createHash } from "node:crypto";
 import { matchesGlob } from "node:path";
+import { isBrowserEngineRelevantChange } from "./browser-engine-relevant-change.mjs";
+import { isDocumentationOnlyChange } from "./documentation-only-change.mjs";
 import { compareStrings } from "./compare-strings.mjs";
 
 // The workspace graph comes from the immutable base checkout. Manifest and other
@@ -67,6 +70,24 @@ function reverseDependencies(workspaces, names) {
   // intentionally has no server-to-editor runtime package reference.
   if (consumers.has("keiko-server")) consumers.get("keiko-editor")?.add("keiko-server");
   return consumers;
+}
+
+/** Full Vitest coverage is independent of the platform classifiers in ADR-0178.
+ * Only leave those verdicts in place for known documentation or back-end source.
+ * Uncertain inputs and repository-wide controls still force every lane. */
+export function keepPlatformClassification(graph, paths) {
+  if (isDocumentationOnlyChange(paths)) return true;
+  if (isBrowserEngineRelevantChange(paths)) return false;
+  return paths.every(
+    (path) => isDocumentationOnlyChange([path]) || graph.has(SOURCE.exec(path)?.[1]),
+  );
+}
+
+/** The producer and every consumer use the same ordered package plan. */
+export function testPlanScope(packages) {
+  return packages === null
+    ? "full"
+    : createHash("sha256").update(JSON.stringify(packages)).digest("hex");
 }
 
 export function selectPackages(graph, paths) {

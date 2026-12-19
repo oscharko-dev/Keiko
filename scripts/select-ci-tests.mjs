@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import { collectWorkspacePackages } from "./workspace-graph.mjs";
@@ -8,7 +7,13 @@ import { collectWorkspacePackages } from "./workspace-graph.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { isReleasePullRequest } from "./check-release-pr-evidence.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
-import { selectPackages, skippedTestPaths, workspaceGraph } from "./lib/ci-test-selection.mjs";
+import {
+  keepPlatformClassification,
+  selectPackages,
+  skippedTestPaths,
+  testPlanScope,
+  workspaceGraph,
+} from "./lib/ci-test-selection.mjs";
 
 const SHA = /^[a-f0-9]{40}$/u;
 
@@ -84,8 +89,15 @@ async function resolvePullPlan(env, cwd) {
     return { selected: null, reason: "protected release or integration branch" };
   }
   const graph = await readWorkspaceGraph(cwd);
-  const selected = selectPackages(graph, changedFiles(cwd, base, candidate));
-  if (selected === null) return { selected, reason: "diff requires full coverage" };
+  const paths = changedFiles(cwd, base, candidate);
+  const selected = selectPackages(graph, paths);
+  if (selected === null) {
+    return {
+      selected,
+      reason: "diff requires full coverage",
+      keepPlatforms: keepPlatformClassification(graph, paths),
+    };
+  }
   const tracked = git(cwd, "ls-tree", "-r", "--name-only", "-z", candidate).split("\0");
   return { selected, skipped: skippedTestPaths(tracked, selected), reason: "workspace closure" };
 }
@@ -103,13 +115,13 @@ async function resolvePlan(env, cwd) {
 
 function publishPlan(plan, env, cwd) {
   const packages = plan.selected === null ? "" : JSON.stringify(plan.selected);
-  const scope = packages === "" ? "full" : createHash("sha256").update(packages).digest("hex");
+  const scope = testPlanScope(plan.selected);
   const output = [
     `test-packages=${packages}`,
     `test-scope=${scope}`,
     `test-ui=${String(plan.selected === null || plan.selected.includes("keiko-ui"))}`,
   ];
-  if (plan.selected === null) {
+  if (plan.selected === null && !plan.keepPlatforms) {
     output.push(
       "documentation-only=false",
       "windows-relevant=true",

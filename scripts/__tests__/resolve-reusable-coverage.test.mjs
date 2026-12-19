@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { URL } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { testPlanScope } from "../lib/ci-test-selection.mjs";
 
 import {
   REUSABLE_COVERAGE_ARTIFACTS,
@@ -23,6 +24,10 @@ vi.mock("../lib/host-executable.mjs", () => ({
 // tree skip ten coverage suites, so every refusal is driven here: each must answer `false` and
 // leave the suites running.
 
+const planArtifact = (packages) => ({
+  name: `ci-test-plan-${testPlanScope(packages)}`,
+  expired: false,
+});
 const complete = () => REUSABLE_COVERAGE_ARTIFACTS.map((name) => ({ name, expired: false }));
 
 const ENV = {
@@ -101,7 +106,8 @@ describe("scoped coverage supplement", () => {
   const proof = { head: "a".repeat(40), tree: "b".repeat(40) };
   const names = ["keiko-editor", "keiko-server", "keiko-ui", "keiko-sdk"];
   const record = { ...proof, packages: ["keiko-editor", "keiko-server", "keiko-ui"] };
-  const artifacts = complete().filter(({ name }) => !name.startsWith("coverage-blob-scripts-"));
+  const blobs = complete().filter(({ name }) => !name.startsWith("coverage-blob-scripts-"));
+  const artifacts = [...blobs, planArtifact(record.packages)];
 
   it("plans only missed package tests and retains the previously measured UI", () => {
     expect(remainingCoverage(record, proof, names, artifacts)).toEqual({
@@ -109,8 +115,23 @@ describe("scoped coverage supplement", () => {
       ui: true,
     });
     expect(
-      remainingCoverage({ ...record, packages: ["keiko-editor"] }, proof, names, artifacts),
+      remainingCoverage({ ...record, packages: ["keiko-editor"] }, proof, names, [
+        ...blobs,
+        planArtifact(["keiko-editor"]),
+      ]),
     ).toEqual({ packages: ["keiko-server", "keiko-sdk"], ui: false });
+  });
+
+  it("rejects a missing, expired, different or duplicate plan even with all coverage blobs", () => {
+    const plan = planArtifact(record.packages);
+    for (const extra of [
+      [],
+      [{ ...plan, expired: true }],
+      [planArtifact(["keiko-ui"])],
+      [plan, plan],
+    ]) {
+      expect(remainingCoverage(record, proof, names, [...blobs, ...extra])).toBeNull();
+    }
   });
 
   it("requires the exact proving tree and every artifact it will consume", () => {
@@ -178,12 +199,39 @@ describe("resolveReusableCoverage", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("does not omit a real workspace absent from the recorded test plan", async () => {
+    const head = "b".repeat(40);
+    const tree = "c".repeat(40);
+    withEnv({ KEIKO_EVIDENCE_HEAD_SHA: head, KEIKO_EVIDENCE_TREE_SHA: tree });
+    const retained = complete().filter(({ name }) => !name.startsWith("coverage-blob-scripts-"));
+    stubArtifacts({
+      artifacts: [
+        ...retained,
+        { name: "ci-skipped-tests-v1", expired: false },
+        planArtifact(["keiko-ui"]),
+      ],
+    });
+    const verdict = await resolveReusableCoverage(async () => ({
+      head,
+      tree,
+      packages: ["keiko-ui", "keiko-sdk"],
+    }));
+    expect(verdict.reusable).toBe(false);
+    expect(verdict).not.toHaveProperty("remainder");
+  });
+
   it("downloads a matching scoped receipt and publishes the omitted workspace plan", async () => {
     const head = "b".repeat(40);
     const tree = "c".repeat(40);
     withEnv({ KEIKO_EVIDENCE_HEAD_SHA: head, KEIKO_EVIDENCE_TREE_SHA: tree });
     const retained = complete().filter(({ name }) => !name.startsWith("coverage-blob-scripts-"));
-    stubArtifacts({ artifacts: [...retained, { name: "ci-skipped-tests-v1", expired: false }] });
+    stubArtifacts({
+      artifacts: [
+        ...retained,
+        { name: "ci-skipped-tests-v1", expired: false },
+        planArtifact(["keiko-editor", "keiko-ui"]),
+      ],
+    });
     host.exec.mockImplementation((_executable, args) => {
       writeFileSync(
         join(args.at(-1), "skipped.json"),
