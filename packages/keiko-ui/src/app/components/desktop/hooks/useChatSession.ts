@@ -3471,6 +3471,23 @@ function excludedTranscriptRows(turn: TranscriptRead["turn"], revision: number):
   return turn.optimisticId === undefined ? [] : [turn.optimisticId];
 }
 
+function transcriptDecision(
+  turn: TranscriptRead["turn"],
+  messages: readonly ChatMessage[],
+): "wait" | "confirmed" | "unanswered" {
+  if (turn.kind === "completed") {
+    return messages.some((row) => row.role === "assistant" && row.id === turn.assistantId)
+      ? "confirmed"
+      : "wait";
+  }
+  const user = messages.find((row) => isExactCanonicalUserMessage(row, turn.reference));
+  if (user?.turnState === "pending") return "wait";
+  return user?.turnState === "completed" ||
+    exactCanonicalAssistant(messages, turn.reference) !== undefined
+    ? "confirmed"
+    : "unanswered";
+}
+
 function transcriptPayload(
   read: TranscriptRead,
   current: () => boolean,
@@ -5416,45 +5433,27 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     ],
   );
 
-  const acceptCommittedTranscript = useCallback(
-    (
-      turn: Extract<TranscriptRead["turn"], { kind: "completed" }>,
-      messages: readonly ChatMessage[],
-    ): boolean => {
-      const answer = messages.find(
-        (row) => row.role === "assistant" && row.id === turn.assistantId,
-      );
-      if (answer === undefined) return false;
-      if (turn.draftRevision === draftRevisionRef.current) {
-        const earlier = previousUnconfirmedText(
-          sessionStateRef.current.messages,
-          answer.chatId,
-          messages,
-        );
-        setDraft(earlier);
-      }
-      return true;
-    },
-    [setDraft],
-  );
-
+  // The same server evidence settles a direct completion and a reply recovered after reconnect.
+  // Keep the earlier unadmitted questions in the private draft even when this answer arrived late.
   const acceptTranscript = useCallback(
-    (turn: TranscriptRead["turn"], messages: readonly ChatMessage[]): boolean => {
-      if (turn.kind === "completed") return acceptCommittedTranscript(turn, messages);
-      const user = messages.find((message) => isExactCanonicalUserMessage(message, turn.reference));
-      const answer = exactCanonicalAssistant(messages, turn.reference);
-      if (user?.turnState === "pending") return false;
+    (read: TranscriptRead, messages: readonly ChatMessage[]): boolean => {
+      const { turn } = read;
+      const decision = transcriptDecision(turn, messages);
+      if (decision === "wait") return false;
       if (turn.draftRevision === draftRevisionRef.current) {
-        if (answer !== undefined || user?.turnState === "completed") setDraft("");
-        else setSubmittedDraft(undefined);
+        if (decision === "confirmed") {
+          setDraft(
+            previousUnconfirmedText(sessionStateRef.current.messages, read.chatId, messages),
+          );
+        } else setSubmittedDraft(undefined);
       }
-      if (answer !== undefined) {
+      if (decision === "confirmed" && turn.kind === "uncertain") {
         setError(undefined);
         updateSendStatus("completed");
       }
       return true;
     },
-    [acceptCommittedTranscript, setDraft, updateSendStatus],
+    [setDraft, updateSendStatus],
   );
 
   // The response contains just this turn. Only a fresh read taken after its commit can show
@@ -5480,10 +5479,11 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       if (!current() || payload === undefined) return;
       const { messages } = payload;
       const { turn } = read;
-      const restored = turn.kind === "completed" && turn.draftRevision === draftRevisionRef.current;
-      if (!acceptTranscript(turn, messages)) return;
+      const revision = draftRevisionRef.current;
+      if (!acceptTranscript(read, messages)) return;
+      const restored = turn.draftRevision === revision && draftRevisionRef.current !== revision;
       transcriptRead.current = undefined;
-      const excluded = excludedTranscriptRows(turn, draftRevisionRef.current);
+      const excluded = excludedTranscriptRows(turn, revision);
       setState((previous) => {
         if (previous.activeChat?.id !== read.chatId) return previous;
         const transcript = mergeCanonicalVoiceProjections(
