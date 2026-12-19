@@ -384,3 +384,51 @@ it("publishes each counted page of a running draft batch while its call stays un
   ]);
   stop();
 });
+
+it("publishes the Jira form and revisions after a poll saw the same call start", async () => {
+  vi.useFakeTimers();
+  const call = { id: "call-1", name: "jira_login", arguments: {} };
+  const snapshot = (revision?: string): ChatMessage => ({
+    ...message,
+    toolTranscript: {
+      schemaVersion: 1,
+      exchanges: [
+        {
+          call,
+          ...(revision === undefined
+            ? {}
+            : {
+                humanInput: {
+                  requestId: `jhi_${"a".repeat(64)}`,
+                  revision,
+                  purpose: "login",
+                  state: "awaiting-input",
+                  expiresAt: 100000,
+                  fields: ["password"],
+                  optionalFields: [],
+                },
+              }),
+        },
+      ],
+    },
+  });
+  const started = snapshot();
+  const requested = snapshot("12345678-1234-4123-8123-123456789abc");
+  const revised = snapshot("87654321-1234-4123-8123-123456789abc");
+  vi.spyOn(api, "fetchChatMessages")
+    .mockResolvedValueOnce({ messages: [started] })
+    .mockResolvedValueOnce({ messages: [requested] })
+    .mockResolvedValueOnce({ messages: [requested] })
+    .mockResolvedValue({ messages: [revised] });
+  const publish = vi.fn();
+  const stop = watchChatToolConsent(
+    chat,
+    "/repo",
+    () => Promise.resolve("scoped-digest"),
+    new AbortController().signal,
+    publish,
+  );
+  await vi.advanceTimersByTimeAsync(4500);
+  stop();
+  expect(publish.mock.calls.map(([entry]) => entry)).toEqual([started, requested, revised]);
+});

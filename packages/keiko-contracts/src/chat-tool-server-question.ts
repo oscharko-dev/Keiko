@@ -1,3 +1,4 @@
+import type { ChatToolExchange } from "./bff-wire.js";
 import { canonicalise } from "./canonical-json.js";
 import type {
   ChatToolWriteApprovalState,
@@ -65,4 +66,16 @@ function isSameCall(previous: McpWriteApprovalView, next: McpWriteApprovalView):
     ...call
   } = previous;
   return canonicalise(question) === canonicalise(call);
+}
+
+/** Shared by the stream and buffered observation. Only a change to the call's
+ * visible progress wakes the observer. Approval cards have their own identity. */
+export function chatToolExchangeIdentity(exchange: Omit<ChatToolExchange, "approval">): string {
+  const { call, result, mutationOutcome, batchProgress, humanInput } = exchange;
+  const parts = ["exchange", call.id, result?.status ?? "started", mutationOutcome ?? ""];
+  if (result?.reason !== undefined && result.reason !== null) parts.push(result.reason);
+  if (batchProgress !== undefined) parts.push(JSON.stringify(batchProgress));
+  if (humanInput !== undefined)
+    parts.push("input", humanInput.requestId, humanInput.revision, humanInput.state);
+  return parts.join(":");
 }

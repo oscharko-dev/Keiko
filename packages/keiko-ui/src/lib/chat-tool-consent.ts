@@ -1,3 +1,4 @@
+import { chatToolExchangeIdentity } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-server-question";
 import type { Chat, ChatMessage } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { ApiError, fetchChatMessages } from "./api";
 import { chatToolReadGrants } from "./chat-tool-events";
@@ -61,14 +62,9 @@ async function readConsent(
       message.turnState,
       grants.map((grant) => [grant.kind, grant.grantId, grant.state]),
       transcript.exchanges.map((entry) => [
-        entry.call.id,
+        chatToolExchangeIdentity(entry),
         entry.approval?.approvalId,
         entry.approval?.state,
-        entry.mutationOutcome,
-        entry.result?.status,
-        entry.result?.reason,
-        // A running draft batch changes only its counted page until its call settles (#4173).
-        entry.batchProgress,
       ]),
     ]),
   };
