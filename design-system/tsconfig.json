@@ -17,6 +17,7 @@
     "workspace.js",
     "surface-examples.js",
     "controls.js",
+    "git-window.js",
     "tokens.js"
   ]
 }

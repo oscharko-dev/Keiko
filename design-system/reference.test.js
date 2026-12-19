@@ -884,6 +884,148 @@ async function gitSetup(page) {
   assert.ok(neutral, "Git setup uses the shared neutral hint");
 }
 
+/** @param {import("@playwright/test").Page} page
+ * @param {boolean} touch */
+async function gitRoundTrip(page, touch) {
+  const close = page.locator(".gw-close");
+  const explain = page.locator(".gw-explain");
+  const card = page.locator(".gw-agent");
+  const patch = page.getByRole("region", { name: "Selected file changes" });
+  const regenerator = page.locator(".gw-regen");
+  const lines = await regenerator.evaluate((button) => {
+    const range = document.createRange();
+    range.selectNodeContents(button.lastChild ?? button);
+    return range.getClientRects().length;
+  });
+  assert.equal(lines, 1, "Regenerate stays on one line");
+  assert.ok(await card.isVisible());
+  if (touch) await close.tap();
+  else await close.press("Enter");
+  assert.ok(await card.isHidden());
+  assert.ok(await explain.evaluate((el) => el.matches(":focus")));
+  assert.equal(await explain.getAttribute("aria-expanded"), "false");
+  await patch.press("End");
+  await page.waitForFunction(() => {
+    const el = document.querySelector(".gw-diff");
+    return el && el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+  });
+  if (touch) await page.locator('[data-go="history"]').tap();
+  else await page.locator('[data-tab="history"]').press("Enter");
+  assert.ok(await patch.isHidden());
+  const details = page.getByRole("region", { name: "Commit details" });
+  assert.ok(await details.isVisible());
+  assert.match(await details.innerText(), /a3f9c21/u);
+  if (touch) await page.locator('[data-go="changes"]').tap();
+  else await page.locator('[data-tab="changes"]').press("Enter");
+  assert.equal(await patch.evaluate((el) => el.scrollTop), 0);
+  assert.match(await page.locator(".gw-path").innerText(), /seamless-diff-switcher.tsx/u);
+  assert.match(await page.locator(".gw-scope").innerText(), /Staged.*a3f9c21/u);
+  assert.ok(await card.isHidden());
+  if (touch) await explain.tap();
+  else await explain.press("Space");
+  assert.ok(await card.isVisible());
+  assert.equal(await explain.getAttribute("aria-expanded"), "true");
+}
+
+/** @param {import("@playwright/test").Page} page */
+async function checkCommitDetails(page) {
+  assert.equal(await page.locator(".gw-diff:visible, .gw-agent:visible").count(), 0);
+  const details = page.getByRole("region", { name: "Commit details" });
+  assert.ok(await details.isVisible());
+  const rows = page.locator(".gw-commitrow");
+  assert.equal(await rows.count(), 5);
+  await rows.first().focus();
+  for (const [index, row] of (await rows.all()).entries()) {
+    if (index > 0) await page.keyboard.press("ArrowDown");
+    assert.ok(await row.evaluate((el) => el.matches(":focus")));
+    await page.keyboard.press("Enter");
+    assert.equal(await row.getAttribute("aria-current"), "true");
+    assert.equal(await rows.and(page.locator("[aria-current=true]")).count(), 1);
+    const short = await row.locator(".hash").innerText();
+    const sha = await details.locator(".gw-sha").innerText();
+    assert.match(sha, /^[0-9a-f]{40}$/u);
+    assert.ok(sha.startsWith(short));
+    assert.equal(await details.locator(".gw-hashchip").innerText(), short);
+    assert.equal(
+      await details.locator(".ttl").innerText(),
+      await row.locator(".gw-cmsg").innerText(),
+    );
+    assert.match(await details.innerText(), /Changed files/u);
+    assert.equal(
+      await details.locator(".gw-refs").innerText(),
+      index === 0 ? "HEAD → main" : "None",
+    );
+    await checkTextBounds(details.locator("dd, .ttl"));
+  }
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  await details.focus();
+  assert.ok(
+    await details.evaluate((el) => el.matches(":focus") && el.scrollWidth <= el.clientWidth),
+  );
+}
+
+/** @param {import("@playwright/test").Page} page */
+async function checkChangeSelection(page) {
+  const files = page.locator(".gw-file");
+  const diff = page.getByRole("region", { name: "Selected file changes" });
+  const first = await diff.innerText();
+  assert.match(first, /diff-helpers/u);
+  for (const file of (await files.all()).slice(1)) {
+    await file.press("Enter");
+    const path = await file.locator(".gw-fname").innerText();
+    assert.equal(await file.getAttribute("aria-current"), "true");
+    assert.ok((await page.locator(".gw-path").innerText()).includes(path));
+    assert.notEqual(await diff.innerText(), first);
+    await checkTextBounds(diff.locator(".gw-code"));
+    assert.equal(await page.locator(".gw-agent:visible").count(), 0);
+    await page.locator(".gw-explain").press("Enter");
+    assert.ok((await page.locator(".gw-location").innerText()).includes(path));
+  }
+  assert.match(
+    await page.locator(".gw-scope").innerText(),
+    /Unstaged.*index.*working tree.*a3f9c21/u,
+  );
+  await page.locator('[data-tab="history"]').click();
+  assert.ok(await diff.isHidden());
+  await page.locator('[data-tab="changes"]').click();
+  assert.match(await page.locator(".gw-path").innerText(), /globals.css/u);
+  await files.first().press("Space");
+  assert.equal(await diff.innerText(), first);
+  assert.match(await page.locator(".gw-scope").innerText(), /Staged.*a3f9c21/u);
+}
+
+/** @param {import("@playwright/test").Page} page */
+async function checkDiffBounds(page) {
+  const diff = page.getByRole("region", { name: "Selected file changes" });
+  assert.ok(
+    await diff.evaluate(
+      (el) => el.clientWidth >= 200 && el.clientHeight > 0 && el.scrollWidth <= el.clientWidth,
+    ),
+  );
+  const code = diff.locator(".gw-code");
+  assert.equal(await code.count(), 14);
+  assert.ok((await code.allTextContents()).every((line) => !line.includes("\n")));
+  assert.match(await diff.innerText(), /diff-helpers/u);
+  await checkTextBounds(code);
+  for (const item of [
+    page.locator(".gw-cell.last"),
+    page.locator(".gw-actions button").first(),
+    diff,
+  ]) {
+    await item.focus();
+    assert.ok(
+      await item.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        const frame = el.closest("#gwWin")?.getBoundingClientRect();
+        return (
+          el.matches(":focus") && frame && rect.left >= frame.left && rect.right <= frame.right
+        );
+      }),
+    );
+  }
+}
+
 /** @param {import("@playwright/test").Page} page */
 async function gitLayout(page) {
   for (const width of [320, 340, 480, 768, 901, 1024, 1280]) {
@@ -906,40 +1048,15 @@ async function gitLayout(page) {
         await page.locator("[data-tab][aria-pressed=true]").getAttribute("data-tab"),
         mode,
       );
-      const diff = page.getByRole("region", { name: "Selected file changes" });
-      assert.ok(
-        await diff.evaluate(
-          (el) => el.clientWidth >= 200 && el.clientHeight > 0 && el.scrollWidth <= el.clientWidth,
-        ),
-      );
-      const code = diff.locator(".gw-code");
-      assert.equal(await code.count(), 14);
-      assert.ok((await code.allTextContents()).every((line) => !line.includes("\n")));
-      assert.match(await diff.innerText(), /diff-helpers/u);
-      await checkTextBounds(code);
+      if (mode === "history") {
+        await checkCommitDetails(page);
+        continue;
+      }
       if (width === 320) {
-        await diff.press("End");
-        await page.waitForFunction(() => {
-          const el = document.querySelector(".gw-diff");
-          return el && el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
-        });
+        await gitRoundTrip(page, false);
+        await checkChangeSelection(page);
       }
-      for (const item of [
-        page.locator(".gw-cell.last"),
-        page.locator(".gw-actions button").first(),
-        diff,
-      ]) {
-        await item.focus();
-        assert.ok(
-          await item.evaluate((el) => {
-            const rect = el.getBoundingClientRect();
-            const frame = el.closest("#gwWin")?.getBoundingClientRect();
-            return (
-              el.matches(":focus") && frame && rect.left >= frame.left && rect.right <= frame.right
-            );
-          }),
-        );
-      }
+      await checkDiffBounds(page);
     }
   }
 }
@@ -982,6 +1099,7 @@ async function gitTouchTargets(page) {
     for (const mode of ["changes", "history", "empty"]) {
       await page.locator('[data-go="' + mode + '"]').tap();
       assert.equal(await page.locator("#gwWin").getAttribute("data-state"), mode);
+      if (mode === "changes" && width === 320) await gitRoundTrip(page, true);
       const expected = mode === "empty" ? 2 : Number(mode === "changes");
       assert.equal(await page.locator(".gw-frame .c-btn:visible").count(), expected);
       const small = await page.locator("#showcase button:visible").evaluateAll((buttons) =>
