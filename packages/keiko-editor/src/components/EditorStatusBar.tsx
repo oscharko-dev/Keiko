@@ -71,3 +71,5 @@ export function EditorStatusBar({ viewModel }: EditorStatusBarProps): ReactEleme
     </div>
   );
 }
+
+// CI selection timing fixture.
