@@ -63,7 +63,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import {
   GatewayError,
-  ProviderError,
   ContextOverflowError,
   listCapabilities,
   listConfiguredCapabilities,
@@ -281,6 +280,7 @@ import {
 } from "./diagnostics-log.js";
 import { emitGatewayErrorDiagnostic } from "./gateway-error-diagnostic.js";
 import {
+  assertFinishedAssistantAnswer,
   assertUsableAssistantContent,
   isLegacyEmptyAssistantPlaceholder,
 } from "./assistant-response.js";
@@ -3131,9 +3131,7 @@ export function completedChatContent(
   response: ChatCompletion,
   modelId: string,
 ): string {
-  if (response.finishReason !== "stop") {
-    throw new ProviderError("The provider did not finish the chat answer.", 200);
-  }
+  assertFinishedAssistantAnswer(response);
   const content = currentContentRedactor(deps)(response.content) as string;
   assertUsableAssistantContent(content, modelId);
   return content;

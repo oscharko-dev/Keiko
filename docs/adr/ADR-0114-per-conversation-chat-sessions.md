@@ -183,6 +183,10 @@ windows.
    read for the same turn. Only that revision may be cleared or restored. A completed response
    refreshes the transcript from storage, including intervening turns and regenerated messages
    committed in another tab. Newer sends and navigation invalidate a pending refresh.
+   The default Chat list stays ordered by recency. Chat History walks bounded pages in descending
+   insertion order, seeking below the last returned row in the project index. Edits to unread
+   chats and deletion of that row cannot skip earlier conversations. The client orders the
+   collected history by last update, preserving insertion order for ties.
 6. **D6 — Voice stays a process-wide singleton.** Exactly one active voice dialogue
    across all chat windows (one microphone, one realtime session), bound to the
    conversation it was started in; other windows render a "voice busy elsewhere"

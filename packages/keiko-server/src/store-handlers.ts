@@ -1177,34 +1177,46 @@ function runHandlerSync(worker: () => RouteResult): RouteResult {
 // Route 17 — GET /api/chats?projectPath=...
 // ──────────────────────────────────────────────────────────────────────────
 
+function validateChatPagination(params: URLSearchParams): void {
+  for (const key of ["history", "cursor", "id", "limit"]) {
+    if (params.getAll(key).length > 1 || params.get(key) === "")
+      throw new InvalidRequest(`Query "${key}" requires a single value.`);
+  }
+  if (params.has("before") || params.has("beforeUpdatedAt"))
+    throw new InvalidRequest("Use history and cursor for chat pagination.");
+  if (params.has("history")) {
+    if (params.get("history") !== "1" || params.has("id"))
+      throw new InvalidRequest("Choose a chat or history.");
+  } else if (params.has("cursor")) {
+    throw new InvalidRequest("A cursor requires history.");
+  }
+}
+
 export function handleListChats(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   return runHandlerSync(() => {
     const projectPath = requireProjectPathQuery(ctx);
+    const params = ctx.url.searchParams;
+    validateChatPagination(params);
     const limit = optionalBoundedQueryInteger(
       ctx,
       "limit",
       DEFAULT_CHAT_LIST_LIMIT,
       MAX_CHAT_LIST_LIMIT,
     );
-    const before = ctx.url.searchParams.has("before")
-      ? {
-          id: requireQuery(ctx, "before"),
-          updatedAt: ctx.url.searchParams.has("beforeUpdatedAt")
-            ? optionalBoundedQueryInteger(ctx, "beforeUpdatedAt", 0, Number.MAX_SAFE_INTEGER)
-            : undefined,
-        }
-      : undefined;
-    if (ctx.url.searchParams.has("id")) {
-      if (before !== undefined) throw new InvalidRequest("Choose a chat or a page boundary.");
+    if (params.has("id")) {
       const selected = findChatById(deps, requireQuery(ctx, "id"));
       const chats =
         selected?.projectPath === projectPath ? [chatWithToolModePolicy(selected, deps)] : [];
       return { status: 200, body: { chats } };
     }
-    const chats = deps.store
-      .listChats(projectPath, limit, before)
-      .map((chat) => chatWithToolModePolicy(chat, deps));
-    return { status: 200, body: { chats } };
+    const cursor = params.has("cursor")
+      ? optionalBoundedQueryInteger(ctx, "cursor", 0, Number.MAX_SAFE_INTEGER)
+      : undefined;
+    const page = params.has("history")
+      ? deps.store.listChatHistory(projectPath, limit, cursor)
+      : { chats: deps.store.listChats(projectPath, limit) };
+    const chats = page.chats.map((chat) => chatWithToolModePolicy(chat, deps));
+    return { status: 200, body: { ...page, chats } };
   });
 }
 

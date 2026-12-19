@@ -20,6 +20,7 @@ import type { ChatMemoryLearningStore } from "./chatMemoryLearning.js";
 import type {
   Project,
   Chat,
+  ChatsResponse,
   ChatDraft,
   ChatDraftUpdate,
   CodingWorkbenchDraftUpdate,
@@ -175,9 +176,8 @@ export interface MessageWordCounts {
   readonly documentsStating: (word: string) => number;
 }
 
-export interface ChatPageBoundary {
-  readonly id: string;
-  readonly updatedAt?: number | undefined;
+export interface ChatHistoryPage extends ChatsResponse {
+  readonly nextCursor?: string;
 }
 
 export interface UiStore {
@@ -206,11 +206,12 @@ export interface UiStore {
     cleanup?: ProjectRemovalCleanup,
   ) => void;
 
-  readonly listChats: (
+  readonly listChats: (projectPath: string, limit?: number) => readonly Chat[];
+  readonly listChatHistory: (
     projectPath: string,
-    limit?: number,
-    before?: ChatPageBoundary,
-  ) => readonly Chat[];
+    limit: number,
+    cursor?: number,
+  ) => ChatHistoryPage;
   readonly findChatById: (id: string) => Chat | undefined;
   readonly replayChatCreation: (intent: ChatCreationIntent) => Chat | undefined;
   readonly readChatDraft: (id: string) => ChatDraft;

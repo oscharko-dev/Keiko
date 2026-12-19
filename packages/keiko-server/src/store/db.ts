@@ -61,7 +61,6 @@ import { createChatReadGrantStore } from "./chatToolReadGrants.js";
 import { createChatMemoryLearningStore } from "./chatMemoryLearning.js";
 import type {
   Chat,
-  ChatPageBoundary,
   ChatMessage,
   ChatTurnAdmission,
   ChatTurnCompletion,
@@ -96,6 +95,7 @@ import {
   findChatById as sqlFindChatById,
   insertChat as sqlInsertChat,
   listChats as sqlListChats,
+  listChatHistory as sqlListChatHistory,
   listChatsLimited as sqlListChatsLimited,
   touchChat as sqlTouchChat,
   mutateGitChangeScopes as sqlMutateGitChangeScopes,
@@ -873,10 +873,13 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
     ): void => {
       deleteProjectRecord(db, options, path, beforeDelete, cleanup);
     },
-    listChats: (projectPath: string, limit?: number, before?: ChatPageBoundary) =>
-      limit === undefined
-        ? sqlListChats(db, canonicalProjectPathKey(projectPath))
-        : sqlListChatsLimited(db, canonicalProjectPathKey(projectPath), limit, before),
+    listChats: (projectPath: string, limit?: number, ...extra: unknown[]) => {
+      if (extra.length > 0) throw invalidRequest("Use listChatHistory for pagination.");
+      const path = canonicalProjectPathKey(projectPath);
+      return limit === undefined ? sqlListChats(db, path) : sqlListChatsLimited(db, path, limit);
+    },
+    listChatHistory: (projectPath, limit, cursor) =>
+      sqlListChatHistory(db, canonicalProjectPathKey(projectPath), limit, cursor),
     findChatById: (id: string): Chat | undefined => sqlFindChatById(db, id),
     replayChatCreation: (intent): Chat | undefined => {
       const canonical = { ...intent, projectPath: canonicalProjectPathKey(intent.projectPath) };

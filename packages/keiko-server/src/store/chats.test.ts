@@ -156,6 +156,13 @@ describe("project path separators", () => {
 });
 
 describe("listChats — limited page window", () => {
+  it("rejects a page boundary without a limit instead of listing all chats", () => {
+    const chat = store.createChat(proj, "Boundary", "m1");
+    expect(() => Reflect.apply(store.listChats, store, [proj, undefined, { id: chat.id }])).toThrow(
+      UiStoreError,
+    );
+  });
+
   it("returns the most recently updated chats, not the oldest", () => {
     const oldest = store.createChat(proj, "oldest", "m1");
     store.createChat(proj, "middle", "m1");
