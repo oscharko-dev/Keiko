@@ -612,6 +612,13 @@ describe("a reconciled item is complete only with its requested links (review)",
     );
   });
 
+  it("does not treat a partial link entry as evidence that links are missing", async () => {
+    const jira = syntheticJira({ labels: false, existing: [existing([{}])] });
+    const result = await runItem(jira, draft([linked]), 0);
+    expect(result).toMatchObject({ ok: false, links: { unconfirmed: true } });
+    expect(writes(jira)).toBe(0);
+  });
+
   it("cannot confirm the links of an unreadable issue and says so instead of completing", async () => {
     const jira = syntheticJira({ labels: false, existing: [existing([])] });
     jira.http.mockImplementation((request) => {
@@ -640,6 +647,9 @@ describe("a reconciled item is complete only with its requested links (review)",
       );
     });
     const result = await runItem(jira, draft([linked]), 0);
+    if (result.ok) throw new Error("Missing readback refusal");
+    expect(result.detail?.messages?.[0]).toContain("Retry");
+    expect(result.detail?.messages?.[0]).not.toContain("jira.edit");
     expect(result).toMatchObject({
       ok: false,
       receipt: { issueKey: "SYN-1" },

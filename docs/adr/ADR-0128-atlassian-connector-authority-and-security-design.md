@@ -1825,19 +1825,23 @@ a possible match. Both create paths retain the lookup failure reason. The identi
 label is appended only to a valid `labels` array; a malformed `labels` value is left as given so field
 validation refuses it, never replaced by the identity alone. A draft that Jira
 refused only in part carries `JIRA_DRAFT_PARTLY_REJECTED_GUIDANCE` instead of the single-write "nothing
-was changed": it names the items now in Jira and scopes the correction to the refused ones. Absence
-requires consistent evidence: every page must state the `startAt` that was requested and a page size
-and total that are counts, may not hold more issues than its page size or the total, may not be
-empty while the total is not reached, and every candidate must carry a safe key and a numeric id.
+was changed": it names the items now in Jira and scopes the correction to the refused ones. Every search page must state the requested
+`startAt`. An omitted page size uses the requested size. A total, if supplied, must be
+consistent across pages. Without a total, a short page concludes the search. Supplied counts must
+be valid, results must fit the page and total, and a page before the declared end cannot be empty.
+Each candidate must have a safe key and numeric id.
 A page that fails any of this, or a candidate without those identities, is refused as
 `malformed-payload` before any write, never read as "no match". A replayed
 item keeps its journal outcome: a created item and a reconciled (`existing`) item both recover their
-key through the same read-only lookup, so dependents resolve without resending any mutation. The
-draft call is an error only when an item did not settle (`failed`, `uncertain`, `skipped`,
-`pending`); when
-every item is created, already existing or deselected it succeeds, and a draft that wrote nothing
-reports the truthful `not-dispatched` outcome. An item whose parent or linked item has no key is
-skipped; an item whose outcome is uncertain stops the draft, because the journal admits no further
+key through the same read-only lookup, so dependents resolve without resending any mutation. A journaled outcome also applies to the progress snapshot and to children whose
+parent can no longer be verified. Such an item keeps its historical status without supplying a
+dependency key. A missing receipt requires manual verification and fresh approval for remaining
+work. A confirmed missing link requires repair. An unreadable link list leaves unstarted
+dependents pending until a retry. The verified issue remains visible in both link cases.
+Incomplete verification returns an error even when every write already settled. Other unresolved
+items (`failed`, `uncertain`, `skipped`, `pending`) also make the call an error.
+A successful draft that wrote nothing reports `not-dispatched`. An unsent item with a
+missing dependency key is skipped unless it is waiting for a retry. An item whose outcome is uncertain stops the draft, because the journal admits no further
 write in that turn, while an item Jira refused with its own error document is `failed` with the
 field errors and the independent items go on. Coding runs do not offer `jira.draft`.
 

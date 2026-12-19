@@ -228,6 +228,7 @@ import {
   type JiraTemplateGateTransition,
 } from "./jira-managed-template-gate.js";
 import {
+  confirmedDraftLinks,
   jiraDraftDependencies,
   jiraDraftParentKey,
   JIRA_DRAFT_STAND_IN_KEY,
@@ -1418,6 +1419,9 @@ async function attachFile(
   });
 }
 
+function linkReadMatches(current: JiraIssueReadback, id: string | undefined): boolean {
+  return current.ok ? current.id === id : current.reason !== "conflict";
+}
 /**
  * An item reconciled to an issue it already created is complete only when that issue also carries
  * the relations the item asks for: a create followed by a failed further link leaves an issue the
@@ -1432,13 +1436,21 @@ async function existingItemWithLinks(
   const issueKey = existing.ok ? existing.receipt.issueKey : undefined;
   if (!existing.ok || issueKey === undefined || links.length === 0) return existing;
   const current = await readJiraMutationIssue(request, issueKey, ["issuelinks"]);
-  const entries = current.ok ? asArray(current.fields.issuelinks ?? []) : undefined;
+  if (!linkReadMatches(current, existing.receipt.issueId)) return { ok: false, reason: "conflict" };
+  const entries = current.ok ? confirmedDraftLinks(current.fields.issuelinks) : undefined;
   const account = jiraIssueLinkAccount(links, entries, 0);
   if (account.missing.length === 0) return { ...existing, links: account };
+  const reason = current.ok ? "malformed-payload" : current.reason;
   return {
     ok: false,
-    reason: current.ok ? "conflict" : current.reason,
-    detail: { messages: [JIRA_EXISTING_LINKS_MISSING_MESSAGE] },
+    reason: account.unconfirmed ? reason : "conflict",
+    detail: {
+      messages: [
+        account.unconfirmed
+          ? "Jira could not confirm the links on this issue. Retry the read before changing any links."
+          : JIRA_EXISTING_LINKS_MISSING_MESSAGE,
+      ],
+    },
     receipt: existing.receipt,
     links: account,
   };

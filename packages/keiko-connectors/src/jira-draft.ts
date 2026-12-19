@@ -1090,6 +1090,13 @@ function storedLink(value: unknown): unknown {
     issueKey: issueKeyOf(link.outwardIssue ?? link.inwardIssue),
   };
 }
+/** One incomplete entry leaves the absence of an approved relation unproven. */
+export function confirmedDraftLinks(value: unknown): readonly unknown[] | undefined {
+  const links = asArray(value);
+  return links?.every((entry) => parseJiraIssueLinks([storedLink(entry)]) !== undefined)
+    ? links
+    : undefined;
+}
 function matchesScopeDigest(labels: readonly string[], signature: string): boolean {
   const limit = JIRA_DRAFT_SEARCH_PAGES_MAX * JIRA_DRAFT_SEARCH_PAGE_SIZE;
   for (let index = 0; index < limit; index++) {

@@ -529,6 +529,116 @@ describe("executeJiraChatDraft (#4178)", () => {
     },
   );
 
+  it.each(["uncertain", "failed"] as const)(
+    "reports a previously attempted child as %s even when its parent is unavailable",
+    async (state) => {
+      const fixture = journalFixture();
+      const jira = syntheticJira();
+      if (state === "failed") jira.refuse.add("Shared child");
+      else jira.refuseRaw.set("Shared child", { status: 500, body: "unavailable" });
+      const input = execution(jira, { items: tree("root") }, [], fixture);
+      expect(itemsOf(await executeJiraChatDraft(input))[1]).toMatchObject({ state });
+      rewindSchemaFixture(fixture.db, 106);
+      runMigrations(fixture.db);
+      const replay = await executeJiraChatDraft(input);
+      expect(itemsOf(replay)[1]).toMatchObject({ state, replayed: true });
+      expect(jira.posts()).toHaveLength(2);
+    },
+  );
+
+  it("reports only exact child settlements in the replay progress snapshot", async () => {
+    const jira = syntheticJira();
+    const input = execution(jira, { items: tree("root") });
+    await executeJiraChatDraft(input);
+    let initial: CatalogJsonObject | undefined;
+    const retainProgress = (snapshot: () => CatalogJsonObject): void => {
+      initial = snapshot();
+    };
+    await executeJiraChatDraft({ ...input, retainProgress });
+    expect(initial).toMatchObject({ createdCount: 2, pendingCount: 0 });
+    const intent = { ...input.intent, userMessageId: "different" };
+    const mismatch = await executeJiraChatDraft({ ...input, intent, retainProgress });
+    expect(mismatch.data.createdCount).toBe(0);
+    expect(mismatch.isError).toBe(true);
+    expect(initial).toMatchObject({ createdCount: 0, pendingCount: 2 });
+    expect(observedJiraDraftOutcome(input.journal, intent, input.arguments)).toBeUndefined();
+    expect(jira.posts()).toHaveLength(2);
+  });
+
+  it.each([true, false])(
+    "distinguishes a previously written child from unsent work after a legacy upgrade (sent=%s)",
+    async (sent) => {
+      const fixture = journalFixture();
+      const jira = syntheticJira();
+      const input = execution(jira, { items: tree("root") }, sent ? [] : ["childroot"], fixture);
+      await executeJiraChatDraft(input);
+      rewindSchemaFixture(fixture.db, 106);
+      runMigrations(fixture.db);
+      const replay = await executeJiraChatDraft({ ...input, deselected: [] });
+      expect(itemsOf(replay)).toMatchObject([
+        { state: "created", replayed: true },
+        sent ? { state: "created", replayed: true } : { state: "skipped", blockedBy: ["root"] },
+      ]);
+      for (const row of itemsOf(replay)) expect(row).not.toHaveProperty("issueKey");
+      expect(replay.data.guidance).toContain("Verify");
+      expect(replay.data.guidance).toContain("remaining");
+      expect(jira.posts()).toHaveLength(sent ? 2 : 1);
+    },
+  );
+
+  it.each(["unreadable", "missing", "omitted", "replaced", "already-created"] as const)(
+    "reports a settled parent's link evidence without replaying writes (%s)",
+    async (scenario) => {
+      const jira = syntheticJira();
+      const [root, child] = tree("root");
+      if (!root || !child) throw new Error("Missing draft");
+      const links = [{ type: "Blocks", direction: "outward", issueKey: "SYN-7" }];
+      const sent = scenario === "already-created";
+      const input = execution(
+        jira,
+        { items: [{ ...root, links }, child] },
+        sent ? [] : ["childroot"],
+      );
+      await executeJiraChatDraft(input);
+      const normal = jira.fetch.getMockImplementation();
+      if (!normal) throw new Error("Missing synthetic Jira");
+      jira.fetch.mockImplementation((request, init) => {
+        const url = new URL(request instanceof Request ? request.url : String(request));
+        if (!url.pathname.endsWith("/issue/SYN-1")) return normal(request, init);
+        if (scenario === "replaced")
+          return Promise.resolve(Response.json({ ...jira.issues[0], id: "20033" }));
+        if (scenario === "omitted")
+          return Promise.resolve(Response.json({ ...jira.issues[0], fields: {} }));
+        if (scenario !== "missing") return Promise.resolve(Response.json({}, { status: 403 }));
+        return Promise.resolve(Response.json({ ...jira.issues[0], fields: { issuelinks: [] } }));
+      });
+      const replay = await executeJiraChatDraft({ ...input, deselected: [] });
+      const [parent, dependent] = itemsOf(replay);
+      if (scenario === "replaced") {
+        expect(parent).not.toHaveProperty("issueKey");
+        expect(dependent).toMatchObject({ state: "skipped" });
+      } else {
+        expect(parent).toMatchObject({ issueKey: "SYN-1", replayed: true, linksRequested: 1 });
+      }
+      if (scenario === "missing") {
+        expect(parent).toMatchObject({ linksMissing: links, reason: "conflict" });
+        expect(parent).not.toHaveProperty("linksUnconfirmed");
+        expect(dependent).toMatchObject({ state: "skipped" });
+      } else if (scenario !== "replaced") {
+        expect(parent).toMatchObject({ linksUnconfirmed: true });
+        expect(dependent).toMatchObject(
+          sent ? { state: "created", replayed: true } : { state: "pending" },
+        );
+      }
+      expect(replay.isError).toBe(true);
+      expect(jira.posts()).toHaveLength(sent ? 2 : 1);
+      jira.fetch.mockImplementation(normal);
+      const recovered = await executeJiraChatDraft({ ...input, deselected: [] });
+      expect(recovered.isError).toBeUndefined();
+      expect(jira.posts()).toHaveLength(2);
+    },
+  );
+
   it("retains a draft receipt only for the lifetime of the journaled item", async () => {
     const jira = syntheticJira();
     const fixture = journalFixture();
