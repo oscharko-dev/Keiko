@@ -2,7 +2,7 @@
 // free-text field that may carry secret-shaped content. Keys redacted:
 //   - body
 //   - tags[]
-//   - structured payload (string-list items / key-value entries)
+//   - structured payload (string-list items, key-value entries, or technical name)
 //   - provenance.captureRationale
 //   - provenance.evidenceSpan
 //   - staleReason
@@ -28,7 +28,7 @@ type Redactor = (input: string) => string;
 function redactPayload(
   payload: MemoryStructuredPayload,
   redact: Redactor,
-): MemoryStructuredPayload {
+): MemoryStructuredPayload | undefined {
   switch (payload.kind) {
     case "string-list":
       return { kind: "string-list", items: payload.items.map(redact) };
@@ -37,6 +37,9 @@ function redactPayload(
         kind: "key-value",
         entries: payload.entries.map((e) => ({ key: e.key, value: redact(e.value) })),
       };
+    case "technical-name":
+      // Replacing an exact name could attach the memory to the wrong technical subject.
+      return redact(payload.name) === payload.name ? payload : undefined;
   }
 }
 
@@ -50,7 +53,9 @@ function redactRetentionHint(hint: MemoryRetentionHint, redact: Redactor): Memor
 }
 
 export function redactMemoryRecord(record: MemoryRecord, redact: Redactor): MemoryRecord {
-  const prov = record.provenance;
+  const { payload, ...fields } = record;
+  const prov = fields.provenance;
+  const redactedPayload = payload === undefined ? undefined : redactPayload(payload, redact);
   const newProvenance: MemoryRecord["provenance"] = {
     ...prov,
     ...(prov.captureRationale !== undefined
@@ -59,11 +64,11 @@ export function redactMemoryRecord(record: MemoryRecord, redact: Redactor): Memo
     ...(prov.evidenceSpan !== undefined ? { evidenceSpan: redact(prov.evidenceSpan) } : {}),
   };
   const out: MemoryRecord = {
-    ...record,
+    ...fields,
     body: redact(record.body),
     tags: record.tags.map(redact),
     provenance: newProvenance,
-    ...(record.payload !== undefined ? { payload: redactPayload(record.payload, redact) } : {}),
+    ...(redactedPayload === undefined ? {} : { payload: redactedPayload }),
     ...(record.staleReason !== undefined ? { staleReason: redact(record.staleReason) } : {}),
     ...(record.retentionHint !== undefined
       ? { retentionHint: redactRetentionHint(record.retentionHint, redact) }

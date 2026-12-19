@@ -238,9 +238,10 @@ function workflowRetrievalRequest(
     readonly queryText: string | undefined;
     readonly budgetTokens: number | undefined;
     readonly onDemand: boolean;
+    readonly technicalName: string | undefined;
   },
 ): MemoryRetrievalRequest {
-  const { queryText, budgetTokens, onDemand } = ask;
+  const { queryText, budgetTokens, onDemand, technicalName } = ask;
   return {
     scopes,
     nowMs,
@@ -248,6 +249,7 @@ function workflowRetrievalRequest(
     ...(budgetTokens === undefined ? {} : { budgetTokens }),
     strictRelevanceFloor: onDemand,
     strictRelevanceProfile: onDemand ? options.strictRelevanceProfile : undefined,
+    ...(technicalName === undefined ? {} : { technicalName }),
     ...(onDemand && options.wordBackground !== undefined
       ? { wordBackground: options.wordBackground() }
       : {}),
@@ -270,7 +272,12 @@ function createWorkflowContextGetter(
     }
     const onDemand = contextOptions?.onDemand === true;
     const result = retrieveMemoryContext(
-      workflowRetrievalRequest(options, now(), scopes, { queryText, budgetTokens, onDemand }),
+      workflowRetrievalRequest(options, now(), scopes, {
+        queryText,
+        budgetTokens,
+        onDemand,
+        technicalName: contextOptions?.technicalName,
+      }),
       queryPort,
     );
     recordWorkflowRetrievalAudits(

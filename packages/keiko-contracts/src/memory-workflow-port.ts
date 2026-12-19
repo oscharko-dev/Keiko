@@ -78,6 +78,8 @@ export interface MemoryOmittedEvent {
 // omission inventory is recorded by the run's standing context (#4698 review).
 export interface MemoryWorkflowContextOptions {
   readonly onDemand?: boolean;
+  /** Exact typed name selection for an on-demand Coding recall. */
+  readonly technicalName?: string;
 }
 
 export interface MemoryWorkflowPort {

@@ -1,7 +1,7 @@
 // What a memory says when Keiko sends it to a model, and the one digest that names that version
 // (#4698 review). Retrieval stamps the digest on what it rendered and every send boundary compares
-// the record against it, so a change to anything the model reads (the body, or a decision's
-// reason) is a different version, and nothing else is.
+// the record against it. The body, a delivered reason and the exact technical name used for
+// admission are part of the version.
 
 import type { MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
@@ -22,7 +22,9 @@ export function memorySourceText(record: MemoryRecord): string {
   return reason === undefined ? body : `${body} (reason: ${reason})`;
 }
 
-/** The SHA-256 of `memorySourceText`: the version of a memory as a model may receive it. */
+/** The version of the rendered memory, including any exact name used to admit it. */
 export function memorySourceSha256(record: MemoryRecord): string {
-  return sha256Hex(memorySourceText(record));
+  const text = memorySourceText(record);
+  if (record.payload?.kind !== "technical-name") return sha256Hex(text);
+  return sha256Hex(`\0technical-name\0${JSON.stringify([text, record.payload.name])}`);
 }

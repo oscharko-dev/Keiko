@@ -844,7 +844,11 @@ async function retrievedForRun(
   request: CodingRuntimeProjectMemoryRequest,
   via: "start" | "recall",
 ): Promise<CodingRuntimeProjectMemoryContext> {
-  const words = via === "recall" ? readWordBackground(input, request.runId) : undefined;
+  const technicalName = via === "recall" ? request.technicalName : undefined;
+  const words =
+    via === "recall" && technicalName === undefined
+      ? readWordBackground(input, request.runId)
+      : undefined;
   const options = {
     ...workflowPortOptions(input, request.runId, request.invocationId),
     ...(words === undefined
@@ -861,7 +865,7 @@ async function retrievedForRun(
     // A recall answers one question: only memories it is about (the strict floor, as Chat asks),
     // with a bounded audit however often the model asks. The start context keeps the standing
     // policy, so pinned rules and corrections still arrive, and records the omission inventory.
-    { onDemand: via === "recall" },
+    { onDemand: via === "recall", ...(technicalName === undefined ? {} : { technicalName }) },
   );
   if (input.isEnabled?.() === false) return DISABLED_CONTEXT;
   const { runId, scopes } = request;

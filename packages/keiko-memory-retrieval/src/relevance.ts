@@ -32,6 +32,20 @@ function informativeWords(text: string, commonWords: CommonWords): readonly stri
   );
 }
 
+export interface PreparedMemoryWordQuery {
+  readonly words: readonly string[];
+  readonly distinctWords: ReadonlySet<string>;
+  readonly commonWords: CommonWords;
+}
+
+export function prepareMemoryWordQuery(
+  queryText: string | undefined,
+  commonWords: CommonWords = NO_COMMON_WORDS,
+): PreparedMemoryWordQuery {
+  const words = queryText ? informativeWords(queryText, commonWords) : [];
+  return { words, distinctWords: new Set(words), commonWords };
+}
+
 /** Whether `text` holds a word that can name a topic among the memories weighed together. */
 export function hasInformativeWord(
   text: string | undefined,
@@ -51,8 +65,13 @@ export function lexicalRelevance(
   record: MemoryRecord,
   commonWords: CommonWords = NO_COMMON_WORDS,
 ): number {
-  if (queryText === undefined || queryText === "") return 0;
-  const queryTokens = new Set(informativeWords(queryText, commonWords));
+  return lexicalRelevanceOfPreparedQuery(prepareMemoryWordQuery(queryText, commonWords), record);
+}
+
+export function lexicalRelevanceOfPreparedQuery(
+  { distinctWords: queryTokens, commonWords }: PreparedMemoryWordQuery,
+  record: MemoryRecord,
+): number {
   if (queryTokens.size === 0) return 0;
   const docTokens = recordTokens(record, commonWords);
   if (docTokens.size === 0) return 0;
@@ -91,8 +110,7 @@ export function sharedInformativeWordCount(
 
 /**
  * The same count for any text a memory stands for, such as a fact it superseded or a Coding
- * memory's source parts. A name below three characters ("CI", "Go") is never evidence: its meaning
- * depends on the sentence around it, and such a memory is found by its longer words.
+ * memory's source parts. Ordinary word overlap counts the longer words around a short name.
  */
 export function sharedInformativeWordCountInText(
   queryText: string | undefined,
@@ -102,9 +120,20 @@ export function sharedInformativeWordCountInText(
   if (queryText === undefined || queryText === "") return 0;
   const recordWords = informativeWords(text, commonWords);
   if (recordWords.length === 0) return 0;
-  return informativeWords(queryText, commonWords).filter((word) =>
-    recordWords.some((recordWord) => sameMemoryWord(word, recordWord)),
-  ).length;
+  return countSharedWords(informativeWords(queryText, commonWords), recordWords);
+}
+
+export function sharedInformativeWordCountOfPreparedQuery(
+  { words, commonWords }: PreparedMemoryWordQuery,
+  text: string,
+): number {
+  if (words.length === 0) return 0;
+  return countSharedWords(words, informativeWords(text, commonWords));
+}
+
+function countSharedWords(words: readonly string[], recordWords: readonly string[]): number {
+  return words.filter((word) => recordWords.some((recordWord) => sameMemoryWord(word, recordWord)))
+    .length;
 }
 
 // A word is common when more than half of the memories weighed together state it, and at least

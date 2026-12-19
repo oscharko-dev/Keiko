@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import type { MemoryEdge, MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
+import {
+  tokenizeMemoryText,
+  type MemoryEdge,
+  type MemoryRecord,
+} from "@oscharko-dev/keiko-contracts/memory";
 
 import { RetrievalError } from "./errors.js";
 import { MIN_BACKGROUND_DOCUMENTS, sharedInformativeWordCount } from "./relevance.js";
@@ -13,6 +17,11 @@ import {
   userScope,
   type BuildRecordOptions,
 } from "./_support.js";
+
+vi.mock("@oscharko-dev/keiko-contracts/memory", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@oscharko-dev/keiko-contracts/memory")>();
+  return { ...actual, tokenizeMemoryText: vi.fn(actual.tokenizeMemoryText) };
+});
 
 const NOW = 7 * 86_400_000;
 
@@ -119,6 +128,33 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
     );
     expect(result.included).toEqual([]);
     expect(result.omitted.filter((entry) => entry.reason === "below-threshold")).toHaveLength(8);
+  });
+
+  it("prepares the Coding question once with more current and superseded candidates", () => {
+    const question = "Which owner maintains Atlas?";
+    const request = strict(question, {
+      strictRelevanceProfile: "coding",
+      standingProfileIds: new Set([memoryId("atlas")]),
+    });
+    const answer = record("atlas", "It now runs on regional nodes.");
+    const old = record("old", "Atlas used one node.", { status: "superseded" });
+    const oldEdge = buildEdge({ from: "old", to: "atlas", kind: "supersedes" });
+    const older = record("older", "Atlas shared a development node.", { status: "superseded" });
+    const olderEdge = buildEdge({ from: "older", to: "old", kind: "supersedes" });
+    expect(included(request, [answer, old])).toEqual([]);
+    const calls = vi.mocked(tokenizeMemoryText);
+    for (const [extra, edges] of [
+      [[], [oldEdge]],
+      [
+        [older, record("garden", "Calendula grows in sunny places.")],
+        [oldEdge, olderEdge],
+      ],
+    ] as const) {
+      calls.mockClear();
+      const result = retrieveMemoryContext(request, edgedPort([answer, old, ...extra], edges));
+      expect(result.included.map(({ memoryId }) => memoryId)).toEqual(["atlas"]);
+      expect(calls.mock.calls.filter(([text]) => text === question)).toHaveLength(1);
+    }
   });
 
   it("retrieves only the memories the question is about", () => {

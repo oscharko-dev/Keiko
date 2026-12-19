@@ -25,7 +25,12 @@ import type {
 
 import { graphProximityScore } from "./graph.js";
 import { recencyScore } from "./recency.js";
-import { lexicalRelevance, type CommonWords } from "./relevance.js";
+import {
+  lexicalRelevanceOfPreparedQuery,
+  prepareMemoryWordQuery,
+  type CommonWords,
+  type PreparedMemoryWordQuery,
+} from "./relevance.js";
 import type {
   IncludedMemory,
   IncludedSubscores,
@@ -55,6 +60,10 @@ export interface RankMemoriesOptions {
   readonly edgesByMemory?: ReadonlyMap<MemoryId, readonly MemoryEdge[]>;
   /** How many top baseline entries become the high-rank set for graph proximity. */
   readonly graphHighRankCount?: number;
+}
+
+export interface PreparedRankingQuery extends Omit<RankMemoriesQuery, "queryText" | "commonWords"> {
+  readonly words: PreparedMemoryWordQuery;
 }
 
 const DEFAULT_GRAPH_HIGH_RANK_COUNT = 8;
@@ -95,9 +104,9 @@ function finite(value: number): number {
   return Number.isFinite(value) ? value : 0;
 }
 
-function baselineSubscores(record: MemoryRecord, query: RankMemoriesQuery): IncludedSubscores {
+function baselineSubscores(record: MemoryRecord, query: PreparedRankingQuery): IncludedSubscores {
   return {
-    relevance: finite(lexicalRelevance(query.queryText, record, query.commonWords)),
+    relevance: finite(lexicalRelevanceOfPreparedQuery(query.words, record)),
     recency: finite(recencyScore(record.updatedAt, query.nowMs)),
     confidence: finite(record.provenance.confidence),
     pinned: record.pinned ? 1 : 0,
@@ -280,7 +289,7 @@ function highRankSet(
 // (see `highRankSet`), so the id never decides which memory counts as high-rank.
 function computeFinalSubscores(
   memories: readonly MemoryRecord[],
-  query: RankMemoriesQuery,
+  query: PreparedRankingQuery,
   weights: RankingWeights,
   options: RankMemoriesOptions,
   recordById: ReadonlyMap<MemoryId, MemoryRecord>,
@@ -394,6 +403,19 @@ export function rankMemories(
   memories: readonly MemoryRecord[],
   query: RankMemoriesQuery,
   options: RankMemoriesOptions = {},
+): readonly IncludedMemory[] {
+  if (memories.length === 0) return [];
+  return rankPreparedMemories(
+    memories,
+    { ...query, words: prepareMemoryWordQuery(query.queryText, query.commonWords) },
+    options,
+  );
+}
+
+export function rankPreparedMemories(
+  memories: readonly MemoryRecord[],
+  query: PreparedRankingQuery,
+  options: RankMemoriesOptions,
 ): readonly IncludedMemory[] {
   if (memories.length === 0) return [];
   const recordById = new Map<MemoryId, MemoryRecord>();

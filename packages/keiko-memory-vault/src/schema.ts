@@ -15,7 +15,7 @@
 // `provenance_*` columns are denormalised onto `memories` so a single SELECT can answer
 // "give me this memory plus its capture lineage" without joining a sidecar table. The structural
 // payload is JSON-encoded into `payload_json` because storing it as a normalised table would
-// require a schema change every time a payload kind landed (#205 ships only two kinds today).
+// require a schema change for each payload kind.
 
 import type { DatabaseSync } from "node:sqlite";
 

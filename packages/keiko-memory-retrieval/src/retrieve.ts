@@ -24,6 +24,7 @@
 
 import {
   isCorrectedMemoryValue,
+  isShortTechnicalMemoryName,
   memoryWordsText,
   scopeCoordinateKey,
   type MemoryEdge,
@@ -37,13 +38,17 @@ import { DEFAULT_MMR_LAMBDA, reorderByMmr, type MmrSameFact } from "./diversity.
 import { RetrievalError } from "./errors.js";
 import {
   backgroundWordsOf,
-  hasInformativeWord,
   poolWordsOf,
-  sharedInformativeWordCountInText,
-  type CommonWords,
+  prepareMemoryWordQuery,
+  sharedInformativeWordCountOfPreparedQuery,
   type PoolWords,
+  type PreparedMemoryWordQuery,
 } from "./relevance.js";
-import { rankMemories, type RankMemoriesQuery } from "./ranking.js";
+import {
+  rankPreparedMemories,
+  type PreparedRankingQuery,
+  type RankMemoriesOptions,
+} from "./ranking.js";
 import { memorySourceParts, memorySourceSha256 } from "./source-digest.js";
 import { isMemorySuppressed } from "./suppression.js";
 import {
@@ -142,6 +147,7 @@ function validateAndResolve(request: MemoryRetrievalRequest): ResolvedRequest {
   if (request.scopes.length === 0) {
     throw new RetrievalError("empty-scopes", "request.scopes must contain at least one scope");
   }
+  assertTechnicalNameRequest(request);
   // #2906 KEIKO-0574 — nowMs is a REQUIRED field on MemoryRetrievalRequest but was never
   // validated here. exponentialDecay's `ageMs <= 0` guard is false for NaN, so an invalid
   // clock silently produces a NaN decay score that propagates into the ranking sort
@@ -182,6 +188,20 @@ function validateAndResolve(request: MemoryRetrievalRequest): ResolvedRequest {
     semanticMinScore,
     staleConfidenceThreshold,
   };
+}
+
+function assertTechnicalNameRequest(request: MemoryRetrievalRequest): void {
+  if (request.technicalName === undefined) return;
+  if (
+    request.strictRelevanceFloor !== true ||
+    request.strictRelevanceProfile !== "coding" ||
+    !isShortTechnicalMemoryName(request.technicalName)
+  ) {
+    throw new RetrievalError(
+      "invalid-technical-name",
+      "A technical name requires a valid exact Coding recall request.",
+    );
+  }
 }
 
 /**
@@ -440,13 +460,6 @@ function semanticScoresAboveFloor(
   return filtered;
 }
 
-function hasQuerySignal(request: MemoryRetrievalRequest, commonWords: CommonWords): boolean {
-  return (
-    hasInformativeWord(request.queryText, commonWords) ||
-    hasPositiveSemanticSignal(request.semanticById)
-  );
-}
-
 interface ThresholdStep {
   readonly ranked: readonly IncludedMemory[];
   readonly omitted: readonly OmittedMemory[];
@@ -605,7 +618,11 @@ function earlierValuesOf(
       .sort(newestFirst);
     values.push(
       ...next
-        .filter((value) => !isCorrectedMemoryValue(value))
+        .filter(
+          (value) =>
+            !isCorrectedMemoryValue(value) &&
+            (request.technicalName === undefined || hasTechnicalName(value, request.technicalName)),
+        )
         .slice(0, EARLIER_VALUES_MAX - values.length)
         .map((value) => ({
           memoryId: value.id,
@@ -636,8 +653,7 @@ interface StrictFloorInput {
   readonly request: MemoryRetrievalRequest;
   readonly candidates: ReadonlyMap<MemoryId, MemoryRecord>;
   readonly superseded: ReadonlyMap<MemoryId, readonly string[]>;
-  // The words most of the candidates state, so they name no topic (#4205 L5).
-  readonly commonWords: CommonWords;
+  readonly queryWords: PreparedMemoryWordQuery;
 }
 
 // The text of a memory the strict floor reads: a Coding memory's source parts, else its statement
@@ -650,12 +666,28 @@ function floorText(record: MemoryRecord, request: MemoryRetrievalRequest): strin
 
 function sharedWords(input: StrictFloorInput, memoryId: MemoryId): number {
   const record = input.candidates.get(memoryId);
-  if (record === undefined || !wordsAreEvidence(input.request)) return 0;
-  const { queryText } = input.request;
+  if (record === undefined) return 0;
   const texts = [floorText(record, input.request), ...(input.superseded.get(memoryId) ?? [])];
   return Math.max(
-    ...texts.map((text) => sharedInformativeWordCountInText(queryText, text, input.commonWords)),
+    ...texts.map((text) => sharedInformativeWordCountOfPreparedQuery(input.queryWords, text)),
   );
+}
+
+function hasTechnicalName(record: MemoryRecord | undefined, name: string): boolean {
+  return record?.payload?.kind === "technical-name" && record.payload.name === name;
+}
+
+function strictFloorAdmission(input: StrictFloorInput): (entry: IncludedMemory) => boolean {
+  const { technicalName, standingProfileIds } = input.request;
+  if (technicalName !== undefined) {
+    return (entry): boolean =>
+      hasTechnicalName(input.candidates.get(entry.memoryId), technicalName);
+  }
+  const minShared = strictMinSharedWords(input.request);
+  const lexical = wordsAreEvidence(input.request) && input.queryWords.words.length > 0;
+  return (entry): boolean =>
+    (entry.subscores.semantic > 0 && standingProfileIds?.has(entry.memoryId) !== true) ||
+    (lexical && sharedWords(input, entry.memoryId) >= minShared);
 }
 
 // The strict floor of #4228: only a memory the question is about is retrieved. The standing
@@ -665,13 +697,11 @@ function applyStrictRelevanceFloor(
   ranked: readonly IncludedMemory[],
   input: StrictFloorInput,
 ): ThresholdStep {
-  const minShared = strictMinSharedWords(input.request);
-  const profileIds = input.request.standingProfileIds;
+  const admit = strictFloorAdmission(input);
   const kept: IncludedMemory[] = [];
   const omitted: OmittedMemory[] = [];
   for (const entry of ranked) {
-    const semantic = entry.subscores.semantic > 0 && profileIds?.has(entry.memoryId) !== true;
-    if (semantic || sharedWords(input, entry.memoryId) >= minShared) kept.push(entry);
+    if (admit(entry)) kept.push(entry);
     else omitted.push({ memoryId: entry.memoryId, reason: "below-threshold" });
   }
   return { ranked: kept, omitted };
@@ -723,18 +753,21 @@ export function poolWordsInScopes(
 function applyRelevanceFloor(
   ranked: readonly IncludedMemory[],
   request: MemoryRetrievalRequest,
-  pool: { readonly candidates: readonly MemoryRecord[]; readonly commonWords: CommonWords },
+  pool: {
+    readonly candidates: readonly MemoryRecord[];
+    readonly queryWords: PreparedMemoryWordQuery;
+  },
   superseded: () => ReadonlyMap<MemoryId, readonly string[]>,
 ): ThresholdStep {
   if (request.strictRelevanceFloor === true) {
     return applyStrictRelevanceFloor(ranked, {
       request,
       candidates: new Map(pool.candidates.map((record) => [record.id, record])),
-      superseded: superseded(),
-      commonWords: pool.commonWords,
+      superseded: request.technicalName === undefined ? superseded() : new Map(),
+      queryWords: pool.queryWords,
     });
   }
-  if (!hasQuerySignal(request, pool.commonWords)) {
+  if (pool.queryWords.words.length === 0 && !hasPositiveSemanticSignal(request.semanticById)) {
     return { ranked, omitted: [] };
   }
   const kept: IncludedMemory[] = [];
@@ -776,13 +809,12 @@ function buildRankQuery(
   request: MemoryRetrievalRequest,
   resolved: ResolvedRequest,
   semanticById: ReadonlyMap<MemoryId, number> | undefined,
-  commonWords: CommonWords,
-): RankMemoriesQuery {
+  words: PreparedMemoryWordQuery,
+): PreparedRankingQuery {
   return {
     nowMs: request.nowMs,
     weights: resolved.weights,
-    commonWords,
-    ...(request.queryText === undefined ? {} : { queryText: request.queryText }),
+    words,
     // An empty set after the relevance floor offers no evidence for rank fusion.
     ...(semanticById?.size ? { semanticById } : {}),
     ...(request.strengthById === undefined ? {} : { strengthById: request.strengthById }),
@@ -803,15 +835,15 @@ function buildRankQuery(
 function rankAdmitted(
   thresholded: ThresholdStep,
   candidates: readonly MemoryRecord[],
-  rankQuery: RankMemoriesQuery,
-  context: { readonly strict: boolean; readonly edgesByMemory: ReturnType<typeof buildEdgesIndex> },
+  rankQuery: PreparedRankingQuery,
+  strict: boolean,
+  options: RankMemoriesOptions,
 ): readonly IncludedMemory[] {
   const admitted = thresholded.ranked;
-  if (!context.strict) return admitted;
-  const { edgesByMemory } = context;
+  if (!strict) return admitted;
   const admittedIds = new Set<string>(admitted.map((entry) => entry.memoryId));
   const records = candidates.filter((record) => admittedIds.has(record.id));
-  return rankMemories(records, rankQuery, edgesByMemory === undefined ? {} : { edgesByMemory });
+  return rankPreparedMemories(records, rankQuery, options);
 }
 
 function reorderSelection(
@@ -859,13 +891,11 @@ export function retrieveMemoryContext(
     resolved.semanticMinScore,
   );
   const commonWords = poolWords(filtered.candidates, request).isCommon;
-  const rankQuery = buildRankQuery(request, resolved, semanticById, commonWords);
-  const ranked = rankMemories(
-    filtered.candidates,
-    rankQuery,
-    edgesByMemory === undefined ? {} : { edgesByMemory },
-  );
-  const pool = { candidates: filtered.candidates, commonWords };
+  const queryWords = prepareMemoryWordQuery(request.queryText, commonWords);
+  const rankQuery = buildRankQuery(request, resolved, semanticById, queryWords);
+  const rankOptions = edgesByMemory === undefined ? {} : { edgesByMemory };
+  const ranked = rankPreparedMemories(filtered.candidates, rankQuery, rankOptions);
+  const pool = { candidates: filtered.candidates, queryWords };
   const thresholded = applyRelevanceFloor(ranked, relevanceRequest, pool, () =>
     supersededBodies(
       port,
@@ -876,10 +906,13 @@ export function retrieveMemoryContext(
   );
   // MMR diversity (#204, O-F3): re-order the ranked candidates so near-duplicates do not all consume
   // the token budget. Inert (byte-identical greedy-by-rank) when the caller supplies no embeddings.
-  const admittedOrder = rankAdmitted(thresholded, filtered.candidates, rankQuery, {
-    strict: request.strictRelevanceFloor === true,
-    edgesByMemory,
-  });
+  const admittedOrder = rankAdmitted(
+    thresholded,
+    filtered.candidates,
+    rankQuery,
+    request.strictRelevanceFloor === true,
+    rankOptions,
+  );
   const selectionOrder = reorderSelection(admittedOrder, request, filtered.candidates);
   const assembled = assembleContextBlock(selectionOrder, filtered.candidates, {
     budgetTokens: resolved.budgetTokens,

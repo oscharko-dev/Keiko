@@ -64,6 +64,7 @@ export {
   CORRECTED_MEMORY_REASON,
   UNCONFIRMED_MEMORY_UPDATE_REASON,
   isCorrectedMemoryValue,
+  isShortTechnicalMemoryName,
   isUnconfirmedMemoryUpdate,
   STANDING_FACT_RETENTION_POLICY_KEY,
   evaluateMemorySuppression,

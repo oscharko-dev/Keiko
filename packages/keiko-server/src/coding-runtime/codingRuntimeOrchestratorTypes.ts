@@ -150,6 +150,7 @@ export interface CodingRuntimeProjectMemoryRequest {
   readonly runId: string;
   readonly invocationId?: string;
   readonly taskIntent: string;
+  readonly technicalName?: string;
   readonly scopes: readonly MemoryScope[];
 }
 

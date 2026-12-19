@@ -144,6 +144,50 @@ describe("MemoriaViva recall in a native Coding run", () => {
     }
   });
 
+  it("recalls a scoped short technical name only through the typed argument", async () => {
+    const vault = vaultWithProjectFact("/repo");
+    const sample = vault.getMemory(PROJECT_FACT_ID);
+    if (sample === undefined) throw new Error("Missing Memory fixture");
+    const payload = { kind: "technical-name", name: "CI" } as const;
+    const body = "CI runs in isolated build workers.";
+    vault.insertMemory({ ...sample, id: "mem-ci-exact" as MemoryId, body, payload });
+    vault.insertMemory({
+      ...sample,
+      id: "mem-ci-other-scope" as MemoryId,
+      scope: codingRuntimeProjectMemoryScopes("/other")[0],
+      body: "CI runs outside this repository.",
+      payload,
+    });
+    addProjectFact(vault, "/repo", "mem-ci-ordinary" as MemoryId, "CI shows deployment status.");
+    const recall = recallFor(
+      createCodingRuntimeProjectMemoryPort({
+        wordBackground: () => messageWordBackground(),
+        vault,
+        evidenceStore: createInMemoryEvidenceStore(),
+        redactString: (value) => value,
+      }),
+    );
+    const binding = recall.resolve(SCOPES);
+    if (binding === undefined) throw new Error("Expected a binding.");
+    const relay = recall.connections(undefined, binding, authority());
+    const question = "Explain CI";
+    try {
+      const askByName = (technicalName: string): Promise<RpcResult> =>
+        invoke(relay, "tools/call", {
+          name: CODING_MEMORY_RECALL_TOOL,
+          arguments: { question, technicalName },
+        });
+      expect((await ask(relay, question)).structuredContent?.memoryCount).toBe(0);
+      const answer = await askByName("CI");
+      expect(answer.structuredContent?.memoryCount).toBe(1);
+      expect(answer.structuredContent?.text).toContain(body);
+      expect((await askByName("ci")).structuredContent?.memoryCount).toBe(0);
+      expect((await askByName("1X")).isError).toBe(true);
+    } finally {
+      await recall.close();
+    }
+  });
+
   async function deliversByShortName(
     question: string,
     body: string | readonly string[],

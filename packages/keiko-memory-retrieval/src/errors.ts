@@ -16,6 +16,7 @@ export type RetrievalErrorCode =
   | "empty-scopes"
   | "invalid-budget"
   | "invalid-clock"
+  | "invalid-technical-name"
   | "invalid-threshold"
   | "invalid-weight"
   | "port-failure";

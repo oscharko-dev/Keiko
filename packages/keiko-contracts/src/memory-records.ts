@@ -135,8 +135,6 @@ export interface MemoryRecord {
   readonly body: string;
   // Optional structured payload. Discriminated by `payload.kind` so future structured
   // memory types (e.g. tabular preference grids) can be added without widening `body`.
-  // Kept narrow at this layer: only "string-list" and "key-value" are pinned; richer
-  // payloads are deferred to a future contract version.
   readonly payload?: MemoryStructuredPayload;
   readonly provenance: MemoryProvenance;
   readonly validity: MemoryValidityInterval;
@@ -170,6 +168,10 @@ export type MemoryStructuredPayload =
   | {
       readonly kind: "key-value";
       readonly entries: readonly { readonly key: string; readonly value: string }[];
+    }
+  | {
+      readonly kind: "technical-name";
+      readonly name: string;
     };
 
 export type MemoryStructuredPayloadKind = MemoryStructuredPayload["kind"];
@@ -177,7 +179,13 @@ export type MemoryStructuredPayloadKind = MemoryStructuredPayload["kind"];
 export const MEMORY_STRUCTURED_PAYLOAD_KINDS: readonly MemoryStructuredPayloadKind[] = [
   "string-list",
   "key-value",
+  "technical-name",
 ] as const;
+
+/** An explicit short technical name is matched verbatim, including case. */
+export function isShortTechnicalMemoryName(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z][A-Za-z0-9+#]?$/u.test(value);
+}
 
 // ─── Edges between records ────────────────────────────────────────────────────
 // Edges live in their own table at the storage layer (#206). At this contract layer they

@@ -566,6 +566,12 @@ it, a scheduled wake resumes without memory, and every send boundary admits memo
 global switch. A later private window mode can set that selection without a new server path. Git
 change description and the native Workflow route have no active memory input.
 
+Coding's read-only `memory.recall` tool can also take a `technicalName` for an exact lookup of an
+explicitly stored one- or two-character name such as `CI` or `Go` (#4884). It compares the
+case-sensitive name to the memory's structured `technical-name` payload within the run's existing
+repository scopes. Existing memories remain available through ordinary question recall. A change to
+the stored name invalidates the version at the same delivery boundary as a body edit.
+
 The model gateway refreshes messages and admits the resulting body immediately before a connected
 transport queues each physical request. Direct TLS and proxy tunnels authenticate the configured
 provider first, including providers addressed by IP. A failed handshake queues no protected body.

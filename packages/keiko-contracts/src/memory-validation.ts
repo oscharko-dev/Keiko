@@ -28,7 +28,11 @@ import {
   MEMORY_STATUSES,
   MEMORY_STATUS_TRANSITIONS,
 } from "./memory-contracts.js";
-import { MEMORY_STRUCTURED_PAYLOAD_KINDS, MEMORY_LEARNING_SURFACES } from "./memory-records.js";
+import {
+  isShortTechnicalMemoryName,
+  MEMORY_STRUCTURED_PAYLOAD_KINDS,
+  MEMORY_LEARNING_SURFACES,
+} from "./memory-records.js";
 import {
   FORBIDDEN_CONTROL_RE,
   MEMORY_BODY_MAX_CHARS,
@@ -367,6 +371,9 @@ export function validateMemoryStructuredPayload(
   const errors: string[] = [];
   if (input.kind === "string-list") {
     validateStringListPayload(input, errors);
+  } else if (input.kind === "technical-name") {
+    if (!isShortTechnicalMemoryName(input.name))
+      errors.push("payload.name must be a short technical name");
   } else {
     validateKeyValuePayload(input, errors);
   }

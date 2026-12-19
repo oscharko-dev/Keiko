@@ -220,6 +220,8 @@ export interface MemoryRetrievalRequest {
   readonly strictRelevanceFloor?: boolean;
   /** Coding recall also reads a decision's stored reason as words of the memory. */
   readonly strictRelevanceProfile?: "coding" | undefined;
+  /** Exact, case-sensitive structured name for a strict Coding recall. */
+  readonly technicalName?: string;
   /**
    * How often the person's own messages state the question's words (#4841). A word most of them
    * state names no topic; with too few messages a shared word alone is no evidence under the strict
