@@ -2000,11 +2000,13 @@ test("navigation changes the associated content without losing keyboard focus", 
     assert.ok(await menu.isHidden());
     assert.ok(await page.evaluate(() => document.activeElement?.tagName !== "BODY"));
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
-    await page.goto(new globalThis.URL("nav-components.html#ctx", import.meta.url).href);
-    await trigger.press("Enter");
-    await page.locator("#ctx a").click();
-    await page.waitForURL("**/guide.html#editor");
-    assert.ok(await page.locator("details#editor").evaluate((el) => el.hasAttribute("open")));
+    for (const action of /** @type {const} */ (["click", "tap"])) {
+      await page.goto(new globalThis.URL("nav-components.html#ctx", import.meta.url).href);
+      await trigger.press("Enter");
+      await page.locator("#ctx a")[action]();
+      await page.waitForURL("**/guide.html#editor");
+      assert.ok(await page.locator("details#editor").evaluate((el) => el.hasAttribute("open")));
+    }
     await page.close();
   }
 });

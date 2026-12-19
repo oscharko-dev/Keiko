@@ -147,22 +147,29 @@
         return;
       close();
     }
-    // The menu participates in layout. Closing it during pointerdown or
-    // the resulting focus change moves the next link before click lands.
+    // Keep the link below this in-flow menu in place through click. Touch
+    // browsers can dispatch the focus change *after* pointerup.
     let pointing = false;
     document.addEventListener("pointerdown", () => {
       pointing = true;
     });
-    document.addEventListener("pointerup", () => {
-      pointing = false;
-    });
+    document.addEventListener(
+      "keydown",
+      () => {
+        pointing = false;
+      },
+      true,
+    );
     document.addEventListener("pointercancel", () => {
       pointing = false;
     });
     document.addEventListener("focusin", (event) => {
       if (!pointing) dismiss(event);
     });
-    document.addEventListener("click", dismiss);
+    document.addEventListener("click", (event) => {
+      pointing = false;
+      dismiss(event);
+    });
   }
 
   mountTabs();
