@@ -1,7 +1,7 @@
 {
   "issue": 1300,
   "epic": 1290,
-  "captureSha256": "bdd1d8bfe8c3e65b2f0707b6ffbd2e9a5d2605d43a14d24b4916292d2ac7f564",
+  "captureSha256": "31bbda44af9c633f07fc64e51e35eddb82d7e9ae2cf5ce7faf7088b6ce2f31df",
   "sourceFiles": [
     {
       "path": "design-system/keiko-ai.css",
@@ -45,7 +45,7 @@
     },
     {
       "path": "docs/design-system/evidence/1300/browser/capture.mjs",
-      "sha256": "bdd1d8bfe8c3e65b2f0707b6ffbd2e9a5d2605d43a14d24b4916292d2ac7f564"
+      "sha256": "31bbda44af9c633f07fc64e51e35eddb82d7e9ae2cf5ce7faf7088b6ce2f31df"
     },
     {
       "path": "docs/design-system/evidence/1300/component-fixture-data.json",
@@ -133,7 +133,7 @@
     }
   ],
   "postCssSha256": "d52ececafab284bdd30038631838e2bcfa3351006cd85ceb307424ea711393fe",
-  "renderedCssBundleSha256": "3be280ee1e08de7b81b144db5fa99c5b502acb2cb377ec4c5be5994b38293462",
+  "renderedCssBundleSha256": "50dd25f2f69b5ab7bb76ac374b11a3def46ea3454891ad8f557bcbca5524548f",
   "appPath": "packages/keiko-ui/out",
   "route": "/",
   "shotCount": 108,

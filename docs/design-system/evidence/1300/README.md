@@ -894,3 +894,11 @@ The generated JSON and the 68 PNGs that differ were committed as produced. The o
 that was inspected is in the 18 empty-shell captures: they show Keiko's avatar, which the empty
 workspace has carried since 1.5.17 (#4783), and record 47 fewer text characters. The other captures
 were not inspected one by one; their proofs pass.
+
+## Lazily loaded window texts leave the core catalog — 2026-12-19 (#4902)
+
+Eighty texts that only lazily loaded windows read moved from the core message catalogs into the
+optional widget catalogs, and the browser capture answers the embedding-migration status the
+connector graph has asked for since #4888. All four original producers passed in the Linux gates
+image (Node 26.13.1) on a clean checkout of commit `2352e7425`. The checked-in PNGs retain their
+original capture provenance.

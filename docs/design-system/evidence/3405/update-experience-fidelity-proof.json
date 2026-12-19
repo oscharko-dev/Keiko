@@ -91,19 +91,19 @@
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.de.ts",
-      "sha256": "4b152b23371a5d532d41813645dc4939ccc356a1d05c65bc46a000e2c9185a7d"
+      "sha256": "22d2e7d0809252bc3514d275a1827b36d7bc5c00a081b08854f9537088d06e9c"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.en.ts",
-      "sha256": "cb7909e902530d6a476195517e2d593fc4332f4c3d830c02ecb19ecdae192fe2"
+      "sha256": "1ef6352640f0b0f255e7a4746581708e98d5317fec14d33848568b9043d890f1"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.de.ts",
-      "sha256": "a7d6b2e0e38427d37de45fe8812e0e886410873b1490278885a4c2fa435356a8"
+      "sha256": "bdaf93073fe6fc44121ce481cbded02812122e4a0ecd730ecb484d77a475f342"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.en.ts",
-      "sha256": "4069ddd26302dce0e61463b1afc5acfc30af256c0d1d94884aa43bff34a3e073"
+      "sha256": "22de4a260163ca56204f28fd65841df7f0a4f0c674ddfa32573f60603882b362"
     },
     {
       "path": "packages/keiko-ui/src/lib/optional-widget-i18n.ts",
@@ -124,7 +124,7 @@
   "harness": "tests/e2e/config/playwright.issue-1696-update-ui.config.ts",
   "route": "/",
   "appPath": "packaged-cli-ui",
-  "generatedAt": "2026-12-19T04:58:14.503Z",
+  "generatedAt": "2026-12-19T15:26:16.326Z",
   "visualFixtureScope": "All screenshot captures use deterministic /api/update/* fixtures. They prove rendered UI behavior only, never native handoff, real package replacement, or production-BFF update success.",
   "captures": [
     {
