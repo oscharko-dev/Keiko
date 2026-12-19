@@ -33,9 +33,10 @@ The [Memory study](memory.html) uses fictional records in a disposable browser s
 
 ### Rendered examples
 
-These are Chromium captures of the interactive study with synthetic content. The open history separates the current statement from its previous value and the original quotation.
+These are 2× lossless WebP captures from Chromium of the interactive study with synthetic content. The open history separates the current statement from its previous value and the original quotation.
 
-| View                                        | Light                                                  | Dark                                                 |
-| ------------------------------------------- | ------------------------------------------------------ | ---------------------------------------------------- |
-| Saved memories and history                  | [Light list](examples/mem-view-light.png)              | [Dark list](examples/mem-view-dark.png)              |
-| Use and learning controls in both composers | [Light composers](examples/mem-conversation-light.png) | [Dark composers](examples/mem-conversation-dark.png) |
+| View                                        | Light                                                   | Dark                                                  |
+| ------------------------------------------- | ------------------------------------------------------- | ----------------------------------------------------- |
+| Saved memories and history                  | [Light list](examples/mem-view-light.webp)              | [Dark list](examples/mem-view-dark.webp)              |
+| Use and learning controls in both composers | [Light composers](examples/mem-conversation-light.webp) | [Dark composers](examples/mem-conversation-dark.webp) |
+| Narrow layout at 320 CSS pixels             | [Light mobile](examples/mem-mobile-light.webp)          | [Dark mobile](examples/mem-mobile-dark.webp)          |

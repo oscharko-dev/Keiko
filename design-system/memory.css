@@ -305,3 +305,12 @@
     padding-inline: var(--space-3);
   }
 }
+
+/* Keep the two composer examples on the same baseline whenever they share a row. */
+#conversation .pair {
+  align-items: stretch;
+}
+#conversation .pair > .box {
+  grid-template-rows: auto 1fr auto;
+  align-items: start;
+}

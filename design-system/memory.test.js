@@ -51,7 +51,13 @@ async function checkPrivacy(page) {
   const geometry = await chips.evaluateAll((nodes) =>
     nodes.map((el) => {
       const style = getComputedStyle(el);
-      return [style.backgroundColor, style.borderRadius, style.height, style.fontSize];
+      return [
+        style.backgroundColor,
+        style.borderRadius,
+        style.height,
+        style.fontSize,
+        el.getBoundingClientRect().top,
+      ];
     }),
   );
   assert.deepEqual(geometry[0], geometry[1]);
