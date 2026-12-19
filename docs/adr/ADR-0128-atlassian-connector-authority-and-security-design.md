@@ -1764,13 +1764,24 @@ description-free label. The primary query searches both forms of the current dig
 the same project and issue type. Retry checks the earlier
 labels for separate, partial and reordered approvals. The paged summary search finds
 older labels independently of the current selection. The connector verifies their original
-positions within the search window. An exact label takes precedence over a compacted
-rank. Positions claimed by identical siblings stay reserved across exclusions. An exact
+positions within the search window. Positions claimed by identical siblings stay
+reserved across exclusions. A gap before a surviving sibling together with an
+out-of-range label makes the assignment ambiguous across both generations. A
+new sibling created after recovering an earlier position carries a
+`keiko-draft-prior-<20 hex>` digest of its identity and the earlier keys and numeric IDs.
+The writer reserves that label and requires room for it on these creates. The reader
+uses it only to distinguish a verified prior recovery from a conflicting assignment.
+Fresh approvals can recover a shifted position in either generation only when the
+stored work and relation scope agree. The version marker must be unique and each key can belong to
+only one draft reference. Journal replay uses only verified exact candidates. A missing
+or changed settled issue leaves its dependents paused. An exact
 child match requires the resolved parent key even when the parent screen has no labels.
 Recovery from a shifted position requires the original relation labels. A different
 marked identity, a confirmed difference in description or resolved parent, or a historical
-label verified against a different stored link scope identifies other work. An explicit
-null description is blank. Missing evidence cannot establish a difference. Reuse requires
+label verified against a different stored link scope identifies other work. For a
+linked request, a version marker verified against the complete unlinked approval
+can establish a distinct original scope even when Jira omits the live link field.
+An explicit null description is blank. Missing evidence cannot establish a difference. Reuse requires
 one issue key and numeric ID across the results. Reusing any match requires the same summary, description and resolved
 parent. Reconciliation applies the writer's trace replacement to the submitted description
 and checks the complete result, including text after the trace. When literal markers

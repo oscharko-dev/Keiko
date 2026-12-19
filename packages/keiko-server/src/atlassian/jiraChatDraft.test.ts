@@ -452,6 +452,84 @@ describe("executeJiraChatDraft (#4178)", () => {
     expect(jira.issues).toHaveLength(4);
   });
 
+  it("does not replace a missing settled identity with a shifted sibling", async () => {
+    const [root] = tree("root", "Blue");
+    if (!root) throw new Error("Missing root");
+    const jira = syntheticJira();
+    const input = execution(jira, { items: [root] });
+    expect((await executeJiraChatDraft(input)).data).toMatchObject({ createdCount: 1 });
+    const pair = [root, { ...root, ref: "second" }];
+    expect((await executeJiraChatDraft(execution(jira, { items: pair }))).data).toMatchObject({
+      createdCount: 1,
+    });
+    jira.issues.splice(0, 1);
+    const retry = await executeJiraChatDraft(input);
+    expect(itemsOf(retry)[0]).not.toHaveProperty("issueKey");
+    expect(jira.posts()).toHaveLength(2);
+  });
+
+  it("keeps a verified settled primary despite a distinct earlier compatibility match", async () => {
+    const [old] = tree("a", "Other");
+    const [root] = tree("b", "Blue");
+    if (!old || !root) throw new Error("Missing roots");
+    const jira = syntheticJira();
+    expect((await executeJiraChatDraft(execution(jira, { items: [old] }))).data).toMatchObject({
+      createdCount: 1,
+    });
+    retainEarlierLabels(jira, [old]);
+    const input = execution(jira, { items: [root] });
+    expect((await executeJiraChatDraft(input)).data).toMatchObject({ createdCount: 1 });
+    expect(itemsOf(await executeJiraChatDraft(input))[0]).toMatchObject({ issueKey: "SYN-2" });
+    expect(jira.posts()).toHaveLength(2);
+  });
+
+  it("does not replace a settled legacy key when the exact issue was edited", async () => {
+    const jira = syntheticJira();
+    const [parent] = tree("root", "Original");
+    if (!parent) throw new Error("Missing parent");
+    const input = execution(jira, { items: [parent] });
+    expect((await executeJiraChatDraft(input)).data).toMatchObject({ createdCount: 1 });
+    const created = jira.issues[0];
+    if (!created) throw new Error("Missing issue");
+    const parsed = parseJiraDraft({ items: [parent, { ...parent, ref: "other" }] });
+    created.fields.labels = [parsed?.items[0]?.previousIdentity];
+    created.fields.description = "Changed";
+    jira.issues.push({
+      key: "SYN-2",
+      id: "10002",
+      fields: {
+        summary: "Shared milestone",
+        description: "Original",
+        labels: [parsed?.items[1]?.previousIdentity],
+      },
+    });
+    const result = await executeJiraChatDraft(input);
+    expect(itemsOf(result)[0]).not.toHaveProperty("issueKey");
+    expect(jira.posts()).toHaveLength(1);
+  });
+
+  it("reconciles an earlier position through quoted and backslashed summary search", async () => {
+    const summary = 'Milestone "A" in main\\work';
+    const make = (ref: string, description: string): CatalogJsonObject => ({
+      ref,
+      projectId: "10000",
+      issueTypeId: "10001",
+      fields: { summary, description },
+    });
+    const earlier = [make("a", "Other"), make("b", "Blue")];
+    const parsed = parseJiraDraft({ items: earlier });
+    const jira = syntheticJira([
+      {
+        key: "SYN-1",
+        id: "10001",
+        fields: { summary, description: "Blue", labels: [parsed?.items[1]?.previousIdentity] },
+      },
+    ]);
+    const result = await executeJiraChatDraft(execution(jira, { items: [make("b", "Blue")] }));
+    expect(itemsOf(result)).toMatchObject([{ state: "existing", issueKey: "SYN-1" }]);
+    expect(jira.posts()).toHaveLength(0);
+  });
+
   it("never sends a replayed item again and still hands its key to later items", async () => {
     const jira = syntheticJira();
     const input = execution(jira);

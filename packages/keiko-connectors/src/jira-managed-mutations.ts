@@ -622,10 +622,13 @@ function createdFields(
   if (!prepared.ok) return prepared;
   const traced =
     trace === undefined ? prepared.fields : traceCreateFields(prepared.fields, metadata, trace);
-  return {
-    ...prepared,
-    fields: twin.item === undefined ? traced : withJiraDraftIdentity(traced, metadata, twin.item),
-  };
+  const identified =
+    twin.item === undefined
+      ? traced
+      : withJiraDraftIdentity(traced, metadata, twin.item, twin.priorPosition);
+  return identified === undefined
+    ? { ok: false, reason: "invalid-field", fieldId: "labels" }
+    : { ...prepared, fields: identified };
 }
 function descriptionMetric(
   prepared: Pick<CreateRequest, "descriptionConvertedHeadingCount" | "descriptionProjection">,
@@ -705,7 +708,11 @@ function twinItem(
 }
 type DraftTwin =
   | { readonly kind: "repeat"; readonly attempt: Extract<JiraMutationAttempt, { ok: false }> }
-  | { readonly kind: "new"; readonly item: JiraDraftItem | undefined };
+  | {
+      readonly kind: "new";
+      readonly item: JiraDraftItem | undefined;
+      readonly priorPosition?: string | undefined;
+    };
 const UNIDENTIFIED: DraftTwin = { kind: "new", item: undefined };
 /**
  * Whether a Keiko draft already created exactly this create, found by the draft identity a draft
@@ -1480,7 +1487,7 @@ async function executeJiraDraftItemInner(
   );
   if (found.kind === "existing") return existingItemWithLinks(request, found.attempt, links);
   if (found.kind !== "absent") return found.attempt;
-  const prepared = draftItemCreateFields(item, fields, metadata.fields, trace);
+  const prepared = draftItemCreateFields(item, fields, metadata.fields, trace, found.priorPosition);
   if (!prepared.ok) return validationFailure(prepared);
   return createWithMetadata(
     request,
@@ -1502,8 +1509,9 @@ function draftItemCreateFields(
   fields: Readonly<Record<string, unknown>>,
   metadata: readonly JiraFieldMetadata[],
   trace: JiraTraceRequest | undefined,
+  priorPosition?: string,
 ): JiraFieldValidationResult {
-  return createdFields(fields, metadata, trace, { kind: "new", item });
+  return createdFields(fields, metadata, trace, { kind: "new", item, priorPosition });
 }
 
 /** One draft item the field validation of its create refuses, in that validation's own words. */
@@ -1678,6 +1686,7 @@ export async function findJiraDraftItem(
     metadata.fields,
     jiraDraftParentKey(item, keys),
     keys,
+    "settled",
   );
   return found.kind === "absent" ? { ok: false, reason: "not-found" } : found.attempt;
 }
