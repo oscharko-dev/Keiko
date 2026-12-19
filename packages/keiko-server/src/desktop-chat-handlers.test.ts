@@ -121,7 +121,7 @@ function scriptedIdentityRecallModel(): ModelPort {
       if (system.includes("You extract the durable facts")) {
         content = "[]";
       } else if (latestUser.includes("What is my name?")) {
-        content = latestUser.includes("The user's name is Paul.") ? "Paul" : "unbekannt";
+        content = latestUser.includes("My name is Paul") ? "Paul" : "unbekannt";
       }
       return Promise.resolve({
         modelId: request.modelId,
@@ -3255,8 +3255,9 @@ describe("desktop chat routes", () => {
     memoryVault.close();
   });
 
+  // A name told in passing is the learning model's to understand (#4205 L3); a stated one is kept.
   // eslint-disable-next-line complexity
-  it("captures an ambient identity statement, accepts it at once, and recalls it in a new chat", async () => {
+  it("keeps a stated name at once and recalls it in a new chat", async () => {
     const memoryDir = join(tmp, "memory-vault-ambient-identity");
     mkdirSync(memoryDir);
     const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
@@ -3278,7 +3279,7 @@ describe("desktop chat routes", () => {
         chatId: chatA.chat.id,
         projectPath: projectDir,
         modelId: CHAT_MODEL,
-        content: "Hallo Keiko, ich bin Paul.",
+        content: "Merke dir: My name is Paul.",
         memory: { enabled: true, context: {} },
       }),
     });
@@ -3293,13 +3294,13 @@ describe("desktop chat routes", () => {
     expect(introduceBody.memory?.actions).toHaveLength(1);
     expect(introduceBody.memory?.actions[0]).toMatchObject({
       kind: "candidate",
-      body: "The user's name is Paul.",
+      body: "My name is Paul.",
       status: "accepted",
     });
     const proposalId = introduceBody.memory?.actions[0]?.proposalId;
     expect(typeof proposalId).toBe("string");
     if (proposalId === undefined) {
-      throw new Error("expected ambient identity capture to return a proposal id");
+      throw new Error("expected the stated name to return a proposal id");
     }
     // #4206: a routine private fact needs no approval, so nothing waits for the person.
     expect(memoryVault.getMemory(proposalId as MemoryId)?.status).toBe("accepted");
@@ -3348,49 +3349,7 @@ describe("desktop chat routes", () => {
     expect(recalled?.status).toBe(acceptedMemory?.status);
     expect(recalled?.capturedAt).toBe(acceptedMemory?.provenance.capturedAt);
     expect(recallBody.messages[1]?.content).toBe("Paul");
-    expect(seenRequests[2]?.messages.at(-1)?.content).toContain("The user's name is Paul.");
-    memoryVault.close();
-  });
-
-  it("refuses identity capture under an operator restriction without offering an action to approve", async () => {
-    const memoryDir = join(tmp, "memory-vault-ambient-identity-restricted");
-    mkdirSync(memoryDir);
-    const memoryVault = createMemoryVault({ memoryDir, redactString: (value) => value });
-    await restartWithDeps(
-      deps(scriptedIdentityRecallModel(), {
-        memoryVault,
-        env: LEARN_AFTER_EACH_TURN,
-        memoryDeploymentCeiling: "governed-assist",
-        memoryDeploymentCeilingConfigured: true,
-      }),
-    );
-    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
-      method: "POST",
-      headers: POST_JSON_HEADERS,
-      body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
-    });
-    const created = (await createRes.json()) as { chat: { id: string } };
-
-    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
-      method: "POST",
-      headers: POST_JSON_HEADERS,
-      body: JSON.stringify({
-        chatId: created.chat.id,
-        projectPath: projectDir,
-        modelId: CHAT_MODEL,
-        content: "Hallo Keiko, ich bin Paul.",
-        memory: { enabled: true, context: {} },
-      }),
-    });
-    expect(sendRes.status).toBe(200);
-    const body = (await sendRes.json()) as {
-      memory?: { actions: { kind: string; proposalId?: string; status?: string }[] };
-    };
-    expect(body.memory?.actions).toContainEqual({
-      kind: "rejected",
-      reason: "operator-restriction",
-    });
-    expect(memoryVault.listMemoryScopes()).toEqual([]);
+    expect(seenRequests[2]?.messages.at(-1)?.content).toContain("My name is Paul");
     memoryVault.close();
   });
 

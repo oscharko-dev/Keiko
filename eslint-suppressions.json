@@ -159,32 +159,12 @@
       "count": 1
     }
   },
-  "packages/keiko-memory-capture/src/fact-admission.test.ts": {
-    "keiko-test-determinism/no-unguarded-wall-clock-assertion": {
-      "count": 2
-    }
-  },
-  "packages/keiko-memory-capture/src/fact-relation.test.ts": {
-    "keiko-test-determinism/no-unguarded-wall-clock-assertion": {
-      "count": 1
-    }
-  },
-  "packages/keiko-memory-capture/src/intent-ambient.test.ts": {
-    "keiko-test-determinism/no-unguarded-wall-clock-assertion": {
-      "count": 4
-    }
-  },
   "packages/keiko-memory-capture/src/intent-explicit.test.ts": {
     "keiko-test-determinism/no-unguarded-wall-clock-assertion": {
       "count": 7
     }
   },
   "packages/keiko-memory-capture/src/secret-patterns.test.ts": {
-    "keiko-test-determinism/no-unguarded-wall-clock-assertion": {
-      "count": 1
-    }
-  },
-  "packages/keiko-memory-consolidation/src/conflicts.test.ts": {
     "keiko-test-determinism/no-unguarded-wall-clock-assertion": {
       "count": 1
     }

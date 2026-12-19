@@ -16,7 +16,11 @@ import type {
   MemoryRenderedValue,
   MemoryRenderedVersion,
 } from "@oscharko-dev/keiko-contracts/memory-workflow-port";
-import { memorySourceSha256 } from "@oscharko-dev/keiko-memory-retrieval";
+import {
+  memorySourceSha256,
+  wordBackgroundState,
+  type MemoryWordBackground,
+} from "@oscharko-dev/keiko-memory-retrieval";
 import { earlierValueHolds, memoryHoldsNow, renderedMemoryHolds } from "../memory-admission.js";
 import { createWorkflowMemoryPort } from "../memory-workflow-port.js";
 import { RETAINED_MEMORY_PROVENANCE_MAX } from "./opencodeSessionRetention.js";
@@ -466,6 +470,14 @@ interface ProjectMemoryPortInput {
   readonly customerIdentifierMatchers?: readonly RegExp[] | undefined;
   readonly now?: (() => number) | undefined;
   readonly isEnabled?: (() => boolean) | undefined;
+  /**
+   * How often the person's own messages state a word (#4841). Coding recall has no semantic score,
+   * so this is what tells a word the person writes everywhere from a topic; required, so no Coding
+   * recall can weigh words without it.
+   */
+  readonly wordBackground: () => MemoryWordBackground;
+  /** Told why the background could not be read; the recall then reads no words as evidence. */
+  readonly reportWordBackgroundFailure?: ((error: unknown, runId: string) => void) | undefined;
 }
 
 function workflowPortOptions(
@@ -832,7 +844,13 @@ async function retrievedForRun(
   request: CodingRuntimeProjectMemoryRequest,
   via: "start" | "recall",
 ): Promise<CodingRuntimeProjectMemoryContext> {
-  const options = workflowPortOptions(input, request.runId, request.invocationId);
+  const words = via === "recall" ? readWordBackground(input, request.runId) : undefined;
+  const options = {
+    ...workflowPortOptions(input, request.runId, request.invocationId),
+    ...(words === undefined
+      ? {}
+      : { wordBackground: (): MemoryWordBackground => words.background }),
+  };
   const port = createWorkflowMemoryPort(options);
   const context = await port.getContextForWorkflow(
     request.scopes,
@@ -852,7 +870,34 @@ async function retrievedForRun(
     ...options,
     isEnabled: undefined,
   });
-  return withUseReceipt(context, { input, port, audit, ledger, runId, scopes, via });
+  const received = withUseReceipt(context, { input, port, audit, ledger, runId, scopes, via });
+  return words === undefined ? received : { ...received, wordEvidence: words.evidence };
+}
+
+// An unreadable background holds no messages: a shared word alone is then no evidence, so the
+// recall fails toward nothing instead of failing the run, and the failure is reported (#4841).
+const UNREADABLE_WORD_BACKGROUND: MemoryWordBackground = Object.freeze({
+  documentCount: 0,
+  documentsStating: () => 0,
+});
+
+interface RecallWords {
+  readonly background: MemoryWordBackground;
+  readonly evidence: NonNullable<CodingRuntimeProjectMemoryContext["wordEvidence"]>;
+}
+
+// One read of the person's message counts per recall, so the recall and its log line agree. Only a
+// recall reads it, and only while Memory is on.
+function readWordBackground(input: ProjectMemoryPortInput, runId: string): RecallWords | undefined {
+  if (input.isEnabled?.() === false) return undefined;
+  const { reportWordBackgroundFailure } = input;
+  try {
+    const background = input.wordBackground();
+    return { background, evidence: wordBackgroundState(background) };
+  } catch (error) {
+    reportWordBackgroundFailure?.(error, runId);
+    return { background: UNREADABLE_WORD_BACKGROUND, evidence: "unavailable" };
+  }
 }
 
 export function createCodingRuntimeProjectMemoryPort(

@@ -14117,6 +14117,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      wordEvidence: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["read", "too-small", "unavailable"],
+      },
       outcome: {
         type: "string",
         dataClass: "closed-enum",
@@ -48631,11 +48637,6 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
-      statedPreferenceCount: {
-        type: "integer",
-        dataClass: "count",
-        required: false,
-      },
       schemaPath: {
         type: "string",
         dataClass: "closed-enum",
@@ -48755,6 +48756,21 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      backlogTurnCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      oldestBacklogAgeMs: {
+        type: "integer",
+        dataClass: "duration",
+        required: false,
+      },
+      learnerCallCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       durationMs: {
         type: "integer",
         dataClass: "duration",
@@ -48862,6 +48878,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "completed-change",
           "validity-changed",
           "details-added",
+          "labelled-change",
         ],
       },
       sourceMessageCount: {

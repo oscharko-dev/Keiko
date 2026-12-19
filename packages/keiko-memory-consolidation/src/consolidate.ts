@@ -44,7 +44,7 @@ import {
   compareRecordsByRecency,
   compareReviewItems,
 } from "./_ordering.js";
-import { CONFLICT_OVERLAP_THRESHOLD, detectConflicts, findConflictPairs } from "./conflicts.js";
+import { detectConflicts } from "./conflicts.js";
 import { scanDuplicateClusters, type DuplicateCluster } from "./dedupe.js";
 import { emitConsolidationLogEvent, type ConsolidationLogSink } from "./log-port.js";
 import { normalizeBody } from "./similarity.js";
@@ -229,7 +229,6 @@ function emptyResult(
     staleFlags: [],
     reviewItems: [],
     clustersInspected: 0,
-    conflictPairsDetected: 0,
     recordsInspected,
     truncated,
     elapsedMs: 0,
@@ -548,20 +547,6 @@ function processTwoMemberCluster(
   cluster: DuplicateCluster,
   resolved: ResolvedOptions,
 ): ClusterEffects {
-  const conflictItems = detectConflicts([cluster], {
-    nowMs: resolved.nowMs,
-    newReviewItemId: resolved.newReviewItemId,
-  });
-  if (conflictItems.length > 0) {
-    const item = conflictItems[0];
-    return {
-      edges: [],
-      reviewItem: item === undefined ? null : withProposedReviewEdges(item, resolved),
-      updates: [],
-      summaryFallbacks: 0,
-      summarySkipped: 0,
-    };
-  }
   if (hasNonAcceptedMember(cluster)) {
     const item = buildDuplicateReviewItem(cluster, resolved, "duplicate-review");
     return {
@@ -677,23 +662,6 @@ function collectStaleFlags(
   });
 }
 
-function collectConflictPairs(
-  records: readonly MemoryRecord[],
-  clusters: readonly DuplicateCluster[],
-  resolved: ResolvedOptions,
-  consumedState: "completed" | "canceled",
-  clusterScanCanceled: boolean,
-): readonly ReviewItem[] {
-  // If the cluster sweep was canceled, do NOT extend work into the conflict-pair sweep —
-  // honour the cancellation boundary so partial results stay partial.
-  if (consumedState === "canceled" || clusterScanCanceled) return [];
-  return findConflictPairs(records, clusters, CONFLICT_OVERLAP_THRESHOLD, {
-    nowMs: resolved.nowMs,
-    newReviewItemId: resolved.newReviewItemId,
-    cancellationSignal: resolved.cancellationSignal,
-  }).map((item) => withProposedReviewEdges(item, resolved));
-}
-
 type PreparedConsolidation =
   | { readonly kind: "result"; readonly result: ConsolidationResult }
   | {
@@ -745,15 +713,8 @@ export function runConsolidation(
   }
   const clusters = scanned.clusters;
   const consumed = consumeClusters(clusters, resolved);
-  const conflictPairs = collectConflictPairs(
-    bounded.records,
-    clusters,
-    resolved,
-    consumed.state,
-    scanned.canceled,
-  );
   const staleFlags = collectStaleFlags(bounded.records, resolved);
-  const mergedReviewItems = [...consumed.reviewItems, ...conflictPairs].sort(compareReviewItems);
+  const mergedReviewItems = [...consumed.reviewItems].sort(compareReviewItems);
   return {
     state: scanned.canceled ? "canceled" : consumed.state,
     edgesProposed: [...consumed.edges].sort(compareEdges),
@@ -762,7 +723,6 @@ export function runConsolidation(
     staleFlags,
     reviewItems: mergedReviewItems,
     clustersInspected: consumed.clustersInspected,
-    conflictPairsDetected: conflictPairs.length,
     recordsInspected: bounded.records.length,
     truncated: bounded.truncated,
     elapsedMs: 0,

@@ -34,25 +34,41 @@ export interface ForgetTombstoneCheck {
   readonly explicitStatement?: boolean;
 }
 
+// The words a refusal is matched on: the fact's body and, for a learned fact, the person's words it
+// rests on. A learned body is the model's statement (#4205 build step 1), so the person's same words
+// stay refused however the model states them the next time. When one clause of the person carried
+// several facts, refusing one refuses a new learning of the others from that same clause too: a
+// refusal fails toward keeping out, never toward learning a refused fact back.
+function refusalWords(record: MemoryRecord): readonly string[] {
+  const evidence = record.provenance.evidenceSpan;
+  return evidence === undefined || evidence.trim().length === 0
+    ? [record.body]
+    : [record.body, evidence];
+}
+
 export function isSuppressedByForgetTombstone(
   vault: MemoryVaultStore,
   record: MemoryRecord,
   check: ForgetTombstoneCheck = {},
 ): boolean {
-  return vault.hasForgetTombstoneForBody(record.scope, record.body, {
-    personOnly: check.explicitStatement === true,
-  });
+  return refusalWords(record).some((words) =>
+    vault.hasForgetTombstoneForBody(record.scope, words, {
+      personOnly: check.explicitStatement === true,
+    }),
+  );
 }
 
-// Found by the vault's body fingerprint index, so a rejection keeps refusing its fact however many
+// Found by the vault's fingerprint indexes, so a rejection keeps refusing its fact however many
 // newer rejections the scope holds; a window of the newest rows let an older one slip back in.
 export function isSuppressedByRejection(vault: MemoryVaultStore, record: MemoryRecord): boolean {
-  return (
-    vault.listMemoryMetadataByBody(record.scope, record.body, {
-      status: ["rejected"],
-      limit: 1,
-      includeExpired: true,
-    }).length > 0
+  return refusalWords(record).some(
+    (words) =>
+      vault.listMemoryMetadataByBody(record.scope, words, {
+        status: ["rejected"],
+        limit: 1,
+        includeExpired: true,
+        alsoEvidence: true,
+      }).length > 0,
   );
 }
 

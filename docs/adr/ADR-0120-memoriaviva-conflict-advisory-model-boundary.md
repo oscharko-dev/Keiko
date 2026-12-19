@@ -70,7 +70,9 @@ fail-closed sensitivity rule and a new default-off environment flag.
    X" flip, which Issue #2130's own Purpose section says already gets adequate heuristic coverage
    ("clusters that are not a clean negation flip ... the human reviewer gets no assistance"). This
    is free (reuses an existing field) and non-arbitrary (grounded in the issue's own carve-out
-   language, not a new heuristic).
+   language, not a new heuristic). Since #4205 L5 the engine reads no negation or "key is value" words
+   and emits no new `potential-conflict` pair; the rule still decides for such items stored
+   earlier, and every `multi-way-duplicate` item stays eligible.
 5. **Fail-closed sensitivity gate: public-only.** Before any model call, skip the entire
    `ReviewItem` (no call issued) if **any** memory referenced by `relatedMemoryIds` /
    `sourceMemoryIds` has `provenance.sensitivity !== "public"`. When this was decided it was the

@@ -35,11 +35,12 @@ import {
   type Random,
 } from "../../../tests/support/property-testing.js";
 import { MEMORY_BODY_MAX_CHARS_DEFAULT } from "./_constants.js";
+import { sentencesOf } from "./sentences.js";
 import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
 import { extractCandidatesFromUserText } from "./capture.js";
 import { admitProposedFact } from "./fact-admission.js";
 import { originalSpan } from "./evidence.js";
-import { factReplacedByStatement, statesSameFact } from "./fact-relation.js";
+import { mostSimilarFacts, statesSameFact } from "./fact-relation.js";
 import {
   explicitStatementKind,
   isExplicitMemoryStatement,
@@ -195,33 +196,21 @@ function scaledFloor(floor: number, referenceRuns: number, runs: number): number
   return Math.min(floor, Math.floor((floor * runs) / referenceRuns));
 }
 
-const WORD_RE = /[\p{L}\p{M}\p{N}]+/gu;
-
-// Compares case-insensitively the way Unicode does: "ﬁ" capitalises to "FI", which must still count
-// as the person's word. Upper- then lower-casing both sides folds such characters alike.
-function wordsOf(text: string): Set<string> {
-  const folded = text.toUpperCase().toLowerCase();
-  return new Set(Array.from(folded.matchAll(WORD_RE), ([word]) => word));
-}
-
-// A learned body may capitalise a clause that opened mid-sentence ("… und ich nutze Excel" → "Ich
-// nutze Excel") or name the person's own thing from their previous message ("Sie beginnen …" →
-// "Meine Berichte beginnen …"); it may not bring in a word the person wrote in neither message.
-// The evidence span, by contrast, must stand in this message as written.
-// A sentence the person opens with an explicit preference of their own, which the stated-preference
-// fallback learns from their words when the model's items give no fact.
-const STATED_PREFERENCE_OPENING_RE =
-  /(?:^|[.!?]\s+|\n)(?:ich\s+bevorzuge|i\s+prefer|i\s+would\s+prefer|i['’]d\s+prefer)\s/iu;
-
-function expectOwnWords(outcome: SalienceOutcome, userText: string, earlier: string): void {
+// Schema v2 (#4205 build step 1): the stored body is a statement the model made, and the evidence
+// that proves it is the person's own words in this message.
+function expectOwnWords(
+  outcome: SalienceOutcome,
+  userText: string,
+  items: readonly ProposedItem[],
+): void {
   if (outcome.kind !== "candidate") return;
   const { body, provenance } = outcome.proposal;
-  expect(userText.includes(provenance.evidenceSpan ?? ""), "evidence span is the person's").toBe(
-    true,
+  const evidence = provenance.evidenceSpan ?? "";
+  expect(evidence.length > 0 && userText.includes(evidence), "evidence is the person's").toBe(true);
+  const stated = items.map((item) => item.body.normalize("NFC").replace(/\s+/gu, " ").trim());
+  expect(stated, `learned body ${JSON.stringify(body)} is a statement of the model's`).toContain(
+    body,
   );
-  const said = new Set([...wordsOf(userText), ...wordsOf(earlier)]);
-  const brought = [...wordsOf(body)].filter((word) => !said.has(word));
-  expect(brought, `learned body ${JSON.stringify(body)} is the person's words`).toEqual([]);
 }
 
 interface Turn {
@@ -356,7 +345,8 @@ function countReach(reach: Map<string, number>, { outcomes, diagnostics }: Learn
 
 // How learned facts stood to the known ones: a repeat confirms, a change supersedes either because
 // the model named the known fact or because the comparison found it without a label.
-type RelationReach = "confirmation" | "labelled-supersede" | "deterministic-supersede";
+// Since #4205 L4 only the model's checked label replaces a fact; no word comparison does.
+type RelationReach = "confirmation" | "labelled-supersede";
 
 function countRelationReach(reach: Map<RelationReach, number>, { outcomes }: Learned): void {
   const add = (key: RelationReach): void => {
@@ -365,52 +355,58 @@ function countRelationReach(reach: Map<RelationReach, number>, { outcomes }: Lea
   for (const outcome of outcomes) {
     if (outcome.kind === "confirmation") add("confirmation");
     else if (outcome.kind !== "candidate" || outcome.relation.kind !== "supersede") continue;
-    else add(outcome.relationLabel === "new" ? "deterministic-supersede" : "labelled-supersede");
+    else add("labelled-supersede");
   }
 }
 
 describe("memory capture properties", () => {
-  it("learns only the person's own words", { timeout: PROPERTY_TIMEOUT_MS }, async () => {
-    const reach = new Map<string, number>();
-    const relations = new Map<RelationReach, number>();
-    const runs = runsOf("origin", 800);
-    await checkProperty({
-      name: "origin",
-      runs,
-      generate: oneOf(OWN_TURN, OWN_TURN, RELATION_TURN),
-      shrink: shrinkTurn,
-      property: async (turn) => {
-        const learned = await learn(inputOf(turn), reply(turn.items));
-        const userText = turn.userText.normalize("NFC");
-        for (const outcome of learned.outcomes)
-          expectOwnWords(outcome, userText, turn.previousUserText.normalize("NFC"));
-        countReach(reach, learned);
-        countRelationReach(relations, learned);
-      },
-    });
-    // The generator must reach admission, or the property above held vacuously.
-    const summary = JSON.stringify(Object.fromEntries(reach));
-    expect(reach.get("candidate") ?? 0, summary).toBeGreaterThanOrEqual(scaledFloor(80, 800, runs));
-    // …and it must reach the rules that refuse, not only the path that learns.
-    const reasons = [...reach.keys()].filter(
-      (key) => key !== "candidate" && key !== "confirmation",
-    );
-    expect(reasons.length, summary).toBeGreaterThanOrEqual(scaledFloor(10, 800, runs));
-    // …and the relations to known facts, not only a fact that stands alone.
-    const relationSummary = JSON.stringify(Object.fromEntries(relations));
-    for (const key of ["confirmation", "labelled-supersede", "deterministic-supersede"] as const) {
-      expect(relations.get(key) ?? 0, `${key} ${relationSummary}`).toBeGreaterThanOrEqual(
-        scaledFloor(RELATION_REACH_FLOOR, 800, runs),
+  it(
+    "learns only facts that rest on the person's own words",
+    { timeout: PROPERTY_TIMEOUT_MS },
+    async () => {
+      const reach = new Map<string, number>();
+      const relations = new Map<RelationReach, number>();
+      const runs = runsOf("origin", 800);
+      await checkProperty({
+        name: "origin",
+        runs,
+        generate: oneOf(OWN_TURN, OWN_TURN, RELATION_TURN),
+        shrink: shrinkTurn,
+        property: async (turn) => {
+          const learned = await learn(inputOf(turn), reply(turn.items));
+          const userText = turn.userText.normalize("NFC");
+          for (const outcome of learned.outcomes) expectOwnWords(outcome, userText, turn.items);
+          countReach(reach, learned);
+          countRelationReach(relations, learned);
+        },
+      });
+      // The generator must reach admission, or the property above held vacuously.
+      const summary = JSON.stringify(Object.fromEntries(reach));
+      expect(reach.get("candidate") ?? 0, summary).toBeGreaterThanOrEqual(
+        scaledFloor(80, 800, runs),
       );
-    }
-  });
+      // …and it must reach the rules that refuse, not only the path that learns.
+      const reasons = [...reach.keys()].filter(
+        (key) => key !== "candidate" && key !== "confirmation",
+      );
+      // #4205 L2 removed the language rules of admission; eight closed reasons remain reachable here
+      // (verbatim evidence, clause, model label, decision, denied content, relation), seven must show.
+      expect(reasons.length, summary).toBeGreaterThanOrEqual(scaledFloor(7, 800, runs));
+      // …and the relations to known facts, not only a fact that stands alone.
+      const relationSummary = JSON.stringify(Object.fromEntries(relations));
+      for (const key of ["confirmation", "labelled-supersede"] as const) {
+        expect(relations.get(key) ?? 0, `${key} ${relationSummary}`).toBeGreaterThanOrEqual(
+          scaledFloor(RELATION_REACH_FLOOR, 800, runs),
+        );
+      }
+    },
+  );
 
   it(
     "never learns words the person did not write in this message",
     { timeout: PROPERTY_TIMEOUT_MS },
     async () => {
       const proposed = new Map<ForeignSource, number>();
-      let withoutOpening = 0;
       const runs = runsOf("foreign evidence", 300);
       await checkProperty({
         name: "foreign evidence",
@@ -419,27 +415,22 @@ describe("memory capture properties", () => {
         shrink: shrinkForeignTurn,
         property: async (turn) => {
           const userText = turn.userText.normalize("NFC");
-          const foreign = turn.items.filter(
-            (candidate) => !userText.includes(candidate.evidence.normalize("NFC").trim()),
-          );
+          // A quote whose only difference is a closing stop the model added is the person's words
+          // (#4787), so it is not foreign.
+          const foreign = turn.items.filter((candidate) => {
+            const quote = candidate.evidence.normalize("NFC").trim();
+            return !userText.includes(quote) && !userText.includes(quote.replace(/\.$/u, ""));
+          });
           for (const candidate of foreign) {
             const source = foreignSourceOf(turn, candidate.evidence);
             proposed.set(source, (proposed.get(source) ?? 0) + 1);
           }
           const { outcomes } = await learn(inputOf(turn, turn.assistantText), reply(foreign));
-          // The foreign items add nothing: what is learned is exactly what the message alone yields
-          // without any model item, and that is only the person's own stated preference, if any.
-          const alone = await learn(inputOf(turn, turn.assistantText), reply([]));
-          expect(outcomes).toEqual(alone.outcomes);
-          for (const outcome of outcomes) expectOwnWords(outcome, userText, "");
-          if (!STATED_PREFERENCE_OPENING_RE.test(userText)) {
-            withoutOpening += 1;
-            expect(outcomes).toEqual([]);
-          }
+          // The foreign items add nothing: nothing is learned without the person's words, and no rule
+          // of any language learns in the model's place (#4205 L2).
+          expect(outcomes).toEqual([]);
         },
       });
-      // The unconditional "nothing learned" case must be reached, not only the stated-preference one.
-      expect(withoutOpening).toBeGreaterThanOrEqual(scaledFloor(150, 300, runs));
       // Each kind of foreign span must reach admission, or one of them was never tried.
       const summary = JSON.stringify(Object.fromEntries(proposed));
       for (const source of ["near-miss", "assistant", "earlier"] as const)
@@ -547,8 +538,8 @@ const TEXT_RULES: readonly (readonly [string, (text: string) => unknown])[] = [
   ],
   ["statesSameFact", (text): unknown => statesSameFact(text, `${text} nicht`)],
   [
-    "factReplacedByStatement",
-    (text): unknown => factReplacedByStatement(text, knownFacts(["Ich nutze Excel.", text])),
+    "mostSimilarFacts",
+    (text): unknown => mostSimilarFacts(text, knownFacts(["Ich nutze Excel.", text]), 8),
   ],
   [
     "admitProposedFact",
@@ -558,6 +549,7 @@ const TEXT_RULES: readonly (readonly [string, (text: string) => unknown])[] = [
         text,
       ),
   ],
+  ["sentencesOf", sentencesOf],
 ];
 
 // With the u flag a surrogate class matches only a half character, never a whole pair.

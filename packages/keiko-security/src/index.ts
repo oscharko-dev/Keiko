@@ -173,6 +173,9 @@ export {
   hasCriticalInjectionSignal,
 } from "./promptInjection.js";
 
+// The rule-override floor memory capture applies before anything is stored (#4205 L5).
+export { requestsRuleOverride } from "./rule-override-request.js";
+
 export { environmentVariableNames, environmentVariableValue } from "./process-environment.js";
 
 // The ONE trusted Windows system-directory decision, shared with keiko-tools (PR #3354 review):

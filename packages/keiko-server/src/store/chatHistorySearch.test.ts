@@ -212,3 +212,34 @@ it("finds and rehydrates attachment facts beyond the bounded active history (#41
   store.deleteChat(chatId);
   expect(found(store, chatId, "cobalt")).toEqual([]);
 });
+
+// #4841: Coding recall weighs words by how the person writes. Only the person's own messages
+// count, every chat counts, and only counts leave the store.
+it("counts how many of the person's messages state a word, across chats, from the index", () => {
+  const { store, chatId, root } = fixture();
+  store.createMessage(message(chatId, "user", "Bitte prüfe das für mich.", 1));
+  store.createMessage(message(chatId, "assistant", "Das mache ich für dich, gern.", 2));
+  const other = store.createChat(root, "Other", "fixture").id;
+  store.createMessage(message(other, "user", "Ein Test für Fall drei.", 3));
+  store.createMessage(message(other, "user", "Nichts davon hier.", 4));
+  const counts = store.messageWordCounts();
+  expect(counts.documentCount).toBe(3);
+  expect(counts.documentsStating("für")).toBe(2);
+  expect(counts.documentsStating("fur")).toBe(0);
+  expect(counts.documentsStating("gern")).toBe(0);
+  expect(counts.documentsStating("bitte")).toBe(1);
+  store.deleteChat(other);
+  const after = store.messageWordCounts();
+  expect(after.documentCount).toBe(1);
+  expect(after.documentsStating("für")).toBe(1);
+});
+
+it("counts a word that is not one run of letters and digits as unseen, never as a query", () => {
+  const { store, chatId } = fixture();
+  store.createMessage(message(chatId, "user", "needle OR haystack", 1));
+  const counts = store.messageWordCounts();
+  for (const word of ["needle OR haystack", 'needle" OR "x', "need*", "", "a_b"]) {
+    expect(counts.documentsStating(word)).toBe(0);
+  }
+  expect(counts.documentsStating("needle")).toBe(1);
+});

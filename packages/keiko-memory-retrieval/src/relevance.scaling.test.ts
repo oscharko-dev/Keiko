@@ -5,7 +5,7 @@ import {
   measureScaling,
   scalingRatio,
 } from "../../../tests/support/property-testing.js";
-import { sharedCodingInformativeWordCountInText } from "./relevance.js";
+import { sharedInformativeWordCountInText } from "./relevance.js";
 
 describe("the Coding word comparison on long texts", () => {
   it.each(["CI is red ", "isolated sockets ", "Tabelle Tabellen ", "a, ", ",\n"])(
@@ -13,7 +13,7 @@ describe("the Coding word comparison on long texts", () => {
     (unit) => {
       const scaling = measureScaling({
         build: (size) => unit.repeat(Math.ceil(size / unit.length)),
-        run: (text) => sharedCodingInformativeWordCountInText(text, text),
+        run: (text) => sharedInformativeWordCountInText(text, text),
         size: 2_000,
         maximumSize: 32_000,
       });
