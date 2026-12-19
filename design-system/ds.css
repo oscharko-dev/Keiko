@@ -1183,7 +1183,7 @@ a {
 .ds .sp-stage .c-speed-face {
   scroll-margin-block-start: 14rem;
 }
-@container (max-width: 32rem) {
+@container (max-width: 22rem) {
   .ds .sp-stage .c-speed {
     display: flex;
     inline-size: 100%;

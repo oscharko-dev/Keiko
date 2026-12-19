@@ -375,9 +375,9 @@
         <p class="lead">
           How Keiko tells you that something failed, needs your care, needs setting up, or simply
           happened. Five levels, one mapping from state to colour, and one rule above all:
-          <b style="color: var(--fg)">red means a real error</b> — an operation, integrity check or
-          security check failed, or data was lost. Everything else is calm: a neutral card where the
-          icon carries the level, in the precise voice from the content guide.
+          <b style="color: var(--fg)">red means a real error</b> — something failed, data is lost or
+          at risk, or security is at risk. Everything else is calm: a neutral card where the icon
+          carries the level, in the precise voice from the content guide.
         </p>
       </header>
 
@@ -411,10 +411,10 @@
                   >
                 </td>
                 <td class="sev-tok">--feedback-danger</td>
-                <td>An operation failed or data was lost.</td>
+                <td>Something failed, data is lost or at risk, or security is at risk.</td>
                 <td>
-                  Name the failed step and the safe next action. Use a neutral confirmation before
-                  deletion.
+                  An action couldn't complete, work could be lost, or a secret or integrity check is
+                  at stake. Nothing else is red.
                 </td>
               </tr>
               <tr>
@@ -520,18 +520,17 @@
                 </td>
               </tr>
               <tr>
-                <td>Data lost</td>
+                <td>Data lost or at risk</td>
                 <td>Error</td>
                 <td>
                   <span class="sev-swatch" style="--sev-c: var(--feedback-danger)"><i></i>Red</span>
                 </td>
                 <td class="ex">
-                  A write stopped halfway. Before discarding unsaved changes, ask for confirmation
-                  with a neutral button.
+                  A write stopped halfway, unsaved changes would be discarded, a delete is final.
                 </td>
               </tr>
               <tr>
-                <td>Security check failed</td>
+                <td>Security at risk</td>
                 <td>Error</td>
                 <td>
                   <span class="sev-swatch" style="--sev-c: var(--feedback-danger)"><i></i>Red</span>
@@ -613,7 +612,8 @@
           <div class="note">
             <span class="tag" style="color: var(--danger)">Red is earned</span>
             <div>
-              Before choosing red, name the actual failure or loss. A pending decision is a to-do.
+              Before you choose the error level, name what failed, what is lost or what is at risk.
+              If you can't name one of the three, it isn't red. A pending decision is a to-do.
             </div>
           </div>
           <div class="note">
@@ -628,8 +628,10 @@
         <div class="note" style="margin-top: 16px">
           <span class="tag" style="color: var(--fg-faint)">Readings</span>
           <div>
-            The model <a href="components.html#speed">speed gauge</a> uses a needle and words. Slow
-            output stays neutral and silent.
+            A reading on a scale is not a message. The model
+            <a href="components.html#speed">speed gauge</a> uses the traffic-light scale — green
+            fast, amber moderate, red slow — as a quiet dial that never speaks up; a slow model is
+            never shown as an error message.
           </div>
         </div>
         <div class="note" style="margin-top: 16px">

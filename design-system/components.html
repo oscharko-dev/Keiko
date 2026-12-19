@@ -698,8 +698,8 @@
           <h2>The speed gauge</h2>
           <p>
             A small dial right of the model chip shows how fast the model answers. It is a reading
-            on a scale. Use the needle and text to distinguish rates. Green marks fast output. It
-            never speaks up on its own; hover or focus opens the details.
+            on a scale, like a car's gauge: green fast, amber moderate, red slow. It never speaks up
+            on its own; hover or focus opens the details.
           </p>
           <fieldset class="lang-switch" aria-label="Example language">
             <button type="button" data-lang-set="en" aria-pressed="true">EN</button
@@ -766,7 +766,7 @@
                   <path class="fill" pathLength="100" d="M4.90 18.10 A8.2 8.2 0 1 1 19.10 18.10" />
                   <path class="needle" d="M12 14 V8.6" /></svg></span
               ><span class="sp-tl">Slow</span
-              ><span class="sp-ts">Below 5 tokens/s, needle low</span>
+              ><span class="sp-ts">Below 5 tokens/s: red, needle low</span>
             </div>
             <div class="sp-tile">
               <span class="c-speed" data-level="moderate" aria-hidden="true"
@@ -796,7 +796,7 @@
                   <path class="fill" pathLength="100" d="M4.90 18.10 A8.2 8.2 0 1 1 19.10 18.10" />
                   <path class="needle" d="M12 14 V8.6" /></svg></span
               ><span class="sp-tl">Moderate</span
-              ><span class="sp-ts">5 to under 20 tokens/s, needle up</span>
+              ><span class="sp-ts">5 to under 20 tokens/s: amber, needle up</span>
             </div>
             <div class="sp-tile">
               <span class="c-speed" data-level="fast" aria-hidden="true"
@@ -1269,8 +1269,9 @@
                 <td>
                   No blinking, no pulse, no sound and no live announcement. The needle moves in
                   <span class="cls">--dur-slow</span> and jumps without motion under
-                  <span class="cls">prefers-reduced-motion</span>. A slow reading is neutral.
-                  Failures stay messages (<a href="messages.html#mapping">severity mapping</a>).
+                  <span class="cls">prefers-reduced-motion</span>. Red here means slow, never an
+                  error; failures stay messages (<a href="messages.html#mapping">severity mapping</a
+                  >).
                 </td>
               </tr>
               <tr>

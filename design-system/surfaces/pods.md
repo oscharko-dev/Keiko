@@ -15,6 +15,7 @@ Creation, set composition, indexing and local manual updates lack one lifecycle 
 - [connector-windows-context.tsx](../../packages/keiko-ui/src/app/components/desktop/connector-windows-context.tsx)
 - [ConnectorPickerWidget.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/ConnectorPickerWidget.module.css)
 - [ConnectorPickerWidget.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/ConnectorPickerWidget.tsx)
+- [broad-folder-confirm.tsx](../../packages/keiko-ui/src/app/local-knowledge/[capsuleId]/broad-folder-confirm.tsx)
 - [capsule-actions.tsx](../../packages/keiko-ui/src/app/local-knowledge/[capsuleId]/capsule-actions.tsx)
 - [capsule-detail.tsx](../../packages/keiko-ui/src/app/local-knowledge/[capsuleId]/capsule-detail.tsx)
 - [capsule-rename.tsx](../../packages/keiko-ui/src/app/local-knowledge/[capsuleId]/capsule-rename.tsx)
@@ -34,4 +35,5 @@ Creation, set composition, indexing and local manual updates lack one lifecycle 
 - [page.tsx](../../packages/keiko-ui/src/app/local-knowledge/page.tsx)
 - [pod-drag-handle.tsx](../../packages/keiko-ui/src/app/local-knowledge/pod-drag-handle.tsx)
 - [pod-icon.tsx](../../packages/keiko-ui/src/app/local-knowledge/pod-icon.tsx)
+- [pod-row.module.css](../../packages/keiko-ui/src/app/local-knowledge/pod-row.module.css)
 - [set-counts.module.css](../../packages/keiko-ui/src/app/local-knowledge/set-counts.module.css)

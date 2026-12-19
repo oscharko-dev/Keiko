@@ -731,6 +731,12 @@
   border: var(--stroke) dashed var(--control-edge);
   cursor: default;
 }
+/* An empty draft keeps the product's filled, quiet Send (globals.css .cmp-send). */
+.c-composer .c-composer-send:disabled {
+  color: var(--background-primary);
+  background: var(--border-strong);
+  border: 0;
+}
 @media (pointer: coarse) {
   .ds .c-composer button {
     min-block-size: var(--target-touch);
@@ -744,8 +750,8 @@
 }
 
 /* ── model speed gauge ─────────────────────────────────────
-   A reading on a scale, not a message: green fast, neutral otherwise
-   (reference target, see DECISIONS.md). It sits right of the model chip, never speaks
+   A reading on a scale, not a message: green fast, amber moderate, red slow
+   (owner decision 2026-12-18). It sits right of the model chip, never speaks
    up on its own, and opens its details on hover or focus. The needle and the
    filled share of the dial carry the level, so colour is never alone. */
 .c-speed {
@@ -807,12 +813,12 @@
   --speed-turn: 77deg;
 }
 .c-speed[data-level="moderate"] {
-  --speed: var(--text-primary);
+  --speed: var(--feedback-warning);
   --speed-fill: 50;
   --speed-turn: 0deg;
 }
 .c-speed[data-level="slow"] {
-  --speed: var(--text-secondary);
+  --speed: var(--feedback-danger);
   --speed-fill: 22;
   --speed-turn: -67deg;
 }

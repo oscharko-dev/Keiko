@@ -197,7 +197,7 @@
       </section>
 
       <section id="ctx" class="stack">
-        <h2>File actions</h2>
+        <h2>Row actions</h2>
         <p>
           Keep the menu reachable without a right click. Use the up and down arrows to move, Enter
           to choose and Escape to return. Hover highlights a command without moving keyboard focus.
@@ -216,12 +216,19 @@
               aria-haspopup="menu"
               aria-expanded="false"
             >
-              File actions
+              Row actions
               <span class="mark" data-licon="chevron" data-size="16" aria-hidden="true"></span>
             </button>
           </div>
-          <div class="c-ctx" id="ctxmenu" role="menu" aria-labelledby="open-actions" hidden>
-            <button type="button" class="c-ctx-item" role="menuitem" tabindex="-1">
+          <div
+            class="c-ctx"
+            id="ctxmenu"
+            role="menu"
+            aria-label="Row actions"
+            aria-orientation="vertical"
+            hidden
+          >
+            <button type="button" class="c-ctx-item" role="menuitem" tabindex="0">
               <span class="mark" data-licon="files" data-size="18" aria-hidden="true"></span>Preview
               file
             </button>
