@@ -120,7 +120,6 @@ change the area.
 npm install               # all workspaces from the single root lockfile (npm only, no other lockfile)
 npm run provision:usearch # ONCE per checkout — without it `npm test` is red on purpose
 npm run provision:ripgrep # ONCE per checkout for the coding runtime's search tools
-node scripts/install-git-hooks.mjs     # ONCE per checkout — the pre-push SonarJS scan (§3)
 npm run build             # build:packages (tsc -b) then the root build
 npm run dev:start         # BFF + UI on one loopback URL, port 1983 or the next free one
 npm run dev:stop
@@ -133,8 +132,12 @@ Toolchain details: [`docs/runtime-toolchain.md`](docs/runtime-toolchain.md).
 
 ## 3. The green bar — how to know a change is actually done
 
-A change is done only when the gates that apply to it pass **locally**. CI is the final arbiter,
-never your test loop.
+A change is done only when the gates that apply to it pass. **Heavy checks run once, at the very
+end**, when the pull request is complete: while you work, run only the light checks (`typecheck`,
+`lint`, `format:check` and the targeted tests of the files you changed). The full suites,
+`gates:sonar`, e2e, evidence regeneration and anything that needs Docker run once at the end, in
+GitHub CI or once locally, never per step or per push. CI is the final arbiter, never your test
+loop.
 
 > **`npm test` (vitest) does NOT type-check or lint.** Run them separately, every time.
 
@@ -145,7 +148,7 @@ npm run format:check
 npm test
 npm run arch:check
 npm run arch:check:negative
-npm run gates:sonar      # before every pull request with code: the real SonarJS analyzer
+npm run gates:sonar      # once at the end of a pull request with code: the real SonarJS analyzer
 ```
 
 `npm run gates:sonar` is mandatory because the `ci` plugin step lacks many analyzer rules
