@@ -1,12 +1,19 @@
-/* A changed line's number as a button that refers to the line in the next message. It reads as the
-   number it was: same font and colour, an underline only on hover and focus, the shared focus ring. */
+/* The button is the number cell. Only rows with a reference target need the extra height. */
+.cmpDiffLine:has(> .cmp-diff-line-comment) {
+  align-items: center;
+}
+
 .cmp-diff-line-comment {
   appearance: none;
-  padding: 0;
+  flex-shrink: 0;
+  align-self: stretch;
+  min-block-size: var(--control-height-sm);
+  padding-block: 0;
+  padding-inline-start: 0;
   border: 0;
   background: transparent;
-  color: inherit;
-  font: inherit;
+  font-family: inherit;
+  line-height: inherit;
   cursor: pointer;
 }
 
@@ -18,6 +25,6 @@
 
 .cmp-diff-line-comment:focus-visible {
   outline: var(--focus-width, 2px) solid var(--focus-ring);
-  outline-offset: 2px;
-  border-radius: 2px;
+  outline-offset: calc(-1 * var(--focus-width));
+  border-radius: var(--radius-control);
 }

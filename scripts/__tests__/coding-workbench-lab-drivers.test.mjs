@@ -27,6 +27,7 @@ import {
   CSRF_HEADERS,
   LAB_COMMANDS,
   LAB_REPOSITORY_NAME,
+  LabRequestDeadlineError,
   MODES,
   REPO_ROOT,
   UsageError,
@@ -41,6 +42,7 @@ import {
   operateRun as operateApiRun,
   selectCheckout as selectApiCheckout,
   watchRun,
+  watchRunWithCleanup,
 } from "../testing/coding-workbench-lab/wb-run.mjs";
 import {
   answerGates,
@@ -200,15 +202,20 @@ describe("wb-run.mjs: the poll loop", () => {
   it("stops at the deadline with the last snapshot it saw", async () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     const session = scriptedSession([RUNNING]);
+    const request = vi.spyOn(session, "request");
     let clock = 0;
     const last = await watchRun(session, "run-1", {
       approve: "none",
-      deadline: 3,
-      wait: () => Promise.resolve(),
-      now: () => clock++,
+      deadline: 8_000,
+      wait: (ms) => {
+        clock += ms;
+        return Promise.resolve();
+      },
+      now: () => clock,
     });
     expect(last).toBe(RUNNING);
     expect(session.calls.filter((call) => call.method === "GET")).toHaveLength(3);
+    expect(request.mock.calls.map((call) => call[3]?.timeoutMs)).toEqual([8_000, 5_000, 2_000]);
   });
 
   it("returns nothing when the deadline has already passed", async () => {
@@ -222,6 +229,61 @@ describe("wb-run.mjs: the poll loop", () => {
       }),
     ).resolves.toBeUndefined();
     expect(session.calls).toEqual([]);
+  });
+
+  it("expires a status request in flight and ignores a late successful answer", async () => {
+    vi.useFakeTimers();
+    try {
+      let respond;
+      const session = {
+        request: vi.fn(
+          () =>
+            new Promise((resolve) => {
+              respond = resolve;
+            }),
+        ),
+      };
+      const then = vi.fn();
+      const run = watchRun(session, "run-1", { approve: "none", deadline: Date.now() + 40 });
+      void run.then(then);
+      await vi.advanceTimersByTimeAsync(40);
+      const settledAtExpiry = then.mock.calls.length;
+      respond({ status: 200, json: { snapshot: DONE } });
+      await expect(run).resolves.toBeUndefined();
+      expect(settledAtExpiry).toBe(1);
+      const options = session.request.mock.calls[0]?.[3];
+      expect(options?.timeoutMs).toBe(40);
+      expect(options?.signal.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("tries Stop after a stalled poll with its own deadline and never waits past it", async () => {
+    vi.useFakeTimers();
+    try {
+      const session = { request: vi.fn(() => new Promise(() => undefined)) };
+      const run = watchRunWithCleanup(session, "run-1", {
+        approve: "none",
+        deadline: Date.now() + 40,
+      }).catch((error) => error);
+
+      await vi.advanceTimersByTimeAsync(40);
+      const [poll, stop] = session.request.mock.calls;
+      expect(poll[3].signal.aborted).toBe(true);
+      expect(stop).toEqual([
+        "POST",
+        "/api/coding-workbench/runtime/runs/run-1/stop",
+        { requestId: "run-1" },
+        { signal: expect.any(globalThis.AbortSignal), timeoutMs: 15_000 },
+      ]);
+      expect(stop[3].signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await run).toBeInstanceOf(LabRequestDeadlineError);
+      expect(stop[3].signal.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -642,7 +704,13 @@ function devServer({ refuse, registration } = {}) {
         projects.add(body.path);
         return { status: 201, json: { project: { path: body.path } } };
       }
+      if (path === "/api/task-workspaces/folder/attempt") {
+        return projects.has(body.root)
+          ? { status: 201, json: { attemptToken: "a".repeat(43) } }
+          : MISSING_REPOSITORY;
+      }
       if (path === "/api/task-workspaces/folder") {
+        expect(body.attemptToken).toBe("a".repeat(43));
         return projects.has(body.root) ? { status: 200, json: { active: {} } } : MISSING_REPOSITORY;
       }
       if (path !== "/api/task-workspaces/local") return undefined;
@@ -720,8 +788,13 @@ describe("wb-run.mjs: the lab copy is registered and selected before a run start
       { method: "POST", path: "/api/projects", body: { path: real } },
       {
         method: "POST",
-        path: "/api/task-workspaces/folder",
+        path: "/api/task-workspaces/folder/attempt",
         body: { root: real, requestedBy: "studio-operator" },
+      },
+      {
+        method: "POST",
+        path: "/api/task-workspaces/folder",
+        body: { root: real, requestedBy: "studio-operator", attemptToken: "a".repeat(43) },
       },
     ]);
   });

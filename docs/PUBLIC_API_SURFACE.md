@@ -1,4 +1,4 @@
-# Public API surface — 1.5.15
+# Public API surface — 1.5.18
 
 This document summarizes the current approved customer-facing surface for
 `@oscharko-dev/keiko`. It is current-state only: the heading names the product version whose surface
@@ -103,6 +103,13 @@ existing `runtime/coding-app-session` path re-exports the same functions and con
 fragments still return `undefined`; unexpected decoder faults reach the existing body-free client
 diagnostic boundary. This internal leaf is not a new root product API or a pairing authority grant.
 
+In the same way, `runtime/task-workspace-primitives` carries the caller-facing
+`WorkspaceFailureClass` vocabulary with `isWorkspaceFailureClass` and the in-place workspace id
+namespaces with `isInPlaceWorkspaceId`, so desktop startup reads them without loading the
+task-workspace lifecycle, binding and reconciliation validators. The existing
+`runtime/task-workspace` path re-exports the same functions and constants. This internal leaf
+grants no workspace authority and adds no root product API.
+
 ## Version ownership
 
 The single authoritative product version constant is `KEIKO_PRODUCT_VERSION` in
@@ -112,6 +119,17 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 
 ## Stability notes
 
+- 1.5.18: CLI entrypoints are unchanged. `@oscharko-dev/keiko-contracts` adds
+  `CODING_APP_SESSION_PAIRING_MAX_AGE_MS`, the shared bound of a launcher pairing link (#4801).
+- 1.5.17: CLI entrypoints and root exports are unchanged. The Coding runtime failure codes in
+  `@oscharko-dev/keiko-contracts` gain `runtime-path-lookup-denied` (#4774).
+- 1.5.16: CLI entrypoints are unchanged. The root barrel only adds exports: the document port of the
+  connected-folder tool (`ConnectedFolderDocuments`, `ConnectedDocumentRead`, `ScopeDocumentSearch`,
+  `searchScopeDocuments`, `connectedDocumentLines`, `rankConnectedDocumentLines`) (#4757). The
+  `@oscharko-dev/keiko-contracts` barrel adds the Coding run selection, run memory, Chat model status
+  and launcher secret exports, and drops the retired memory proposal, consolidation and health scan
+  wire types and constants together with `validateMemoryAcceptance`, `validateMemoryArchive` and
+  `validateMemoryRejection` (#4214, #4681, #4679).
 - 1.5.15: CLI entrypoints, root exports and UI stores are unchanged. The
   `@oscharko-dev/keiko-contracts` barrel adds the `GitHubChatToolAuthoritySubject` type for the
   GitHub connector. The new private package `@oscharko-dev/keiko-connector-runtime`, split out

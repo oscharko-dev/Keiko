@@ -5,7 +5,16 @@ import {
   type OptionalWidgetTranslate as I18nTranslate,
 } from "@/lib/optional-widget-i18n";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
   Dispatch,
   KeyboardEvent as ReactKeyboardEvent,
@@ -40,6 +49,7 @@ import type {
 import { isExpandableDirectory } from "../../../../../lib/types";
 
 import { useDialogTabTrap } from "../../hooks/useDialogTabTrap";
+import type { OpenEditorFileResult } from "../../hooks/useWorkspace.types";
 import { Icons } from "../../Icons";
 import { NATIVE_BLOCK_STYLE } from "../../native-element-styles";
 import { FileIcon } from "../shared/projectTree";
@@ -83,14 +93,13 @@ const EditIcon = Icons.edit;
 const CopyIcon = Icons.copy;
 const TrashIcon = Icons.trash;
 
-interface FilesWidgetProps {
+interface FilesWidgetBaseProps {
   readonly presentation?: "directory" | "project";
   readonly openingRoot?: boolean;
   readonly root?: string;
   readonly resolvedRoot?: string | undefined;
   readonly activeFilePath?: string | undefined;
   readonly initialDirectoryPath?: string | undefined;
-  readonly openFilesDirectly?: boolean | undefined;
   readonly watchActive?: boolean | undefined;
   readonly onActiveFileChange?: (
     path: string | null,
@@ -101,7 +110,6 @@ interface FilesWidgetProps {
   // persists it into cfg.root so the new root survives reload (widgets/index.tsx). When omitted,
   // the root bar is hidden (the widget is then locked to its configured/fallback root).
   readonly onRootChange?: (root: string) => void;
-  readonly onOpenFile?: ((root: string, path: string) => void) | undefined;
   readonly onOpenGitDelivery?: ((root: string) => void) | undefined;
   // Notified after a successful create/rename/delete so the host can re-home open editor tabs (rename)
   // or close them (delete). Omitted in read-only contexts; its presence does not gate the affordances.
@@ -113,6 +121,18 @@ interface FilesWidgetProps {
   // owns buffers for this root, which reads as "nothing to veto".
   readonly onBeforeEntryMutation?: ((path: string) => Promise<boolean>) | undefined;
 }
+
+type FilesWidgetProps = FilesWidgetBaseProps &
+  (
+    | {
+        readonly openFilesDirectly: true;
+        readonly onOpenFile?: ((root: string, path: string) => void) | undefined;
+      }
+    | {
+        readonly openFilesDirectly?: false | undefined;
+        readonly onOpenFile?: ((root: string, path: string) => OpenEditorFileResult) | undefined;
+      }
+  );
 
 export interface FilesMutationEvent {
   readonly op: "create" | "rename" | "delete";
@@ -214,6 +234,58 @@ interface GitDiffState {
   readonly loading: boolean;
   readonly response: GitRepositoryDiffResponse | null;
   readonly error: string | null;
+}
+
+interface GitDiffViewerState {
+  readonly diff: GitDiffState | null;
+  readonly open: (path: string, gitPath: string) => boolean;
+  readonly close: () => void;
+}
+
+/** Only the pending read that still owns the viewer may publish its result. */
+function useGitDiffViewer(root: string | null, t: I18nTranslate): GitDiffViewerState {
+  const [diff, setDiff] = useState<GitDiffState | null>(null);
+  const pending = useRef<AbortController | null>(null);
+  const release = useCallback((): void => {
+    const previous = pending.current;
+    pending.current = null;
+    previous?.abort();
+  }, []);
+  const close = useCallback((): void => {
+    release();
+    setDiff(null);
+  }, [release]);
+
+  useLayoutEffect(() => {
+    close();
+    return release;
+  }, [root, close, release]);
+
+  const open = (path: string, gitPath: string): boolean => {
+    if (root === null) return false;
+    release();
+    const controller = new AbortController();
+    const correlationId = newClientCorrelationId();
+    pending.current = controller;
+    setDiff({ path, loading: true, response: null, error: null });
+
+    const settle = (response: GitRepositoryDiffResponse | null, error: string | null): void => {
+      if (pending.current !== controller) {
+        reportFilesScopeDecision(correlationId, { decision: "request-superseded" });
+        return;
+      }
+      pending.current = null;
+      setDiff({ path, loading: false, response, error });
+    };
+
+    void fetchGitDiff({ root, path: gitPath }, { correlationId, signal: controller.signal }).then(
+      (response) => settle(response, null),
+      (error: unknown) => settle(null, errorMessage(error, t)),
+    );
+    return true;
+  };
+
+  return { diff, open, close };
 }
 
 interface GitDirectoryAggregate {
@@ -683,12 +755,26 @@ function readSharedFilesTree(
   return request;
 }
 
+// The server ends a whole Git read after 60 s (GIT_HTTP_READ_DEADLINE_MS, #4795). Files gives up a
+// little later, so a read the server never answers leaves the shared slot and the next refresh
+// starts a fresh one instead of joining the stalled request.
+const FILES_GIT_STATUS_DEADLINE_MS = 75_000;
+
 function readSharedGitStatus(root: string): Promise<GitRepositoryStatusResponse> {
   const existing = gitStatusRequests.get(root);
   if (existing !== undefined) return existing;
-  const request = fetchGitStatus(root, { includeIgnored: true }).finally(() => {
-    gitStatusRequests.delete(root);
-  });
+  const deadline = new AbortController();
+  const timer = setTimeout(() => {
+    // Free the slot at once: a request that ignores the abort must not be joined again.
+    if (gitStatusRequests.get(root) === request) gitStatusRequests.delete(root);
+    deadline.abort(new DOMException("Git status read deadline", "TimeoutError"));
+  }, FILES_GIT_STATUS_DEADLINE_MS);
+  const request = fetchGitStatus(root, { includeIgnored: true, signal: deadline.signal }).finally(
+    () => {
+      clearTimeout(timer);
+      if (gitStatusRequests.get(root) === request) gitStatusRequests.delete(root);
+    },
+  );
   gitStatusRequests.set(root, request);
   return request;
 }
@@ -836,6 +922,15 @@ function emptyDirectory(state: DirectoryState | undefined): boolean {
   );
 }
 
+function filesReturnFocus(
+  tree: HTMLDivElement | null,
+  path: string | undefined,
+): HTMLElement | null {
+  if (tree === null || path === undefined) return tree;
+  const rows = tree.querySelectorAll<HTMLElement>('[role="treeitem"][data-path]');
+  return Array.from(rows).find((row) => row.dataset.path === path) ?? tree;
+}
+
 export function FilesWidget({
   root,
   resolvedRoot: hostResolvedRoot,
@@ -843,7 +938,7 @@ export function FilesWidget({
   openingRoot = false,
   activeFilePath,
   initialDirectoryPath,
-  openFilesDirectly = false,
+  openFilesDirectly,
   watchActive = true,
   onActiveFileChange,
   onRootChange,
@@ -864,6 +959,11 @@ export function FilesWidget({
   const [directoryRoot, setDirectoryRoot] = useState(apiRoot);
   const resolvedRoot = rootForCache(directoryRoot, apiRoot, resolvedRootValue);
   const effectiveRoot = fallbackString(resolvedRoot, apiRoot);
+  const focusTreeRef = useRef<HTMLDivElement | null>(null);
+  const focusTreeRoot = useRef(effectiveRoot);
+  useLayoutEffect(() => {
+    focusTreeRoot.current = effectiveRoot;
+  }, [effectiveRoot]);
   // Root bar draft: what the user is typing as the next folder to open. Synced to the resolved
   // (real) root whenever the widget loads a folder, so it always shows where we are.
   const [rootDraft, setRootDraft] = useState<string>("");
@@ -879,6 +979,13 @@ export function FilesWidget({
     hostResolvedRoot === apiRoot ? hostResolvedRoot : resolvedRootValue,
   );
   const currentDirectoryPath = navigation.path;
+  const visibleRootPath = displayPath(effectiveRoot, currentDirectoryPath);
+  const gitStatusTargetRoot = nonemptyRoot(visibleRootPath);
+  const {
+    diff: gitDiffState,
+    open: openGitDiff,
+    close: closeGitDiff,
+  } = useGitDiffViewer(gitStatusTargetRoot, t);
   const takeNavigationRead = navigation.takeRead;
   const selectNavigationRoot = navigation.selectRoot;
   const visitDirectory = navigation.visit;
@@ -927,7 +1034,6 @@ export function FilesWidget({
   });
   const gitStatusRootRef = useRef<string | null>(null);
   const [gitStatusRevision, setGitStatusRevision] = useState(0);
-  const [gitDiffState, setGitDiffState] = useState<GitDiffState | null>(null);
   // File-operation state (new file/folder, rename, delete). `pendingEntry` drives the single inline
   // input reused for all three create/rename flows; `menu` is the right-click context menu; `confirm`
   // gates a destructive delete. All three are mutually exclusive in practice.
@@ -1042,13 +1148,13 @@ export function FilesWidget({
 
   const resetVisibleFiles = useCallback((): void => {
     setSelectedPath(null);
-    setGitDiffState(null);
+    closeGitDiff();
     previousDirectoryRef.current = null;
     setExpanded(new Set([""]));
     setDirectories({});
     setDirectoryRenderLimits({});
     directoryAccessOrderRef.current = [];
-  }, []);
+  }, [closeGitDiff]);
 
   const observeRoot = useCallback(
     (requestRoot: string, resolved: string, correlationId: string): boolean => {
@@ -1217,10 +1323,6 @@ export function FilesWidget({
     setResolvedRootValue(null);
     void loadDirectory("");
   }, [apiRoot, hostResolvedRoot, loadDirectory, resetVisibleFiles]);
-
-  const visibleBaseRoot = effectiveRoot;
-  const visibleRootPath = displayPath(visibleBaseRoot, currentDirectoryPath);
-  const gitStatusTargetRoot = nonemptyRoot(visibleRootPath);
 
   useEffect(() => {
     if (gitStatusTargetRoot === null) {
@@ -1707,22 +1809,9 @@ export function FilesWidget({
     });
   };
 
-  const openDiff = useCallback(
-    (path: string): void => {
-      if (gitStatusTargetRoot === null) return;
-      const gitPath = gitPathFromTreePath(currentDirectoryPath, path);
-      setSelectedPath(null);
-      setGitDiffState({ path, loading: true, response: null, error: null });
-      void fetchGitDiff({ root: gitStatusTargetRoot, path: gitPath })
-        .then((response) => {
-          setGitDiffState({ path, loading: false, response, error: null });
-        })
-        .catch((error: unknown) => {
-          setGitDiffState({ path, loading: false, response: null, error: errorMessage(error, t) });
-        });
-    },
-    [currentDirectoryPath, gitStatusTargetRoot, t],
-  );
+  const openDiff = (path: string): void => {
+    if (openGitDiff(path, gitPathFromTreePath(currentDirectoryPath, path))) setSelectedPath(null);
+  };
 
   // Locate a loaded tree entry by its root-relative path, across every fetched directory level.
   const findEntry = useCallback(
@@ -1912,6 +2001,7 @@ export function FilesWidget({
 
   const openFileEntry = (entry: FilesTreeEntry): void => {
     if (!entry.readable) return;
+    closeGitDiff();
     const fileRoot = effectiveRoot;
     if (openFilesDirectly && onOpenFile !== undefined) {
       activeFileChangeRef.current?.(entry.path, fileRoot);
@@ -2338,7 +2428,13 @@ export function FilesWidget({
     const trailer = directoryTrailer(path, depth, state, entries, hiddenCount);
     return {
       notices,
-      rows: <>{visibleEntries.map((entry) => renderEntry(entry, depth))}</>,
+      // A relative path identifies a row only inside its canonical root. Replacing the root
+      // also retires its DOM controls, even when the new tree has rows at the same paths.
+      rows: (
+        <Fragment key={effectiveRoot}>
+          {visibleEntries.map((entry) => renderEntry(entry, depth))}
+        </Fragment>
+      ),
       trailer,
     };
   };
@@ -2366,6 +2462,14 @@ export function FilesWidget({
     );
   };
 
+  const returnViewerFocus =
+    (path: string): (() => HTMLElement | null) =>
+    () =>
+      filesReturnFocus(
+        focusTreeRef.current,
+        focusTreeRoot.current === effectiveRoot ? path : undefined,
+      );
+
   const renderGitDiffView = (state: GitDiffState): ReactNode => {
     const diff = state.response?.diff ?? "";
     return (
@@ -2374,10 +2478,8 @@ export function FilesWidget({
         icon={<DiffIcon size={16} />}
         meta={<span>{diffViewerMeta(state.path, t("filesWidget.diff.langLabel"))}</span>}
         closeLabel={t("filesWidget.diff.close")}
-        // The viewer hands the focus back to the button that opened it.
-        onClose={(): void => {
-          setGitDiffState(null);
-        }}
+        returnFocusFallback={returnViewerFocus(state.path)}
+        onClose={closeGitDiff}
         testId="files-diff-viewer"
       >
         {state.loading ? (
@@ -2432,16 +2534,16 @@ export function FilesWidget({
         variant="viewer"
         root={effectiveRoot}
         path={selectedPath}
-        // The file moves on to the Editor: the viewer steps aside and the Editor reports the file.
         onOpenInEditor={
-          onOpenFile === undefined
+          openFilesDirectly === true || onOpenFile === undefined
             ? undefined
-            : (root, path): void => {
-                setSelectedPath(null);
-                onOpenFile(root, path);
+            : (root, path): OpenEditorFileResult => {
+                const result = onOpenFile(root, path);
+                if (result.ok) setSelectedPath(null);
+                return result;
               }
         }
-        // The viewer hands the focus back to the file row that opened it.
+        returnFocusFallback={returnViewerFocus(selectedPath)}
         onClose={(): void => {
           setSelectedPath(null);
           activeFileChangeRef.current?.(null, effectiveRoot);
@@ -2562,6 +2664,7 @@ export function FilesWidget({
             (#2605). The keyboard host moves with the role: arrow traversal is a tree behaviour and
             every row it navigates is inside this element. */}
         <div
+          ref={focusTreeRef}
           role="tree"
           aria-label={t("filesWidget.tree.label")}
           aria-busy={directories[currentDirectoryPath ?? ""]?.loading === true}

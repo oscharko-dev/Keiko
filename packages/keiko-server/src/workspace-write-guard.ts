@@ -16,8 +16,13 @@
 // run's undo window and refuses every start of the selected Workbench until the write has settled.
 import { isNativeWorkspaceWriteRunning } from "./coding-runtime/nativeWriteGate.js";
 import { recordWriteGateBusy } from "./coding-runtime/opencodeRevert.js";
+import {
+  recordWorkspaceSelectionRefusal,
+  type WorkspaceSelectionBlock,
+} from "./coding-runtime/codingRuntimeOrchestrator.js";
+import { processServerLogSink } from "./process-log-sink.js";
 import type { UiHandlerDeps } from "./deps.js";
-import { TaskWorkspaceError } from "./task-workspace/errors.js";
+import { TaskWorkspaceError, WorkspaceRunHoldError } from "./task-workspace/errors.js";
 import { readLocalCheckoutBinding } from "./task-workspace/local-checkout.js";
 import type {
   LocalWorkspaceSelection,
@@ -37,8 +42,10 @@ import {
 
 type GuardView = Pick<
   UiHandlerDeps,
+  | "activityLog"
   | "codingRuntimeOrchestrator"
   | "workbenchCheckoutInUse"
+  | "workbenchWorkspaceHold"
   | "workbenchWorkspaceInUse"
   | "workspaceLifecycle"
   | "workspaceProvisioning"
@@ -101,12 +108,14 @@ function checkoutSwitchInFlight(correlationId: string | undefined): TaskWorkspac
 }
 
 /** Prove and hold the Local target before the selecting lane can finalize its own staged Undo. */
-export function reserveLocalWorkspaceSelection(
+export async function reserveLocalWorkspaceSelection(
   deps: GuardView,
   selection: LocalWorkspaceSelection,
   correlationId: string | undefined,
   workspaceId?: string,
-): () => void {
+): Promise<() => void> {
+  // The only wait: every check below runs after it, so none can go stale before the hold.
+  await deps.workspaceLifecycle?.prepareLocalSelection?.(selection.root);
   const block = deps.codingRuntimeOrchestrator?.workspaceSelectionBlock();
   const ownUndo =
     block?.cause === "runtime-slot-held" && block.undoWindowOpen === true ? block.runId : undefined;
@@ -117,6 +126,39 @@ export function reserveLocalWorkspaceSelection(
   return release;
 }
 
+function refuseWorkspaceTransition(
+  deps: GuardView,
+  workspaceId: string,
+  correlationId: string | undefined,
+): void {
+  const workspace = deps.workspaceProvisioning?.getInstance(workspaceId);
+  if (deps.workbenchWorkspaceHold !== undefined) {
+    const block = deps.workbenchWorkspaceHold(workspaceId, workspace?.managedWorktreePath);
+    if (block !== undefined) throw loggedWorkspaceRunHold(deps, block, correlationId);
+    return;
+  }
+  const byId = deps.workbenchWorkspaceInUse?.((instance) => instance.workspaceId === workspaceId);
+  if (
+    byId === true ||
+    (workspace !== undefined &&
+      deps.workbenchCheckoutInUse?.(workspace.managedWorktreePath) === true)
+  )
+    throw new WorkspaceRunHoldError("runtime-slot-held");
+}
+
+function loggedWorkspaceRunHold(
+  deps: GuardView,
+  block: WorkspaceSelectionBlock,
+  correlationId: string | undefined,
+): WorkspaceRunHoldError {
+  recordWorkspaceSelectionRefusal(deps.activityLog ?? processServerLogSink(), block, correlationId);
+  return new WorkspaceRunHoldError(
+    block.undoWindowOpen === true || block.undoWindowClosing === true
+      ? "retained-undo"
+      : block.cause,
+  );
+}
+
 /** The one guard of a Workbench's workspace writes; it throws to refuse the write. */
 export function checkWorkspaceWrite(
   deps: GuardView,
@@ -124,17 +166,7 @@ export function checkWorkspaceWrite(
   correlationId: string | undefined,
 ): void {
   if (write.kind === "workspace-transition") {
-    const workspace = deps.workspaceProvisioning?.getInstance(write.workspaceId);
-    const holdsWorkspace = deps.workbenchWorkspaceInUse?.(
-      (instance) => instance.workspaceId === write.workspaceId,
-    );
-    if (
-      holdsWorkspace === true ||
-      (workspace !== undefined &&
-        deps.workbenchCheckoutInUse?.(workspace.managedWorktreePath) === true)
-    ) {
-      throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
-    }
+    refuseWorkspaceTransition(deps, write.workspaceId, correlationId);
     return;
   }
   refuseWhileSelectedWorkbenchRuns(deps, correlationId);

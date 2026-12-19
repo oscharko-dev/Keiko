@@ -166,6 +166,17 @@ describe("attachCitationsToAnswer", () => {
     expect(result.weakOverlapCount).toBe(1);
   });
 
+  it.each([
+    "Vitamin lowers pressure [1]",
+    "Vitamin lowers pressure [1].",
+    "Vitamin lowers pressure. [1]",
+  ])("reads the last word of a claim without the full stop: %s", (answer) => {
+    const result = attachCitationsToAnswer(answer, [reference("ch-a")], {
+      excerptForReference: () => "Vitamin supplements act on pressure.",
+    });
+    expect(result.weakOverlapCount).toBe(0);
+  });
+
   it("does not flag a marker whose claim overlaps the excerpt", () => {
     const refs = [reference("ch-a")];
     const result = attachCitationsToAnswer(

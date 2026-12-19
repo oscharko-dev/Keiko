@@ -4,7 +4,7 @@
 // exercise the one-place journey of #4214 (find, correct, delete) in the same DOM event model used
 // by the component tests.
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
@@ -12,8 +12,10 @@ import type { MemoryId, MemoryRecord } from "@oscharko-dev/keiko-contracts";
 import { MemoriaVivaWindow } from "./components/MemoriaVivaWindow";
 import { MemoryListContent } from "./components/MemoryList";
 import { EditMemoryDialog } from "./components/EditMemoryDialog";
+import { MemoryDetail } from "./components/MemoryDetail";
 import { MemoryActions } from "./components/MemoryActions";
 import type { MemoryListResponse } from "@/lib/memory-api";
+import { ApiError } from "@/lib/api-shared-primitives";
 import { resetClientDiagnosticWriter } from "@/lib/client-diagnostics";
 
 vi.mock("next/link", () => ({
@@ -63,7 +65,55 @@ describe("MemoriaViva browser-tier flows", () => {
   afterEach(() => {
     resetClientDiagnosticWriter();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
+
+  it.each(["immediate", "after Retry"] as const)(
+    "offers a way back after an unchanged correction refusal is confirmed %s",
+    async (confirmation) => {
+      const user = userEvent.setup();
+      const record = makeMemory({
+        validity: { validFrom: 1_700_000_000_000, validUntil: 1_700_000_000_001 },
+      });
+      const read = vi.fn().mockResolvedValueOnce({ memory: record });
+      if (confirmation === "after Retry")
+        read.mockRejectedValueOnce(new ApiError("UNAVAILABLE", "read failed", 503));
+      read.mockResolvedValue({ memory: record });
+      const write = vi.fn(() =>
+        Promise.resolve(
+          Response.json(
+            { error: { code: "CONFLICT", message: "memory cannot be edited" } },
+            { status: 409 },
+          ),
+        ),
+      );
+      vi.stubGlobal("fetch", (path: string, init?: RequestInit): Promise<Response> => {
+        if (path === `/api/memory/${record.id}/correct` && init?.method === "POST") return write();
+        return Promise.resolve(Response.json({}, { status: 404 }));
+      });
+      render(<MemoryDetail id={record.id} fetchMemoryImpl={read} />);
+
+      const trigger = await screen.findByRole("button", { name: "Correct this memory" });
+      await user.click(trigger);
+      const dialog = within(screen.getByRole("dialog", { name: "Correct memory" }));
+      const body = dialog.getByRole("textbox", { name: "What Keiko knows" });
+      await user.clear(body);
+      await user.type(body, "My pending correction");
+      await user.click(dialog.getByRole("button", { name: "Save" }));
+      if (confirmation === "after Retry")
+        await user.click(await dialog.findByRole("button", { name: "Retry" }));
+
+      const back = await dialog.findByRole("button", { name: "Return to memory" });
+      expect(body).toHaveValue("");
+      expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(dialog.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+      expect(read).toHaveBeenCalledTimes(confirmation === "after Retry" ? 3 : 2);
+      expect(write).toHaveBeenCalledOnce();
+      await user.click(back);
+      expect(screen.queryByRole("dialog", { name: "Correct memory" })).not.toBeInTheDocument();
+      await waitFor(() => expect(trigger).toHaveFocus());
+    },
+  );
 
   it("covers search and empty-state behavior on the MemoriaViva route", async () => {
     const user = userEvent.setup();

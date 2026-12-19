@@ -4,6 +4,7 @@
  * Never logs response bodies.
  */
 
+import { codingAppSessionPairingSettled } from "./coding-app-session-client";
 import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import type { GitSyncExecuteRequest } from "@oscharko-dev/keiko-contracts/runtime/git-sync";
 import { reinspectSessionAfterMutationRefusal } from "./bff-session-reinspection";
@@ -201,8 +202,6 @@ import {
   type ConversationAttachmentUploadRequestWire,
   type AttachmentTextRequestWire,
   type AttachmentTextResponseWire,
-  type HelpAnswerRequestWire,
-  type HelpAnswerResponseWire,
   type ConversationAttachmentUploadResponseWire,
   type DesktopChatStreamDoneEvent,
   type DesktopChatStreamErrorEvent,
@@ -269,6 +268,14 @@ function validateBffResponse<T>(
 // long-running mutations (git operations, index builds) are legitimate — and a
 // caller-supplied signal is COMBINED with the deadline, never replaced by it.
 const DEFAULT_READ_TIMEOUT_MS = 15_000;
+// The server owns the limit of a Git read: it ends a whole Git read after 60 s, however many Git
+// commands it runs (#4795). This bound only covers a server that never answers, so it lies far
+// above anything the server still lets finish.
+const GIT_READ_TIMEOUT_MS = 600_000;
+
+function defaultReadTimeoutMs(path: string): number {
+  return path.startsWith("/api/git/") ? GIT_READ_TIMEOUT_MS : DEFAULT_READ_TIMEOUT_MS;
+}
 
 // `AbortSignal.any` is the newest API this file would otherwise require: Chrome/Edge 116,
 // Firefox 124, Safari 17.4 — well above the browsers Keiko declares support for. Rather than raise
@@ -350,7 +357,7 @@ async function fetchJson<T>(
     path,
     {
       ...init,
-      signal: withReadDeadline(init, isStateChanging, readTimeoutMs),
+      signal: withReadDeadline(init, isStateChanging, readTimeoutMs ?? defaultReadTimeoutMs(path)),
       headers: fetchJsonHeaders(init, isStateChanging, correlationId),
     },
     { joinable: mayJoinInflightRead({ shareInflight, correlationId, signal: init?.signal }) },
@@ -1434,6 +1441,23 @@ export async function fetchChatMessages(
   );
 }
 
+/** Reads one historic reply in its original Chat and project, independent of the history page. */
+export async function fetchChatHandoffMessage(
+  source: {
+    readonly chatId: string;
+    readonly projectPath: string;
+    readonly messageId: string;
+    readonly turnUserMessageId?: string;
+  },
+  signal: AbortSignal,
+): Promise<MessagesResponse> {
+  await codingAppSessionPairingSettled();
+  const { chatId, projectPath, messageId, turnUserMessageId } = source;
+  const query = new URLSearchParams({ chatId, projectPath, messageId });
+  if (turnUserMessageId !== undefined) query.set("turnUserMessageId", turnUserMessageId);
+  return fetchJson(`/api/chats/messages?${query.toString()}`, { cache: "no-store", signal });
+}
+
 export interface CreateMessageInput {
   chatId: string;
   projectPath: string;
@@ -1583,18 +1607,6 @@ export async function readAttachmentText(
     method: "POST",
     body: JSON.stringify(input),
     ...(signal === undefined ? {} : { signal }),
-  });
-}
-
-/** Answers a question about one help guide from that guide alone; nothing of it is stored (#4654). */
-export async function askHelpQuestion(
-  input: HelpAnswerRequestWire,
-  signal: AbortSignal,
-): Promise<HelpAnswerResponseWire> {
-  return fetchJson("/api/desktop/help/answer", {
-    method: "POST",
-    body: JSON.stringify(input),
-    signal,
   });
 }
 
@@ -2111,13 +2123,16 @@ export async function fetchGitRemotes(root: string): Promise<GitRemotesResponse>
   return api.fetchGitRemotes(fetchJson, root);
 }
 
-export async function fetchGitDiff(input: {
-  readonly root: string;
-  readonly path?: string;
-  readonly scope?: GitDiffScope;
-}): Promise<GitRepositoryDiffResponse> {
-  const api = await loadGitWorkbenchApi("git-read");
-  return api.fetchGitDiff(fetchJson, input);
+export async function fetchGitDiff(
+  input: {
+    readonly root: string;
+    readonly path?: string;
+    readonly scope?: GitDiffScope;
+  },
+  options?: GitReadRequestOptions,
+): Promise<GitRepositoryDiffResponse> {
+  const api = await loadGitWorkbenchApi("git-read", options?.correlationId);
+  return api.fetchGitDiff(fetchJson, input, options);
 }
 
 // Issue #1199 — governed editor completion gateway. Posts the overlay buffer + cursor to the BFF,

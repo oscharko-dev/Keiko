@@ -187,7 +187,7 @@ function mergeScope(
   }
 }
 
-function admittedScopes(
+export function admittedKnowledgeDocumentScopes(
   store: KnowledgeStore,
   queries: readonly RequirementScopeQuery[],
 ): {
@@ -222,7 +222,9 @@ export function knowledgeScopesAvailable(
   store: KnowledgeStore,
   queries: readonly RequirementScopeQuery[],
 ): boolean {
-  return queries.length > 0 && admittedScopes(store, queries).refusals.length === 0;
+  return (
+    queries.length > 0 && admittedKnowledgeDocumentScopes(store, queries).refusals.length === 0
+  );
 }
 
 export const KNOWLEDGE_DOCUMENT_INVENTORY_MAX = 10_000;
@@ -240,7 +242,7 @@ export function admittedKnowledgeDocumentInventory(
   readonly totalCount: number;
   readonly omittedCount: number;
 } {
-  const admitted = admittedScopes(store, queries);
+  const admitted = admittedKnowledgeDocumentScopes(store, queries);
   const documents: QualityIntelligenceHandoff.ScopeDocumentInventoryEntry[] = [];
   let totalCount = 0;
   for (const scope of admitted.scopes) {

@@ -10,6 +10,7 @@ import { createNodeGitWorktreeAdapter } from "@oscharko-dev/keiko-tools/internal
 import { runMigrations } from "../store/schema.js";
 import { buildActiveWorkspacePointerStoreOverDatabase } from "../task-workspace/active-store.js";
 import { createWorkspaceLifecycleService } from "../task-workspace/lifecycle.js";
+import { canonicalManagedRootPath } from "../task-workspace/managed-root.js";
 import { createWorkspaceMutexRegistry } from "../task-workspace/mutex.js";
 import { createWorkspaceProvisioningService } from "../task-workspace/provisioning.js";
 import { reconcileSingleInstance } from "../task-workspace/reconciliation.js";
@@ -23,6 +24,8 @@ type FunctionalReconciliationDeps = Parameters<typeof reconcileSingleInstance>[0
 /** The task-workspace owners a functional pipeline provisions its managed worktree through. */
 export interface FunctionalTaskWorkspaceOwners {
   readonly db: DatabaseSync;
+  /** The managed root in the native canonical spelling, the only one production persists. */
+  readonly managedRoot: string;
   readonly instances: ReturnType<typeof buildWorkspaceInstanceStoreOverDatabase>;
   readonly activePointerStore: ReturnType<typeof buildActiveWorkspacePointerStoreOverDatabase>;
   readonly provisioning: ReturnType<typeof createWorkspaceProvisioningService>;
@@ -30,11 +33,16 @@ export interface FunctionalTaskWorkspaceOwners {
   readonly reconciliation: FunctionalReconciliationDeps;
 }
 
-/** The production task-workspace owners over an in-memory database and the real Git adapter. */
+/**
+ * The production task-workspace owners over an in-memory database and the real Git adapter. The
+ * managed root is canonicalised here, as the server composition does: on Windows a temporary
+ * directory can be an 8.3 short path, and a Start refuses a worktree persisted under it.
+ */
 export function createFunctionalTaskWorkspaceOwners(
-  managedRoot: string,
+  requestedManagedRoot: string,
   evidenceStore: EvidenceStore,
 ): FunctionalTaskWorkspaceOwners {
+  const managedRoot = canonicalManagedRootPath(requestedManagedRoot);
   const db = new DatabaseSync(":memory:");
   runMigrations(db);
   const instances = buildWorkspaceInstanceStoreOverDatabase(db);
@@ -67,7 +75,15 @@ export function createFunctionalTaskWorkspaceOwners(
     createAdapter,
     newId: (): string => "functional-reconcile-id",
   };
-  return { db, instances, activePointerStore, provisioning, lifecycle, reconciliation };
+  return {
+    db,
+    managedRoot,
+    instances,
+    activePointerStore,
+    provisioning,
+    lifecycle,
+    reconciliation,
+  };
 }
 
 /**

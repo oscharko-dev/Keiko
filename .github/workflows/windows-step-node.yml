@@ -113,8 +113,8 @@ jobs:
   # A separate job so a failing proof reruns without rebuilding Node.js (about an hour).
   verify:
     needs: build
-    runs-on: windows-latest
-    timeout-minutes: 30
+    runs-on: windows-2025
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -152,6 +152,9 @@ jobs:
           '@ | Set-Content -Path step-node-out\canary.cjs
           & step-node-out\node.exe step-node-out\canary.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Install the pinned Windows runtime toolchain
+        shell: pwsh
+        run: pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1
       - name: Build the runtime supervisor as the release does
         run: |
           New-Item -ItemType Directory -Force -Path relay-out | Out-Null

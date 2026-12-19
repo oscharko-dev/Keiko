@@ -1,7 +1,38 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import { parse, stringify } from "yaml";
+import {
+  fixtureLine,
+  fixtureProcess,
+  segmentIdentity,
+  writeFixtureSegment,
+} from "../../tests/support/activity-log-segments.ts";
+import { admitNpmRuntime } from "../testing/qualify-coding-workbench-customer-shape.mjs";
+import { CUSTOMER_SHAPE_MODEL } from "../lib/customer-shape-litellm-twin.mjs";
+import { EXPECTED_NODE_BASELINE } from "../check-runtime-toolchain.mjs";
+import {
+  activityLogLines,
+  assertCustomerShapeModelActivation,
+  assertNpmReleaseReceipts,
+  assertNpmRuntimeAdmission,
+  assertNpmRuntimeReadiness,
+  assertNpmRuntimeRunStart,
+  npmRuntimeCandidateIdentity,
+  npmRuntimeInstalledPath,
+  npmWorkspaceSelectionPost,
+  NPM_WORKSPACE_SELECTION_ERROR_CODES,
+  qualifiedNpmArtifactSet,
+  withNpmRuntimeFailureEvidence,
+} from "../lib/customer-shape-evidence.mjs";
+import { CODING_RUNTIME_RELEASES_FILE, reviewedRelease } from "../lib/coding-runtime-releases.mjs";
+import {
+  platformRuntimePackageName,
+  platformRuntimePackages,
+  requiredPlatformRuntimePackageNames,
+} from "../release-workspace-policy.mjs";
 
 const workflowPath = resolve(
   import.meta.dirname,
@@ -30,6 +61,1361 @@ const qualifierPath = resolve(
   "qualify-coding-workbench-customer-shape.mjs",
 );
 const qualifier = readFileSync(qualifierPath, "utf8");
+
+const register = JSON.parse(readFileSync(CODING_RUNTIME_RELEASES_FILE, "utf8"));
+const product = { name: "@oscharko-dev/keiko", version: "1.5.15" };
+const productIntegrity = "sha512-test-package";
+
+function npmRuntimeFixture(entry) {
+  const { name, target, integrity, opencodeVersion } = entry;
+  const version = "1.1.11";
+  const pin = { [name]: version };
+  const runtimePath = `node_modules/${name}`;
+  const productPath = `node_modules/${product.name}`;
+  const packageName = name.split("/").at(-1);
+  const record = {
+    version,
+    integrity,
+    resolved: `https://registry.npmjs.org/${name}/-/${packageName}-${version}.tgz`,
+  };
+  return {
+    target,
+    manifest: { optionalDependencies: pin },
+    lockfile: {
+      packages: {
+        "": { optionalDependencies: pin },
+        [runtimePath]: record,
+      },
+    },
+    installed: {
+      packages: {
+        [productPath]: { ...product, integrity: productIntegrity, optionalDependencies: pin },
+        [runtimePath]: { ...record },
+      },
+    },
+    runtimePath,
+    productPath,
+    runtime: { name, version, integrity, opencodeVersion },
+    register,
+  };
+}
+
+function artifactForRun(run, id, name) {
+  return {
+    id,
+    name,
+    size_in_bytes: 100,
+    expired: false,
+    digest: `sha256:${"f".repeat(64)}`,
+    workflow_run: {
+      id: run.id,
+      head_sha: run.head_sha,
+      head_branch: run.head_branch,
+      repository_id: run.repository.id,
+      head_repository_id: run.repository.id,
+    },
+  };
+}
+
+function nativeArtifactFixture() {
+  const run = {
+    id: 101,
+    run_attempt: 1,
+    head_sha: "a".repeat(40),
+    head_branch: "v1.5.15",
+    repository: { id: 7 },
+  };
+  const names = ["macos-arm64", "macos-x64", "windows-x64"];
+  const jobs = [
+    "Authorize the publish of this tag",
+    "Stage the single root npm tarball",
+    "Qualify staged Coding Workbench on customer shape",
+    "Prove the macOS native boundary / macOS native boundary from the model's shell",
+    ...names.map(
+      (name) =>
+        `Qualify the selected npm runtimes on their native targets / Qualify fresh npm runtime admission on ${name}`,
+    ),
+  ].map((name) => ({
+    name,
+    run_id: run.id,
+    run_attempt: 1,
+    head_sha: run.head_sha,
+    status: "completed",
+    conclusion: "success",
+  }));
+  const stage = artifactForRun(run, 60, "npm-root-release-1");
+  const receipts = names.map((name, index) =>
+    artifactForRun(run, 61 + index, `npm-runtime-release-60-1-${name}`),
+  );
+  return { run, jobs, stage, receipts };
+}
+
+const ADMISSION_TIMESTAMP = Date.parse("2026-12-16T03:05:31Z");
+const ADMISSION_RUN_ID = "run-qualification-fixture";
+const ADMISSION_TARGET = "macos-arm64";
+
+function writeNativeAdmissionLog(stateDir) {
+  const process = fixtureProcess(4242, "aabbccdd");
+  const activation = fixtureLine(process, ADMISSION_TIMESTAMP, {
+    op: "coding-runtime.dev-lane.activated",
+    correlationId: "discovery-qualification-fixture",
+    fields: {
+      lane: "npm-runtime-package",
+      target: ADMISSION_TARGET,
+      evidenceClass: "functional-not-platform-qualified",
+    },
+  });
+  const settlement = fixtureLine(process, ADMISSION_TIMESTAMP + 1, {
+    op: "coding-runtime.run.settled",
+    correlationId: ADMISSION_RUN_ID,
+    fields: {
+      runId: ADMISSION_RUN_ID,
+      state: "succeeded",
+      revision: 5,
+      requestedMode: "supervised-coding",
+      terminal: true,
+      runtimeSource: "keiko-sidecar",
+      modelSource: "keiko-model-gateway",
+    },
+  });
+  writeFixtureSegment(stateDir, segmentIdentity(process, ADMISSION_TIMESTAMP, 1), [
+    activation,
+    settlement,
+  ]);
+}
+
+function failureOutputFixture() {
+  const root = mkdtempSync(join(tmpdir(), "keiko-npm-runtime-failure-test-"));
+  const stateDir = join(root, "transient-state");
+  const logs = join(stateDir, "logs");
+  mkdirSync(logs, { recursive: true });
+  return {
+    root,
+    stateDir,
+    log: join(logs, "activity-20261212T194412527Z-8259-1ecb712c-000001.active.jsonl"),
+    receiptPath: join(root, "npm-runtime-receipt.json"),
+    diagnosticPath: join(root, "npm-runtime-failure.json"),
+    target: "windows-x64",
+    report: vi.fn(),
+  };
+}
+
+describe("customer-shaped live model activation", () => {
+  const modelId = "fixture-model";
+  const chat = { name: "chat", status: "passed" };
+
+  it.each([
+    ["ready", [chat]],
+    ["partial", [chat, { name: "streaming", status: "failed" }]],
+  ])("accepts a matching %s report with its passed chat probe", async (overallStatus, probes) => {
+    await expect(
+      assertCustomerShapeModelActivation(200, modelId, () => ({ modelId, overallStatus, probes })),
+    ).resolves.toBeUndefined();
+  });
+
+  it.each([
+    { modelId, overallStatus: "failed", probes: [{ name: "chat", status: "failed" }] },
+    { modelId, overallStatus: "partial", probes: [{ name: "chat", status: "skipped" }] },
+    { modelId, overallStatus: "ready", probes: [] },
+    { modelId, overallStatus: "ready", probes: [chat, chat] },
+    { modelId: "other-model", overallStatus: "ready", probes: [chat] },
+    undefined,
+  ])("refuses a success-status response without the exact live chat proof", async (report) => {
+    await expect(assertCustomerShapeModelActivation(200, modelId, () => report)).rejects.toThrow(
+      /^the synthetic model did not activate$/u,
+    );
+  });
+
+  it("keeps a failed fresh npm activation in its original phase and withholds report content", async () => {
+    const f = failureOutputFixture();
+    const privateText = "synthetic-private-model-activation";
+    const proceed = vi.fn();
+    try {
+      await expect(
+        withNpmRuntimeFailureEvidence(f, async (progress) => {
+          progress.stage = "model-activation";
+          await assertCustomerShapeModelActivation(200, modelId, () => {
+            throw new Error(privateText);
+          });
+          progress.stage = "run-start";
+          proceed();
+        }),
+      ).rejects.toThrow(/^the installed npm runtime did not qualify$/u);
+      expect(proceed).not.toHaveBeenCalled();
+      const evidence = readFileSync(f.diagnosticPath, "utf8");
+      expect(JSON.parse(evidence)).toMatchObject({
+        stage: "model-activation",
+        runState: "unobserved",
+      });
+      expect(evidence).not.toContain(privateText);
+      expect(JSON.stringify(f.report.mock.calls)).not.toContain(privateText);
+      expect(existsSync(f.receiptPath)).toBe(false);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+});
+
+const REGISTRY_TEST_CORRELATION = "synthetic-registry-start-request";
+const REGISTRY_TEST_VERSION = "2.5.1";
+const REGISTRY_TEST_RUN = "synthetic-registry-run";
+
+function registrySnapshot(state, extra = {}) {
+  return {
+    schemaVersion: "1",
+    state,
+    revision: 1,
+    updatedAt: "2026-12-16T15:00:00.000Z",
+    ...extra,
+  };
+}
+
+function writeRegistryFailureActivity(f) {
+  const process = fixtureProcess(4242, "aabbccdd");
+  const log = (correlationId, reason) =>
+    fixtureLine(process, ADMISSION_TIMESTAMP, {
+      op: "coding-runtime.workbench-slot.refused",
+      level: "warn",
+      correlationId,
+      fields: { reason },
+    });
+  writeFixtureSegment(f.stateDir, segmentIdentity(process, ADMISSION_TIMESTAMP, 1), [
+    log(REGISTRY_TEST_CORRELATION, "not-open"),
+    log("synthetic-unrelated-start-request", "run-owner-closed"),
+  ]);
+}
+
+function replyRegistryStart(response, start) {
+  if (start === undefined) {
+    response.destroy();
+    return;
+  }
+  response.writeHead(start.status, {
+    "Content-Type": "application/json",
+    "X-Keiko-Correlation-Id": REGISTRY_TEST_CORRELATION,
+    ...(start.interrupt ? { "Content-Length": "1024", Connection: "close" } : {}),
+  });
+  if (start.interrupt) {
+    response.flushHeaders();
+    response.end('{"message":"synthetic-private-partial');
+  } else {
+    response.end(JSON.stringify(start.body));
+  }
+}
+
+async function startRegistryFixture(start, selection = {}) {
+  const requests = [];
+  const server = createServer((request, response) => {
+    requests.push(request.url);
+    request.resume();
+    if (Object.hasOwn(selection, request.url)) {
+      replyRegistryStart(response, selection[request.url]);
+      return;
+    }
+    switch (request.url) {
+      case "/api/coding-workbench/app-session/pair":
+        response.setHeader("Set-Cookie", "keiko_coding_app_session=synthetic-test");
+        response.end("{}");
+        return;
+      case "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding":
+        response.end(
+          JSON.stringify({
+            runtimeAvailable: true,
+            runtimeEvidenceClass: "functional-not-platform-qualified",
+            runtimeVersion: {
+              origin: "npm-runtime-package",
+              opencode: REGISTRY_TEST_VERSION,
+              pinned: REGISTRY_TEST_VERSION,
+            },
+          }),
+        );
+        return;
+      case "/api/gateway/readiness":
+        response.end(
+          JSON.stringify({
+            modelId: CUSTOMER_SHAPE_MODEL,
+            overallStatus: "ready",
+            probes: [{ name: "chat", status: "passed" }],
+          }),
+        );
+        return;
+      case "/api/projects":
+      case "/api/task-workspaces/local":
+        response.end("{}");
+        return;
+      case "/api/coding-workbench/runtime/runs":
+        replyRegistryStart(response, start);
+        return;
+      case `/api/coding-workbench/runtime/runs/${REGISTRY_TEST_RUN}`:
+        response.end(JSON.stringify(start.body));
+        return;
+      default:
+        response.writeHead(404);
+        response.end(JSON.stringify({ state: "failed" }));
+    }
+  });
+  await new Promise((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+  return {
+    port: server.address().port,
+    requests,
+    close: () => new Promise((resolveClose) => server.close(resolveClose)),
+  };
+}
+
+describe("fresh npm runtime Start evidence", () => {
+  it.each([
+    ["no response", undefined, { kind: "no-response" }],
+    [
+      "interrupted success body",
+      { status: 200, interrupt: true },
+      { kind: "invalid-snapshot", status: 200 },
+    ],
+    [
+      "interrupted refusal body",
+      { status: 409, interrupt: true },
+      { kind: "http-rejection", status: 409 },
+    ],
+    [
+      "missing run identity",
+      { status: 200, body: registrySnapshot("running") },
+      { kind: "invalid-snapshot", status: 200 },
+    ],
+    [
+      "unsafe run identity",
+      { status: 200, body: registrySnapshot("running", { runId: "../private" }) },
+      { kind: "invalid-snapshot", status: 200 },
+    ],
+    [
+      "expired session",
+      { status: 401, body: { error: { code: "BROWSER_SESSION_REQUIRED" } } },
+      { kind: "http-rejection", status: 401, code: "BROWSER_SESSION_REQUIRED" },
+    ],
+    [
+      "unavailable slot",
+      { status: 409, body: { error: { code: "WORKBENCH_SLOT_UNAVAILABLE" } } },
+      { kind: "http-rejection", status: 409, code: "WORKBENCH_SLOT_UNAVAILABLE" },
+    ],
+  ])("retains exactly the closed outcome for %s", async (_label, start, runStartFailure) => {
+    const f = failureOutputFixture();
+    const fixture = await startRegistryFixture(start);
+    try {
+      mkdirSync(join(f.root, ".git"));
+      writeRegistryFailureActivity(f);
+      await expect(
+        withNpmRuntimeFailureEvidence(f, (progress) =>
+          admitNpmRuntime(
+            fixture.port,
+            "a".repeat(32),
+            f.root,
+            { opencodeVersion: REGISTRY_TEST_VERSION },
+            progress,
+          ),
+        ),
+      ).rejects.toThrow(/^the installed npm runtime did not qualify$/u);
+      expect(fixture.requests.at(-1)).toBe("/api/coding-workbench/runtime/runs");
+      const output = readFileSync(f.diagnosticPath, "utf8");
+      expect(output).not.toContain(REGISTRY_TEST_CORRELATION);
+      expect(output).not.toContain("../private");
+      expect(output).not.toContain("synthetic-private-partial");
+      expect(JSON.parse(output)).toMatchObject({
+        stage: "run-start",
+        runStartFailure,
+        timeline:
+          start === undefined
+            ? []
+            : [{ op: "coding-runtime.workbench-slot.refused", reason: "not-open" }],
+      });
+      expect(output).not.toContain("run-owner-closed");
+    } finally {
+      await fixture.close();
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["succeeded", "failed"])(
+    "keeps a valid %s snapshot in admitted run observation",
+    async (state) => {
+      const f = failureOutputFixture();
+      const snapshot = registrySnapshot(state, { runId: REGISTRY_TEST_RUN });
+      const fixture = await startRegistryFixture({ status: 200, body: snapshot });
+      const progress = {};
+      try {
+        mkdirSync(join(f.root, ".git"));
+        const admission = admitNpmRuntime(
+          fixture.port,
+          "a".repeat(32),
+          f.root,
+          { opencodeVersion: REGISTRY_TEST_VERSION },
+          progress,
+        );
+        if (state === "succeeded") await expect(admission).resolves.toBe(REGISTRY_TEST_RUN);
+        else await expect(admission).rejects.toThrow(/^the installed runtime did not succeed$/u);
+        expect(progress).toEqual({ stage: "run-observation", runId: REGISTRY_TEST_RUN, snapshot });
+        expect(fixture.requests.at(-1)).toBe(
+          `/api/coding-workbench/runtime/runs/${REGISTRY_TEST_RUN}`,
+        );
+      } finally {
+        await fixture.close();
+        rmSync(f.root, { recursive: true, force: true });
+      }
+    },
+  );
+});
+
+describe("fresh npm workspace selection evidence", () => {
+  const refusal = (status, code) => ({
+    status,
+    body: { error: { code, message: "synthetic-private-partial" } },
+  });
+
+  function writeSelectionActivity(f) {
+    const process = fixtureProcess(4243, "aabbccde");
+    const log = (correlationId, failureKind) =>
+      fixtureLine(process, ADMISSION_TIMESTAMP, {
+        op: "task-workspace.lifecycle",
+        level: "warn",
+        correlationId,
+        fields: { operation: "activate", outcome: "retry-required", failureKind },
+      });
+    writeFixtureSegment(f.stateDir, segmentIdentity(process, ADMISSION_TIMESTAMP, 1), [
+      log(REGISTRY_TEST_CORRELATION, "IDENTITY_PROOF_FAILED"),
+      log("synthetic-unrelated-selection", "LOCK_CONTENTION"),
+    ]);
+  }
+
+  it.each([
+    [
+      "registration",
+      true,
+      { "/api/projects": refusal(403, "FORBIDDEN_CSRF") },
+      {
+        operation: "project-registration",
+        kind: "http-rejection",
+        status: 403,
+        code: "FORBIDDEN_CSRF",
+      },
+    ],
+    [
+      "Local selection",
+      true,
+      { "/api/task-workspaces/local": refusal(503, "IDENTITY_PROOF_FAILED") },
+      {
+        operation: "local-selection",
+        kind: "http-rejection",
+        status: 503,
+        code: "IDENTITY_PROOF_FAILED",
+      },
+    ],
+    [
+      "Local selection with an unknown code",
+      true,
+      { "/api/task-workspaces/local": refusal(503, "synthetic-private-code") },
+      { operation: "local-selection", kind: "http-rejection", status: 503, code: "[redacted]" },
+    ],
+    [
+      "Local selection without an answer",
+      true,
+      { "/api/task-workspaces/local": undefined },
+      { operation: "local-selection", kind: "no-response" },
+    ],
+    [
+      "Folder reservation without a token",
+      false,
+      { "/api/task-workspaces/folder/attempt": { status: 201, body: {} } },
+      { operation: "folder-reservation", kind: "unexpected-answer", status: 201 },
+    ],
+    [
+      "Folder selection",
+      false,
+      {
+        "/api/task-workspaces/folder/attempt": {
+          status: 201,
+          body: { attemptToken: "t".repeat(43) },
+        },
+        "/api/task-workspaces/folder": refusal(503, "REPOSITORY_UNREACHABLE"),
+      },
+      {
+        operation: "folder-selection",
+        kind: "http-rejection",
+        status: 503,
+        code: "REPOSITORY_UNREACHABLE",
+      },
+    ],
+  ])("names the closed refusal of %s", async (_label, checkout, selection, failure) => {
+    const f = failureOutputFixture();
+    const fixture = await startRegistryFixture(undefined, selection);
+    try {
+      if (checkout) mkdirSync(join(f.root, ".git"));
+      writeSelectionActivity(f);
+      await expect(
+        withNpmRuntimeFailureEvidence(f, (progress) =>
+          admitNpmRuntime(
+            fixture.port,
+            "a".repeat(32),
+            f.root,
+            { opencodeVersion: REGISTRY_TEST_VERSION },
+            progress,
+          ),
+        ),
+      ).rejects.toThrow(/^the installed npm runtime did not qualify$/u);
+      const output = readFileSync(f.diagnosticPath, "utf8");
+      expect(JSON.parse(output)).toMatchObject({
+        stage: "workspace-selection",
+        workspaceSelectionFailure: failure,
+        timeline:
+          failure.kind === "no-response"
+            ? []
+            : [
+                {
+                  op: "task-workspace.lifecycle",
+                  operation: "activate",
+                  outcome: "retry-required",
+                  failureKind: "IDENTITY_PROOF_FAILED",
+                },
+              ],
+      });
+      expect(JSON.parse(output).workspaceSelectionFailure).toEqual(failure);
+      for (const privateText of [
+        REGISTRY_TEST_CORRELATION,
+        "synthetic-private",
+        "LOCK_CONTENTION",
+        f.root,
+      ])
+        expect(output).not.toContain(privateText);
+    } finally {
+      await fixture.close();
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps an unknown selection path out of the receipt", async () => {
+    const f = failureOutputFixture();
+    try {
+      writeSelectionActivity(f);
+      await expect(
+        withNpmRuntimeFailureEvidence(f, async (progress) => {
+          progress.stage = "workspace-selection";
+          const post = npmWorkspaceSelectionPost(progress, async () => ({
+            status: 503,
+            requestId: null,
+            readBody: () => refusal(503, "LOCK_CONTENTION").body,
+          }));
+          await post("/api/synthetic-private-path", {});
+          throw new Error("refused");
+        }),
+      ).rejects.toThrow(/^the installed npm runtime did not qualify$/u);
+      const output = readFileSync(f.diagnosticPath, "utf8");
+      expect(output).not.toContain("synthetic-private");
+      expect(JSON.parse(output)).toMatchObject({
+        workspaceSelectionFailure: { operation: "[redacted]", status: 503 },
+        timeline: [],
+      });
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it("knows every refusal code of the task-workspace routes", () => {
+    const source = readFileSync(
+      resolve(import.meta.dirname, "../../packages/keiko-server/src/task-workspace/errors.ts"),
+      "utf8",
+    );
+    const codes = [...source.matchAll(/^ {2}([A-Z_]+): \{ status: \d+/gmu)].map(([, code]) => code);
+    expect(codes.length).toBeGreaterThan(15);
+    expect(codes.filter((code) => !NPM_WORKSPACE_SELECTION_ERROR_CODES.has(code))).toEqual([]);
+  });
+});
+
+describe("npm runtime admission failure evidence", () => {
+  it.each([
+    ["CODING_RUNTIME_MODEL_UNAVAILABLE", "CODING_RUNTIME_MODEL_UNAVAILABLE"],
+    ["synthetic-private-refusal-code", "[redacted]"],
+  ])("keeps only closed pre-run npm rejection fields", async (received, projected) => {
+    const f = failureOutputFixture();
+    const privateText = "synthetic-private-start-body";
+    try {
+      await expect(
+        withNpmRuntimeFailureEvidence(f, async (progress) => {
+          progress.stage = "run-start";
+          await assertNpmRuntimeRunStart(
+            async () => ({
+              status: 409,
+              requestId: null,
+              readBody: () => ({
+                error: { code: received, message: privateText, correlationId: privateText },
+              }),
+            }),
+            (failure) => {
+              progress.runStartFailure = failure;
+            },
+          );
+        }),
+      ).rejects.toThrow(/^the installed npm runtime did not qualify$/u);
+      const evidence = readFileSync(f.diagnosticPath, "utf8");
+      expect(JSON.parse(evidence)).toMatchObject({
+        stage: "run-start",
+        runState: "unobserved",
+        runStartFailure: { kind: "http-rejection", status: 409, code: projected },
+      });
+      expect(evidence).not.toContain(privateText);
+      expect(evidence).not.toContain("synthetic-private-refusal-code");
+      expect(JSON.stringify(f.report.mock.calls)).not.toContain(privateText);
+      expect(existsSync(f.receiptPath)).toBe(false);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not record a valid admitted snapshot as a pre-Start failure", async () => {
+    const snapshot = registrySnapshot("running", { runId: REGISTRY_TEST_RUN });
+    const readBody = vi.fn(() => snapshot);
+    const record = vi.fn();
+
+    await expect(
+      assertNpmRuntimeRunStart(async () => ({ status: 200, requestId: null, readBody }), record),
+    ).resolves.toEqual(snapshot);
+    expect(readBody).toHaveBeenCalledOnce();
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it("captures already-failed start evidence before scratch cleanup without serializing bodies", async () => {
+    const f = failureOutputFixture();
+    const privateText = "synthetic-private-log-value";
+    const runId = "synthetic-native-run";
+    try {
+      const expected = [
+        {
+          op: "coding-runtime.readiness.failed",
+          phase: "gateway-challenge",
+          transportCode: "ECONNREFUSED",
+        },
+        {
+          op: "coding-runtime.workbench-activation",
+          outcome: "refused",
+          reason: "gateway-service-unqualified",
+        },
+        { op: "coding-runtime.run.settled", state: "failed", failureCode: "runtime-failed" },
+        { op: "runtime.confinement.failed", launchPhase: "[redacted]" },
+      ];
+      const process = fixtureProcess(8259, "1ecb712c");
+      const [readiness, ...otherEvents] = expected;
+      const readinessRecord = JSON.parse(
+        fixtureLine(process, ADMISSION_TIMESTAMP, {
+          op: readiness.op,
+          correlationId: runId,
+          fields: { phase: readiness.phase, transportCode: readiness.transportCode },
+        }),
+      );
+      const lines = [
+        { ...readinessRecord, extra: { phase: "endpoint", transportCode: privateText } },
+        ...otherEvents.map(({ op, ...fields }) => ({
+          ...fields,
+          op,
+          correlationId: runId,
+          instanceId: privateText,
+          message: privateText,
+          launchPhase: fields.launchPhase === undefined ? undefined : privateText,
+          path: privateText,
+        })),
+        { op: privateText, reason: privateText },
+      ];
+      writeFileSync(f.log, lines.map((line) => JSON.stringify(line)).join("\n"));
+      await expect(
+        withNpmRuntimeFailureEvidence(f, (progress) => {
+          progress.stage = "run-observation";
+          progress.runId = runId;
+          progress.snapshot = {
+            state: "failed",
+            failureCode: "runtime-failed",
+            message: privateText,
+          };
+          return Promise.reject(new Error(privateText));
+        }),
+      ).rejects.toThrow("the installed npm runtime did not qualify");
+      rmSync(f.stateDir, { recursive: true, force: true });
+      const json = readFileSync(f.diagnosticPath, "utf8");
+      expect(JSON.parse(json)).toMatchObject({
+        schemaVersion: 1,
+        target: "windows-x64",
+        status: "failed",
+        stage: "run-observation",
+        runState: "failed",
+        failureCode: "runtime-failed",
+        activityLog: "read",
+        timeline: expected,
+      });
+      expect(json).not.toContain(privateText);
+      expect(json).not.toContain(runId);
+      expect(f.report).toHaveBeenCalledOnce();
+      expect(f.report.mock.calls[0][0]).not.toContain(privateText);
+      expect(existsSync(f.receiptPath)).toBe(false);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it("retains the attested Windows root exit DWORD only for the failed run", async () => {
+    const f = failureOutputFixture();
+    const runId = "synthetic-failed-windows-run";
+    const op = "runtime.confinement.tree-reaped";
+    const rootExitCode = 0xe04b0002;
+    const privateText = "synthetic-private-exit-detail";
+    try {
+      const reaped = JSON.parse(
+        fixtureLine(fixtureProcess(8259, "1ecb712c"), ADMISSION_TIMESTAMP, {
+          op,
+          correlationId: runId,
+          fields: { backend: "windows-appcontainer", rootExitCode },
+        }),
+      );
+      const lines = [
+        { ...reaped, message: privateText, path: privateText },
+        { ...reaped, correlationId: "unrelated-runtime", rootExitCode: 0xe04b0001 },
+        { ...reaped, rootExitCode: 0x1_0000_0000 },
+        { ...reaped, rootExitCode: -1 },
+        { ...reaped, rootExitCode: String(rootExitCode) },
+        { ...reaped, backend: "unrecognized-runtime" },
+        { ...reaped, op: "runtime.confinement.failed", rootExitCode: 0xe04b0001 },
+      ];
+      writeFileSync(f.log, lines.map((line) => JSON.stringify(line)).join("\n"));
+
+      await expect(
+        withNpmRuntimeFailureEvidence(f, (progress) => {
+          progress.stage = "run-observation";
+          progress.runId = runId;
+          progress.snapshot = { state: "failed", failureCode: "runtime-failed" };
+          return Promise.reject(new Error(privateText));
+        }),
+      ).rejects.toThrow("the installed npm runtime did not qualify");
+
+      const json = readFileSync(f.diagnosticPath, "utf8");
+      expect(JSON.parse(json).timeline).toEqual([
+        { op, runRelated: true, rootExitCode },
+        { op, runRelated: false },
+        { op, runRelated: true },
+        { op, runRelated: true },
+        { op, runRelated: true },
+        { op, runRelated: true },
+        { op: "runtime.confinement.failed", runRelated: true },
+      ]);
+      expect(json).not.toContain(privateText);
+      expect(json).not.toContain(runId);
+      expect(existsSync(f.receiptPath)).toBe(false);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps closed startup diagnostics only on the failed runtime's exit record", async () => {
+    const f = failureOutputFixture();
+    const runId = "synthetic-failed-start";
+    const source = "coding-runtime-manager.exit";
+    const op = "server.diagnostic.failure";
+    const diagnosticOperation = "coding-runtime.exit";
+    const runtimeStartupFailure = "filesystem-access-denied";
+    const runtimeStartupPhase = "awaiting-sidecar-readiness";
+    const runtimeStartupErrno = "EACCES";
+    const privateText = "synthetic-unregistered-startup-field";
+    const runtimeStartupFsOperation = "mkdir";
+    const runtimeStartupPathRole = "run-state";
+    const event = {
+      op,
+      correlationId: runId,
+      source,
+      diagnosticOperation,
+      runtimeStartupFailure,
+      runtimeStartupPhase,
+      runtimeStartupErrno,
+      runtimeStartupFsOperation,
+      runtimeStartupPathRole,
+    };
+    const runtimeStartupPathDisposition = "outside-known-roots";
+    const unmatched = {
+      ...event,
+      runtimeStartupPathRole: undefined,
+      runtimeStartupPathDisposition,
+    };
+    try {
+      const lines = [
+        { ...event, message: privateText, path: privateText, runtimeStartupPathDisposition },
+        unmatched,
+        { ...unmatched, runtimeStartupPathDisposition: privateText },
+        { ...unmatched, correlationId: "another-start" },
+        {
+          ...event,
+          runtimeStartupPhase: privateText,
+          runtimeStartupErrno: privateText,
+          runtimeStartupFsOperation: privateText,
+          runtimeStartupPathRole: privateText,
+        },
+        { ...event, runtimeStartupFailure: privateText },
+        {
+          ...event,
+          runtimeStartupFailure: "filesystem-path-missing",
+          runtimeStartupErrno: "ENOENT",
+        },
+        { ...event, runtimeStartupFailure: "module-load-failed", runtimeStartupErrno: "EACCES" },
+        { ...event, source: "another-producer" },
+        { ...event, diagnosticOperation: "coding-runtime.handshake" },
+      ];
+      writeFileSync(f.log, lines.map((line) => JSON.stringify(line)).join("\n"));
+      await expect(
+        withNpmRuntimeFailureEvidence(f, (progress) => {
+          progress.stage = "run-observation";
+          progress.runId = runId;
+          progress.snapshot = { state: "failed", failureCode: "runtime-failed" };
+          return Promise.reject(new Error(privateText));
+        }),
+      ).rejects.toThrow("the installed npm runtime did not qualify");
+
+      const json = readFileSync(f.diagnosticPath, "utf8");
+      expect(JSON.parse(json).timeline).toEqual([
+        {
+          op,
+          diagnosticOperation,
+          runRelated: true,
+          runtimeStartupFailure,
+          runtimeStartupPhase,
+          runtimeStartupErrno,
+          runtimeStartupFsOperation,
+          runtimeStartupPathRole,
+        },
+        {
+          op,
+          diagnosticOperation,
+          runRelated: true,
+          runtimeStartupFailure,
+          runtimeStartupPhase,
+          runtimeStartupErrno,
+          runtimeStartupFsOperation,
+          runtimeStartupPathDisposition,
+        },
+        {
+          op,
+          diagnosticOperation,
+          runRelated: true,
+          runtimeStartupFailure,
+          runtimeStartupPhase,
+          runtimeStartupErrno,
+          runtimeStartupFsOperation,
+        },
+        { op, diagnosticOperation, runRelated: false },
+        {
+          op,
+          diagnosticOperation,
+          runRelated: true,
+          runtimeStartupFailure,
+          runtimeStartupPhase: "[redacted]",
+          runtimeStartupErrno: "[redacted]",
+          runtimeStartupFsOperation: "[redacted]",
+        },
+        { op, diagnosticOperation, runRelated: true, runtimeStartupFailure: "[redacted]" },
+        {
+          op,
+          diagnosticOperation,
+          runRelated: true,
+          runtimeStartupFailure: "filesystem-path-missing",
+          runtimeStartupPhase,
+          runtimeStartupErrno: "ENOENT",
+        },
+        {
+          op,
+          diagnosticOperation,
+          runRelated: true,
+          runtimeStartupFailure: "module-load-failed",
+          runtimeStartupPhase,
+        },
+        { op, diagnosticOperation, runRelated: true },
+        { op, diagnosticOperation: "coding-runtime.handshake", runRelated: true },
+      ]);
+      expect(json).not.toContain(privateText);
+      expect(json).not.toContain(runId);
+      expect(existsSync(f.receiptPath)).toBe(false);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it("reports unavailable Activity Log evidence and preserves the qualification failure", async () => {
+    const f = failureOutputFixture();
+    try {
+      rmSync(f.stateDir, { recursive: true, force: true });
+      await expect(
+        withNpmRuntimeFailureEvidence(f, () => Promise.reject(new Error("private"))),
+      ).rejects.toThrow("the installed npm runtime did not qualify");
+      const evidence = JSON.parse(readFileSync(f.diagnosticPath, "utf8"));
+      expect(evidence).not.toHaveProperty("workerOutcome");
+      expect(evidence).toMatchObject({
+        status: "failed",
+        stage: "server-start",
+        runState: "unobserved",
+        activityLog: "unavailable",
+        timeline: [],
+      });
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the captured run failure when server stop and twin close also fail", async () => {
+    const f = failureOutputFixture();
+    const privateText = "synthetic-private-cleanup-details";
+    const snapshot = { state: "failed", failureCode: "runtime-failed" };
+    let evidenceBeforeScratchRemoval;
+    const stop = vi.fn(() => {
+      throw new Error(privateText + "-stop");
+    });
+    const close = vi.fn(() => Promise.reject(new Error(privateText + "-twin")));
+    try {
+      await expect(
+        withNpmRuntimeFailureEvidence(f, (progress, deferCleanup) => {
+          deferCleanup("scratch-cleanup", () => {
+            evidenceBeforeScratchRemoval = readFileSync(f.diagnosticPath, "utf8");
+            rmSync(f.stateDir, { recursive: true, force: true });
+          });
+          deferCleanup("twin-close", close);
+          deferCleanup("server-stop", stop);
+          progress.stage = "run-observation";
+          progress.snapshot = snapshot;
+          return Promise.reject(new Error(privateText + "-run"));
+        }),
+      ).rejects.toThrow(/^the installed npm runtime did not qualify$/u);
+      expect(stop).toHaveBeenCalledOnce();
+      expect(close).toHaveBeenCalledOnce();
+      expect(existsSync(f.stateDir)).toBe(false);
+      const evidence = readFileSync(f.diagnosticPath, "utf8");
+      expect(evidence).toBe(evidenceBeforeScratchRemoval);
+      expect(JSON.parse(evidence)).toMatchObject({
+        stage: "run-observation",
+        runState: "failed",
+        failureCode: "runtime-failed",
+      });
+      expect(f.report.mock.calls.slice(1).flat()).toEqual([
+        "npm runtime qualification cleanup failed: server-stop",
+        "npm runtime qualification cleanup failed: twin-close",
+      ]);
+      expect(JSON.stringify(f.report.mock.calls)).not.toContain(privateText);
+      expect(existsSync(f.receiptPath)).toBe(false);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects a cleanup-only error with closed evidence and no success receipt", async () => {
+    const f = failureOutputFixture();
+    const privateText = "synthetic-private-close-details";
+    const removeScratch = vi.fn();
+    try {
+      await expect(
+        withNpmRuntimeFailureEvidence(f, async (progress, deferCleanup) => {
+          progress.stage = "admission-evidence";
+          progress.snapshot = { state: "succeeded" };
+          deferCleanup("scratch-cleanup", removeScratch);
+          deferCleanup("twin-close", () => Promise.reject(new Error(privateText)));
+          return "run-admitted";
+        }),
+      ).rejects.toThrow(/^the installed npm runtime cleanup failed$/u);
+      expect(removeScratch).toHaveBeenCalledOnce();
+      expect(JSON.parse(readFileSync(f.diagnosticPath, "utf8"))).toMatchObject({
+        status: "failed",
+        stage: "twin-close",
+        runState: "succeeded",
+      });
+      expect(JSON.stringify(f.report.mock.calls)).not.toContain(privateText);
+      expect(existsSync(f.receiptPath)).toBe(false);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not publish a failure artifact when native admission succeeds", async () => {
+    const f = failureOutputFixture();
+    try {
+      await expect(
+        withNpmRuntimeFailureEvidence(f, () => Promise.resolve("run-admitted")),
+      ).resolves.toBe("run-admitted");
+      expect(f.report).not.toHaveBeenCalled();
+      expect(existsSync(f.diagnosticPath)).toBe(false);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("native npm runtime qualification", () => {
+  it("requires the reusable three-target qualification before exposing publication credentials", () => {
+    const release = parse(workflow);
+    expect(release.jobs["qualify-npm-runtime"]).toMatchObject({
+      needs: ["authorize", "stage-npm-root"],
+      permissions: { contents: "read" },
+      uses: "./.github/workflows/coding-workbench-customer-shape.yml",
+      with: { qualify_npm_runtime: true },
+    });
+    expect(release.jobs.publish.needs).toContain("qualify-npm-runtime");
+    expect(release.jobs.publish.if).toContain("needs.qualify-npm-runtime.result == 'success'");
+    const native = parse(pullRequestWorkflow).jobs["qualify-npm-runtime"];
+    expect(native.permissions).toEqual({ contents: "read" });
+    expect(native.environment).toBeUndefined();
+    expect(native.strategy.matrix.include).toEqual([
+      { runner: "macos-15", target: "macos-arm64", platform: "darwin", arch: "arm64" },
+      { runner: "macos-15-intel", target: "macos-x64", platform: "darwin", arch: "x64" },
+      { runner: "windows-2025", target: "windows-x64", platform: "win32", arch: "x64" },
+    ]);
+    const packages = native.strategy.matrix.include.map(({ target }) =>
+      platformRuntimePackageName(target),
+    );
+    expect(packages.toSorted()).toEqual(requiredPlatformRuntimePackageNames.toSorted());
+    expect(native.steps.at(-1)?.with?.["if-no-files-found"]).toBe("error");
+  });
+
+  it("retains a failed qualification separately from the success-only receipt", () => {
+    const { steps } = parse(pullRequestWorkflow).jobs["qualify-npm-runtime"];
+    const admission = steps.find(
+      (step) =>
+        step.name === "Install and admit the npm runtime from the reviewed registry artifact",
+    );
+    const diagnostic = steps.find(
+      (step) => step.name === "Retain the closed npm runtime failure evidence",
+    );
+    const receipt = steps.find(
+      (step) => step.name === "Retain the identity and admission evidence",
+    );
+    expect(admission.id).toBe("native-admission");
+    expect(diagnostic).toMatchObject({
+      if: "${{ failure() && steps.native-admission.outcome == 'failure' }}",
+      with: {
+        name: "${{ format('npm-runtime-failure-{0}-{1}', github.run_attempt, matrix.target) }}",
+        path: "${{ runner.temp }}/npm-runtime-failure.json",
+        "if-no-files-found": "warn",
+      },
+    });
+    expect(steps.indexOf(diagnostic)).toBeGreaterThan(steps.indexOf(admission));
+    expect(receipt.if).toBeUndefined();
+    expect(receipt.with.path).toBe("${{ runner.temp }}/npm-runtime-receipt.json");
+  });
+
+  it("does not accept failed native attempts even when they published diagnostics", () => {
+    const { run, jobs, stage, receipts } = nativeArtifactFixture();
+    const diagnostic = artifactForRun(run, 99, "npm-runtime-failure-1-windows-x64");
+    const input = {
+      run,
+      jobs,
+      stage,
+      artifactId: stage.id,
+      artifacts: [stage, ...receipts, diagnostic],
+      archiveLimit: 10_000,
+      receiptLimit: 10_000,
+    };
+    expect(qualifiedNpmArtifactSet(input).receipts.map(({ artifact }) => artifact.name)).toEqual(
+      receipts.map((receipt) => receipt.name),
+    );
+    expect(() =>
+      qualifiedNpmArtifactSet({
+        ...input,
+        artifacts: input.artifacts.filter(
+          (artifact) => !artifact.name.endsWith("release-60-1-windows-x64"),
+        ),
+      }),
+    ).toThrow("no unique successful native receipt for windows-x64");
+    expect(() =>
+      qualifiedNpmArtifactSet({
+        ...input,
+        jobs: jobs.map((job) =>
+          job.name.endsWith("windows-x64") ? { ...job, conclusion: "failure" } : job,
+        ),
+      }),
+    ).toThrow("no unique successful native receipt for windows-x64");
+  });
+
+  // #4804: "Re-run failed jobs" copies each job that already succeeded into the new attempt with its
+  // original times, while its artifacts keep the attempt that executed it (1.5.16 run 49995429997).
+  // GitHub is the producer of this shape, so the fixture restates it from that run's jobs payload.
+  function partialRerunFixture({ restageInSecondAttempt = false } = {}) {
+    const { run, jobs, stage, receipts } = nativeArtifactFixture();
+    const executed = jobs.map((job, index) => ({
+      ...job,
+      id: 1_000 + index,
+      started_at: `2026-12-17T06:5${String(index)}:00Z`,
+      completed_at: `2026-12-17T07:0${String(index)}:00Z`,
+    }));
+    const failedTarget = (job) => job.name.endsWith("macos-x64");
+    const restaged = (job) =>
+      restageInSecondAttempt && job.name === "Stage the single root npm tarball";
+    const firstAttempt = executed.map((job) =>
+      failedTarget(job) ? { ...job, conclusion: "failure" } : job,
+    );
+    const secondAttempt = executed.map((job, index) =>
+      failedTarget(job) || restaged(job)
+        ? {
+            ...job,
+            id: 2_000 + index,
+            run_attempt: 2,
+            started_at: "2026-12-17T07:14:47Z",
+            completed_at: "2026-12-17T07:19:45Z",
+          }
+        : { ...job, id: 2_000 + index, run_attempt: 2 },
+    );
+    const rerunReceipt = artifactForRun(run, 70, "npm-runtime-release-60-2-macos-x64");
+    return {
+      run: { ...run, run_attempt: 2 },
+      jobs: [...firstAttempt, ...secondAttempt],
+      stage,
+      artifactId: stage.id,
+      artifacts: [
+        stage,
+        ...receipts.filter((receipt) => !receipt.name.endsWith("macos-x64")),
+        rerunReceipt,
+      ],
+      archiveLimit: 10_000,
+      receiptLimit: 10_000,
+    };
+  }
+
+  it("publishes the tarball staged by an earlier attempt after a partial re-run", () => {
+    const input = partialRerunFixture();
+    expect(qualifiedNpmArtifactSet(input).receipts.map(({ artifact }) => artifact.name)).toEqual([
+      "npm-runtime-release-60-1-macos-arm64",
+      "npm-runtime-release-60-2-macos-x64",
+      "npm-runtime-release-60-1-windows-x64",
+    ]);
+  });
+
+  it("binds every artifact to the attempt that executed its job after a partial re-run", () => {
+    expect(() =>
+      qualifiedNpmArtifactSet(partialRerunFixture({ restageInSecondAttempt: true })),
+    ).toThrow("the tagged release attempt did not authorize and stage its npm root");
+    const input = partialRerunFixture();
+    expect(() =>
+      qualifiedNpmArtifactSet({
+        ...input,
+        artifacts: input.artifacts.map((artifact) =>
+          artifact.name.endsWith("60-1-windows-x64")
+            ? { ...artifact, name: "npm-runtime-release-60-2-windows-x64" }
+            : artifact,
+        ),
+      }),
+    ).toThrow("no unique successful native receipt for windows-x64");
+    expect(() =>
+      qualifiedNpmArtifactSet({
+        ...input,
+        jobs: input.jobs.map((job) =>
+          job.run_attempt === 1 && job.name.endsWith("windows-x64")
+            ? { ...job, completed_at: "2026-12-17T07:09:59Z" }
+            : job,
+        ),
+      }),
+    ).toThrow("no unique successful native receipt for windows-x64");
+  });
+
+  it("follows a copy only to a successful execution of the same job, run and times", () => {
+    const input = partialRerunFixture();
+    const stagedOriginal = (job) =>
+      job.run_attempt === 1 && job.name === "Stage the single root npm tarball";
+    const withOriginal = (change) => ({
+      ...input,
+      jobs: input.jobs.map((job) => (stagedOriginal(job) ? change(job) : job)),
+    });
+    const refusal = "the tagged release attempt did not authorize and stage its npm root";
+    for (const change of [
+      (job) => ({ ...job, started_at: "2026-12-17T06:50:59Z" }),
+      (job) => ({ ...job, conclusion: "failure" }),
+      (job) => ({ ...job, run_id: 202 }),
+      (job) => ({ ...job, head_sha: "b".repeat(40) }),
+    ]) {
+      expect(() => qualifiedNpmArtifactSet(withOriginal(change))).toThrow(refusal);
+    }
+    const untimed = {
+      ...input,
+      jobs: input.jobs.map((job) =>
+        job.name === "Stage the single root npm tarball" ? { ...job, started_at: null } : job,
+      ),
+    };
+    expect(() => qualifiedNpmArtifactSet(untimed)).toThrow(refusal);
+  });
+
+  it("follows a chain of partial re-runs back to the executing attempt", () => {
+    const input = partialRerunFixture();
+    const thirdAttempt = input.jobs
+      .filter((job) => job.run_attempt === 2)
+      .map((job) => ({ ...job, id: job.id + 1_000, run_attempt: 3 }));
+    const set = qualifiedNpmArtifactSet({
+      ...input,
+      run: { ...input.run, run_attempt: 3 },
+      jobs: [...input.jobs, ...thirdAttempt],
+    });
+    expect(set.receipts.map(({ artifact }) => artifact.name)).toEqual([
+      "npm-runtime-release-60-1-macos-arm64",
+      "npm-runtime-release-60-2-macos-x64",
+      "npm-runtime-release-60-1-windows-x64",
+    ]);
+  });
+
+  it("uses one credential-free staged tarball for tagged native qualification and publishing", () => {
+    const release = parse(workflow);
+    const stage = release.jobs["stage-npm-root"];
+    expect(stage).toMatchObject({
+      needs: "authorize",
+      "runs-on": "ubuntu-latest",
+      permissions: { contents: "read" },
+    });
+    expect(stage.environment).toBeUndefined();
+    expect(stage.steps.some((step) => step.run?.includes("--stage-release-root"))).toBe(true);
+    expect(release.jobs["qualify-npm-runtime"].with).toMatchObject({
+      staged_root_artifact_id: "${{ needs.stage-npm-root.outputs.artifact-id }}",
+      staged_root_sha256: "${{ needs.stage-npm-root.outputs.sha256 }}",
+    });
+    expect(release.jobs.publish.needs).toContain("stage-npm-root");
+    const native = parse(pullRequestWorkflow).jobs["qualify-npm-runtime"];
+    const build = native.steps.find((step) => step.name === "Build the unpublished root package");
+    expect(build.if).toBe("${{ inputs.npm_runtime_candidate }}");
+    expect(
+      native.steps.some(
+        (step) => step.with?.["artifact-ids"] === "${{ inputs.staged_root_artifact_id }}",
+      ),
+    ).toBe(true);
+    const publish = release.jobs.publish.steps.find((step) => step.name === "Publish package");
+    expect(publish.env.KEIKO_NPM_PRODUCT_SHA256).toBe("${{ needs.stage-npm-root.outputs.sha256 }}");
+    expect(publish.env.KEIKO_NPM_RELEASE_RUN_ID).toBe("${{ github.run_id }}");
+    expect(publish.env.KEIKO_NPM_PRODUCT_ARTIFACT_ID).toBe(
+      "${{ needs.stage-npm-root.outputs.artifact-id }}",
+    );
+    expect(publish.env.KEIKO_NPM_PRODUCT_TARBALL).toBeUndefined();
+    expect(publish.env.KEIKO_NPM_RUNTIME_RECEIPT_DIR).toBeUndefined();
+  });
+
+  it.each(reviewedRelease(register, "1.1.11"))("binds the installed $target archive", (entry) => {
+    const f = npmRuntimeFixture(entry);
+    expect(npmRuntimeCandidateIdentity(f)).toEqual(f.runtime);
+    const install = { lockfile: f.installed, product, productIntegrity, runtime: f.runtime };
+    expect(npmRuntimeInstalledPath(install)).toBe(f.runtimePath);
+
+    f.lockfile.packages[f.runtimePath].integrity = "unexpected";
+    expect(() => npmRuntimeCandidateIdentity(f)).toThrow(/reviewed registry artifact/u);
+    f.installed.packages[f.runtimePath].resolved = "https://mirror.invalid/runtime.tgz";
+    expect(() => npmRuntimeInstalledPath(install)).toThrow(/reviewed registry artifact/u);
+    f.installed.packages[f.productPath].integrity = "different-root";
+    expect(() => npmRuntimeInstalledPath(install)).toThrow(/staged Keiko tarball/u);
+  });
+
+  it("requires a receipt for every platform tied to the same staged tarball and checkout", () => {
+    const fixtures = reviewedRelease(register, "1.1.11").map(npmRuntimeFixture);
+    const pins = Object.assign(
+      {},
+      ...fixtures.map(({ manifest }) => manifest.optionalDependencies),
+    );
+    const lockfile = {
+      packages: {
+        ...Object.assign({}, ...fixtures.map(({ lockfile }) => lockfile.packages)),
+        "": { optionalDependencies: pins },
+      },
+    };
+    const source = {
+      commit: "a".repeat(40),
+      productSha256: "b".repeat(64),
+      manifestSha256: "c".repeat(64),
+      lockfileSha256: "d".repeat(64),
+    };
+    const receipts = fixtures.map(({ target, runtime }) => ({
+      ...source,
+      schemaVersion: 1,
+      kind: "keiko-npm-runtime-qualification",
+      productOrigin: "staged-release",
+      target,
+      runtime,
+      platform: platformRuntimePackages[target].os,
+      architecture: platformRuntimePackages[target].cpu,
+      nodeVersion: EXPECTED_NODE_BASELINE,
+      admission: "succeeded",
+    }));
+    const release = {
+      ...source,
+      manifest: { optionalDependencies: pins },
+      lockfile,
+      register,
+      receipts,
+    };
+    expect(() => assertNpmReleaseReceipts(release)).not.toThrow();
+    expect(() => assertNpmReleaseReceipts({ ...release, receipts: receipts.slice(1) })).toThrow(
+      /every npm target/u,
+    );
+    for (const patch of [
+      { productSha256: "e".repeat(64) },
+      { commit: "e".repeat(40) },
+      { productOrigin: "temporary-candidate" },
+    ]) {
+      const changed = receipts.map((receipt, index) =>
+        index === 0 ? { ...receipt, ...patch } : receipt,
+      );
+      expect(() => assertNpmReleaseReceipts({ ...release, receipts: changed })).toThrow(
+        /exact staged release/u,
+      );
+    }
+    const otherRuntime = receipts.map((receipt, index) =>
+      index === 0 ? { ...receipt, runtime: { ...receipt.runtime, integrity: "other" } } : receipt,
+    );
+    expect(() => assertNpmReleaseReceipts({ ...release, receipts: otherRuntime })).toThrow(
+      /reviewed .* runtime/u,
+    );
+  });
+
+  it("accepts only matching activation and terminal evidence from serialized Activity Log records", () => {
+    const f = failureOutputFixture();
+    try {
+      writeNativeAdmissionLog(f.stateDir);
+      const [activation, settlement] = activityLogLines(f.stateDir);
+      expect(activation.extra).toBeUndefined();
+      expect(settlement.extra).toBeUndefined();
+      expect(() =>
+        assertNpmRuntimeAdmission([activation, settlement], ADMISSION_TARGET, ADMISSION_RUN_ID),
+      ).not.toThrow();
+      const differentActivation = [
+        { lane: "dev-checkout" },
+        { target: "windows-x64" },
+        { evidenceClass: "release-qualified" },
+        { instanceId: undefined },
+        { lane: undefined, extra: { lane: "npm-runtime-package" } },
+      ];
+      const differentSettlement = [
+        { instanceId: "aabbccee" },
+        { correlationId: "run-other-qualification-fixture" },
+        { runtimeSource: "codex-cli-adapter" },
+        { modelSource: "openai-api-key-through-gateway" },
+        { state: "failed" },
+        { terminal: false },
+        { state: undefined, extra: { state: "succeeded" } },
+      ];
+      const invalid = [
+        [activation],
+        [settlement],
+        ...differentActivation.map((fields) => [{ ...activation, ...fields }, settlement]),
+        ...differentSettlement.map((fields) => [activation, { ...settlement, ...fields }]),
+      ];
+      for (const lines of invalid) {
+        expect(() => assertNpmRuntimeAdmission(lines, ADMISSION_TARGET, ADMISSION_RUN_ID)).toThrow(
+          "the installed npm runtime did not produce native activation and run evidence",
+        );
+      }
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+
+  it("requires readiness from the npm runtime under the candidate's approved OpenCode version", () => {
+    const version = "2.5.1";
+    const ready = {
+      status: 200,
+      json: {
+        runtimeAvailable: true,
+        runtimeEvidenceClass: "functional-not-platform-qualified",
+        runtimeVersion: { origin: "npm-runtime-package", opencode: version, pinned: version },
+      },
+    };
+    expect(() => assertNpmRuntimeReadiness(ready, version)).not.toThrow();
+    expect(() => assertNpmRuntimeReadiness(ready, "2.4.2")).toThrow();
+    ready.json.runtimeVersion.origin = "portable-release";
+    expect(() => assertNpmRuntimeReadiness(ready, version)).toThrow();
+  });
+});
 
 // The installed qualifier must reconstruct the failed turn through its run id: the validated
 // timeline of the validated private run alias must carry its typed turn failure (#3598, #3534).

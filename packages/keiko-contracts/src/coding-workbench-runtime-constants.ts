@@ -147,6 +147,8 @@ export type CodingWorkbenchRuntimeFailureCode =
   // `runtime-supervisor-image-path` (#4495): Keiko's folder path is too long for the runtime to be
   // started from it. `runtime-supervisor-refused`: the supervisor refused at a step with no sentence
   // of its own. Each carries no path, identifier or Windows error text.
+  // `runtime-path-lookup-denied` (#4774): the confined runtime started, but Windows refused its first
+  // path lookup, so it ended before it was ready. It names the symptom, not the missing permission.
   | "runtime-supervisor-grants-acl"
   | "runtime-supervisor-grants-directory"
   | "runtime-supervisor-grants-capability"
@@ -154,7 +156,8 @@ export type CodingWorkbenchRuntimeFailureCode =
   | "runtime-supervisor-gateway-admit"
   | "runtime-supervisor-no-desktop"
   | "runtime-supervisor-image-path"
-  | "runtime-supervisor-refused";
+  | "runtime-supervisor-refused"
+  | "runtime-path-lookup-denied";
 
 /**
  * #4068: refusals of a start the Windows broker cannot confine. A confined Windows run reads only
@@ -179,6 +182,8 @@ export type CodingWorkbenchRuntimeFailureCode =
  * cannot say otherwise, so the server's refusal is what names it (#4698).
  * `mcp-server-name-reserved` names a configured MCP server the run selected whose name is one of
  * Keiko's own managed servers: it is refused, never hidden behind the managed one.
+ * `mcp-runtime-unsupported` refuses a named configured MCP selection when the qualified runtime
+ * has no configured MCP surface. Readiness reports that same policy to the Workbench.
  * `mcp-server-unavailable` names a configured MCP server the start selected by name that the run
  * cannot admit as chosen: it is missing or disabled now. The start is refused rather than run
  * without it (#4698). A Retry whose server changed under the same name is `retry-binding-changed`.
@@ -200,6 +205,7 @@ export type CodingWorkbenchRuntimeStartRefusalCode =
   | "pod-runtime-unsupported"
   | "jira-pod-unavailable"
   | "github-pod-unavailable"
+  | "mcp-runtime-unsupported"
   | "mcp-server-name-reserved"
   | "mcp-server-unavailable"
   | "retry-selection-widened"
@@ -337,4 +343,5 @@ export const CODING_WORKBENCH_RUNTIME_FAILURE_CODES: readonly CodingWorkbenchRun
     "runtime-supervisor-no-desktop",
     "runtime-supervisor-image-path",
     "runtime-supervisor-refused",
+    "runtime-path-lookup-denied",
   ] as const);

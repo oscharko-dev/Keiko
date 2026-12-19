@@ -24,11 +24,11 @@ import {
   createRunRegistry,
   type UiHandlerDeps,
 } from "./index.js";
-import { matchRoute, type RouteContext } from "./routes.js";
+import { matchRoute, type RouteContext, type RouteResult } from "./routes.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import type { ServerLogSink } from "./observability/index.js";
 import type { UiStore } from "./store/index.js";
-import { mockRequest, mockResponse } from "./_support.js";
+import { deferred, mockRequest, mockResponse } from "./_support.js";
 import {
   GIT_DIFF_ROUTE_TEMPLATE,
   GIT_STRUCTURED_DIFF_ROUTE_TEMPLATE,
@@ -37,6 +37,8 @@ import {
   handleGitDiff,
   handleGitStructuredDiff,
   handleGitStatus,
+  deadlineBoundGitRunner,
+  GIT_HTTP_READ_DEADLINE_MS,
   platformGitPath,
   readBoundedSnapshotBytes,
   rethrowSnapshotPathError,
@@ -47,6 +49,7 @@ import {
   selectedRootPathspecArgs,
   type GitProcessRunner,
 } from "./gitRoutes.js";
+import { handleGitHistory, handleGitRemotes, handleGitSummary } from "./gitRepositoryReads.js";
 
 let root: string;
 let store: UiStore;
@@ -131,6 +134,125 @@ beforeEach(async () => {
 afterEach(async () => {
   store.close();
   await rm(root, { recursive: true, force: true });
+});
+
+describe("one deadline for a whole Git read (#4795)", () => {
+  it("gives each run the time left and settles a run after the deadline without starting Git", async () => {
+    let clock = 0;
+    const runner = vi.fn<GitProcessRunner>(() => Promise.resolve(ok("")));
+    const bounded = deadlineBoundGitRunner(runner, 1_000, () => clock);
+    await bounded(["status"], { cwd: root, maxBytes: 64, timeoutMs: 30_000, stallTimeoutMs: 5 });
+    clock = 900;
+    await bounded(["rev-parse"], { cwd: root, maxBytes: 64, timeoutMs: 30_000 });
+    clock = 1_000;
+    const spent = await bounded(["diff"], { cwd: root, maxBytes: 64, timeoutMs: 30_000 });
+
+    expect(runner).toHaveBeenCalledTimes(2);
+    expect(runner.mock.calls[0]?.[1]).toMatchObject({
+      timeoutMs: 1_000,
+      stallTimeoutMs: undefined,
+    });
+    expect(runner.mock.calls[1]?.[1]).toMatchObject({ timeoutMs: 100 });
+    expect(spent).toMatchObject({ exitCode: null, timedOut: true, truncated: true });
+  });
+
+  it("bounds a status read by the route deadline even when a longer run timeout is configured", async () => {
+    const runner = vi
+      .fn<GitProcessRunner>(() => Promise.resolve(ok("")))
+      .mockResolvedValueOnce(ok(`${root}\n`))
+      .mockResolvedValueOnce(ok(`${root}\n`))
+      .mockResolvedValueOnce(ok("## main\0"));
+    const base = deps(runner);
+    const result = await handleGitStatus(ctx(`/api/git/status?root=${encodeURIComponent(root)}`), {
+      ...base,
+      gitRouteOptions: { ...base.gitRouteOptions, timeoutMs: 10 * GIT_HTTP_READ_DEADLINE_MS },
+    });
+
+    expect(result.status).toBe(200);
+    expect(runner.mock.calls.length).toBeGreaterThan(0);
+    for (const [, options] of runner.mock.calls) {
+      expect(options.timeoutMs).toBeLessThanOrEqual(GIT_HTTP_READ_DEADLINE_MS);
+    }
+  });
+
+  it.each([
+    [
+      "diff",
+      (c: RouteContext, d: UiHandlerDeps): Promise<RouteResult> => handleGitDiff(c, d),
+      "/api/git/diff?scope=worktree&path=a.ts&",
+    ],
+    [
+      "structured diff",
+      (c: RouteContext, d: UiHandlerDeps): Promise<RouteResult> => handleGitStructuredDiff(c, d),
+      "/api/git/diff/structured?scope=unstaged&",
+    ],
+    [
+      "summary",
+      (c: RouteContext, d: UiHandlerDeps): Promise<RouteResult> => handleGitSummary(c, d),
+      "/api/git/summary?",
+    ],
+    [
+      "branches",
+      (c: RouteContext, d: UiHandlerDeps): Promise<RouteResult> => handleGitBranches(c, d),
+      "/api/git/branches?",
+    ],
+    [
+      "blame",
+      (c: RouteContext, d: UiHandlerDeps): Promise<RouteResult> => handleGitBlame(c, d),
+      "/api/git/blame?path=src%2Fapp.ts&startLine=1&maxLines=20&",
+    ],
+    [
+      "history",
+      (c: RouteContext, d: UiHandlerDeps): Promise<RouteResult> => handleGitHistory(c, d),
+      "/api/git/history?",
+    ],
+    [
+      "remotes",
+      (c: RouteContext, d: UiHandlerDeps): Promise<RouteResult> => handleGitRemotes(c, d),
+      "/api/git/remotes?",
+    ],
+  ])("bounds the %s read by the same deadline", async (_name, handle, path) => {
+    const runner = vi.fn<GitProcessRunner>(() => Promise.resolve(ok(`${root}\n`)));
+    const base = deps(runner);
+    await handle(ctx(`${path}root=${encodeURIComponent(root)}`), {
+      ...base,
+      gitRouteOptions: { ...base.gitRouteOptions, timeoutMs: 10 * GIT_HTTP_READ_DEADLINE_MS },
+    });
+
+    expect(runner.mock.calls.length).toBeGreaterThan(0);
+    for (const [, options] of runner.mock.calls) {
+      expect(options.timeoutMs).toBeLessThanOrEqual(GIT_HTTP_READ_DEADLINE_MS);
+    }
+  });
+
+  it("answers a status read whose deadline is spent as unavailable without starting Git", async () => {
+    const runner = vi.fn<GitProcessRunner>(() => Promise.resolve(ok("")));
+    const activity = captureActivityLog();
+    const base = deps(runner);
+    const result = await handleGitStatus(
+      { ...ctx(`/api/git/status?root=${encodeURIComponent(root)}`), correlationId: "deadline-cid" },
+      {
+        ...base,
+        gitRouteOptions: {
+          ...base.gitRouteOptions,
+          readDeadlineMs: 0,
+          activityLog: activity.sink,
+        },
+      },
+    );
+
+    expect(runner).not.toHaveBeenCalled();
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ available: false });
+    // The log tells a spent read deadline (Git never started) apart from a Git that hung.
+    const failures = activity.withOp("git.process.failed");
+    expect(failures.length).toBeGreaterThan(0);
+    expect(failures[0]).toMatchObject({
+      correlationId: "deadline-cid",
+      errorKind: "timeout",
+      extra: { endedBy: "not-started", timedOut: true, readDeadlineSpent: true },
+    });
+  });
 });
 
 describe("GET /api/git/status", () => {
@@ -1132,6 +1254,70 @@ describe("GET /api/git/diff", () => {
     expect(result.body).toMatchObject({ error: { code: "BAD_PATH" } });
     expect(runner).not.toHaveBeenCalled();
   });
+
+  it.each(["response close", "request abort", "parent abort"] as const)(
+    "cancels both running diff reads on %s",
+    async (source): Promise<void> => {
+      const bothStarted = deferred<undefined>();
+      const release = deferred<undefined>();
+      const signals: (AbortSignal | undefined)[] = [];
+      const upstream = new AbortController();
+      const runner = vi
+        .fn<GitProcessRunner>()
+        .mockResolvedValueOnce(ok(root + "\n"))
+        .mockImplementation((_args, { abortSignal }) => {
+          const stopped = deferred<Awaited<ReturnType<GitProcessRunner>>>();
+          abortSignal?.addEventListener(
+            "abort",
+            () => {
+              stopped.resolve({ ...fail(""), aborted: true, truncated: true });
+            },
+            { once: true },
+          );
+          signals.push(abortSignal);
+          if (signals.length === 2) bothStarted.resolve(undefined);
+          return Promise.race([stopped.promise, release.promise.then(() => ok(""))]);
+        });
+      const correlationId = "corr-diff-disconnect-01";
+      const request = ctx(
+        "/api/git/diff?root=" + encodeURIComponent(root) + "&path=src%2Fapp.ts",
+        correlationId,
+      );
+      const activity = captureActivityLog();
+      const pending = handleGitDiff(request, deps(runner), {
+        runner,
+        abortSignal: upstream.signal,
+        activityLog: activity.sink,
+      });
+      try {
+        await bothStarted.promise;
+        expect(runner.mock.calls.slice(1).map(([args]) => args.includes("--cached"))).toEqual([
+          true,
+          false,
+        ]);
+
+        if (source === "response close") request.res.emit("close");
+        else if (source === "request abort") request.req.emit("aborted");
+        else upstream.abort();
+
+        expect(signals.map((signal) => signal?.aborted)).toEqual([true, true]);
+        expect(runner.mock.calls[0]?.[1].abortSignal).toBe(signals[0]);
+        await expect(pending).resolves.toMatchObject({
+          status: 499,
+          body: { error: { code: "GIT_DIFF_CANCELLED", correlationId } },
+        });
+        expect(activity.withOp("git.process.failed")).toMatchObject([
+          { correlationId, level: "info", extra: { aborted: true, failureKind: "git-cancelled" } },
+          { correlationId, level: "info", extra: { aborted: true, failureKind: "git-cancelled" } },
+        ]);
+        expect(request.req.listenerCount("aborted")).toBe(0);
+        expect(request.res.listenerCount("close")).toBe(0);
+      } finally {
+        release.resolve(undefined);
+        await pending;
+      }
+    },
+  );
 
   it("uses fixed no-external-diff Git args and returns bounded diff text", async () => {
     const runner = vi

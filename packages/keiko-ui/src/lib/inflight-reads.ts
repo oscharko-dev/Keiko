@@ -16,9 +16,10 @@
 
 import { CORRELATION_HEADER } from "./bff-correlation";
 
-export interface CoalescedReadOptions {
+export interface CoalescedFetchOptions {
   /** `false` when the caller names its own correlation id or supplies its own abort signal. */
   readonly joinable: boolean;
+  readonly onWriteDispatched?: (() => void) | undefined;
 }
 
 /** Whether a read may join: the caller opted in and nothing about it is the caller's own. */
@@ -168,7 +169,7 @@ function joinSharedRead(
 export function coalescedFetch(
   path: string,
   init: RequestInit | undefined,
-  options: CoalescedReadOptions,
+  options: CoalescedFetchOptions,
 ): Promise<Response> {
   if (!isRead(init)) {
     endInflightReads();
@@ -177,6 +178,7 @@ export function coalescedFetch(
     };
     const write = Promise.resolve(fetch(path, init));
     write.then(settle, settle);
+    options.onWriteDispatched?.();
     return write;
   }
   if (!options.joinable) return Promise.resolve(fetch(path, init));

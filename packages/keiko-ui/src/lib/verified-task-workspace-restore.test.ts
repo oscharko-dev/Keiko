@@ -1,4 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  classifyWorkspaceReconciliation,
+  deriveReconciliationEntry,
+  type WorkspaceReconciliationFacts,
+  type WorkspaceRunHoldReason,
+} from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 import { restoreVerifiedActiveTaskWorkspace } from "./verified-task-workspace-restore";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "./client-diagnostics";
 
@@ -15,6 +21,39 @@ vi.mock("./task-workspace-api", () => ({
 afterEach(() => {
   resetClientDiagnosticWriter();
 });
+
+function liveHeldReport(
+  reason: WorkspaceRunHoldReason,
+  observed: Partial<WorkspaceReconciliationFacts> = {},
+): unknown {
+  const outcome = classifyWorkspaceReconciliation({
+    lifecycleState: "active",
+    pathContained: true,
+    worktreeDirExists: true,
+    gitPointerPresent: true,
+    gitdirIdentityMatches: true,
+    taskBranchPresent: true,
+    headMatches: true,
+    uncommittedChanges: false,
+    lockPresent: false,
+    lockLive: false,
+    lockedByOtherActor: false,
+    ...observed,
+  });
+  return {
+    entries: [
+      deriveReconciliationEntry({
+        workspaceId: "ws-2",
+        taskId: "task-2",
+        lifecycleState: observed.lifecycleState ?? "active",
+        health: "healthy",
+        driftMarkers: [],
+        recoveryHints: [],
+        heldObservation: { reason, outcome },
+      }),
+    ],
+  };
+}
 
 // Release-audit F-09b: the reconciliation pass may be skipped for ONE workspace identity — the one
 // the caller already holds a verification for. Scoping it to the identity rather than to the
@@ -76,6 +115,69 @@ describe("restoreVerifiedActiveTaskWorkspace", () => {
       verified: false,
     });
     expect(diagnostics).toEqual([]);
+  });
+
+  it.each([
+    "run-starting",
+    "retained-undo",
+    "runtime-slot-held",
+    "recovery-unacknowledged",
+  ] as const)(
+    "restores a healthy binding as read-only while reconciliation reports %s",
+    async (reason) => {
+      api.getActive.mockResolvedValue(activeView("ws-2"));
+      api.reconcile.mockResolvedValue(liveHeldReport(reason));
+
+      await expect(restoreVerifiedActiveTaskWorkspace({ workbenchSlot: 1 })).resolves.toMatchObject(
+        {
+          view: { instance: { workspaceId: "ws-2", health: "healthy" } },
+          verified: false,
+          runHold: reason,
+        },
+      );
+      expect(api.reconcile).toHaveBeenCalledWith({ root: "/repo", workbenchSlot: 1 });
+      expect(api.getActive.mock.calls).toEqual([[1], [1]]);
+    },
+  );
+
+  it("retains a usable worktree's read-only binding while Undo holds its changes", async () => {
+    api.getActive.mockResolvedValue(activeView("ws-2"));
+    api.reconcile.mockResolvedValue(liveHeldReport("retained-undo", { uncommittedChanges: true }));
+
+    await expect(restoreVerifiedActiveTaskWorkspace()).resolves.toMatchObject({
+      view: { instance: { workspaceId: "ws-2" } },
+      verified: false,
+      runHold: "retained-undo",
+    });
+  });
+
+  it.each([
+    { worktreeDirExists: false },
+    { gitdirIdentityMatches: false },
+    { taskBranchPresent: false },
+    { pathContained: false },
+    { lifecycleState: "recovery-required" },
+  ] satisfies Partial<WorkspaceReconciliationFacts>[])(
+    "fails closed when a run hold coexists with an unusable workspace, %o",
+    async (observed) => {
+      api.getActive.mockResolvedValue(activeView("ws-2"));
+      api.reconcile.mockResolvedValue(liveHeldReport("recovery-unacknowledged", observed));
+
+      await expect(restoreVerifiedActiveTaskWorkspace()).rejects.toMatchObject({
+        name: "TaskWorkspaceRestoreVerificationError",
+      });
+    },
+  );
+
+  it("does not give a different workspace the hold observed for the previous pointer", async () => {
+    api.getActive
+      .mockResolvedValueOnce(activeView("ws-2"))
+      .mockResolvedValueOnce(activeView("ws-3"));
+    api.reconcile.mockResolvedValue(liveHeldReport("run-starting"));
+
+    await expect(restoreVerifiedActiveTaskWorkspace()).rejects.toMatchObject({
+      name: "TaskWorkspaceRestoreVerificationError",
+    });
   });
 
   it("shows a view whose own health shows the problem without holding its verification", async () => {

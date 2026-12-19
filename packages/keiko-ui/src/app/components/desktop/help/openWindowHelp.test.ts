@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { isClientStageIngestRequest } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import type { AppWindow } from "../windows/types";
-import { helpTopicsByWindowId, openWindowHelp, reportHelpWindowsClosed } from "./openWindowHelp";
+import { helpTopicsByWindowId } from "./helpTopics";
+import { openWindowHelp, reportHelpWindowsClosed } from "./openWindowHelp";
 
 vi.mock("@/lib/client-diagnostics", () => ({ reportClientDiagnostic: vi.fn() }));
 

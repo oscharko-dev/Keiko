@@ -113,7 +113,6 @@ export async function prepareGitHubFetchNegotiation(
   const options = {
     ...invocation,
     maxBytes: 16_384,
-    timeoutMs: Math.min(5_000, invocation.timeoutMs),
   };
   const directory = await gitCommonDirectory(read, options);
   if (directory === undefined) return { args: [], outcome: "none-unavailable" };

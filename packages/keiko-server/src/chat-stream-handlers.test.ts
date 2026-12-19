@@ -112,6 +112,7 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
+import { stateMemoryDecision, withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 // Frames that only count (answer text and the model's progress); every other frame is an event.
 const COUNTED_FRAMES: ReadonlySet<unknown> = new Set(["token", "model-progress"]);
@@ -849,7 +850,7 @@ beforeEach(() => {
   tmp = mkdtempSync(join(realpathSync(tmpdir()), "keiko-stream-"));
   projectDir = join(tmp, "repo");
   mkdirSync(projectDir);
-  store = createInMemoryUiStore();
+  store = withMemoryAllowed(createInMemoryUiStore());
   store.createProject(projectDir, "repo");
 });
 
@@ -2686,17 +2687,23 @@ describe("desktop chat SSE streaming handler", () => {
   // #4214: a streamed turn refuses a remember and tells the answer memory is off, with the closed
   // outcome in the final event, whichever switch is off.
   it.each([
-    ["operator off", { memoryOperatorSwitch: "off" as const }, false, "memory-off-operator"],
+    [
+      "operator off",
+      { memoryOperatorSwitch: "off" as const },
+      "allowed" as const,
+      "memory-off-operator",
+    ],
     [
       "operator invalid",
       { memoryOperatorSwitch: "invalid" as const },
-      false,
+      "allowed" as const,
       "memory-off-operator",
     ],
-    ["person off", {}, true, "memory-off-person"],
+    ["person off", {}, "off" as const, "memory-off-person"],
+    ["person undecided", {}, "undecided" as const, "memory-off-person"],
   ])(
     "refuses a streamed remember and stores nothing when %s",
-    async (_name, extra, personOff, reason) => {
+    async (_name, extra, decision, reason) => {
       const chatId = seedChat();
       const memoryDir = join(tmp, "stream-memory-switch");
       mkdirSync(memoryDir);
@@ -2711,7 +2718,7 @@ describe("desktop chat SSE streaming handler", () => {
         },
       };
       const sharedDeps = deps(model, { memoryVault, ...extra });
-      if (personOff) sharedDeps.store.writeMemoryPersonSetting(false);
+      stateMemoryDecision(sharedDeps.store, decision);
       const captured = captureResWithEvents();
       await handleSendDesktopChatStream(
         routeContext(

@@ -5,6 +5,7 @@ import {
   createKeikoToolCatalog,
   createToolDescriptor,
   compileToolProjection,
+  legacyNativeRegistrationSet,
   OPENCODE_NATIVE_EXTENSION_DEFINITIONS,
   opencodeRegistrationSet,
   ToolCatalogError,
@@ -12,8 +13,10 @@ import {
 import {
   CHANGESET_EDIT_ARGUMENT_LIMITS,
   TOOL_CATALOG_LIMITS,
+  type CatalogCompatibility,
 } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import {
+  boundAdvertisement,
   gatewayCatalogAdvertisement,
   openCodeGatewayCatalogAdvertisement,
   realiasedGatewayCatalogAdvertisement,
@@ -143,6 +146,112 @@ async function collectToolCallStream(
   for await (const chunk of iterable) out.push(chunk);
   return out;
 }
+
+const COMPATIBILITY_END = NOW + 1000;
+
+function expiringReadAdvertisement(): GatewayToolCatalogAdvertisement {
+  const descriptor = legacyNativeRegistrationSet().entries.find(
+    ({ alias }) => alias === "read_file",
+  )?.descriptor;
+  if (descriptor === undefined) throw new TypeError("Expected the shipped read tool");
+  const { descriptorDigest, ...declaration } = descriptor;
+  const next = createToolDescriptor({
+    ...declaration,
+    toolRef: { ...declaration.toolRef, contractVersion: declaration.toolRef.contractVersion + 1 },
+  });
+  const profile = {
+    profile: { id: "expiring-read", version: 1 },
+    toolRefs: [{ toolRef: descriptor.toolRef, alias: "read_file" }],
+    nativeExtensions: [],
+    adapterDialect: { id: "gateway-json-schema", version: 1 },
+    adapterRuntime: NATIVE_TOOL_CATALOG_RUNTIME,
+    compatibility: [],
+  };
+  const entry: CatalogCompatibility = {
+    from: { toolRef: descriptor.toolRef, descriptorDigest },
+    to: { toolRef: next.toolRef, descriptorDigest: next.descriptorDigest },
+    profile: profile.profile,
+    adapter: profile.adapterRuntime,
+    transformId: "identity-v1",
+    ownerIssue: 4698,
+    removalIssue: 4707,
+    expiresAt: new Date(COMPATIBILITY_END).toISOString(),
+  };
+  const previous = createToolCatalog(
+    { descriptors: [descriptor], profiles: [profile], compatibility: [] },
+    { referenceTimeMs: NOW },
+  );
+  const catalog = createToolCatalog(
+    {
+      descriptors: [next],
+      profiles: [
+        {
+          ...profile,
+          toolRefs: [{ toolRef: next.toolRef, alias: "read_file" }],
+          compatibility: [entry],
+        },
+      ],
+      compatibility: [entry],
+    },
+    { referenceTimeMs: NOW, previous },
+  );
+  return boundAdvertisement(catalog, compileToolProjection(catalog, profile.profile), NOW);
+}
+
+describe("catalog calendar expiry during a held offer", () => {
+  it.each(["buffered", "streamed"] as const)(
+    "refuses expired compatibility at the %s response boundary while the offer stays live",
+    async (transport) => {
+      let wall = NOW;
+      const events: ModelGatewayLogEvent[] = [];
+      const fetchImpl = vi.fn<typeof fetch>(() => {
+        wall = COMPATIBILITY_END;
+        return Promise.resolve(
+          transport === "buffered"
+            ? response()
+            : toolCallStream([
+                toolCallDeltaLine("call-1", "read_file", '{"path":"src/example.ts"}'),
+                toolCallFinishLine(),
+              ]),
+        );
+      });
+      const subject = new OpenAiAdapter({
+        fetchImpl,
+        requestId: "catalog-expiry",
+        costClass: "medium",
+        now: (): number => wall,
+        catalogNow: (): number => NOW,
+        log: {
+          write: (event): void => {
+            events.push(event);
+          },
+        },
+      });
+      function call(toolCatalog: GatewayToolCatalogAdvertisement): Promise<unknown> {
+        const input = { ...request(), toolCatalog };
+        return transport === "buffered"
+          ? subject.call(input, CONFIG)
+          : collectToolCallStream(subject.callStream(input, CONFIG));
+      }
+
+      const expiring = expiringReadAdvertisement();
+      await expect(call(expiring)).rejects.toMatchObject({ retryable: false });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      await expect(call(expiring)).rejects.toMatchObject({ retryable: false });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(
+        events
+          .filter((event) => event.op === "gateway.tool-catalog.rejected")
+          .map(({ extra }) => extra),
+      ).toEqual([
+        expect.objectContaining({ phase: "response", catalogReason: "expired-compatibility" }),
+        expect.objectContaining({ phase: "projection", reason: "projection-mismatch" }),
+      ]);
+      await expect(call(advertisement())).resolves.toBeDefined();
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    },
+  );
+});
 
 describe("production gateway catalog bridge", () => {
   it.each([

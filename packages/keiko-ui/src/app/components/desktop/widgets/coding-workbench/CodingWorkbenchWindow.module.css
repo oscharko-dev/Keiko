@@ -482,14 +482,8 @@
   justify-self: center;
   place-items: center;
   padding: var(--space-5);
-  /* The welcome graphic stays in its row when readiness needs the available height. */
+  /* The avatar scene shrinks to the row it gets when readiness needs the available height. */
   overflow: clip;
-}
-
-.welcomeBubble {
-  width: min(11rem, 100%);
-  pointer-events: none;
-  cursor: default;
 }
 
 .card {
@@ -636,6 +630,28 @@ output.summary {
   font-size: var(--text-label);
   line-height: var(--leading-normal);
   overflow-wrap: anywhere;
+}
+
+.cmpTaskSeedOverflow {
+  display: grid;
+  align-items: start;
+  align-self: stretch;
+}
+
+.cmpTaskSeedOverflow details {
+  min-width: 0;
+  width: 100%;
+}
+
+.cmpTaskSeedOverflow textarea {
+  padding-block: var(--space-2);
+  resize: vertical;
+}
+
+.cmpTaskSeedActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 
 .composerDock {
@@ -1539,6 +1555,12 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   text-overflow: ellipsis;
   vertical-align: top;
   white-space: nowrap;
+}
+
+.cmpActivitySummary:focus-visible .toolName {
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
 }
 
 /* Why a call ended as it did: a plain fact in the card's secondary text, not a second alarm. */

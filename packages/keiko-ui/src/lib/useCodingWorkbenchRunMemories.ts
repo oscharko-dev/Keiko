@@ -27,12 +27,14 @@ export interface CodingWorkbenchRunMemoriesView {
 
 /**
  * The disclosure as the hook shows it. `checking`: this run's list was shown and is not confirmed
- * now (a change, an expired confirmation, a failed or unpaired read); its excerpts are hidden until
- * the server answers, the disclosure itself stays. `withdrawn`: a confirmed read of this run no
+ * now (a change, an expired confirmation, or a failed read); its excerpts are hidden until
+ * the server answers. `unpaired`: the window needs a session to confirm its previously shown list.
+ * In both states the disclosure stays. `withdrawn`: a confirmed read of this run no
  * longer lists a memory an earlier confirmed read showed (forgotten, changed, or Memory off).
  */
 export interface CodingWorkbenchRunMemoriesState extends CodingWorkbenchRunMemoriesView {
   readonly checking: boolean;
+  readonly unpaired: boolean;
   readonly withdrawn: boolean;
 }
 
@@ -306,7 +308,7 @@ export function useCodingWorkbenchRunMemories(input: {
     };
   }, [runId, key, refresh, tick, retry, visibleAgain]);
 
-  return disclosureState(read, runId, fresh);
+  return disclosureState(read, runId, fresh, current && read.unpaired);
 }
 
 /** What the disclosure shows: the fresh view, or no excerpt while a shown list is checked again. */
@@ -314,11 +316,14 @@ function disclosureState(
   read: RunMemories,
   runId: string | undefined,
   fresh: boolean,
+  unpaired: boolean,
 ): CodingWorkbenchRunMemoriesState {
   const sameRun = runId !== undefined && read.runId === runId;
+  const shown = sameRun && read.shownSomething;
   return {
     ...(fresh ? read.view : NONE),
-    checking: !fresh && sameRun && read.shownSomething,
+    checking: !fresh && shown && !unpaired,
+    unpaired: shown && unpaired,
     withdrawn: sameRun && read.withdrawn,
   };
 }

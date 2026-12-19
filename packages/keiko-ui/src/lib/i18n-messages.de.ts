@@ -172,6 +172,8 @@ export const DE_MESSAGES = {
   "workspace.selection.none": "Keine Arbeitsbereichsfenster ausgewählt",
   "workspace.binding.restoreVerificationFailed":
     "Der aktive Task-Workspace hat die erneute Verifizierung nicht bestanden. Binden Sie ihn neu, bevor Sie einen Coding-Lauf starten.",
+  "workspace.binding.folderSettlementFailed":
+    "Keiko konnte die Ordnerauswahl nicht prüfen. Prüfe den Arbeitsbereich erneut.",
   "workspace.binding.provisionFailed":
     "Der Task Workspace konnte nicht verifiziert und aktiviert werden. Prüfe das Repository und versuche es erneut.",
   "workspace.binding.moduleLoadFailed":
@@ -699,8 +701,6 @@ export const DE_MESSAGES = {
   "workspace.windowLimitReached":
     "Im Arbeitsbereich sind bereits {limit} Fenster geöffnet. Schließe ein Fenster und versuche es erneut.",
   "workspace.empty.description": "Der Workspace ist leer. Öffne ein Fenster, um zu beginnen.",
-  "workspace.empty.title": "Leerer Workspace",
-  "workspace.empty.subtitle": "Fenster öffnen und loslegen",
   "scope.pill.connectedFolder": "Verbundener Ordner",
   "scope.pill.folder": "Ordner: {name}",
   "scope.pill.repositoryScope": "Verbundener Stammordner",

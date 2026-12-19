@@ -90,7 +90,6 @@ function initialWindowCfg(type: WindowType, cfg: AppWindow["cfg"] | undefined): 
 }
 
 interface MutateArgs {
-  readonly onWindowAllocated?: ((window: AppWindow) => void) | undefined;
   readonly onWindowLimitReached?: ((limit: number) => void) | undefined;
   readonly onWindowTypeLimitReached?:
     ((type: WindowType, limit: number, cfg?: AppWindow["cfg"]) => void) | undefined;
@@ -120,7 +119,8 @@ type Mutations = Pick<
   | "openEditorFile"
   | "toggleTool"
   | "setToolOpen"
->;
+> &
+  Required<Pick<WorkspaceApi, "updateCfgIf">>;
 
 // `/\/+$/u` looks harmless (one quantified atom anchored at `$`) but on a string that does NOT
 // end in "/" the engine still retries the greedy run from every start position before giving up
@@ -244,17 +244,24 @@ function sameWorkspaceValue(left: unknown, right: unknown): boolean {
   );
 }
 
-function makeUpdate(setWins: MutateArgs["setWins"]): WorkspaceApi["update"] {
+function makeUpdate(
+  setWins: MutateArgs["setWins"],
+): (
+  id: string,
+  patch: Partial<AppWindow> | ((current: AppWindow) => Partial<AppWindow> | undefined),
+) => void {
   return (id, patch) =>
     setWins((ws) => {
       if (ws === null) return ws;
       let changed = false;
       const next = ws.map((w) => {
         if (w.id !== id) return w;
-        for (const [key, value] of Object.entries(patch)) {
+        const update = typeof patch === "function" ? patch(w) : patch;
+        if (update === undefined) return w;
+        for (const [key, value] of Object.entries(update)) {
           if (!sameWorkspaceValue(w[key as keyof AppWindow], value)) {
             changed = true;
-            return { ...w, ...patch };
+            return { ...w, ...update };
           }
         }
         return w;
@@ -310,7 +317,7 @@ function makeRestore({ setWins, zc, worldVP }: MutateArgs): WorkspaceApi["restor
     });
 }
 
-export function fitInitialWindowSize(
+function fitInitialWindowSize(
   size: { readonly w: number; readonly h: number; readonly min: { w: number; h: number } },
   vp: ViewportWorld,
 ): { readonly w: number; readonly h: number } {
@@ -375,7 +382,7 @@ function makeMaximize(args: MutateArgs): WorkspaceApi["maximize"] {
 
 interface NewWindowAllocationArgs extends Pick<
   MutateArgs,
-  "onWindowAllocated" | "parallelSessionLimit" | "windowCapacity"
+  "parallelSessionLimit" | "windowCapacity"
 > {
   readonly cfg: AppWindow["cfg"] | undefined;
   readonly defaultH: number;
@@ -481,7 +488,6 @@ function allocateNewWindow(args: NewWindowAllocationArgs): WindowAllocation {
     max: false,
     zoom: 1,
   };
-  args.onWindowAllocated?.(window);
   return {
     id,
     windows: [...args.list, window],
@@ -653,7 +659,6 @@ function makeAdd(args: MutateArgs): WorkspaceApi["add"] {
         return focused.windows;
       }
       const allocation = allocateNewWindow({
-        onWindowAllocated: args.onWindowAllocated,
         parallelSessionLimit: args.parallelSessionLimit,
         windowCapacity: args.windowCapacity,
         cfg,
@@ -677,7 +682,7 @@ function makeAdd(args: MutateArgs): WorkspaceApi["add"] {
 
 function makeOpenEditorFile(args: MutateArgs): WorkspaceApi["openEditorFile"] {
   const { setWins, zc, worldVP, winsRef } = args;
-  return ({ root, path, lineStart, lineEnd }) => {
+  return ({ root, path, lineStart, lineEnd, rootBinding }) => {
     // Root-relative file-identifier contract (Issue #1374): a chat repository reference is opened
     // UNDER the selected root (it is root-relative by construction), so the root is kept and the
     // path is coerced to a contained root-relative identifier rather than deriving a new root.
@@ -698,10 +703,16 @@ function makeOpenEditorFile(args: MutateArgs): WorkspaceApi["openEditorFile"] {
     }
     const reveal = revealCfg(lineStart, lineEnd);
     const currentWins = winsRef?.current ?? [];
+    const pinsRepository = rootBinding !== null && !isManagedTaskWorktreePath(normalizedRoot);
+    const explicitBinding = rootBinding !== undefined;
     const existing = currentWins.find((w) => {
       if (w.type !== "editor") return false;
       const existingRoot = typeof w.cfg["root"] === "string" ? w.cfg["root"] : "";
-      return normalizeEditorOpenRoot(existingRoot) === normalizedRoot;
+      const existingPinsRepository = w.cfg["rootBinding"] === "coding-repository";
+      return (
+        normalizeEditorOpenRoot(existingRoot) === normalizedRoot &&
+        (!explicitBinding || existingPinsRepository === pinsRepository)
+      );
     });
     if (existing !== undefined) {
       const targetId = existing.id;
@@ -718,9 +729,7 @@ function makeOpenEditorFile(args: MutateArgs): WorkspaceApi["openEditorFile"] {
             cfg: {
               ...w.cfg,
               root: normalizedRoot,
-              ...(isManagedTaskWorktreePath(normalizedRoot)
-                ? {}
-                : { rootBinding: "coding-repository" }),
+              ...(!explicitBinding && pinsRepository ? { rootBinding: "coding-repository" } : {}),
               ...layoutPatch,
               ...reveal,
             },
@@ -753,9 +762,7 @@ function makeOpenEditorFile(args: MutateArgs): WorkspaceApi["openEditorFile"] {
         z: ++zc.current,
         cfg: {
           root: normalizedRoot,
-          ...(isManagedTaskWorktreePath(normalizedRoot)
-            ? {}
-            : { rootBinding: "coding-repository" }),
+          ...(pinsRepository ? { rootBinding: "coding-repository" } : {}),
           file: normalizedPath,
           openFiles: [normalizedPath],
           layoutJson: serializeEditorLayoutStateV2(
@@ -773,7 +780,6 @@ function makeOpenEditorFile(args: MutateArgs): WorkspaceApi["openEditorFile"] {
         max: false,
         zoom: 1,
       };
-      args.onWindowAllocated?.(window);
       return [...list, window];
     });
     return result;
@@ -883,7 +889,6 @@ function makeToolMutation(args: MutateArgs, mode: ToolMode): WorkspaceApi["toggl
         max: false,
         zoom: 1,
       };
-      args.onWindowAllocated?.(window);
       if (currentWins === undefined) outcome = "open";
       return [...list, window];
     });
@@ -893,8 +898,13 @@ function makeToolMutation(args: MutateArgs, mode: ToolMode): WorkspaceApi["toggl
 }
 
 export function makeMutations(args: MutateArgs): Mutations {
+  const update = makeUpdate(args.setWins);
   return {
-    update: makeUpdate(args.setWins),
+    update,
+    updateCfgIf: (id, patch, accepts): void =>
+      update(id, (current) =>
+        accepts?.(current.cfg) === false ? undefined : { cfg: { ...current.cfg, ...patch } },
+      ),
     focus: makeFocus(args.setWins, args.zc),
     close: makeClose(args.setWins),
     minimize: makeMinimize(args.setWins),

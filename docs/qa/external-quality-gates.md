@@ -24,7 +24,8 @@ to `dev`, not on pull requests (ADR-0131, amended 2026-11-21); a pull request is
 `SonarJS rules on the changed files` step and by the SonarCloud analysis of its changed files inside
 `ci` (ADR-0131, amended 2026-12-05); the local pre-push scan supplements them and can be skipped. CodeRabbit is supplemental: its provider status
 is not required because quota can omit current-head review. When it emits an inline finding, the
-defect must be repaired and GitHub's required conversation-resolution rule blocks merge until the
+defect must be repaired, or the finding refuted with evidence that CodeRabbit accepts on the current
+head, and GitHub's required conversation-resolution rule blocks merge until the
 thread is resolved. Ignore, pause, bulk-resolution, dismissal, threshold relaxation, and admin
 bypass are not repair paths.
 
@@ -46,7 +47,7 @@ workflow, validator, package command, or protected context.
 - Performance merge authority belongs to `npm run check:retrieval-latency`,
   `npm run check:retrieval-quality`, `npm run check:grounded-retrieval-quality`,
   `npm run check:context-quality`, `npm run check:editor-bundle-size`,
-  `npm run check:editor-release-evidence`, `npm run check:perf-evidence:editor`, and
+  `npm run check:editor-release-evidence`, and, after integration (#4808),
   `npm run check:perf-evidence`. The exact pull-request E2E checks are `npm run test:e2e:smoke`,
   `npm run test:e2e:smoke:firefox`, `npm run test:e2e:smoke:webkit`,
   `npm run test:e2e:editor-run-verification-2215`, `npm run test:e2e:editor-debugging-2348`, and

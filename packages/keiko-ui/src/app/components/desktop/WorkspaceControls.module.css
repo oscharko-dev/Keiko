@@ -34,9 +34,11 @@
     container-type: size;
   }
 
-  /* The actual canvas already excludes any browser approval notice. */
+  /* The actual canvas already excludes any browser approval notice. The scene zooms out on a small
+     screen (#4756), so a cap as large as the canvas is longer inside the scene by that factor. */
   .cmpViewportWindow.cmpViewportWindow {
-    max-height: max(180px, 100cqh);
+    max-width: max(188px, calc(100cqw / var(--workspace-scene-zoom, 1)));
+    max-height: max(180px, calc(100cqh / var(--workspace-scene-zoom, 1)));
   }
 }
 

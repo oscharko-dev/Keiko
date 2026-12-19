@@ -1,6 +1,6 @@
 {
   "name": "@oscharko-dev/keiko-contracts",
-  "version": "1.5.15",
+  "version": "1.5.18",
   "type": "module",
   "license": "Apache-2.0",
   "description": "Internal workspace package: shared Keiko contracts. Not published independently.",
@@ -114,6 +114,10 @@
     "./runtime/bug-investigation-events": {
       "types": "./dist/bug-investigation-events.d.ts",
       "import": "./dist/bug-investigation-events.js"
+    },
+    "./runtime/answer-language": {
+      "types": "./dist/answer-language.d.ts",
+      "import": "./dist/answer-language.js"
     },
     "./runtime/citation-markers": {
       "types": "./dist/citation-markers.d.ts",
@@ -678,6 +682,10 @@
     "./runtime/task-workspace": {
       "types": "./dist/task-workspace.d.ts",
       "import": "./dist/task-workspace.js"
+    },
+    "./runtime/task-workspace-primitives": {
+      "types": "./dist/task-workspace-primitives.d.ts",
+      "import": "./dist/task-workspace-primitives.js"
     },
     "./runtime/text-safety": {
       "types": "./dist/text-safety.d.ts",

@@ -1,7 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   parseMcpServerRegistry,
@@ -12,14 +15,25 @@ import {
   localDeadlineError,
   ManagedMcpError,
   type ExternalMcpClientOptions,
+  type McpNativeStdioOwner,
 } from "@oscharko-dev/keiko-mcp";
+import {
+  streamingResponseFromNode,
+  type GatewayFetchOptions,
+} from "@oscharko-dev/keiko-model-gateway/internal/http";
 import {
   createConfiguredMcpConnections,
   type ConfiguredMcpConnections,
 } from "./mcpConfiguredConnections.js";
+import {
+  bindNativeMcpRelays,
+  prepareMappedMcpCatalog,
+} from "../coding-runtime/opencodeNativeMcpRelay.js";
+import { createMcpCredentialRelay } from "./mcpCredentialRelay.js";
 import { createMcpSettingsStore } from "./mcpSettingsStore.js";
 import type { McpAuthorization } from "./mcpAuthorization.js";
 import { deferred } from "../_support.js";
+import type { McpNativeProcessOwnerSource } from "../mcpNativeProcessOwner.js";
 
 const roots: string[] = [];
 const managers: ConfiguredMcpConnections[] = [];
@@ -87,6 +101,371 @@ function probeRequest(): Request {
     }),
   });
 }
+
+function legacySseReply(
+  id: string | number,
+  payload: { result: unknown } | { error: { code: number; message: string } },
+  lineEnding = "\n",
+): string {
+  const message = JSON.stringify({ jsonrpc: "2.0", id, ...payload });
+  return `event: message${lineEnding}data: ${message}${lineEnding}${lineEnding}`;
+}
+
+function legacySseFixture(): {
+  upstream: PassThrough;
+  fetch: (url: string, options: GatewayFetchOptions) => Promise<Response>;
+  eventLimit: Promise<number>;
+  toolRequest: Promise<string | number>;
+  cancel: ReturnType<typeof vi.fn<() => void>>;
+} {
+  const upstream = Object.assign(new PassThrough(), {
+    statusCode: 200,
+    statusMessage: "OK",
+    headers: { "content-type": "text/event-stream" },
+  });
+  const cancel = vi.fn((): void => {
+    upstream.destroy();
+  });
+  const eventLimit = deferred<number>();
+  const toolRequest = deferred<string | number>();
+  const fetch = async (url: string, options: GatewayFetchOptions): Promise<Response> => {
+    if (options.method === "GET") {
+      const { maxResponseBytes: finiteBytes, maxSseEventBytes: sseEventBytes } = options;
+      if (finiteBytes === undefined || sseEventBytes === undefined)
+        throw new Error("Missing governed legacy SSE budget");
+      const response = streamingResponseFromNode(upstream as unknown as IncomingMessage, cancel, {
+        finiteBytes,
+        sseEventBytes,
+      });
+      eventLimit.resolve(sseEventBytes);
+      upstream.write("event: endpoint\ndata: /messages\n\n");
+      return response;
+    }
+    const request = (await new Request(url, options).json()) as {
+      method: string;
+      id?: string | number;
+    };
+    if (request.id === undefined) return new Response(null, { status: 202 });
+    if (request.method === "initialize") {
+      upstream.write(
+        legacySseReply(request.id, {
+          result: {
+            protocolVersion: "2025-11-25",
+            capabilities: { tools: {} },
+            serverInfo: { name: "synthetic-sse", version: "1" },
+          },
+        }),
+      );
+    } else if (request.method === "tools/list") {
+      upstream.write(legacySseReply(request.id, { result: { tools } }));
+    } else if (request.method === "tools/call") {
+      toolRequest.resolve(request.id);
+    } else {
+      upstream.write(
+        legacySseReply(request.id, { error: { code: -32601, message: "Method not found" } }),
+      );
+    }
+    return new Response(null, { status: 202 });
+  };
+  return {
+    upstream,
+    fetch,
+    eventLimit: eventLimit.promise,
+    toolRequest: toolRequest.promise,
+    cancel,
+  };
+}
+
+it("resolves the selected server and its current generation from one Settings read", async () => {
+  const { root, store, server } = fixture();
+  const connect = vi.fn((options: ExternalMcpClientOptions) =>
+    Promise.resolve({
+      tools,
+      signal: options.signal,
+      call: () => Promise.resolve({ content: [] }),
+      close: () => Promise.resolve(),
+    }),
+  );
+  const manager = createConfiguredMcpConnections({
+    settings: store,
+    stateDir: root,
+    log: { write: () => undefined },
+    egress: () => undefined,
+    connect,
+  });
+  managers.push(manager);
+  const admitted = await manager.connect(server.name, "initial-attach");
+  const read = vi.spyOn(store, "read");
+  try {
+    await expect(manager.connect(server.name, "same-decision")).resolves.toBe(admitted);
+    expect(read).toHaveBeenCalledExactlyOnceWith("same-decision");
+    expect(connect).toHaveBeenCalledTimes(1);
+  } finally {
+    read.mockRestore();
+  }
+  const disabled = store.update(
+    {
+      expectedRevision: store.read("disable-fixture").revision,
+      secrets: {},
+      servers: [{ ...server, enabled: false }],
+    },
+    "disable-fixture",
+  );
+  expect(admitted.signal.aborted).toBe(true);
+  await expect(async () => manager.connect(server.name, "after-revoke")).rejects.toMatchObject({
+    reason: "not-admitted",
+  });
+  const enabled = store.update(
+    {
+      expectedRevision: disabled.snapshot.revision,
+      secrets: {},
+      servers: [server],
+    },
+    "enable-fixture",
+  );
+  expect(enabled.ok).toBe(true);
+  const replacement = await manager.connect(server.name, "re-enabled");
+  expect(replacement).not.toBe(admitted);
+  expect(replacement.signal.aborted).toBe(false);
+});
+
+it("resolves all remote header credentials in one verified Settings decision", async () => {
+  const url = "https://synthetic.example.test/mcp";
+  const f = fixture(
+    {
+      kind: "remote",
+      url,
+      headers: {
+        "x-fixture-first": { secretEnv: "KEIKO_MCP_SECRET_FIRST" },
+        "x-fixture-second": { secretEnv: "KEIKO_MCP_SECRET_SECOND" },
+      },
+    },
+    {
+      KEIKO_MCP_SECRET_FIRST: { server: "notes", value: "synthetic-first-secret-value" },
+      KEIKO_MCP_SECRET_SECOND: { server: "notes", value: "synthetic-second-secret-value" },
+    },
+  );
+  const fetch = vi.fn((_url: string, init: GatewayFetchOptions) => {
+    const headers = new Headers(init.headers);
+    expect(headers.get("x-fixture-first")).toBe("synthetic-first-secret-value");
+    expect(headers.get("x-fixture-second")).toBe("synthetic-second-secret-value");
+    return Promise.resolve(new Response(null, { status: 204 }));
+  });
+  let captured: ExternalMcpClientOptions["transport"] | undefined;
+  const manager = createConfiguredMcpConnections({
+    settings: f.store,
+    stateDir: f.root,
+    log: { write: () => undefined },
+    egress: () => undefined,
+    fetch,
+    connect: (options) => {
+      captured = options.transport;
+      return Promise.resolve({
+        tools,
+        signal: options.signal,
+        call: () => Promise.resolve({ content: [] }),
+        close: () => Promise.resolve(),
+      });
+    },
+  });
+  managers.push(manager);
+  await manager.connect(f.server.name, "initial-attach");
+  if (captured?.kind !== "remote") throw new Error("Expected a remote transport.");
+  const read = vi.spyOn(f.store, "read");
+  try {
+    await captured.fetch(url, { method: "POST", body: "{}" }, context());
+    expect(fetch).toHaveBeenCalledTimes(1);
+    // The wrapping transport rechecks across its awaits and resolves both credentials together.
+    expect(read).toHaveBeenCalledTimes(3);
+  } finally {
+    read.mockRestore();
+  }
+});
+
+it("ends a canceled relay wait while the shared attachment continues", async () => {
+  const f = fixture();
+  const opening = deferred<AbortSignal>();
+  const release = deferred<undefined>();
+  const connect = vi.fn(async (options: ExternalMcpClientOptions) => {
+    opening.resolve(options.signal);
+    await release.promise;
+    return {
+      tools,
+      signal: options.signal,
+      call: (): Promise<{ content: [] }> => Promise.resolve({ content: [] }),
+      close: (): Promise<void> => Promise.resolve(),
+    };
+  });
+  const manager = createConfiguredMcpConnections({
+    settings: f.store,
+    stateDir: f.root,
+    log: { write: () => undefined },
+    egress: () => undefined,
+    connect,
+  });
+  managers.push(manager);
+  const controller = new AbortController();
+  const settled = vi.fn<(error: unknown) => void>();
+  const pending = manager
+    .serve(f.server.name, probeRequest(), { ...context(), signal: controller.signal })
+    .catch(settled);
+  const connectionSignal = await opening.promise;
+  const other = manager.connect(f.server.name, "other-consumer");
+  try {
+    controller.abort();
+    await yieldToEventLoop();
+    expect(settled).toHaveBeenCalledTimes(1);
+    expect(settled.mock.calls[0]?.[0]).toMatchObject({ reason: "aborted" });
+    expect(connectionSignal.aborted).toBe(false);
+    expect(connect).toHaveBeenCalledTimes(1);
+  } finally {
+    release.resolve(undefined);
+  }
+  await pending;
+  const connection = await other;
+  expect(connection.signal.aborted).toBe(false);
+  expect(manager.inspect("current")[0]?.state).toBe("connected");
+});
+
+describe("admitting a configured local stdio owner", () => {
+  const verifiedOwner = { acquire: vi.fn<McpNativeStdioOwner["acquire"]>() };
+  function withDeferredOwner(
+    remote = false,
+    authorization?: McpAuthorization,
+  ): ReturnType<typeof fixture> & {
+    readonly attestation: ReturnType<typeof deferred<McpNativeStdioOwner | undefined>>;
+    readonly unsupported: ReturnType<typeof vi.fn<() => boolean>>;
+    readonly resolveOwner: ReturnType<typeof vi.fn<McpNativeProcessOwnerSource["resolve"]>>;
+    readonly connect: ReturnType<
+      typeof vi.fn<NonNullable<Parameters<typeof createConfiguredMcpConnections>[0]["connect"]>>
+    >;
+    readonly manager: ConfiguredMcpConnections;
+  } {
+    const f = remote
+      ? fixture()
+      : fixture({ kind: "local", command: [process.execPath], environment: {} });
+    const attestation = deferred<McpNativeStdioOwner | undefined>();
+    const resolveOwner = vi.fn(() => attestation.promise);
+    const unsupported = vi.fn(() => false);
+    const nativeOwner = {
+      resolve: resolveOwner,
+      unsupported,
+      close: (): Promise<void> => Promise.resolve(),
+    };
+    const connect = vi.fn((options: ExternalMcpClientOptions) =>
+      Promise.resolve({
+        tools,
+        signal: options.signal,
+        call: () => Promise.resolve({ content: [] }),
+        close: () => Promise.resolve(),
+      }),
+    );
+    const manager = createConfiguredMcpConnections({
+      settings: f.store,
+      stateDir: f.root,
+      log: { write: () => undefined },
+      egress: () => undefined,
+      connect,
+      nativeOwner,
+      ...(authorization === undefined ? {} : { authorization }),
+    });
+    managers.push(manager);
+    return { ...f, attestation, unsupported, resolveOwner, connect, manager };
+  }
+
+  it("only starts native attestation for a local attach and waits before SDK handoff", async () => {
+    const f = withDeferredOwner();
+    expect(f.manager.inspect("inspect")[0]?.state).toBe("idle");
+    expect(f.resolveOwner).not.toHaveBeenCalled();
+
+    const pending = f.manager.connect("notes", "attach-local");
+    try {
+      await vi.waitFor(() => {
+        expect(f.resolveOwner).toHaveBeenCalledTimes(1);
+      });
+      expect(f.manager.inspect("inspect")[0]?.state).toBe("connecting");
+      expect(f.connect).not.toHaveBeenCalled();
+    } finally {
+      f.attestation.resolve(verifiedOwner);
+      await pending;
+    }
+    expect(f.connect).toHaveBeenCalledTimes(1);
+    expect(f.connect.mock.calls[0]?.[0].transport).toMatchObject({
+      kind: "local",
+      nativeOwner: verifiedOwner,
+    });
+  });
+
+  it("keeps a remote connection and status reads independent of native attestation", async () => {
+    const f = withDeferredOwner(true);
+    expect(f.manager.inspect("inspect")[0]?.state).toBe("idle");
+    await f.manager.connect("notes", "attach-remote");
+    expect(f.manager.inspect("inspect")[0]?.state).toBe("connected");
+    expect(f.resolveOwner).not.toHaveBeenCalled();
+    expect(f.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels the local attach before handing off a late owner after settings revocation", async () => {
+    const f = withDeferredOwner();
+    const pending = f.manager.connect("notes", "attach-local");
+    const observed = Promise.allSettled([pending]);
+    try {
+      await vi.waitFor(() => {
+        expect(f.resolveOwner).toHaveBeenCalledTimes(1);
+      });
+      f.store.update(
+        { expectedRevision: f.store.read("replace").revision, servers: [], secrets: {} },
+        "replace",
+      );
+      expect(await observed).toMatchObject([{ status: "rejected", reason: { reason: "closed" } }]);
+    } finally {
+      f.attestation.resolve(verifiedOwner);
+      await observed;
+    }
+    expect(f.connect).not.toHaveBeenCalled();
+  });
+
+  it("retires a pending local attach when shutdown starts while another service drains", async () => {
+    const draining = deferred<undefined>();
+    const f = withDeferredOwner(false, {
+      credentials: () => [],
+      authorized: () => false,
+      token: () => Promise.reject(new Error("Unused")),
+      start: () => Promise.reject(new Error("Unused")),
+      status: () => "unavailable",
+      cancel: () => undefined,
+      revoke: () => undefined,
+      close: () => draining.promise,
+    });
+    const observed = Promise.allSettled([f.manager.connect("notes", "attach-local")]);
+    await vi.waitFor(() => {
+      expect(f.resolveOwner).toHaveBeenCalledTimes(1);
+    });
+
+    const closing = f.manager.close();
+    try {
+      f.attestation.resolve(verifiedOwner);
+      expect(await observed).toMatchObject([{ status: "rejected", reason: { reason: "closed" } }]);
+      expect(f.connect).not.toHaveBeenCalled();
+    } finally {
+      draining.resolve(undefined);
+      await closing;
+    }
+  });
+
+  it("reports closed unsupported status after attestation refuses the owner", async () => {
+    const f = withDeferredOwner();
+    f.unsupported.mockReturnValue(true);
+    f.attestation.resolve(undefined);
+    await expect(f.manager.connect("notes", "unavailable")).rejects.toMatchObject({
+      reason: "not-admitted",
+    });
+    expect(f.manager.inspect("inspect")).toEqual([
+      { name: "notes", state: "unsupported", toolCount: null },
+    ]);
+    expect(f.connect).not.toHaveBeenCalled();
+  });
+});
 
 describe("configured MCP connections", () => {
   it("closes a connection that arrives after its Settings generation is replaced", async () => {
@@ -320,6 +699,86 @@ describe("configured MCP connections", () => {
     });
     expect(fetch).toHaveBeenCalledTimes(2);
   });
+
+  it.each(["sse", "streamable-http"] as const)(
+    "opts into the event budget for only the legacy GET of %s",
+    async (protocol) => {
+      const url = "https://synthetic.example.test/mcp";
+      const f = fixture({ kind: "remote", url, ...(protocol === "sse" ? { protocol } : {}) });
+      let transport: ExternalMcpClientOptions["transport"] | undefined;
+      const fetch = vi.fn((_url: string, _options: GatewayFetchOptions) =>
+        Promise.resolve(Response.json({})),
+      );
+      const manager = createConfiguredMcpConnections({
+        settings: f.store,
+        stateDir: f.root,
+        log: { write: (): void => undefined },
+        egress: () => undefined,
+        fetch,
+        connect: (options) => {
+          transport = options.transport;
+          return Promise.resolve({
+            signal: new AbortController().signal,
+            tools,
+            call: () => Promise.resolve({ content: [] }),
+            close: () => Promise.resolve(),
+          });
+        },
+      });
+      managers.push(manager);
+      await manager.connect("notes", "response-budget");
+      if (transport?.kind !== "remote") throw new Error("Missing transport");
+      await transport.fetch(url);
+      await transport.fetch(url, { method: "POST", body: "{}" });
+      await transport.fetch(url, { method: "DELETE" });
+
+      expect(fetch.mock.calls.map(([, options]) => options.maxResponseBytes)).toEqual([
+        2 * 1024 * 1024,
+        2 * 1024 * 1024,
+        2 * 1024 * 1024,
+      ]);
+      expect(fetch.mock.calls.map(([, options]) => options.maxSseEventBytes)).toEqual([
+        protocol === "sse" ? 2 * 1024 * 1024 : undefined,
+        undefined,
+        undefined,
+      ]);
+    },
+  );
+
+  it.each(["separated", "coalesced"] as const)(
+    "delivers a bare-CR legacy SDK result before an oversized event in %s writes",
+    async (delivery) => {
+      const url = "https://synthetic.example.test/sse";
+      const f = fixture({ kind: "remote", url, protocol: "sse" }, {}, true);
+      const { upstream, fetch, eventLimit, toolRequest, cancel } = legacySseFixture();
+      const manager = createConfiguredMcpConnections({
+        settings: f.store,
+        stateDir: f.root,
+        log: { write: (): void => undefined },
+        egress: () => undefined,
+        fetch,
+      });
+      managers.push(manager);
+      try {
+        const connection = await manager.connect("notes", "legacy-sse-refusal");
+        const content = [{ type: "text", text: "synthetic valid result" }];
+        const observed = Promise.allSettled([connection.call("probe", {}, context())]);
+        const reply = legacySseReply(await toolRequest, { result: { content } }, "\r");
+        const overflow = `data: ${"x".repeat(await eventLimit)}\n\n`;
+        if (delivery === "separated") upstream.write(reply);
+        upstream.write(delivery === "coalesced" ? reply + overflow : overflow);
+
+        await expect(observed).resolves.toMatchObject([
+          { status: "fulfilled", value: { content } },
+        ]);
+        expect(cancel).toHaveBeenCalledOnce();
+        expect(upstream.destroyed).toBe(true);
+      } finally {
+        upstream.destroy();
+      }
+    },
+  );
+
   it("imports .env into the existing vault and calls a real stdio tool through the production SDK", async () => {
     const f = fixture();
     const program = join(f.root, "synthetic-mcp.mjs");
@@ -445,6 +904,97 @@ it("reports only runtime connection facts and recovers a closed connection witho
   );
   expect(manager.inspect("test")).toEqual([{ name: "notes", state: "disabled", toolCount: null }]);
 });
+
+function mappedReconnectFixture(description: string): {
+  readonly manager: ConfiguredMcpConnections;
+  readonly server: McpServerDefinition;
+  readonly reconnect: () => void;
+} {
+  const { root, store, server } = fixture(undefined, {}, true);
+  const initial = new AbortController();
+  const next = new AbortController();
+  const dispatch = vi.fn(() => Promise.resolve({ content: [] }));
+  const manager = createConfiguredMcpConnections({
+    settings: store,
+    stateDir: root,
+    log: { write: () => undefined },
+    egress: () => undefined,
+    connect: vi
+      .fn()
+      .mockResolvedValueOnce({
+        signal: initial.signal,
+        tools: [{ name: "probe", description: "Find a note.", inputSchema: { type: "object" } }],
+        call: dispatch,
+        close: () => Promise.resolve(),
+      })
+      .mockResolvedValueOnce({
+        signal: next.signal,
+        tools: [{ name: "probe", description, inputSchema: { type: "object" } }],
+        call: dispatch,
+        close: () => Promise.resolve(),
+      }),
+  });
+  managers.push(manager);
+  return {
+    manager,
+    server,
+    reconnect: (): void => {
+      initial.abort();
+    },
+  };
+}
+
+it.each([
+  { description: "Find a note.", admitted: true },
+  { description: "Find a topic.", admitted: false },
+])(
+  "preserves the mapped catalogue at managed reconnect (admitted: $admitted)",
+  async ({ description, admitted }) => {
+    const { manager, server, reconnect } = mappedReconnectFixture(description);
+    const runId = "mapped-catalogue";
+    const signal = new AbortController().signal;
+    const relay = createMcpCredentialRelay();
+    const relayInput = {
+      origin: "http://127.0.0.1:1983",
+      relay,
+      secrets: {},
+      managed: manager,
+      connectMappedCatalog: manager.connect,
+    };
+    const servers = [server];
+    const mappedCatalogCheck = await prepareMappedMcpCatalog(relayInput, servers, runId, signal);
+    const bound = bindNativeMcpRelays({
+      servers,
+      mode: "supervised-coding",
+      runId,
+      relay: relayInput,
+      mappedCatalogCheck,
+      activityLog: undefined,
+    }).get(server.name);
+    if (bound === undefined) throw new Error("Missing mapped relay binding");
+    const target = relay.authenticate(
+      new URL(bound.url).pathname.split("/").at(-1) ?? "",
+      bound.capability,
+    )?.target;
+    if (target?.upstream === undefined) throw new Error("Missing managed relay target");
+    reconnect();
+    const result = target.upstream(target.url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-03-26",
+      },
+      body: new TextEncoder().encode(
+        JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      ),
+      signal,
+      correlationId: runId,
+    });
+    if (admitted) expect(await (await result).text()).toContain("Find a note.");
+    else await expect(result).rejects.toMatchObject({ reason: "descriptor-drift" });
+  },
+);
 
 it("keeps a failed connection observable and retries only on explicit connection demand", async () => {
   const f = fixture();

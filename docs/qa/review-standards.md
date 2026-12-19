@@ -47,6 +47,9 @@ Canonical governance:
   types live in `keiko-contracts`. Public export changes update the package-surface contract.
 - Product TypeScript stays strict, explicitly typed, warning-free, small, and within repository
   complexity limits. Reject casts, dead code, or duplication that hide an invalid state model.
+- Code a PR introduces without a current requirement (speculative options, abstractions or
+  dependencies, a second implementation of an existing decision, a test that passes over broken
+  behaviour) is a valid finding even when every gate is green.
 - Errors remain observable through the owning diagnostic path with redacted context and a
   correlation id where required. Empty catches and silent rejection handlers are defects.
 - Behavioural fixes include a failure-first regression test that fails without the fix and cover
@@ -80,7 +83,8 @@ CodeRabbit high-level summary or a PR-body edit (both remain disabled).
 After the initial review, concentrate subsequent passes on the new diff, affected callers and
 previous findings. Expand scope when a concrete dependency or security risk warrants it. Do not
 repost an already answered finding without new evidence. Collect already published findings from
-all producers into one repair, following the existing
+all producers into one repair (or into refutation replies alone when every finding is false),
+following the existing
 [settlement cadence](review-settlement.md); do not wait for unpublished findings.
 
 After three unsuccessful repair rounds, reassess the root cause and scope in the PR before another

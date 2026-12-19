@@ -63,7 +63,7 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
   (
     "action-approvals action-sheet actions activate active activity agent agent-runs " +
     "answer api app-session apply apply-description approval-review approvals approve " +
-    "approve-description atlassian-connectors attachments audit authorization " +
+    "approve-description atlassian-connectors attachments attempt audit authorization " +
     "authorize autonomy-policy bind blame bootstrap branches breakpoints browser build cancel " +
     "capabilities capability capsule-sets capsules capture-from-conversation catalog " +
     "challenge channel chat chats check citation-preview cleanup client clone code " +
@@ -82,7 +82,7 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "native-file-dialog navigate open open-browser operations options order orphans packs pair pairing-failure " +
     "patch-apply pause pin pods policy pr pr-description preflight preview producer profile " +
     "profiles projects prompt-enhancement propose prove pull push " +
-    "quality-intelligence questions re-check read readiness recap reconciliation " +
+    "quality-intelligence questions re-check read readiness recap reconcile reconciliation " +
     "recovery-ack refresh regenerate regenerate-stale reindex reject relationships " +
     "remediation remotes rename repair replace-apply replace-preview report repository " +
     "repositories request research resume retrieve retry revert review " +

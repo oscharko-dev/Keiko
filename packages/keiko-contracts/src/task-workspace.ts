@@ -40,6 +40,15 @@ import type {
 } from "./workspace-contract-primitives.js";
 import { WORKSPACE_MANIFEST_MAX_ROOTS } from "./workspace-manifest.js";
 
+export {
+  FOLDER_WORKSPACE_ID_PREFIX,
+  isInPlaceWorkspaceId,
+  isWorkspaceFailureClass,
+  LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX,
+  WORKSPACE_FAILURE_CLASSES,
+  type WorkspaceFailureClass,
+} from "./task-workspace-primitives.js";
+
 export const TASK_WORKSPACE_SCHEMA_VERSION = "1" as const;
 
 // ─── Local type guards (copied per leaf convention; see git-repository.ts) ──────
@@ -386,35 +395,8 @@ export interface WorkspaceLock {
 }
 
 // ─── Failure classification ───────────────────────────────────────────────────────
-// The caller-facing failure vocabulary (Issue #449, ADR-0093). It is a DISTINCT axis from the
-// evidence-recording outcome (`blocked`/`failed`/`retry-required`): the outcome describes what the
-// ledger saw, this class describes what the CALLER should do next. The keiko-server error taxonomy maps
-// every `TaskWorkspaceErrorCode` onto exactly one of these classes (`classifyTaskWorkspaceError`), so a
-// BFF/UI caller can branch on a stable, content-free signal instead of a raw code list.
-//
-//   retryable     — transient/contended; the SAME request may succeed if retried as-is (e.g. a live
-//                   advisory lock held by another actor that will expire).
-//   repairable    — a drift/partial state that #447 reconciliation + repair resolves; a bare retry would
-//                   re-hit the same stale condition, so the caller routes to repair.
-//   blocked       — a precondition/validation/conflict gate; the caller must change inputs or environment.
-//   policy-denied — an authority/approval gate (operator approval, eligibility); needs governance, not retry.
-//   terminal      — a non-recoverable server fault; do not retry without out-of-band intervention.
-export type WorkspaceFailureClass =
-  "retryable" | "repairable" | "blocked" | "policy-denied" | "terminal";
-
-export const WORKSPACE_FAILURE_CLASSES: readonly WorkspaceFailureClass[] = [
-  "retryable",
-  "repairable",
-  "blocked",
-  "policy-denied",
-  "terminal",
-] as const;
-
-export function isWorkspaceFailureClass(value: unknown): value is WorkspaceFailureClass {
-  return (
-    typeof value === "string" && WORKSPACE_FAILURE_CLASSES.includes(value as WorkspaceFailureClass)
-  );
-}
+// The caller-facing failure vocabulary (Issue #449, ADR-0093) lives in `task-workspace-primitives.ts`
+// and is re-exported above, so desktop startup can read it without these validators.
 
 // ─── Recovery hint ────────────────────────────────────────────────────────────────
 // WORKSPACE recovery only. GIT-MUTATION recovery stays owned by #470 (git-delivery recovery hints).
@@ -643,22 +625,30 @@ export interface WorkspaceInstance {
   readonly auditCorrelationId: string;
 }
 
+/** The folder selection authorized by a paired Workbench. */
+export interface FolderWorkspaceSelectionIntent {
+  readonly root: string;
+  readonly requestedBy: string;
+}
+
+/** The opaque, single-use server receipt must stay private to the selection client. */
+export interface FolderWorkspaceSelectionAttempt {
+  readonly attemptToken: string;
+}
+
+export interface FolderWorkspaceSelectionRequest
+  extends FolderWorkspaceSelectionIntent, FolderWorkspaceSelectionAttempt {}
+
+/** A 202 response is pending. A 200 response permits a fresh read of the active slot. */
+export type FolderWorkspaceSelectionSettlement =
+  { readonly settled: false } | { readonly settled: true };
+
+export const FOLDER_SELECTION_ATTEMPT_UNAVAILABLE = "FOLDER_SELECTION_ATTEMPT_UNAVAILABLE";
+
 export type WorkspaceKind = "git" | "folder";
 
-/** Namespace of a workspace bound in place to a local checkout; its SHA-256 identity follows. */
-export const LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX = "local:";
-/** Namespace of an ordinary folder bound without a repository; its SHA-256 identity follows. */
-export const FOLDER_WORKSPACE_ID_PREFIX = "folder:";
-
-const IN_PLACE_WORKSPACE_ID = new RegExp(
-  `^(?:${LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX}|${FOLDER_WORKSPACE_ID_PREFIX})[a-f0-9]{64}$`,
-  "u",
-);
-
-/** True for the id of a workspace bound in place: a local checkout or an ordinary folder. */
-export function isInPlaceWorkspaceId(value: string): boolean {
-  return IN_PLACE_WORKSPACE_ID.test(value);
-}
+// The in-place workspace id namespaces and `isInPlaceWorkspaceId` live in
+// `task-workspace-primitives.ts` and are re-exported above.
 
 /**
  * The branch both `baseBranch` and `taskBranch` carry in a folder workspace. It contains a space,
@@ -1756,6 +1746,21 @@ export function isWorkspaceRepairStrategyApplicable(input: {
 
 // ─── Reconciliation report (Issue #447, content-free; consumed by #446 UI + #448) ────
 
+const WORKSPACE_RUN_HOLD_REASONS = [
+  "run-starting",
+  "run-executing",
+  "recovery-unacknowledged",
+  "retained-undo",
+  "runtime-slot-held",
+] as const;
+
+export type WorkspaceRunHoldReason = (typeof WORKSPACE_RUN_HOLD_REASONS)[number];
+
+export interface WorkspaceRunHoldObservation {
+  readonly reason: WorkspaceRunHoldReason;
+  readonly outcome: WorkspaceReconciliationOutcome;
+}
+
 // The per-workspace reconciliation record. Content-free: ids, enums, the existing drift-marker /
 // recovery-hint shapes, two derived booleans, and an optional ISO timestamp.
 export interface WorkspaceReconciliationEntry {
@@ -1769,9 +1774,11 @@ export interface WorkspaceReconciliationEntry {
   readonly recoveryHints: readonly WorkspaceRecoveryHint[];
   // an automatic (non-operator) repair is available.
   readonly repairable: boolean;
-  // at least one recommended recovery needs an operator to act first.
+  // A workspace recovery hint needs an operator, or Coding recovery awaits acknowledgement.
   readonly operatorActionRequired: boolean;
   readonly lastVerifiedAt?: string;
+  // Present only when the live pass observed a Coding hold at the write boundary.
+  readonly runHold?: WorkspaceRunHoldReason;
 }
 
 export const WORKSPACE_RECONCILIATION_ENTRY_ALLOWED_KEYS: readonly string[] = [
@@ -1786,6 +1793,7 @@ export const WORKSPACE_RECONCILIATION_ENTRY_ALLOWED_KEYS: readonly string[] = [
   "repairable",
   "operatorActionRequired",
   "lastVerifiedAt",
+  "runHold",
 ] as const;
 
 // Pure: the two derived booleans on a reconciliation entry. `repairable` is true when an automatic
@@ -1804,23 +1812,19 @@ export function workspaceEntryOperatorActionRequired(
   return recoveryHints.some((hint) => hint.operatorActionRequired);
 }
 
-// A row a live run holds is `run-owned` unless its persisted state already shows a containment
-// escape: an unsafe path is never reported settled, whoever holds it.
-function entryStatus(input: {
-  readonly lifecycleState: TaskWorkspaceLifecycleState;
-  readonly health: TaskWorkspaceHealth;
-  readonly driftMarkers: readonly TaskWorkspaceDriftMarker[];
-  readonly runOwned?: boolean;
-}): WorkspaceReconciliationStatus {
-  const persisted = reconciliationStatusFromInstance(input);
-  return input.runOwned === true && persisted !== "unmanaged-path" ? "run-owned" : persisted;
+function statusWhileHeld(
+  reason: WorkspaceRunHoldReason,
+  outcome: Pick<WorkspaceReconciliationOutcome, "status" | "driftMarkers">,
+): WorkspaceReconciliationStatus {
+  const { status, driftMarkers } = outcome;
+  const usable =
+    status === "healthy" || (status === "drifted" && !driftMarkers.includes("branch-deleted"));
+  if (!usable) return status;
+  if (reason === "run-executing") return "run-owned";
+  return reason === "recovery-unacknowledged" ? "recovery-required" : "locked";
 }
 
-// Pure: build a content-free reconciliation entry from the persisted (content-free) instance fields.
-// The status is reconstructed from those fields so a read-only report matches what a live reconcile
-// last persisted, and the two derived booleans come from the recovery hints. Used by both the live and
-// stored-derived report paths so they cannot diverge (AC5).
-export function deriveReconciliationEntry(input: {
+interface ReconciliationEntryInput {
   readonly workspaceId: string;
   readonly taskId: string;
   readonly lifecycleState: TaskWorkspaceLifecycleState;
@@ -1828,26 +1832,58 @@ export function deriveReconciliationEntry(input: {
   readonly driftMarkers: readonly TaskWorkspaceDriftMarker[];
   readonly recoveryHints: readonly WorkspaceRecoveryHint[];
   readonly lastVerifiedAt?: string;
-  // A live pass found the row held by a running Coding run and left it unwritten.
+  // Compatibility for callers that already supply a confirmed live run without fresh observations.
   readonly runOwned?: boolean;
-}): WorkspaceReconciliationEntry {
-  const status = entryStatus(input);
+  readonly heldObservation?: WorkspaceRunHoldObservation;
+}
+
+function projectReconciliationFacts(
+  input: ReconciliationEntryInput,
+): Pick<WorkspaceReconciliationEntry, "status" | "health" | "driftMarkers" | "recoveryHints"> {
+  const { heldObservation, health, driftMarkers, recoveryHints } = input;
+  if (heldObservation === undefined) {
+    const persisted = reconciliationStatusFromInstance(input);
+    const status =
+      input.runOwned === true
+        ? statusWhileHeld("run-executing", { status: persisted, driftMarkers })
+        : persisted;
+    return { status, health, driftMarkers, recoveryHints };
+  }
+  const { reason, outcome } = heldObservation;
+  const status = statusWhileHeld(reason, outcome);
+  if (status === "run-owned") return { status, health, driftMarkers, recoveryHints };
+  return {
+    status,
+    health: reconciliationHealth(status),
+    driftMarkers: outcome.driftMarkers,
+    recoveryHints: outcome.recoveryHints,
+  };
+}
+
+// Pure: build a content-free entry. A stored report reconstructs the last persisted status (AC5),
+// while a live write refusal can add the current hold and report fresh facts without persisting them.
+export function deriveReconciliationEntry(
+  input: ReconciliationEntryInput,
+): WorkspaceReconciliationEntry {
+  const { heldObservation } = input;
+  const facts = projectReconciliationFacts(input);
+  const { status, recoveryHints } = facts;
   const settledByRun = status === "run-owned";
   return {
     schemaVersion: TASK_WORKSPACE_SCHEMA_VERSION,
     workspaceId: input.workspaceId,
     taskId: input.taskId,
-    status,
     lifecycleState: input.lifecycleState,
-    health: input.health,
-    driftMarkers: input.driftMarkers,
-    recoveryHints: input.recoveryHints,
-    // Nothing is repaired or asked of a person while the run that holds the row lives.
+    ...facts,
     repairable:
-      !settledByRun && workspaceEntryRepairable({ status, recoveryHints: input.recoveryHints }),
+      heldObservation === undefined &&
+      !settledByRun &&
+      workspaceEntryRepairable({ status, recoveryHints }),
     operatorActionRequired:
-      !settledByRun && workspaceEntryOperatorActionRequired(input.recoveryHints),
+      heldObservation?.reason === "recovery-unacknowledged" ||
+      (!settledByRun && workspaceEntryOperatorActionRequired(recoveryHints)),
     ...(input.lastVerifiedAt !== undefined ? { lastVerifiedAt: input.lastVerifiedAt } : {}),
+    ...(heldObservation === undefined ? {} : { runHold: heldObservation.reason }),
   };
 }
 
@@ -1870,10 +1906,25 @@ export function validateWorkspaceReconciliationEntry(input: unknown): TaskWorksp
   if (!isBoolean(input.operatorActionRequired)) {
     reasons.push("operatorActionRequired must be a boolean");
   }
+  validateReconciliationEntryMetadata(input, reasons);
+  return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+}
+
+function validateReconciliationEntryMetadata(
+  input: Readonly<Record<string, unknown>>,
+  reasons: string[],
+): void {
   if (input.lastVerifiedAt !== undefined && !isNonEmptyString(input.lastVerifiedAt)) {
     reasons.push("lastVerifiedAt must be a non-empty string when present");
   }
-  return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+  const { runHold } = input;
+  if (
+    runHold !== undefined &&
+    (typeof runHold !== "string" ||
+      !WORKSPACE_RUN_HOLD_REASONS.includes(runHold as WorkspaceRunHoldReason))
+  ) {
+    reasons.push("runHold invalid");
+  }
 }
 
 // The active-workspace restoration decision after a startup reconciliation. `none` = nothing to

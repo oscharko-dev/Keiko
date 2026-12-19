@@ -149,7 +149,6 @@ async function pairedWorkbenchPage(ctx, browser, drivers) {
     baseURL: ctx.origin,
   });
   const page = await context.newPage();
-  await drivers.workbench.seedWorkbenchWindow(page, ctx.projectPath);
   const fragment = drivers.contracts.encodeCodingAppSessionPairingFragment(
     drivers.pairing.mintLauncherPairingAttestation({
       secret: ctx.secret,
@@ -157,8 +156,7 @@ async function pairedWorkbenchPage(ctx, browser, drivers) {
       issuedAtMs: Date.now(),
     }),
   );
-  await page.goto(`/${fragment}`);
-  await drivers.workbench.waitForWorkbench(page);
+  await drivers.workbench.openPairedWorkbench(page, fragment, ctx.projectPath);
   return page;
 }
 

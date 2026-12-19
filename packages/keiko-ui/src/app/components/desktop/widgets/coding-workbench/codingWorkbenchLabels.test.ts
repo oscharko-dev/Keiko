@@ -344,6 +344,7 @@ describe("eventDetail auxiliary outcome", () => {
       "codingWorkbench.event.failure.runtime-supervisor-image-path",
     ],
     ["runtime-supervisor-refused", "codingWorkbench.event.failure.runtime-supervisor-refused"],
+    ["runtime-path-lookup-denied", "codingWorkbench.event.failure.runtime-path-lookup-denied"],
   ] as const)("renders a run that failed with %s as %s", (failureCode, key) => {
     const settled = runtimeEvent({ kind: "status", state: "failed", failureCode });
     expect(eventTitle(settled, t)).toBe("codingWorkbench.event.runFailed");
@@ -1006,6 +1007,7 @@ describe("visibleAlert for a Retry refused for its run's Pods or servers", () =>
   const NEW_TASK_ONLY = [
     "RETRY_BINDING_CHANGED",
     "POD_RUNTIME_UNSUPPORTED",
+    "MCP_RUNTIME_UNSUPPORTED",
     "MCP_SERVER_NAME_RESERVED",
   ];
 
@@ -1026,6 +1028,16 @@ describe("visibleAlert for a Retry refused for its run's Pods or servers", () =>
     const german = visibleAlert(refused("retry", code), de, false) ?? "";
     expect(german).toContain("Starte eine neue Aufgabe, um neu zu wählen.");
     expect(german).not.toMatch(/Stelle ihn wieder her|Pods-Menü/u);
+  });
+
+  it("explains the runtime capability refusal to Start in both languages", () => {
+    const state = refused("start", "MCP_RUNTIME_UNSUPPORTED");
+    expect(visibleAlert(state, en, false)).toContain(
+      "This coding runtime cannot use configured MCP servers. Start again without an MCP server selection.",
+    );
+    expect(visibleAlert(state, de, false)).toContain(
+      "Diese Coding-Laufzeit kann keine konfigurierten MCP-Server verwenden. Starte erneut ohne ausgewählte MCP-Server.",
+    );
   });
 
   it.each(RESTORABLE)("keeps the Pods menu sentence for a Start refused as %s", (code) => {
@@ -1232,6 +1244,7 @@ describe("visibleAlert mutation failures (F-09a)", () => {
       "codingWorkbench.alert.startRefusedKnowledgePodUnavailable",
     ],
     ["CODING_RUNTIME_POD_RUNTIME_UNSUPPORTED", "codingWorkbench.alert.startRefusedPodRuntime"],
+    ["CODING_RUNTIME_MCP_RUNTIME_UNSUPPORTED", "codingWorkbench.alert.startRefusedMcpRuntime"],
     ["CODING_RUNTIME_JIRA_POD_UNAVAILABLE", "codingWorkbench.alert.startRefusedJiraPodUnavailable"],
     [
       "CODING_RUNTIME_GITHUB_POD_UNAVAILABLE",
@@ -1274,6 +1287,10 @@ describe("visibleAlert mutation failures (F-09a)", () => {
       "CODING_RUNTIME_RUNTIME_SUPERVISOR_REFUSED",
       "codingWorkbench.event.failure.runtime-supervisor-refused",
     ],
+    [
+      "CODING_RUNTIME_RUNTIME_PATH_LOOKUP_DENIED",
+      "codingWorkbench.event.failure.runtime-path-lookup-denied",
+    ],
     ["CODING_RUNTIME_NATIVE_MEMORY_BOUND", "codingWorkbench.event.failure.native-memory-bound"],
     ["CODING_RUNTIME_NATIVE_PROCESS_BOUND", "codingWorkbench.event.failure.native-process-bound"],
     [
@@ -1313,6 +1330,7 @@ describe("visibleAlert mutation failures (F-09a)", () => {
         "RUNTIME_SUPERVISOR_NO_DESKTOP",
         "RUNTIME_SUPERVISOR_IMAGE_PATH",
         "RUNTIME_SUPERVISOR_REFUSED",
+        "RUNTIME_PATH_LOOKUP_DENIED",
       ].map((name) => `CODING_RUNTIME_${name}`);
       for (const code of codes) {
         const alert = visibleAlert(failedMutationState(undefined, code), real, false);

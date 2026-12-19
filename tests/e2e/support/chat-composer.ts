@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 // Opens a new chat composer the way a person does: Chat History, then New.
 //
@@ -23,4 +23,46 @@ export async function openChatComposer(page: Page): Promise<void> {
   }
   await newChat.click();
   await expect(page.getByRole("textbox", { name: "Chat message" }).first()).toBeVisible();
+}
+
+/** Check the live bar just above the old 400 px wrapping breakpoint. */
+export async function expectComposerControlsToFit(bar: Locator): Promise<void> {
+  await expect(bar).toBeVisible();
+  await bar.evaluate((node) => {
+    node.style.maxInlineSize = "480px";
+  });
+  await expect(bar).toHaveCSS("flex-wrap", "wrap");
+  const context = bar.locator(":scope > .cmp-bar-model");
+  const actions = bar.locator(":scope > .cmp-bar-main");
+  await expect(context).toBeVisible();
+  await expect(actions).toBeVisible();
+  const bounds = await bar.evaluate((node) => {
+    const rects = (selector: string): DOMRect[] =>
+      [...node.querySelectorAll(selector)]
+        .map((control) => control.getBoundingClientRect())
+        .filter((rect) => rect.width > 0 && rect.height > 0);
+    const frame = node.getBoundingClientRect();
+    const left = rects(":scope > .cmp-bar-model button");
+    const right = rects(":scope > .cmp-bar-main button");
+    const fits = [...left, ...right].every(
+      (rect) => rect.left >= frame.left - 1 && rect.right <= frame.right + 1,
+    );
+    const overlaps = left.some((a) =>
+      right.some(
+        (b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom,
+      ),
+    );
+    return {
+      width: frame.width,
+      fits,
+      overlaps,
+      contextCount: left.length,
+      actionCount: right.length,
+    };
+  });
+  expect(bounds.width).toBeGreaterThan(400);
+  expect(bounds.contextCount).toBeGreaterThan(1);
+  expect(bounds.actionCount).toBeGreaterThan(0);
+  expect(bounds.fits).toBe(true);
+  expect(bounds.overlaps).toBe(false);
 }

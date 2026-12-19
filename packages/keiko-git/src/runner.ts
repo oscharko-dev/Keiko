@@ -1166,9 +1166,10 @@ const localGitProcessRunner = createGitProcessRunnerWithFixedArgs(gitEnv, LOCAL_
 // The line-ending keys are read per call, in the read's own directory, because a repository-local
 // `core.autocrlf` outranks the user's scopes and `-c` outranks the repository file: forwarding the
 // value Git itself resolves (in the caller's `-C` directory) keeps that precedence. The query
-// executes nothing and is bounded, so no cache (and no stale value after the person edits their
-// configuration) is needed. Any failure forwards nothing, the previous fully isolated behaviour.
-const LINE_ENDING_QUERY_TIMEOUT_MS = 5000;
+// executes nothing and is bounded by the read's own deadline, so no cache (and no stale value after
+// the person edits their configuration) is needed. It has no shorter limit of its own: a slow answer
+// would otherwise report every CRLF file as changed. A query that uses up the deadline times the
+// read out; any other failure forwards nothing, the previous fully isolated behaviour.
 const LINE_ENDING_QUERY_MAX_BYTES = 4 * 1024;
 
 async function resolveLineEndingArgs(
@@ -1181,7 +1182,6 @@ async function resolveLineEndingArgs(
     PLATFORM_GIT_CONFIG_ARGS,
   )(configQueryArgs(args, LINE_ENDING_CONFIG_QUERY), {
     ...options,
-    timeoutMs: Math.min(options.timeoutMs, LINE_ENDING_QUERY_TIMEOUT_MS),
     maxBytes: LINE_ENDING_QUERY_MAX_BYTES,
   });
   if (listing.exitCode !== 0 || listing.truncated || listing.timedOut || listing.aborted) return [];

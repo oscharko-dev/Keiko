@@ -60,6 +60,81 @@ function runCiAggregate(overrides = {}) {
 }
 
 describe("dev quality workflows", () => {
+  it("runs the Windows native toolchain canary on relevant dev pull requests and daily", () => {
+    const workflow = parse(
+      readFileSync(resolve(root, ".github/workflows/windows-native-toolchain.yml"), "utf8"),
+      { maxAliasCount: 0 },
+    );
+    expect(Object.keys(workflow.on).sort()).toEqual(["pull_request", "schedule"]);
+    expect(workflow.on.pull_request.branches).toEqual(["dev"]);
+    expect(workflow.on.pull_request.paths).toEqual(
+      expect.arrayContaining([
+        "native/**",
+        "package-lock.json",
+        "packages/keiko-server/src/coding-runtime/npmLaneRuntimeApprovals.ts",
+        "scripts/build-packages.mjs",
+        "scripts/build-secure-workspace-read.mjs",
+        "scripts/build-runtime-supervisor.mjs",
+        "scripts/lib/windows-msvc.mjs",
+        "scripts/lib/windows-runtime-toolchain.json",
+        "scripts/install-windows-runtime-toolchain.ps1",
+        "scripts/__tests__/windows-runtime-toolchain-installer-fixtures.ps1",
+        "scripts/verify-windows-runtime-helper-build.mjs",
+        ".github/workflows/windows-native-toolchain.yml",
+      ]),
+    );
+    expect(workflow.on.schedule).toEqual([{ cron: "27 4 * * *" }]);
+  });
+
+  it("gives the Windows native toolchain canary one read-only, exact-checkout proof job", () => {
+    const workflow = parse(
+      readFileSync(resolve(root, ".github/workflows/windows-native-toolchain.yml"), "utf8"),
+      { maxAliasCount: 0 },
+    );
+    expect(workflow.permissions).toEqual({});
+    expect(Object.keys(workflow.jobs)).toEqual(["verify"]);
+    const job = workflow.jobs.verify;
+    expect(job).toMatchObject({
+      "runs-on": "windows-2025",
+      permissions: { contents: "read" },
+    });
+    expect(job.permissions).toEqual({ contents: "read" });
+    expect(job.environment).toBeUndefined();
+    expect(job["continue-on-error"]).toBeUndefined();
+    const actionSteps = job.steps.filter((step) => step.uses !== undefined);
+    expect(actionSteps.map(({ uses }) => uses)).toEqual([
+      expect.stringMatching(/^actions\/checkout@[0-9a-f]{40}$/u),
+      expect.stringMatching(/^actions\/setup-node@[0-9a-f]{40}$/u),
+    ]);
+    const head = "${{ github.event.pull_request.head.sha || github.sha }}";
+    expect(actionSteps[0].with).toEqual({ ref: head, "persist-credentials": false });
+    expect(actionSteps[1].with["package-manager-cache"]).toBe(false);
+    const proofSteps = job.steps.filter((step) => step.run !== undefined);
+    expect(job.steps).toEqual([
+      actionSteps[0],
+      proofSteps[0],
+      actionSteps[1],
+      ...proofSteps.slice(1),
+    ]);
+    expect(proofSteps[0].env.KEIKO_CANDIDATE_SHA).toBe(head);
+    expect(proofSteps[0].run).toContain("git rev-parse HEAD");
+    expect(proofSteps[0].run).toContain(
+      "$LASTEXITCODE -ne 0 -or $actual -ne $env:KEIKO_CANDIDATE_SHA",
+    );
+    expect(proofSteps.slice(1).map(({ run }) => run)).toEqual([
+      "node scripts/check-runtime-toolchain.mjs --exact",
+      "npm ci --ignore-scripts --no-audit --no-fund",
+      "npm run build:packages",
+      "pwsh -NoLogo -NoProfile -NonInteractive -File scripts/__tests__/windows-runtime-toolchain-installer-fixtures.ps1",
+      "pwsh -File scripts/install-windows-runtime-toolchain.ps1",
+      "node scripts/verify-windows-runtime-helper-build.mjs",
+    ]);
+    for (const step of job.steps) {
+      expect(step.if).toBeUndefined();
+      expect(step["continue-on-error"]).toBeUndefined();
+    }
+  });
+
   // ADR-0157 D5 (amended 2026-11-21): a metadata edit still produces its own required verdict, and
   // it never cancels the code-head run in flight. It waits in the pull request's one group and then
   // reuses that run's evidence for an unchanged candidate merge tree (ADR-0178 D6). A push or a base
@@ -332,7 +407,33 @@ describe("dev quality workflows", () => {
     )?.[0];
     expect(checkoutStep).toBeDefined();
     expect(checkoutStep).toContain("fetch-depth: 0");
-    expect(uiJob).toContain("npm run check:perf-evidence:editor");
+    expect(uiJob).toContain("run: npm run check:perf-evidence\n");
+  });
+
+  // #4808: a dev push reuses the pull request's `ui` evidence (ADR-0178), so the release tarball
+  // stage is the one place where every committed-evidence pin blocks.
+  it("reports performance drift nightly and blocks the release tarball on every pin", () => {
+    expect(nightlyPerfEvidence).toContain("npm run --silent check:tool-catalog-performance");
+    expect(nightlyPerfEvidence).toContain("steps.tool-catalog-drift.outcome == 'failure'");
+    expect(packageJson.scripts["arch:check"]).not.toContain("check:tool-catalog-performance");
+    for (const script of ["prepack", "prepublishOnly"]) {
+      for (const pin of [
+        "npm run check:tool-catalog-performance",
+        "npm run check:perf-evidence:editor",
+        "npm run check:perf-evidence:workspace",
+        "npm run check:perf-evidence:coding-runtime",
+      ]) {
+        expect(packageJson.scripts[script]).toContain(pin);
+      }
+    }
+    // The release judges the pins only because its tarball stage runs the whole prepack chain
+    // before npm publish; packing with --ignore-scripts there would leave every pin unenforced.
+    const release = parse(readFileSync(resolve(root, ".github/workflows/release.yml"), "utf8"), {
+      maxAliasCount: 0,
+    });
+    const stage = release.jobs["stage-npm-root"];
+    expect(stage.steps.filter((step) => step.run === "npm run prepack")).toHaveLength(1);
+    expect(release.jobs.publish.needs).toContain("stage-npm-root");
   });
 
   it("checks both committed performance documents nightly without running a hosted measurement", () => {
@@ -374,7 +475,7 @@ describe("dev quality workflows", () => {
       /- name: Refresh workspace performance evidence\n[\s\S]*?(?=\n\s+- name: Performance evidence freshness)/u,
     )?.[0];
     const freshnessStep = uiJob?.match(
-      /- name: Performance evidence freshness \+ budget gate\n[\s\S]*?(?=\n\s+- name: Build package and UI assets)/u,
+      /- name: Performance evidence freshness \+ budget gate\n[\s\S]*?(?=\n\s+# The packaged payload and its \/api\/health smoke)/u,
     )?.[0];
     expect(uiJob).toBeDefined();
     expect(uiJob).toContain("Release smoke E2E");
@@ -393,19 +494,10 @@ describe("dev quality workflows", () => {
     expect(performanceStep).not.toContain("rm -f docs/release/1209-perf-evidence.json");
     expect(performanceStep).toContain("rm -f docs/release/1580-workspace-perf-evidence.json");
     expect(performanceStep).toContain("npm run test:e2e:workspace-perf");
-    expect(evidenceStep).toContain("Validate tool-catalog performance evidence");
-    expect(evidenceStep).toContain("npm run check:tool-catalog-performance");
-    expect(evidenceStep).toContain("Validate immutable editor D12 performance evidence");
-    expect(evidenceStep).toContain(
-      "if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}",
-    );
-    expect(evidenceStep).toContain("npm run check:perf-evidence:editor");
-    expect(evidenceStep).toContain("Validate workspace performance evidence freshness");
-    expect(evidenceStep).toContain("npm run check:perf-evidence:workspace");
-    expect(evidenceStep).toContain("Validate coding runtime performance evidence");
-    expect(uiJob.indexOf("Validate tool-catalog performance evidence")).toBeLessThan(
-      uiJob.indexOf("Install Playwright browser"),
-    );
+    // #4808: no committed-evidence pin runs in this job before its functional checks; prepack
+    // blocks the release on all four instead.
+    expect(evidenceStep).not.toContain("check:tool-catalog-performance");
+    expect(evidenceStep).not.toContain("check:perf-evidence:");
     expect(freshnessStep).toContain(
       "if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}",
     );
@@ -464,7 +556,11 @@ describe("dev quality workflows", () => {
       const checkout = steps[checkoutAt];
       const candidateCheck = steps[candidateCheckAt];
 
-      expect(job["timeout-minutes"], `${jobName} must have a bounded timeout`).toBeGreaterThan(0);
+      if (jobName === "cross-platform-smoke") {
+        expect(job["timeout-minutes"]).toBe("${{ startsWith(matrix.os, 'windows') && 105 || 75 }}");
+      } else {
+        expect(job["timeout-minutes"], `${jobName} must have a bounded timeout`).toBeGreaterThan(0);
+      }
       expect(checkout, `${jobName} checkout must exist`).toBeDefined();
       expect(checkout.with.ref, `${jobName} must pin the run revision`).toBe(
         devDispatchCoverageJobs.has(jobName)
@@ -1049,15 +1145,33 @@ describe("dev quality workflows", () => {
     }
   });
 
-  it("reuses the successful prepack only for the immediately following optional install smoke", () => {
+  // #4810: the prepack chain runs step by step, each gate once, so both smokes pack the payload
+  // those steps judged instead of re-running the chain.
+  it("judges every prepack gate once before packing the payload for both install smokes", () => {
     const job = ciWorkflow.jobs["build-scan-sbom-smoke"];
-    const ordinaryAt = job.steps.findIndex((step) => step.run === "npm run smoke:install");
-    const optionalAt = job.steps.findIndex((step) => step.run === "npm run smoke:install:optional");
+    const runs = job.steps.map((step) => step.run ?? "");
+    const at = (command) => runs.findIndex((run) => run.split("\n").includes(command));
+    const ordinaryAt = at("npm run smoke:install");
+    const optionalAt = at("npm run smoke:install:optional");
     expect(ordinaryAt).toBeGreaterThan(-1);
     expect(optionalAt).toBe(ordinaryAt + 1);
     expect(job.env?.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS).toBeUndefined();
-    expect(job.steps[ordinaryAt].env?.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS).toBeUndefined();
+    expect(job.steps[ordinaryAt].env?.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS).toBe("1");
     expect(job.steps[optionalAt].env?.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS).toBe("1");
+    const seedAt = at("npm run provision:smoke");
+    const pruneAt = at("npm run prune:package-native-optionals");
+    expect(seedAt).toBeGreaterThan(-1);
+    expect(pruneAt).toBeGreaterThan(seedAt);
+    for (const gate of [
+      "npm run check:package-surface",
+      "npm run check:shell-spawn-guardrails",
+      "npm run check:security-regression-matrix",
+      "npm run check:publish-manifests",
+      "npm run check:portable-manifest",
+    ]) {
+      expect(at(gate), gate).toBeGreaterThan(pruneAt);
+      expect(at(gate), gate).toBeLessThan(ordinaryAt);
+    }
     for (const index of [ordinaryAt, optionalAt]) {
       expect(job.steps[index].if).toBeUndefined();
       expect(job.steps[index]["continue-on-error"]).toBeUndefined();
@@ -1155,6 +1269,35 @@ describe("dev quality workflows", () => {
     expect(ci).not.toMatch(/^\s*run: npm audit\b/mu);
   });
 
+  it.each([
+    ["portable-secure-read", "Compile and functionally qualify the real secure-read helper"],
+    ["cross-platform-smoke", "Verify productive native sources on Windows"],
+  ])(
+    "installs the pinned Windows runtime toolchain before %s builds a shipping helper",
+    (jobId, proof) => {
+      const job = ciWorkflow.jobs[jobId];
+      expect(job.permissions).toEqual({ contents: "read" });
+      const proofAt = job.steps.findIndex((step) => step.name === proof);
+      const installAt = job.steps.findIndex(
+        (step) => step.name === "Install the pinned Windows runtime toolchain",
+      );
+      expect(installAt).toBeGreaterThan(-1);
+      expect(proofAt).toBeGreaterThan(installAt);
+      expect(job.steps[installAt]).toEqual({
+        name: "Install the pinned Windows runtime toolchain",
+        if: "runner.os == 'Windows'",
+        "timeout-minutes": 30,
+        run: "pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1",
+      });
+    },
+  );
+
+  it("keeps the portable secure-read deadline unchanged outside Windows", () => {
+    expect(ciWorkflow.jobs["portable-secure-read"]["timeout-minutes"]).toBe(
+      "${{ matrix.platform_target == 'windows-x64' && 40 || 10 }}",
+    );
+  });
+
   it("runs native compensation on its owning platforms and aggregates it fail closed", () => {
     const crossPlatform = ci.match(
       / {2}cross-platform-smoke:\n[\s\S]*?(?=\n {2}firefox-smoke:\n)/u,
@@ -1178,7 +1321,7 @@ describe("dev quality workflows", () => {
     // defeating the fail-closed aggregation the .if/.run pins above assume. Neither smoke step
     // carries it today; this pin catches the one edit that would silently disarm them.
     expect(cmdSpawnSmoke["continue-on-error"]).toBeUndefined();
-    // #2992: the setup bootstrap smoke compiles the C stub, so it MUST run after MSVC is configured.
+    // #2992: the setup bootstrap smoke compiles the C stub with its production builder.
     const setupSteps = ciWorkflow.jobs["cross-platform-smoke"].steps;
     const setupBootstrapSmoke = setupSteps.find(
       (step) => step.name === "Smoke the Windows setup bootstrap",
@@ -1190,18 +1333,12 @@ describe("dev quality workflows", () => {
     );
     // Same fail-closed reasoning as the command-spawn smoke step above.
     expect(setupBootstrapSmoke["continue-on-error"]).toBeUndefined();
-    const msvcIndex = setupSteps.findIndex(
-      (step) => step.name === "Configure MSVC for native quality analysis",
+    const qualityIndex = setupSteps.findIndex(
+      (step) => step.name === "Verify productive native sources on Windows",
     );
-    const setupSmokeIndex = setupSteps.findIndex(
-      (step) => step.name === "Smoke the Windows setup bootstrap",
-    );
-    expect(msvcIndex).toBeGreaterThanOrEqual(0);
-    expect(setupSmokeIndex).toBeGreaterThan(msvcIndex);
-    expect(crossPlatform).toContain("Configure MSVC for native quality analysis");
-    expect(crossPlatform).toContain('Join-Path $env:RUNNER_TEMP "keiko-vcvars-env.cmd"');
-    expect(crossPlatform).toContain("$environment = & cmd.exe /d /c $vcvarsWrapper");
-    expect(crossPlatform).toContain("MSVC environment initialization failed");
+    const setupSmokeIndex = setupSteps.indexOf(setupBootstrapSmoke);
+    expect(qualityIndex).toBeGreaterThanOrEqual(0);
+    expect(setupSmokeIndex).toBeGreaterThan(qualityIndex);
     expect(crossPlatform).not.toContain(
       "github.event_name == 'pull_request' && github.base_ref == 'feat/keiko-editor'",
     );

@@ -34,6 +34,7 @@ import type { ConversationMemoryRuntimeContext } from "./memory-conversation-con
 import { captureSalientFromTurn } from "./memory-salience.js";
 import type { RouteContext } from "./routes.js";
 import { createInMemoryUiStore } from "./store/index.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const SECRET_MARKER = "FAKE-JOURNAL-SECRET-PLACEHOLDER";
 const SECRET_TURN = `The deployment login uses password=${SECRET_MARKER}.`;
@@ -157,7 +158,7 @@ function depsFor(
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => fakeModel(modelOutput),
-    store: createInMemoryUiStore(),
+    store: withMemoryAllowed(createInMemoryUiStore()),
     memoryVault: vault,
     memoryAuthorization: {
       reviewerId: "local-operator" as MemoryReviewerId,

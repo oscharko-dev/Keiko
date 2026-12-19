@@ -4,7 +4,7 @@ name: Windows gateway confinement development proof
 # Development proof only; this does not qualify the production runtime.
 on:
   push:
-    branches: [fix/3666-windows-coding-runtime, feature/4068-windows-workbench]
+    branches: [feature/4068-windows-workbench]
   workflow_dispatch:
 
 permissions: {}
@@ -12,7 +12,7 @@ permissions: {}
 jobs:
   filter-lifecycle:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -40,6 +40,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run build:packages
         shell: pwsh
+      - name: Install the pinned Windows runtime toolchain
+        shell: pwsh
+        run: pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1
       - name: Compile, analyze, validate and prove dynamic filter cleanup
         run: node scripts/testing/test-windows-gateway-filters.mjs --filter-lifecycle
       - name: Prove durable-deny guard cleanup after gateway permit revocation
@@ -57,11 +60,11 @@ jobs:
         shell: pwsh
 
   # #4068 (ADR-0043 D21): the pipe-relayed confinement that needs no installed service. Builds the
-  # supervisor exactly as the release does (windows-latest, MSVC, /Brepro), proves the relay rules
-  # and an end-to-end relayed tree, and keeps the built image so its digest can be pinned.
+  # supervisor with the same pinned MSVC/SDK and /Brepro as the release, proves the relay rules
+  # and an end-to-end relayed tree, and retains the compiled supervisor.
   relay-confinement:
-    runs-on: windows-latest
-    timeout-minutes: 20
+    runs-on: windows-2025
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -74,6 +77,9 @@ jobs:
           package-manager-cache: false
       - name: Verify governed Node.js and npm toolchain
         run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Install the pinned Windows runtime toolchain
+        shell: pwsh
+        run: pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1
       - name: Build the runtime supervisor as the release does
         shell: pwsh
         run: |
@@ -83,13 +89,7 @@ jobs:
           Get-FileHash -Algorithm SHA256 relay-out\keiko-runtime-supervisor.exe | Format-List
           (Get-Item relay-out\keiko-runtime-supervisor.exe).Length
       - name: Prove the relay plan and port-rewrite rules
-        shell: pwsh
-        run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
-          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS /Fo:relay-out\ /Fe:relay-out\gateway-relay-test.exe native\runtime-supervisor\windows\gateway_relay.c native\runtime-supervisor\windows\gateway_relay.test.c /link advapi32.lib ws2_32.lib"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          relay-out\gateway-relay-test.exe
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        run: node scripts/testing/test-windows-gateway-relay-plan.mjs
       - name: Prove a relayed tree end to end
         run: node scripts/testing/test-windows-relay-confinement.mjs --helper relay-out/keiko-runtime-supervisor.exe
       - name: Prove run resource bounds with the release-built supervisor

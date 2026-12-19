@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { fetchGitBranches, fetchGitStatus, fetchGitSummary } from "./api";
+import { fetchGitBranches, fetchGitDiff, fetchGitStatus, fetchGitSummary } from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -11,6 +11,7 @@ describe("repository read abort signal", () => {
     ["status", (signal): Promise<unknown> => fetchGitStatus("/repo", { signal })],
     ["branches", (signal): Promise<unknown> => fetchGitBranches("/repo", { signal })],
     ["summary", (signal): Promise<unknown> => fetchGitSummary("/repo", { signal })],
+    ["diff", (signal): Promise<unknown> => fetchGitDiff({ root: "/repo" }, { signal })],
   ];
 
   it.each(reads)("ends the %s request when the caller aborts", async (_name, read) => {

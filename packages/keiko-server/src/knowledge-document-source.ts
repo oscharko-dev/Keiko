@@ -9,6 +9,7 @@ import {
   documentScopeFallback,
   decodeCursor,
   admittedKnowledgeDocumentInventory,
+  admittedKnowledgeDocumentScopes,
   KNOWLEDGE_DOCUMENT_INVENTORY_MAX,
   type ScopedKnowledgeDocument,
   type PageCursor,
@@ -40,7 +41,9 @@ export function knowledgeDocumentScope(
   return document.documentScope ?? documentScopeFallback(document);
 }
 
-export function knowledgeDocumentRevision(document: KnowledgeDocument): string {
+export function knowledgeDocumentRevision(
+  document: Pick<KnowledgeDocument, "contentHash" | "mediaType" | "extractionStatus">,
+): string {
   return knowledgeDigest(
     JSON.stringify([document.contentHash, document.mediaType, document.extractionStatus]),
   );
@@ -132,6 +135,54 @@ export function findKnowledgeDocument(
   return document !== undefined && knowledgeDocumentRevision(document) === revisionDigest
     ? document
     : undefined;
+}
+
+export interface KnowledgeDocumentReadProof {
+  readonly selected: KnowledgeDocument;
+  readonly sourceId: QualityIntelligenceHandoff.ScopeDocumentText["sourceId"];
+  readonly textRevision: string;
+}
+
+export interface KnowledgeDocumentRead {
+  readonly text: string;
+  readonly proof: KnowledgeDocumentReadProof;
+}
+
+export function readKnowledgeDocumentText(
+  store: KnowledgeStore,
+  scopes: readonly Scope[],
+  selected: KnowledgeDocument,
+): KnowledgeDocumentRead | undefined {
+  const scope = scopes.find((candidate) => candidate.capsuleIds.includes(selected.capsuleId));
+  if (scope === undefined || selected.extractionStatus !== "extracted") return undefined;
+  const current = QualityIntelligenceHandoff.readScopeDocumentText(store, scope, selected);
+  if (
+    current?.displayName !== selected.displayName ||
+    knowledgeDocumentRevision(current) !== knowledgeDocumentRevision(selected)
+  )
+    return undefined;
+  const { sourceId, text } = current;
+  return { text, proof: { selected, sourceId, textRevision: knowledgeDigest(text) } };
+}
+
+/** The reply holds collection counts from preparation, so its selected scopes still must hold. */
+export function knowledgeDocumentReadStillCurrent(
+  deps: UiHandlerDeps,
+  store: KnowledgeStore,
+  reader: KnowledgeReader,
+  snapshot: KnowledgeDocumentSnapshot,
+  proof: KnowledgeDocumentReadProof,
+): boolean {
+  const current = admittedKnowledgeDocumentScopes(store, knowledgeReaderScopes(deps, reader));
+  if (
+    JSON.stringify([current.scopes, current.refusals]) !==
+    JSON.stringify([snapshot.scopes, snapshot.refusals])
+  )
+    return false;
+  const result = readKnowledgeDocumentText(store, current.scopes, proof.selected);
+  return (
+    result?.proof.sourceId === proof.sourceId && result.proof.textRevision === proof.textRevision
+  );
 }
 
 /** The selected document is filtered inside the existing admitted reader, before its read bound. */

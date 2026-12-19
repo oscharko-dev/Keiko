@@ -44,7 +44,12 @@ import {
   defineActivityLogOperation,
   type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import { RequestBodyTooLargeError, readBoundedRequestBody } from "../bounded-request-body.js";
+import {
+  RequestBodyTooLargeError,
+  readBoundedRequestBody,
+  readJsonRequestBodyOutcome,
+  type JsonRequestBodyOutcome,
+} from "../bounded-request-body.js";
 import {
   beginAppSessionAdmission,
   resolveAppSessionReadAuthority,
@@ -140,6 +145,7 @@ const RUNTIME_REFUSAL_REASONS = [
   "pod-runtime-unsupported",
   "jira-pod-unavailable",
   "github-pod-unavailable",
+  "mcp-runtime-unsupported",
   "mcp-server-name-reserved",
   "mcp-server-unavailable",
   "retry-selection-widened",
@@ -162,6 +168,7 @@ const RUNTIME_REFUSAL_REASONS = [
   "runtime-supervisor-no-desktop",
   "runtime-supervisor-image-path",
   "runtime-supervisor-refused",
+  "runtime-path-lookup-denied",
   "payload-too-large",
 ] as const satisfies readonly RuntimeMutationRefusalReason[];
 
@@ -219,6 +226,7 @@ const RUNTIME_REFUSAL_ERROR_KINDS: Partial<
   "pod-runtime-unsupported": "conflict",
   "jira-pod-unavailable": "unavailable",
   "github-pod-unavailable": "unavailable",
+  "mcp-runtime-unsupported": "conflict",
   "mcp-server-name-reserved": "conflict",
   "mcp-server-unavailable": "unavailable",
   "retry-selection-widened": "conflict",
@@ -365,6 +373,7 @@ const CONFLICT_START_FAILURES: ReadonlySet<CodingWorkbenchRuntimeStartFailureCod
   "pod-runtime-unsupported",
   "jira-pod-unavailable",
   "github-pod-unavailable",
+  "mcp-runtime-unsupported",
   "mcp-server-name-reserved",
   "mcp-server-unavailable",
   "retry-selection-widened",
@@ -484,20 +493,20 @@ async function readBody(req: IncomingMessage, limit: number = MAX_BODY_BYTES): P
 async function withBody(
   work: () => Promise<RouteResult>,
   correlationId?: string,
-  onTooLarge?: () => void,
 ): Promise<RouteResult> {
   try {
     return await work();
   } catch (error) {
-    if (error instanceof RequestBodyTooLargeError) {
-      onTooLarge?.();
-      return {
-        status: 413,
-        body: errorBody("PAYLOAD_TOO_LARGE", "Request body exceeds the size limit.", correlationId),
-      };
-    }
+    if (error instanceof RequestBodyTooLargeError) return payloadTooLarge(correlationId);
     throw error;
   }
+}
+
+function payloadTooLarge(correlationId?: string): RouteResult {
+  return {
+    status: 413,
+    body: errorBody("PAYLOAD_TOO_LARGE", "Request body exceeds the size limit.", correlationId),
+  };
 }
 
 // PR #3394 review: the two denial shapes below used to be selected purely by whether `runId` was
@@ -591,48 +600,77 @@ interface RuntimeMutation {
   readonly abandoned: AbortSignal | undefined;
 }
 
-function refuseLostAdmission(
-  { ctx, deps, runId, operationName }: RuntimeMutation,
-  abandoned: boolean,
-): RouteResult {
-  const reason = abandoned ? "start-abandoned" : "authority-resolution-failed";
+function refuseLostAdmission({
+  ctx,
+  deps,
+  runId,
+  operationName,
+  abandoned,
+}: RuntimeMutation): RouteResult {
+  const startAbandoned =
+    abandoned?.aborted === true && (operationName === "start" || operationName === "retry");
+  const reason = startAbandoned ? "start-abandoned" : "authority-resolution-failed";
   logMutationRefusal(deps, ctx, operationName, undefined, reason);
   if (runId !== undefined) return notFound(ctx.correlationId);
   return failureResult(
-    abandoned ? "runtime-unavailable" : "authority-resolution-failed",
+    startAbandoned ? "runtime-unavailable" : "authority-resolution-failed",
     ctx.correlationId,
   );
+}
+
+function isPauseControl(operation: RuntimeMutationOperationName): boolean {
+  return operation === "pause" || operation === "resume";
+}
+
+function runtimeMutationResult(
+  input: RuntimeMutation,
+  operations: CodingRunOperations,
+  result: CodingRuntimeStartResult,
+): RouteResult {
+  const { ctx, deps, runId, operationName } = input;
+  if (result.ok) return admittedMutation(deps, ctx, operations, result.snapshot);
+  if (result.controlAdmissionLost === true) return refuseLostAdmission(input);
+  // A refused start or retry may name a new run. Join the refusal to that run's own evidence.
+  logMutationRefusal(deps, ctx, operationName, result.runId ?? runId, refusalReason(result));
+  return failureResult(
+    result.failureCode,
+    ctx.correlationId,
+    result.issueBindingFailure,
+    result.modelRefusalReason,
+    result.widenedSelectionField,
+  );
+}
+
+function refuseMutationBody(
+  { ctx, deps, runId, operationName }: RuntimeMutation,
+  rejection: 400 | 413,
+): RouteResult {
+  const reason = rejection === 413 ? "payload-too-large" : "invalid-intent";
+  logMutationRefusal(deps, ctx, operationName, runId, reason);
+  return rejection === 413
+    ? payloadTooLarge(ctx.correlationId)
+    : failureResult("invalid-intent", ctx.correlationId);
 }
 
 async function mutateReadBody(
   input: RuntimeMutation,
   operations: CodingRunOperations,
-  body: unknown,
+  body: JsonRequestBodyOutcome,
 ): Promise<RouteResult> {
-  const { ctx, deps, runId, operationName, invoke, abandoned } = input;
+  const { ctx, deps, operationName, invoke, abandoned } = input;
   const { correlationId } = ctx;
-  if (body === undefined) {
-    logMutationRefusal(deps, ctx, operationName, runId, "invalid-intent");
-    return failureResult("invalid-intent", correlationId);
-  }
+  // A control checks paired admission before projecting any bounded-body outcome.
+  const admissionSignal =
+    body.kind === "rejected" && !isPauseControl(operationName) ? undefined : abandoned;
   const admission =
-    abandoned === undefined
+    admissionSignal === undefined
       ? undefined
-      : beginAppSessionAdmission(deps, ctx.req, abandoned, correlationId);
-  if (abandoned !== undefined && admission === undefined)
-    return refuseLostAdmission(input, abandoned.aborted);
+      : beginAppSessionAdmission(deps, ctx.req, admissionSignal, correlationId);
+  if (admissionSignal !== undefined && admission === undefined) return refuseLostAdmission(input);
   try {
-    const result = await invoke(operations, body, correlationId, admission?.authority);
-    if (result.ok) return admittedMutation(deps, ctx, operations, result.snapshot);
-    // A refused start or retry may name a new run. Join the refusal to that run's own evidence.
-    logMutationRefusal(deps, ctx, operationName, result.runId ?? runId, refusalReason(result));
-    return failureResult(
-      result.failureCode,
-      correlationId,
-      result.issueBindingFailure,
-      result.modelRefusalReason,
-      result.widenedSelectionField,
-    );
+    if (body.kind === "rejected") return refuseMutationBody(input, body.response.status);
+    const result = await invoke(operations, body.value, correlationId, admission?.authority);
+    return runtimeMutationResult(input, operations, result);
   } finally {
     // Transfer inactivity protection to a successful run before dropping the request's lease.
     admission?.release();
@@ -666,17 +704,10 @@ async function mutation(
   }
   if (runId !== undefined && (await required.operations.getSnapshot(runId)) === undefined)
     return notFound(ctx.correlationId);
-  return withBody(
-    async () =>
-      mutateReadBody(
-        { ctx, deps, runId, operationName, invoke, abandoned },
-        required.operations,
-        await readBody(ctx.req, bodyLimitOf(operationName)),
-      ),
-    ctx.correlationId,
-    () => {
-      logMutationRefusal(deps, ctx, operationName, runId, "payload-too-large");
-    },
+  return mutateReadBody(
+    { ctx, deps, runId, operationName, invoke, abandoned },
+    required.operations,
+    await readJsonRequestBodyOutcome(ctx.req, bodyLimitOf(operationName), ctx.correlationId),
   );
 }
 
@@ -767,9 +798,8 @@ function composedProfileReadiness(
     // runtime this profile composes; a Codex subscription run never serves Pods, and the browser
     // offers none for it (`offeredCodingWorkbenchPodTools`) (#4698 review).
     podTools: runtimeServesPods("keiko-sidecar", profile),
-    ...(deps.codingRuntimeHostQualified === true &&
-    deps.codingRuntimeConfiguredMcpSelection !== undefined
-      ? { configuredMcpSelection: deps.codingRuntimeConfiguredMcpSelection }
+    ...(deps.codingRuntimeHostQualified === true
+      ? { configuredMcpSelection: deps.codingRuntimeConfiguredMcpSelection ?? "unavailable" }
       : {}),
   };
 }
@@ -894,19 +924,24 @@ function runMutationRoute(
     runId: string,
     body: unknown,
     correlationId?: string,
+    authority?: CodingRuntimeAdmissionAuthority,
+    abandoned?: AbortSignal,
   ) => ReturnType<CodingRunOperations["start"]>,
   concealment?: MutationConcealment,
 ): (ctx: RouteContext, deps: UiHandlerDeps) => Promise<RouteResult> {
   return (ctx, deps): Promise<RouteResult> => {
     const runId = ctx.params.runId;
     if (runId === undefined) return Promise.resolve(notFound(ctx.correlationId));
+    const abandoned = isPauseControl(operationName) ? clientAbandonSignal(ctx) : undefined;
     return mutation(
       ctx,
       deps,
       runId,
       operationName,
-      (runtime, body, correlationId) => invoke(runtime, runId, body, correlationId),
+      (runtime, body, correlationId, authority) =>
+        invoke(runtime, runId, body, correlationId, authority, abandoned),
       concealment,
+      abandoned,
     );
   };
 }
@@ -946,12 +981,16 @@ export const handleCodingRuntimeRecoveryAcknowledgement = runMutationRoute(
   (runtime, runId, body) => runtime.acknowledgeRecovery(runId, body),
 );
 
-export const handleCodingRuntimePause = runMutationRoute("pause", (runtime, runId, body) =>
-  runtime.pause(runId, body),
+export const handleCodingRuntimePause = runMutationRoute(
+  "pause",
+  (runtime, runId, body, _correlationId, authority, abandoned) =>
+    runtime.pause(runId, body, authority, abandoned),
 );
 
-export const handleCodingRuntimeResume = runMutationRoute("resume", (runtime, runId, body) =>
-  runtime.resume(runId, body),
+export const handleCodingRuntimeResume = runMutationRoute(
+  "resume",
+  (runtime, runId, body, _correlationId, authority, abandoned) =>
+    runtime.resume(runId, body, authority, abandoned),
 );
 
 // Revoking the #2387 internet research grant drops it for the parent run and every child in one
@@ -1045,10 +1084,10 @@ export const handleCodingRuntimeCommands = runChannelProjection(
 );
 
 /**
- * A live native run's MCP servers (#3903 AC3): each admitted server's name, a closed status and
- * whether it authorizes through OAuth. The runtime's error text never leaves the server. Reading
- * consumes no revision and no request id; an unpaired caller receives the one constant payload
- * before any run resolution, so this read is never an existence oracle (ADR-0141 D6).
+ * A live run's MCP servers (#3903 AC3): each admitted server's name, a closed status and whether
+ * it authorizes through OAuth. A failed runtime read returns `unavailable` in place of the list.
+ * Reading consumes no revision or request id. An unpaired caller receives the constant payload
+ * before run resolution, so this read is never an existence oracle (ADR-0141 D6).
  */
 export const handleCodingRuntimeMcpServers = runChannelProjection(
   unpairedCodingWorkbenchRuntimeMcpChannelPayload,

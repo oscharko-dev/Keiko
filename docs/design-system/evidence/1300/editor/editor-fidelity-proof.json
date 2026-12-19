@@ -61,15 +61,11 @@
     },
     {
       "path": "docs/design-system/evidence/1300/source-inputs.json",
-      "sha256": "a7af5732f29dcad779051741cb4874a5f07c0f914db8cdb87c7ff1c910a8aee1"
+      "sha256": "d2e905b9be32eb4774300958fca3489f3d226b64b104f4a76873f6755f42f2ec"
     },
     {
       "path": "package-lock.json",
-      "sha256": "21aef2a0e0a6fe1f76a35da9a1f6a797d3a68e11b3fab084c844b8eb26ab8d1e"
-    },
-    {
-      "path": "package.json",
-      "sha256": "2d5e740889390675ad46b611aa7f07c2248c793021d1f114b675ce6aad6eb0a0"
+      "sha256": "4ff212b42efdea64f387239c97cb6bb7909dc27015521c2b83472751a2ff40ad"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -81,7 +77,7 @@
     },
     {
       "path": "packages/keiko-ui/package.json",
-      "sha256": "6b6167fbf27b064ab5ea13c3db54416bf62caa1dbf8ea7a76b3087997e5d3c27"
+      "sha256": "f0abc0c75281ae2d39210c599a02bc2446d265400d7cef5dcb069cb7287d9d01"
     },
     {
       "path": "packages/keiko-ui/read-stylesheet.mjs",
@@ -112,8 +108,12 @@
       "sha256": "a6b9b6b82aab0067d8cfc0c73a4338190e7a22ce06348f1efa2491d1f9d8467b"
     },
     {
+      "path": "scripts/lib/compare-strings.mjs",
+      "sha256": "08d572a01747974d1c7b142d81dee39859faca4292a9c45025e5679220795bdb"
+    },
+    {
       "path": "scripts/lib/design-evidence-sources.mjs",
-      "sha256": "764a3ba84c609808b628f1cd1468cd751aea926fecf418fc4dfd7e0b007db098"
+      "sha256": "4adf45caba94400c5d202c549057933a229040ab58e51bb4ee46ec5ebe25b612"
     },
     {
       "path": "scripts/lib/host-executable.mjs",
@@ -140,8 +140,8 @@
     "keiko-editor-tokens.css": "f6003eb2fbbad9ac0f4e4cb6fff2476d63e7a1e33e48ec218e7bef8df2e3cffc"
   },
   "run": {
-    "generatedAt": "2026-12-16T13:08:07.480Z",
-    "repoHeadSha": "88758bd8425ded1fd09803f41136e7fabb14059e"
+    "generatedAt": "2026-12-18T14:05:18.371Z",
+    "repoHeadSha": "de28bd6f06ef28245fca9a9574d46e35929102be"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "tokenFidelity": {

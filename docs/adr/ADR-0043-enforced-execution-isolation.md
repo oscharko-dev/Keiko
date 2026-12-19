@@ -1087,6 +1087,15 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
   its task worktrees and runtime state under the user profile, on the system volume. A checkout on
   another volume sets `KEIKO_STATE_DIR` to a directory on the system volume. A user's own checkout
   on the system volume is granted as D21 describes.
+- **Mount manager access.** [Measured on 2026-12-16](https://github.com/oscharko-dev/Keiko/actions/runs/49886828694): the lookup above also needs the execute entry for
+  `ALL APPLICATION PACKAGES` that stock Windows 11 puts on the mount manager device. Hosted Windows
+  Server 2022 and 2025 images lack it, and [others report](https://github.com/microsoft/mxc/issues/1464) Windows 11 machines without it. There the lookup is
+  denied on the system volume too, and OpenCode stops before readiness with `EPERM` on `realpath`.
+  Such a run settles as `runtime-path-lookup-denied`; the code names the refused lookup, not its cause.
+  `scripts/restore-hosted-windows-container-access.ps1` restores that one entry on disposable hosted
+  runners before each OpenCode qualification. Keiko changes no device entry on a person's machine;
+  affected machines are tracked in
+  [#4774](https://github.com/oscharko-dev/Keiko/issues/4774).
 - **Work location.** Amended by D21 (2026-11-19): the operator's own checkout or folder is granted
   through the same worktree capability, except a drive root, the user profile itself and Keiko's
   own state, which are refused as `workspace-location-unsupported` (reason `protected-folder`). A

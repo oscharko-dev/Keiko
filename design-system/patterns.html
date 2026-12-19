@@ -447,14 +447,29 @@
           <div class="num">04 — EMPTY STATES</div>
           <h2>Empty states</h2>
           <p>
-            An empty surface is an invitation, not a dead end: one calm line and one obvious primary
-            action.
+            An empty surface is an invitation, not a dead end: one calm picture and one obvious
+            action, with no text beside it. Keiko's avatar shows what the surface is for, so it
+            reads at a glance: at the whiteboard on the empty workspace, at the desk with headphones
+            in a new Coding Workbench. One component serves every such place:
+            <span class="cls">KeikoAvatarScene</span> in
+            <span class="cls">components/desktop/</span>.
+          </p>
+          <p>
+            The picture is decorative (empty alt text). On the workspace the picture is the action:
+            it starts a new chat, has its own accessible name and description and a focus ring, and
+            lifts by two pixels on hover (no lift under reduced motion). The dot grid fades out
+            behind the scene, sets in again close to its edge along a short, soft curve, and keeps
+            full strength everywhere else; the fade follows the scene's measured size and position
+            at every window size. The workbench scene has no action and no backdrop fade; only the
+            desk fades out at the picture's left and bottom cut edges, a short static mask. Each
+            picture is a lossless PNG with a 2x source and never grows past its 1x size; it shrinks
+            with the surface, so a short window shows the whole scene.
           </p>
         </div>
         <div class="card" style="padding: 24px">
           <div
             style="
-              height: 240px;
+              height: 360px;
               border-radius: 12px;
               border: 1px solid var(--line);
               background: var(--bg);
@@ -474,21 +489,26 @@
                   transparent 0
                 );
                 background-size: 24px 24px;
+                mask-image: radial-gradient(
+                  ellipse 204px 153px at 50% 50%,
+                  transparent 70%,
+                  rgb(0 0 0 / 50%) 85%,
+                  black 100%
+                );
               "
             ></div>
             <div style="position: relative; text-align: center">
-              <div
-                style="width: 34px; height: 34px; margin: 0 auto 14px; color: var(--accent-text)"
-              >
-                <span class="ico" data-licon="spark" data-size="34"></span>
-              </div>
-              <div style="font-size: 15px; font-weight: 600">Empty workspace</div>
-              <div style="font-size: 13px; color: var(--fg-muted); margin: 4px 0 16px">
-                Open a window to start working
-              </div>
-              <button class="c-btn c-btn--primary">
-                <span class="ico" data-licon="plus" data-size="15"></span>New window
-              </button>
+              <img
+                src="../packages/keiko-ui/public/avatar/keiko-avatar-whiteboard.png"
+                srcset="
+                  ../packages/keiko-ui/public/avatar/keiko-avatar-whiteboard.png    1x,
+                  ../packages/keiko-ui/public/avatar/keiko-avatar-whiteboard@2x.png 2x
+                "
+                width="240"
+                height="180"
+                alt=""
+                style="display: block; margin: 0 auto"
+              />
             </div>
           </div>
         </div>
@@ -504,7 +524,16 @@
             there. One component serves every such view: <span class="cls">ViewerDialog</span> in
             <span class="cls">components/desktop/modals/</span>. Its content keeps the reading scale
             of the window that opened it: a person who enlarged that window's text reads the file or
-            diff at the same size, in a viewer that stays fitted to the screen.
+            diff at the same size, in a viewer that stays fitted to the screen. Text, images and
+            file metadata each sit in a named reading region that can receive Tab focus and scroll
+            from the keyboard.
+          </p>
+          <p>
+            A multi-file diff has a file list beside the changes. When the reading area narrows,
+            including at higher zoom, a labelled file selector and Go to file button sit above the
+            changes. Both jump to the file and move focus to its section. A checkmark identifies the
+            selected diff layout. Where a line can be referenced in a message, the full line-number
+            cell is the target and the row gives it the height of a small control.
           </p>
         </div>
         <div class="card" style="padding: 24px">
@@ -589,7 +618,9 @@
               <td>Dismissal</td>
               <td>
                 Close button, <span class="cls">Esc</span> and a click on the backdrop all close it.
-                The focus then returns to what opened it.
+                Focus returns to the original control. If a Files refresh removes it, focus returns
+                to the current file row or the Files tree. If the root changes, focus returns to the
+                Files tree. Focus already moved to another control stays there.
               </td>
             </tr>
             <tr>

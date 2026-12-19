@@ -70,10 +70,18 @@ without failing. An unreadable or ambiguous input fails closed.
 
 The rehearsal skips exactly the checks that cannot be answered without the tag: that the tag points
 at the commit and names `v<version>`, and `scripts/verify-release-required-checks.mjs`, which reads
-the required check runs of the tagged commit. It still validates the release workflow authority
-(`check:release-required-workflows`) and the approved runtime inputs (`check:portable-approvals`).
+the required check runs of the tagged commit. It still relies on a validated release workflow
+authority (`check:release-required-workflows`) and approved runtime inputs
+(`check:portable-approvals`); the amendment below names where each event judges them.
 `release.yml` is not rehearsed: Keiko release-trust signing, npm publish, and the GitHub Release
 upload stay with an explicit human dispatch on the tag.
+
+**Amendment (owner decision, 2026-12-17, #4810).** Both checks are pure functions of the one tree
+every staging leg builds, so each event judges them exactly once. A dev push leaves them to Core
+quality, which judged the same tree on its pull request. A stable tag is its own input and judges
+both in `stage-linux-production`'s tag authority step, whose success `assemble` needs. A manual
+dispatch runs `check:portable-approvals` once in `stage-linux-manual`. The Windows and macOS
+staging legs judge neither.
 
 ### D4 — A rehearsal signs under its own identity
 
@@ -193,7 +201,21 @@ publishes; it only has to be verifiable by it.
   on a clock. A running evaluation is never cancelled, and GitHub keeps only the newest pending one.
 - **Exactly once.** A request whose tag already has a publish run started after it is left alone,
   whatever that run's outcome; a failed publish needs a new press, never an automatic retry. A failed
-  build or check only stops the release; re-running that workflow continues it.
+  build or check only stops the release; re-running that workflow continues it. The one exception
+  (#4804): when GitHub finished the first publish attempt as `failure` and the ADR-0161 classifier
+  (`classifyRunJobs`) finds that every failed job executed zero steps under a pinned runner-failure
+  annotation, no code of that attempt ran, so `release-advance.yml` re-runs the failed jobs of that run
+  once. A second attempt, a run a person cancelled, any job that executed a step, and unreadable or
+  incomplete evidence all still need a new press. A re-run keeps the copied `authorize` job; if
+  `authorize` itself never got a runner, it runs as `github-actions[bot]` and accepts only a commit an
+  owner requested with the button, as for any dispatch by the automation.
+- **A partial re-run publishes the staged tarball.** "Re-run failed jobs" copies every job that already
+  succeeded into the new attempt with its original start and completion times, while the artifacts of
+  that execution keep the earlier attempt in their names. The publisher therefore binds the staged
+  `npm-root-release-<attempt>` artifact and each native receipt to the attempt in which its job
+  actually executed, not to the newest copy, so re-running only the failed jobs can publish (#4804).
+  A re-executed staging job, a receipt from another execution, or a copy whose times differ from its
+  original fails closed as before.
 - **The authorization.** The dispatched run's `authorize` job decides who may publish in one tested
   place (`scripts/lib/release-automation.mjs`): an allowlisted owner who dispatched the tag directly,
   or `github-actions[bot]` for a commit an owner requested with the button. Every other actor, a

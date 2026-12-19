@@ -74,8 +74,8 @@ message, taken from `accepted` records with sensitivity `public`
 (`gatherKnownFacts`, `MAX_KNOWN_FACTS_SHOWN`). The learner can be a different configured model than
 the chat's.
 
-The learner returns a few facts, each with its verbatim evidence, a subject (`self` or `team`), a
-type and a relation to the facts already known (`memory-salience.ts`,
+The learner returns every durable fact the message states, with no fixed number, each with its
+verbatim evidence, a subject (`self` or `team`), a type and a relation to the facts already known (`memory-salience.ts`,
 `keiko-memory-capture/src/salience.ts`). Code then checks the person's own words:
 
 - `fact-admission.ts` admits a fact only if its evidence is verbatim, one clause, and states
@@ -88,26 +88,30 @@ type and a relation to the facts already known (`memory-salience.ts`,
   every fact in another scope (a learned `project` fact too), is fixed: a learned fact that would
   replace it is stored as a `new` fact beside it (`memory-salience.ts`, `fixed`).
 
-When in doubt, Keiko stores less.
+These admission checks are being removed step by step; the model, not a fixed rule, is to decide
+what is worth remembering.
 
 ### 4. Content gates and acceptance
 
 Refused in every mode (`memory-capture-policy.ts`, `capture-safety.ts`):
 
 - text that matches a credential pattern, or a customer identifier an operator configured;
-- text that matches the keyword lists of the denied categories health data and identifiable third
-  parties;
-- any fact with sensitivity `confidential` (`isPersistableMemoryCandidate`), which means a marker
-  word such as "vertraulich" or "private:", an email address, a phone-shaped number, a German IBAN
-  or a labelled German tax id in the sentence (`classifySensitivity`). An IBAN of another country
-  or a labelled customer number is recognised only on the learned path
-  (`looksLikePersonalIdentifier`).
+- text that matches a denied category an operator configured (`memoryDeniedCategoryMatchers`);
+  Keiko ships none since 2026-12-17 (#4205 decision 34);
+- any fact with sensitivity `confidential` (`isPersistableMemoryCandidate`), which means an
+  identifier of the secret floor in the sentence: a German IBAN, a labelled German tax id or a
+  German telephone number (`looksLikeEuDePii` in `secret-patterns.ts`, used by
+  `classifySensitivity`). An IBAN of another country or a labelled customer number is recognised
+  only on the learned path (`looksLikePersonalIdentifier`). Marker words such as "vertraulich",
+  email addresses and other telephone shapes no longer refuse a fact (#4205 decisions 33 and 34).
+  An email address or a telephone number still keeps memory text off an embedding provider
+  outside the tenant (see **Embedding** below).
 
 These gates are patterns, not an understanding of the content, and the two paths differ. The learned
 path also drops statements about other people and personal identifiers by deterministic checks
-(`fact-admission.ts`). The explicit "remember" path has only the patterns above: a statement about a
-person the keyword list does not name, a customer number that no operator configured, and a health
-statement in words the list does not hold are stored. The findings are recorded on #4206.
+(`fact-admission.ts`); the deletion steps of #4205 remove those checks too. The explicit "remember"
+path has only the patterns above: a statement about a person, a customer number that no operator
+configured and a health statement are stored.
 
 A fresh private fact that passes the content and validity checks can be accepted in every mode
 (`admitFreshMemoryCapture`). A fact in a non-private scope needs Supervised workspace or Full access.
@@ -217,7 +221,15 @@ in their original scopes until a person deletes them.
 - **Earlier values.** If the question asks about the past ("früher", "before", …), each memory
   carries up to two values it replaced, labelled `earlier value, since replaced:`.
 - **Embedding.** `memory-embedding.ts` embeds facts and queries with the configured embedding
-  provider. The query is sent only if the egress checks allow it. Otherwise recall uses words only.
+  provider. Every memory embedding, a stored fact, an edited fact, a forget statement, a CLI
+  backfill or a query, passes one egress rule right before it is sent (the CLI backfill applies the
+  built-in secret and format checks; a deployment's configured denied categories and customer
+  identifiers are server composition options it does not load)
+  (`memory-embedding-egress.ts`): a secret or a deployment-denied category never leaves; text with
+  an email address or a telephone number goes only to a provider inside the tenant (loopback, a
+  private address, a `.local` or `.internal` host); everything else goes to the configured
+  provider. A refused text is logged as `embedding.memory.unavailable` with reason
+  `egress-refused-secret` or `egress-refused-outside-tenant`; recall then uses words only for it.
 
 Placement in the prompt: the profile goes into the system message inside a fence marked
 `UNTRUSTED_PERSON_PROFILE`. The recalled memories go into the user message after the question,
@@ -255,7 +267,7 @@ The records are body-free: counts, statuses, hashes and closed values, never a f
 | Chat                  | Yes, when on for the chat: profile and recall as above                                                                                                                            | Yes: explicit statements at once, the rest in passes |
 | Grounded answers      | Yes: the same `buildMemoryResult`; profile and recalled memories sit after the question (`grounded-qa.ts`)                                                                        | Yes: the same capture and learning marks             |
 | Voice                 | Through the Chat pipeline on the final transcript; the realtime session receives no memory (`voice-realtime.ts`, [ADR-0154](../adr/ADR-0154-canonical-twin-voice-pipeline.md) D5) | As a typed turn                                      |
-| Coding Workbench      | Yes: `project` and `workspace` scopes of the repository root, 2,000 tokens, with a per-run switch that is on by default (`codingRuntimeProjectMemory.ts`)                         | No                                                   |
+| Coding Workbench      | Yes: `project` and `workspace` scopes of the repository root, 2,000 tokens, while **Allow memory** is on; no per-run control (`codingRuntimeProjectMemory.ts`)                    | No                                                   |
 | Editor coding context | Yes: `project` scope of the root, at most 8 entries, one source among others (`codingContextProviders.ts`)                                                                        | No                                                   |
 | Workflows             | Bug investigation reads the `project` scope of the workspace root, 2,048 tokens (`bug-investigation/memory.ts`); no other workflow reads memory                                   | No                                                   |
 
@@ -287,11 +299,17 @@ value; it is no decision to switch memory off, so learning that waits keeps wait
 is corrected, and only `off` suppresses it. What you write while the value is invalid is not
 learned. The Activity Log operation `memory.switch.operator.resolved` records the effective startup
 setting. With the variable unset or set to `on`, the person's **Allow memory** switch and the Chat's
-own setting still apply. New Chats continue to start with memory off.
+own setting still apply. **Allow memory** is off until it is switched on, and since 1.5.18 the
+interface offers no way to switch it on: while memory is off, the rail button, the Chat controls and
+the MemoriaViva command are not shown. Someone whose memory is on keeps them and can switch it off.
+`PUT /api/memory/enablement` with an authorized app session still sets either state. So a new or
+updated installation without a stored decision runs Chat, Coding Workbench and every other surface
+without memory (owner decision 2026-12-17). Learning that still waits when such an installation
+starts is suppressed, as after switching off. New Chats also start with memory off.
 
 The personal switch takes effect immediately and survives a restart. Disabling it stops private
-and project memory recall and learning. A person can still inspect, correct and delete stored
-memory or ask Keiko to forget a fact in Chat. Queued learning is suppressed when switching off and
+and project memory recall and learning. Stored memory is kept, but the interface no longer leads to
+it while memory is off. Queued learning is suppressed when switching off and
 the system can still replay a pending forget. Turning memory off keeps existing vault records and
 tombstones. The operator can inspect the resolved state and its deciding switch through
 `GET /api/memory/enablement` using an authorized app session.
@@ -347,7 +365,6 @@ A malformed active retention variable disables only the retention step of the pa
 These are in the plan (epic #4205) but do not exist in the code, so do not look for them:
 
 - project memory as files in the project;
-- memory on by default;
 - a marker on every stored answer that drew on memory (the disclosure covers the latest answer);
 - export and import of memory;
 - episodes;

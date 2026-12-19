@@ -22,6 +22,7 @@ import {
   prepareSmokeUiLaunch,
   unpairedRefusalProblem,
 } from "./lib/smoke-browser-pairing.mjs";
+import { isMainModule } from "./lib/is-main-module.mjs";
 
 const NPM_INSTALL_TIMEOUT_MS = 90_000;
 const HEALTH_TIMEOUT_MS = 30_000;
@@ -85,8 +86,17 @@ function getPort(server) {
   return address.port;
 }
 
+// Same opt-in as scripts/installable-package-smoke.mjs: with KEIKO_SMOKE_PACK_IGNORE_SCRIPTS=1 the
+// already-built payload is packed without re-running the whole prepack chain (#4810), which CI
+// judges step by step, once, in the same job.
+export function packArguments(env = process.env) {
+  return env.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS === "1"
+    ? ["pack", "--silent", "--ignore-scripts"]
+    : ["pack", "--silent"];
+}
+
 function packRoot() {
-  const result = run("npm", ["pack", "--silent"], { cwd: repoRoot });
+  const result = run("npm", packArguments(), { cwd: repoRoot });
   if (result.status !== 0) {
     fail(`npm pack exited ${String(result.status)}: ${result.stderr}`);
   }
@@ -527,6 +537,19 @@ function assertNoFreshMemories(body, label) {
   assert(body.total === 0, `${label} returned total=${String(body.total)} before user action`);
 }
 
+async function assertMemoryOffUntilAllowed(baseUrl) {
+  const fresh = await api(baseUrl, "/api/memory/enablement");
+  assert(
+    fresh?.effective === false && fresh.decidedBy === "person",
+    "a fresh installation did not start with memory off",
+  );
+  const allowed = await api(baseUrl, "/api/memory/enablement", {
+    method: "PUT",
+    body: JSON.stringify({ enabled: true }),
+  });
+  assert(allowed?.effective === true, "allowing memory did not take effect");
+}
+
 async function assertFreshMemoryState(baseUrl) {
   assertNoFreshMemories(await api(baseUrl, "/api/memory?limit=10"), "fresh /api/memory");
   assertNoFreshMemories(
@@ -560,6 +583,7 @@ async function main() {
     const homeHtml = await fetchText(`${ui.baseUrl}/`);
     assert(homeHtml.includes("Keiko"), "home page did not contain the Keiko shell marker");
     await assertFreshMemoryState(ui.baseUrl);
+    await assertMemoryOffUntilAllowed(ui.baseUrl);
     await verifyConversationReady(ui.baseUrl);
 
     const memoryId = await rememberProjectFact(
@@ -717,9 +741,11 @@ async function main() {
   }
 }
 
-try {
-  await main();
-} catch (error) {
-  console.error(`installable-memory-smoke failed: ${errorText(error)}`);
-  process.exitCode = 1;
+if (isMainModule(import.meta.url)) {
+  try {
+    await main();
+  } catch (error) {
+    console.error(`installable-memory-smoke failed: ${errorText(error)}`);
+    process.exitCode = 1;
+  }
 }

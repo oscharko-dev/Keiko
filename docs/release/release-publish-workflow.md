@@ -43,7 +43,10 @@ A stable release starts from a reviewed, unpublished version already integrated 
    Merges that land on `dev` after the button was pressed do not move the tag; they belong to the next
    release. A failed tag build or required check stops the release; re-running the failed workflow
    continues it, and a fix that needs a new `dev` commit needs a new press. A failed publish is never
-   retried automatically: press the button again. The `npm-publish` environment scopes credentials but
+   retried automatically: press the button again. The only exception is a failed first publish attempt whose
+   failed jobs all executed zero steps under a pinned runner-failure annotation (ADR-0161): the
+   advance re-runs its failed jobs once (#4804). After any failure, "Re-run failed jobs" on the publish run
+   is enough; the publisher accepts the tarball staged by the earlier attempt. The `npm-publish` environment scopes credentials but
    has no reviewer rule; the owner's request is the authorization. An allowlisted owner may still
    dispatch `release.yml` directly on a tag, and cutting the tag by hand (`git tag -s v<version>` on the
    reviewed commit) remains the fallback while the App is unavailable. Do not publish packages and then
@@ -230,7 +233,10 @@ The `Portable assets` workflow (`.github/workflows/portable-assets.yml`) automat
 build-and-test half of the portable release path. On every `v*` tag push (and on manual dispatch)
 it:
 
-1. Validates the committed approved runtime inputs with `npm run check:portable-approvals`.
+1. Judges `npm run check:portable-approvals` and `npm run check:release-required-workflows` once
+   per event (#4810): a `v*` tag in `stage-linux-production`, a manual dispatch
+   (`check:portable-approvals` only) in `stage-linux-manual`, and a dev push not at all, because
+   Core quality judged that pull-request-proven tree.
 2. Downloads and digest-verifies the approved coding sidecar payloads with
    `npm run portable:prepare-sidecars` on each native target runner.
 3. Stages all four production portable targets from those approvals with
@@ -445,10 +451,87 @@ supervisor that requires host admission for verification steps (`aea85853…`, 2
 The `relay-confinement` job built it from `27cc4f19f` in CI run 49596134207, artifact 16906092916.
 The secure-read helper, patched step Node.js, ripgrep and both macOS runtime payloads retain their
 approved bytes. Two independent candidate preparations produced byte-identical tarballs and receipts
-for every target. The release owner publishes 1.1.11 on npm from `dev` after #4698 merges. The manifest
-and lockfile selection then follows in #4707 after npm reports the registered integrity. Until that
-follow-up, the root `optionalDependencies` keep 1.1.9 and the release gate
-`selectedCodingRuntimeFailures` blocks a product release.
+for every target. The release owner published 1.1.11 from `dev` on 2026-12-16. Run
+[49697976594](https://github.com/oscharko-dev/Keiko/actions/runs/49697976594) verified and published
+all three packages. #4707 selects them together in the root `optionalDependencies` and lockfile.
+The product release still requires fresh native installs and successful runtime admission on both
+macOS targets and Windows x64.
+
+For the historical trusted publication, the allowlisted release owner ran:
+
+```sh
+gh workflow run coding-runtime-publish.yml --repo oscharko-dev/Keiko --ref dev -f version=1.1.11
+```
+
+The command superseded the 1.1.10 publication handoff in #4698. The npm `dist.integrity` values for
+all three targets match the release register. Run the native qualification with the candidate's
+exact Git ref in `CANDIDATE_REF` before the product release.
+
+```sh
+gh workflow run coding-workbench-customer-shape.yml --repo oscharko-dev/Keiko \
+  --ref "$CANDIDATE_REF" -f npm_runtime_candidate=1.1.11
+```
+
+The workflow sets the candidate pins and resolves its lockfile in a temporary checkout. Each native
+runner (macOS arm64, Intel macOS and Windows x64) packs the unpublished root, installs it with npm
+against the public registry, and requires the verified npm runtime to admit and complete a synthetic
+Coding Workbench run. Download the three receipts once the qualification run finishes successfully.
+
+```sh
+gh run download "$QUALIFICATION_RUN_ID" --repo oscharko-dev/Keiko \
+  --pattern 'npm-runtime-qualification-*'
+```
+
+Record the run with the three target receipts in #4707. Each receipt names the candidate commit,
+manifest and lockfile digests, the packed root digest, the target, and that target's exact 1.1.11
+package identity, registry integrity, and successful admission. The tagged product publish workflow
+independently requires the same native matrix on the exact release checkout before the publish job
+can access release credentials.
+
+### Reproducing the Windows runtime helpers
+
+| Runner image     | Visual Studio build | MSVC toolset folder | Compiler        | Linker          | Windows SDK    |
+| ---------------- | ------------------- | ------------------- | --------------- | --------------- | -------------- |
+| `20261207.335.1` | `18.12.12412.261`   | `14.52.37025`       | `19.52.37029.0` | `14.52.37029.0` | `10.0.26100.0` |
+| `20261213.340.1` | `18.13.12503.80`    | `14.52.37025`       | `19.52.37032.0` | `14.52.37032.0` | `10.0.26100.0` |
+
+The compiler and linker versions come from the checksummed Microsoft tool payloads for each fixed
+Visual Studio release. The runner inventories record the SDK and IDE versions. The last green
+Portable assets run checked the current secure-read pin and the supervisor pin then in force. The
+current supervisor pin comes from the Windows confinement run for `27cc4f19f` on the same runner
+image. [Green portable run](https://github.com/oscharko-dev/Keiko/actions/runs/49494656393/job/152369731336)
+[Approved supervisor build](https://github.com/oscharko-dev/Keiko/actions/runs/49596134207/job/152726551710)
+[Green runner inventory](https://github.com/actions/runner-images/blob/win25-vs2026/20261207.335/images/windows/Windows2025-VS2026-Readme.md)
+[Fixed 18.12.1 channel](https://aka.ms/vs/18/stable/1eb1d4b3723574ad_-558830371/channel)
+[Fixed 18.13.0 channel](https://aka.ms/vs/18/stable/1c88b9217df60755_762474685/channel)
+
+The failing run's unpinned compiler selection built secure-read `2e748551…` and the supervisor
+`e11480aa…`. The pins are `8699612e…` and `aea85853…`. MSVC servicing can replace the
+compiler and linker inside the same toolset directory. `/Brepro` makes repeated builds from
+the same inputs reproducible, so the build also checks the actual compiler and linker builds.
+[Failing portable run](https://github.com/oscharko-dev/Keiko/actions/runs/49658944545/job/152952260818#step:14:1)
+[Failing runner inventory](https://github.com/actions/runner-images/blob/win25-vs2026/20261213.340/images/windows/Windows2025-VS2026-Readme.md)
+
+`scripts/install-windows-runtime-toolchain.ps1` uses the pinned Visual Studio Build Tools 18.12.1
+bootstrapper when the approved installation is absent. It checks Microsoft's Authenticode signature
+and the bootstrapper digest before a side-by-side installation. Both helper builders resolve that
+installation through `scripts/lib/windows-msvc.mjs`, which requests x64, the exact toolset and SDK
+and verifies the compiler and linker before compiling. An active Developer Command Prompt does not
+replace that resolution: its toolset can differ from the approved one and then builds other bytes.
+Portable staging still compares both
+unsigned helpers with the existing server pins. [Microsoft release history](https://learn.microsoft.com/en-us/visualstudio/releases/2026/release-history)
+[MSVC command-line toolchain selection](https://learn.microsoft.com/en-us/cpp/build/building-on-the-command-line?view=msvc-170)
+
+The Windows native quality check selects MSBuild from the same pinned Visual Studio version. The
+18.12.1 Build Tools installation includes the reviewed Roslyn compiler distribution by default.
+The Authenticode verifier check validates that distribution and the .NET Framework 4.8.1 references,
+then regenerates the committed assembly twice. The restricted-token loader test uses the same
+verified compiler and references. [Reviewed Roslyn build](https://github.com/oscharko-dev/Keiko/actions/jobs/135186129481)
+
+The Windows native toolchain workflow runs the two shipping builders and checks their byte digests
+and source identity on pull requests that touch those inputs and once a day on `dev`. A toolchain
+installation, version or hash failure stops that run. Use the existing Portable assets workflow on
+the same head to verify the staged Windows artifact.
 
 _Reproducing the pinned bytes._ The reviewed 1.1.7 candidate has 10 files, every file mode 0644
 (`--pack` fixes the modes of a `windows-x64` package by target, so a POSIX host cannot change the
@@ -870,11 +953,19 @@ The publish job runs `npm run release:publish -- --tag "$NPM_DIST_TAG"` once `au
 dispatch — either a direct tag dispatch by an allowlisted owner, or the `github-actions[bot]`
 dispatch from `release-advance.yml` for a commit a successful owner release request authorized — and
 after it re-verifies the release-required checks of the commit it was dispatched for and validates
-the green `Portable assets` run of that commit as its input.
+the green `Portable assets` run of that commit as its input. The Ubuntu staging job runs
+`prepack` and uploads one root npm tarball before the publication credentials are available.
+The macOS arm64, Intel macOS and Windows x64 npm jobs each install that artifact and record its
+SHA-256, checkout, runtime package and locked registry integrity with their admission result.
+The publisher verifies all three receipts before creating or modifying the portable release and
+passes the same tarball to npm with package scripts disabled. The pre-pin candidate run still
+builds a temporary package per native target.
+
 The script:
 
 - checks version and publish-manifest consistency,
-- checks workspace SBOM/license policy through the `check:workspace-supply-chain` gate in `prepack`,
+- requires the credential-free staging job's package, including its workspace SBOM/license policy
+  check through the `check:workspace-supply-chain` gate in `prepack`,
 - checks release-impact metadata for the current package version,
 - requires portable production artifacts to carry valid Keiko release trust and truthful native
   platform-evidence status, plus Linux runtime qualification, before they may be treated as
@@ -990,9 +1081,26 @@ attestation on the registry. The governed local publish is a recovery path when 
 cannot complete. When a version ships that way, record that it carries no publish attestation — of
 the 0.3.x line only 0.3.8 does.
 
-The local publish must run on **Linux**: the publish gates re-check editor bundle evidence whose
-gzip sizes are Linux-anchored, and a macOS run fails it for platform reasons alone. Any Linux host
-with Node, `gh`, and the credentials below works directly. The `gates` container
+Run local stable recovery on **Linux** from the exact release tag once every tagged `release.yml`
+run for that tag has completed. The protected workflow proves its own active `npm-publish` job with
+GitHub OIDC. Both entry points reserve the stable publication and its exact tag on GitHub before
+checking the current run again and making any release changes. Release tag writes use that same
+tag reservation and reread the plan while holding it. The tag transaction compares both that reservation
+and the previous tag object. The publisher reads the current registry `latest`
+while holding the reservation and refuses an older release or an unverifiable version order before
+changing GitHub Release assets, the registry, or deployments.
+
+Set `KEIKO_NPM_RELEASE_RUN_ID` to the completed authorized tag run ID and
+`KEIKO_NPM_PRODUCT_ARTIFACT_ID` to its
+`npm-root-release-<attempt>` artifact ID. Look up both IDs in GitHub Actions. The publisher checks the
+workflow, tag, commit, authorization, successful staging attempt, the customer-shape and macOS native
+boundary results, and the three effective native job attempts. Each artifact is bound to the attempt
+in which its job executed: after "Re-run failed jobs" the copied successful jobs of the new attempt
+point back to that execution. It downloads the root tarball and its matching receipts by immutable artifact ID and checks
+the GitHub archive digests, exact package bytes, and runtime identities. It checks the run attempt
+again at that verification point before changing the release.
+The GitHub credential needs **Actions read** access. Any Linux host with Node, `gh`, and the
+credentials below can run the recovery. The `gates` container
 (`docker/gates/docker-compose.yml`) is the closest ready-made Linux userland, but it is a gate
 image, not a release image, so a publish from it needs three things added in the same
 `docker compose run` invocation:
@@ -1002,11 +1110,22 @@ image, not a release image, so a publish from it needs three things added in the
   it, so install a pinned `gh` release binary into a writable path (`$HOME/bin` — the container runs
   as non-root and `/usr/local/bin` is read-only).
 - **Credentials and the allowlist, forwarded explicitly**: the Compose service declares none, so
-  pass `-e GH_TOKEN -e NPM_TOKEN -e KEIKO_RELEASE_OWNER_GITHUB_LOGINS` from the operator's shell.
+  pass `-e GH_TOKEN -e NPM_TOKEN -e KEIKO_RELEASE_OWNER_GITHUB_LOGINS` from the operator's shell,
+  together with `-e KEIKO_NPM_RELEASE_RUN_ID -e KEIKO_NPM_PRODUCT_ARTIFACT_ID`.
 - **A container-local clone of the tag**, not the bind-mounted checkout: `git clone --depth 1
 --branch v<version>` into a path under `/tmp`, then `npm ci` and `npm run provision:usearch`
   there. A checkout mounted from a git worktree carries a `.git` _file_ pointing at a main
   repository that is not mounted, and every git-reading gate fails on it.
+
+A publisher retains its reservation if it starts a registry write and cannot verify the exact version,
+tarball integrity, and `latest` tag. To recover that reservation or one left by a terminated publisher,
+the repository owner must establish that its job or local process has stopped and determine the
+outcome of any pending registry write.
+The publisher logs its unique holder under `refs/heads/keiko-release/npm-publication/owners/`.
+Clear that holder and its matching `tags/v<version>` and `latest` refs atomically with GitHub's
+[`updateRefs` mutation](https://docs.github.com/en/graphql/reference/git#updaterefs), comparing the
+expected source commit on every ref. A tag-only reservation has no `latest` ref. Leave the reservation
+in place if the owner or its outcome is uncertain.
 
 The `npm-publish` environment has no required-reviewer protection rule. Do not describe it as an
 approval gate. Human control is the release button: its `request` job runs only for an allowlisted

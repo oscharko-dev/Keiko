@@ -22,6 +22,8 @@ export interface UseCodingWorkbenchToolDetailsResult {
    * its state (`version`) moved.
    */
   readonly readToolDetail: (runId: string, callId: string, version?: string) => void;
+  /** Retire a disclosure's demand, including a refresh deferred behind an in-flight read. */
+  readonly cancelQueuedToolDetail: (runId: string, callId: string) => void;
   /** Read a call whose read failed again. */
   readonly retryToolDetail: (runId: string, callId: string) => void;
 }
@@ -66,6 +68,13 @@ export function useCodingWorkbenchToolDetails(
     },
     [readerFor],
   );
+  const cancelQueuedToolDetail = useCallback(
+    (callRunId: string, callId: string): void => {
+      const current = readerRef.current;
+      if (current !== undefined && current.runId === runId) current.cancelQueued(callRunId, callId);
+    },
+    [runId],
+  );
   const retryToolDetail = useCallback(
     (callRunId: string, callId: string): void => {
       readerFor()?.retry(callRunId, callId);
@@ -73,5 +82,5 @@ export function useCodingWorkbenchToolDetails(
     [readerFor],
   );
   const details = published !== null && published.runId === runId ? published.details : NO_DETAILS;
-  return { details, readToolDetail, retryToolDetail };
+  return { details, readToolDetail, cancelQueuedToolDetail, retryToolDetail };
 }

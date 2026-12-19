@@ -183,6 +183,307 @@ describe("memories a Coding run used", () => {
     ]);
   });
 
+  it.each(["CI", "UI", "DB", "PR", "Go"])(
+    "recalls a project fact about %s by its longer words, not by the short name alone",
+    async (term) => {
+      const vault = vaultWithProjectFact("/repo");
+      const factId = "mem-short-term" as MemoryId;
+      const body = `${term} uses dedicated infrastructure.`;
+      addProjectFact(vault, "/repo", factId, body);
+      addProjectFact(vault, "/repo", "mem-longer-word" as MemoryId, `${term}Related uses a proxy.`);
+      addProjectFact(vault, "/repo", "mem-ordinary-go" as MemoryId, "I go running every Friday.");
+      const port = portFor(vault, () => true);
+      const ask = (taskIntent: string): ReturnType<NonNullable<typeof port.recallForRun>> =>
+        port.recallForRun?.({ runId: "run-short-term", taskIntent, scopes }) ??
+        Promise.reject(new Error("Expected a recall path."));
+      expect((await ask(`Explain ${term}`)).includedMemoryIds).toEqual([]);
+      const recalled = await ask(`Explain the ${term} infrastructure`);
+      expect(recalled.includedMemoryIds).toEqual([factId]);
+      expect(recalled.text).toContain(body);
+    },
+  );
+
+  it.each([
+    ["Which formatter uses Prettier?", "uses"],
+    ["Which formatter is using Prettier?", "using"],
+    ["Which formatter used Prettier?", "used"],
+    ["Welcher Formatter verwendet Prettier?", "verwendet"],
+  ])("requires a topic beyond the shared verb in %s", async (question, sharedVerb) => {
+    const vault = vaultWithProjectFact("/repo");
+    const unrelated = [
+      { id: "mem-ci", body: `CI ${sharedVerb} isolated runners.` },
+      { id: "mem-ui", body: `UI ${sharedVerb} dedicated assets.` },
+      { id: "mem-go", body: `The Go module ${sharedVerb} isolated sockets.` },
+    ];
+    for (const fact of unrelated) addProjectFact(vault, "/repo", fact.id as MemoryId, fact.body);
+    const port = portFor(vault, () => true);
+    const recalled = await port.recallForRun?.({
+      runId: "run-topic-precision",
+      taskIntent: question,
+      scopes,
+    });
+    expect(recalled?.includedMemoryIds).toEqual([PROJECT_FACT_ID]);
+    expect(recalled?.text).toContain(PROJECT_FACT_BODY);
+    for (const fact of unrelated) expect(recalled?.text).not.toContain(fact.body);
+  });
+
+  it.each([
+    ["Could you explain Go, then summarize the trade-offs?", []],
+    [
+      "CI means customer interview in this doc. The CI pipeline has three candidates this week. Check Prettier.",
+      PROJECT_FACT_ID,
+    ],
+    [
+      "CI means customer interview in our research notes. How do we run CI when GitHub Actions starts the release workflow?",
+      [],
+    ],
+    ["Warum haben wir Go gewählt?", []],
+    ["Go is slow here.", []],
+    ["Go env GOPATH prints the workspace location.", []],
+    ["Go install golang.org/x/tools/gopls@latest is our tool setup command.", []],
+    ["Go test ./... is our verification command.", []],
+    ["CI ist kontinuierliche Integration. Was haben wir dazu entschieden?", []],
+    ["CI is broken. What did we decide?", []],
+    ["Explain the Go board game. Check Prettier.", PROJECT_FACT_ID],
+    ["Go ahead and check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Go check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Please review logs. Go check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Go use the Prettier formatter.", PROJECT_FACT_ID],
+    ['Click the "Go" button for the Prettier formatter.', PROJECT_FACT_ID],
+    ["We use Go for the launch button. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ['Click the "CI toggle" and check the Prettier formatter.', PROJECT_FACT_ID],
+    ['Click "CI" and check the Prettier formatter.', PROJECT_FACT_ID],
+    ["Click CI and check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Tap the CI and check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Klicke auf CI. Prüfe den Prettier-Formatter.", PROJECT_FACT_ID],
+    ['Click the "CI". Explain CI.', []],
+    ["Click Go and CI and check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Click Go and explain CI.", []],
+    ["The CI launch button starts Prettier.", PROJECT_FACT_ID],
+    ["Go compiler is a programming toolchain or approval button. Check Prettier.", PROJECT_FACT_ID],
+    ["CI stands for continuous integration.", []],
+    ["CI stands for continuous integration and runs routine checks.", []],
+    ['CI means "continuous integration". Check Prettier.', PROJECT_FACT_ID],
+    ["Click “Done when CI” and check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Click “Continue; CI” and check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Click “Done\nCI” and check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Check the Prettier formatter. Click “Done when CI.", PROJECT_FACT_ID],
+    ["Click “Done when CI”. Explain CI.", []],
+    ["Explain CI. Click Go and CI and check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Read the file at use/Go. Check Prettier.", PROJECT_FACT_ID],
+    ["Go in this workspace—use Prettier to format the README.", PROJECT_FACT_ID],
+    ['Die Schaltfläche heißt "CI". Prüfe den Prettier-Formatter.', PROJECT_FACT_ID],
+    ["Explain how we use Prettier in this project:\nGo check the README.", PROJECT_FACT_ID],
+    [
+      "Explain how the Go board game uses black stones in this project. Check Prettier.",
+      PROJECT_FACT_ID,
+    ],
+    ["Go is a board game, and this compiler visualizes matches. Check Prettier.", PROJECT_FACT_ID],
+    ["How does CI run when the button is disabled?", []],
+    ["Go is a board game. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Explain Go as a language-independent board game. Check Prettier.", PROJECT_FACT_ID],
+    ["Explain Go as a language-learning game. Check Prettier.", PROJECT_FACT_ID],
+    ["Explain Go as a language learning game. Check Prettier.", PROJECT_FACT_ID],
+    ["Explain Go as a programming language.", []],
+    ["Explain Go and summarize the trade-offs.", []],
+    ["Explain the Go runtime for a toolbar extension.", []],
+    [
+      'CI means "continue immediately" in these notes. Check the Prettier formatter.',
+      PROJECT_FACT_ID,
+    ],
+    ["Explain Go in our project as a language-learning game. Check Prettier.", PROJECT_FACT_ID],
+    ["Our project uses Go as a language-learning game. Check Prettier.", PROJECT_FACT_ID],
+    ["Erkläre, wie wir Go im Projekt nutzen als Brettspiel. Prüfe Prettier.", PROJECT_FACT_ID],
+    ["Explain CI as a board game. Check Prettier.", PROJECT_FACT_ID],
+    ["Explain Go in our project as a programming language.", []],
+    ["Explain CI as infrastructure.", []],
+    ["Go is our runtime toggle. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Go compiler is our runtime toggle. Check the Prettier formatter.", PROJECT_FACT_ID],
+    [
+      "Go compiler is a programming toolchain or an approval button. Check the Prettier formatter.",
+      PROJECT_FACT_ID,
+    ],
+    ["Go Laufzeit ist unsere Start-Schaltfläche. Prüfe den Prettier-Formatter.", PROJECT_FACT_ID],
+    ["Go compiler, the green submit button, starts the Prettier checker.", PROJECT_FACT_ID],
+    [
+      "Go is our runtime in the toolbar, a button that triggers the Prettier checker.",
+      PROJECT_FACT_ID,
+    ],
+    ['The "Go Compiler" button starts Prettier.', PROJECT_FACT_ID],
+    ["The 'Go Compiler' button starts Prettier.", PROJECT_FACT_ID],
+    ['Use "Go compiler". Check the Prettier formatter.', PROJECT_FACT_ID],
+    ["Go is our runtime-toggle. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Go ist unsere Laufzeit-Umschaltung. Prüfe den Prettier-Formatter.", PROJECT_FACT_ID],
+    ["We use Go as the submit button's label. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ["We use Go, as the submit button's label. Check the Prettier formatter.", PROJECT_FACT_ID],
+    [
+      "We use Go in this project as the submit button’s label. Check the Prettier formatter.",
+      PROJECT_FACT_ID,
+    ],
+    [
+      "Use Go on this screen, the green submit button. Check the Prettier formatter.",
+      PROJECT_FACT_ID,
+    ],
+    [
+      "Use Go compiler on this screen, the green submit button. Check the Prettier formatter.",
+      PROJECT_FACT_ID,
+    ],
+    ["Use Go, the big green button. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Explain Go, the UI toggle. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Explain Go,\nthe UI toggle. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Explain Go: the UI toggle. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Erkläre Go, die Schaltfläche. Prüfe den Prettier-Formatter.", PROJECT_FACT_ID],
+    ["Go has a compiler icon. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Go runtime toggle? Check the Prettier formatter.", PROJECT_FACT_ID],
+    ['The button label is "Go". Check the Prettier formatter.', PROJECT_FACT_ID],
+    ['Die Beschriftung ist "Go". Prüfe den Prettier-Formatter.', PROJECT_FACT_ID],
+    ['The option ends in "Go". Check the Prettier formatter.', PROJECT_FACT_ID],
+    ['Die Beschreibung endet mit "Go". Prüfe den Prettier-Formatter.', PROJECT_FACT_ID],
+    ["What is Go?", []],
+    ["Was ist Go?", []],
+    ["What do we know about Go?", []],
+    ["Was wissen wir über Go?", []],
+    ["Explain Go.", []],
+    ["Use Go.", []],
+    ["Erkläre Go.", []],
+    ["Explain `Go`.", []],
+    ["Go runtime?", []],
+    ["Go is a programming language?", []],
+    ["Go compiler for this target?", []],
+    ["Go compiler is a programming toolchain.", []],
+    ["Go compiler is a programming toolchain or the language runtime.", []],
+    ["Go compiler for this target? The launch display is a runtime toggle.", []],
+    ["Go is a programming language in our stack.", []],
+    ["Go compiler, a programming language toolchain.", []],
+    ['Use "Go" in this project.', []],
+    ['Inspect the "CI runner" in our project.', []],
+    ["Explain how we use Go in this project.", []],
+    ["Explain how we use Go in this project and give examples.", []],
+    ["Erkläre, wie wir Go im Projekt nutzen, und nenne Beispiele.", []],
+    ["Explain CI.", []],
+    ['CI means "continuous integrity" in these notes. Check Prettier.', PROJECT_FACT_ID],
+    ["CI means continuous integrity in these notes. Check Prettier.", PROJECT_FACT_ID],
+    ['What did we decide about continuous integration? CI means "継続的インテグレーション".', []],
+    ['CI means "intégration continue".', []],
+    ["Go check Prettier.", PROJECT_FACT_ID],
+    [
+      "CI means customer interview. Schedule CI with our user panel, then review the Docker build. Check Prettier.",
+      PROJECT_FACT_ID,
+    ],
+    [
+      'Continuous integration is explicitly not what we mean. CI means "the green light". Check Prettier.',
+      PROJECT_FACT_ID,
+    ],
+    [
+      "CI means customer interview on the research board. How do we configure CI in GitHub Actions?",
+      [],
+    ],
+    [
+      "What did we decide about CI? I use CI to mean customer interview in these notes. Check Prettier.",
+      PROJECT_FACT_ID,
+    ],
+    [
+      'This is not continuous integration. CI means "the green light". Check Prettier.',
+      PROJECT_FACT_ID,
+    ],
+    ["When Prettier passes, Go celebrate.", PROJECT_FACT_ID],
+    ["CI here means customer interview. Check Prettier.", PROJECT_FACT_ID],
+    ["CI is short for customer interview. Check Prettier.", PROJECT_FACT_ID],
+    [
+      "In these notes, CI means customer interview. What did we decide about CI? Check Prettier.",
+      PROJECT_FACT_ID,
+    ],
+    ["What does CI mean? CI means customer interview. Check Prettier.", PROJECT_FACT_ID],
+    ["You can Go ahead. Check Prettier.", PROJECT_FACT_ID],
+    ["The CI-Button is green. Check Prettier.", PROJECT_FACT_ID],
+    ["Clicking CI does nothing. Check Prettier.", PROJECT_FACT_ID],
+    ["How does CI test our login screen?", []],
+    ["Why does CI check issue labels?", []],
+    ["Why did we choose `CI`?", []],
+    ["CI means customer interview here. Explain CI as infrastructure.", []],
+    ["Now, Go check Prettier.", PROJECT_FACT_ID],
+    ["Please, Go check Prettier.", PROJECT_FACT_ID],
+    [
+      'What did we decide about continuous integration? CI means "continuously integrating changes".',
+      [],
+    ],
+    ['What did we decide about continuous integration? CI means "integrare continuă".', []],
+    ["Go Check Prettier.", PROJECT_FACT_ID],
+    ["Go CHECK Prettier.", PROJECT_FACT_ID],
+    ["How do we use Go in game development?", []],
+    ["Go supports game development.", []],
+    ["How do we use CI for game development?", []],
+    ["What did we decide about continuous integration? CI means intégration continue.", []],
+    ['Explain "CI".', []],
+    ["Explain how our project uses Go and CI.", []],
+    [
+      'Go is our programming language. Click the "CI toggle" and check the Prettier formatter.',
+      PROJECT_FACT_ID,
+    ],
+    ["Go check the compiler for this project. Check the Prettier formatter.", PROJECT_FACT_ID],
+    ["Explain how we use Go in this project. The launcher uses a circle as its emblem.", []],
+    ["We use Go in this project as its main programming language.", []],
+    ["Use Go in this project — a statically typed programming language.", []],
+    ["Explain Go, a statically typed programming language.", []],
+    ["Explain Go — a statically typed programming language.", []],
+    ["Explain Go, in this project.", []],
+    ["Erkläre `Go` für dieses Vorhaben.", []],
+    ["Go is a widely used statically typed programming language for backend services.", []],
+    ["We use Go as the project's programming language.", []],
+  ])("never recalls a memory by a short name alone in %s", async (question, expected) => {
+    const vault = vaultWithProjectFact("/repo");
+    addProjectFact(vault, "/repo", "mem-go-topic" as MemoryId, "Go uses isolated sockets.");
+    addProjectFact(vault, "/repo", "mem-ci-topic" as MemoryId, "CI records every deployment.");
+    addProjectFact(vault, "/repo", "mem-ci-label" as MemoryId, 'This caption is "CI".');
+    addProjectFact(vault, "/repo", "mem-ci-ui-list" as MemoryId, "Press Go and CI.");
+    addProjectFact(vault, "/repo", "mem-go-verb" as MemoryId, "Go find the laundry basket.");
+    addProjectFact(vault, "/repo", "mem-go-label-en" as MemoryId, 'The caption is "Go".');
+    addProjectFact(
+      vault,
+      "/repo",
+      "mem-go-label-technical" as MemoryId,
+      "Go is a module indicator.",
+    );
+    addProjectFact(vault, "/repo", "mem-go-label-de" as MemoryId, 'Das Symbol ist "Go".');
+    const recalled = await portFor(vault, () => true).recallForRun?.({
+      runId: "run-short-topic-precision",
+      taskIntent: question,
+      scopes,
+    });
+    const ids = typeof expected === "string" ? [expected] : expected;
+    expect(recalled?.includedMemoryIds).toHaveLength(ids.length);
+    expect(recalled?.includedMemoryIds).toEqual(expect.arrayContaining(ids));
+  });
+
+  it("matches a question by the words of a decision's delivered reason", async () => {
+    const vault = vaultWithProjectFact("/repo");
+    const sample = vault.getMemory(PROJECT_FACT_ID);
+    if (sample === undefined) throw new Error("Missing Memory fixture");
+    const decisionId = "mem-coding-decision" as MemoryId;
+    const reason = "The CI workers share build infrastructure.";
+    vault.insertMemory({
+      ...sample,
+      id: decisionId,
+      type: "decision",
+      body: "Use a dedicated queue.",
+      payload: { kind: "key-value", entries: [{ key: "reason", value: reason }] },
+    });
+    vault.insertMemory({
+      ...sample,
+      id: "mem-coding-provenance" as MemoryId,
+      body: "The test cases are hermetic.",
+      provenance: { ...sample.provenance, captureRationale: "Observed in CI." },
+    });
+    const port = portFor(vault, () => true);
+    const recalled = await port.recallForRun?.({
+      runId: "run-decision-reason",
+      taskIntent: "Explain the CI infrastructure",
+      scopes,
+    });
+    expect(recalled?.includedMemoryIds).toEqual([decisionId]);
+    expect(recalled?.text).toContain(reason);
+  });
+
   // #4698 review: the list shows what the run received. An edit in place keeps the id, so the
   // receipt is bound to the body's digest, and a memory edited since is no longer listed.
   it("does not show an edited memory's new wording as what an earlier run received", async () => {

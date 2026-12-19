@@ -1,8 +1,20 @@
-// The one-shot browser handoff page (ADR-0141). A pairing URL carries a single-use attestation in
-// its fragment, and a process's argument list is readable by every process of the same OS user
-// (`KERN_PROCARGS2` on macOS, the PEB on Windows), a confined run included. So no opener ever gets
-// the pairing URL as an argument: it gets the `file:` URL of an owner-only page in Keiko's own
-// state, which forwards the browser to the pairing URL. Native runs cannot read that directory.
+// The browser handoff (ADR-0141). A pairing URL carries a single-use attestation in its fragment.
+// `browserHandoffUrl` is the one rule for what a browser opener receives instead of that URL:
+//
+// - macOS and Linux: a process's argument list is readable by every process of the same OS user
+//   (`KERN_PROCARGS2` on macOS), a confined native run included. So the opener gets the `file:` URL
+//   of an owner-only page in Keiko's own state, which forwards the browser to the pairing URL.
+//   Native runs cannot read that directory.
+// - Windows: the pairing URL itself, which the shared opener reads from its standard input, never
+//   from its arguments (`resolveWindowsUrlOpener`). A Coding run there is confined in an AppContainer
+//   without a network capability (ADR-0043 D21), which can neither open another process of the user
+//   to read its command line nor reach the BFF's human port. A process of the user that runs outside
+//   an AppContainer can read the browser's command line for the moment it lives, but it could read an
+//   owner-private page just as well: the page protected nothing more there, and managed browsers that
+//   refuse `file:` pages by policy could not open Keiko at all. What such a process can take is the
+//   one attestation: single-use and fresh for `CODING_APP_SESSION_PAIRING_MAX_AGE_MS`, and a stolen
+//   redemption leaves the person's
+//   window visibly unpaired (ADR-0141 F3).
 //
 // keiko-security owns it because the CLI and the server both open browsers and both import it.
 
@@ -18,15 +30,19 @@ import {
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { CODING_APP_SESSION_PAIRING_MAX_AGE_MS } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { emitSecurityLogEvent, securityErrorKind, type SecurityLogSink } from "./log-port.js";
-import { protectWindowsOwnerPrivateFile } from "./windows-owner-private.js";
 
-/** How long a page waits for its browser before it is removed. */
-export const BROWSER_HANDOFF_PAGE_TTL_MS = 60_000;
+/**
+ * How long a page waits for its browser before it is removed: exactly as long as the pairing
+ * attestation it carries stays redeemable, so a slow cold browser start finds the page as long as it
+ * could still pair (#4801).
+ */
+export const BROWSER_HANDOFF_PAGE_TTL_MS = CODING_APP_SESSION_PAIRING_MAX_AGE_MS;
 
 const PAGE_NAME = /^handoff-[0-9a-f]{32}\.html$/u;
 
@@ -90,6 +106,33 @@ const BROWSER_HANDOFF_CLEANUP_FAILED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+/**
+ * How one pairing URL reached a browser opener, named by the single rule that decides it: never the
+ * URL, the page or the directory.
+ */
+const BROWSER_HANDOFF_DELIVERY_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "security.browser-handoff.delivery",
+  category: "security",
+  owner: "keiko-security",
+  emitter: "browser-handoff-page.browserHandoffUrl",
+  fields: {
+    delivery: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["handoff-page", "opener-stdin"],
+    },
+  },
+  causal: "none",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["browser-handoff"],
+  proofIds: ["security.browser-handoff.delivery.line"],
+  releaseImpact: "patch",
+});
+
 function isMissing(error: unknown): boolean {
   return securityErrorKind(error) === "ENOENT";
 }
@@ -148,32 +191,27 @@ export function sweepBrowserHandoffPages(
 export interface BrowserHandoffPageOptions {
   readonly now?: number | undefined;
   readonly platform?: NodeJS.Platform | undefined;
-  /** Where Windows' DACL tool reports a refusal. Required on Windows. */
+  /** Where a sweep reports a cleanup failure. */
   readonly securityLogSink?: SecurityLogSink | undefined;
-  /** Test seam: Keiko's owner-private DACL primitive. */
-  readonly protectDirectory?: typeof protectWindowsOwnerPrivateFile | undefined;
 }
 
-/**
- * Makes the handoff directory owner-only before a page is written into it. POSIX modes do that
- * where they apply; on Windows they mean nothing, so the directory, a real local directory and no
- * reparse point, gets Keiko's owner-private DACL, which every page below it inherits.
- */
-function privateHandoffDirectory(directory: string, options: BrowserHandoffPageOptions): void {
+/** The pairing URL a browser may receive: exact HTTP to a loopback host, nothing else. */
+function loopbackTarget(url: string): URL {
+  const target = new URL(url);
+  if (target.protocol !== "http:" || !LOOPBACK_HOSTS.has(target.hostname)) {
+    throw new TypeError("browser-handoff-url-invalid");
+  }
+  return target;
+}
+
+/** Makes the handoff directory, a real directory and no link, owner-only before a page is written. */
+function privateHandoffDirectory(directory: string): void {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const stat = lstatSync(directory);
   if (stat.isSymbolicLink() || !stat.isDirectory()) {
     throw new TypeError("browser-handoff-directory-invalid");
   }
-  if ((options.platform ?? process.platform) !== "win32") {
-    chmodSync(directory, 0o700);
-    return;
-  }
-  if (options.securityLogSink === undefined) throw new TypeError("browser-handoff-sink-required");
-  (options.protectDirectory ?? protectWindowsOwnerPrivateFile)(directory, {
-    inheritToChildren: true,
-    securityLogSink: options.securityLogSink,
-  });
+  chmodSync(directory, 0o700);
 }
 
 /**
@@ -181,17 +219,18 @@ function privateHandoffDirectory(directory: string, options: BrowserHandoffPageO
  * `file:` URL. The directory is made owner-only first; the page never overwrites a file, and is
  * removed once its browser has had its time: by this process's timer, or, where the writer exits
  * first, by the BFF's sweeper ({@link startBrowserHandoffSweeper}) or the next handoff's sweep.
+ * Windows never writes one ({@link browserHandoffUrl}).
  */
 export function writeBrowserHandoffPage(
   directory: string,
   url: string,
   options: BrowserHandoffPageOptions = {},
 ): string {
-  const target = new URL(url);
-  if (target.protocol !== "http:" || !LOOPBACK_HOSTS.has(target.hostname)) {
-    throw new TypeError("browser-handoff-url-invalid");
+  const target = loopbackTarget(url);
+  if ((options.platform ?? process.platform) === "win32") {
+    throw new TypeError("browser-handoff-page-unsupported");
   }
-  privateHandoffDirectory(directory, options);
+  privateHandoffDirectory(directory);
   sweepBrowserHandoffPages(directory, options.now ?? Date.now(), options.securityLogSink);
   const page = join(directory, `handoff-${randomBytes(16).toString("hex")}.html`);
   writeFileSync(page, pageFor(target.href), { mode: 0o600, flag: "wx" });
@@ -199,6 +238,32 @@ export function writeBrowserHandoffPage(
     unlink(page, () => undefined);
   }, BROWSER_HANDOFF_PAGE_TTL_MS).unref();
   return pathToFileURL(page).href;
+}
+
+/**
+ * What a browser opener receives for the pairing URL `url` on `platform` (see the top of this file):
+ * on Windows the exact loopback URL, which the shared opener takes on its standard input; elsewhere
+ * the `file:` URL of a one-shot page in `directory`. Every opener that hands a pairing URL to a
+ * browser goes through here.
+ */
+export function browserHandoffUrl(
+  directory: string,
+  url: string,
+  options: BrowserHandoffPageOptions = {},
+): string {
+  const windows = (options.platform ?? process.platform) === "win32";
+  const opened = windows
+    ? loopbackTarget(url).href
+    : writeBrowserHandoffPage(directory, url, options);
+  emitSecurityLogEvent(
+    options.securityLogSink,
+    activityLogEvent(
+      BROWSER_HANDOFF_DELIVERY_OPERATION,
+      { level: "info" },
+      { delivery: windows ? "opener-stdin" : "handoff-page" },
+    ),
+  );
+  return opened;
 }
 
 /**

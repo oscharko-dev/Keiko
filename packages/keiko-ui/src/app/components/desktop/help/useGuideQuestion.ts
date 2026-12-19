@@ -4,7 +4,7 @@ import {
   type HelpAnswerRequestWire,
   type HelpAnswerResponseWire,
 } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
-import { askHelpQuestion } from "@/lib/api";
+import { askHelpQuestion } from "./helpAnswerApi";
 
 /** The one question the panel shows, from being asked to its answer. */
 export type GuideExchange = {

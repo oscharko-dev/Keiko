@@ -23,6 +23,7 @@ import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js
 import { handleListMemories } from "./memory-handlers.js";
 import type { RouteContext } from "./routes.js";
 import { createInMemoryUiStore } from "./store/index.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const BODY_PREFIX = "Synthetic list body ";
 const cleanups: (() => void)[] = [];
@@ -101,7 +102,7 @@ function list(
     redactor,
     registry: createRunRegistry(),
     modelPortFactory: () => undefined,
-    store: createInMemoryUiStore(),
+    store: withMemoryAllowed(createInMemoryUiStore()),
     memoryVault: vault,
   };
   const ctx: RouteContext = {

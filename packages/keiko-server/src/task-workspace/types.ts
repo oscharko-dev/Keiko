@@ -303,6 +303,8 @@ export interface WorkspaceLifecycleService {
   readonly adoptTaskBranch?: ((request: TaskBranchAdoption) => BoundWorkspaceView) | undefined;
   // Ordinary checkout selection is available only when the production lifecycle composes the
   // registered-project Git validator. Test lifecycles and managed-only deployments omit it.
+  // Awaited before a selection reserves anything: a slow first Git start must not block the server.
+  readonly prepareLocalSelection?: ((root: string) => Promise<void>) | undefined;
   readonly verifyLocalSelection?:
     ((selection: LocalWorkspaceSelection, workspaceId?: string) => void) | undefined;
   readonly selectLocal?:
@@ -409,8 +411,8 @@ export interface WorkspaceReconciliationService {
   // the triggering HTTP request's own id (see WorkspaceProvisionRequest.correlationId), or a fresh
   // background-operation id at startup. `parentCorrelationId` joins that startup operation back to
   // the bootstrap that spawned it; request-driven calls omit it.
-  // `admit` is the server's write guard: a row it refuses (a Workbench's run uses that workspace)
-  // is carried forward unchanged and reported unverified for this pass.
+  // `admit` is the server's write guard: a Coding hold keeps the durable row unchanged. The live
+  // report includes the hold and any observed binding damage.
   readonly reconcile: (
     repositoryRoot?: string,
     correlationId?: string,

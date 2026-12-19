@@ -9,6 +9,7 @@ import { collectMemoryActions, type SendDesktopChatRequest } from "./chat-handle
 import type { ConversationMemoryRuntimeContext } from "./memory-conversation-context.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import { previousUserMessageReader } from "./memory-explicit-statements.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const NO_RUN = {
   runId: undefined,
@@ -46,7 +47,7 @@ function fixture(): {
   dispose.push(() => {
     vault.close();
   });
-  const store = createInMemoryUiStore();
+  const store = withMemoryAllowed(createInMemoryUiStore());
   dispose.push(() => {
     store.close();
   });

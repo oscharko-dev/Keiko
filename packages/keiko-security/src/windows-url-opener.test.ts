@@ -25,8 +25,21 @@ describe("resolveWindowsUrlOpener", () => {
     );
     expect(opener.args.slice(0, 3)).toEqual(["-NoProfile", "-NonInteractive", "-EncodedCommand"]);
     expect(opener.args).toHaveLength(4);
-    expect(opener.args.join(" ")).not.toContain(URL);
-    expect(programOf(opener.args).at(-1)).toBe(`Start-Process '${URL}'`);
+    expect(programOf(opener.args).slice(-3)).toEqual([
+      "$keikoUrl = [Console]::In.ReadLine()",
+      "if ([string]::IsNullOrEmpty($keikoUrl)) { exit 3 }",
+      "Start-Process -FilePath $keikoUrl",
+    ]);
+  });
+
+  // ADR-0141: an argument list is readable by every process of the user. The pairing URL travels on
+  // the opener's standard input only, so neither the arguments nor the program they carry name it.
+  it("keeps the URL out of the opener's arguments and hands it over on standard input", () => {
+    const opener = resolveWindowsUrlOpener(URL, ENV, "msedge.exe");
+    expect(opener.stdin).toBe(`${URL}\n`);
+    const visible = `${opener.args.join(" ")}\n${programOf(opener.args).join("\n")}`;
+    expect(visible).not.toContain("keiko-app-session");
+    expect(visible).not.toContain("127.0.0.1:1983");
   });
 
   // #4358: 5 s for PowerShell start AND Start-Process failed whenever the host needed longer.
@@ -40,15 +53,43 @@ describe("resolveWindowsUrlOpener", () => {
     expect(opener.timeoutMs).toBeGreaterThan(20_000);
   });
 
-  it("names a fixed browser executable and passes the URL as its argument", () => {
+  it("names a fixed browser executable and passes the URL read from stdin as its argument", () => {
     const opener = resolveWindowsUrlOpener(URL, ENV, "msedge.exe");
-    expect(programOf(opener.args).at(-1)).toBe(`Start-Process 'msedge.exe' -ArgumentList '${URL}'`);
+    expect(programOf(opener.args).at(-1)).toBe(
+      "Start-Process -FilePath 'msedge.exe' -ArgumentList $keikoUrl",
+    );
   });
 
-  it("doubles a single quote so a URL cannot leave its PowerShell string", () => {
-    const opener = resolveWindowsUrlOpener("http://127.0.0.1:1983/#a'; calc; '", ENV);
-    expect(programOf(opener.args).at(-1)).toBe(
-      "Start-Process 'http://127.0.0.1:1983/#a''; calc; '''",
-    );
+  // Only Keiko's own loopback origin reaches `Start-Process`: never a program, a share, another
+  // host, a line break that would end the stdin line early, or a quote, backtick or angle bracket.
+  it.each([
+    "http://127.0.0.1:1983/#a\ncalc",
+    "http://127.0.0.1:1983/#a\rcalc",
+    "http://127.0.0.1:1983/#a b",
+    'http://127.0.0.1:1983/#a"b',
+    "http://127.0.0.1:1983/#a`b",
+    "http://127.0.0.1:1983/#a<b",
+    "http://127.0.0.1:1983/#a'b",
+    "https://127.0.0.1:1983/",
+    "http://example.com:1983/",
+    "http://127.0.0.2:1983/",
+    "http://127.0.0.1.example.com/",
+    "http://127.0.0.1@example.com/",
+    "calc.exe",
+    String.raw`\\host\share\x.exe`,
+    "file:///C:/x.html",
+    "",
+  ])("refuses anything but Keiko's loopback origin: %j", (url) => {
+    expect(() => resolveWindowsUrlOpener(url, ENV)).toThrow("windows-url-opener-url-invalid");
+  });
+
+  it.each([
+    "http://127.0.0.1:1983",
+    "http://localhost:1983/",
+    // Port 80 disappears when the pairing URL is normalized.
+    "http://127.0.0.1/#keiko-app-session=x",
+    URL,
+  ])("admits %j", (url) => {
+    expect(resolveWindowsUrlOpener(url, ENV).stdin).toBe(`${url}\n`);
   });
 });

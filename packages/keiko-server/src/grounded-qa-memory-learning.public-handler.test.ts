@@ -24,6 +24,7 @@ import { disposeMemoryLearningRuntime, memoryLearningRuntime } from "./memory-le
 import type { RouteContext } from "./routes.js";
 import { mockRequest, mockResponse } from "./_support.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 // A grounded prompt too long for the model is compacted before the answer: a model summary
 // replaces the person's text in the answer prompt. Learning and recall must still read what the
@@ -69,7 +70,7 @@ function systemOf(request: GatewayCallRequest): string {
 }
 
 function isSalienceCall(request: GatewayCallRequest): boolean {
-  return systemOf(request).startsWith("You extract few durable facts about the person");
+  return systemOf(request).startsWith("You extract the durable facts about the person");
 }
 
 function scriptedModel(calls: GatewayCallRequest[]): ModelPort {
@@ -114,7 +115,7 @@ function fixture(calls: GatewayCallRequest[]): {
   readonly chatId: string;
 } {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-grounded-memory-learning-")));
-  const store = createInMemoryUiStore();
+  const store = withMemoryAllowed(createInMemoryUiStore());
   const memoryDir = join(root, "memory");
   mkdirSync(memoryDir);
   const vault = createMemoryVault({ memoryDir, redactString: (text) => text });

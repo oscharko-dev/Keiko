@@ -325,6 +325,9 @@ export interface CodingRuntimeSnapshotStore {
   ) => void;
   /** The recorded fresh-session reason of a run, or `undefined` when there is none. */
   readonly freshSessionReason?: (runId: string) => CodingWorkbenchFreshSessionReason | undefined;
+  /** Acknowledged first-prompt delivery for the exact run that started a fresh session. */
+  readonly recordFreshSessionHistory?: (runId: string) => boolean;
+  readonly freshSessionHistoryDispatched?: (runId: string) => boolean;
   /** Non-terminal rows, most recently updated first (`run_id` breaks ties), bounded by `limit`. */
   readonly listRecentActive: (limit?: number) => readonly CodingRuntimeSnapshot[];
   /** Every row, most recently updated first (`run_id` breaks ties), bounded by `limit`. */
@@ -370,6 +373,8 @@ export interface CodingRuntimeRunStore extends CodingRuntimeSnapshotStore {
     reason: CodingWorkbenchFreshSessionReason,
   ) => void;
   readonly freshSessionReason: (runId: string) => CodingWorkbenchFreshSessionReason | undefined;
+  readonly recordFreshSessionHistory: (runId: string) => boolean;
+  readonly freshSessionHistoryDispatched: (runId: string) => boolean;
   /** Tests all nonterminal runs that still hold this physical checkout. */
   readonly hasBlockingWorkspaceRun: (workspaceDigest: string, exceptRunId?: string) => boolean;
   /** Healthy parallel runs can share a checkout, but an unacknowledged recovery holds it. */
@@ -519,6 +524,13 @@ export function createCodingRuntimeRunStore(
   // out-of-band bump would race the orchestrator's own revision.
   const recordFreshReason = db.prepare(
     "UPDATE coding_runtime_snapshots SET fresh_session_reason = ? WHERE run_id = ?",
+  );
+
+  const recordFreshHistory = db.prepare(
+    "UPDATE coding_runtime_snapshots SET fresh_history_dispatched = 1 WHERE run_id = ? AND fresh_session_reason IS NOT NULL AND fresh_history_dispatched = 0",
+  );
+  const freshHistoryOf = db.prepare(
+    "SELECT fresh_history_dispatched FROM coding_runtime_snapshots WHERE run_id = ?",
   );
 
   const one = (runId: string): CodingRuntimeSnapshot | undefined =>
@@ -680,6 +692,10 @@ export function createCodingRuntimeRunStore(
         (freshReasonOf.get(runId) as { fresh_session_reason: unknown } | undefined)
           ?.fresh_session_reason,
       ),
+    recordFreshSessionHistory: (runId): boolean => recordFreshHistory.run(runId).changes === 1,
+    freshSessionHistoryDispatched: (runId): boolean =>
+      (freshHistoryOf.get(runId) as { fresh_history_dispatched: unknown } | undefined)
+        ?.fresh_history_dispatched === 1,
     hasBlockingWorkspaceRun: (workspaceDigest, exceptRunId): boolean =>
       blockingWorkspaceRun.get(workspaceDigest, exceptRunId ?? null, 0) !== undefined,
     hasUnacknowledgedWorkspaceRecovery: (workspaceDigest): boolean =>

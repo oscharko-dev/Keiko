@@ -218,6 +218,8 @@ export interface RetainedMemoryProvenance {
   readonly complete: boolean;
 }
 
+export type RetainedMemoryRefusal = "memory-withdrawn" | "memory-provenance-unknown";
+
 /** A session holds at most this many named memories; beyond it its provenance is incomplete. */
 export const RETAINED_MEMORY_PROVENANCE_MAX = 128;
 const MEMORY_ID_MAX_CHARS = 256;
@@ -290,7 +292,7 @@ export type CheckoutResult =
     }
   | {
       readonly ok: false;
-      readonly reason: RetentionRefusal;
+      readonly reason: RetentionRefusal | RetainedMemoryRefusal | "wake-predecessor-fenced";
       /** The refusal can never become valid, so the entry was removed. */
       readonly removed: boolean;
     };
@@ -353,6 +355,10 @@ export interface RetainedSessionStore {
     readonly binding: RetainedSessionBinding;
     readonly directory: string;
     readonly destinationDatabase: string;
+    /** Checks the bound manifest before its database is copied into the new run. */
+    readonly refuseMemory?: (
+      provenance: RetainedMemoryProvenance | undefined,
+    ) => RetainedMemoryRefusal | undefined;
     /** A fork may refuse the asking run's binding without destroying its source task's entry. */
     readonly purpose?: "fork" | "schedule-wake";
     /**
@@ -488,14 +494,11 @@ class Store {
     if (this.existingRoot() === undefined) {
       return { ok: false, reason: "no-retained-state", removed: false };
     }
-    const entry = join(this.root, retainedSessionKey(input.binding.taskId));
-    if (!existsSync(entry)) return { ok: false, reason: "no-retained-state", removed: false };
+    const { taskId } = input.binding;
+    const taskKey = retainedSessionKey(taskId);
+    const entry = join(this.root, taskKey);
     const manifest = this.readManifest(entry);
-    if (manifest === undefined) {
-      return this.hasWakeFence(entry)
-        ? { ok: false, reason: "no-retained-state", removed: false }
-        : this.refuse(input.binding.taskId, "integrity-failed");
-    }
+    if (manifest === undefined) return this.checkoutWithoutManifest(taskId, taskKey, entry);
     const refusal = this.bindingRefusal(manifest, input.binding, forkSource(input));
     if (
       input.purpose === "fork" &&
@@ -505,6 +508,19 @@ class Store {
     }
     if (refusal !== undefined) return this.refuse(input.binding.taskId, refusal);
     return this.copyOut(entry, manifest, input);
+  }
+
+  private checkoutWithoutManifest(taskId: string, taskKey: string, entry: string): CheckoutResult {
+    // A valid canonical successor takes priority. Without a readable manifest, an interrupted
+    // rename can leave the marker here or under its task's separate fence name.
+    const fenced =
+      this.hasWakeFence(entry) ||
+      readdirSync(this.root).some(
+        (name) => wakeFenceTaskKey(name) === taskKey && this.hasWakeFence(join(this.root, name)),
+      );
+    if (fenced) return { ok: false, reason: "wake-predecessor-fenced", removed: false };
+    if (existsSync(entry)) return this.refuse(taskId, "integrity-failed");
+    return { ok: false, reason: "no-retained-state", removed: false };
   }
 
   public remove(taskId: string, options?: RetainedSessionRemovalOptions): void {
@@ -814,6 +830,8 @@ class Store {
     if (fileSize(source, "retained") !== manifest.databaseBytes) {
       return this.refuse(input.binding.taskId, "integrity-failed");
     }
+    const memoryRefusal = input.refuseMemory?.(manifest.memoryProvenance);
+    if (memoryRefusal !== undefined) return { ok: false, reason: memoryRefusal, removed: false };
     // Exclusive: a file that is already there is not Keiko's to overwrite, and not to delete either.
     copyFileSync(source, input.destinationDatabase, fsConstants.COPYFILE_EXCL);
     try {
@@ -1655,9 +1673,13 @@ export function dropProcessLifetimeRows(path: string, runtimeVersion: string): v
     if (hasTable(database, "kv")) {
       const exact = database.prepare("DELETE FROM kv WHERE key = ?");
       for (const key of rows.kvKeys) exact.run(key);
-      // substr, not LIKE: a prefix is matched literally, never as a pattern.
-      const prefixed = database.prepare("DELETE FROM kv WHERE substr(key, 1, ?) = ?");
-      for (const prefix of rows.kvKeyPrefixes) prefixed.run(prefix.length, prefix);
+      // Check for NUL explicitly: SQLite text length and GLOB stop there.
+      const hashed = database.prepare(`DELETE FROM kv
+        WHERE substr(key, 1, ?) = ? AND instr(key, char(0)) = 0
+          AND length(key) = ? AND substr(key, ?) NOT GLOB '*[^0-9a-f]*'`);
+      for (const prefix of rows.kvSha256KeyPrefixes) {
+        hashed.run(prefix.length, prefix, prefix.length + 64, prefix.length + 1);
+      }
     }
     if (hasTable(database, "space")) {
       const space = database.prepare("DELETE FROM space WHERE space = ? AND key = ?");

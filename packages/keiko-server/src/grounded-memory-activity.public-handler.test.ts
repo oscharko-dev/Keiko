@@ -37,6 +37,7 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import { mockRequest, mockResponse } from "./_support.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const MODEL = "memory-activity-fixture";
 const MEMORY = "Use pnpm for package installs.";
@@ -113,7 +114,7 @@ function fixture(
   vi.stubEnv("KEIKO_STATE_DIR", stateDir);
   vi.stubEnv("KEIKO_LOG_LEVEL", "debug");
   resetServerLogger();
-  const store = createInMemoryUiStore();
+  const store = withMemoryAllowed(createInMemoryUiStore());
   const memoryDir = join(root, "memory");
   mkdirSync(memoryDir);
   const vault = createMemoryVault({ memoryDir, redactString: (text) => text });

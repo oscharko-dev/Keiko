@@ -1577,7 +1577,6 @@ function recordConfirmedPodBindings(
   const knowledge = request.knowledgePod;
   if (knowledge !== undefined)
     input.knowledgePods?.recordBind(request.runId, "completed", knowledge.scopes.length);
-  if (request.memoryRecall !== undefined) input.memoryRecall?.recordBind(request.runId);
 }
 
 function runPrivateFinalizer(
@@ -2470,7 +2469,7 @@ function validateBackendLaunch(launch: LaunchMaterial, context: CodingRuntimeTru
  * an empty set, which cannot satisfy a named selection.
  */
 function admittedMcpServerRequest(
-  backend: Pick<ProductionRuntimeBackendResolver, "admitMcpServers">,
+  backend: Pick<ProductionRuntimeBackendResolver, "admitMcpServers" | "configuredMcpSelection">,
   bound: ProductionRuntimeBackendInput["request"],
 ): ProductionRuntimeBackendInput["request"] {
   const request = backend.admitMcpServers?.(bound) ?? bound;
@@ -2478,6 +2477,7 @@ function admittedMcpServerRequest(
     request.mcpServerDefinitions,
     request.mcpServers,
     request.retryPredecessorIdentities,
+    backend.configuredMcpSelection,
   );
   return request;
 }

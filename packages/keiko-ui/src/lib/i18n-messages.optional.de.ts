@@ -955,7 +955,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "filePreview.deniedMessage":
     "Diese Datei ist aus Sicherheitsgründen von der Leseoberfläche ausgeschlossen (entspricht einem Sperrmuster wie .env, *.pem, node_modules, .git, …).",
   "filePreview.searchableDocument":
-    "{format}-Dateien bis 2 MB sind in der Repository-Suche über eine begrenzte Textextraktion durchsuchbar, wenn sie explizit mit einem Chat verbunden sind. Verschlüsselte, gescannte oder größere Dokumente werden nicht extrahiert – nutzen Sie dafür Local Knowledge. Für dieses Format ist hier keine Inline-Vorschau verfügbar.",
+    "Ist der Ordner dieser {format}-Datei mit einem Chat verbunden, kann Keiko ihren Text lesen und durchsuchen. Verschlüsselte Dokumente und gescannte Seiten ohne Textebene lassen sich nicht lesen. Für dieses Format ist hier keine Inline-Vorschau verfügbar.",
   "filePreview.error.loadFailed": "Die Datei konnte nicht geladen werden. Versuchen Sie es erneut.",
   "filePreview.error.unreadable": "Diese Datei kann nicht gelesen werden.",
   "filePreview.binary.tooLarge": "Vorschau deaktiviert, da diese Datei {maxBytes} überschreitet.",
@@ -978,6 +978,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "filePreview.refreshStatus.reloaded": "Neu geladen",
   "filePreview.refreshStatus.failed": "Aktualisierung fehlgeschlagen",
   "filePreview.openInEditor": "Im Editor öffnen",
+  "filePreview.editorOpenRefused": "Der Editor konnte diese Datei nicht öffnen.",
   "filePreview.closePreview": "Vorschau schließen",
   "filePreview.loadingState": "Vorschau wird geladen…",
   "filePreview.retry": "Erneut versuchen",
@@ -2615,6 +2616,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.folder.refusal.outOfRange":
     "Die Datei ist kürzer als die Stelle, ab der Keiko lesen wollte.",
   "chat.folder.refusal.notText": "Diese Datei ist kein Text. Keiko kann sie nicht lesen.",
+  "chat.folder.refusal.noTextLayer":
+    "Dieses Dokument enthält nur Bilder oder gescannte Seiten, keinen lesbaren Text.",
+  "chat.folder.refusal.encrypted": "Dieses Dokument ist mit einem Passwort geschützt.",
+  "chat.folder.refusal.damaged": "Dieses Dokument ist beschädigt und lässt sich nicht öffnen.",
+  "chat.folder.refusal.tooLarge": "Dieses Dokument ist zu groß zum Lesen.",
   "chat.folder.refusal.unreadable": "Die Datei konnte gerade nicht gelesen werden.",
   "chat.folder.refusal.budgetExhausted":
     "Keiko hat für diese Antwort schon so oft im Ordner nachgesehen, wie erlaubt ist.",
@@ -3392,6 +3398,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.diffLayoutUnified": "Untereinander",
   "githubResults.diffLayoutSplit": "Nebeneinander",
   "githubResults.diffFiles": "Dateien in diesem Diff",
+  "githubResults.diffJumpToFile": "Zur Datei",
   "githubResults.diffChanges": "Änderungen",
   "githubResults.diffRawText": "Diff-Text",
   "githubResults.diffFileMode": "Der Dateimodus von {path} wurde von {from} auf {to} geändert.",
@@ -3452,6 +3459,17 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.connectors.jiraAdministrationHelp":
     "Änderungen an gemeinsamer Jira-Konfiguration, etwa Masken und Monitoring, für diesen ausgewählten Pod gesondert erlauben. Gewöhnliche Jira-Schreibaktionen folgen weiterhin dem gewählten Modus. Vollzugriff aktiviert die Instanzverwaltung nicht; Jiras eigene Berechtigungen gelten weiterhin.",
   "chat.connectors.manage": "Verwalten",
+  "chat.connectors.mcpUnavailable":
+    "Diese Laufzeit kann keine eingerichteten MCP-Server verwenden.",
+  "chat.connectors.mcpMappedChecking":
+    "Keiko prüft, welche MCP-Server diese Laufzeit verwenden kann…",
+  "chat.connectors.mcpMappedNamedTools": "Füge in den MCP-Einstellungen benannte Tools hinzu.",
+  "chat.connectors.mcpMappedNameTooLong":
+    "Wähle in den MCP-Einstellungen kürzere Tool-Namen oder benenne den Server um.",
+  "chat.connectors.mcpMappedNameUnsupported":
+    "Benenne den Server in den MCP-Einstellungen um, damit sein Name nicht mit keiko_ beginnt.",
+  "chat.connectors.mcpMappedServerMissing":
+    "Prüfe in den MCP-Einstellungen, ob der Server aktiviert ist.",
   "chat.connectors.noServers": "Keine MCP-Server eingerichtet",
   "chat.connectors.mcpLoadFailed": "MCP-Server konnten nicht geladen werden.",
   "chat.connectors.jiraAdministrationWaiting":
@@ -5352,7 +5370,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "grounded.inspection.coverageGap.other":
     "Diese Antwort berücksichtigt die durchsuchbaren Dateien im verbundenen Ordner. Mindestens {count} Dateien wurden nicht durchsucht (erfasste Ausschlüsse: {detail}). Diese erfassten Ausschlüsse umfassen möglicherweise nicht jede ausgeschlossene Datei.",
   "grounded.inspection.documentHint":
-    "Die Ordnersuche liest Text, Code sowie kleine DOCX-, XLSX- und PDF-Dokumente mit Textebene. Größere, gescannte, verschlüsselte und andere Dokumentformate können über lokale Wissensquellen verwendet werden.",
+    "Die Ordnersuche liest Text, Code sowie DOCX-, XLSX- und PDF-Dokumente mit Textebene. Verschlüsselte Dokumente und gescannte Seiten ohne Textebene kann sie nicht lesen. Andere Dokumentformate können über lokale Wissensquellen verwendet werden.",
   "grounded.inspection.audit": "Prüfnachweis der verbundenen Quellen anzeigen",
   "grounded.inspection.auditNumbered": "Prüfnachweis der verbundenen Quellen {number} anzeigen",
   "grounded.inspection.newTab": "(öffnet einen neuen Tab)",
@@ -5409,7 +5427,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "grounded.omission.binary": "Binaries oder Bilder",
   "grounded.omission.generated": "generiert",
   "grounded.omission.ignored": "ignoriert",
-  "grounded.omission.size-exceeded": "größer als 2 MiB",
+  "grounded.omission.size-exceeded": "zu groß",
   "grounded.omission.near-duplicate": "nahezu identisch",
   "grounded.omission.low-relevance": "weniger relevant",
   "grounded.omission.redacted-only": "kein verwendbarer Text nach Bereinigung",
@@ -5870,6 +5888,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.enablement.operatorInvalid": "Das Gedächtnis ist wegen einer Betreibereinstellung aus.",
   "memoria.enablement.personUnreadable":
     "Deine Einstellung konnte nicht gelesen werden. Das Gedächtnis ist aus.",
+  "memoria.enablement.off":
+    "Das Gedächtnis ist aus und lässt sich in dieser Version nicht einschalten.",
   "memoria.enablement.retry": "Gedächtniseinstellung neu laden",
   "memoria.enablement.runningTasks":
     "Gilt ab der nächsten Nachricht. Eine Coding-Aufgabe, die schon läuft, behält bis zum Ende ihres Laufs, was sie bereits erhalten hat.",
@@ -5924,13 +5944,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.removedBody":
     "Die Erinnerung ist gelöscht. Kein neuer Chat und keine neue Aufgabe nutzt sie.",
   "memory.liveCodingSessionKeeps":
-    "Eine laufende Coding-Aufgabe hat diese Erinnerung schon erhalten. Bis ihr Lauf endet, kann sie den Text in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
+    "Eine laufende Coding-Aufgabe hat diese Erinnerung schon erhalten. Sie kann den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench stoppen.",
   "memory.liveCodingSessionKeepsMany":
-    "Eine laufende Coding-Aufgabe hat einige dieser Erinnerungen schon erhalten. Bis ihr Lauf endet, kann sie den Text in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
+    "Eine laufende Coding-Aufgabe hat einige dieser Erinnerungen schon erhalten. Sie kann den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench stoppen.",
   "memory.liveCodingSessionMayKeep":
-    "Eine laufende Coding-Aufgabe hat diese Erinnerung möglicherweise schon erhalten. Bis ihr Lauf endet, kann sie den Text dann in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
+    "Falls eine laufende Coding-Aufgabe diese Erinnerung schon erhalten hat, kann sie den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench stoppen.",
   "memory.liveCodingSessionMayKeepMany":
-    "Eine laufende Coding-Aufgabe hat einige dieser Erinnerungen möglicherweise schon erhalten. Bis ihr Lauf endet, kann sie den Text dann in ihren nächsten Modellanfragen weiter nutzen. Stoppe die Aufgabe in ihrer Workbench, wenn sie ihn nicht mehr nutzen soll.",
+    "Falls eine laufende Coding-Aufgabe einige dieser Erinnerungen schon erhalten hat, kann sie den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench stoppen.",
   "memoria.notFoundTitle": "Erinnerung nicht gefunden",
   "memoria.notFoundBody":
     "Diese Erinnerung wurde möglicherweise gelöscht. Öffne stattdessen eine Erinnerung aus der Liste.",
@@ -5995,7 +6015,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.journal.why.credential": "Es sah nach einem Passwort, Schlüssel oder Zugangsdaten aus.",
   "memoria.journal.why.identifier":
     "Es enthielt eine persönliche Kennung, etwa eine IBAN, eine Telefonnummer oder eine Kundennummer.",
-  "memoria.journal.why.confidential": "Es enthielt vertrauliche Angaben, etwa eine E-Mail-Adresse.",
+  "memoria.journal.why.confidential":
+    "Es enthielt eine geschützte Kennung, etwa eine IBAN, Steuer-ID oder Telefonnummer.",
   "memoria.journal.why.thirdParty": "Es ging um eine andere Person.",
   "memoria.journal.why.protectedTopic": "Es betraf ein geschütztes Thema, etwa Gesundheit.",
   "memoria.journal.why.instruction": "Es wollte ändern, wie Keiko arbeitet.",
@@ -6034,6 +6055,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.dialog.editConflict":
     "Diese Erinnerung wurde während der Bearbeitung geändert. Dein Entwurf ist noch da. Kopiere ihn, bevor du die aktuelle Erinnerung erneut öffnest.",
   "memoria.dialog.saving": "Speichere…",
+  "memoria.dialog.confirmedCorrectionRefused":
+    "Keiko konnte diese Korrektur für die bestätigte Erinnerung nicht speichern.",
+  "memoria.dialog.returnToMemory": "Zurück zur Erinnerung",
   "memoria.dialog.bodyRequired": "Text darf nicht leer sein.",
   "memoria.settings.budget": "Erinnerungskontext-Budget",
   "memoria.settings.budgetUnit": "Token",

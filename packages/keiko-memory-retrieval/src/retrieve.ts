@@ -34,9 +34,13 @@ import { assembleContextBlock, type AssembleContextOptions } from "./context.js"
 import { DEFAULT_MMR_LAMBDA, reorderByMmr, type MmrSameFact } from "./diversity.js";
 import { RetrievalError } from "./errors.js";
 import { asksAboutEarlierValues } from "./history-intent.js";
-import { sharedInformativeWordCountInText, tokenize } from "./relevance.js";
+import {
+  sharedCodingInformativeWordCountInText,
+  sharedInformativeWordCountInText,
+  tokenize,
+} from "./relevance.js";
 import { rankMemories, type RankMemoriesQuery } from "./ranking.js";
-import { memorySourceSha256 } from "./source-digest.js";
+import { memorySourceParts, memorySourceSha256 } from "./source-digest.js";
 import { isMemorySuppressed } from "./suppression.js";
 import {
   DEFAULT_BUDGET_TOKENS,
@@ -627,10 +631,12 @@ interface StrictFloorInput {
 function sharedWords(input: StrictFloorInput, memoryId: MemoryId): number {
   const record = input.candidates.get(memoryId);
   if (record === undefined) return 0;
-  const texts = [record.body, ...(input.superseded.get(memoryId) ?? [])];
-  return Math.max(
-    ...texts.map((text) => sharedInformativeWordCountInText(input.request.queryText, text)),
-  );
+  const { queryText, strictRelevanceProfile } = input.request;
+  const coding = strictRelevanceProfile === "coding";
+  const current = coding ? memorySourceParts(record).join("\n") : record.body;
+  const count = coding ? sharedCodingInformativeWordCountInText : sharedInformativeWordCountInText;
+  const texts = [current, ...(input.superseded.get(memoryId) ?? [])];
+  return Math.max(...texts.map((text) => count(queryText, text)));
 }
 
 // The strict floor of #4228: only a memory the question is about is retrieved. The standing

@@ -1,12 +1,13 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { askHelpQuestion, synthesizeAssistantSpeech } from "@/lib/api";
+import { synthesizeAssistantSpeech } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { translateOptionalWidget } from "@/lib/optional-widget-i18n";
 import type { VoiceCapabilityResolution } from "@/lib/types";
 import { useBatchVoiceDialogue, type BatchVoiceDialogue } from "../hooks/useBatchVoiceDialogue";
 import { useVoiceCapability } from "../hooks/useVoiceCapability";
 import { guideSegments } from "./guideReading";
+import { askHelpQuestion } from "./helpAnswerApi";
 import { spokenSegment } from "./guideUtterance";
 import { helpContent } from "./helpContent";
 import { HelpWindow } from "./HelpWindow";
@@ -23,9 +24,9 @@ vi.mock("@/lib/client-diagnostics", async (importOriginal) => ({
 }));
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
-  askHelpQuestion: vi.fn(),
   synthesizeAssistantSpeech: vi.fn(),
 }));
+vi.mock("./helpAnswerApi", () => ({ askHelpQuestion: vi.fn() }));
 vi.mock("../hooks/useVoiceCapability", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useVoiceCapability")>()),
   useVoiceCapability: vi.fn(),

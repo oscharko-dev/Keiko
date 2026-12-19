@@ -1,4 +1,7 @@
-import { boundGatewayToolCatalog } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
+import {
+  boundGatewayToolCatalog,
+  GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS,
+} from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import {
   createBufferedServerLogSink,
@@ -92,6 +95,7 @@ import {
   MINIMUM_ADMITTED_OUTPUT_TOKENS,
   admissiblePromptTokens,
   admittedOutputTokens,
+  outputByteBackstop,
   MAX_ACTIVE_CODING_GATEWAY_REQUESTS_ENV,
 } from "./coding-sidecar-gateway.js";
 import {
@@ -4181,10 +4185,11 @@ describe("coding-sidecar gateway", () => {
 
   it("counts a UTF-8 surrogate pair split across stream deltas as one scalar", async () => {
     const record = vi.fn();
+    const scalar = "😀";
     const stream = async function* (): AsyncGenerator<GatewayStreamChunk> {
       await Promise.resolve();
-      yield { type: "delta", token: "\ud83d" };
-      yield { type: "delta", token: "\ude00" };
+      yield { type: "delta", token: scalar.slice(0, 1) };
+      yield { type: "delta", token: scalar.slice(1) };
     };
     const response = mockResponse({ captureBody: true });
     const context: RouteContext = {
@@ -11252,6 +11257,52 @@ describe("mapped OpenCode MCP offers", () => {
     expect(chat).toHaveBeenCalledTimes(2);
   });
 
+  it.each(["count", "schema", "total bytes"] as const)(
+    "records an armed mapped MCP readiness refusal for invalid %s",
+    async (kind) => {
+      const { maxTools, maxSchemaBytes } = GATEWAY_NATIVE_TOOL_ADVERTISEMENT_LIMITS;
+      const readiness = createOpenCodeGatewayReadinessRegistry();
+      const chat = vi.fn(() => Promise.resolve(assistantResponse("azure-coding-model")));
+      const deps = runtimeGatewayDeps(
+        () => ({ ok: true, binding: { runId: RUN } }),
+        () => chat,
+        readiness,
+      );
+      const count = kind === "count" ? maxTools + 1 : kind === "total bytes" ? 9 : 1;
+      const descriptors = Array.from({ length: count }, (_, index) => ({
+        name: `selected_probe_${String(index)}`,
+        parameters: {
+          ...DEFINITION.parameters,
+          description: "x".repeat(
+            kind === "schema" ? maxSchemaBytes : kind === "total bytes" ? maxSchemaBytes - 128 : 0,
+          ),
+        },
+      }));
+      readiness.bindMappedMcpTools?.(RUN, [descriptors.map(({ name }) => name)]);
+      const send = (content: string): Promise<RouteResult | typeof STREAMING> =>
+        handleCodingSidecarGatewayChatCompletions(
+          authenticatedContext({
+            model: "coding",
+            messages: [{ role: "user", content }],
+            tools: [...modelVisibleTools(), ...modelVisibleTools(descriptors)],
+          }),
+          deps,
+        );
+      const regularRefusal = kind === "total bytes" ? 400 : 403;
+      expect(await send(OPENCODE_RUNTIME_READINESS_PROMPT)).toMatchObject({
+        status: regularRefusal,
+      });
+      expect(readiness.mappedMcpReadinessRejected?.(RUN)).toBe(false);
+      const pending = readiness.waitForObservedRequest(RUN, new AbortController().signal);
+      expect(await send("A non-readiness request")).toMatchObject({ status: regularRefusal });
+      expect(readiness.mappedMcpReadinessRejected?.(RUN)).toBe(false);
+      expect(await send(OPENCODE_RUNTIME_READINESS_PROMPT)).toMatchObject({ status: 403 });
+      expect(await pending).toBe(false);
+      expect(readiness.mappedMcpReadinessRejected?.(RUN)).toBe(true);
+      expect(chat).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(["wrong-run", "retired", "unselected", "replaces-mapped-tool"])(
     "refuses %s advertisements before provider admission",
     async (kind) => {
@@ -13678,11 +13729,11 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
     ...assistantResponse("azure-coding-model"),
     content,
   });
-  const nativeCall = (): NormalizedResponse => ({
+  const nativeCall = (command = "git commit -am fix"): NormalizedResponse => ({
     ...assistantResponse("azure-coding-model"),
     content: "",
     finishReason: "tool_calls",
-    toolCalls: [{ id: "call-1", name: "shell", arguments: { command: "git commit -am fix" } }],
+    toolCalls: [{ id: "call-1", name: "shell", arguments: { command } }],
   });
 
   const settlements = vi.fn(() => ({ ok: true }));
@@ -13690,11 +13741,12 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
   function recoveryDeps(
     chat: (request: GatewayRequest) => Promise<NormalizedResponse>,
     stream: (request: GatewayRequest) => AsyncIterable<GatewayStreamChunk>,
+    readiness = createOpenCodeGatewayReadinessRegistry("native"),
   ): UiHandlerDeps {
     const base = runtimeGatewayDeps(
       () => ({ ok: true, binding: { runId: "run-textual-recovery" } }),
       () => chat,
-      createOpenCodeGatewayReadinessRegistry("native"),
+      readiness,
       () => stream,
     );
     return {
@@ -13788,12 +13840,202 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
     return { body: response.body(), seq, sink };
   }
 
+  function rejectedDiscoverCall(streamed: boolean): Response {
+    const message = {
+      content: "",
+      tool_calls: [
+        {
+          index: 0,
+          id: "discarded-fixture",
+          type: "function",
+          function: {
+            name: "keiko_workspace_discover",
+            arguments: JSON.stringify({
+              mode: "keywords",
+              directory: "",
+              query: "fixture",
+              maxResults: "many",
+            }),
+          },
+        },
+      ],
+    };
+    const usage = { prompt_tokens: 100, cache_read_input_tokens: 900, completion_tokens: 7 };
+    if (!streamed) {
+      return Response.json({ choices: [{ message, finish_reason: "tool_calls" }], usage });
+    }
+    const chunks = [
+      { choices: [{ delta: message, finish_reason: "tool_calls" }] },
+      { choices: [], usage },
+    ];
+    return new Response(
+      chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  }
+
+  it.each([
+    ["buffered", false],
+    ["live", true],
+  ] as const)(
+    "settles discarded provider usage once when a %s gateway correction fails",
+    async (_path, stream) => {
+      const sink = captureServerLog("info");
+      const calls: string[] = [];
+      const gateway = new Gateway(
+        configValue(provider({ maxRetries: 1 }), capability({ streaming: stream })),
+        {
+          clock: { now: Date.now, sleep: (): Promise<void> => Promise.resolve() },
+          fetchImpl: (_url, init): Promise<Response> => {
+            if (typeof init?.body !== "string")
+              throw new TypeError("Expected a JSON request body.");
+            calls.push(init.body);
+            return Promise.resolve(
+              calls.length === 1
+                ? rejectedDiscoverCall(stream)
+                : new Response("synthetic-provider-terminal", { status: 400 }),
+            );
+          },
+        },
+      );
+      const response = mockResponse({ captureBody: true });
+      settlements.mockClear();
+      const result = await handleCodingSidecarGatewayChatCompletions(
+        {
+          ...authenticatedContext({
+            model: "coding",
+            stream,
+            messages: TASK_MESSAGES,
+            tools: modelVisibleTools(),
+          }),
+          res: response.res,
+        },
+        recoveryDeps(
+          (request) => gateway.chat(request),
+          (request) => gateway.chatStream(request),
+          createOpenCodeGatewayReadinessRegistry(),
+        ),
+      );
+
+      expect(calls.map((body) => body.includes('"stream":true'))).toEqual([stream, stream]);
+      expect(calls[1]).toContain("Retry tool call discarded-fixture");
+      if (stream) {
+        expect(result).toBe(STREAMING);
+        expect(response.body()).toContain("The model provider rejected this turn.");
+      } else {
+        expect(result).toMatchObject({ status: 400 });
+      }
+      expect(settlements).toHaveBeenCalledTimes(1);
+      const [, reserved, settled] = settlements.mock.calls[0] as unknown as [
+        string,
+        number,
+        number,
+      ];
+      expect(settled).toBe(reserved + 1_000);
+      expect(
+        sink.events.filter((event) => event.op === "coding-sidecar.gateway.usage-settled"),
+      ).toMatchObject([
+        {
+          extra: {
+            completionTokens: 0,
+            promptSource: "reserved-estimate",
+            discardedAttemptCount: 1,
+            discardedPromptTokens: 1_000,
+            discardedCompletionTokens: 7,
+          },
+        },
+      ]);
+      expect(JSON.stringify(sink.events)).not.toContain("synthetic-provider-terminal");
+    },
+  );
+
+  function textualProviderAnswer(
+    stream: boolean,
+    content: string,
+    usage: { readonly prompt_tokens?: number; readonly completion_tokens: number },
+  ): Response {
+    if (!stream) {
+      return Response.json({
+        choices: [{ message: { content }, finish_reason: "stop" }],
+        usage,
+      });
+    }
+    const chunks = [
+      { choices: [{ delta: { content }, finish_reason: "stop" }] },
+      { choices: [], usage },
+    ];
+    return new Response(
+      chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  }
+
+  it.each([
+    { mode: "buffered", stream: false, promptTokens: undefined },
+    { mode: "buffered", stream: false, promptTokens: 0 },
+    { mode: "live", stream: true, promptTokens: undefined },
+    { mode: "live", stream: true, promptTokens: 0 },
+  ])(
+    "distinguishes unobserved prompt usage from explicit zero in a $mode textual retry ($promptTokens)",
+    async ({ stream, promptTokens }) => {
+      const sink = captureServerLog("info");
+      const fetchImpl = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(
+          textualProviderAnswer(stream, GEMMA_MARKUP, {
+            completion_tokens: 7,
+            ...(promptTokens === undefined ? {} : { prompt_tokens: promptTokens }),
+          }),
+        )
+        .mockResolvedValueOnce(
+          textualProviderAnswer(stream, "The file is ready.", {
+            prompt_tokens: 120,
+            completion_tokens: 10,
+          }),
+        );
+      const gateway = new Gateway(
+        configValue(provider({ maxRetries: 0 }), capability({ streaming: stream })),
+        { fetchImpl },
+      );
+      await handleCodingSidecarGatewayChatCompletions(
+        {
+          ...authenticatedContext({
+            model: "coding",
+            stream,
+            messages: TASK_MESSAGES,
+            tools: NATIVE_RECOVERY_TOOLS,
+          }),
+          res: mockResponse({ captureBody: true }).res,
+        },
+        recoveryDeps(
+          (request) => gateway.chat(request),
+          (request) => gateway.chatStream(request),
+        ),
+      );
+
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      const usage = lineOf(sink.events, "coding-sidecar.gateway.usage-settled")?.extra;
+      expect(usage).toMatchObject({
+        discardedAttemptCount: 1,
+        discardedPromptTokens: 0,
+        discardedCompletionTokens: 7,
+      });
+      expect(usage?.discardedUnknownPromptCount).toBe(promptTokens === undefined ? 1 : undefined);
+    },
+  );
+
   const bodyText = (result: RouteResult | typeof STREAMING): string =>
     JSON.stringify((result as { readonly body?: unknown }).body);
   const liveText = (body: string): string =>
     frameDeltas(body)
       .map((delta) => (typeof delta.content === "string" ? delta.content : ""))
       .join("");
+
+  function emittedNativeToolBytes(body: string): number {
+    const toolPayload = frameDeltas(body).find((delta) => "tool_calls" in delta)?.tool_calls;
+    if (!Array.isArray(toolPayload)) throw new Error("Missing native tool frame in control");
+    return Buffer.byteLength(JSON.stringify(toolPayload));
+  }
 
   it.each([
     ["Gemma-style element markup", GEMMA_MARKUP],
@@ -13879,6 +14121,32 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
   ];
 
   it.each([
+    ["buffered", buffered],
+    ["live", live],
+  ] as const)(
+    "accounts for known and ambiguous cache usage in discarded %s attempts",
+    async (_path, run) => {
+      const exclusive = measuredMarkup(100, 11);
+      const ambiguous = measuredMarkup(200, 22);
+      const final = nativeCall();
+      const { sink } = await run([
+        { ...exclusive, usage: { ...exclusive.usage, totalPromptTokens: 1_000 } },
+        { ...ambiguous, usage: { ...ambiguous.usage, promptCacheLayoutAmbiguous: true } },
+        { ...final, usage: { ...final.usage, promptTokens: 140, totalPromptTokens: 1_040 } },
+      ]);
+
+      expect(lineOf(sink.events, "coding-sidecar.gateway.usage-settled")?.extra).toMatchObject({
+        promptTokens: 2_040,
+        promptSource: "provider-reported",
+        discardedAttemptCount: 2,
+        discardedPromptTokens: 1_000,
+        discardedCompletionTokens: 33,
+        discardedUnknownPromptCount: 1,
+      });
+    },
+  );
+
+  it.each([
     [
       "buffered",
       (): Promise<{ readonly sink: BufferedServerLogSink }> => buffered(exhaustedAttempts()),
@@ -13955,6 +14223,14 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
       "a json-labelled fence showing a call",
       '```json\n{"name":"shell","arguments":{"command":"npm test"}}\n```',
     ],
+    [
+      "an xml-demo fence showing a read call",
+      '```xml-demo\n{"name":"read","arguments":{"path":"a.ts"}}\n```',
+    ],
+    [
+      "a fenced example labelled {.xml}",
+      '```{.xml}\n{"name":"read","arguments":{"path":"a.ts"}}\n```',
+    ],
     ["a read element shown inside a fence", 'The model writes:\n```xml\n<read path="a.ts" />\n```'],
     [
       "an explanation of a tool call",
@@ -14028,6 +14304,240 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
 
     expect(seq.requests).toHaveLength(1);
     expect(liveText(body)).toBe(markup);
+  });
+
+  it("streams the final corrective attempt's code sample before it finishes", async () => {
+    const sink = captureServerLog("info");
+    const opening = "```typescript\n";
+    const rest = "const count = 1;\n```";
+    const answer = textual(opening + rest);
+    const seq = sequence([textual(GEMMA_MARKUP), textual(GEMMA_MARKUP), answer]);
+    const response = mockResponse({ captureBody: true });
+    let visibleBeforeCompletion = "";
+
+    async function* stream(request: GatewayRequest): AsyncGenerator<GatewayStreamChunk> {
+      const attempt = await seq.chat(request);
+      if (seq.requests.length <= TEXTUAL_TOOL_CALL_MAX_RETRIES) {
+        yield* streamedResponse(attempt);
+        return;
+      }
+      yield { type: "delta", token: opening };
+      visibleBeforeCompletion = liveText(response.body());
+      yield { type: "delta", token: rest };
+      yield { type: "done", response: attempt };
+    }
+
+    const result = await handleCodingSidecarGatewayChatCompletions(
+      {
+        ...authenticatedContext({
+          model: "coding",
+          stream: true,
+          messages: TASK_MESSAGES,
+          tools: NATIVE_RECOVERY_TOOLS,
+        }),
+        res: response.res,
+      },
+      recoveryDeps(seq.chat, stream),
+    );
+
+    expect(result).toBe(STREAMING);
+    expect(seq.requests).toHaveLength(3);
+    expect(visibleBeforeCompletion).toBe(opening);
+    expect(liveText(response.body())).toBe(answer.content);
+    expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
+      outcome: "accepted",
+      textualToolCallRetries: 2,
+    });
+  });
+
+  function mixedSampleCorrection(
+    attempt: NormalizedResponse,
+    fixture: "repeat" | "text-limit" | "provider-limit" | { readonly terminalToolBytes: number },
+    sample: string,
+    continuation: string,
+    maxBytes: number,
+  ): NormalizedResponse {
+    if (fixture === "text-limit") {
+      return textual(sample + "x".repeat(maxBytes - Buffer.byteLength(sample)));
+    }
+    if (fixture === "provider-limit") {
+      return {
+        ...attempt,
+        content: sample + continuation,
+        structuredOutput: { report: "x".repeat(maxBytes) },
+      };
+    }
+    const content =
+      fixture === "repeat"
+        ? sample + continuation
+        : "x".repeat(maxBytes - fixture.terminalToolBytes);
+    return { ...attempt, content };
+  }
+
+  async function mixedSampleRecovery(
+    fixture: "repeat" | "text-limit" | "provider-limit" | { readonly terminalToolBytes: number },
+  ): Promise<{
+    readonly result: RouteResult | typeof STREAMING;
+    readonly sink: BufferedServerLogSink;
+    readonly seq: Sequence;
+    readonly body: string;
+    readonly beforeRetry: string;
+    readonly sample: string;
+    readonly leading: string;
+    readonly continuation: string;
+  }> {
+    const sink = captureServerLog("info");
+    const leading = fixture === "text-limit" ? "  " : "";
+    const opening = "```javascript\n";
+    const body = "const count = 1;\n```\n";
+    const sample = opening + body;
+    const call = `<read path="${"folder/".repeat(32)}example.txt"/>`;
+    const continuation = "Reading it now.";
+    const first = textual(leading + sample + call);
+    const seq = sequence([first, nativeCall()]);
+    const response = mockResponse({ captureBody: true });
+    let beforeRetry = "";
+
+    async function* stream(request: GatewayRequest): AsyncGenerator<GatewayStreamChunk> {
+      const attempt = await seq.chat(request);
+      if (attempt !== first) {
+        const maxBytes = outputByteBackstop(request.maxOutputTokens ?? 1);
+        yield* streamedResponse(
+          mixedSampleCorrection(attempt, fixture, sample, continuation, maxBytes),
+        );
+        return;
+      }
+      if (leading !== "") yield { type: "delta", token: leading };
+      yield { type: "delta", token: opening };
+      yield { type: "delta", token: body.slice(0, -2) };
+      yield { type: "delta", token: body.slice(-2) + call };
+      beforeRetry = liveText(response.body());
+      yield { type: "done", response: attempt };
+    }
+
+    const result = await handleCodingSidecarGatewayChatCompletions(
+      {
+        ...authenticatedContext({
+          model: "coding",
+          stream: true,
+          messages: TASK_MESSAGES,
+          tools: NATIVE_RECOVERY_TOOLS,
+        }),
+        res: response.res,
+      },
+      recoveryDeps(seq.chat, stream),
+    );
+
+    return { result, sink, seq, body: response.body(), beforeRetry, sample, leading, continuation };
+  }
+
+  it("recovers a textual call after a streamed sample without repeating the sample", async () => {
+    const { result, sink, seq, body, beforeRetry, sample, continuation } =
+      await mixedSampleRecovery("repeat");
+    expect(result).toBe(STREAMING);
+    expect(beforeRetry).toBe(sample);
+    expect(seq.requests).toHaveLength(2);
+    expect(liveText(body)).toBe(sample + continuation);
+    expect(body).toContain('"tool_calls"');
+    expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
+      outcome: "accepted",
+      textualToolCallRecovery: "retried-native",
+      textualToolCallRetries: 1,
+    });
+  });
+
+  it("counts leading whitespace already sent against the recovered turn's byte bound", async () => {
+    const { result, sink, seq, body, beforeRetry, sample, leading } =
+      await mixedSampleRecovery("text-limit");
+    expect(result).toBe(STREAMING);
+    expect(seq.requests).toHaveLength(2);
+    expect(beforeRetry).toBe(leading + sample);
+    expect(Buffer.byteLength(liveText(body))).toBe(Buffer.byteLength(leading + sample));
+    expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
+      outcome: "output-limit",
+    });
+  });
+
+  it("counts the emitted native tool payload with the sample and held continuation", async () => {
+    const control = await live([nativeCall()]);
+    const { result, sink, seq, body, beforeRetry, sample } = await mixedSampleRecovery({
+      terminalToolBytes: emittedNativeToolBytes(control.body),
+    });
+    expect(result).toBe(STREAMING);
+    expect(seq.requests).toHaveLength(2);
+    expect(beforeRetry).toBe(sample);
+    expect(Buffer.byteLength(liveText(body))).toBe(Buffer.byteLength(sample));
+    expect(body).not.toContain('"tool_calls"');
+    expect(body).toContain('"finish_reason":"length"');
+    expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
+      outcome: "output-limit",
+      limit: "answer",
+    });
+  });
+
+  it.each([
+    [0, "accepted", "tool_calls"],
+    [1, "output-limit", "length"],
+  ] as const)(
+    "admits held text and projected native tools as one recovered payload without a sample (%i excess bytes)",
+    async (overflow, outcome, finishReason) => {
+      const leading = "  ";
+      const held = "Checking now.";
+      // The control measures the actual nested JSON escaping of arguments from the emitted frame.
+      const quoted = '"'.repeat(64);
+      const control = await live([nativeCall(quoted)]);
+      const bound = outputByteBackstop(control.seq.requests[0]?.maxOutputTokens ?? 1);
+      const fill = bound - emittedNativeToolBytes(control.body) - Buffer.byteLength(leading + held);
+      const correction = { ...nativeCall(quoted + "x".repeat(fill + overflow)), content: held };
+      expect(
+        Buffer.byteLength(held) + Buffer.byteLength(JSON.stringify(correction.toolCalls)),
+      ).toBeLessThan(bound);
+      const { body, seq, sink } = await live([textual(leading + GEMMA_MARKUP), correction]);
+
+      expect(seq.requests).toHaveLength(2);
+      expect(liveText(body)).toBe(overflow === 0 ? leading + held : leading);
+      expect(body.includes('"tool_calls":')).toBe(overflow === 0);
+      expect(body).toContain(`"finish_reason":"${finishReason}"`);
+      expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
+        outcome,
+        outputBytes: bound + overflow,
+        textualToolCallRecovery: "retried-native",
+      });
+    },
+  );
+
+  it("counts a corrective prose delta against the whitespace already delivered without a sample", async () => {
+    const control = await live([textual("Done.")]);
+    const bound = outputByteBackstop(control.seq.requests[0]?.maxOutputTokens ?? 1);
+    const leading = " ";
+    const { body, seq, sink } = await live([
+      textual(leading + GEMMA_MARKUP),
+      textual("x".repeat(bound)),
+    ]);
+
+    expect(seq.requests).toHaveLength(2);
+    expect(Buffer.byteLength(liveText(body))).toBe(Buffer.byteLength(leading));
+    expect(body).toContain('"finish_reason":"length"');
+    expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
+      outcome: "output-limit",
+      limit: "answer",
+      outputBytes: bound + 1,
+    });
+  });
+
+  it("refuses a raw over-budget corrective response before releasing its projected continuation", async () => {
+    const { result, sink, seq, body, beforeRetry, sample } =
+      await mixedSampleRecovery("provider-limit");
+    expect(result).toBe(STREAMING);
+    expect(seq.requests).toHaveLength(2);
+    expect(beforeRetry).toBe(sample);
+    expect(liveText(body)).toBe(sample);
+    expect(body).not.toContain('"tool_calls"');
+    expect(body).toContain('"finish_reason":"length"');
+    expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
+      outcome: "output-limit",
+      limit: "answer",
+    });
   });
 
   it.each(["Done.", "Done.\n", "Ok.\n   \n"])(

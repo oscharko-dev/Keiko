@@ -15,7 +15,7 @@ import {
 } from "react";
 import type { SnapZone } from "../windows/connectionUtils";
 import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
-import { chatWindowCloseGuard, isChatWindowCloseReady } from "../windows/chatWindowActivity";
+import { windowClosePreparation } from "../windows/chatWindowActivity";
 import type { AppWindow, Connection, ConnectingState, SnapPrev, View } from "../windows/types";
 import { createVisibilityPoller } from "@/lib/visibility-poller";
 import { clampWorkspaceWindowOrigin } from "../windowRecovery";
@@ -31,10 +31,7 @@ import type {
   WorkspaceClipboardCutResult,
   WorkspaceClipboardPasteResult,
 } from "./useWorkspace.types";
-import {
-  enforceWorkspaceWindowInvariants,
-  sanitizePersistedWorkspace,
-} from "./workspace-persistence";
+import { sanitizePersistedWorkspace } from "./workspace-persistence";
 import {
   WORKSPACE_CLIPBOARD_PASTE_OFFSET_PX,
   admitWorkspaceWindows,
@@ -75,16 +72,35 @@ import {
   type ConnectArgs,
   topmostWindowOfType,
 } from "./workspaceActions";
-import { lowestFreeWorkbenchSlot, opensNewWorkbench } from "./codingWorkbenchSlots";
-import { codingWorkbenchWindowId } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
+import {
+  chatHandoffReferenceOf,
+  lowestFreeWorkbenchSlot,
+  opensNewWorkbench,
+  workbenchHandoffReference,
+  workbenchHandoffReviewKey,
+} from "./codingWorkbenchSlots";
+import {
+  codingWorkbenchHandoffReviewAllowsClose,
+  codingWorkbenchWindowId,
+} from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import type { ChatConnectedScope, ChatGitChangeScope, ChatConnectorSelection } from "@/lib/types";
 import type { WorkspaceUiSelectionState } from "@oscharko-dev/keiko-contracts";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import {
-  fitAutomaticWindow,
-  useAutomaticWindowSizing,
-  type AutomaticWindowSizing,
-} from "./workspaceWindowSizing";
+  useWorkspaceArrangement,
+  useWorkspaceCamera,
+  useWorkspaceWindowState,
+  type WorkspaceArranger,
+  type WorkspaceCamera,
+} from "./useWorkspaceArrangement";
+import {
+  LARGEST_CANVAS_FACTOR,
+  MIN_WORKSPACE_ZOOM,
+  topZ,
+  viewportOf,
+  type AnchoredCamera,
+  type CameraAnchor,
+} from "./workspaceArrangement";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { bffRequestErrorKind } from "@/lib/http";
@@ -93,8 +109,10 @@ import { chatConnectedScopeIdentity } from "@oscharko-dev/keiko-contracts/bff-wi
 import { DEFAULT_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { connectedScopeFingerprint } from "./workspaceScopeIdentity";
 import { findWindowByIdentity, windowIdentity } from "./windowIdentity";
-import { helpTopicsByWindowId, reportHelpWindowsClosed } from "../help/openWindowHelp";
+import { helpTopicsByWindowId } from "../help/helpTopics";
+import { loadHelpModule } from "../help/loadHelpModule";
 import { protectWorkspaceLayout, useWorkspaceLayoutLock } from "./useWorkspaceLayoutLock";
+import { useBeforeDraftUnload } from "./useChatDraft";
 import {
   WorkspaceStorageScopeContext,
   announceWorkspaceStorageChanged,
@@ -105,11 +123,59 @@ import {
 export type { AppWindow, View };
 export type { UseWorkspaceResult, ViewportWorld };
 
-async function prepareWindowClose(windowId: string): Promise<boolean> {
+function closePreparationFor(window: AppWindow): ReturnType<typeof windowClosePreparation> {
+  const preparation = windowClosePreparation(window.id);
+  return preparation?.acceptsConfig?.(window.cfg) === false ? undefined : preparation;
+}
+
+function isWorkspaceWindowCloseReady(window: AppWindow | undefined, prepared: AppWindow): boolean {
+  if (window?.type !== prepared.type) return false;
+  const owner = window.type === "coding" ? workbenchHandoffReference(window.cfg) : undefined;
+  if (
+    owner !== undefined &&
+    JSON.stringify(owner) !== JSON.stringify(workbenchHandoffReference(prepared.cfg))
+  )
+    return false;
+  return closePreparationFor(window)?.isReady?.() ?? owner === undefined;
+}
+
+function windowCloseReviewKey(window: AppWindow | undefined): string | undefined {
+  return window?.type === "coding" ? workbenchHandoffReviewKey(window) : undefined;
+}
+
+async function acknowledgeWorkbenchReviewClose(
+  key: string,
+  isLive: () => boolean,
+): Promise<boolean> {
+  const { readCodingWorkbenchDraft, writeCodingWorkbenchDraft } =
+    await import("@/lib/chat-draft-api");
+  if (!isLive()) return false;
+  const { text, revision } = await readCodingWorkbenchDraft(key);
+  if (!codingWorkbenchHandoffReviewAllowsClose(text) || !isLive()) return false;
+  const acknowledged = await writeCodingWorkbenchDraft(key, {
+    text: "",
+    expectedRevision: revision,
+    closeHandoff: true,
+  });
+  return acknowledged.revision === revision + 1 && acknowledged.text === text;
+}
+
+async function prepareWindowClose(window: AppWindow, isLive: () => boolean): Promise<boolean> {
   try {
-    return (await chatWindowCloseGuard(windowId)?.()) ?? true;
+    const prepare = closePreparationFor(window)?.prepare;
+    if (prepare !== undefined) {
+      if (!(await prepare())) return false;
+    } else if (window.type === "coding" && workbenchHandoffReference(window.cfg) !== undefined) {
+      return false;
+    }
+    const reviewKey = windowCloseReviewKey(window);
+    // A paired claim can commit before the slot's layout reference is acknowledged.
+    return (
+      reviewKey === undefined ||
+      (isLive() && (await acknowledgeWorkbenchReviewClose(reviewKey, isLive)))
+    );
   } catch (error) {
-    reportClientDiagnostic("Chat draft close preparation failed.", {
+    reportClientDiagnostic("Window draft close preparation failed.", {
       correlationId: correlationIdOf(error),
       errorKind: bffRequestErrorKind(error),
       errorEvidence: clientErrorEvidence(error),
@@ -128,7 +194,7 @@ const WORKSPACE_STATE_POLL_MS = 1_500;
 const WORKSPACE_STATE_IDLE_POLL_MS = 6_000;
 // Exported so the zoom controls in Workspace.tsx can disable themselves at the
 // clamp limits instead of swallowing clicks silently (audit C132/C361).
-export const MIN_ZOOM = 0.3;
+export const MIN_ZOOM = MIN_WORKSPACE_ZOOM;
 export const MAX_ZOOM = 2.5;
 const CONTENT_MIN_ZOOM = 0.5;
 const CONTENT_MAX_ZOOM = 2;
@@ -149,29 +215,59 @@ function clampViewPan(value: number): number {
   return Math.max(-MAX_VIEW_PAN, Math.min(MAX_VIEW_PAN, value));
 }
 
-function readView(storageScope: string | undefined): View {
-  if (typeof window === "undefined") return { zoom: 1, x: 0, y: 0 };
+/** The saved view as stored. Everything in it is untrusted; an unreadable entry is no view. */
+function readSavedView(storageScope: string | undefined): Readonly<Record<string, unknown>> {
+  if (typeof window === "undefined") return {};
   try {
     const raw = window.localStorage.getItem(workspaceStorageKey(VIEW_LS, storageScope));
-    if (raw === null) return { zoom: 1, x: 0, y: 0 };
-    const parsed: unknown = JSON.parse(raw);
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      "zoom" in parsed &&
-      typeof (parsed as { zoom: unknown }).zoom === "number"
-    ) {
-      const p = parsed as { zoom: number; x?: number; y?: number };
-      return {
-        zoom: Number.isFinite(p.zoom) ? clampViewZoom(p.zoom) : 1,
-        x: typeof p.x === "number" && Number.isFinite(p.x) ? clampViewPan(p.x) : 0,
-        y: typeof p.y === "number" && Number.isFinite(p.y) ? clampViewPan(p.y) : 0,
-      };
-    }
-  } catch {
-    /* ignore */
+    const saved: unknown = JSON.parse(raw ?? "null");
+    return typeof saved === "object" && saved !== null ? { ...saved } : {};
+  } catch (error) {
+    reportClientDiagnostic("Saved workspace view could not be read; the default view is shown.", {
+      kind: "other",
+      errorKind: "validation-failed",
+      errorEvidence: clientErrorEvidence(error),
+    });
+    return {};
   }
-  return { zoom: 1, x: 0, y: 0 };
+}
+
+function finiteOr(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function viewOf({ zoom, x, y }: Readonly<Record<string, unknown>>): View {
+  if (typeof zoom !== "number") return { zoom: 1, x: 0, y: 0 };
+  return {
+    zoom: clampViewZoom(finiteOr(zoom, 1)),
+    x: clampViewPan(finiteOr(x, 0)),
+    y: clampViewPan(finiteOr(y, 0)),
+  };
+}
+
+// The saved view also says which part of the arrangement it showed (#4756), so a reload on a screen
+// of another size shows the same part. Hostile like the view itself: anything invalid is ignored.
+function viewAnchorOf(saved: Readonly<Record<string, unknown>>): CameraAnchor | undefined {
+  const { zoom, factor, left, top } = (saved["anchor"] ?? {}) as Readonly<Record<string, unknown>>;
+  if (![zoom, factor, left, top].every((value) => Number.isFinite(value))) return undefined;
+  return {
+    zoom: clampViewZoom(zoom as number),
+    factor: Math.max(1, Math.min(LARGEST_CANVAS_FACTOR, factor as number)),
+    left: clampViewPan(left as number),
+    top: clampViewPan(top as number),
+  };
+}
+
+interface RestoredView {
+  readonly view: View;
+  readonly anchored?: AnchoredCamera;
+}
+
+function readRestoredView(storageScope: string | undefined): RestoredView {
+  const saved = readSavedView(storageScope);
+  const view = viewOf(saved);
+  const anchor = viewAnchorOf(saved);
+  return anchor === undefined ? { view } : { view, anchored: { anchor, shown: view } };
 }
 
 function clampViewZoom(z: number): number {
@@ -193,19 +289,6 @@ function clampContentZoom(z: number): number {
 function isFormField(el: Element | null): boolean {
   if (el === null) return false;
   return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT";
-}
-
-function topZ(ws: readonly AppWindow[]): AppWindow | null {
-  let best: AppWindow | null = null;
-  for (const next of ws) {
-    if (next.minimized === true) continue;
-    if (best === null) {
-      best = next;
-      continue;
-    }
-    if (next.z > best.z) best = next;
-  }
-  return best;
 }
 
 function persistList<T>(key: string, value: T, storageScope: string | undefined): void {
@@ -465,6 +548,7 @@ interface UsePanZoomArgs {
   readonly selectionRef: CurrentRef<WorkspaceUiSelectionState>;
   readonly setView: Dispatch<SetStateAction<View>>;
   readonly setWins: Dispatch<SetStateAction<AppWindow[] | null>>;
+  readonly cameraAnchorOf: WorkspaceCamera["anchorOf"];
 }
 
 interface QueueViewOptions {
@@ -479,6 +563,7 @@ interface PanZoomResult {
   readonly fitView: () => void;
   readonly resetView: () => void;
   readonly panBy: (dx: number, dy: number) => void;
+  readonly placeView: (view: View) => void;
   readonly rect: () => DOMRect | null;
 }
 
@@ -776,12 +861,7 @@ function interpolateView(from: View, to: View, progress: number): View {
 }
 
 function viewportAtView(rect: Pick<DOMRect, "width" | "height">, view: View): ViewportWorld {
-  return {
-    x: -view.x / view.zoom,
-    y: -view.y / view.zoom,
-    w: rect.width / view.zoom,
-    h: rect.height / view.zoom,
-  };
+  return viewportOf({ w: rect.width, h: rect.height }, view);
 }
 
 function cameraClockNow(): number {
@@ -844,6 +924,7 @@ function usePanZoom({
   selectionRef,
   setView,
   setWins,
+  cameraAnchorOf,
 }: UsePanZoomArgs): PanZoomResult {
   const viewRef = useRef<View>(view);
   viewRef.current = view;
@@ -862,9 +943,13 @@ function usePanZoom({
 
   const scheduleViewPersist = useCallback((): void => {
     viewPersistDebounceRef.current?.schedule(() =>
-      persistList(VIEW_LS, viewRef.current, storageScope),
+      persistList(
+        VIEW_LS,
+        { ...viewRef.current, anchor: cameraAnchorOf(viewRef.current) },
+        storageScope,
+      ),
     );
-  }, [storageScope]);
+  }, [cameraAnchorOf, storageScope]);
 
   useEffect(() => {
     if (!layoutLocked) return;
@@ -1139,17 +1224,32 @@ function usePanZoom({
     [queueView],
   );
 
-  return { viewRef, worldVP, zoomTo, fitView, resetView, panBy, rect };
+  // The camera for another workspace size replaces a gesture still in flight: its target was
+  // computed for the previous size. Not a layout change, so a locked layout follows it too.
+  const placeView = useCallback(
+    (next: View): void => {
+      if (next === viewRef.current) return;
+      if (frameRef.current !== null) window.cancelAnimationFrame(frameRef.current);
+      if (animationFrameRef.current !== null)
+        window.cancelAnimationFrame(animationFrameRef.current);
+      frameRef.current = null;
+      animationFrameRef.current = null;
+      pendingViewRef.current = null;
+      viewRef.current = next;
+      renderedViewRef.current = next;
+      setView(next);
+    },
+    [setView],
+  );
+
+  return { viewRef, worldVP, zoomTo, fitView, resetView, panBy, placeView, rect };
 }
 
 interface UseHydrateArgs {
   readonly storageScope: string | undefined;
-  readonly setParked: (parked: ParkedWorkspace) => void;
-  readonly retireAutomaticGeometry: () => void;
+  readonly layout: WorkspaceLayoutTarget;
   readonly worldVP: () => ViewportWorld | null;
   readonly wsRef: RefObject<HTMLElement | null>;
-  readonly setWins: Dispatch<SetStateAction<AppWindow[] | null>>;
-  readonly setConns: Dispatch<SetStateAction<Connection[]>>;
   readonly zc: CurrentRef<number>;
   readonly lastAppliedSerializedRef: CurrentRef<string | null>;
 }
@@ -1579,28 +1679,33 @@ function fitSnapshotMaximized(
   return { ...snapshot, wins };
 }
 
-interface WorkspaceLayoutSetters {
-  readonly setWins: Dispatch<SetStateAction<AppWindow[] | null>>;
+interface WorkspaceLayoutTarget {
+  readonly setStoredWins: Dispatch<SetStateAction<AppWindow[] | null>>;
+  readonly readStoredWins: () => AppWindow[];
   readonly setConns: Dispatch<SetStateAction<Connection[]>>;
   readonly setParked: (parked: ParkedWorkspace) => void;
+  readonly arranger: WorkspaceArranger;
 }
 
 // Applies a persisted layout: its open windows go on the canvas, its parked Chats to the parked
 // list. Returns the layout in its persisted order (open, then parked), the shape every later save
-// of this state serializes, so the echo guards compare like with like.
+// of this state serializes, so the echo guards compare like with like. The layout may come from a
+// screen of another size: it is stored as it is and only shown for this one.
 function applyPersistedWorkspaceSnapshot(
   snapshot: { readonly wins: AppWindow[]; readonly conns: Connection[] },
-  setters: WorkspaceLayoutSetters,
+  target: WorkspaceLayoutTarget,
   zc: CurrentRef<number>,
   vp: ViewportWorld | null,
 ): WorkspaceSnapshot {
-  const fitted = fitSnapshotMaximized(snapshot, vp);
+  const { arranger } = target;
+  const fitted = fitSnapshotMaximized({ ...snapshot, wins: arranger.adopt(snapshot.wins) }, vp);
   zc.current = fitted.wins.reduce((maxZ, win) => Math.max(maxZ, win.z), 1);
   const { open, parked } = splitParkedWorkspace(fitted);
-  setters.setWins(open.wins);
-  setters.setConns(open.conns);
-  setters.setParked(parked);
-  return mergeParkedWorkspace(open.wins, open.conns, parked);
+  target.setStoredWins(open.wins);
+  target.setConns(open.conns);
+  target.setParked(parked);
+  arranger.arrange();
+  return mergeParkedWorkspace(target.readStoredWins(), open.conns, parked);
 }
 
 interface UseParallelLimitParkingArgs {
@@ -1659,12 +1764,9 @@ function useParallelLimitParking(args: UseParallelLimitParkingArgs): void {
 
 function useHydrate({
   storageScope,
-  setParked,
-  retireAutomaticGeometry,
+  layout,
   worldVP,
   wsRef,
-  setWins,
-  setConns,
   zc,
   lastAppliedSerializedRef,
 }: UseHydrateArgs): void {
@@ -1678,33 +1780,15 @@ function useHydrate({
     // GEN-PERF-PERSISTENCE-001 — seed the applied-serialization baseline from the
     // hydrated snapshot so an immediate cross-tab storage event echoing this exact
     // value is recognised as a no-op (before the debounced local persist runs).
-    retireAutomaticGeometry();
-    const applied = applyPersistedWorkspaceSnapshot(
-      snapshot,
-      { setWins, setConns, setParked },
-      zc,
-      worldVP(),
-    );
+    const applied = applyPersistedWorkspaceSnapshot(snapshot, layout, zc, worldVP());
     lastAppliedSerializedRef.current = serializePersistedSnapshot(applied);
-  }, [
-    wsRef,
-    worldVP,
-    setWins,
-    setConns,
-    setParked,
-    zc,
-    lastAppliedSerializedRef,
-    retireAutomaticGeometry,
-    storageScope,
-  ]);
+  }, [wsRef, worldVP, layout, zc, lastAppliedSerializedRef, storageScope]);
 }
 
 interface UseStorageSyncArgs {
   readonly storageScope: string | undefined;
-  readonly setParked: (parked: ParkedWorkspace) => void;
+  readonly layout: WorkspaceLayoutTarget;
   readonly worldVP: () => ViewportWorld | null;
-  readonly setWins: Dispatch<SetStateAction<AppWindow[] | null>>;
-  readonly setConns: Dispatch<SetStateAction<Connection[]>>;
   readonly zc: CurrentRef<number>;
   readonly beforeApplyRemote: () => void;
   readonly lastAppliedSerializedRef: CurrentRef<string | null>;
@@ -1726,10 +1810,8 @@ function serializePersistedSnapshot(snapshot: {
 
 function useWorkspaceStorageSync({
   storageScope,
-  setParked,
+  layout,
   worldVP,
-  setWins,
-  setConns,
   zc,
   beforeApplyRemote,
   lastAppliedSerializedRef,
@@ -1758,7 +1840,7 @@ function useWorkspaceStorageSync({
       // what the sibling tab wrote). suppressNextServerPersistRef already guards
       // the server PUT; this guards the localStorage write.
       suppressNextLocalPersistRef.current = true;
-      applyPersistedWorkspaceSnapshot(snapshot, { setWins, setConns, setParked }, zc, worldVP());
+      applyPersistedWorkspaceSnapshot(snapshot, layout, zc, worldVP());
     };
     window.addEventListener("storage", onStorage);
     return () => {
@@ -1766,14 +1848,12 @@ function useWorkspaceStorageSync({
     };
   }, [
     worldVP,
-    setWins,
-    setConns,
+    layout,
     zc,
     beforeApplyRemote,
     lastAppliedSerializedRef,
     suppressNextLocalPersistRef,
     storageScope,
-    setParked,
   ]);
 }
 
@@ -1875,26 +1955,20 @@ function preserveRestoredWorkspace(
 
 interface UseServerSyncArgs {
   readonly storageScope: string | undefined;
-  readonly setParked: (parked: ParkedWorkspace) => void;
-  readonly retireAutomaticGeometry: () => void;
+  readonly layout: WorkspaceLayoutTarget;
   readonly worldVP: () => ViewportWorld | null;
   readonly wins: AppWindow[] | null;
   readonly conns: readonly Connection[];
-  readonly setWins: Dispatch<SetStateAction<AppWindow[] | null>>;
-  readonly setConns: Dispatch<SetStateAction<Connection[]>>;
   readonly zc: CurrentRef<number>;
   readonly suppressNextPersistRef: CurrentRef<boolean>;
 }
 
 function useWorkspaceServerSync({
   storageScope,
-  setParked,
-  retireAutomaticGeometry,
+  layout,
   worldVP,
   wins,
   conns,
-  setWins,
-  setConns,
   zc,
   suppressNextPersistRef,
 }: UseServerSyncArgs): void {
@@ -1987,17 +2061,11 @@ function useWorkspaceServerSync({
         revisionRef.current = serverSnapshot.revision;
       }
       suppressNextPersistRef.current = true;
-      retireAutomaticGeometry();
-      const fitted = applyPersistedWorkspaceSnapshot(
-        snapshot,
-        { setWins, setConns, setParked },
-        zc,
-        worldVP(),
-      );
+      const fitted = applyPersistedWorkspaceSnapshot(snapshot, layout, zc, worldVP());
       // A local viewport adaptation is presentation, not a new shared-layout mutation.
       lastAcknowledgedSnapshotRef.current = serializePersistedSnapshot(fitted);
     },
-    [worldVP, setWins, setConns, setParked, zc, suppressNextPersistRef, retireAutomaticGeometry],
+    [worldVP, layout, zc, suppressNextPersistRef],
   );
 
   useEffect(() => {
@@ -2302,19 +2370,11 @@ function useKeyboardCtrls({
   }, [setWins, rect, cancelConnectRef, snapRef, isLayoutLocked]);
 }
 
-interface UseFitMaximizedArgs {
-  readonly automatic: AutomaticWindowSizing;
-  readonly wsRef: RefObject<HTMLElement | null>;
-  readonly viewRef: CurrentRef<View>;
-  readonly setWins: Dispatch<SetStateAction<AppWindow[] | null>>;
-}
-
 // Exported for tests. Maximized windows track the viewport exactly; floating
 // windows are clamped so at least a 120px-wide strip of the title bar (38px
 // tall) stays inside the visible workspace — the same margins as the drag
-// clamp in WindowFrame (audit C132). A workspace resize applies the floating
-// clamp only to the displayed frame (computeDisplayFits), never to the stored
-// layout (#4587).
+// clamp in WindowFrame (audit C132). A workspace resize never clamps: it scales
+// the arrangement as a whole (workspaceArrangement.ts, #4587, #4756).
 export function fitWindowToViewport(w: AppWindow, vp: ViewportWorld): AppWindow {
   if (w.max) {
     if (w.x === vp.x && w.y === vp.y && w.w === vp.w && w.h === vp.h) return w;
@@ -2343,40 +2403,6 @@ function fitMaximizedWindows(windows: AppWindow[], viewport: ViewportWorld): App
     window.max ? fitWindowToViewport(window, viewport) : window,
   );
   return next.every((window, index) => window === windows[index]) ? windows : next;
-}
-
-// A resize writes only maximized frames and this session's untouched automatic frames into the
-// stored layout. A floating window the person placed keeps its stored position; when the smaller
-// workspace strands it, useDisplayFittedWindows shows it within reach without rewriting it, so the
-// arrangement returns once the workspace is large enough again (#4587).
-function fitCurrentWorkspaceWindows(
-  windows: AppWindow[] | null,
-  viewport: ViewportWorld,
-  geometries: Map<string, SnapPrev>,
-): AppWindow[] | null {
-  if (windows === null) return windows;
-  const fitted = windows.map(
-    (window) =>
-      fitAutomaticWindow(window, viewport, geometries) ??
-      (window.max ? fitWindowToViewport(window, viewport) : window),
-  );
-  return fitted.every((window, index) => window === windows[index]) ? windows : fitted;
-}
-
-function useFitMaximized({ wsRef, viewRef, setWins, automatic }: UseFitMaximizedArgs): void {
-  useEffect(() => {
-    const el = wsRef.current;
-    if (el === null || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => {
-      const r = el.getBoundingClientRect();
-      const vp = viewportAtView(r, viewRef.current);
-      setWins((ws) => fitCurrentWorkspaceWindows(ws, vp, automatic.geometries.current));
-    });
-    ro.observe(el);
-    return () => {
-      ro.disconnect();
-    };
-  }, [wsRef, viewRef, setWins, automatic]);
 }
 
 function useConnectionPrune(
@@ -2600,26 +2626,19 @@ async function unbindClosedWindowConnection(
   }
 }
 
-function useWorkspaceWindowState(): {
-  readonly setWins: Dispatch<SetStateAction<AppWindow[] | null>>;
-  readonly wins: AppWindow[] | null;
-  readonly winsReadyRef: RefObject<boolean>;
-  readonly winsRef: RefObject<AppWindow[]>;
-} {
-  const [wins, setWins] = useState<AppWindow[] | null>(null);
-  const committedWinsRef = useRef<AppWindow[] | null>(null);
-  const winsRef = useRef<AppWindow[]>([]);
-  const winsReadyRef = useRef(false);
-  const setBoundedWins = useCallback<Dispatch<SetStateAction<AppWindow[] | null>>>((update) => {
-    const current = committedWinsRef.current;
-    const next = typeof update === "function" ? update(current) : update;
-    const bounded = next === null ? null : enforceWorkspaceWindowInvariants(next);
-    committedWinsRef.current = bounded;
-    winsRef.current = bounded ?? [];
-    winsReadyRef.current = bounded !== null;
-    setWins(bounded);
-  }, []);
-  return { setWins: setBoundedWins, wins, winsReadyRef, winsRef };
+// A fresh claim lives in the local layout while the Workbench host and its paired draft load.
+// The committed claim or exact dismissal clears this transient reference.
+function usePendingHandoffUnloadGuard(winsRef: RefObject<AppWindow[]>): void {
+  const hasPendingHandoff = useCallback(
+    (): boolean =>
+      winsRef.current.some(
+        (win) =>
+          windowCloseReviewKey(win) !== undefined &&
+          chatHandoffReferenceOf(win.cfg["taskSeedPendingReference"]) !== undefined,
+      ),
+    [winsRef],
+  );
+  useBeforeDraftUnload(hasPendingHandoff);
 }
 
 export function useWorkspace(
@@ -2628,8 +2647,10 @@ export function useWorkspace(
 ): UseWorkspaceResult {
   const inheritedStorageScope = useContext(WorkspaceStorageScopeContext);
   const storageScope = opts.storageScope ?? inheritedStorageScope;
-  const { setWins, wins, winsReadyRef, winsRef } = useWorkspaceWindowState();
-  const automaticSizing = useAutomaticWindowSizing(wins);
+  const windowState = useWorkspaceWindowState();
+  usePendingHandoffUnloadGuard(windowState.winsRef);
+  const { wins, setWins, winsReadyRef, winsRef, storedWins, setStoredWins, readStoredWins } =
+    windowState;
   const [selection, setSelection] = useState<WorkspaceUiSelectionState>({
     focusedWindowId: null,
     selectedWindowIds: [],
@@ -2649,7 +2670,9 @@ export function useWorkspace(
   parkedRef.current = parked;
   const [connecting, setConnecting] = useState<ConnectingState | null>(null);
   const [connectionOutcome, setConnectionOutcome] = useState<ConnectionOutcome>();
-  const [view, setView] = useState<View>(() => readView(storageScope));
+  const [restoredView] = useState<RestoredView>(() => readRestoredView(storageScope));
+  const [view, setView] = useState<View>(restoredView.view);
+  const camera = useWorkspaceCamera(restoredView.anchored);
   // Issue #1580 — destructure the optional scope-bind callbacks so the memoized
   // action factories below depend on their (stable) identities rather than on the
   // `opts` object, which defaults to a fresh `{}` every render and would otherwise
@@ -2770,9 +2793,8 @@ export function useWorkspace(
   const lastAppliedSerializedRef = useRef<string | null>(null);
   const suppressNextLocalPersistRef = useRef(false);
   const beforeApplyRemote = useCallback((): void => {
-    automaticSizing.retire();
     suppressNextServerPersistRef.current = true;
-  }, [automaticSizing]);
+  }, []);
 
   const selectionRef = useRef<WorkspaceUiSelectionState>(selection);
   selectionRef.current = selection;
@@ -2849,7 +2871,7 @@ export function useWorkspace(
   // ref is created); the ref is populated in the same render before any keydown.
   const snapChordRef = useRef<SnapChordActions | null>(null);
 
-  const { viewRef, worldVP, zoomTo, fitView, resetView, panBy, rect } = usePanZoom({
+  const { viewRef, worldVP, zoomTo, fitView, resetView, panBy, placeView, rect } = usePanZoom({
     storageScope,
     layoutLocked,
     isLayoutLocked,
@@ -2860,30 +2882,39 @@ export function useWorkspace(
     selectionRef,
     setView,
     setWins,
+    cameraAnchorOf: camera.anchorOf,
   });
+  const arranger = useWorkspaceArrangement({
+    wsRef,
+    viewRef,
+    camera,
+    placeView,
+    windows: windowState,
+    fitMaximized: fitMaximizedWindows,
+  });
+  const layoutTarget = useMemo<WorkspaceLayoutTarget>(
+    () => ({ setStoredWins, readStoredWins, setConns, setParked, arranger }),
+    [arranger, readStoredWins, setStoredWins],
+  );
 
-  // What every save writes: the open layout plus its parked Chats (workspaceParking.ts).
+  // What every save writes: the open layout plus its parked Chats (workspaceParking.ts). Always the
+  // stored frames, never the shown ones, so a resize leaves the saved layout alone.
   const persistedLayout = useMemo(
-    () => (wins === null ? null : mergeParkedWorkspace(wins, conns, parked)),
-    [wins, conns, parked],
+    () => (storedWins === null ? null : mergeParkedWorkspace(storedWins, conns, parked)),
+    [storedWins, conns, parked],
   );
   useHydrate({
     storageScope,
-    setParked,
+    layout: layoutTarget,
     wsRef,
     worldVP,
-    setWins,
-    setConns,
     zc,
     lastAppliedSerializedRef,
-    retireAutomaticGeometry: automaticSizing.retire,
   });
   useWorkspaceStorageSync({
     storageScope,
-    setParked,
+    layout: layoutTarget,
     worldVP,
-    setWins,
-    setConns,
     zc,
     beforeApplyRemote,
     lastAppliedSerializedRef,
@@ -2891,13 +2922,10 @@ export function useWorkspace(
   });
   useWorkspaceServerSync({
     storageScope,
-    setParked,
-    retireAutomaticGeometry: automaticSizing.retire,
+    layout: layoutTarget,
     worldVP,
     wins: persistedLayout?.wins ?? null,
     conns: persistedLayout?.conns ?? conns,
-    setWins,
-    setConns,
     zc,
     suppressNextPersistRef: suppressNextServerPersistRef,
   });
@@ -2906,11 +2934,11 @@ export function useWorkspace(
   // After the prune: a reopened Chat's connections are added once its window is back, so the
   // prune of this same render (which still sees it parked) must have run first.
   useParallelLimitParking({
-    wins,
+    wins: storedWins,
     parked,
     parallelSessionLimit,
     connsRef,
-    setWins,
+    setWins: setStoredWins,
     setConns,
     setParked,
     zc,
@@ -2954,7 +2982,6 @@ export function useWorkspace(
   }, [persistedLayout, storageScope]);
 
   useKeyboardCtrls({ setWins, rect, cancelConnectRef, snapRef: snapChordRef, isLayoutLocked });
-  useFitMaximized({ wsRef, viewRef, setWins, automatic: automaticSizing });
 
   // Issue #1580 — the WorkspaceApi object and all of its action closures are the
   // props that flow into every WindowFrame and the ConnectionsLayer. Built fresh
@@ -2968,7 +2995,6 @@ export function useWorkspace(
   const mutations = useMemo(
     () =>
       makeMutations({
-        onWindowAllocated: automaticSizing.remember,
         onWindowLimitReached: stableWindowLimitReached,
         onWindowTypeLimitReached: stableWindowTypeLimitReached,
         parallelSessionLimit: readParallelSessionLimit,
@@ -2986,7 +3012,6 @@ export function useWorkspace(
       readWindowCapacity,
       worldVP,
       winsRef,
-      automaticSizing,
     ],
   );
   const focusWindow = useCallback<WorkspaceApi["focus"]>(
@@ -3149,6 +3174,30 @@ export function useWorkspace(
   );
   cancelConnectRef.current = connectActions.cancelConnect;
 
+  const teardownClosedConnection = useCallback(
+    (ownerId: string, conn: Connection): Promise<boolean> =>
+      teardownConnectionOnce(pendingConnectionTeardownsRef.current, conn, () => {
+        const owner = winsByIdRef.current.get(ownerId);
+        if (owner === undefined) return Promise.resolve(true);
+        return unbindClosedWindowConnection(
+          ownerId,
+          owner,
+          conn,
+          teardownIndexRef.current.winsById,
+          stableScopeUnbind,
+          stableConnectorUnbind,
+          stableGitChangeUnbind,
+        );
+      }),
+    [
+      stableConnectorUnbind,
+      stableGitChangeUnbind,
+      stableScopeUnbind,
+      teardownIndexRef,
+      winsByIdRef,
+    ],
+  );
+
   // uiux-fix F008 C120 — closing a connected window must fire the same unbind callbacks as
   // removing the edge badge (removeConn), otherwise the visible relationship disappears while
   // the chat stays server-side grounded against the folder/capsule. useConnectionPrune cannot
@@ -3163,42 +3212,35 @@ export function useWorkspace(
   // the batch half-applied, so each connection is torn down exactly once here,
   // keyed by connection id, and a refused edge blocks only the endpoints that
   // belong to it.
+  const isLiveWindowCloseReady = useCallback(
+    (target: AppWindow): boolean =>
+      isWorkspaceWindowCloseReady(
+        winsRef.current.find(({ id }) => id === target.id),
+        target,
+      ),
+    [winsRef],
+  );
   const finishWindowCloses = useCallback(
-    async (targets: readonly string[]): Promise<readonly string[]> => {
-      if (targets.length === 0) return [];
+    async (prepared: readonly AppWindow[]): Promise<readonly string[]> => {
+      const ready = prepared.filter(isLiveWindowCloseReady);
+      if (ready.length === 0) return [];
+      const targets = ready.map(({ id }) => id);
       const byConnection = batchConnectionTeardowns(
         targets,
         teardownIndexRef.current.connsByEndpoint,
       );
       // Unconnected windows keep the synchronous close they have always had.
       if (byConnection.length === 0) {
-        const ready = targets.filter(isChatWindowCloseReady);
-        for (const id of ready) mutations.close(id);
-        return ready;
+        for (const id of targets) mutations.close(id);
+        return targets;
       }
       for (const id of targets) pendingWindowClosesRef.current.add(id);
       try {
         const outcomes = await Promise.all(
-          byConnection.map(async ({ conn, ownerId }) => {
-            const accepted = await teardownConnectionOnce(
-              pendingConnectionTeardownsRef.current,
-              conn,
-              () => {
-                const owner = winsByIdRef.current.get(ownerId);
-                if (owner === undefined) return Promise.resolve(true);
-                return unbindClosedWindowConnection(
-                  ownerId,
-                  owner,
-                  conn,
-                  teardownIndexRef.current.winsById,
-                  stableScopeUnbind,
-                  stableConnectorUnbind,
-                  stableGitChangeUnbind,
-                );
-              },
-            );
-            return { conn, accepted };
-          }),
+          byConnection.map(async ({ conn, ownerId }) => ({
+            conn,
+            accepted: await teardownClosedConnection(ownerId, conn),
+          })),
         );
         const refused = refusedTeardownEndpoints(outcomes, new Set(targets));
         // Edits may arrive while unbind waits. Preserve those windows, and reflect every
@@ -3208,7 +3250,9 @@ export function useWorkspace(
         );
         setConns((current) => current.filter((conn) => !removed.has(conn.id)));
         setParked((current) => withoutParkedConnections(current, removed));
-        const closed = targets.filter((id) => !refused.has(id) && isChatWindowCloseReady(id));
+        const closed = ready
+          .filter((target) => !refused.has(target.id) && isLiveWindowCloseReady(target))
+          .map(({ id }) => id);
         for (const id of closed) mutations.close(id);
         return closed;
       } finally {
@@ -3216,44 +3260,55 @@ export function useWorkspace(
       }
     },
     [
-      winsByIdRef,
+      isLiveWindowCloseReady,
       teardownIndexRef,
+      teardownClosedConnection,
       mutations,
       setConns,
       setParked,
-      stableScopeUnbind,
-      stableConnectorUnbind,
-      stableGitChangeUnbind,
     ],
   );
 
   const closeGuardedWindows = useCallback(
-    async (targets: readonly string[]): Promise<readonly string[]> => {
-      if (!targets.some((id) => chatWindowCloseGuard(id) !== undefined))
-        return finishWindowCloses(targets);
-      for (const id of targets) pendingWindowClosesRef.current.add(id);
+    async (targets: readonly AppWindow[]): Promise<readonly string[]> => {
+      const requiresPreparation = (window: AppWindow): boolean =>
+        closePreparationFor(window)?.prepare !== undefined ||
+        (window.type === "coding" && workbenchHandoffReference(window.cfg) !== undefined) ||
+        windowCloseReviewKey(window) !== undefined;
+      if (!targets.some(requiresPreparation)) return finishWindowCloses(targets);
+      for (const { id } of targets) pendingWindowClosesRef.current.add(id);
       try {
-        const accepted = await Promise.all(targets.map(prepareWindowClose));
-        return await finishWindowCloses(targets.filter((_id, index) => accepted[index]));
+        const accepted = await Promise.all(
+          targets.map((window) => prepareWindowClose(window, () => isLiveWindowCloseReady(window))),
+        );
+        return await finishWindowCloses(targets.filter((_window, index) => accepted[index]));
       } finally {
-        for (const id of targets) pendingWindowClosesRef.current.delete(id);
+        for (const { id } of targets) pendingWindowClosesRef.current.delete(id);
       }
     },
-    [finishWindowCloses],
+    [finishWindowCloses, isLiveWindowCloseReady],
   );
 
   const closeWindowsWithTeardown = useCallback(
     async (ids: readonly string[]): Promise<readonly string[]> => {
-      const targets = ids.filter(
-        (id) => !pendingWindowClosesRef.current.has(id) && winsByIdRef.current.has(id),
-      );
+      const current = new Map(winsRef.current.map((window) => [window.id, window]));
+      const targets = ids
+        .map((id) => current.get(id))
+        .filter(
+          (window): window is AppWindow =>
+            window !== undefined && !pendingWindowClosesRef.current.has(window.id),
+        );
       // A Help window's topic is read before it closes, so its close is recorded with the topic.
-      const helpTopics = helpTopicsByWindowId(targets, winsByIdRef.current);
+      const helpTopics = helpTopicsByWindowId(
+        targets.map(({ id }) => id),
+        current,
+      );
       const closed = await closeGuardedWindows(targets);
-      reportHelpWindowsClosed(closed, helpTopics);
+      if (helpTopics.size > 0)
+        void loadHelpModule().then((help) => help?.reportHelpWindowsClosed(closed, helpTopics));
       return closed;
     },
-    [closeGuardedWindows, winsByIdRef],
+    [closeGuardedWindows, winsRef],
   );
 
   const closeWithTeardown = useCallback<WorkspaceApi["close"]>(
@@ -3632,8 +3687,8 @@ export function useWorkspace(
   );
 
   const api = useMemo(
-    () => protectWorkspaceLayout(rawApi, isLayoutLocked),
-    [rawApi, isLayoutLocked],
+    () => protectWorkspaceLayout({ ...rawApi, updateCfgIf: mutations.updateCfgIf }, isLayoutLocked),
+    [rawApi, isLayoutLocked, mutations.updateCfgIf],
   );
 
   return {

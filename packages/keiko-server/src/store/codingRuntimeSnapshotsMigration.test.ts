@@ -3,7 +3,7 @@
 // rebuild must not cascade-delete the child's rows: the runner switches foreign keys off around the
 // flagged migration and checks them before the commit.
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MIGRATIONS, runMigrations, SCHEMA_VERSION } from "./schema.js";
 
@@ -25,17 +25,27 @@ function v80Database(): DatabaseSync {
   return databaseAtVersion(80);
 }
 
-function databaseAtVersion(version: number): DatabaseSync {
+function openMigrationDatabase(): DatabaseSync {
   const db = new DatabaseSync(":memory:");
   databases.push(db);
   db.exec("PRAGMA foreign_keys = ON");
+  return db;
+}
+
+function databaseAtVersion(version: number): DatabaseSync {
+  const db = openMigrationDatabase();
   for (const migration of MIGRATIONS) {
     if (migration.version > version) break;
     db.exec(migration.sql);
     migration.apply?.(db);
   }
-  db.exec(`PRAGMA user_version = ${String(version)};
-    INSERT INTO projects (path, name, created_at, last_opened_at) VALUES ('/fixture','Fixture',1,1);
+  db.exec(`PRAGMA user_version = ${String(version)}`);
+  seedRunAndReceipt(db);
+  return db;
+}
+
+function seedRunAndReceipt(db: DatabaseSync): void {
+  db.exec(`INSERT INTO projects (path, name, created_at, last_opened_at) VALUES ('/fixture','Fixture',1,1);
     INSERT INTO chats (id, project_path, title, selected_model, created_at, updated_at)
       VALUES ('chat-1','/fixture','Fixture','model',1,1);
     INSERT INTO chat_messages (id, chat_id, role, content, timestamp)
@@ -55,7 +65,6 @@ function databaseAtVersion(version: number): DatabaseSync {
         'configured-mcp', ?, 'server', 'write', 'success', 'correlation', 'settled', 'succeeded',
         1, 3, 'coding', 'run-1', 'session', 'native-message', 'call', ?, ?, ?)`,
   ).run(...["a", "b", "c", "d", "e", "f"].map((value) => value.repeat(64)));
-  return db;
 }
 
 function settle(db: DatabaseSync, cause: string): void {
@@ -96,6 +105,7 @@ describe("V81 supervisor-refusal causes", () => {
         allowed_mode: null,
         admitted_identities: null,
         fresh_session_reason: null,
+        fresh_history_dispatched: 0,
       })),
     );
     expect(db.prepare("SELECT COUNT(*) AS n FROM chat_tool_mutations").get()).toEqual({ n: 1 });
@@ -204,6 +214,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         allowed_mode: null,
         admitted_identities: null,
         fresh_session_reason: null,
+        fresh_history_dispatched: 0,
       })),
     );
     for (const cause of [...WINDOWS_CAUSES, ...CAUSES, "output-limit-reached"]) settle(db, cause);
@@ -248,6 +259,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         "allowed_mode",
         "admitted_identities",
         "fresh_session_reason",
+        "fresh_history_dispatched",
       ].sort(),
       indexes: before.indexes,
     });
@@ -322,6 +334,7 @@ describe("V96 run workspace binding (#4682)", () => {
         allowed_mode: null,
         admitted_identities: null,
         fresh_session_reason: null,
+        fresh_history_dispatched: 0,
       },
       {
         ...before[1],
@@ -330,6 +343,7 @@ describe("V96 run workspace binding (#4682)", () => {
         allowed_mode: null,
         admitted_identities: null,
         fresh_session_reason: null,
+        fresh_history_dispatched: 0,
       },
     ]);
     expect(selections()).toEqual(beforeSelections);
@@ -405,9 +419,117 @@ describe("V97 native resource run causes (#4682)", () => {
         allowed_mode: null,
         admitted_identities: null,
         fresh_session_reason: null,
+        fresh_history_dispatched: 0,
       })),
     });
     expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+});
+
+describe("the persisted Wake fence reason", () => {
+  it.each(["fresh", "v101"] as const)(
+    "installs the final closed reason directly on a %s store",
+    (source) => {
+      const db = source === "fresh" ? openMigrationDatabase() : databaseAtVersion(101);
+      const exec = vi.spyOn(db, "exec");
+      try {
+        runMigrations(db);
+        const statements = exec.mock.calls.flat();
+        expect(
+          statements.filter((sql) => sql.includes("ADD COLUMN fresh_session_reason TEXT")),
+        ).toHaveLength(1);
+        expect(statements.join("\n")).not.toContain("fresh_session_reason_v102");
+      } finally {
+        exec.mockRestore();
+      }
+
+      if (source === "fresh") seedRunAndReceipt(db);
+      const upgraded = databaseAtVersion(102);
+      runMigrations(upgraded);
+      for (const query of [
+        "SELECT type, name, sql FROM sqlite_schema WHERE tbl_name = 'coding_runtime_snapshots' ORDER BY name",
+        "SELECT * FROM coding_runtime_snapshots WHERE run_id = 'run-1'",
+        "SELECT * FROM chat_tool_mutations WHERE coding_run_id = 'run-1'",
+      ]) {
+        expect(db.prepare(query).all()).toEqual(upgraded.prepare(query).all());
+      }
+      const reason = db.prepare(
+        "UPDATE coding_runtime_snapshots SET fresh_session_reason = ? WHERE run_id = 'run-1'",
+      );
+      expect(reason.run("wake-predecessor-fenced").changes).toBe(1);
+      expect(() => reason.run("unsupported-wake-reason")).toThrow(/CHECK constraint/u);
+      expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: SCHEMA_VERSION });
+      expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
+      expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    },
+  );
+
+  it("adds the closed reason to v102 without losing runs or dependent receipts", () => {
+    const db = databaseAtVersion(102);
+    const reason = db.prepare(
+      "UPDATE coding_runtime_snapshots SET fresh_session_reason = ? WHERE run_id = 'run-1'",
+    );
+    reason.run("workspace-changed");
+    expect(() => reason.run("wake-predecessor-fenced")).toThrow(/CHECK constraint/u);
+    const query = "SELECT * FROM coding_runtime_snapshots WHERE run_id = 'run-1'";
+    const indexes =
+      "SELECT name, sql FROM sqlite_master WHERE tbl_name = 'coding_runtime_snapshots' AND type = 'index' ORDER BY name";
+    const receipts = "SELECT * FROM chat_tool_mutations WHERE coding_run_id = 'run-1'";
+    const [priorRun, priorIndexes, priorReceipts] = [query, indexes, receipts].map((sql) =>
+      db.prepare(sql).all(),
+    );
+
+    runMigrations(db);
+
+    expect(db.prepare(query).get()).toEqual({ ...priorRun?.[0], fresh_history_dispatched: 0 });
+    expect(db.prepare(indexes).all()).toEqual(priorIndexes);
+    expect(db.prepare(receipts).all()).toEqual(priorReceipts);
+    const amended = db.prepare(
+      "UPDATE coding_runtime_snapshots SET fresh_session_reason = ? WHERE run_id = 'run-1'",
+    );
+    amended.run("wake-predecessor-fenced");
+    expect(db.prepare(query).get()).toMatchObject({
+      fresh_session_reason: "wake-predecessor-fenced",
+    });
+    expect(() => amended.run("unsupported-wake-reason")).toThrow(/CHECK constraint/u);
+    expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+});
+
+describe("V106 denied path lookup (#4774)", () => {
+  it("denies the cause at v105 and admits it after v106, keeping every later column", () => {
+    const db = databaseAtVersion(105);
+    db.exec(`UPDATE coding_runtime_snapshots SET stop_cause = 'server-shutdown-working',
+      workbench_slot = 2, workspace_id = 'workspace-1', start_selection = '{}',
+      allowed_mode = 'supervised-coding', admitted_identities = '[]',
+      fresh_session_reason = 'wake-predecessor-fenced', fresh_history_dispatched = 1
+      WHERE run_id = 'run-1'`);
+    const row = (): unknown =>
+      db.prepare("SELECT * FROM coding_runtime_snapshots WHERE run_id = 'run-1'").get();
+    const shape = (): unknown => [
+      tableDefinition(db),
+      db.prepare("PRAGMA table_info(coding_runtime_snapshots)").all(),
+      db
+        .prepare(
+          "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'coding_runtime_snapshots' ORDER BY name",
+        )
+        .all(),
+    ];
+    const before = { row: row(), shape: shape() };
+    expect(() => {
+      settle(db, "runtime-path-lookup-denied");
+    }).toThrow(/CHECK constraint failed/u);
+
+    runMigrations(db);
+
+    expect({ row: row(), shape: shape() }).toEqual(before);
+    settle(db, "runtime-path-lookup-denied");
+    expect(() => {
+      settle(db, "runtime-path-lookup-invented");
+    }).toThrow(/CHECK constraint failed/u);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM chat_tool_mutations").get()).toEqual({ n: 1 });
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
 });
@@ -424,6 +546,7 @@ const LATER_COLUMNS = [
   "allowed_mode",
   "admitted_identities",
   "fresh_session_reason",
+  "fresh_history_dispatched",
 ];
 
 function tableDefinition(db: DatabaseSync): string {
@@ -464,6 +587,10 @@ function tableDefinition(db: DatabaseSync): string {
     )
     .replace(
       /, fresh_session_reason TEXT CHECK \(fresh_session_reason IS NULL OR fresh_session_reason IN \([^)]*\)\)/u,
+      "",
+    )
+    .replace(
+      /, fresh_history_dispatched INTEGER NOT NULL DEFAULT 0 CHECK \(fresh_history_dispatched = 0 OR \(fresh_history_dispatched = 1 AND fresh_session_reason IS NOT NULL\)\)/u,
       "",
     );
 }

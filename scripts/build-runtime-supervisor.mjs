@@ -1,15 +1,17 @@
 import { spawnSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL } from "node:url";
 
 import {
   buildCompilerEnvironment,
   compileWithPrivateObjects,
 } from "./build-secure-workspace-read.mjs";
-import { resolveWindowsMsvcEnv, windowsToolFromPath } from "./lib/windows-msvc.mjs";
+import { resolveWindowsRuntimeMsvcEnv, windowsToolFromPath } from "./lib/windows-msvc.mjs";
 
-const WINDOWS_SOURCE = resolve("native/runtime-supervisor/windows/keiko_runtime_supervisor.c");
+const WINDOWS_SOURCE = fileURLToPath(
+  new URL("../native/runtime-supervisor/windows/keiko_runtime_supervisor.c", import.meta.url),
+);
 export const windowsGatewaySources = [
   "gateway_environment",
   "gateway_firewall",
@@ -36,7 +38,9 @@ export const windowsGatewayLibraries = [
 const LINUX_SOURCE = resolve("native/runtime-supervisor/linux/keiko_runtime_supervisor.c");
 const MACOS_SOURCE = resolve("native/runtime-supervisor/macos/keiko_runtime_supervisor.c");
 const MACOS_EXTENSION_ROOT = resolve("native/runtime-supervisor/macos/system-extension");
-const ROOT_PACKAGE = JSON.parse(await readFile(resolve("package.json"), "utf8"));
+const ROOT_PACKAGE = JSON.parse(
+  await readFile(new URL("../package.json", import.meta.url), "utf8"),
+);
 
 function compilerInvocation(argv) {
   const [target, destination] = argv.slice(2);
@@ -233,7 +237,7 @@ export async function runRuntimeSupervisorBuild({
   argv = process.argv,
   environment = process.env,
   spawnSyncImpl = spawnSync,
-  resolveMsvcEnvImpl = resolveWindowsMsvcEnv,
+  resolveMsvcEnvImpl = resolveWindowsRuntimeMsvcEnv,
   resolveCompilerImpl = windowsToolFromPath,
 } = {}) {
   const invocation = compilerInvocation(argv);

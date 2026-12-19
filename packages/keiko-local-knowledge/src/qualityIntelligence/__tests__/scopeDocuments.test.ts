@@ -13,7 +13,7 @@ import {
 import { insertDocumentTextRow } from "../../discovery/persist.js";
 import { resolveEnumerationScope } from "../../retrieval/retrieval-runner.js";
 import type { KnowledgeStore } from "../../store.js";
-import { readScopeDocuments, referenceForSpan } from "../scopeDocuments.js";
+import { readScopeDocuments, readScopeDocumentText, referenceForSpan } from "../scopeDocuments.js";
 
 const TEXT = [
   "# Lastenheft",
@@ -124,15 +124,43 @@ describe("readScopeDocuments", () => {
       TEXT.length,
       store._internal.contentCipher.sealText(TEXT.slice(cut)),
     );
-    expect(readScopeDocuments(store, { capsuleIds: [capsuleId] }).documents[0]?.text).toBe(TEXT);
+    const scope = { capsuleIds: [capsuleId] };
+    const target = { capsuleId, documentId: DOC };
+    expect(readScopeDocuments(store, scope).documents[0]?.text).toBe(TEXT);
+    expect(readScopeDocumentText(store, scope, target)?.text).toBe(TEXT);
 
     store._internal.db
       .prepare("UPDATE document_text_windows SET character_start = 25 WHERE window_index = 1")
       .run();
-    expect(readScopeDocuments(store, { capsuleIds: [capsuleId] })).toMatchObject({
+    expect(readScopeDocuments(store, scope)).toMatchObject({
       documents: [],
       omittedByTextCount: 1,
     });
+    expect(readScopeDocumentText(store, scope, target)).toBeUndefined();
+  });
+});
+
+describe("readScopeDocumentText", () => {
+  it("reads the exact extracted source only within its resolved capsule and source filter", () => {
+    const target = { capsuleId, documentId: DOC };
+    const scope = { capsuleIds: [capsuleId], sourceFilter: ["src-1" as never] };
+    expect(readScopeDocumentText(store, scope, target)).toEqual({
+      ...target,
+      sourceId: "src-1",
+      displayName: "sample.txt",
+      contentHash: "a".repeat(64),
+      mediaType: "text/plain",
+      extractionStatus: "extracted",
+      text: TEXT,
+    });
+    expect(readScopeDocumentText(store, { ...scope, sourceFilter: [] }, target)).toBeUndefined();
+    expect(readScopeDocumentText(store, { ...scope, capsuleIds: [] }, target)).toBeUndefined();
+    expect(
+      readScopeDocumentText(store, scope, { ...target, documentId: "other" as DocumentId }),
+    ).toBeUndefined();
+
+    store._internal.db.prepare("UPDATE documents SET status = 'unsupported'").run();
+    expect(readScopeDocumentText(store, scope, target)).toBeUndefined();
   });
 });
 

@@ -93,7 +93,7 @@ Total mid/top tokens absent: **160**.
 | color      | `.hl-*`/`.fpv-*` syntax hex (the `--ed-syn-*` tokens exist at lines 660–829 but are consumed by **0** `var(--ed-syn`), raw `oklch` scrims repeated by value, raw brand-green glow (`rgba(126,224,171,…)`), `#fff` on-accent ink where `--ink-inverse` exists, `EditorMenu.tsx` tile hex | required     |
 
 Legitimate raw values (NOT to migrate): the `WorkspaceShader.tsx` WebGL `vec3` constants, `layout.tsx:31`
-`themeColor:"#4EBA87"` (PWA manifest), `EmptyWorkspaceBlob.tsx` SVG `<mask>` `#fff`/`#000`, `color-mix(… #000/#fff)`
+`themeColor:"#4EBA87"` (PWA manifest), the `KeikoAvatarScene.module.css` mask ramp `rgb(0 0 0 / n%)`, `color-mix(… #000/#fff)`
 math endpoints, and documentation comments / issue refs.
 
 ## 3. Implementation sequence (dependency-ordered)
@@ -156,7 +156,7 @@ No child issue body lists files; this section is the authoritative edit map. All
 ### #1293 — Global shell + workspace chrome
 
 `components/desktop/AppShell.tsx`, `KeikoDesktop.tsx`, `Header.tsx`, `LeftRail.tsx`, `RightRail.tsx`,
-`Footer.tsx`, `Workspace.tsx`, `WorkspaceShader.tsx`, `EmptyWorkspaceBlob.tsx`, `windows/WindowFrame.tsx`,
+`Footer.tsx`, `Workspace.tsx`, `WorkspaceShader.tsx`, `KeikoAvatarScene.tsx`, `windows/WindowFrame.tsx`,
 `windows/WindowsRegistry.ts`, `windows/ConnectionsLayer.tsx`, `install/InstallBanner.tsx`; plus the shell class
 blocks in `globals.css`. Anchored by `WorkspaceShell.a11y.test.tsx`.
 

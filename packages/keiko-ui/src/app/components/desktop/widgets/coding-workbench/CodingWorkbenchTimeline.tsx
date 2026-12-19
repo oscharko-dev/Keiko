@@ -267,16 +267,18 @@ const RunEndedContext = createContext(false);
 // the feed still reports open reads as waiting for that decision, never as running.
 const HeldForTrustContext = createContext(false);
 
-// #4586: the texts of calls whose rows the feed shed, read per call when a row is shown.
+// The texts of calls whose rows the feed shed. Commands need them for the summary; file changes wait for disclosure.
 interface ToolDetailsView {
   /** Keyed by `toolDetailKey(runId, callId)`: each row reads under the run that made its call. */
   readonly details: CodingWorkbenchToolDetails;
   readonly read: (runId: string, callId: string, version?: string) => void;
+  readonly cancelQueued: (runId: string, callId: string) => void;
   readonly retry: (runId: string, callId: string) => void;
 }
 const NO_TOOL_DETAILS: ToolDetailsView = {
   details: new Map(),
   read: () => undefined,
+  cancelQueued: () => undefined,
   retry: () => undefined,
 };
 const ToolDetailsContext = createContext<ToolDetailsView>(NO_TOOL_DETAILS);
@@ -297,10 +299,16 @@ function MemoryRecallCount({ count }: { readonly count: number }): ReactNode {
 }
 
 function useToolDetailsView(runId: string | undefined): ToolDetailsView {
-  const { details, readToolDetail, retryToolDetail } = useCodingWorkbenchToolDetails(runId);
+  const { details, readToolDetail, cancelQueuedToolDetail, retryToolDetail } =
+    useCodingWorkbenchToolDetails(runId);
   return useMemo(
-    () => ({ details, read: readToolDetail, retry: retryToolDetail }),
-    [details, readToolDetail, retryToolDetail],
+    () => ({
+      details,
+      read: readToolDetail,
+      cancelQueued: cancelQueuedToolDetail,
+      retry: retryToolDetail,
+    }),
+    [details, readToolDetail, cancelQueuedToolDetail, retryToolDetail],
   );
 }
 
@@ -310,18 +318,26 @@ interface ShownTool {
   readonly detail: CodingWorkbenchToolDetailState | undefined;
 }
 
-// A row whose texts the feed shed asks for them once it is shown and then reads as if it carried
-// them, so a long run never loses the command it ran or what it printed.
-// A shed call's texts are read under the run that made the call: a continued task shows earlier
-// runs' rows, and a call id is unique within one run only (#4698 review).
-function useShownTool(feedTool: CodingSafeActivityTool, runId: string): ShownTool {
-  const { details, read } = useContext(ToolDetailsContext);
+type ToolDetailDemand = "summary" | "disclosed" | "closed";
+
+// A shed call's texts are read under the run that made the call: a call id is unique within one run.
+function useShownTool(
+  feedTool: CodingSafeActivityTool,
+  runId: string,
+  demand: ToolDetailDemand = "summary",
+): ShownTool {
+  const { details, read, cancelQueued } = useContext(ToolDetailsContext);
   const omitted = feedTool.presentation?.detailOmitted === true;
+  const requested = omitted && demand !== "closed";
   // A call shed while it ran holds other texts once it settled: its state is the read's version.
   useEffect(() => {
-    if (omitted) read(runId, feedTool.callId, feedTool.state);
-  }, [omitted, read, runId, feedTool.callId, feedTool.state]);
-  const state = omitted
+    if (requested) read(runId, feedTool.callId, feedTool.state);
+  }, [requested, read, runId, feedTool.callId, feedTool.state]);
+  useEffect(() => {
+    if (!omitted || demand !== "disclosed") return;
+    return (): void => cancelQueued(runId, feedTool.callId);
+  }, [omitted, demand, cancelQueued, runId, feedTool.callId]);
+  const state = requested
     ? (details.get(toolDetailKey(runId, feedTool.callId)) ?? READING)
     : undefined;
   return useMemo(
@@ -2143,25 +2159,23 @@ function ToolRow(props: ToolRowProps): ReactNode {
   return isCommandTool(props.item.tool) ? <CommandRow {...props} /> : <StepRow {...props} />;
 }
 
-interface ToolRowState extends ShownTool {
+interface ToolRowLayout {
   readonly rowRef: RefObject<HTMLLIElement | null>;
   readonly shownState: ShownToolState;
   readonly origin: CodingSafeActivityToolFailureOrigin | undefined;
 }
 
-// What every tool row derives from its item: its measurement, the shown call (with any shed
-// detail read back), the state it shows and where a failure came from.
-function useToolRowState({
+// The summary's measurement and state come from the feed, independent of deferred detail.
+function useToolRowLayout({
   item,
   grouped = false,
   measureRow,
   hasMeasured,
   measure,
-}: ToolRowProps): ToolRowState {
+}: ToolRowProps): ToolRowLayout {
   const rowRef = useRowMeasurement(item.id, measureRow, hasMeasured, measure && !grouped);
-  const shown = useShownTool(item.tool, item.runId);
-  const shownState = useShownToolState(shown.tool, item.superseded === true);
-  return { ...shown, rowRef, shownState, origin: toolFailureOrigin(shown.tool) };
+  const shownState = useShownToolState(item.tool, item.superseded === true);
+  return { rowRef, shownState, origin: toolFailureOrigin(item.tool) };
 }
 
 // The failure origin as a data attribute, absent when the call did not fail.
@@ -2171,16 +2185,48 @@ function failureOriginAttribute(origin: CodingSafeActivityToolFailureOrigin | un
   return origin === undefined ? {} : { "data-failure-origin": origin };
 }
 
+function useStepRow(props: ToolRowProps): ToolRowLayout &
+  ShownTool & {
+    readonly open: boolean;
+    readonly showBody: boolean;
+    readonly onToggle: ((event: SyntheticEvent<HTMLDetailsElement>) => void) | undefined;
+  } {
+  const layout = useToolRowLayout(props);
+  const { item } = props;
+  const deferred = isFileChangeTool(item.tool);
+  const automatic =
+    opensWithFailure(layout.origin) || OPEN_WITH_REASON_STATES.has(layout.shownState);
+  const fileAutoOpen = deferred && automatic;
+  const [disclosure, setDisclosure] = useState({ automatic: fileAutoOpen, open: fileAutoOpen });
+  if (disclosure.automatic !== fileAutoOpen)
+    setDisclosure({ automatic: fileAutoOpen, open: fileAutoOpen });
+  const manuallyOpened = disclosure.automatic === fileAutoOpen ? disclosure.open : fileAutoOpen;
+  const open = deferred ? manuallyOpened : automatic;
+  let demand: ToolDetailDemand = "summary";
+  if (deferred) demand = open ? "disclosed" : "closed";
+  const shown = useShownTool(item.tool, item.runId, demand);
+  return {
+    ...layout,
+    ...shown,
+    open,
+    showBody: !deferred || open,
+    onToggle: deferred
+      ? (event): void => setDisclosure({ automatic: fileAutoOpen, open: event.currentTarget.open })
+      : undefined,
+  };
+}
+
 function StepRow(props: ToolRowProps): ReactNode {
   const { item, position, total, t } = props;
-  const { rowRef, tool, detail, shownState, origin } = useToolRowState(props);
+  const { rowRef, tool, detail, shownState, origin, open, onToggle, showBody } = useStepRow(props);
   return (
     <ToolRowItem rowRef={rowRef} position={position} total={total} state={shownState}>
       <details
         className={styles.toolCard}
         data-tool-state={shownState}
         {...failureOriginAttribute(origin)}
-        open={opensWithFailure(origin) || OPEN_WITH_REASON_STATES.has(shownState)}
+        open={open}
+        onToggle={onToggle}
       >
         <summary
           className={styles.cmpActivitySummary}
@@ -2198,13 +2244,15 @@ function StepRow(props: ToolRowProps): ReactNode {
           <ToolSummaryEnd tool={tool} state={shownState} origin={origin} t={t} />
           <DisclosureChevron />
         </summary>
-        <ToolRowBody
-          tool={tool}
-          reading={detail?.status === "reading"}
-          origin={origin}
-          state={shownState}
-          t={t}
-        />
+        {showBody ? (
+          <ToolRowBody
+            tool={tool}
+            reading={detail?.status === "reading"}
+            origin={origin}
+            state={shownState}
+            t={t}
+          />
+        ) : null}
       </details>
     </ToolRowItem>
   );
@@ -2242,8 +2290,9 @@ function ToolRowItem({
 // and line count beside it, and opens to its output as one console panel. A failure opens by
 // itself and shows what the command printed instead of a sentence about it.
 function CommandRow(props: ToolRowProps): ReactNode {
-  const { position, total, t } = props;
-  const { rowRef, tool, detail, shownState, origin } = useToolRowState(props);
+  const { item, position, total, t } = props;
+  const { rowRef, shownState, origin } = useToolRowLayout(props);
+  const { tool, detail } = useShownTool(item.tool, item.runId);
   const opens =
     shownState === "running" || opensWithFailure(origin) || OPEN_WITH_REASON_STATES.has(shownState);
   return (
@@ -2548,14 +2597,14 @@ function ToolRowBody({
 // file, pattern or address the model passed a native tool ("Read  src/a.ts").
 function ToolSubject({ tool }: { readonly tool: CodingSafeActivityTool }): ReactNode {
   const path = tool.presentation?.relativePath;
-  if (path !== undefined) return <code className={styles.toolName}>{path}</code>;
   const task = subagentSubject(tool);
-  if (task !== undefined) return <span className={styles.toolName}>{task}</span>;
-  const subject = toolArgumentSubject(tool);
-  return subject === undefined ? null : (
-    <code className={styles.toolName} title={subject} translate="no">
+  const subject = path ?? task ?? toolArgumentSubject(tool);
+  if (subject === undefined) return null;
+  const Subject = path === undefined && task !== undefined ? "span" : "code";
+  return (
+    <Subject className={styles.toolName} title={subject} translate="no">
       {subject}
-    </code>
+    </Subject>
   );
 }
 

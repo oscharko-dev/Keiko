@@ -903,7 +903,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "filePreview.deniedMessage":
     "This file is excluded from the read surface for safety (matches a deny pattern such as .env, *.pem, node_modules, .git, …).",
   "filePreview.searchableDocument":
-    "{format} files up to 2 MB are searchable in Repository Search via bounded text extraction when explicitly connected to a chat. Encrypted, scanned, or larger documents are not extracted — use Local Knowledge for those. No inline preview is available for this format here.",
+    "When the folder of this {format} file is connected to a chat, Keiko can read and search its text. Encrypted documents and scanned pages without a text layer cannot be read. No inline preview is available for this format here.",
   "filePreview.error.loadFailed": "The file could not be loaded. Try again.",
   "filePreview.error.unreadable": "Unable to read this file.",
   "filePreview.binary.tooLarge": "Preview disabled because this file exceeds {maxBytes}.",
@@ -926,6 +926,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "filePreview.refreshStatus.reloaded": "Reloaded",
   "filePreview.refreshStatus.failed": "Refresh failed",
   "filePreview.openInEditor": "Open in editor",
+  "filePreview.editorOpenRefused": "The Editor could not open this file.",
   "filePreview.closePreview": "Close preview",
   "filePreview.loadingState": "Loading preview…",
   "filePreview.retry": "Retry",
@@ -2465,6 +2466,11 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.folder.refusal.scopeDenied": "That is outside the connected folder or may not be read.",
   "chat.folder.refusal.outOfRange": "The file ends before the place Keiko wanted to read from.",
   "chat.folder.refusal.notText": "This file is not text, so Keiko cannot read it.",
+  "chat.folder.refusal.noTextLayer":
+    "This document holds only images or scanned pages, no readable text.",
+  "chat.folder.refusal.encrypted": "This document is protected with a password.",
+  "chat.folder.refusal.damaged": "This document is broken and cannot be opened.",
+  "chat.folder.refusal.tooLarge": "This document is too large to read.",
   "chat.folder.refusal.unreadable": "The file could not be read just now.",
   "chat.folder.refusal.budgetExhausted":
     "Keiko has looked in the folder as often as it may for this answer.",
@@ -3215,6 +3221,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.diffLayoutUnified": "One column",
   "githubResults.diffLayoutSplit": "Side by side",
   "githubResults.diffFiles": "Files in this diff",
+  "githubResults.diffJumpToFile": "Go to file",
   "githubResults.diffChanges": "Changes",
   "githubResults.diffRawText": "Diff text",
   "githubResults.diffFileMode": "The file mode of {path} changed from {from} to {to}.",
@@ -3270,6 +3277,14 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.connectors.jiraAdministrationHelp":
     "Separately allow changes to shared Jira configuration, such as screens and monitoring, for this selected Pod. Ordinary Jira writes continue to follow the chosen mode. Full access does not enable instance administration; Jira's own permissions still apply.",
   "chat.connectors.manage": "Manage",
+  "chat.connectors.mcpUnavailable": "This runtime cannot use configured MCP servers.",
+  "chat.connectors.mcpMappedChecking": "Checking which MCP servers this runtime can use…",
+  "chat.connectors.mcpMappedNamedTools": "Add named tools in MCP Settings.",
+  "chat.connectors.mcpMappedNameTooLong":
+    "Choose shorter tool names or rename the server in MCP Settings.",
+  "chat.connectors.mcpMappedNameUnsupported":
+    "Rename the server in MCP Settings to remove the reserved keiko_ prefix.",
+  "chat.connectors.mcpMappedServerMissing": "Check whether this server is enabled in MCP Settings.",
   "chat.connectors.noServers": "No MCP servers set up",
   "chat.connectors.mcpLoadFailed": "MCP servers could not be loaded.",
   "chat.connectors.jiraAdministrationWaiting":
@@ -5084,7 +5099,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "grounded.inspection.coverageGap.other":
     "This answer reflects only the searchable files in the connected scope. At least {count} files were not searched (recorded exclusions: {detail}). These recorded exclusions may not include every excluded file.",
   "grounded.inspection.documentHint":
-    "Repository Search reads text, code, and small DOCX, XLSX, and text-layer PDF documents. Larger, scanned, encrypted, or other document formats remain available through Local Knowledge.",
+    "Repository Search reads text, code, and DOCX, XLSX, and text-layer PDF documents. It cannot read encrypted documents or scanned pages without a text layer. Other document formats remain available through Local Knowledge.",
   "grounded.inspection.audit": "View connected-context audit evidence",
   "grounded.inspection.auditNumbered": "View connected-context audit evidence {number}",
   "grounded.inspection.newTab": "(opens in new tab)",
@@ -5141,7 +5156,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "grounded.omission.binary": "binary",
   "grounded.omission.generated": "generated",
   "grounded.omission.ignored": "ignored",
-  "grounded.omission.size-exceeded": "larger than 2 MB",
+  "grounded.omission.size-exceeded": "too large",
   "grounded.omission.near-duplicate": "near duplicate",
   "grounded.omission.low-relevance": "low relevance",
   "grounded.omission.redacted-only": "no usable text after redaction",
@@ -5585,6 +5600,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.enablement.operatorOff": "Your operator has turned memory off.",
   "memoria.enablement.operatorInvalid": "Memory is off because of an operator setting.",
   "memoria.enablement.personUnreadable": "Your setting could not be read. Memory is off.",
+  "memoria.enablement.off": "Memory is off and cannot be switched on in this version.",
   "memoria.enablement.retry": "Reload memory setting",
   "memoria.enablement.runningTasks":
     "Applies from the next message. A coding task that is already running keeps what it already received until its run ends.",
@@ -5705,7 +5721,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.journal.why.identifier":
     "It contained a personal identifier, such as an IBAN, a phone number or a customer number.",
   "memoria.journal.why.confidential":
-    "It contained confidential details, such as an email address.",
+    "It contained a protected identifier, such as an IBAN, tax ID or telephone number.",
   "memoria.journal.why.thirdParty": "It was about another person.",
   "memoria.journal.why.protectedTopic": "It touched a protected topic, such as health.",
   "memoria.journal.why.instruction": "It tried to change how Keiko works.",
@@ -5741,6 +5757,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.dialog.editConflict":
     "This memory changed while you were editing. Your draft is still here. Copy it before reopening the current memory.",
   "memoria.dialog.saving": "Saving...",
+  "memoria.dialog.confirmedCorrectionRefused":
+    "Keiko could not save this correction for the confirmed memory.",
+  "memoria.dialog.returnToMemory": "Return to memory",
   "memoria.dialog.bodyRequired": "Body cannot be empty.",
   "memoria.settings.budget": "Memory context budget",
   "memoria.settings.budgetUnit": "tokens",

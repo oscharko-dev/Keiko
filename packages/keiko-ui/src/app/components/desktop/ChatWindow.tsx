@@ -79,7 +79,6 @@ import {
   findCitationMarkerGroups,
   type CitationMarkerGroup,
 } from "@oscharko-dev/keiko-contracts/runtime/citation-markers";
-import { ownAssessmentPlainText } from "@oscharko-dev/keiko-contracts/runtime/grounded-assessment";
 import type {
   ClientDiagnosticAnswerCopy,
   ClientDiagnosticAnswerSpeech,
@@ -113,7 +112,15 @@ import {
 } from "./model-speed/ModelSpeedIndicator";
 import { useChatModelProgress } from "./model-speed/useChatModelProgress";
 import { AnswerCopyButton } from "./AnswerCopyButton";
-import { StartCodingTaskButton } from "./codingTaskHandoff";
+import {
+  answerReadingText,
+  answerWithClaimNotice,
+  carriesOwnAssessment,
+  messageForSelectedResponseVersion,
+  StartCodingTaskButton,
+} from "./codingTaskHandoff";
+import type { ChatHandoffMessageSource } from "./hooks/codingWorkbenchSlots";
+export { messageForSelectedResponseVersion } from "./codingTaskHandoff";
 import KeikoSelect from "./KeikoSelect";
 import { requestGatewayModelCatalogRefresh } from "./widgets/shared/gatewaySetupBus";
 import {
@@ -216,7 +223,7 @@ import { ConnectedScopePill } from "./ConnectedScopePill";
 import { ConnectorScopePill } from "./ConnectorScopePill";
 
 import { useFollowNewest } from "@/lib/useFollowNewest";
-import { ComposerShell, composerEnterSubmits } from "./composer/ComposerShell";
+import { COMPOSER_WRAP_CLASS, ComposerShell, composerEnterSubmits } from "./composer/ComposerShell";
 import { MarkdownComposer } from "./composer/MarkdownComposer";
 import type { ComposerInputHandle, ComposerKeyEvent } from "./composer/composer-editor-types";
 import {
@@ -262,6 +269,7 @@ import type {
 } from "@/lib/types";
 import { isConversationEligibleModel } from "@/lib/types";
 import { latestRegenerableAssistantId } from "./chat-regenerate-eligibility";
+import { useMemoryAllowed } from "./hooks/useMemoryAllowed";
 
 // The model picker trigger: the global look plus the chip's own unbounded width.
 const MODEL_CHIP_SELECT_CLASS = `cmp-model-select ${composerParts.cmpModelChipSelect ?? ""}`;
@@ -583,28 +591,6 @@ export function speakableAnswerText(message: ChatMessage): string {
   );
 }
 
-// A grounded answer stores Keiko's own assessment as a tagged block after its source-backed part
-// (ADR-0144, the server writes the canonical lowercase tag); every other message is shown exactly
-// as written, a literal tag included.
-function carriesOwnAssessment(message: ChatMessage): boolean {
-  return message.groundedAnswer !== undefined && message.content.includes("<assessment>");
-}
-
-/**
- * The answer as it leaves the Chat, by Copy or into a coding task (#4698 review): Keiko's note
- * about a claim the answer makes always travels with it, so the next reader and the next run see
- * the same correction the person saw.
- */
-function answerWithClaimNotice(message: ChatMessage, claimNoticeText: string | undefined): string {
-  const text = answerReadingText(message);
-  return claimNoticeText === undefined ? text : `${text}\n\n${claimNoticeText}`;
-}
-
-/** The answer as reading text for copying and speech: a grounded answer's assessment tags go. */
-function answerReadingText(message: ChatMessage): string {
-  return carriesOwnAssessment(message) ? ownAssessmentPlainText(message.content) : message.content;
-}
-
 // Only an answer with Keiko's own assessment needs the split renderer and its labelled note; they
 // load in their own chunk so the initial desktop paint stays under initialPageChunkGzipBytesCeiling.
 const AssessedAnswerBody = dynamic(
@@ -654,16 +640,21 @@ function turnClosingProps(
   closing: boolean,
 ): {
   readonly claimNotice?: ChatClaimNotice;
+  readonly turnUserMessageId?: string;
   readonly turnEnd?: ChatToolTurnEnd;
   readonly contextElision?: ChatToolContextElision;
 } {
-  const transcript = closing ? userMessage?.toolTranscript : undefined;
+  if (!closing || userMessage === null || userMessage === undefined) return {};
+  const transcript = userMessage.toolTranscript;
+  if (transcript === undefined) return {};
+  const { claimNotice, turnEnd, contextElision } = transcript;
   return {
-    ...(transcript?.claimNotice === undefined ? {} : { claimNotice: transcript.claimNotice }),
-    ...(transcript?.turnEnd === undefined ? {} : { turnEnd: transcript.turnEnd }),
-    ...(transcript?.contextElision === undefined
+    ...(claimNotice === undefined && turnEnd === undefined
       ? {}
-      : { contextElision: transcript.contextElision }),
+      : { turnUserMessageId: userMessage.id }),
+    ...(claimNotice === undefined ? {} : { claimNotice }),
+    ...(turnEnd === undefined ? {} : { turnEnd }),
+    ...(contextElision === undefined ? {} : { contextElision }),
   };
 }
 
@@ -986,36 +977,6 @@ function ChatBubbleContentArea({
   );
 }
 
-/**
- * Builds the visible projection for one selected assistant-response version. Historical versions
- * intentionally omit the current answer's grounding metadata: citations and context summaries are
- * response-body-bound and must never be displayed against a superseded body.
- */
-export function messageForSelectedResponseVersion(
-  message: ChatMessage,
-  selectedVersion: number | undefined,
-): ChatMessage {
-  const versions = message.responseVersions;
-  const currentVersion = message.responseVersion ?? versions?.at(-1)?.version;
-  if (
-    versions === undefined ||
-    selectedVersion === undefined ||
-    selectedVersion === currentVersion
-  ) {
-    return message;
-  }
-  const selected = versions.find((version) => version.version === selectedVersion);
-  if (selected === undefined) return message;
-  return {
-    ...message,
-    content: selected.content,
-    timestamp: selected.timestamp,
-    responseVersion: selected.version,
-    supersedesResponseVersion: selected.supersedesVersion,
-    groundedAnswer: undefined,
-  };
-}
-
 function ResponseVersionSelector({
   message,
   selectedVersion,
@@ -1077,11 +1038,13 @@ function ChatBubbleFooterActions({
   onToggleCollapsed,
   contentId,
   claimNoticeText,
+  handoffSource,
 }: {
   readonly isUser: boolean;
   readonly message: ChatMessage;
   /** Keiko's note about the answer; a copy carries it, so the claim never travels without it. */
   readonly claimNoticeText: string | undefined;
+  readonly handoffSource: ChatHandoffMessageSource | undefined;
   readonly showRegenerate: boolean;
   readonly regenerating: boolean;
   readonly onRegenerate: ((assistantMessageId: string) => Promise<void>) | undefined;
@@ -1108,10 +1071,13 @@ function ChatBubbleFooterActions({
         citationCeiling={groundedCitationCeiling(message.groundedAnswer)}
         grounded={message.groundedAnswer !== undefined}
       />
-      <StartCodingTaskButton
-        text={answerWithClaimNotice(message, claimNoticeText)}
-        label={t("chat.answer.startCodingTask")}
-      />
+      {handoffSource === undefined ? null : (
+        <StartCodingTaskButton
+          text={answerWithClaimNotice(message, claimNoticeText)}
+          label={t("chat.answer.startCodingTask")}
+          source={handoffSource}
+        />
+      )}
       {canCollapse ? (
         <button
           type="button"
@@ -1162,6 +1128,26 @@ function ChatBubbleGroundedSection({
   );
 }
 
+function chatHandoffSource(
+  chat: Chat | undefined,
+  message: ChatMessage,
+  streaming: boolean,
+  provisional: boolean,
+  turnUserMessageId: string | undefined,
+): ChatHandoffMessageSource | undefined {
+  if (streaming || provisional || chat?.id !== message.chatId || message.role !== "assistant") {
+    return undefined;
+  }
+  const version = message.responseVersion ?? 1;
+  return {
+    chatId: chat.id,
+    messageId: message.id,
+    projectPath: chat.projectPath,
+    version,
+    ...(version === 1 && turnUserMessageId !== undefined ? { turnUserMessageId } : {}),
+  };
+}
+
 function currentGitHubPodId(chat: Chat | undefined, chatId: string): string | undefined {
   return chat?.id === chatId ? chat.githubPodBinding?.podId : undefined;
 }
@@ -1200,15 +1186,18 @@ function ChatBubbleImpl({
   previewWindows,
   windowId,
   streaming = false,
+  provisional = false,
   waitingForDecision = false,
   layout = "stack",
   claimNotice,
+  turnUserMessageId,
   turnEnd,
   contextElision,
 }: {
   readonly message: ChatMessage;
   /** The stored turn's marker; only the first answer of the turn carries it, never a regeneration. */
   readonly claimNotice?: ChatClaimNotice | undefined;
+  readonly turnUserMessageId?: string | undefined;
   /** Older tool results the turn sent the model only as a summary; first answer only, as above. */
   readonly contextElision?: ChatToolContextElision | undefined;
   /** The stored ending of a turn that ended early; the answer is then worded from it (#4355). */
@@ -1225,6 +1214,7 @@ function ChatBubbleImpl({
   // Issue #1296 — true only for the live assistant turn while tokens are arriving,
   // so the DS 0.4.0 streaming caret blinks at the growing edge of the text.
   readonly streaming?: boolean;
+  readonly provisional?: boolean;
   readonly waitingForDecision?: boolean;
   readonly layout?: "stack" | "turn";
 }): ReactNode {
@@ -1343,6 +1333,13 @@ function ChatBubbleImpl({
             isUser={isUser}
             message={displayedMessage}
             claimNoticeText={claimNoticeText}
+            handoffSource={chatHandoffSource(
+              activeChat,
+              displayedMessage,
+              streaming,
+              provisional,
+              turnUserMessageId,
+            )}
             showRegenerate={
               showRegenerate &&
               message.groundedAnswer === undefined &&
@@ -1543,6 +1540,7 @@ function ConversationThreadImpl({
                 <ChatBubble
                   key={liveAssistant.id}
                   message={liveAssistant}
+                  provisional
                   onOpenRunResult={onOpenRunResult}
                   repositoryRoots={repositoryRoots}
                   openRepositoryReference={openRepositoryReference}
@@ -1571,6 +1569,7 @@ function ConversationThreadImpl({
           <div className="chat-turn-cell chat-turn-answer">
             <ChatBubble
               message={liveAssistant}
+              provisional
               onOpenRunResult={onOpenRunResult}
               repositoryRoots={repositoryRoots}
               openRepositoryReference={openRepositoryReference}
@@ -2492,7 +2491,7 @@ function ComposerContextControls({
   const compactModelTip = status ?? t("chat.model.change");
 
   return (
-    <div className="cmp-bar-model">
+    <div className={`cmp-bar-model ${COMPOSER_WRAP_CLASS}`}>
       <AttachButton model={selectedModelCapability} onFiles={onAttachFiles} />
       <div
         className={`cmp-model mono ui-tip ${controlsNarrow ? "cmp-model-compact" : (composerParts.cmpModelChip ?? "")}`}
@@ -2890,7 +2889,7 @@ function ComposerBar({
   );
 
   return (
-    <div className={`cmp-bar${barCompact ? " cmp-bar-compact" : ""}`}>
+    <div className={`cmp-bar ${COMPOSER_WRAP_CLASS}${barCompact ? " cmp-bar-compact" : ""}`}>
       {/* Issue #147: real AttachButton replaces the placeholder "Attach (coming soon)" button.
           uiux-fix F040 C207 — tell the button whether ANY configured model can attach, so its
           sr-only hint does not suggest a model switch that cannot succeed. */}
@@ -2901,7 +2900,7 @@ function ComposerBar({
         controlsNarrow={controlsNarrow}
       />
       <VoiceDictationWaveform controller={dictation} visible={voiceDictationVisible} />
-      <div className="cmp-bar-main">
+      <div className={`cmp-bar-main ${COMPOSER_WRAP_CLASS}`}>
         {/* Issue #495 — capability-gated dictation. Rendered only when the deployment advertises
             speech-to-text and the browser can capture audio; a no-voice deployment shows no mic at
             all so the composer stays clean and fully text-capable (AC1). The button is STT dictation
@@ -5603,11 +5602,32 @@ function memoryDisclosureButtonLabel(
     : t("chat.memory.noneIncluded");
 }
 
+function memoryDisclosureCounts(
+  latestMemory: ConversationMemoryResultWire | undefined,
+  t: I18nTranslate,
+): Pick<
+  MemoryDisclosureState,
+  "memoryCount" | "empty" | "memoryCountLabel" | "memoryDisclosureLabel"
+> {
+  const context = latestMemory?.context;
+  const memoryCount = context?.enabled === true ? context.memories.length : 0;
+  const profileCount = context?.enabled === true ? (context.profile?.entries.length ?? 0) : 0;
+  return {
+    memoryCount,
+    empty: memoryCount === 0 && profileCount === 0,
+    memoryCountLabel: memoryCount > 99 ? "99+" : String(memoryCount),
+    memoryDisclosureLabel: memoryDisclosureButtonLabel(memoryCount, profileCount, t),
+  };
+}
+
 function useMemoryDisclosureState(
   latestMemory: ConversationMemoryResultWire | undefined,
+  memoryAllowed: boolean,
 ): MemoryDisclosureState {
   const t = useTranslate();
-  const [open, setOpen] = useState(false);
+  const [opened, setOpened] = useState(false);
+  // Its button is gone once memory is switched off, so the panel closes with it.
+  const open = opened && memoryAllowed;
   const [actionStatus, setActionStatus] = useState("");
   const generatedId = useId();
   const disclosureId = `${generatedId}-chat-memory-disclosure`;
@@ -5617,14 +5637,12 @@ function useMemoryDisclosureState(
     disclosureButtonRef.current?.focus();
   }, []);
   const toggleDisclosure = useCallback((): void => {
-    setOpen((current) => !current);
+    setOpened((current) => !current);
   }, []);
-  const context = latestMemory?.context;
-  const memoryCount = context?.enabled === true ? context.memories.length : 0;
-  const profileCount = context?.enabled === true ? (context.profile?.entries.length ?? 0) : 0;
-  const empty = memoryCount === 0 && profileCount === 0;
-  const memoryDisclosureLabel = memoryDisclosureButtonLabel(memoryCount, profileCount, t);
-  const memoryCountLabel = memoryCount > 99 ? "99+" : String(memoryCount);
+  const { memoryCount, empty, memoryCountLabel, memoryDisclosureLabel } = memoryDisclosureCounts(
+    latestMemory,
+    t,
+  );
 
   // GEN-PERF-CHAT-014 — a fresh object literal here defeated the memo on every consumer
   // (ChatScopeHeader via memoryControl, MemoryPanel via disclosure) on every ChatWindow
@@ -6521,17 +6539,19 @@ export function ChatWindow({
       workflowCompact,
       barCompact,
     );
-  const memoryDisclosure = useMemoryDisclosureState(latestMemory);
+  const memoryAllowed = useMemoryAllowed();
+  const memoryDisclosure = useMemoryDisclosureState(latestMemory, memoryAllowed);
   // GEN-PERF-CHAT-014 — a JSX literal in the header prop would hand ChatScopeHeader a
   // fresh element identity every render and defeat its memo.
   const memoryControl = useMemo(
-    () => (
-      <div className={styles.memoryControls}>
-        <MemoryActivationButton enabled={memoryEnabled} onChange={setMemoryEnabled} />
-        <MemoryDisclosureButton disclosure={memoryDisclosure} />
-      </div>
-    ),
-    [memoryDisclosure, memoryEnabled, setMemoryEnabled],
+    () =>
+      memoryAllowed ? (
+        <div className={styles.memoryControls}>
+          <MemoryActivationButton enabled={memoryEnabled} onChange={setMemoryEnabled} />
+          <MemoryDisclosureButton disclosure={memoryDisclosure} />
+        </div>
+      ) : undefined,
+    [memoryAllowed, memoryDisclosure, memoryEnabled, setMemoryEnabled],
   );
   const questionAnchorsRef = useRef(new Map<string, HTMLDivElement>());
   const [focusedQuestionId, setFocusedQuestionId] = useState<string | null>(null);

@@ -1327,6 +1327,52 @@ The shared UI API now carries the reviewed Pull target to Execute. All nine upda
 cases passed again in the Linux gates image with Node 26.13.1. The generated records bind the
 updated API source. Editor B1, B2 and B3 passed against the committed bundle record.
 
+## Connected document texts — 2026-12-16 (#4757)
+
+The optional message catalogs now explain why a connected document cannot be read and no longer name
+a 2 MB limit. No updater text changed. The nine Chromium cases passed in the Linux gates image with
+Node 26.13.1, and the three records were renewed from a clean clone of `5f37e08c7`; the Editor bundle
+record did not change. The captures differed only in the fallback font of that container and were kept
+as committed.
+
+## Merged message catalogs — 2026-12-16 (#4713)
+
+Merging `dev` combined two changes to the optional message catalogs. All nine Chromium cases passed
+on macOS arm64 with Node 26.13.1, and the three records bind the merged sources. The captures kept
+their dimensions; three inspected pairs differed only in the macOS system font, so the committed
+Linux captures stay.
+
+## Memory notice in Chat — 2026-12-17 (1.5.16)
+
+The optional message catalogs gained the Chat texts that name why memory is off. No updater text
+changed. All nine Chromium cases passed on macOS arm64 with Node 26.13.1, and the three records
+bind the new sources. The macOS captures were not kept; the committed Linux captures stay.
+
+## Avatar empty states — 2026-12-17 (1.5.17)
+
+The workspace empty state now shows Keiko's avatar without text, so the two workspace caption
+strings left the message catalogs. No updater text changed. All nine Chromium cases passed on Linux
+x64 with Node 26.15.0, and the three records bind the new sources. The captures were not kept; the
+committed Linux captures stay.
+
+## Git read deadline — 2026-12-17 (1.5.17)
+
+The shared UI API now waits longer for Git reads. No updater text or layout changed. All nine Chromium
+cases passed on macOS arm64 with Node 26.13.1, and the three records bind the new source. The macOS
+captures were not kept; the committed Linux captures stay.
+
+## Git read deadline comment — 2026-12-17 (1.5.18)
+
+A comment in the shared UI API changed to describe the whole-read Git deadline. No updater text or
+layout changed. All nine Chromium cases passed on Linux x64 with Node 26.15.0, and the three records
+bind the new source. The captures were not kept; the committed Linux captures stay.
+
+## Memory journal text — 2026-12-17 (1.5.18)
+
+One reason text of the memory journal changed in the optional message catalogs. No updater text or
+layout changed. All nine Chromium cases passed on macOS arm64 with Node 26.13.1, and the three records
+bind the new sources. The macOS captures were not kept; the committed Linux captures stay.
+
 
 ## Window help merged with dev — 2026-12-12 (#4650)
 
@@ -1433,3 +1479,22 @@ The mascot branch was merged with the window help branch after #4709. The nine C
 in the Linux gates image with Node 26.13.1. The three records were renewed from a clean clone of
 `7411a48fc`; the Editor bundle record now counts 476 files in the static export. A pixel comparison
 of the 14 captures with the committed ones showed no visible change, so the committed ones were kept.
+
+## Window help merged with connected PDFs — 2026-12-16 (#4656)
+
+The epic branch took over #4760 from `dev`. The nine Chromium cases passed in the Linux gates image
+with Node 26.13.1. The three records were renewed from a clean clone of the merge commit `ebbed8539`.
+The committed captures were kept.
+
+## Window help merged with the 1.5.16 release preparation — 2026-12-17 (#4656)
+
+The epic branch took over #4713, #4776 and #4778 from `dev`, and opening or closing a guide now
+loads with the lazy help module. The nine Chromium cases passed in the Linux gates image with
+Node 26.13.1. The three records were renewed from a clean clone of commit `0e1dc6bb2`. The committed
+captures were kept.
+
+## Window help merged with the window arrangement fix — 2026-12-18 (#4656)
+
+The epic branch took over the 1.5.17 and 1.5.18 release preparation and #4758 from `dev`. The nine
+Chromium cases passed in the Linux gates image with Node 26.13.1. The three records were renewed
+from a clean clone of commit `de28bd6f0`. The committed captures were kept.

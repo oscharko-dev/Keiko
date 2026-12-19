@@ -1,3 +1,4 @@
+import { CODING_APP_SESSION_PAIRING_MAX_AGE_MS } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { describe, expect, it } from "vitest";
 import {
   createLauncherSessionPairingPort,
@@ -8,6 +9,9 @@ import { createSessionRegistry } from "./sessionRegistry.js";
 
 const SECRET = "synthetic-process-bound-launcher-secret-32-chars";
 const START = 1_000_000;
+// The past bound is the shared pairing max age; a claim from the future keeps at most 30 s (#4801).
+const MAX_AGE = CODING_APP_SESSION_PAIRING_MAX_AGE_MS;
+const FUTURE_SKEW = 30_000;
 
 function claim(
   requestId: string,
@@ -26,17 +30,20 @@ describe("launcher pairing clock safety", () => {
     const original = claim("original_request", now);
     const first = channel.pair(original);
     expect(first.paired).toBe(true);
-    expect(channel.pair(original)).toEqual({ paired: false });
-    now += 30_001;
-    expect(channel.pair(original)).toEqual({ paired: false });
+    expect(channel.pair(original)).toEqual({ paired: false, reason: "replayed" });
+    now += MAX_AGE + 1;
+    expect(channel.pair(original)).toEqual({ paired: false, reason: "stale" });
     now = START;
-    expect(channel.pair(original)).toEqual({ paired: false });
-    expect(channel.pair(claim("fresh_but_clock_rewound", now))).toEqual({ paired: false });
+    expect(channel.pair(original)).toEqual({ paired: false, reason: "clock-invalid" });
+    expect(channel.pair(claim("fresh_but_clock_rewound", now))).toEqual({
+      paired: false,
+      reason: "clock-invalid",
+    });
     expect(channel.sessionCount()).toBe(1);
     if (!first.paired) throw new TypeError("Expected the reachable healthy pairing control");
     expect(channel.verifySession(first.cookieToken)).toBeDefined();
-    now = START + 30_001;
-    expect(channel.pair(original)).toEqual({ paired: false });
+    now = START + MAX_AGE + 1;
+    expect(channel.pair(original)).toEqual({ paired: false, reason: "stale" });
     expect(channel.pair(claim("fresh_after_clock_recovery", now)).paired).toBe(true);
     expect(channel.sessionCount()).toBe(2);
   });
@@ -62,10 +69,15 @@ describe("launcher pairing clock safety", () => {
     const original = claim("original_request", now);
     expect(port.attest(original).outcome).toBe("approved");
     expect(port.attest(claim("same_clock_request", now)).outcome).toBe("approved");
-    now += 30_000;
+    now += MAX_AGE;
     expect(port.attest(original).outcome).toBe("denied");
     expect(port.attest(claim("inclusive_past_boundary", START)).outcome).toBe("approved");
-    expect(port.attest(claim("inclusive_future_boundary", now + 30_000)).outcome).toBe("approved");
+    expect(port.attest(claim("inclusive_future_boundary", now + FUTURE_SKEW)).outcome).toBe(
+      "approved",
+    );
+    expect(port.attest(claim("beyond_future_boundary", now + FUTURE_SKEW + 1)).outcome).toBe(
+      "denied",
+    );
     now += 1;
     expect(port.attest(claim("expired_request", START)).outcome).toBe("denied");
     expect(port.attest(claim("current_request", now)).outcome).toBe("approved");

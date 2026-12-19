@@ -17,6 +17,12 @@
 // measures CODE-PATH cost, never model variance — a live judge would flake the gate on serving
 // latency instead of catching regressions. `DEFAULT_ENTAILMENT_OPTIONS.maxTotalMs` (20s) is a
 // per-request safety ceiling, not a performance target, and is deliberately not the budget.
+//
+// Fixture stores are opened before the clock starts. An empty store replays every schema migration
+// ever shipped, which no request pays: between schema 41 and 97 that replay grew from 21ms to
+// 203ms per sample on one machine while the retrieval path stayed at about 42ms, until a slow CI
+// runner breached the p50 ceiling without any retrieval regression. Indexing the corpus, retrieval
+// and entailment stay inside the measurement.
 
 import type {
   ConnectedContextPack,
@@ -37,9 +43,13 @@ import {
   reconcileInlineCitations,
   type EntailmentJudge,
 } from "./grounded-faithfulness.js";
-import { runGroundedRetrievalQualityEval } from "./grounded-retrieval-eval.js";
+import {
+  openGroundedRetrievalEvalStores,
+  runGroundedRetrievalQualityEval,
+} from "./grounded-retrieval-eval.js";
 import { runConnectedRetrievalEval } from "./grounded-eval-support.js";
 import type { GroundedAnswerer, OrchestratorOutput } from "./grounded-orchestrator.js";
+import { createInMemoryUiStore } from "./store/index.js";
 
 const FIXTURE_NOW_MS = 1_700_000_000_000;
 
@@ -267,6 +277,7 @@ function measuredFollowUp(
 
 async function measureBoundedFollowUp(injectedDelayMs: number): Promise<GroundedLatencySample> {
   const measurement: FollowUpMeasurement = { synthesisCalls: 0, synthesisMs: 0 };
+  const store = createInMemoryUiStore();
   const started = performance.now();
   const { pack, answer } = await runConnectedRetrievalEval({
     files: {
@@ -276,6 +287,7 @@ async function measureBoundedFollowUp(injectedDelayMs: number): Promise<Grounded
     query: "Explain src/Feature.ts",
     budget: { ...DEFAULT_EXPLORATION_BUDGET, followUpPassesMax: 1 },
     answerer: followUpAnswerer(measurement, injectedDelayMs),
+    store,
   });
   const followUp = measuredFollowUp(answer, measurement.synthesisCalls);
   if (!isWithinBudget(pack.usage, pack.budget))
@@ -307,8 +319,9 @@ export async function runGroundedRetrievalLatencyEval(
 ): Promise<GroundedLatencySample> {
   if (options.scenario === "bounded-follow-up")
     return measureBoundedFollowUp(options.injectedFollowUpDelayMs ?? 0);
+  const stores = openGroundedRetrievalEvalStores();
   const retrievalStarted = performance.now();
-  await runGroundedRetrievalQualityEval("baseline");
+  await runGroundedRetrievalQualityEval("baseline", stores);
   const retrievalMs = performance.now() - retrievalStarted;
   const { entailmentMs, judgedClaims } = await measureEntailment(options.injectedJudgeDelayMs ?? 0);
   return { retrievalMs, entailmentMs, judgedClaims, totalMs: retrievalMs + entailmentMs };

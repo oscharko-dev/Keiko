@@ -42,6 +42,7 @@ import {
 } from "@oscharko-dev/keiko-git";
 import { gitOperationInProgressKind } from "@oscharko-dev/keiko-workspace/internal/git-index";
 import { errorBody } from "./route-error.js";
+import { createRequestCancellation } from "./request-cancellation.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
@@ -102,7 +103,14 @@ export type {
 const DEFAULT_STATUS_MAX_BYTES = 512 * 1024;
 const DEFAULT_DIFF_MAX_BYTES = 128 * 1024;
 export const DEFAULT_MAX_CHANGES = 500;
-const DEFAULT_TIMEOUT_MS = 5_000;
+// Long enough for a healthy read on a stalled machine; it only ends a Git that hangs.
+const DEFAULT_TIMEOUT_MS = 30_000;
+/**
+ * Bound of one whole HTTP Git read (status, branches, blame, history, remotes): every Git run the
+ * read makes shares it, so a read of several runs can no longer add one per-run timeout after the
+ * other and leave Files waiting for minutes (#4795). The client gives up shortly after it.
+ */
+export const GIT_HTTP_READ_DEADLINE_MS = 60_000;
 
 export interface GitRouteOptions {
   readonly runner?: GitProcessRunner | undefined;
@@ -110,6 +118,12 @@ export interface GitRouteOptions {
   readonly maxDiffBytes?: number | undefined;
   readonly maxChanges?: number | undefined;
   readonly timeoutMs?: number | undefined;
+  /**
+   * Bound shared by every Git run of one read, counted from the moment its options are normalized.
+   * Each run gets the smaller of `timeoutMs` and the time left; once it is spent, a run settles as
+   * timed out without starting Git.
+   */
+  readonly readDeadlineMs?: number | undefined;
   readonly abortSignal?: AbortSignal | undefined;
   /** Optional deterministic observation seam for concurrent snapshot-read verification. */
   readonly snapshotReadObserver?: (() => Promise<void> | void) | undefined;
@@ -220,9 +234,10 @@ export function optionsWithDefaults(
   correlationId: string | undefined,
 ): NormalizedGitRouteOptions {
   const runner = options?.runner ?? defaultGitProcessRunner;
+  const readDeadlineMs = options?.readDeadlineMs;
   return {
     runner: observedGitRunner(
-      runner,
+      readDeadlineMs === undefined ? runner : deadlineBoundGitRunner(runner, readDeadlineMs),
       options?.activityLog ?? processServerLogSink(),
       correlationId,
     ),
@@ -471,6 +486,48 @@ export function gitHttpReadRequest(ctx: RouteContext, deps: UiHandlerDeps): GitR
   };
 }
 
+const DEADLINE_SPENT_RESULT: GitProcessResult = {
+  exitCode: null,
+  signal: null,
+  stdout: "",
+  stderr: "",
+  truncated: true,
+  timedOut: true,
+  aborted: false,
+  readDeadlineSpent: true,
+};
+
+/**
+ * Shares one deadline across every run made through the returned runner. A read's runs all go
+ * through `optionsWithDefaults(...).runner`, so this is the one place the whole read is bounded.
+ */
+export function deadlineBoundGitRunner(
+  runner: GitProcessRunner,
+  deadlineMs: number,
+  now: () => number = (): number => performance.now(),
+): GitProcessRunner {
+  const deadline = now() + deadlineMs;
+  return (args, options): Promise<GitProcessResult> => {
+    const remaining = Math.floor(deadline - now());
+    if (remaining <= 0) return Promise.resolve(DEADLINE_SPENT_RESULT);
+    // A silence-bounded run ignores `timeoutMs`; a read never uses one, and none may outlive it.
+    return runner(args, {
+      ...options,
+      stallTimeoutMs: undefined,
+      timeoutMs: Math.min(options.timeoutMs, remaining),
+    });
+  };
+}
+
+/** The options of one HTTP Git read: the supplied ones, bounded by the whole-read deadline. */
+export function gitHttpReadOptions(
+  options: GitRouteOptions | undefined,
+  deps: UiHandlerDeps,
+): GitRouteOptions {
+  const supplied = options ?? deps.gitRouteOptions;
+  return { ...supplied, readDeadlineMs: supplied?.readDeadlineMs ?? GIT_HTTP_READ_DEADLINE_MS };
+}
+
 export function gitHttpReadHandler(
   read: (
     ctx: GitReadRequest,
@@ -479,7 +536,7 @@ export function gitHttpReadHandler(
   ) => Promise<RouteResult>,
 ): (ctx: RouteContext, deps: UiHandlerDeps, options?: GitRouteOptions) => Promise<RouteResult> {
   return (ctx, deps, options): Promise<RouteResult> =>
-    read(gitHttpReadRequest(ctx, deps), deps, options);
+    read(gitHttpReadRequest(ctx, deps), deps, gitHttpReadOptions(options, deps));
 }
 
 const WHITESPACE = /\s/u;
@@ -1598,7 +1655,35 @@ function diffViewLog(
   return { sink, correlationId: ctx.correlationId };
 }
 
-export const handleGitDiff = gitHttpReadHandler(readGitDiff);
+export async function handleGitDiff(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  options: GitRouteOptions | undefined = deps.gitRouteOptions,
+): Promise<RouteResult> {
+  const request = createRequestCancellation(ctx, "Git diff client disconnected");
+  const upstream = options?.abortSignal;
+  const abortSignal =
+    upstream === undefined ? request.signal : AbortSignal.any([request.signal, upstream]);
+  try {
+    return await readGitDiff(gitHttpReadRequest(ctx, deps), deps, {
+      ...gitHttpReadOptions(options, deps),
+      abortSignal,
+    });
+  } finally {
+    request.dispose();
+  }
+}
+
+function gitDiffCancellation(
+  signal: AbortSignal | undefined,
+  correlationId: string | undefined,
+): RouteResult | undefined {
+  if (signal?.aborted !== true) return undefined;
+  return {
+    status: 499,
+    body: errorBody("GIT_DIFF_CANCELLED", "The Git diff read was cancelled.", correlationId),
+  };
+}
 
 // eslint-disable-next-line max-lines-per-function
 export async function readGitDiff(
@@ -1618,6 +1703,8 @@ export async function readGitDiff(
         parseScope,
       );
       const repo = await repository;
+      const cancelledBeforeRead = gitDiffCancellation(options.abortSignal, ctx.correlationId);
+      if (cancelledBeforeRead !== undefined) return cancelledBeforeRead;
       if ("available" in repo) {
         const body: GitRepositoryDiffResponse = {
           schemaVersion: GIT_REPOSITORY_SCHEMA_VERSION,
@@ -1643,6 +1730,8 @@ export async function readGitDiff(
               runDiff(repo, options, false, path, bounds),
             ])
           : [await runDiff(repo, options, scope === "staged", path, bounds)];
+      const cancelledAfterRead = gitDiffCancellation(options.abortSignal, ctx.correlationId);
+      if (cancelledAfterRead !== undefined) return cancelledAfterRead;
       const failed = runs.find((result) => result.exitCode !== 0);
       if (failed !== undefined) {
         const reason = classifyFailure(failed);
@@ -1675,15 +1764,6 @@ export async function readGitDiff(
           ),
         };
       }
-      const rawDiff = runs
-        .map((result) => result.stdout)
-        .filter((entry) => entry.length > 0)
-        .join("\n");
-      const rawDiffBytes = Buffer.byteLength(rawDiff, "utf8");
-      const diff =
-        rawDiffBytes > options.maxDiffBytes
-          ? Buffer.from(rawDiff, "utf8").subarray(0, options.maxDiffBytes).toString("utf8")
-          : rawDiff;
       const body: GitRepositoryDiffResponse = {
         schemaVersion: GIT_REPOSITORY_SCHEMA_VERSION,
         root: repo.root,
@@ -1692,8 +1772,7 @@ export async function readGitDiff(
         available: true,
         path,
         scope,
-        diff,
-        truncated: runs.some((result) => result.truncated) || rawDiffBytes > options.maxDiffBytes,
+        ...boundedMergedGitDiff(runs, options.maxDiffBytes),
         maxBytes: options.maxDiffBytes,
       };
       return {
@@ -1703,6 +1782,23 @@ export async function readGitDiff(
     },
     GIT_DIFF_ROUTE_TEMPLATE,
   );
+}
+
+function boundedMergedGitDiff(
+  runs: readonly GitProcessResult[],
+  maxBytes: number,
+): Pick<GitRepositoryDiffResponse, "diff" | "truncated"> {
+  const rawDiff = runs
+    .map((result) => result.stdout)
+    .filter((entry) => entry.length > 0)
+    .join("\n");
+  const exceedsLimit = Buffer.byteLength(rawDiff, "utf8") > maxBytes;
+  return {
+    diff: exceedsLimit
+      ? Buffer.from(rawDiff, "utf8").subarray(0, maxBytes).toString("utf8")
+      : rawDiff,
+    truncated: exceedsLimit || runs.some((result) => result.truncated),
+  };
 }
 
 function boundedProcessOutput(
@@ -1859,7 +1955,7 @@ export async function handleGitStructuredDiff(
       const { options, scope, path, repository } = prepareDiffContext(
         gitHttpReadRequest(ctx, deps),
         deps,
-        rawOptions,
+        gitHttpReadOptions(rawOptions, deps),
         parseStructuredScope,
       );
       const repo = await repository;

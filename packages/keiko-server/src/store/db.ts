@@ -109,6 +109,7 @@ import {
   findClientTurn as sqlFindClientTurn,
   findClientTurnOwner as sqlFindClientTurnOwner,
   findMessageById as sqlFindMessageById,
+  precedingUserForChatResponse,
   attachGroundedAnswer as sqlAttachGroundedAnswer,
   findGroundedPreviewCitations as sqlFindGroundedPreviewCitations,
   discardLegacyTurnUserMessage as sqlDiscardLegacyTurnUserMessage,
@@ -941,6 +942,8 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       ),
     countMessages: (chatId: string): number => sqlCountMessages(db, chatId),
     findMessageById: (id: string): ChatMessage | undefined => sqlFindMessageById(db, id),
+    precedingUserForChatResponse: (chatId, assistantId, timestamp) =>
+      precedingUserForChatResponse(db, chatId, assistantId, timestamp),
     updateChatToolTranscript: (id, update, correlationId): void => {
       updateChatToolTranscript(db, id, update, options.redactContentString, correlationId);
     },

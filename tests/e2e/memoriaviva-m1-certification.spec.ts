@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
+import { allowMemory } from "./support/memory-enablement.js";
 
 const CHAT_MODEL_ID = "e2e-chat-model";
 const REPLY_MARKER = "KEIKO_M1_CERT_STREAM_OK";
@@ -108,6 +109,7 @@ function createProjectFixture(): string {
 }
 
 async function createChat(request: APIRequestContext): Promise<ChatFixture> {
+  await allowMemory(request);
   const projectPath = createProjectFixture();
   const project = await request.post("/api/projects", {
     headers: MUTATION_HEADERS,
@@ -720,7 +722,7 @@ test("keeps Search and Delete everything visible in a 610 × 430 window with eig
   });
 });
 
-test("the personal switch survives reopening and blocks capture while Chat remains opted in", async ({
+test("switching memory off removes every way in, blocks capture and stays off until it is allowed again", async ({
   page,
   request,
 }) => {
@@ -735,17 +737,15 @@ test("the personal switch survives reopening and blocks capture while Chat remai
     await toggle.press("Space");
     await expect(toggle).not.toBeChecked();
     await expect(toggle).toBeFocused();
+    await expect(toggle).toHaveAttribute("aria-disabled", "true");
     await closeMemoryWindow(page);
-    await openMemoryWindow(page);
-    await expect(toggle).not.toBeChecked();
-    await closeMemoryWindow(page);
-    await expect(chatMemoryControl(context.chatWindow)).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "MemoriaViva", exact: true })).toHaveCount(0);
+    await expect(chatMemoryControl(context.chatWindow)).toHaveCount(0);
     await sendTurn(context.chatWindow, "Remember that I use teal folders for release notes.");
     expect(await storedMemoryIds(request)).toEqual(initial);
-    await openMemoryWindow(page);
-    await toggle.click();
-    await expect(toggle).toBeChecked();
-    await closeMemoryWindow(page);
+    await allowMemory(request);
+    await page.reload();
+    await setMemoryEnabled(context.chatWindow, true);
     await sendTurn(context.chatWindow, "Remember that I use teal folders for release notes.");
     await expect.poll(async () => (await storedMemoryIds(request)).length).toBe(initial.length + 1);
   } finally {

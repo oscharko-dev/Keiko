@@ -297,6 +297,44 @@ jobs:
     });
   });
 
+  describe("browser-engine scope guard (#4810)", () => {
+    const scopedLane = (condition) => [
+      {
+        name: ".github/workflows/scoped.yml",
+        text: `on:
+  pull_request:
+jobs:
+  scoped:
+    runs-on: ubuntu-latest
+    steps:
+      - if: \${{ ${condition} }}
+        run: npm run test:e2e:scoped
+`,
+      },
+    ];
+
+    it("keeps a suite PR-blocking under the fail-open scope guard", () => {
+      const guard = "needs.change-scope.outputs.browser-engines-relevant != 'false'";
+      expect(suiteProtectionClass("test:e2e:scoped", scopedLane(guard))).toBe("runs-per-pr");
+    });
+
+    it("keeps the class when the guard is combined with an existing step condition", () => {
+      const combined =
+        "(github.event_name == 'pull_request') && needs.change-scope.outputs.browser-engines-relevant != 'false'";
+      expect(suiteProtectionClass("test:e2e:scoped", scopedLane(combined))).toBe("runs-per-pr");
+    });
+
+    it("does not accept the inverted comparison, which would skip relevant changes", () => {
+      const inverted = "needs.change-scope.outputs.browser-engines-relevant == 'false'";
+      expect(suiteProtectionClass("test:e2e:scoped", scopedLane(inverted))).toBe("unwired");
+    });
+
+    it("does not accept another change-scope output as if it were the guard", () => {
+      const other = "needs.change-scope.outputs.documentation-only != 'false'";
+      expect(suiteProtectionClass("test:e2e:scoped", scopedLane(other))).toBe("unwired");
+    });
+  });
+
   // KEIKO-0151: suiteProtection is an audited snapshot of the concrete execution surface, not a
   // lower-bound. A stronger class changes CI cost and merge semantics, so it needs the same
   // explicit, reviewed baseline update as a downgrade.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { admitsNewPick } from "./podPickAdmission";
+import { admitsJiraPick, admitsNewPick } from "./podPickAdmission";
 
 const pods = [
   { id: "ready", ready: true },
@@ -19,5 +19,21 @@ describe("admitsNewPick", () => {
 
   it("always admits clearing", () => {
     expect(admitsNewPick({ failed: true, pods: [] }, null)).toBe(true);
+  });
+});
+
+describe("admitsJiraPick", () => {
+  it.each([
+    { loading: true, failed: false },
+    { loading: false, failed: true },
+  ])("blocks new picks from unconfirmed Jira rows and allows clearing", (state) => {
+    expect(admitsJiraPick({ ...state, pods }, "ready")).toBe(false);
+    expect(admitsJiraPick({ ...state, pods }, null)).toBe(true);
+  });
+
+  it("allows only ready rows from a confirmed read", () => {
+    const confirmed = { loading: false, failed: false, pods };
+    expect(admitsJiraPick(confirmed, "ready")).toBe(true);
+    expect(admitsJiraPick(confirmed, "unready")).toBe(false);
   });
 });

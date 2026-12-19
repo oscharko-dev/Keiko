@@ -97,6 +97,7 @@ import {
   emitServerDiagnostic,
   type ServerDiagnosticSink,
 } from "../diagnostics-log.js";
+import { definedActivityFields } from "../activity-line-fields.js";
 import {
   CLOSED_RUNTIME_LAUNCH_PROFILE,
   createRuntimeProcessSupervisor,
@@ -111,10 +112,14 @@ import {
 import {
   createCodingRuntimeLineParser,
   createCodingRuntimeProcessSummaryAccumulator,
+  createCodingRuntimeStartupStderr,
   createCodingRuntimeStderrDrainer,
   type CodingRuntimeLineParser,
   type CodingRuntimeProcessSummary,
   type CodingRuntimeProcessSummaryAccumulator,
+  type CodingRuntimeStartupStderr,
+  startupFailureCode,
+  type WindowsStartupPaths,
   type CodingRuntimeStderrDrainer,
   type CodingRuntimeStderrSummary,
 } from "./codingRuntimeProcessIo.js";
@@ -150,6 +155,8 @@ export type CodingRuntimeFailureCode =
   // #4068: the Windows runtime supervisor refused the launch and named the step (see
   // supervisorRefusal.ts); the start settles with that cause instead of the internal error.
   | SupervisorRefusalFailureCode
+  // #4774: Windows refused the confined runtime's first path lookup.
+  | "runtime-path-lookup-denied"
   | "payload-missing"
   | "platform-unsupported"
   | "protocol-schema-mismatch"
@@ -723,6 +730,9 @@ interface ActiveRuntime {
   codexDetach: (() => boolean | Promise<boolean>) | undefined;
   stdoutParser: CodingRuntimeLineParser | undefined;
   stderrDrainer: CodingRuntimeStderrDrainer | undefined;
+  startupStderr?: CodingRuntimeStartupStderr | undefined;
+  startupExitObserved?: boolean;
+  startupFailureCode?: ReturnType<typeof startupFailureCode>;
   readonly outputSummary: CodingRuntimeProcessSummaryAccumulator;
   readonly errorSummary: CodingRuntimeProcessSummaryAccumulator;
   streamDrainComplete: Promise<boolean>;
@@ -1426,11 +1436,12 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     };
     if (this.deps.supervisor.spawnOwnedTreeAsync !== undefined) {
       return this.launchPreparedTree(request, launch, deadline).then((launched) =>
-        this.finishAttestedSpawn(request, launched, deadline, lifecycleAdapter),
+        this.finishAttestedSpawn(request, launch, launched, deadline, lifecycleAdapter),
       );
     }
     return this.finishAttestedSpawn(
       request,
+      launch,
       this.deps.supervisor.spawnOwnedTree(launch),
       deadline,
       lifecycleAdapter,
@@ -1439,6 +1450,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
 
   private finishAttestedSpawn(
     request: CodingRuntimeLaunchRequest,
+    launch: RuntimeSupervisorLaunchRequest,
     launched: RuntimeSupervisorSpawnResult | FailureResult,
     deadline: number,
     lifecycleAdapter?: OpenCodeLifecycleAdapter,
@@ -1454,7 +1466,11 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     }
     const active = createActiveRuntime(request, launched.tree, this.deps, lifecycleAdapter);
     this.active = active;
-    this.attachRuntime(active);
+    const startupPaths =
+      launched.sandboxAttestation.backend === "windows-wfp"
+        ? windowsStartupPaths(launch)
+        : undefined;
+    this.attachRuntime(active, startupPaths);
     if (!observeSandboxAttestation(this.deps, request.runId, launched.sandboxAttestation)) {
       return this.failCodexStart(request, active, "runtime-egress-unenforceable");
     }
@@ -1735,6 +1751,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     active.startupOutput = undefined;
     active.stdoutParser = undefined;
     if (handshakeFailure === undefined && this.startStillOwned(active)) {
+      active.startupStderr = undefined;
       active.status = "ready";
       this.startLifecycleMonitor(active);
       this.emit(runtimeEvent(active, this.nextSequence(active), "runtime-started", {}));
@@ -1895,7 +1912,10 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     }
   }
 
-  private attachRuntime(active: ActiveRuntime): void {
+  private attachRuntime(active: ActiveRuntime, startupPaths?: WindowsStartupPaths): void {
+    if (active.openCodeLifecycleAdapter !== undefined) {
+      active.startupStderr = createCodingRuntimeStartupStderr(startupPaths);
+    }
     active.tree.onTreeExit((code) => {
       this.handleExit(active, code);
     });
@@ -1925,6 +1945,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       const value = Buffer.isBuffer(chunk) ? chunk : String(chunk);
       active.errorSummary.push(value);
       active.stderrDrainer?.push(value);
+      active.startupStderr?.push(value);
     });
     active.streamDrainComplete = runtimeStreamDrainCompletion(
       active.tree,
@@ -1940,6 +1961,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     // arriving in the same tick sees the flag and folds onto the same teardown result instead of
     // re-entering revokeAndTerminate on this same ActiveRuntime.
     if (active.tearingDown) return;
+    active.startupExitObserved = active.status === "starting";
     active.tearingDown = true;
     active.stopRequested = true;
     active.status = "stopping";
@@ -2033,11 +2055,38 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     }
   }
 
+  private recordDrainedStartupExit(active: ActiveRuntime): void {
+    const startup = active.startupStderr;
+    active.startupStderr = undefined;
+    if (startup === undefined) return;
+    const observed = startup.finish();
+    // Kept whichever came first, the exit or the failed handshake: both end in this one drain.
+    active.startupFailureCode = startupFailureCode(observed);
+    if (
+      // A named cause is evidence even when the failed handshake ended the start first.
+      (active.startupExitObserved !== true && active.startupFailureCode === undefined) ||
+      active.tree.failureReason?.() !== undefined ||
+      active.tree.resourceLimitReason?.() !== undefined
+    )
+      return;
+    emitServerDiagnostic(this.deps.diagnostics, {
+      correlationId: active.context.runId,
+      timestamp: new Date(this.deps.now()).toISOString(),
+      operation: "coding-runtime.exit",
+      source: "coding-runtime-manager.exit",
+      errorClass: "RuntimeUnexpectedExit",
+      message: "runtime-start-failed",
+      runtimeStartupPhase: "awaiting-sidecar-readiness",
+      ...observed,
+    });
+  }
+
   private async disposeAndReleaseAfterReap(
     active: ActiveRuntime,
     receipt: RuntimeReapReceipt,
   ): Promise<boolean> {
     if (!(await boundedStreamDrain(active))) return false;
+    this.recordDrainedStartupExit(active);
     try {
       if (
         active.openCodeLifecycleAdapter?.dispose !== undefined &&
@@ -3403,12 +3452,14 @@ function failure(code: CodingRuntimeFailureCode, retryable: boolean): FailureRes
 
 // A launch the Windows supervisor refused names the refusing step (#4068). The refusal is the cause:
 // the handshake that then failed against a runtime that never started, or the crash it was read as,
-// is its symptom. A person's own abort stays an abort.
+// is its symptom. The same holds for a path lookup Windows denied the started runtime (#4774). A
+// person's own abort stays an abort.
 function refusedLaunchFailure(active: ActiveRuntime, observed: FailureResult): FailureResult {
   if (observed.failureCode === "start-aborted") return observed;
   const refusal =
     active.tree.resourceLimitReason?.() ??
-    supervisorRefusalFailureCode(active.tree.failureReason?.());
+    supervisorRefusalFailureCode(active.tree.failureReason?.()) ??
+    active.startupFailureCode;
   return refusal === undefined ? observed : failure(refusal, false);
 }
 
@@ -3453,6 +3504,18 @@ function proveSpawnWorkspaceRoot(
   } catch {
     return { ok: false };
   }
+}
+
+// Only paths from the admitted launch packet can supply a role for the child's startup error.
+function windowsStartupPaths(launch: RuntimeSupervisorLaunchRequest): WindowsStartupPaths {
+  return {
+    "run-config": launch.env.XDG_CONFIG_HOME,
+    "run-state": launch.env.XDG_STATE_HOME,
+    "run-home": launch.env.USERPROFILE,
+    "run-temp": launch.env.TEMP,
+    workspace: launch.cwd,
+    "runtime-image": launch.executable,
+  };
 }
 
 function supervisorLaunchRequest(
@@ -4516,13 +4579,9 @@ function permissionRequest(event: SidecarPermissionEvent): CodingWorkbenchPermis
     actionClass: event.actionClass,
     reasonCode: event.reasonCode,
     expiresAt: event.expiresAt,
-    ...(event.actionKind === undefined ? {} : { actionKind: event.actionKind }),
-    ...(event.scopeLabel === undefined ? {} : { scopeLabel: event.scopeLabel }),
-    ...(event.risk === undefined ? {} : { risk: event.risk }),
-    ...(event.policyReason === undefined ? {} : { policyReason: event.policyReason }),
+    ...definedActivityFields(event, ["actionKind", "scopeLabel", "risk", "policyReason"]),
     ...(event.connectorScopes === undefined ? {} : { connectorScopes: event.connectorScopes }),
-    ...(event.commandLabel === undefined ? {} : { commandLabel: event.commandLabel }),
-    ...(event.callId === undefined ? {} : { callId: event.callId }),
+    ...definedActivityFields(event, ["commandLabel", "callId"]),
     ...(event.nativeAction === undefined
       ? {}
       : {

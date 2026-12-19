@@ -44,6 +44,7 @@ import {
   localizedWindowTitle,
   WIN_TYPES,
   type WindowCfgByType,
+  type WindowRenderContext,
   type WindowType,
 } from "./WindowsRegistry";
 import { WindowBodyBoundary } from "./WindowBodyBoundary";
@@ -53,7 +54,8 @@ import {
   localizedWindowInstanceTitle,
   type HelpTopic,
 } from "../help/helpTopics";
-import { openWindowHelp, type WindowHelpTrigger } from "../help/openWindowHelp";
+import { loadHelpModule } from "../help/loadHelpModule";
+import type { WindowHelpTrigger } from "../help/openWindowHelp";
 import helpStyles from "../help/WindowFrameHelp.module.css";
 import { startingProjectRoot } from "./startingProjectRoot";
 import { useHeaderFocusContinuity } from "./useHeaderFocusContinuity";
@@ -206,6 +208,7 @@ interface BodySelection {
 // directly when building the render props below.
 interface SelectBodyOptions {
   readonly windowId: string;
+  readonly windowFrontmost: boolean;
   readonly suspended: boolean;
   readonly type: WindowType;
   readonly ew: number;
@@ -216,7 +219,7 @@ interface SelectBodyOptions {
   readonly activeRoot: string | null;
   readonly activeBinding: WorkspaceBinding | null;
   readonly activeInstance: WorkspaceInstance | null;
-  readonly updateCfg: (patch: AppWindow["cfg"]) => void;
+  readonly updateCfg: WindowRenderContext["updateCfg"];
   readonly openWindow: (type: WindowType, cfg?: AppWindow["cfg"]) => string | null;
   readonly focusWindow: (id: string) => void;
   readonly currentWindowStack: (() => readonly string[]) | undefined;
@@ -228,6 +231,7 @@ interface SelectBodyOptions {
 
 function selectBody({
   windowId,
+  windowFrontmost,
   suspended,
   type,
   ew,
@@ -299,6 +303,7 @@ function selectBody({
     mode: "full",
     node: def.render(typedCfg, {
       windowId,
+      ...(type === "coding" ? { windowFrontmost } : {}),
       ...linked,
       selectedRoot,
       activeRoot,
@@ -899,7 +904,7 @@ function openHelpForInteraction(
   trigger: WindowHelpTrigger,
 ): void {
   noteWindowInteraction();
-  openWindowHelp(api, topic, trigger);
+  void loadHelpModule().then((help) => help?.openWindowHelp(api, topic, trigger));
 }
 
 // Only a window showing its content offers its guide; a compact or "too small" body does not.
@@ -1087,8 +1092,13 @@ function WindowFrameImpl({
   // authoritative. Multiple widget callbacks in one commit must not restore older root fields.
   const cfgRef = useRef(win.cfg);
   cfgRef.current = win.cfg;
-  const updateCfg = useCallback(
-    (patch: AppWindow["cfg"]): void => {
+  const updateCfg = useCallback<WindowRenderContext["updateCfg"]>(
+    (patch, accepts) => {
+      if (api.updateCfgIf !== undefined) {
+        api.updateCfgIf(win.id, patch, accepts);
+        return;
+      }
+      if (accepts !== undefined) return;
       const cfg = { ...cfgRef.current, ...patch };
       cfgRef.current = cfg;
       api.update(win.id, { cfg });
@@ -1131,10 +1141,12 @@ function WindowFrameImpl({
   // keys on bodyBreakpointSignature (GEN-PERF-RENDER-003) rather than the continuous
   // ew/eh — a sub-pixel resize within the same band no longer rebuilds the body.
   const bodyBreakpoints = bodyBreakpointSignature(win.type, ew, eh);
+  const windowFrontmost = win.type === "coding" && top && win.minimized !== true;
   const { mode: bodyMode, node: body } = useMemo(
     () =>
       selectBody({
         windowId: win.id,
+        windowFrontmost,
         suspended: win.minimized === true,
         type: win.type,
         ew,
@@ -1157,6 +1169,7 @@ function WindowFrameImpl({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- ew/eh intentionally excluded; bodyBreakpoints is their discrete-crossing proxy (GEN-PERF-RENDER-003) so a same-band resize does not rebuild the body
     [
       win.id,
+      windowFrontmost,
       win.minimized,
       win.type,
       win.cfg,

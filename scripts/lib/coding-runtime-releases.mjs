@@ -1,11 +1,14 @@
 // The reviewed optional npm coding-runtime releases (docs/release/coding-runtime-npm-packages.json)
 // and the product release gate that reads them. Kept apart from the runtime publisher so the
 // product publisher can apply the gate without loading the runtime package builder.
+import {
+  isPlatformRuntimePackage,
+  missingPlatformRuntimePackageNames,
+} from "../release-workspace-policy.mjs";
 import { compareStrings } from "./compare-strings.mjs";
 import { sha256 } from "./digest.mjs";
 
 export const CODING_RUNTIME_RELEASES_FILE = "docs/release/coding-runtime-npm-packages.json";
-const CODING_RUNTIME_PACKAGE_PREFIX = "@oscharko-dev/keiko-coding-runtime-";
 const VERSION = /^\d+\.\d+\.\d+$/u;
 const SHA256 = /^[a-f0-9]{64}$/u;
 const INTEGRITY = /^sha512-[A-Za-z0-9+/]{86}==$/u;
@@ -149,8 +152,9 @@ export function reviewedRelease(document, version) {
  * The product release gate for the optional npm coding runtimes. A product release installs the
  * runtime packages its manifest pins, not the OpenCode the checkout approves, so a release cut
  * after an OpenCode upgrade but before the new runtime packages are published and selected would
- * ship the previous engine to every npm installation without a word. Every pinned runtime package
- * must be a reviewed, compiled version that carries the currently approved OpenCode, built against
+ * ship the previous engine to every npm installation without a word. The manifest must pin each
+ * compiled target whose first publication is no longer pending. Every pin must select a reviewed,
+ * compiled version that carries the currently approved OpenCode, built against
  * exactly the companion pins this build compiles in (`currentCompiledPins`, package name to
  * `compiledPinIdentity`): a package that carries the same OpenCode but an older helper, supervisor
  * or step Node.js would fail the installed build's own companion verification. Returns the
@@ -162,11 +166,17 @@ export function selectedCodingRuntimeFailures(
   currentOpenCodeVersion,
   currentCompiledPins,
 ) {
-  const failures = [];
-  const pins = Object.entries(rootManifest?.optionalDependencies ?? {}).filter(([name]) =>
-    name.startsWith(CODING_RUNTIME_PACKAGE_PREFIX),
+  const pins = new Map(
+    Object.entries(rootManifest?.optionalDependencies ?? {}).filter(([name]) =>
+      isPlatformRuntimePackage(name),
+    ),
   );
-  if (pins.length === 0) failures.push("no optional npm coding-runtime package is pinned");
+  if (pins.size === 0) return ["no optional npm coding-runtime package is pinned"];
+
+  const failures = [];
+  for (const name of missingPlatformRuntimePackageNames(pins, currentCompiledPins?.keys())) {
+    failures.push(`${name} is required by this build but missing from optionalDependencies`);
+  }
   for (const [name, version] of pins) {
     const failure = selectedPinFailure(name, version, document, {
       currentOpenCodeVersion,

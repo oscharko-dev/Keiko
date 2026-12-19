@@ -9,8 +9,17 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { act, render } from "@testing-library/react";
+import { createRef, type ReactElement } from "react";
 import type { WorkspaceBinding } from "@oscharko-dev/keiko-contracts";
-import type { WindowCfgRecord, WindowRenderContext } from "../../windows/WindowsRegistry";
+import {
+  WIN_TYPES,
+  registerWindowRender,
+  type WindowCfgRecord,
+  type WindowRenderContext,
+} from "../../windows/WindowsRegistry";
+import { WindowFrame } from "../../windows/WindowFrame";
+import type { AppWindow } from "../../windows/types";
+import { workspaceApiFixture } from "@/test-utils/workspace-api-fixture";
 import {
   ActiveWorkspaceProvider,
   type ActiveWorkspaceApi,
@@ -19,6 +28,7 @@ import { CodingWorkbenchWindowHost } from "./CodingWorkbenchWindowHost";
 import type { CodingWorkbenchGitTarget } from "./CodingWorkbenchWindow";
 
 interface WindowProps {
+  readonly windowFrontmost?: boolean | undefined;
   readonly selectedRoot?: string | undefined;
   readonly selectedBranch?: string | undefined;
   readonly selectedLocation?: "local" | "worktree" | undefined;
@@ -119,6 +129,52 @@ function renderHost(
 }
 
 describe("CodingWorkbenchWindowHost", () => {
+  it("forwards the frame's frontmost transitions to its Coding Workbench", () => {
+    const original = WIN_TYPES.coding.render;
+    registerWindowRender("coding", (cfg, context) => (
+      <CodingWorkbenchWindowHost cfg={cfg} context={context} />
+    ));
+    const win: AppWindow = {
+      id: "coding-1",
+      type: "coding",
+      x: 0,
+      y: 0,
+      w: 640,
+      h: 480,
+      z: 1,
+      max: false,
+      zoom: 1,
+      cfg: {},
+    };
+    const api = workspaceApiFixture();
+    const wsRef = createRef<HTMLElement>();
+    function frame(top: boolean): ReactElement {
+      return (
+        <WindowFrame
+          win={win}
+          top={top}
+          connState={null}
+          linkRevision={0}
+          api={api}
+          wsRef={wsRef}
+        />
+      );
+    }
+    windowRendered.mockClear();
+    try {
+      const view = render(frame(false));
+      view.rerender(frame(true));
+      view.rerender(frame(false));
+      expect(windowRendered.mock.calls.map(([props]) => props.windowFrontmost)).toEqual([
+        false,
+        true,
+        false,
+      ]);
+    } finally {
+      registerWindowRender("coding", original);
+    }
+  });
+
   it("prefers the per-window cfg repository over the shared context selection", () => {
     windowRendered.mockClear();
     renderHost({ repositoryPath: "/repos/cfg" }, { selectedRoot: "/repos/shared" });
@@ -609,13 +665,22 @@ describe("CodingWorkbenchWindowHost", () => {
     });
   });
 
-  it("hands a Chat answer to the window as a task seed and clears it once taken", () => {
+  it("hands a Chat answer to the window and clears the seed only for its owner", () => {
     windowRendered.mockClear();
-    const context = renderHost({ taskSeed: "Rename the helper", taskSeedId: "seed:1" });
+    const owner = { taskSeed: "Rename the helper", taskSeedId: "seed:1" };
+    const context = renderHost(owner);
     const props = windowRendered.mock.calls.at(-1)?.[0];
     expect(props?.taskSeed).toEqual({ id: "seed:1", text: "Rename the helper" });
     props?.onTaskSeedHandled?.();
-    expect(context.updateCfg).toHaveBeenCalledWith({ taskSeed: undefined, taskSeedId: undefined });
+    expect(context.updateCfg).toHaveBeenCalledExactlyOnceWith(
+      { taskSeed: undefined, taskSeedId: undefined, taskSeedReference: undefined },
+      expect.any(Function),
+    );
+    const accepts = vi.mocked(context.updateCfg).mock.calls[0]?.[1];
+    expect(accepts?.({ ...owner, repositoryPath: "/repos/current" })).toBe(true);
+    expect(accepts?.({ ...owner, taskSeed: "Review the service", taskSeedId: "seed:2" })).toBe(
+      false,
+    );
   });
 
   it("passes no task seed for a missing, empty or unidentified seed", () => {

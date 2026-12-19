@@ -1,84 +1,9 @@
 // Deterministic admission guards that read the person's own words and nothing else (ADR-0146 D4c):
-// foreign-source markup (code, single quotes), first-person task requests and a first-person
-// wrapper around another person's proposition. Each errs towards learning too little.
+// first-person task requests, rule announcements and a first-person wrapper around another
+// person's proposition. Each errs towards learning too little. The code and single-quote markup
+// checks moved to evidence.ts (#4205 step L0).
 
 import { isClausePunctuation } from "./fact-text.js";
-
-const FENCE_RE = /^[ \t]{0,3}(?:`{3,}|~{3,})/u;
-const LETTER_OR_DIGIT_RE = /[\p{L}\p{N}]/u;
-const SINGLE_QUOTES = new Set(["'", "‘", "’"]);
-
-// Whether a position lies inside a Markdown fenced block (closed, or open to the end of the text)
-// or an inline code span of its line.
-export function isInsideCode(text: string, position: number): boolean {
-  let offset = 0;
-  let fenced = false;
-  for (const line of text.split("\n")) {
-    const lineEnd = offset + line.length;
-    const opensOrCloses = FENCE_RE.test(line);
-    if (position <= lineEnd) {
-      if (fenced || opensOrCloses) return true;
-      return isInsideInlineCode(line, position - offset);
-    }
-    if (opensOrCloses) fenced = !fenced;
-    offset = lineEnd + 1;
-  }
-  return false;
-}
-
-// The end of the backtick run that starts at `from`.
-function runEnd(line: string, from: number): number {
-  let end = from;
-  while (line.charAt(end) === "`") end += 1;
-  return end;
-}
-
-// Where a backtick run of exactly `length` starts at or after `from`, or -1.
-function closingRun(line: string, from: number, length: number): number {
-  for (let at = line.indexOf("`", from); at !== -1; at = line.indexOf("`", runEnd(line, at))) {
-    if (runEnd(line, at) - at === length) return at;
-  }
-  return -1;
-}
-
-// An inline code span opens and closes with backtick runs of the same length. One linear scan.
-function isInsideInlineCode(line: string, at: number): boolean {
-  for (let open = line.indexOf("`"); open !== -1 && open < at;) {
-    const length = runEnd(line, open) - open;
-    const close = closingRun(line, open + length, length);
-    if (close === -1) return false;
-    if (at < close + length) return at > open;
-    open = line.indexOf("`", close + length);
-  }
-  return false;
-}
-
-function closesAt(text: string, at: number): boolean {
-  if (!SINGLE_QUOTES.has(text.charAt(at))) return false;
-  const before = text.charAt(at - 1);
-  const afterIsWord = LETTER_OR_DIGIT_RE.test(text.charAt(at + 1));
-  if (afterIsWord) return false;
-  return LETTER_OR_DIGIT_RE.test(before) || (before !== "" && !/\s/u.test(before));
-}
-
-// Whether a quote opened here closes later on the same line. An elision ("die '90er", "'cause")
-// opens nothing, so it cannot hide the rest of the turn.
-function closesLaterOnLine(text: string, at: number): boolean {
-  for (let next = at + 2; next < text.length && text.charAt(next) !== "\n"; next += 1) {
-    if (closesAt(text, next)) return true;
-  }
-  return false;
-}
-
-// An apostrophe sits inside a word ("don't", "Anna's"); a quote opens after a non-letter before a
-// letter when it closes later on its line, and closes after a non-space before a non-letter.
-export function singleQuoteRole(text: string, at: number): "open" | "close" | null {
-  if (!SINGLE_QUOTES.has(text.charAt(at))) return null;
-  const beforeIsWord = LETTER_OR_DIGIT_RE.test(text.charAt(at - 1));
-  const afterIsWord = LETTER_OR_DIGIT_RE.test(text.charAt(at + 1));
-  if (!beforeIsWord && afterIsWord) return closesLaterOnLine(text, at) ? "open" : null;
-  return closesAt(text, at) ? "close" : null;
-}
 
 const WANT_VERBS = String.raw`(?:i\s+(?:want|need|would\s+like)|i['’]d\s+like|ich\s+(?:möchte|moechte|will|brauche|benötige|wünsche|wuensche|bräuchte|hätte\s+gern(?:e)?))`;
 const TASK_NOUNS =

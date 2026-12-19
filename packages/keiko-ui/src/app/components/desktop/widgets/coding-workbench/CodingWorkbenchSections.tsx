@@ -62,6 +62,7 @@ export { PanelTitle } from "./CodingWorkbenchPanelTitle";
 export { Timeline } from "./CodingWorkbenchTimeline";
 import { Icons } from "../../Icons";
 import {
+  COMPOSER_WRAP_CLASS,
   ComposerShell,
   composerEnterSubmits,
   useComposerAutoGrow,
@@ -69,7 +70,7 @@ import {
 import KeikoSelect from "../../KeikoSelect";
 import { VoiceDictationButton, VoiceDictationComposerStatus } from "../../VoiceDictation";
 import { VoiceDictationWaveform } from "../../VoiceDictationWaveform";
-import { OrganicWorkspaceBubble } from "../../EmptyWorkspaceBlob";
+import { KeikoAvatarScene } from "../../KeikoAvatarScene";
 // KeikoSelect serves the composer controls; repository and branch selection live directly above
 // the composer in the Coding Workbench window.
 import {
@@ -109,11 +110,7 @@ function StopIcon({ size }: { readonly size: number }): ReactNode {
 export function WorkbenchWelcome(): ReactNode {
   return (
     <div className={styles.welcome}>
-      <OrganicWorkspaceBubble
-        accessibleDescription="Keiko"
-        centeredLogo
-        className={styles.welcomeBubble}
-      />
+      <KeikoAvatarScene scene="workbench" />
     </div>
   );
 }
@@ -965,7 +962,7 @@ function SubmitBlockedFeedback({
 
 function ComposerFooter({ input, controller, t }: ComposerViewProps): ReactNode {
   return (
-    <div className="cmp-bar cmp-bar-compact">
+    <div className={`cmp-bar cmp-bar-compact ${COMPOSER_WRAP_CLASS}`}>
       <ComposerConfigurationControls
         input={input}
         t={t}
@@ -977,7 +974,7 @@ function ComposerFooter({ input, controller, t }: ComposerViewProps): ReactNode 
         controller={controller.dictation}
         visible={controller.dictationVisible}
       />
-      <div className="cmp-bar-main">
+      <div className={`cmp-bar-main ${COMPOSER_WRAP_CLASS}`}>
         <DictationControl controller={controller} />
         <ComposerControls input={input} controller={controller} t={t} />
       </div>
@@ -1033,7 +1030,7 @@ function ComposerConfigurationControls({
   // `SourceControl` component below stays defined so re-enabling it is a one-line change once
   // that decision lands (add `<SourceControl input={input} t={t} />` back into this row).
   return (
-    <div className={`cmp-bar-model ${styles.composerConfiguration}`}>
+    <div className={`cmp-bar-model ${styles.composerConfiguration} ${COMPOSER_WRAP_CLASS}`}>
       {leading}
       <CodingModelControl input={input} t={t} />
       <ReasoningControl input={input} efforts={efforts} t={t} />
@@ -1228,7 +1225,7 @@ function ComposerControls({ input, controller, t }: ComposerViewProps): ReactNod
     input.runState === "stopping"
   ) {
     return (
-      <div className="cmp-bar-main">
+      <div className={`cmp-bar-main ${COMPOSER_WRAP_CLASS}`}>
         <StopControl input={input} t={t} />
       </div>
     );
@@ -1292,7 +1289,7 @@ function DeliveryControls({ input, controller, t }: ComposerViewProps): ReactNod
 
 function RunningControl({ input, controller, t }: ComposerViewProps): ReactNode {
   return (
-    <div className="cmp-bar-main">
+    <div className={`cmp-bar-main ${COMPOSER_WRAP_CLASS}`}>
       <button
         className="cmp-icon ui-tip"
         type="button"
@@ -1327,7 +1324,7 @@ function PausedControls({ input, controller, t }: ComposerViewProps): ReactNode 
   // exit (run 16, 2026-09-10: a follow-up sent into such a pause was refused by the runtime).
   const sendBlocked = controller.submitBlocked || !input.canResume;
   return (
-    <div className="cmp-bar-main">
+    <div className={`cmp-bar-main ${COMPOSER_WRAP_CLASS}`}>
       <StopControl input={input} t={t} />
       <button
         className="cmp-icon ui-tip"

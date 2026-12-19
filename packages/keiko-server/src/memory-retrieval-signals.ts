@@ -20,7 +20,6 @@ import {
 // empty (the ranker zeroes its weight).
 
 import { createHash, randomUUID } from "node:crypto";
-import { isIP } from "node:net";
 
 import type { MemoryId, MemoryScope } from "@oscharko-dev/keiko-contracts/memory";
 import type {
@@ -55,13 +54,13 @@ import type {
   MemoryMetadata,
   MemoryVaultStore,
 } from "@oscharko-dev/keiko-memory-vault";
-import {
-  memoryTextEgressRejectionReason,
-  type CapturePolicyOptions,
-  type RejectionReason,
-} from "@oscharko-dev/keiko-memory-capture";
+import type { CapturePolicyOptions } from "@oscharko-dev/keiko-memory-capture";
 
 import { currentGatewayConfig, type UiHandlerDeps } from "./deps.js";
+import {
+  memoryEmbeddingEgressRefusal,
+  memoryTextEgressConcern,
+} from "./memory-embedding-egress.js";
 import { statesOneFact } from "./memory-same-fact.js";
 import { emitServerDiagnostic } from "./diagnostics-log.js";
 import { configuredEmbeddingProviders } from "./local-knowledge-handlers.js";
@@ -104,64 +103,8 @@ type SemanticRetrievalGate =
       readonly eligibleForAnyProvider: boolean;
     };
 
-const SECRET_EGRESS_REJECTION_REASONS = new Set<RejectionReason>([
-  "credential-shape",
-  "private-credential-path",
-  "provider-base-url",
-  "raw-log-content",
-  "customer-identifier",
-  "denied-category",
-]);
-
 const SEMANTIC_SWEEP_MAX_CANDIDATES = 160;
 const SEMANTIC_RECENCY_HALF_LIFE_MS = 45 * 24 * 60 * 60 * 1000;
-
-function normalizedEndpointHost(baseUrl: string): string | undefined {
-  try {
-    const parsed = new URL(baseUrl);
-    return parsed.hostname.toLocaleLowerCase("en-US").replace(/^\[|\]$/gu, "");
-  } catch {
-    return undefined;
-  }
-}
-
-function isPrivateIpv4(host: string): boolean {
-  const parts = host.split(".").map((part) => Number.parseInt(part, 10));
-  if (
-    parts.length !== 4 ||
-    parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)
-  ) {
-    return false;
-  }
-  const [first, second] = parts as [number, number, number, number];
-  return (
-    first === 10 ||
-    first === 127 ||
-    (first === 172 && second >= 16 && second <= 31) ||
-    (first === 192 && second === 168)
-  );
-}
-
-function isPrivateIpv6(host: string): boolean {
-  const normalized = host.toLocaleLowerCase("en-US");
-  return (
-    normalized === "::1" ||
-    normalized.startsWith("fc") ||
-    normalized.startsWith("fd") ||
-    normalized.startsWith("fe80:")
-  );
-}
-
-function isInTenantEndpoint(baseUrl: string): boolean {
-  const host = normalizedEndpointHost(baseUrl);
-  if (host === undefined) return false;
-  if (host === "localhost" || host.endsWith(".localhost")) return true;
-  if (host.endsWith(".local") || host.endsWith(".internal")) return true;
-  const ipVersion = isIP(host);
-  if (ipVersion === 4) return isPrivateIpv4(host);
-  if (ipVersion === 6) return isPrivateIpv6(host);
-  return false;
-}
 
 export function semanticRetrievalGateForText(
   deps: UiHandlerDeps,
@@ -171,17 +114,15 @@ export function semanticRetrievalGateForText(
   if (queryText === undefined || queryText.trim().length === 0) {
     return { allowed: false, reason: "no-query" };
   }
-  const rejection = memoryTextEgressRejectionReason(queryText, policy);
-  if (rejection !== null && SECRET_EGRESS_REJECTION_REASONS.has(rejection)) {
-    return { allowed: false, reason: "blocked-by-policy" };
-  }
+  const concern = memoryTextEgressConcern(queryText, policy);
+  if (concern === "secret") return { allowed: false, reason: "blocked-by-policy" };
   // Use the same preferred provider as document embeddings. Authorize that recipient and bind
   // the checked text to it so a different gateway configuration cannot change the dispatch.
   const provider = configuredEmbeddingProviders(currentGatewayConfig(deps))[0];
   if (provider === undefined) {
-    return { allowed: false, reason: "no-embedder", eligibleForAnyProvider: rejection === null };
+    return { allowed: false, reason: "no-embedder", eligibleForAnyProvider: concern === null };
   }
-  if (rejection !== null && !isInTenantEndpoint(provider.baseUrl)) {
+  if (memoryEmbeddingEgressRefusal(queryText, provider.baseUrl, policy) !== null) {
     return { allowed: false, reason: "blocked-by-policy" };
   }
   return {

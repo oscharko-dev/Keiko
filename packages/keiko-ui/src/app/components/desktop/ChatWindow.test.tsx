@@ -7,7 +7,13 @@ import {
   connectedInspectionAnswer,
   connectedInspectionManifest,
 } from "./connectedEvidenceInspection.test-fixtures";
-import { useState, type ComponentProps, type Dispatch, type SetStateAction } from "react";
+import {
+  useState,
+  type ComponentProps,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -16,7 +22,10 @@ import type {
   KnowledgePodSummary,
   MemoryId,
 } from "@oscharko-dev/keiko-contracts";
+import * as clientDiagnostics from "@/lib/client-diagnostics";
+import * as memoryApi from "@/lib/memory-api";
 import { deleteMemory } from "@/lib/memory-api";
+import { notifyMemoryVaultViewChange } from "@/lib/memory-vault-view-changes";
 import { LOCAL_KNOWLEDGE_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge";
 import { KNOWLEDGE_POD_SUMMARY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-pods";
 import {
@@ -97,6 +106,12 @@ import {
   GATEWAY_MODEL_CATALOG_REFRESH_REQUESTED_EVENT,
   gatewayModelCatalogCheckRequested,
 } from "./widgets/shared/gatewaySetupBus";
+
+// The controls below exist only while memory is in force; useMemoryAllowed has its own suite.
+const memoryAllowed = vi.hoisted(() => ({ value: true }));
+vi.mock("./hooks/useMemoryAllowed", () => ({
+  useMemoryAllowed: (): boolean => memoryAllowed.value,
+}));
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -335,6 +350,7 @@ const updateChatMock = vi.mocked(updateChat);
 beforeEach(() => {
   clearKnowledgeCatalogCacheForTests();
   clearPdfCitationPreviewStatusCacheForTests();
+  memoryAllowed.value = true;
   vi.mocked(fetchPdfCitationPreviewStatus).mockReset().mockResolvedValue({ citations: [] });
   vi.mocked(openKnowledgeCitationEditorTarget).mockReset();
   fetchCapsulesMock.mockReset();
@@ -3727,6 +3743,27 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
 });
 
 describe("ChatWindow memory controls", () => {
+  it("offers no MemoriaViva control or budget panel while memory is off", async () => {
+    const user = userEvent.setup();
+    const session = makeSession({ activeChat: makeChat(), memoryEnabled: true });
+    const view = (): ReactNode => (
+      <ChatSessionProvider value={session}>
+        <ChatWindow />
+      </ChatSessionProvider>
+    );
+    const { container, rerender } = render(view());
+    await user.click(screen.getByRole("button", { name: /no memories included/i }));
+    expect(screen.getByLabelText("Memory context budget")).toBeInTheDocument();
+
+    memoryAllowed.value = false;
+    // A new element: the memoized window renders again with the changed hook result.
+    rerender(<div>{view()}</div>);
+    expect(container.querySelector(".chat-scope-header")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: /MemoriaViva|memories included/i })).toBeNull();
+    expect(screen.queryByLabelText("Memory context budget")).toBeNull();
+    expect(container.querySelector(".chat-scope-header-actions")).toBeNull();
+  });
+
   it("uses the branded brain icon as the per-conversation MemoriaViva control", async () => {
     const setMemoryEnabled = vi.fn();
     const setMemoryBudgetTokens = vi.fn();
@@ -7259,6 +7296,49 @@ describe("Keiko's note under an answer that claimed an effect its turn did not b
 });
 
 describe("Keiko's note travels with an answer handed to a coding task", () => {
+  it("offers a Coding handoff only after the provisional answer is settled", async () => {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, "en");
+    const start = vi.fn();
+    const question = makeMessage({ id: "handoff-question", content: "Build the feature" });
+    const fragment = makeMessage({
+      id: "handoff-fragment",
+      role: "assistant",
+      content: "We can start with",
+      timestamp: 2,
+    });
+    const settled = makeMessage({ ...fragment, content: "We can start with the auth check." });
+    const label = OPTIONAL_WIDGET_EN_MESSAGES["chat.answer.startCodingTask"];
+    function content(session: ReturnType<typeof makeSession>): React.ReactElement {
+      return (
+        <I18nProvider>
+          <CodingTaskHandoffProvider value={start}>
+            <ChatSessionProvider value={session}>
+              <ChatWindow />
+            </ChatSessionProvider>
+          </CodingTaskHandoffProvider>
+        </I18nProvider>
+      );
+    }
+    const session = makeSession({
+      activeChat: makeChat(),
+      messages: [question],
+      streamingAssistantMessage: fragment,
+      sendStatus: "streaming",
+    });
+    const view = render(content(session));
+    expect(await screen.findByText(fragment.content)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: label })).not.toBeInTheDocument();
+
+    view.rerender(content({ ...session, sendStatus: "awaiting-decision" }));
+    expect(screen.getByText(fragment.content)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: label })).not.toBeInTheDocument();
+
+    view.rerender(content(makeSession({ activeChat: makeChat(), messages: [question, settled] })));
+    fireEvent.click(await screen.findByRole("button", { name: label }));
+    expect(start.mock.calls[0]?.[0]).toBe(settled.content);
+  });
+
   // #4698 review: the handoff carries the same answer-plus-note text a Copy does.
   it("hands the answer and Keiko's note to the coding task together", async () => {
     await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
@@ -7295,7 +7375,18 @@ describe("Keiko's note travels with an answer handed to a coding task", () => {
     await screen.findByText(note);
     const label = catalog["chat.answer.startCodingTask"] ?? "";
     fireEvent.click(screen.getByRole("button", { name: label }));
-    expect(start.mock.calls).toEqual([[`${claim}\n\n${note}`]]);
+    expect(start.mock.calls).toEqual([
+      [
+        `${claim}\n\n${note}`,
+        {
+          chatId: makeChat().id,
+          projectPath: makeChat().projectPath,
+          messageId: "a-claim",
+          version: 1,
+          turnUserMessageId: "u-claim",
+        },
+      ],
+    ]);
   });
 });
 

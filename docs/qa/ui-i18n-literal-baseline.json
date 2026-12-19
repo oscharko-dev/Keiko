@@ -19,7 +19,6 @@
       "Speech-output-only deployment (spoken answer, no capture)",
       "Speech-to-text-only deployment (dictation, no spoken answer)"
     ],
-    "packages/keiko-ui/src/app/components/desktop/LeftRail.tsx": ["Git"],
     "packages/keiko-ui/src/app/components/desktop/modals/GatewaySetupDialog.tsx": ["Authorization"],
     "packages/keiko-ui/src/app/components/desktop/modals/RelationshipCreateDialog.tsx": [
       "endpoint id"

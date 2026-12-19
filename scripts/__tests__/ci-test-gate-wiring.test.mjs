@@ -1,7 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 // GEN-SYNTH-COVERAGE-003 / GEN-TEST-E2E-001 / GEN-TEST-RELEASE-GATE-*: the audit's core meta-finding
 // is "the CI/release gate estate is green but load-bearing in the wrong places" — required proof
@@ -15,7 +16,7 @@ const repoRoot = resolve(here, "..", "..");
 
 const ci = readFileSync(resolve(repoRoot, ".github/workflows/ci.yml"), "utf8");
 const windowsNativeQuality = readFileSync(
-  resolve(repoRoot, "scripts/check-windows-native-quality.ps1"),
+  resolve(repoRoot, "scripts/native-quality/windows-native-quality.ps1"),
   "utf8",
 );
 const linuxPortableLauncher = readFileSync(
@@ -119,6 +120,58 @@ const retrievalFixtures = readFileSync(
   "utf8",
 );
 
+it("runs the selected Windows OpenCode proof without release authority", () => {
+  const job = parse(ci).jobs["cross-platform-smoke"];
+  const proof = job.steps.find(
+    (step) => step.name === "Qualify the selected Windows OpenCode through the shipping supervisor",
+  );
+  expect(proof).toMatchObject({
+    if: "runner.os == 'Windows'",
+    shell: "pwsh",
+    run: 'node scripts/testing/qualify-opencode-windows-candidate.mjs --compiled-package "$($PWD.Path)/node_modules/@oscharko-dev/keiko-coding-runtime-win32-x64"',
+  });
+  expect(job.permissions).toEqual({ contents: "read" });
+});
+
+// Each hosted entry that starts OpenCode inside the Windows AppContainer needs the stock client
+// entry on the mount manager, which GitHub's server images lack. A new entry must restore it too.
+it("restores the stock container access before every hosted Windows OpenCode qualification", () => {
+  const entries =
+    /qualify-opencode-windows-candidate|--npm-runtime-(?:release|target)|opencode-runtime-approval\.mjs qualify/u;
+  const qualified = [];
+  const workflows = resolve(repoRoot, ".github/workflows");
+  for (const file of readdirSync(workflows).filter((name) => /\.ya?ml$/u.test(name))) {
+    const { jobs } = parse(readFileSync(resolve(workflows, file), "utf8"));
+    for (const [name, { steps = [] }] of Object.entries(jobs)) {
+      const proof = steps.findIndex((step) => entries.test(step.run ?? ""));
+      if (proof === -1) continue;
+      qualified.push(`${file}:${name}`);
+      expect(steps[proof - 1], `${file}:${name}`).toEqual({
+        name: "Restore the stock container access of the hosted Windows image",
+        if: "runner.os == 'Windows'",
+        shell: "pwsh",
+        "timeout-minutes": 5,
+        run: "./scripts/restore-hosted-windows-container-access.ps1",
+      });
+    }
+  }
+  expect(qualified.toSorted()).toEqual([
+    "ci.yml:cross-platform-smoke",
+    "coding-workbench-customer-shape.yml:qualify-npm-runtime",
+    "opencode-runtime-qualification.yml:qualify",
+  ]);
+});
+
+it("never changes device access outside a disposable hosted runner", () => {
+  const script = readFileSync(
+    resolve(repoRoot, "scripts/restore-hosted-windows-container-access.ps1"),
+    "utf8",
+  );
+  const guard = script.indexOf('$env:RUNNER_ENVIRONMENT -cne "github-hosted"');
+  expect(guard).toBeGreaterThan(-1);
+  expect(guard).toBeLessThan(script.indexOf("Add-Type"));
+});
+
 // GEN-TEST-E2E-005: the editor/git/LK browser suites were wired into no workflow and could silently
 // rot. e2e-extended.yml runs them on a schedule; pin that they stay wired.
 // #2474: the Code-task journeys (#2385/#2386) joined the same workflow after shipping orphaned;
@@ -161,8 +214,9 @@ const REQUIRED_CI_COMMANDS = [
   "npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage",
   "npm run test:e2e:editor-debugging-2348",
   // Performance e2e evidence + freshness/budget gate (Step 07, GEN-TEST-E2E-001).
+  // #4808: the editor D12 evidence is judged by `check:perf-evidence` (target `all`) after
+  // integration; the per-target pull-request step was retired with the other evidence pins.
   "npm run test:e2e:workspace-perf",
-  "npm run check:perf-evidence:editor",
   "npm run check:perf-evidence",
   // Grounding/retrieval release gates (Step 05, RB-4/RB-5).
   "npm run check:retrieval-quality",
@@ -270,9 +324,10 @@ describe("CI test/gate wiring guard", () => {
   });
 
   it("refreshes workspace evidence without replacing the immutable D12 comparison", () => {
+    const uiStart = ci.indexOf("\n  ui:\n");
     const evidenceStep = ci.slice(
-      ci.indexOf("      - name: Build internal packages so contracts dist resolves for UI tsc"),
-      ci.indexOf("      - name: Security audit UI dependencies"),
+      uiStart,
+      ci.indexOf("      - name: Security audit UI dependencies", uiStart),
     );
     const performanceStep = ci.slice(
       ci.indexOf("      - name: Refresh workspace performance evidence"),
@@ -281,18 +336,18 @@ describe("CI test/gate wiring guard", () => {
     expect(performanceStep).toContain("npm run test:e2e:workspace-perf");
     expect(performanceStep).not.toContain("npm run test:e2e:editor-perf");
     expect(performanceStep).not.toContain("rm -f docs/release/1209-perf-evidence.json");
-    // ADR-0139 D7: the immutable editor evidence is validated on pull requests and merge groups;
-    // the workspace refresh and freshness gate stay on push/dispatch (post-merge) only.
-    expect(evidenceStep).toContain(
-      "if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}",
-    );
-    expect(evidenceStep).toContain("npm run check:tool-catalog-performance");
-    expect(evidenceStep).toContain("npm run check:perf-evidence:editor");
-    expect(evidenceStep).toContain("npm run check:perf-evidence:workspace");
-    expect(evidenceStep).toContain("npm run check:perf-evidence:coding-runtime");
-    expect(ci.indexOf("Validate tool-catalog performance evidence")).toBeLessThan(
-      ci.indexOf("Install Playwright browser"),
-    );
+    // #4808 (owner decision 2026-12-17): no committed-evidence pin runs before the functional UI
+    // checks any more; the release tarball stage (prepack) blocks on all four.
+    for (const pin of [
+      "npm run check:tool-catalog-performance",
+      "npm run check:perf-evidence:coding-runtime",
+      "npm run check:perf-evidence:editor",
+      "npm run check:perf-evidence:workspace",
+    ]) {
+      expect(evidenceStep).not.toContain(pin);
+    }
+    expect(performanceStep).toContain("npm run check:perf-evidence\n");
+    expect(ci).not.toContain("Validate tool-catalog performance evidence");
     expect(performanceStep).toContain("Upload redacted performance evidence");
     expect(performanceStep).toContain("if-no-files-found: warn");
     expect(performanceStep).not.toContain("always()");
@@ -508,7 +563,8 @@ describe("CI test/gate wiring guard", () => {
     // The Node 26-only baseline retires the duplicate compatibility matrix.
     // `sonar-rules-engine` (#4667) adds one lane for the whole-tree SonarJS check after a rule
     // engine change, with the same pinned setup and verification.
-    expect(nodeSetupCount).toBe(35);
+    // The tagged release stages its one npm root tarball on a separate Ubuntu job.
+    expect(nodeSetupCount).toBe(36);
     expect(verificationCount).toBe(nodeSetupCount);
     expect(runtimeWorkflows).not.toMatch(/node-version: "(?:22|24)\./u);
     expect(ci).not.toContain("RUNTIME_QUALIFICATION_RESULT");
@@ -519,7 +575,13 @@ describe("CI test/gate wiring guard", () => {
     const end = ci.indexOf("\n  firefox-smoke:", start);
     const crossPlatform = ci.slice(start, end);
     expect(crossPlatform).toContain("fromJSON(needs.change-scope.outputs.cross-platform-os)");
+    // #4810: the Linux leg is gone; macOS and Windows keep their own typecheck, Linux's is Core
+    // quality's single one.
     expect(crossPlatform).toContain("Typecheck the complete package graph");
+    const coreTypecheck = parse(ci).jobs["core-quality"].steps.filter(
+      (step) => step.run === "npm run typecheck",
+    );
+    expect(coreTypecheck).toHaveLength(1);
     expect(crossPlatform).toContain("- name: Build");
     expect(crossPlatform).toContain("Installable-package smoke with native optional dependencies");
     expect(crossPlatform).toContain("Verify productive native sources on macOS");
@@ -547,6 +609,66 @@ describe("CI test/gate wiring guard", () => {
       expect(ci.includes(command), `\`${command}\` is not run by any ci.yml job`).toBe(true);
     });
   }
+
+  it("publishes the canonical Editor bundle inventory after the required freshness step fails", () => {
+    const job = parse(ci).jobs["build-scan-sbom-smoke"];
+    const gate = job.steps.find((step) => step.id === "editor-release-evidence");
+    const report = job.steps.find((step) => step.id === "editor-release-evidence-artifact");
+    const upload = job.steps.find((step) => step.with?.name?.startsWith("editor-bundle-evidence-"));
+
+    expect(gate).toMatchObject({ run: "npm run check:editor-release-evidence" });
+    expect(gate).not.toHaveProperty("if");
+    expect(gate).not.toHaveProperty("continue-on-error");
+    expect(job).not.toHaveProperty("continue-on-error");
+    expect(report?.if).toBe(
+      "${{ failure() && steps.editor-release-evidence.outcome == 'failure' }}",
+    );
+    expect(report?.run).toContain("measureReleaseEvidence(process.cwd())");
+    expect(upload).toMatchObject({
+      if: "${{ failure() && steps.editor-release-evidence-artifact.outcome == 'success' }}",
+      with: { path: "${{ runner.temp }}/1209-bundle-evidence.json" },
+    });
+  });
+
+  it("retains updater UI evidence after the packaged checks and keeps freshness required", () => {
+    const { jobs } = parse(ci);
+    const steps = jobs["build-scan-sbom-smoke"].steps;
+    const packaged = steps.findIndex((step) => step.with?.name === "workspace-sboms-cyclonedx");
+    const verification = steps.findIndex((step) => step.id === "updater-ui-evidence-drift");
+    const capture = steps.findIndex((step) => step.id === "updater-ui-evidence-capture");
+    const upload = steps.findIndex((step) => step.with?.name?.startsWith("updater-ui-evidence-"));
+
+    expect(packaged).toBeGreaterThan(-1);
+    expect(verification).toBeGreaterThan(packaged);
+    expect(capture).toBeGreaterThan(verification);
+    expect(upload).toBeGreaterThan(capture);
+    expect(steps[verification].if).toContain("steps.packaged-assets.outcome == 'success'");
+    // #4810: this is the single freshness gate, on every event; only the capture is PR-only.
+    expect(steps[verification].if).not.toContain("github.event_name");
+    expect(steps[verification]).not.toHaveProperty("continue-on-error");
+    expect(steps[capture].if).toContain("github.event_name == 'pull_request'");
+    expect(steps[capture].if).toContain(
+      "steps.updater-ui-evidence-drift.outputs.capture == 'true'",
+    );
+    expect(steps[capture].run).toMatch(/^npm run test:e2e:update-ui-1696$/mu);
+    expect(steps[upload]).toMatchObject({
+      if: "${{ !cancelled() && steps.updater-ui-evidence-capture.outcome == 'success' }}",
+      with: {
+        path: "test-results/e2e-evidence/design-system/evidence/3405",
+        "if-no-files-found": "error",
+      },
+    });
+    const fail = steps.findIndex((step) => step.name === "Fail on drifted updater UI evidence");
+    expect(fail).toBeGreaterThan(upload);
+    expect(steps[fail].if).toBe(
+      "${{ !cancelled() && steps.updater-ui-evidence-drift.outputs.capture == 'true' }}",
+    );
+    expect(steps[fail].run).toMatch(/^\s*exit 1$/mu);
+    const freshnessRuns = Object.values(jobs).flatMap((job) =>
+      (job.steps ?? []).filter((step) => step.run?.includes("npm run check:update-ui-evidence")),
+    );
+    expect(freshnessRuns).toEqual([steps[verification]]);
+  });
 
   it("keeps the replacement quality gates in required ci", () => {
     const aggregate = ci.slice(ci.indexOf("  ci:"), ci.indexOf("\n  build-scan-sbom-smoke:"));
@@ -646,7 +768,7 @@ describe("native host regression coverage", () => {
       "packages/keiko-server/src/knowledge-chat-turn.test.ts",
       "packages/keiko-server/src/editor/verificationRuntimeTarget.test.ts",
       "packages/keiko-memory-capture/src/salience.test.ts",
-      "packages/keiko-memory-capture/src/stated-validity.test.ts",
+      "packages/keiko-memory-capture/src/intent-explicit-stated-end.test.ts",
       "packages/keiko-git/src/git-executable.test.ts",
       "packages/keiko-sandbox/src/native-build-toolchain.test.ts",
       "scripts/__tests__/host-executable.test.mjs",

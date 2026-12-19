@@ -38,6 +38,7 @@ import { MEMORY_BODY_MAX_CHARS_DEFAULT } from "./_constants.js";
 import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
 import { extractCandidatesFromUserText } from "./capture.js";
 import { admitProposedFact } from "./fact-admission.js";
+import { originalSpan } from "./evidence.js";
 import { factReplacedByStatement, statesSameFact } from "./fact-relation.js";
 import {
   explicitStatementKind,
@@ -497,6 +498,37 @@ describe("memory capture properties", () => {
           );
         },
       });
+    },
+  );
+
+  // #4787: the full stop that only ends the model's quote changes nothing about what is admitted.
+  it(
+    "gives the same admission for a quote the model closed itself",
+    { timeout: PROPERTY_TIMEOUT_MS },
+    async () => {
+      const name = "closing stop of a quote";
+      const { runs } = propertySettings({ name, runs: 400 });
+      let admitted = 0;
+      await checkProperty({
+        name,
+        runs,
+        generate: (random) => {
+          const own = OWN_SENTENCES(random).replace(/[\s.!?\u2026]+$/u, "");
+          const sentence = own.length === 0 ? "Ich mag Tabellen" : own;
+          return {
+            text: `${sentence} und danach geht es weiter`,
+            proposed: item(random, sentence),
+          };
+        },
+        property: ({ text, proposed }) => {
+          const plain = admitProposedFact(proposed, text);
+          const evidence = originalSpan(text, `${proposed.evidence}.`);
+          const closed = { ...proposed, evidence };
+          expect(admitProposedFact(closed, text)).toEqual(plain);
+          if (plain.admitted) admitted += 1;
+        },
+      });
+      expect(admitted).toBeGreaterThan(0);
     },
   );
 });

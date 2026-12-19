@@ -1,3 +1,4 @@
+import { knownPromptTokenCount } from "@oscharko-dev/keiko-model-gateway/internal/prompt-calibration";
 import { isAbsolute } from "node:path";
 import {
   activityLogEvent,
@@ -228,29 +229,33 @@ function measureCharge(
   pricing: ModelCapabilityPricing,
   usage: UsageMetadata | undefined,
   upper: number,
-): { readonly charged: number; readonly errorKind?: string } {
+  dispatched: false | undefined,
+): { readonly charged: number; readonly measured: boolean; readonly errorKind?: string } {
+  if (dispatched === false) return { charged: 0, measured: false };
   try {
-    return { charged: measuredCharge(pricing, usage, upper) };
+    const charged = measuredCharge(pricing, usage);
+    return charged === undefined
+      ? { charged: upper, measured: false }
+      : { charged, measured: true };
   } catch (error) {
-    return { charged: upper, errorKind: errorKindOf(error) };
+    return { charged: upper, measured: false, errorKind: errorKindOf(error) };
   }
 }
 
 function measuredCharge(
   pricing: ModelCapabilityPricing,
   usage: UsageMetadata | undefined,
-  upper: number,
-): number {
+): number | undefined {
+  if (usage === undefined || usage.unmeasuredTokens !== undefined) return undefined;
+  const promptTokens = knownPromptTokenCount(usage);
   if (
-    usage === undefined ||
-    !Number.isSafeInteger(usage.promptTokens) ||
+    promptTokens === undefined ||
     !Number.isSafeInteger(usage.completionTokens) ||
-    usage.promptTokens < 0 ||
     usage.completionTokens < 0 ||
-    usage.promptTokens + usage.completionTokens === 0
+    promptTokens + usage.completionTokens === 0
   )
-    return upper;
-  return cost(pricing, usage.promptTokens, usage.completionTokens);
+    return undefined;
+  return cost(pricing, promptTokens, usage.completionTokens);
 }
 
 function reject(
@@ -284,10 +289,10 @@ function reservation(
 ): GatewaySpendReservation {
   let settled = false;
   return {
-    settle(usage): void {
+    settle(usage, dispatched): void {
       if (settled) return;
       settled = true;
-      const measurement = measureCharge(pricing, usage, upper);
+      const measurement = measureCharge(pricing, usage, upper, dispatched);
       const charged = measurement.charged;
       try {
         if (charged > upper) store.exhaust(charged - upper);
@@ -304,8 +309,7 @@ function reservation(
           },
           {
             chargedNanoUsd: charged,
-            measured:
-              usage !== undefined && charged !== upper && measurement.errorKind === undefined,
+            measured: measurement.measured,
             boundExceeded: charged > upper,
             ...(measurement.errorKind === undefined
               ? {}

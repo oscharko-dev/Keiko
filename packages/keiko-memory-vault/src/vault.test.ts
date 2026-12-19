@@ -1886,6 +1886,41 @@ describe("replaceAllEmbeddings concurrent-write detection", () => {
     vector: Float32Array.from({ length: 8 }, (_, i) => (i + 1) / 8),
   };
 
+  // #4205 L1: the CLI stages a memory whose text the embedding egress rule withholds with a null
+  // input. It counts as staged for the drift checks and ends the swap without a vector.
+  it("leaves a memory staged with a null input without a vector", () => {
+    const v = openVault(freshDir());
+    const a = v.insertMemory(makeMemory({ id: "a" as MemoryId }));
+    const b = v.insertMemory(makeMemory({ id: "b" as MemoryId }));
+    v.upsertEmbedding(a.id, EMBEDDING);
+    v.upsertEmbedding(b.id, EMBEDDING);
+    const snapshot = v.snapshotEmbeddedMemoryIds();
+    v.replaceAllEmbeddings(
+      [
+        { memoryId: a.id, input: EMBEDDING },
+        { memoryId: b.id, input: null },
+      ],
+      snapshot,
+    );
+    expect(v.getEmbedding(a.id)).toBeDefined();
+    expect(v.getEmbedding(b.id)).toBeUndefined();
+    v.close();
+  });
+
+  it("still rejects an existing vector that was not staged at all", () => {
+    const v = openVault(freshDir());
+    const a = v.insertMemory(makeMemory({ id: "a" as MemoryId }));
+    const b = v.insertMemory(makeMemory({ id: "b" as MemoryId }));
+    v.upsertEmbedding(a.id, EMBEDDING);
+    v.upsertEmbedding(b.id, EMBEDDING);
+    const snapshot = v.snapshotEmbeddedMemoryIds();
+    expect(() => {
+      v.replaceAllEmbeddings([{ memoryId: a.id, input: EMBEDDING }], snapshot);
+    }).toThrow(MemoryStorageError);
+    expect(v.getEmbedding(b.id)).toBeDefined();
+    v.close();
+  });
+
   it("rejects when a concurrent INSERT lands between snapshot and swap", () => {
     const dir = freshDir();
     const v = openVault(dir);

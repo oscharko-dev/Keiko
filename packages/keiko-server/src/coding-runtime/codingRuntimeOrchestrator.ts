@@ -1,6 +1,6 @@
 import { REQUIRED_COUNT_FIELD, REQUIRED_OPAQUE_ID_FIELD } from "../activity-log-field-shapes.js";
 import { blockedWakeMayRetry, type ForkBoundary } from "./codingSessionContinuity.js";
-import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
+import { recordFreshHistoryReceipt, type CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 /** Server-owned, single-slot lifecycle coordinator for the Coding Workbench (issue #2256). */
 import { createHash, randomUUID } from "node:crypto";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
@@ -10,7 +10,7 @@ import type {
   CodingWorkbenchIssueBinding,
   CodingWorkbenchMcpAuthorizationStart,
   CodingWorkbenchMcpAuthorizationState,
-  CodingWorkbenchMcpServer,
+  CodingWorkbenchRuntimeMcpChannelPayload,
   CodingWorkbenchMode,
   CodingWorkbenchRuntimeOrigin,
   CodingWorkbenchRuntimeVersion,
@@ -175,10 +175,13 @@ import {
   launchRejectionDiagnosticReason,
   refusedLaunch,
 } from "./launchFailure.js";
-import type {
-  CodingRuntimeInitialContext,
-  CodingRuntimeTaskDispatchResult,
-  CodingRuntimeTaskOutcome,
+import {
+  presentCodingRuntimeInitialContext,
+  resolveCodingRuntimeInitialContext,
+  uncertainCodingRuntimeInitialContext,
+  type CodingRuntimeInitialContext,
+  type CodingRuntimeTaskDispatchResult,
+  type CodingRuntimeTaskOutcome,
 } from "./productionCodingRuntimeHost.js";
 import {
   admitCodingRuntimeIssue,
@@ -320,6 +323,7 @@ const CODING_RUNTIME_FAILURE_CODE_FIELD = {
     "runtime-supervisor-no-desktop",
     "runtime-supervisor-image-path",
     "runtime-supervisor-refused",
+    "runtime-path-lookup-denied",
   ],
 } as const;
 
@@ -956,6 +960,8 @@ export interface WorkspaceSelectionBlock {
    * still write to its workspace, so another Workbench must not move that workspace or checkout.
    */
   readonly undoWindowOpen?: true;
+  /** The window no longer accepts Undo but its owner may still commit a staged revert. */
+  readonly undoWindowClosing?: true;
 }
 
 /**
@@ -2680,6 +2686,8 @@ export class CodingRuntimeOrchestrator {
   private readonly operations: CodingRuntimeOperationCoordinator;
   // #3904 AC3: the succeeded run whose runtime is held so its newest turn can still be undone.
   private readonly undoWindow: CodingRuntimeUndoWindow;
+  // The held runtime must keep its exact actor through terminal publication and opening Undo.
+  private undoSettlementRunId: string | undefined;
   private readonly projection: CodingRuntimeOrchestratorState;
   private readonly now: () => Date;
   private readonly newRunId: () => string;
@@ -2987,11 +2995,16 @@ export class CodingRuntimeOrchestrator {
   }
 
   /** Ends the current actor's Undo window before its admission lane reserves a selection. */
-  prepareWorkspaceSelection(correlationId?: string): Promise<boolean> {
-    return this.serial(() => this.canSelectWorkspace(correlationId));
+  prepareWorkspaceSelection(correlationId?: string, readmit?: () => void): Promise<boolean> {
+    return this.serial(() => this.canSelectWorkspace(correlationId, readmit));
   }
 
-  private async canSelectWorkspace(correlationId: string | undefined): Promise<boolean> {
+  private async canSelectWorkspace(
+    correlationId: string | undefined,
+    readmit: (() => void) | undefined,
+  ): Promise<boolean> {
+    // Revocation while queued must also fence the Undo transition, before it can apply.
+    readmit?.();
     await this.closeUndoWindow("workspace-selected");
     return !this.workspaceSelectionRefused(correlationId);
   }
@@ -3007,9 +3020,12 @@ export class CodingRuntimeOrchestrator {
    * begin on the old workspace while activation, the pointer change or a clear is still under way
    * (parallel Workbenches, 2026-12-12). The release is idempotent; callers run it in `finally`.
    */
-  admitWorkspaceSelection(correlationId?: string): Promise<(() => void) | undefined> {
+  admitWorkspaceSelection(
+    correlationId?: string,
+    readmit?: () => void,
+  ): Promise<(() => void) | undefined> {
     return this.serial(async () => {
-      if (!(await this.canSelectWorkspace(correlationId))) return undefined;
+      if (!(await this.canSelectWorkspace(correlationId, readmit))) return undefined;
       this.selectionReservations += 1;
       let released = false;
       return (): void => {
@@ -3212,12 +3228,15 @@ export class CodingRuntimeOrchestrator {
       if (current.recoveryAcknowledgedAt === undefined)
         return { cause: "recovery-unacknowledged", runId: current.runId };
     }
+    const undoRunId = this.undoWindow.heldRunId();
+    if (undoRunId !== undefined)
+      return { cause: "runtime-slot-held", runId: undoRunId, undoWindowOpen: true };
+    const closingUndoRunId = this.undoSettlementRunId ?? this.undoWindow.endingRunId();
+    if (closingUndoRunId !== undefined)
+      return { cause: "runtime-slot-held", runId: closingUndoRunId, undoWindowClosing: true };
     const health = this.deps.manager.health();
     if (health.status === "stopped") return undefined;
-    const runId = health.activeRunId;
-    return this.undoWindow.heldRunId() === runId
-      ? { cause: "runtime-slot-held", runId, undoWindowOpen: true }
-      : { cause: "runtime-slot-held", runId };
+    return { cause: "runtime-slot-held", runId: health.activeRunId };
   }
   snapshot(): PublicSnapshot {
     const active = this.current();
@@ -3322,7 +3341,7 @@ export class CodingRuntimeOrchestrator {
   listMcpServers(
     runId: string,
     correlationId?: string,
-  ): Promise<readonly CodingWorkbenchMcpServer[] | undefined> {
+  ): Promise<CodingWorkbenchRuntimeMcpChannelPayload["servers"]> {
     return this.operations.listMcpServers(runId, correlationId);
   }
 
@@ -3380,8 +3399,13 @@ export class CodingRuntimeOrchestrator {
    * stop, and only a running run may be paused. A paused run still accepts inline answer/reject and
    * stop; it never accepts a widening mode change. Resume returns a paused run to running.
    */
-  pause(runId: string, input: unknown): Promise<CodingRuntimeOrchestratorResult> {
-    return this.serialValue(() => {
+  pause(
+    runId: string,
+    input: unknown,
+    authority?: CodingRuntimeAdmissionAuthority,
+    abandoned?: AbortSignal,
+  ): Promise<CodingRuntimeOrchestratorResult> {
+    return this.admitPauseControl(authority, abandoned, () => {
       const current = this.current();
       const parsed = parseCodingWorkbenchRuntimeStopRequest(input);
       if (!parsed.ok || !matchesPauseControl(current, runId, parsed.value.requestId, "running")) {
@@ -3402,8 +3426,30 @@ export class CodingRuntimeOrchestrator {
     if (this.deps.manager.pause(runId).ok) this.transition(current, "paused");
   }
 
-  resume(runId: string, input: unknown): Promise<CodingRuntimeOrchestratorResult> {
-    return this.serial(() => this.resumeCurrent(runId, input));
+  resume(
+    runId: string,
+    input: unknown,
+    authority?: CodingRuntimeAdmissionAuthority,
+    abandoned?: AbortSignal,
+  ): Promise<CodingRuntimeOrchestratorResult> {
+    return this.admitPauseControl(authority, abandoned, () => this.resumeCurrent(runId, input));
+  }
+
+  private admitPauseControl(
+    authority: CodingRuntimeAdmissionAuthority | undefined,
+    abandoned: AbortSignal | undefined,
+    apply: () => CodingRuntimeOrchestratorResult | Promise<CodingRuntimeOrchestratorResult>,
+  ): Promise<CodingRuntimeOrchestratorResult> {
+    return this.serial(async () => {
+      if (abandoned?.aborted === true || authority?.isCurrent() === false) {
+        return {
+          ok: false,
+          failureCode: "authority-resolution-failed",
+          controlAdmissionLost: true,
+        };
+      }
+      return apply();
+    });
   }
 
   private async resumeCurrent(
@@ -4593,10 +4639,18 @@ export class CodingRuntimeOrchestrator {
     if (verificationFailure !== undefined)
       this.recordVerificationNotEvidenced(runId, verificationFailure.gap);
     const ended = await this.endForSettlement(runId, truthfulOutcome);
-    const live = this.current();
-    if (live?.runId === runId)
-      this.settleStoppedTask(live, truthfulOutcome, ended.stopped, cause, verificationFailure);
-    if (ended.held) await this.openOrReleaseUndoWindow(runId);
+    if (ended.held) this.undoSettlementRunId = runId;
+    try {
+      const live = this.current();
+      if (live?.runId === runId)
+        this.settleStoppedTask(live, truthfulOutcome, ended.stopped, cause, verificationFailure);
+      if (ended.held) await this.openOrReleaseUndoWindow(runId);
+    } finally {
+      if (ended.held) {
+        this.undoSettlementRunId = undefined;
+        this.retireSettledController(runId);
+      }
+    }
   }
 
   /**
@@ -6488,11 +6542,15 @@ export class CodingRuntimeOrchestrator {
       isRunWorkspace: (): boolean => this.isRunWorkspace(runId, active),
     });
     if (memoryContext === undefined) {
-      return composeCodingRuntimeInitialContext([repositoryInstructions, ...otherParts]);
+      return this.withFreshHistoryReceipt(
+        runId,
+        history,
+        composeCodingRuntimeInitialContext([repositoryInstructions, ...otherParts]),
+      );
     }
     // Both native adapters can await readiness again. Decide at their prompt send boundary.
     const projectMemory = this.projectMemoryForNativePrompt(runId, memoryContext);
-    return {
+    return this.withFreshHistoryReceipt(runId, history, {
       resolve: (): string | undefined =>
         composeCodingRuntimeInitialContext([
           repositoryInstructions,
@@ -6502,7 +6560,48 @@ export class CodingRuntimeOrchestrator {
         ]),
       presented: projectMemory.accepted,
       uncertain: projectMemory.uncertain,
+    });
+  }
+
+  private withFreshHistoryReceipt(
+    runId: string,
+    history: string | undefined,
+    context: CodingRuntimeInitialContext | undefined,
+  ): CodingRuntimeInitialContext | undefined {
+    if (
+      history === undefined ||
+      history.length === 0 ||
+      this.deps.snapshots.freshSessionReason?.(runId) === undefined
+    ) {
+      return context;
+    }
+    let sentWithHistory = false;
+    return {
+      resolve(): string | undefined {
+        const text = resolveCodingRuntimeInitialContext(context);
+        sentWithHistory = text !== undefined;
+        return text;
+      },
+      presented: (): void => {
+        if (sentWithHistory) this.recordFreshHistoryReceipt(runId);
+        sentWithHistory = false;
+        presentCodingRuntimeInitialContext(context);
+      },
+      uncertain(): void {
+        sentWithHistory = false;
+        uncertainCodingRuntimeInitialContext(context);
+      },
     };
+  }
+
+  private recordFreshHistoryReceipt(runId: string): void {
+    try {
+      if (this.deps.snapshots.recordFreshSessionHistory?.(runId) === true)
+        recordFreshHistoryReceipt(this.deps.activityLog, runId);
+    } catch (error) {
+      // The runtime has already accepted the prompt. Leave the UI conservative if the write failed.
+      recordFreshHistoryReceipt(this.deps.activityLog, runId, error);
+    }
   }
 
   private historyInitialContext(runId: string): string | undefined {
@@ -7323,7 +7422,9 @@ export class CodingRuntimeOrchestrator {
     if (
       this.settledRunId !== runId ||
       this.startup?.runId === runId ||
+      this.undoSettlementRunId === runId ||
       this.undoWindow.heldRunId() === runId ||
+      this.undoWindow.endingRunId() === runId ||
       this.description?.jobs.hasLiveDispatch(runId) === true
     )
       return;
@@ -7362,7 +7463,14 @@ export class CodingRuntimeOrchestrator {
   ): PublicSnapshot {
     if (runId === undefined) return snapshot;
     const freshSessionReason = this.deps.snapshots.freshSessionReason?.(runId);
-    return freshSessionReason === undefined ? snapshot : { ...snapshot, freshSessionReason };
+    if (freshSessionReason === undefined) return snapshot;
+    return {
+      ...snapshot,
+      freshSessionReason,
+      ...(this.deps.snapshots.freshSessionHistoryDispatched?.(runId) === true
+        ? { freshSessionHistoryDispatched: true }
+        : {}),
+    };
   }
 
   private reconcileDescriptionProposal(

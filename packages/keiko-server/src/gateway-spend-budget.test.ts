@@ -152,6 +152,24 @@ afterEach(() => {
 });
 
 describe("shared persistent model spend admission", () => {
+  it("refunds an unused reservation without recording invented provider usage", () => {
+    const spend = budget();
+    const unused = spend.reserve(capability, request, "not-dispatched");
+
+    unused.settle(undefined, false);
+    unused.settle(undefined);
+
+    expect(events.at(-1)).toMatchObject({
+      op: "gateway.spend.settled",
+      correlationId: "not-dispatched",
+      extra: { chargedNanoUsd: 0, measured: false, boundExceeded: false },
+    });
+    spend.reserve(capability, request, "dispatched-without-usage").settle(undefined);
+    expect(() => spend.reserve(capability, request, "still-charged")).toThrow(
+      "spend-budget-exceeded",
+    );
+  });
+
   // #4068: the lazily opened ledger was never closed, so on Windows its SQLite file kept the state
   // directory from being removed after the server's dependencies were disposed.
   it("closes its ledger on demand, releases the file, and reopens it with its charges", () => {
@@ -353,6 +371,27 @@ describe("shared persistent model spend admission", () => {
     expect(JSON.stringify(events)).not.toContain(directory);
   });
 
+  it.each([
+    { measured: true, usage: { ...response.usage, promptTokens: 100, completionTokens: 0 } },
+    { measured: false, usage: undefined },
+  ])("records measured $measured when the charge equals the reservation", ({ measured, usage }) => {
+    const embedding: ModelCapability = { ...capability, kind: "embedding", maxOutputTokens: 0 };
+    const hold = budget().reserve(embedding, { ...request, maxOutputTokens: 0 }, "embedding-bound");
+    hold.settle(usage);
+
+    const settlement = events.find((event) => event.op === "gateway.spend.settled");
+    const persisted = expectActivityLogProof(
+      "gateway.spend.settled.line",
+      formatActivityLogProofLine(settlement ?? {}),
+    );
+    expect(persisted).toMatchObject({
+      correlationId: "embedding-bound",
+      chargedNanoUsd: 100_000_000_000,
+      boundExceeded: false,
+      measured,
+    });
+  });
+
   it("settles measured usage once and lets other model sources use the same remaining budget", () => {
     const hold = budget().reserve(capability, request, "workbench");
     hold.settle(response.usage);
@@ -364,6 +403,65 @@ describe("shared persistent model spend admission", () => {
     expect(JSON.stringify(events)).not.toContain("private");
     expect(JSON.stringify(events)).not.toContain(directory);
   });
+
+  it.each([
+    {
+      name: "cache input reported in a separate total",
+      usage: { promptTokens: 5, totalPromptTokens: 45 },
+      charge: 55_000_000_000,
+      measured: true,
+    },
+    {
+      name: "cached input already included in the prompt count",
+      usage: { promptTokens: 45 },
+      charge: 55_000_000_000,
+      measured: true,
+    },
+    {
+      name: "ambiguous cache input",
+      usage: { promptTokens: 5, promptCacheLayoutAmbiguous: true as const },
+      charge: 120_000_000_000,
+      measured: false,
+    },
+  ])("settles $name at the configured upper input rate", ({ usage, charge, measured }) => {
+    const shared = budget();
+    const held = shared.reserve(capability, request, "cache-inclusive");
+    held.settle({ ...response.usage, ...usage });
+
+    expect(events.find((event) => event.op === "gateway.spend.settled")?.extra).toMatchObject({
+      chargedNanoUsd: charge,
+      measured,
+    });
+    expect(() => shared.reserve(capability, request, "after-cache-settlement")).toThrow(
+      "spend-budget-exceeded",
+    );
+  });
+
+  it.each([{ prompt_tokens: 10 }, { completion_tokens: 7 }])(
+    "retains the reservation for a successful reply reporting only %j",
+    async (usage) => {
+      const shared = budget();
+      const gateway = new Gateway(config, {
+        spendBudget: shared,
+        fetchImpl: (): Promise<Response> =>
+          Promise.resolve(
+            Response.json({
+              choices: [{ message: { content: "Provider answer" }, finish_reason: "stop" }],
+              usage,
+            }),
+          ),
+      });
+
+      await expect(gateway.chat(request)).resolves.toMatchObject({ content: "Provider answer" });
+      expect(events.find((event) => event.op === "gateway.spend.settled")?.extra).toMatchObject({
+        chargedNanoUsd: 120_000_000_000,
+        measured: false,
+      });
+      expect(() => shared.reserve(capability, request, "after-incomplete-usage")).toThrow(
+        "spend-budget-exceeded",
+      );
+    },
+  );
 
   it("records a violated provider cost bound and closes the ledger against further calls", () => {
     const hold = budget().reserve(capability, request, "bounded");

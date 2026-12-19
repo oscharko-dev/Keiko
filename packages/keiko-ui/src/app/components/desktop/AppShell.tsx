@@ -17,7 +17,15 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 
 import dynamic, { type DynamicOptionsLoadingProps } from "next/dynamic";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode, SyntheticEvent } from "react";
 // Installs the browser transport for reportClientDiagnostic at module scope, so a diagnostic
 // raised during hydration or an early boot crash is delivered rather than only buffered.
@@ -1852,6 +1860,11 @@ export function buildAppShellCommands(
   ];
 }
 
+/** MemoriaViva is offered only while memory is in force: the interface never switches it on. */
+export function withoutMemoria(commands: readonly Command[]): readonly Command[] {
+  return commands.filter((command) => command.id !== "open-memoria");
+}
+
 export function openModelSettingsPanel(api: WorkspaceApi): void {
   // add is the existing singleton-aware open/focus operation and records window lifecycle evidence.
   api.add("settings", { initialTab: "models" });
@@ -1880,9 +1893,16 @@ export function focusedModalOpener(): HTMLElement | null {
     : null;
 }
 
+// The memory switch is read after the first page; MemoriaViva stays hidden until it reports.
+const MemoryAllowedProbe = dynamic(
+  () => import("./MemoryAllowedProbe").then((mod) => mod.MemoryAllowedProbe),
+  { ssr: false },
+);
+
 function AppShellInner(): ReactNode {
   const t = useTranslate();
   const { theme, toggle: toggleTheme } = useTheme();
+  const [memoryAllowed, setMemoryAllowed] = useState(false);
   const session = useChatSession({ autoCreate: false });
   const currentChatSessionRef = useRef(session);
   currentChatSessionRef.current = session;
@@ -1947,11 +1967,13 @@ function AppShellInner(): ReactNode {
   // pointer is global, so a switch may target any of them); the project path only triggers the
   // re-read. Best-effort: a server without the binding routes degrades to an empty inventory and
   // an unbound state (the switcher then shows "no active workspace").
-  const refreshActiveWorkspace = activeWorkspace.refresh;
+  const refreshActiveWorkspace = useEffectEvent((): void => {
+    void activeWorkspace.refresh();
+  });
   const activeProjectPath = session.activeProject?.path;
   useEffect(() => {
-    void refreshActiveWorkspace();
-  }, [refreshActiveWorkspace, activeProjectPath]);
+    refreshActiveWorkspace();
+  }, [activeProjectPath]);
   // Release 0.2.0 — user-visible feedback when a connect gesture is rejected because the
   // per-chat source limit is reached. Cleared on the next accepted bind and auto-dismissed.
   const [sourceConnectionNotice, setSourceConnectionNotice] = useState<string | null>(null);
@@ -3330,10 +3352,10 @@ function AppShellInner(): ReactNode {
     };
   }, []);
 
-  const commands = useMemo(
-    () => buildAppShellCommands(ws.api, onTool, pick, theme, toggleTheme, undoStack, t),
-    [ws.api, onTool, pick, t, theme, toggleTheme, undoStack],
-  );
+  const commands = useMemo(() => {
+    const all = buildAppShellCommands(ws.api, onTool, pick, theme, toggleTheme, undoStack, t);
+    return memoryAllowed ? all : withoutMemoria(all);
+  }, [ws.api, onTool, pick, t, theme, toggleTheme, undoStack, memoryAllowed]);
   const activeEditorHost =
     active?.type === "editor" && active.id.length > 0 ? (editorHosts.get(active.id) ?? null) : null;
   const configuredModelsAvailable = session.configuredModelsAvailable ?? session.models.length > 0;
@@ -3392,8 +3414,10 @@ function AppShellInner(): ReactNode {
                         onCascade={ws.api.cascade}
                       />
                       <div className="mid">
+                        <MemoryAllowedProbe onChange={setMemoryAllowed} />
                         {needsGatewaySetup ? null : (
                           <LeftRail
+                            memoryAllowed={memoryAllowed}
                             openTools={openTools}
                             onTool={onTool}
                             onNewChat={onNewChat}

@@ -448,6 +448,7 @@ describe("folder.files: bounded results", () => {
       filesScanned: 12,
       truncated: false,
       unavailableHits: 0,
+      unreadableDocuments: 0,
       durationMs: 1,
       resultBytes: 8_000,
     });

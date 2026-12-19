@@ -368,8 +368,10 @@
             A row reads left to right: state icon, the tool's name in words, its subject in mono
             (the file, pattern, address or agent and task the model passed), then a right-hand
             column with counts, duration or state, and the disclosure chevron. The subject yields to
-            an ellipsis before the name does; the full value is its tooltip. An unknown tool (an MCP
-            server's, a newer runtime's) reads "Tool" and keeps its raw id in the tooltip.
+            an ellipsis before the name does. Keyboard focus wraps the displayed subject in the row,
+            and the same value is its tooltip. Workspace-relative paths keep every segment. An
+            unknown tool (an MCP server's, a newer runtime's) reads "Tool" and keeps its raw id in
+            the tooltip.
           </p>
         </div>
         <div class="wb-run">
@@ -474,12 +476,16 @@
           <p>
             An edit, write or patch is the result a developer reviews, so its row stays in view with
             the file and <span class="wb-add">+added</span>
-            <span class="wb-del">-removed</span> line counts. Opened, it shows the diff in the
-            Changes panel's own diff view (same gutter, colours and syntax highlighting). Counts and
-            the diff view appear only when the stream carries the whole diff; a diff with hidden
-            lines stays text. The +/- counts are counted by the server on the whole diff the runtime
-            reported, so a long edit keeps exact counts even when its preview shows only the diff's
-            ends.
+            <span class="wb-del">-removed</span> line counts. Opening the row loads any retained
+            detail and mounts its body. A failure that needs attention opens by itself. A complete
+            inline diff uses the Changes panel's gutter, colours and syntax highlighting. A clipped
+            preview shows the beginning and end as text. The counts come from the whole diff the
+            runtime reported.
+          </p>
+          <p>
+            Each diff page has one Tab stop for line references. Up and Down move between changed
+            lines, Home and End reach the first and last, and Enter adds the focused line reference.
+            Tab leaves the line controls for the next control.
           </p>
         </div>
         <div class="wb-run">
@@ -602,13 +608,42 @@
           list as a quiet caption; it informs and never turns red for a slow gateway.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          A restored workspace can stay available for reading while Coding holds it. The status
+          names startup, Undo, another Coding operation, or pending recovery. Check again reads the
+          binding after a temporary hold. A pending recovery points to Acknowledge recovery on the
+          matching run, or opens Coding History when that run is elsewhere. Start and Retry wait for
+          the binding to be verified again. A deliberate repository, branch or location choice goes
+          through the workspace guard while a hold is shown.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          Retry names the mode it requests and shows the previous run's retained connector choices,
+          including Jira administration. Start a new task to choose other access. If Keiko cannot
+          read the previous run's settings, acknowledge recovery first. Until then, the current
+          draft and its attachments stay in the composer.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          A Chat handoff that would exceed the task limit leaves the full handoff pending and keeps
+          the person's draft. The quiet status offers Review Chat handoff with an editable copy and
+          the available space. The person can shorten either text, add the chosen text to their
+          draft, or dismiss the handoff. The handoff is saved in the layout only after the paired
+          draft store confirms the exact slot and Chat response. A pending review returns to the
+          same Workbench after reload, including its saved edited excerpt. Closing the Workbench
+          waits for the private draft store to confirm the slot's current review is empty or
+          settled. The Workbench stays open while a handoff awaits review. The browser asks before
+          leaving while a new handoff awaits confirmation from the private draft store. When the
+          Chat answer cannot be read, the Workbench offers retry or dismissal. When a handoff waits
+          for the Workbench's run status, Retry status check rereads that Workbench only. Bringing
+          the card to the front also checks again. Adding keeps the task in the composer for
+          separate review and sending.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           A changed context is said the same calm way. When a follow-up cannot continue its task's
-          runtime session (the previous session was not kept, the runtime, model or workspace
-          changed, or the session could not be reopened) and when a forgotten memory leaves a run,
-          one shared run-context notice above the composer names why and what stays: "This run
-          started a fresh session because … It continues from the task's history, and every change
-          in the workspace stays." It is a status with an info icon on the secondary surface, in
-          body-small type that grows with the reader's font, never an alert: nothing failed.
+          runtime session, a short reason beside the composer opens the full explanation at the run
+          boundary in the scrollable transcript. The explanation names the reason, says whether the
+          runtime acknowledged receiving a history excerpt, and confirms that the workspace changes
+          stay. Before that acknowledgment it directs the reader to Coding History. The visible
+          explanation uses an info icon and body-small text on the secondary surface. A single
+          standing status outside the scrollable activity log announces the explanation.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           The "Memories used" disclosure lists each memory's excerpt in body-small type with normal
@@ -668,7 +703,17 @@
             The Connectors menu enables server switches once the runtime reports its selection
             policy. When the runtime requires explicit selection, every switch starts off. Switching
             all servers on keeps those exact names for Start. A server added later stays off until
-            the person selects it.
+            the person selects it. A runtime without configured MCP support offers no server
+            switches. The menu says “This runtime cannot use configured MCP servers.” Each server
+            switch follows its Settings eligibility for this runtime. Ineligible servers show the
+            Settings change needed. A server already picked stays visible and can be removed. New
+            picks wait for the current Settings read. A failed read offers Load again.
+          </p>
+          <p>
+            Chat and Coding Workbench keep the last Jira rows visible while the list reloads. A
+            successful read that shows a ready Pod enables switching it on. After a read fails, Load
+            again retries the list. An existing Jira Pod pick or administration grant stays visible
+            and can still be switched off throughout.
           </p>
         </div>
       </section>

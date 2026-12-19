@@ -1,5 +1,5 @@
 // #4206: a routine private fact is in use at once, in every mode, with nobody asked to approve it.
-// Hard denials stay first, confidential content and personal identifiers are refused, an explicit
+// Hard denials stay first, the secret floor's personal identifiers are refused, an explicit
 // operator restriction refuses routine facts, and every decision reaches the Journal and
 // the Activity Log body-free. Real vault, real evidence ledger, scripted model.
 
@@ -37,6 +37,7 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
+import { withMemoryAllowed } from "./test-support/memory-on-store.js";
 
 const MODES: readonly CodingWorkbenchMode[] = [
   "governed-assist",
@@ -106,7 +107,7 @@ function fixture(sentence: string, overrides: Partial<UiHandlerDeps> = {}): Fixt
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: () => proposing(sentence),
-    store: createInMemoryUiStore(),
+    store: withMemoryAllowed(createInMemoryUiStore()),
     memoryVault: vault,
     // An operator ceiling of Full access lets each requested mode take effect, so every mode below
     // is the mode the learner actually ran in rather than a clamp to Ask for approval.
@@ -266,17 +267,13 @@ describe("the refusal evidence filter (#4526)", () => {
 });
 
 describe("refusals are mode-independent and visible (#4206)", () => {
+  // Owner decisions 33 and 34 (#4205, 2026-12-17): email addresses, marker words and the built-in
+  // third-party and health phrase categories are no memory filter any more; the secret floor's
+  // identifiers stay refused.
   const refusals = [
-    [
-      "confidential content",
-      "I am reachable at m1.fixture@example.com.",
-      "sensitive-memory-requires-approval",
-    ],
     ["an IBAN", "I pay from DE89 3704 0044 0532 0130 00.", "personal-identifier"],
     ["a phone number", "I am reachable on +49 30 1234 5678.", "personal-identifier"],
     ["a customer number", "I am customer Kundennummer 4711-0815.", "personal-identifier"],
-    ["a customer name", "My customer prefers fixture tables.", "denied-category"],
-    ["a protected topic", "I take my fixture medication every day.", "denied-category"],
   ] as const;
 
   it.each(refusals)(

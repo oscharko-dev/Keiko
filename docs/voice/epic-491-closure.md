@@ -92,7 +92,7 @@ limitation at closure and remains subject to current audit and deployment eviden
 
 - Opt-in positive egress allowlist derived from configured providers, enforced at the `gatewayFetch` boundary, without breaking private endpoints.
 - Transitive lockfile scan for denied media packages, complementing the manifest scan.
-- Add `feat/keiko-voice-digital-twin` to `dependency-review.yml` for per-PR symmetry.
+- Add `feat/keiko-voice-digital-twin` to `dependency-review.yml` for per-PR symmetry. Obsolete since #4807: the branch no longer exists.
 - TURN / relay-only ICE and server-side WebRTC for controlled networks that require it (a new dependency + architecture decision, out of scope for this epic).
 
 ## Sign-Off

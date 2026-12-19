@@ -2,6 +2,7 @@ import type {
   ChatMessage,
   NormalizedResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/gateway";
+import { knownPromptTokenCount } from "@oscharko-dev/keiko-model-gateway/internal/prompt-calibration";
 
 /**
  * Recovery of a model turn that wrote a tool call as TEXT instead of calling the tool natively
@@ -391,7 +392,7 @@ function fenceOpener({ line, at }: Line): FenceOpener | undefined {
   const run = fenceRun(line);
   if (run === undefined) return undefined;
   if (run.marker === "`" && run.rest.includes("`")) return undefined;
-  const label = asciiLower(/^[A-Za-z_]*/u.exec(run.rest.trim())?.[0] ?? "");
+  const label = asciiLower(/^\S+/u.exec(run.rest.trimStart())?.[0] ?? "");
   const { marker, width } = run;
   return { start: at, bodyStart: at + line.length + 1, marker, width, label };
 }
@@ -566,13 +567,17 @@ const TOOL_FENCE_LABELS: ReadonlySet<string> = new Set([
   "xml",
 ]);
 
+function isToolFence(fence: Pick<FenceOpener, "marker" | "label">): boolean {
+  return fence.marker === "`" && TOOL_FENCE_LABELS.has(fence.label);
+}
+
 // The fence that is the whole answer, blank lines around it aside.
 function soleToolFence(text: string, blocks: readonly FencedBlock[]): FencedBlock | undefined {
   const [only] = blocks;
-  if (blocks.length !== 1 || only?.marker !== "`") return undefined;
+  if (blocks.length !== 1 || only === undefined || !isToolFence(only)) return undefined;
   const whole =
     text.slice(0, only.start).trim().length === 0 && text.slice(only.end).trim().length === 0;
-  return whole && TOOL_FENCE_LABELS.has(only.label) ? only : undefined;
+  return whole ? only : undefined;
 }
 
 function jsonCallSpans(text: string, names: ReadonlySet<string>, layout: CodeLayout): Span[] {
@@ -782,17 +787,32 @@ export interface DiscardedAttempts {
   attemptCount: number;
   promptTokens: number;
   completionTokens: number;
+  unknownPromptCount?: number;
+}
+
+export function addDiscardedUsage(
+  tally: DiscardedAttempts,
+  usage: NormalizedResponse["discardedAttemptUsage"],
+): void {
+  if (usage === undefined) return;
+  tally.attemptCount += usage.attemptCount;
+  tally.promptTokens += usage.promptTokens;
+  tally.completionTokens += usage.completionTokens;
+  if (usage.unknownPromptCount !== undefined)
+    tally.unknownPromptCount = (tally.unknownPromptCount ?? 0) + usage.unknownPromptCount;
 }
 
 export function foldDiscardedAttempt(
   tally: DiscardedAttempts,
   response: Pick<NormalizedResponse, "usage" | "discardedAttemptUsage">,
 ): void {
-  // A discarded response may itself carry the attempts a shared-gateway repair already discarded.
-  const nested = response.discardedAttemptUsage;
-  tally.attemptCount += 1 + (nested?.attemptCount ?? 0);
-  tally.promptTokens += response.usage.promptTokens + (nested?.promptTokens ?? 0);
-  tally.completionTokens += response.usage.completionTokens + (nested?.completionTokens ?? 0);
+  const promptTokens = knownPromptTokenCount(response.usage);
+  tally.attemptCount += 1;
+  tally.promptTokens += promptTokens ?? 0;
+  tally.completionTokens += response.usage.completionTokens;
+  if (promptTokens === undefined) tally.unknownPromptCount = (tally.unknownPromptCount ?? 0) + 1;
+  // The shared gateway can also discard attempts while repairing this answer.
+  addDiscardedUsage(tally, response.discardedAttemptUsage);
 }
 
 /** The answer with the usage of the attempts the recovery discarded counted beside its own. */
@@ -801,15 +821,9 @@ export function withDiscardedAttempts(
   tally: DiscardedAttempts,
 ): NormalizedResponse {
   if (tally.attemptCount === 0) return response;
-  const earlier = response.discardedAttemptUsage;
-  return {
-    ...response,
-    discardedAttemptUsage: {
-      attemptCount: tally.attemptCount + (earlier?.attemptCount ?? 0),
-      promptTokens: tally.promptTokens + (earlier?.promptTokens ?? 0),
-      completionTokens: tally.completionTokens + (earlier?.completionTokens ?? 0),
-    },
-  };
+  const usage = { ...tally };
+  addDiscardedUsage(usage, response.discardedAttemptUsage);
+  return { ...response, discardedAttemptUsage: usage };
 }
 
 // The first line of an answer is held up to this long, unforwarded, to see whether a tool call follows it.
@@ -821,12 +835,33 @@ const PREFACE_WINDOW_MAX_CHARS = PREFACE_LINE_MAX_CHARS + 64;
 const CONTENT_LOOKAHEAD_MAX_CHARS = 160;
 const TOOL_CALL_KEY = /"(?:name|tool|tool_name|function|function_name|arguments|parameters)"\s*:/u;
 
+interface LeadingSample {
+  readonly opener: FenceOpener;
+  prefix: string;
+  partialLine: string;
+}
+
+/** Index just past the closing line, scanning each partial line only when it completes. */
+function closeSampleAt(sample: LeadingSample, token: string): number | undefined {
+  let start = 0;
+  for (let end = token.indexOf("\n"); end !== -1; end = token.indexOf("\n", start)) {
+    const line = sample.partialLine + token.slice(start, end);
+    sample.partialLine = "";
+    start = end + 1;
+    if (closesFence(line, sample.opener)) return start;
+  }
+  sample.partialLine += token.slice(start);
+  return undefined;
+}
+
 /**
  * Holds back a live answer that may turn out to be a tool call written as text. A detected call must
  * be essentially the whole answer (`MIN_MARKUP_SHARE`), and a turn whose prose already reached the
  * runtime is never retried (`retry-skipped`, it fails instead), so an answer is held while nothing but whitespace has
- * been forwarded. It is held from its first non-whitespace text when that is a code fence, a `{` or
- * `[`, or a `<` naming an advertised tool, a wrapper tag or `function=`. Local models also write a
+ * been forwarded. It is held from its first non-whitespace text when that is a tool fence, a `{`
+ * or `[`, or a `<` naming an advertised tool, a wrapper tag or `function=`. A leading sample streams
+ * through its closing line. What follows stays held so a textual call after it can still be
+ * corrected. Local models also write a
  * short preface first ("Ok." and then the call), so any other first line of at most
  * `PREFACE_LINE_MAX_CHARS` characters is held unforwarded too: when markup begins at the next line
  * start the whole attempt is held and a retry can discard it; otherwise the window is released at
@@ -837,10 +872,11 @@ const TOOL_CALL_KEY = /"(?:name|tool|tool_name|function|function_name|arguments|
 export class LiveTextHold {
   private held = "";
   // The start of an answer whose first characters do not yet decide: a `<` whose tag name is still
-  // arriving, or one or two backticks of a possible code fence.
+  // arriving, or the opening line of a possible code fence.
   private carry = "";
   // The first line of an answer and what follows it, unforwarded, while the window decides.
   private preface = "";
+  private sample: LeadingSample | undefined;
   private holding = false;
   private released = false;
   // Whether text other than whitespace was forwarded: from then on nothing is held.
@@ -858,7 +894,12 @@ export class LiveTextHold {
   push(token: string): string {
     if (!this.enabled || this.released || this.prose) return token;
     if (this.holding) return this.hold(token);
+    if (this.sample !== undefined) return this.streamSample(this.sample, token);
     if (this.preface !== "") return this.decidePreface(this.preface + token);
+    return this.classifyLeadingDelta(token);
+  }
+
+  private classifyLeadingDelta(token: string): string {
     const text = this.carry + token;
     this.carry = "";
     const start = text.search(/\S/u);
@@ -872,6 +913,7 @@ export class LiveTextHold {
       this.carry = text.slice(start);
       return text.slice(0, start);
     }
+    if (verdict === "sample") return this.beginSample(text, start);
     return this.decidePreface(text);
   }
 
@@ -886,12 +928,14 @@ export class LiveTextHold {
     }
     const next = text.slice(newline + 1).search(/\S/u);
     if (next === -1) return this.waitWithinWindow(text, PREFACE_WINDOW_MAX_CHARS);
-    const verdict = lineStartVerdict(text.slice(newline + 1 + next), this.names);
+    const opening = newline + 1 + next;
+    const verdict = lineStartVerdict(text.slice(opening), this.names);
     if (verdict === "markup") {
       this.preface = "";
       this.holding = true;
       return this.hold(text);
     }
+    if (verdict === "sample") return this.beginSample(text, opening);
     return verdict === "pending"
       ? this.waitWithinWindow(text, PREFACE_WINDOW_MAX_CHARS + CONTENT_LOOKAHEAD_MAX_CHARS + 64)
       : this.settleAsProse(text);
@@ -912,14 +956,44 @@ export class LiveTextHold {
     return text;
   }
 
+  private beginSample(text: string, start: number): string {
+    const end = text.indexOf("\n", start);
+    const opener = fenceOpener({ line: text.slice(start, end), at: start });
+    if (opener === undefined) return this.settleAsProse(text);
+    const prefix = text.slice(0, opener.bodyStart);
+    const sample: LeadingSample = { opener, prefix, partialLine: "" };
+    this.preface = "";
+    this.sample = sample;
+    return prefix + this.streamSample(sample, text.slice(opener.bodyStart));
+  }
+
+  private streamSample(sample: LeadingSample, token: string): string {
+    if (sample.prefix.length + token.length > TEXTUAL_TOOL_CALL_HOLD_LIMIT_CHARS) {
+      this.sample = undefined;
+      return this.settleAsProse(token);
+    }
+    const close = closeSampleAt(sample, token);
+    const visible = token.slice(0, close);
+    sample.prefix += visible;
+    if (close === undefined) return visible;
+    this.holding = true;
+    return visible + this.hold(token.slice(close));
+  }
+
   private hold(token: string): string {
     this.held += token;
-    if (this.held.length <= TEXTUAL_TOOL_CALL_HOLD_LIMIT_CHARS) return "";
+    if (this.held.length + (this.sample?.prefix.length ?? 0) <= TEXTUAL_TOOL_CALL_HOLD_LIMIT_CHARS)
+      return "";
     return this.release();
   }
 
   get isHolding(): boolean {
     return this.holding;
+  }
+
+  /** The only already-sent prefix that a corrective attempt can safely preserve. */
+  get completedSamplePrefix(): string | undefined {
+    return this.holding ? this.sample?.prefix : undefined;
   }
 
   /** Stops holding and returns what was held; every later delta passes through. */
@@ -928,6 +1002,7 @@ export class LiveTextHold {
     this.held = "";
     this.carry = "";
     this.preface = "";
+    this.sample = undefined;
     this.holding = false;
     this.released = true;
     return text;
@@ -938,6 +1013,7 @@ export class LiveTextHold {
     this.held = "";
     this.carry = "";
     this.preface = "";
+    this.sample = undefined;
     this.holding = false;
     this.released = false;
     this.prose = false;
@@ -945,7 +1021,7 @@ export class LiveTextHold {
   }
 }
 
-type AnswerStart = "markup" | "text" | "pending";
+type AnswerStart = "markup" | "sample" | "text" | "pending";
 
 // What follows a code fence's opening line, or undefined while that line is not finished.
 function afterFenceLine(text: string): string | undefined {
@@ -1005,13 +1081,22 @@ function endsTagName(candidate: string, next: string, plausible: boolean): boole
   return plausible && candidate !== "" && /[\s>/]/u.test(next);
 }
 
-// What the first non-whitespace text of an answer says: a code fence, `{` or `[` or a tool-named
-// tag begins markup; a possible fence or tag that is not complete yet is undecided.
+function classifyFenceStart(text: string): AnswerStart {
+  const end = text.indexOf("\n");
+  // An incomplete opening line past the lookahead uses the existing bounded markup hold.
+  if (end === -1) return text.length > PREFACE_WINDOW_MAX_CHARS ? "markup" : "pending";
+  const opener = fenceOpener({ line: text.slice(0, end), at: 0 });
+  if (opener === undefined) return "text";
+  return isToolFence(opener) ? "markup" : "sample";
+}
+
+// What the first non-whitespace text of an answer says: a tool fence, `{`, `[` or a tool-named
+// tag begins markup; a sample fence streams when its opening line is complete.
 function classifyAnswerStart(text: string, names: readonly string[]): AnswerStart {
   const first = text.charAt(0);
   if (first === "<") return classifyTagStart(text.slice(1), names);
   if (first === "{" || first === "[") return "markup";
-  if (first !== "`") return "text";
-  if (text.startsWith("```")) return "markup";
-  return /^`{1,2}$/u.test(text) ? "pending" : "text";
+  if (first !== "`" && first !== "~") return "text";
+  if (text.startsWith(first.repeat(3))) return classifyFenceStart(text);
+  return text === first || text === first.repeat(2) ? "pending" : "text";
 }

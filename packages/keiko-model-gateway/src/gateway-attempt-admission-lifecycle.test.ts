@@ -116,11 +116,7 @@ describe("physical-attempt admission across real provider stream termination", (
     await proof.stream.read;
     cancellation.abort();
     await rejected;
-    expect(proof.settle).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ promptTokens: 0, completionTokens: 0 }),
-      true,
-      "unknown",
-    );
+    expect(proof.settle).toHaveBeenCalledExactlyOnceWith(undefined, true, "unknown");
     expect(proof.spendSettle).toHaveBeenCalledExactlyOnceWith(undefined);
     expect(proof.fetchImpl).toHaveBeenCalledOnce();
     expect(proof.stream.cancelled()).toBe(true);
@@ -162,11 +158,7 @@ describe("physical-attempt admission across real provider stream termination", (
     await iterator.next();
     cancellation.abort();
     await expect(iterator.next()).rejects.toMatchObject({ code: "GATEWAY_CANCELLED" });
-    expect(proof.settle).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ promptTokens: 0, completionTokens: 0 }),
-      true,
-      "unknown",
-    );
+    expect(proof.settle).toHaveBeenCalledExactlyOnceWith(undefined, true, "unknown");
     expect(proof.spendSettle).toHaveBeenCalledExactlyOnceWith(undefined);
     expect(proof.stream.cancelled()).toBe(true);
     expect(proof.gateway.circuitStatus(MODEL).consecutiveFailures).toBe(0);

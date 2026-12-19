@@ -96,17 +96,38 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.completedNotice":
     "This task is completed. Your next message reopens it and continues this conversation.",
   "codingWorkbench.runContext.freshSession.previous-session-not-kept":
-    "This run started a fresh session because the previous run's session was not kept. It continues from the task's history, and every change in the workspace stays.",
+    "This run started a fresh session because the previous run's session was not kept.",
+  "codingWorkbench.runContext.freshSession.wake-predecessor-fenced":
+    "This run started a fresh session because a scheduled continuation may already have started. Keiko keeps the previous session closed and will not replay the scheduled continuation automatically.",
   "codingWorkbench.runContext.freshSession.runtime-changed":
-    "This run started a fresh session because the coding runtime or model changed since the previous run. It continues from the task's history, and every change in the workspace stays.",
+    "This run started a fresh session because the coding runtime or model changed since the previous run.",
   "codingWorkbench.runContext.freshSession.workspace-changed":
-    "This run started a fresh session because the workspace changed since the previous run. It continues from the task's history, and every change in the workspace stays.",
+    "This run started a fresh session because the workspace changed since the previous run.",
   "codingWorkbench.runContext.freshSession.previous-session-unusable":
-    "This run started a fresh session because the previous run's session could not be reopened. It continues from the task's history, and every change in the workspace stays.",
+    "This run started a fresh session because the previous run's session could not be reopened.",
   "codingWorkbench.runContext.freshSession.memory-changed":
-    "This run started a fresh session because a memory the previous session used was forgotten, changed or is not used in this run. It continues from the task's history, and every change in the workspace stays.",
+    "This run started a fresh session because a memory the previous session used was forgotten, changed or is not used in this run.",
   "codingWorkbench.runContext.freshSession.model-keeps-no-history":
-    "This run started a fresh session because the selected model's reasoning cannot be carried into a continued session. It continues from the task's history, and every change in the workspace stays.",
+    "This run started a fresh session because the selected model's reasoning cannot be carried into a continued session.",
+  "codingWorkbench.runContext.freshSession.historyAvailable":
+    "Your earlier conversation is available in Coding History.",
+  "codingWorkbench.runContext.freshSession.historyDispatched":
+    "The new session received an excerpt of your earlier conversation.",
+  "codingWorkbench.runContext.freshSession.workspaceKept": "Every change in the workspace stays.",
+  "codingWorkbench.runContext.freshSessionShort.previous-session-not-kept":
+    "New session because the previous one was not kept",
+  "codingWorkbench.runContext.freshSessionShort.wake-predecessor-fenced":
+    "New session after a possible scheduled start",
+  "codingWorkbench.runContext.freshSessionShort.runtime-changed":
+    "New session after a runtime or model change",
+  "codingWorkbench.runContext.freshSessionShort.workspace-changed":
+    "New session after a workspace change",
+  "codingWorkbench.runContext.freshSessionShort.previous-session-unusable":
+    "New session because the previous one could not reopen",
+  "codingWorkbench.runContext.freshSessionShort.memory-changed":
+    "New session after a Memory change",
+  "codingWorkbench.runContext.freshSessionShort.model-keeps-no-history":
+    "New session because the model cannot resume",
   "codingWorkbench.history.importedNotice":
     "“{title}” was imported from a file. Your next message continues it as a new task that keeps this conversation and does not change “{title}”.",
   "codingWorkbench.history.finish": "Complete task",
@@ -496,7 +517,28 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.taskSeedWaiting":
     "A task from Chat is waiting for this window. This window still shows a run; press New task to put the task into the composer.",
   "codingWorkbench.composer.taskSeedUnread":
-    "A task from Chat is waiting for this window. It goes into the composer once this window has read its coding run; returning to this window reads it again.",
+    "A task from Chat is waiting because this Workbench could not read its coding run.",
+  "codingWorkbench.composer.taskSeedStatusRetry": "Retry status check",
+  "codingWorkbench.composer.taskSeedTooLong":
+    "This Chat handoff exceeds the Workbench’s task limit. Shorten it or choose the text to add.",
+  "codingWorkbench.composer.taskSeedWouldOverflow":
+    "The Chat handoff and your draft exceed the Workbench’s task limit together. Shorten either one, then choose what to add.",
+  "codingWorkbench.composer.taskSeedReviewReady":
+    "The Chat handoff is waiting. Review the text and add it to your draft when you’re ready.",
+  "codingWorkbench.composer.taskSeedEdit": "Review Chat handoff",
+  "codingWorkbench.composer.taskSeedText": "Text to add from Chat",
+  "codingWorkbench.composer.taskSeedSpace":
+    "Space available in your task draft: {count} characters.",
+  "codingWorkbench.composer.taskSeedAdd": "Add to draft",
+  "codingWorkbench.composer.taskSeedSourceLoading": "Restoring the Chat handoff…",
+  "codingWorkbench.composer.taskSeedSaveFailed":
+    "Keiko could not save your choice. The handoff is still pending.",
+  "codingWorkbench.composer.taskSeedSourceUnavailable":
+    "Keiko could not restore this Chat handoff.",
+  "codingWorkbench.composer.taskSeedSlotUnavailable":
+    "This Workbench could not reopen the Chat handoff for review. You can try again or create a new handoff from Chat.",
+  "codingWorkbench.composer.taskSeedSourceRetry": "Retry Chat handoff",
+  "codingWorkbench.composer.taskSeedDismiss": "Dismiss Chat handoff",
   "codingWorkbench.composer.activeRunElsewhere":
     "Another coding run is already active in this installation, so this window now shows it. Your task text was kept, so you can start it when that run ends.",
   "codingWorkbench.composer.workspaceMismatch":
@@ -559,6 +601,15 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.locationLocal": "Local",
   "codingWorkbench.repository.locationWorktree": "New local worktree",
   "codingWorkbench.repository.locationBinding": "Preparing the selected checkout…",
+  "codingWorkbench.repository.holdStarting":
+    "The workspace is read-only while a Coding run starts.",
+  "codingWorkbench.repository.holdUndo":
+    "The workspace is read-only while Undo is available for a Coding run.",
+  "codingWorkbench.repository.holdOther":
+    "The workspace is read-only while another Coding operation uses it.",
+  "codingWorkbench.repository.holdRecovery":
+    "The workspace is read-only until you acknowledge the Coding run’s recovery.",
+  "codingWorkbench.repository.holdRecheck": "Check again",
   "codingWorkbench.repository.locationError":
     "The selected checkout could not be opened. Choose a branch in Git, then try again.",
   "codingWorkbench.repository.locationUnregistered":
@@ -1386,7 +1437,22 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.recovery.acknowledge": "Acknowledge recovery",
   "codingWorkbench.recovery.newTask": "Start a new task",
   "codingWorkbench.recovery.retryUnavailable":
-    "This run cannot be retried: Keiko can no longer read what it was started with. Start a new task instead.",
+    "Keiko can no longer read the settings used for this run. Start a new task.",
+  "codingWorkbench.recovery.retryUnavailableNeedsAcknowledgement":
+    "Keiko can no longer read the settings used for this run. Acknowledge recovery before starting a new task.",
+  "codingWorkbench.recovery.unavailableTitle": "Review this recovery",
+  "codingWorkbench.recovery.observedNoAction":
+    "Keiko’s activity record shows no action had started.",
+  "codingWorkbench.recovery.retryMode": "Retry uses the mode {mode}.",
+  "codingWorkbench.recovery.retryConnectors": "Access from the previous run includes {access}.",
+  "codingWorkbench.recovery.retryJiraPod": "the selected Jira Pod",
+  "codingWorkbench.recovery.retryGitHubPod": "the selected GitHub Pod",
+  "codingWorkbench.recovery.retryKnowledgePods": "the selected Knowledge scopes",
+  "codingWorkbench.recovery.retryMcpAll": "all enabled MCP servers",
+  "codingWorkbench.recovery.retryMcpSelected": "selected MCP servers ({count})",
+  "codingWorkbench.recovery.retryMemoryOn": "Project Memory is enabled.",
+  "codingWorkbench.recovery.retryMemoryOff": "Project Memory is disabled.",
+  "codingWorkbench.recovery.retryChangeSelection": "Start a new task to change the selection.",
   "codingWorkbench.recovery.retryHint":
     "To try the task again as a fresh run, describe it in the box below. A retry uses the connectors and Memory choice this run started with; to choose others, start a new task.",
   "codingWorkbench.header.notReady": "Not ready to start",
@@ -1523,6 +1589,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Keiko could not start the coding run on this Windows computer because the path of Keiko's folder is too long. Move the Keiko folder to a shorter path, for example directly below your user folder, then start Keiko and the task again.",
   "codingWorkbench.event.failure.runtime-supervisor-refused":
     "Keiko could not start the coding run on this Windows computer because Windows refused the start. Start the task again. If it happens again, ask your administrator.",
+  "codingWorkbench.event.failure.runtime-path-lookup-denied":
+    "Keiko could not start the coding run on this Windows computer because Windows denied the protected coding environment a folder lookup it needs. Starting the task again will not help, and no setting in Keiko changes this yet. Create an error report below and pass it to your support, who can look up the cause on the Keiko troubleshooting page for blocked coding runs.",
   "codingWorkbench.event.failure.generic":
     "This step could not be completed. Try again. If the error recurs, create an error report below and pass it to your support.",
   "codingWorkbench.event.failure.envelope-duration-exhausted":
@@ -1797,6 +1865,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.memories.noneListed": "No memory used by this run is listed now.",
   "codingWorkbench.memories.summaryChecking": "Memories used",
   "codingWorkbench.memories.checking": "Checking which memories this run used…",
+  "codingWorkbench.memories.unpaired":
+    "Memories are unavailable until this browser session is paired.",
   "codingWorkbench.memories.withdrawn":
     "A memory this run used is no longer listed. It was forgotten or changed, or Memory was switched off.",
   "codingWorkbench.memories.viaStart": "At the start",
@@ -1860,6 +1930,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Nothing was started ({code}). A Pod or MCP server this run started with is not available as it was. Restore it (Pods in Knowledge Pods, MCP servers in Settings) and retry, or start a new task to choose others.",
   "codingWorkbench.alert.startRefusedRetryBindingChanged":
     "Nothing was started ({code}). A Pod or MCP server this run started with has changed or can no longer be used as it was, so this run cannot be retried. Start a new task to choose again.",
+  "codingWorkbench.alert.startRefusedMcpRuntime":
+    "Nothing was started ({code}). This coding runtime cannot use configured MCP servers. Start again without an MCP server selection.",
   "codingWorkbench.alert.startRefusedMcpServerUnavailable":
     "Nothing was started ({code}). An MCP server selected for this task is not available as it was chosen: it was turned off, removed or changed in Settings. Open Connectors, remove it or choose it again, then start again.",
   "codingWorkbench.alert.startRefusedMcpServerNameReserved":
