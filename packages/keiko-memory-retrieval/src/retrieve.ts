@@ -217,6 +217,7 @@ function fetchScoped(
 ): { readonly valid: readonly MemoryRecord[]; readonly expired: readonly MemoryValidityView[] } {
   const valid: MemoryRecord[] = [];
   const expired: MemoryValidityView[] = [];
+  const { technicalName } = request;
   const shared = {
     includeForgotten: true,
     includeArchived: true,
@@ -225,8 +226,15 @@ function fetchScoped(
     maxResults: DEFAULT_LIST_BY_SCOPE_MAX_RESULTS,
   } as const;
   for (const scope of request.scopes) {
-    valid.push(...listScope(port, scope, { ...shared, includeExpired: false }));
-    expired.push(...listExpiredScope(port, scope, { ...shared, expiredOnly: true }));
+    valid.push(
+      ...listScope(port, scope, {
+        ...shared,
+        includeExpired: false,
+        ...(technicalName === undefined ? {} : { technicalName }),
+      }),
+    );
+    if (technicalName === undefined)
+      expired.push(...listExpiredScope(port, scope, { ...shared, expiredOnly: true }));
   }
   return { valid, expired };
 }
@@ -674,7 +682,7 @@ function sharedWords(input: StrictFloorInput, memoryId: MemoryId): number {
 }
 
 function hasTechnicalName(record: MemoryRecord | undefined, name: string): boolean {
-  return record?.payload?.kind === "technical-name" && record.payload.name === name;
+  return record?.payload?.technicalName === name;
 }
 
 function strictFloorAdmission(input: StrictFloorInput): (entry: IncludedMemory) => boolean {

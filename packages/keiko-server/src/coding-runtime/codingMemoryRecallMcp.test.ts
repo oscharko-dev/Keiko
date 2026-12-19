@@ -148,7 +148,7 @@ describe("MemoriaViva recall in a native Coding run", () => {
     const vault = vaultWithProjectFact("/repo");
     const sample = vault.getMemory(PROJECT_FACT_ID);
     if (sample === undefined) throw new Error("Missing Memory fixture");
-    const payload = { kind: "technical-name", name: "CI" } as const;
+    const payload = { kind: "technical-name", technicalName: "CI" } as const;
     const body = "CI runs in isolated build workers.";
     vault.insertMemory({ ...sample, id: "mem-ci-exact" as MemoryId, body, payload });
     vault.insertMemory({

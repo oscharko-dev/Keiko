@@ -16,7 +16,12 @@ import type {
   WorkspaceId,
 } from "@oscharko-dev/keiko-contracts/memory";
 import { STANDING_FACT_RETENTION_POLICY_KEY } from "@oscharko-dev/keiko-contracts/memory";
-import { memoryRecordToRow, rowToMemoryRecord, type MemoryRow } from "./serialize.js";
+import {
+  memoryRecordToRow,
+  readTechnicalName,
+  rowToMemoryRecord,
+  type MemoryRow,
+} from "./serialize.js";
 import { scopeCoordinateOf, scopeKindOf } from "./scope-key.js";
 import type {
   BodyLookupOptions,
@@ -552,6 +557,31 @@ export function listMemoriesByScopeRows(
     ...params,
   ) as unknown as readonly MemoryRow[];
   return rows.map((row) => decodeMemoryRow(row, cipher));
+}
+
+export function listNamedMemoriesByScopeRows(
+  db: DatabaseSync,
+  scope: MemoryScope,
+  options: ListMemoriesOptions & { readonly technicalName: string },
+  nowMs: number,
+  cipher: MemoryContentCipher,
+): readonly MemoryRecord[] {
+  const { technicalName, limit, offset = 0, ...filters } = options;
+  const params: (string | number)[] = [scopeKindOf(scope), scopeCoordinateOf(scope)];
+  const where = ["scope_kind = ?", "scope_coordinate = ?", "payload_json IS NOT NULL"];
+  appendListFilters(where, params, filters, nowMs);
+  const matches: MemoryRecord[] = [];
+  let skip = offset;
+  // Stream structured candidates, opening only the payload until the exact name matches.
+  const rows = cachedPrepare(db, buildListSql(where, filters, "*", "id")).iterate(...params);
+  for (const raw of rows) {
+    if (limit !== undefined && matches.length >= limit) break;
+    const row = raw as unknown as MemoryRow;
+    if (readTechnicalName(row.payload_json, cipher) !== technicalName) continue;
+    if (skip > 0) skip -= 1;
+    else matches.push(decodeMemoryRow(row, cipher));
+  }
+  return matches;
 }
 
 export function listMemoryMetadataByScopeRows(

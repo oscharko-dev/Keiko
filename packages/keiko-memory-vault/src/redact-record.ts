@@ -29,17 +29,23 @@ function redactPayload(
   payload: MemoryStructuredPayload,
   redact: Redactor,
 ): MemoryStructuredPayload | undefined {
+  const { technicalName } = payload;
+  const keepName = technicalName !== undefined && redact(technicalName) === technicalName;
+  const name = keepName ? { technicalName } : {};
   switch (payload.kind) {
     case "string-list":
-      return { kind: "string-list", items: payload.items.map(redact) };
+      return { kind: "string-list", items: payload.items.map(redact), ...name };
     case "key-value":
       return {
         kind: "key-value",
         entries: payload.entries.map((e) => ({ key: e.key, value: redact(e.value) })),
+        ...name,
       };
     case "technical-name":
       // Replacing an exact name could attach the memory to the wrong technical subject.
-      return redact(payload.name) === payload.name ? payload : undefined;
+      return keepName
+        ? { kind: "technical-name", technicalName: payload.technicalName }
+        : undefined;
   }
 }
 

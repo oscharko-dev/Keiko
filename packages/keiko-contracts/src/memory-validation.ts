@@ -371,11 +371,14 @@ export function validateMemoryStructuredPayload(
   const errors: string[] = [];
   if (input.kind === "string-list") {
     validateStringListPayload(input, errors);
-  } else if (input.kind === "technical-name") {
-    if (!isShortTechnicalMemoryName(input.name))
-      errors.push("payload.name must be a short technical name");
-  } else {
+  } else if (input.kind === "key-value") {
     validateKeyValuePayload(input, errors);
+  }
+  if (
+    (input.technicalName !== undefined || input.kind === "technical-name") &&
+    !isShortTechnicalMemoryName(input.technicalName)
+  ) {
+    errors.push("payload.technicalName must be a short technical name");
   }
   if (errors.length > 0) {
     return { ok: false, errors };

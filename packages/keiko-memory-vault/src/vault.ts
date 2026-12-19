@@ -29,6 +29,7 @@ import {
   MEMORY_SENSITIVITIES,
   MEMORY_STATUSES,
   MEMORY_TYPES,
+  isShortTechnicalMemoryName,
 } from "@oscharko-dev/keiko-contracts/runtime/memory";
 import { unwiredSecurityLogSink, type SecurityLogSink } from "@oscharko-dev/keiko-security";
 import { chmodIfPresent, openMemoryDatabase } from "./db.js";
@@ -60,6 +61,7 @@ import {
   prepareStandingProfileReader,
   listMemoryMetadataAcrossScopeRows,
   listMemoriesByScopeRows,
+  listNamedMemoriesByScopeRows,
   updateMemoryRow,
   type BodyHashBackfill,
   type MemoryRowSealing,
@@ -715,6 +717,7 @@ type MemoryMutators = Pick<
   | "listMemoryCenterPage"
   | "listMemoriesAcrossScopes"
   | "listMemoriesByScope"
+  | "listMemoriesByTechnicalName"
   | "listMemoryMetadataByScope"
   | "listMemoryMetadataByBody"
   | "listStandingProfileCandidates"
@@ -1016,6 +1019,7 @@ type MemoryReadOps = Pick<
   | "listMemoryCenterPage"
   | "listMemoriesAcrossScopes"
   | "listMemoriesByScope"
+  | "listMemoriesByTechnicalName"
   | "listMemoryMetadataByScope"
   | "listMemoryMetadataByBody"
   | "listStandingProfileCandidates"
@@ -1230,6 +1234,19 @@ function buildMemoryReadOps(db: DatabaseSync, opts: ResolvedOptions): MemoryRead
       const effective = gateListOptions(options ?? {});
       const nowMs = effective.nowMs ?? opts.now();
       return listMemoriesByScopeRows(db, scope, effective, nowMs, opts.cipher);
+    },
+    listMemoriesByTechnicalName: (scope, technicalName, options): readonly MemoryRecord[] => {
+      gateMemoryScope(scope);
+      if (!isShortTechnicalMemoryName(technicalName))
+        throw new MemoryStorageError("invalid-input", "Invalid technical memory name.");
+      const effective = gateListOptions(options ?? {});
+      return listNamedMemoriesByScopeRows(
+        db,
+        scope,
+        { ...effective, technicalName },
+        effective.nowMs ?? opts.now(),
+        opts.cipher,
+      );
     },
     listMemoryMetadataByScope: (scope, options): readonly MemoryMetadata[] => {
       gateMemoryScope(scope);

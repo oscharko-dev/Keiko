@@ -68,6 +68,16 @@ import { recordMemoryAudit } from "./memory-audit-handler.js";
 import { buildMemoryCaptureDecisionAuditEvent } from "./memory-capture-projection.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import { withMemoryAllowed } from "./test-support/memory-on-store.js";
+import {
+  CODING_MEMORY_RECALL_TOOL,
+  CODING_MEMORY_SERVER_NAME,
+  createCodingMemoryRecall,
+} from "./coding-runtime/codingMemoryRecallMcp.js";
+import {
+  codingRuntimeProjectMemoryScopes,
+  createCodingRuntimeProjectMemoryPort,
+} from "./coding-runtime/codingRuntimeProjectMemory.js";
+import { invokeRunTool } from "./coding-runtime/test-support/runToolRelay.js";
 
 // Real security-layer redactor: `recordMemoryAudit` requires one by name, so a fixture must not
 // reinstate the identity default that made the evidence-redaction boundary fail open.
@@ -835,6 +845,73 @@ describe("memory handlers", () => {
     expect(Array.from(vault.getEmbedding(memoryId("memory-edit-1"))?.vector ?? [])).toEqual(
       Array.from(vectorForText("New body for embedding")),
     );
+  });
+
+  it("recalls a name explicitly saved through the edit route beyond the ordinary read window", async () => {
+    const vault = makeVault();
+    const scopes = codingRuntimeProjectMemoryScopes("/repo");
+    const payload = {
+      kind: "key-value",
+      entries: [{ key: "decision", value: "isolation" }],
+    } as const;
+    const old = Date.now() - 1_000;
+    const record = makeMemory("old-ci", "CI runs in isolated workers.", {
+      scope: scopes[0],
+      payload,
+      createdAt: old,
+      updatedAt: old,
+    });
+    const newer = Array.from({ length: 501 }, (_, index) =>
+      makeMemory(`new-${String(index)}`, "Garden calendula.", { scope: scopes[0] }),
+    );
+    vault.applyGraphMutation({ inserts: [record, ...newer] });
+    const evidenceStore = createInMemoryEvidenceStore();
+    const deps = makeDeps({
+      memoryVault: vault,
+      evidenceStore,
+      memoryAuthorization: {
+        reviewerId: reviewerId("local-operator"),
+        authorizedScopes: () => scopes,
+      },
+    });
+    const edit = (technicalName: string | null): Promise<RouteResult> =>
+      handleEditMemory(makeCtx("/api/memory/old-ci", { technicalName }, { id: record.id }), deps);
+    expect((await edit("1X")).status).toBe(400);
+    expect((await edit("CI")).status).toBe(200);
+    expect(vault.getMemory(record.id)?.payload).toEqual({ ...payload, technicalName: "CI" });
+    const recall = createCodingMemoryRecall(undefined);
+    recall.attach({});
+    recall.useProjectMemory(
+      createCodingRuntimeProjectMemoryPort({
+        evidenceStore,
+        vault,
+        redactString: (value) => value,
+        wordBackground: () => ({ documentCount: 0, documentsStating: () => 0 }),
+      }),
+    );
+    try {
+      const binding = recall.resolve(scopes);
+      if (binding === undefined) throw new Error("Missing recall binding");
+      const runId = "run-operator-technical-name";
+      const connection = recall.connections(undefined, binding, { runId, currentScopes: () => [] });
+      const ask = () =>
+        invokeRunTool(
+          connection,
+          CODING_MEMORY_SERVER_NAME,
+          "tools/call",
+          {
+            name: CODING_MEMORY_RECALL_TOOL,
+            arguments: { question: "Explain CI", technicalName: "CI" },
+          },
+          runId,
+        );
+      expect((await ask()).structuredContent?.text).toContain(record.body);
+      expect((await edit(null)).status).toBe(200);
+      expect(vault.getMemory(record.id)?.payload).toEqual(payload);
+      expect((await ask()).structuredContent?.memoryCount).toBe(0);
+    } finally {
+      await recall.close();
+    }
   });
 
   it("makes a learned memory the person's own statement once they rewrite it", async () => {

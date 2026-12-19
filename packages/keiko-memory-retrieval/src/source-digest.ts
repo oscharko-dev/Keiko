@@ -25,6 +25,7 @@ export function memorySourceText(record: MemoryRecord): string {
 /** The version of the rendered memory, including any exact name used to admit it. */
 export function memorySourceSha256(record: MemoryRecord): string {
   const text = memorySourceText(record);
-  if (record.payload?.kind !== "technical-name") return sha256Hex(text);
-  return sha256Hex(`\0technical-name\0${JSON.stringify([text, record.payload.name])}`);
+  const technicalName = record.payload?.technicalName;
+  if (technicalName === undefined) return sha256Hex(text);
+  return sha256Hex(`\0technical-name\0${JSON.stringify([text, technicalName])}`);
 }

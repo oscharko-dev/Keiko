@@ -568,9 +568,11 @@ change description and the native Workflow route have no active memory input.
 
 Coding's read-only `memory.recall` tool can also take a `technicalName` for an exact lookup of an
 explicitly stored one- or two-character name such as `CI` or `Go` (#4884). It compares the
-case-sensitive name to the memory's structured `technical-name` payload within the run's existing
-repository scopes. Existing memories remain available through ordinary question recall. A change to
-the stored name invalidates the version at the same delivery boundary as a body edit.
+case-sensitive name to the structured name in the memory's payload within the run's existing
+repository scopes, before applying the recall window. The existing `PATCH /api/memory/:id` edit
+sets or clears the name while preserving the other stored payload fields. Existing memories remain
+available through ordinary question recall. A change to the stored name invalidates the version
+at the same delivery boundary as a body edit.
 
 The model gateway refreshes messages and admits the resulting body immediately before a connected
 transport queues each physical request. Direct TLS and proxy tunnels authenticate the configured

@@ -83,6 +83,7 @@ export interface MemoryValidityView {
 }
 
 export interface ListByScopeOptions {
+  readonly technicalName?: string;
   readonly includeForgotten?: boolean;
   readonly includeArchived?: boolean;
   readonly includeExpired?: boolean;

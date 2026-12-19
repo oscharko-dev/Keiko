@@ -507,16 +507,20 @@ describe("validateMemoryProvenance", () => {
 // ─── validateMemoryStructuredPayload ─────────────────────────────────────────
 describe("validateMemoryStructuredPayload", () => {
   it.each(["CI", "Go", "R", "C#"])("accepts the exact technical name %s", (name) => {
-    expect(validateMemoryStructuredPayload({ kind: "technical-name", name })).toMatchObject({
+    expect(
+      validateMemoryStructuredPayload({ kind: "technical-name", technicalName: name }),
+    ).toMatchObject({
       ok: true,
-      value: { kind: "technical-name", name },
+      value: { kind: "technical-name", technicalName: name },
     });
   });
 
   it.each(["", " CI ", "C\n", "CI/CD", "GOO", "1A"])(
     "rejects malformed technical names %j",
     (name) => {
-      expect(validateMemoryStructuredPayload({ kind: "technical-name", name }).ok).toBe(false);
+      expect(
+        validateMemoryStructuredPayload({ kind: "technical-name", technicalName: name }).ok,
+      ).toBe(false);
     },
   );
 

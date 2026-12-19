@@ -164,14 +164,16 @@ export type MemoryStructuredPayload =
   | {
       readonly kind: "string-list";
       readonly items: readonly string[];
+      readonly technicalName?: string;
     }
   | {
       readonly kind: "key-value";
       readonly entries: readonly { readonly key: string; readonly value: string }[];
+      readonly technicalName?: string;
     }
   | {
       readonly kind: "technical-name";
-      readonly name: string;
+      readonly technicalName: string;
     };
 
 export type MemoryStructuredPayloadKind = MemoryStructuredPayload["kind"];

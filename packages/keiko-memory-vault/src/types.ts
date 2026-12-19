@@ -268,6 +268,12 @@ export interface MemoryVaultStore {
     scope: MemoryScope,
     options?: ListMemoriesOptions,
   ) => readonly MemoryRecord[];
+  /** Match an explicit name before applying the page limit to the scoped records. */
+  readonly listMemoriesByTechnicalName: (
+    scope: MemoryScope,
+    technicalName: string,
+    options?: ListMemoriesOptions,
+  ) => readonly MemoryRecord[];
   readonly listMemoryMetadataByScope: (
     scope: MemoryScope,
     options?: ListMemoriesOptions,

@@ -34,7 +34,7 @@ describe("createCodingRuntimeProjectMemoryPort", () => {
     const body = "CI uses isolated runners.";
     const sample = vault.getMemory(PROJECT_FACT_ID);
     if (sample === undefined) throw new Error("Missing Memory fixture");
-    const payload = { kind: "technical-name", name: "CI" } as const;
+    const payload = { kind: "technical-name", technicalName: "CI" } as const;
     vault.insertMemory({ ...sample, id: namedId, body, payload });
     addProjectFact(vault, "/repo", "mem-untyped-ci" as MemoryId, "CI shows the build status.");
     const port = createCodingRuntimeProjectMemoryPort({
@@ -52,12 +52,12 @@ describe("createCodingRuntimeProjectMemoryPort", () => {
     expect(
       await port.recallForRun?.({ ...request, taskIntent: "Which formatter? Prettier?" }),
     ).toMatchObject({ includedMemoryIds: [PROJECT_FACT_ID] });
-    const named = await port.recallForRun?.({ ...request, technicalName: payload.name });
+    const named = await port.recallForRun?.({ ...request, technicalName: payload.technicalName });
     expect(named?.admit?.()).toMatchObject({ includedMemoryIds: [namedId] });
     expect(await port.recallForRun?.({ ...request, technicalName: "ci" })).toMatchObject({
       includedMemoryIds: [],
     });
-    vault.updateMemory(namedId, { payloadPatch: { ...payload, name: "UI" } }, Date.now());
+    vault.updateMemory(namedId, { payload: { ...payload, technicalName: "UI" } }, Date.now());
     expect(named?.admit?.()).toMatchObject({ includedMemoryIds: [] });
   });
 

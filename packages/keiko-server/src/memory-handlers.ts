@@ -65,7 +65,9 @@ import {
   MEMORY_SENSITIVITIES,
   PROFILE_EXCLUDED_MEMORY_TAG,
   isMemoryRecord,
+  isShortTechnicalMemoryName,
   personMemoryTags,
+  type MemoryStructuredPayload,
   validateMemoryScope,
 } from "@oscharko-dev/keiko-contracts/runtime/memory";
 import { currentAuditRedactString, type UiHandlerDeps } from "./deps.js";
@@ -1075,6 +1077,7 @@ interface EditInput {
   readonly expectedStatus: "accepted" | undefined;
   readonly tags: readonly string[] | undefined;
   readonly sensitivity: unknown;
+  readonly technicalName: string | null | undefined;
 }
 
 function isOptionalEditBody(value: unknown): value is string | undefined {
@@ -1097,16 +1100,16 @@ function isOptionalAcceptedStatus(value: unknown): value is "accepted" | undefin
   return value === undefined || value === "accepted";
 }
 
-function parseEditInput(raw: Record<string, unknown>): EditInput | RouteResult {
+function parseEditInput(
+  raw: Record<string, unknown>,
+  technicalName?: string | null,
+): EditInput | RouteResult {
   const { body: newBody, tags, sensitivity, expectedUpdatedAt, expectedStatus } = raw;
 
-  if (newBody === undefined && tags === undefined && sensitivity === undefined) {
+  if ([newBody, tags, sensitivity, technicalName].every((field) => field === undefined)) {
     return {
       status: 400,
-      body: errorBody(
-        "BAD_REQUEST",
-        "At least one of body, tags, or sensitivity must be provided.",
-      ),
+      body: errorBody("BAD_REQUEST", "At least one memory edit field must be provided."),
     };
   }
   if (!isOptionalEditBody(newBody)) {
@@ -1142,6 +1145,7 @@ function parseEditInput(raw: Record<string, unknown>): EditInput | RouteResult {
     expectedStatus,
     tags,
     sensitivity,
+    technicalName,
   };
 }
 
@@ -1152,8 +1156,22 @@ function humanEditedProvenance(provenance: MemoryRecord["provenance"]): MemoryRe
   return evidenceSpan === undefined ? provenance : rest;
 }
 
+function editTechnicalName(
+  payload: MemoryStructuredPayload | undefined,
+  technicalName: string | null,
+): MemoryStructuredPayload | undefined {
+  if (technicalName !== null) {
+    return payload === undefined
+      ? { kind: "technical-name", technicalName }
+      : { ...payload, technicalName };
+  }
+  if (payload === undefined || payload.kind === "technical-name") return undefined;
+  const { technicalName: _removed, ...structuredData } = payload;
+  return structuredData;
+}
+
 function buildEditPatch(input: EditInput, existing: MemoryRecord): Record<string, unknown> {
-  const { newBody, tags, sensitivity } = input;
+  const { newBody, tags, sensitivity, technicalName } = input;
   const patch: Record<string, unknown> = {};
   const bodyEdited = typeof newBody === "string" && newBody.trim().length > 0;
   if (bodyEdited) patch.body = newBody.trim();
@@ -1169,6 +1187,8 @@ function buildEditPatch(input: EditInput, existing: MemoryRecord): Record<string
     : existing.provenance;
   const settled = bodyEdited ? humanEditedProvenance(provenance) : provenance;
   if (settled !== existing.provenance) patch.provenance = settled;
+  if (technicalName !== undefined)
+    patch.payload = editTechnicalName(existing.payload, technicalName);
   return patch;
 }
 
@@ -1206,8 +1226,17 @@ async function readMemoryBodyRequest(
 async function readEditRouteInput(ctx: RouteContext): Promise<EditInput | RouteResult> {
   const outcome = await readJsonBody(ctx.req, ctx.correlationId);
   if (outcome.kind === "rejected") return outcome.response;
-  const body = outcome.value;
-  return parseEditInput(body);
+  const { technicalName } = outcome.value;
+  if (
+    technicalName === undefined ||
+    technicalName === null ||
+    isShortTechnicalMemoryName(technicalName)
+  )
+    return parseEditInput(outcome.value, technicalName);
+  return {
+    status: 400,
+    body: errorBody("BAD_REQUEST", "technicalName must be a short technical name or null."),
+  };
 }
 
 function updateEditedMemory(

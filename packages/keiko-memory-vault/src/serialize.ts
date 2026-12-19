@@ -256,6 +256,13 @@ function parsePayloadJson(raw: string | null): MemoryStructuredPayload | undefin
   return parsed as MemoryStructuredPayload;
 }
 
+export function readTechnicalName(
+  payload: string | null,
+  cipher: MemoryContentCipher,
+): string | undefined {
+  return payload === null ? undefined : parsePayloadJson(cipher.openString(payload))?.technicalName;
+}
+
 export function rowToMemoryRecord(row: MemoryRow, cipher: MemoryContentCipher): MemoryRecord {
   const decrypted = decryptContentColumns(row, cipher);
   return decryptedRowToMemoryRecord(decrypted);

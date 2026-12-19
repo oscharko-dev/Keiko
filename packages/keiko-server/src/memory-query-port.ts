@@ -29,7 +29,13 @@ export function vaultAsQueryPort(vault: MemoryVaultStore): MemoryQueryPort {
   // all, so they cannot fill the bounded window and are not reported as omitted either.
   return {
     listByScope: (scope, options): readonly MemoryRecord[] =>
-      vault.listMemoriesByScope(scope, vaultListOptions(options)),
+      options?.technicalName === undefined
+        ? vault.listMemoriesByScope(scope, vaultListOptions(options))
+        : vault.listMemoriesByTechnicalName(
+            scope,
+            options.technicalName,
+            vaultListOptions(options),
+          ),
     // Expired rows are only omitted: read as fields, their bodies are never opened (#4698 review).
     listExpiredByScope: (scope, options) =>
       vault.listMemoryMetadataByScope(scope, vaultListOptions(options)),
