@@ -895,6 +895,19 @@ test("design reference navigation preserves context on small screens", async (t)
       }),
     );
     assert.deepEqual(small, []);
+    const spacing = await page.addStyleTag({
+      content: ".nav * { letter-spacing: .12em; word-spacing: .16em; line-height: 1.5; }",
+    });
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 640 });
+      assert.ok(
+        await page.locator(".nav .tc-label").evaluateAll((labels) =>
+          labels.every((el) => el.scrollWidth <= el.clientWidth),
+        ),
+      );
+    }
+    await spacing.evaluate((el) => el.parentNode?.removeChild(el));
+    await page.setViewportSize({ width: 320, height: 640 });
     const search = page.getByRole("searchbox", { name: "Find a page" });
     await search.fill("gutter");
     const matches = page.locator(".nav-item:visible");

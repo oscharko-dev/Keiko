@@ -185,6 +185,7 @@ a {
   margin: 14px 0 4px;
 }
 .tc-row {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -192,6 +193,7 @@ a {
 .tc-label {
   flex: none;
   width: 6em;
+  min-width: max-content;
   font-weight: var(--weight-medium);
   color: var(--text-secondary);
 }
@@ -961,9 +963,6 @@ a {
     max-block-size: 60dvh;
     overflow: auto;
     padding: var(--space-3);
-  }
-  .ds .tc-row {
-    flex-wrap: wrap;
   }
   .ds .nav-item.on::before {
     left: 0;
