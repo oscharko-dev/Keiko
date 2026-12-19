@@ -72,6 +72,8 @@ export function rewindPlaintextFixtureSchema(db: DatabaseSync): void {
   db.exec("ALTER TABLE memories DROP COLUMN evidence_span");
   db.exec("ALTER TABLE memories DROP COLUMN source_message_ids_json");
   db.exec("DROP TABLE IF EXISTS memory_conversation_touches");
+  db.exec("DROP TABLE memory_vault_secrets");
+  db.exec("DROP INDEX idx_embeddings_identity");
   db.exec("DROP TABLE IF EXISTS memory_access");
   db.exec("DROP INDEX IF EXISTS idx_tombstones_scope");
   db.exec("DROP INDEX IF EXISTS idx_tombstones_memory_id");

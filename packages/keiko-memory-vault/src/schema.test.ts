@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import {
+  rewindEncryptedFixtureSchema,
+  rewindPlaintextFixtureSchema,
+} from "../../../tests/support/memory-migration-fixture.js";
 import { DatabaseSync } from "node:sqlite";
 import {
   MEMORY_VAULT_SCHEMA_VERSION,
@@ -45,6 +49,38 @@ describe("MEMORY_VAULT MIGRATIONS ordering (KEIKO-0573)", () => {
     for (const m of MIGRATIONS) {
       expect(m.version).toBeGreaterThan(previous);
       previous = m.version;
+    }
+  });
+});
+
+function schemaInventory(db: DatabaseSync): readonly unknown[] {
+  return db
+    .prepare(
+      `
+    SELECT m.type, m.name, m.tbl_name, c.name AS columnName, c.type AS columnType
+    FROM sqlite_schema AS m LEFT JOIN pragma_table_info(m.name) AS c ON m.type = 'table'
+    WHERE m.name NOT LIKE 'sqlite_%' ORDER BY m.type, m.name, c.cid
+  `,
+    )
+    .all();
+}
+
+describe("historical memory vault fixtures", () => {
+  it.each([1, 16, 17, 19] as const)("matches the production migrations through v%i", (version) => {
+    const historical = openMemDb();
+    const fixture = openMemDb();
+    try {
+      for (const migration of MIGRATIONS) {
+        if (migration.version <= version) historical.exec(migration.sql);
+      }
+      runMigrations(fixture, TEST_CIPHER);
+      if (version === 1) rewindPlaintextFixtureSchema(fixture);
+      else rewindEncryptedFixtureSchema(fixture, version);
+      expect(userVersion(fixture)).toBe(version);
+      expect(schemaInventory(fixture)).toEqual(schemaInventory(historical));
+    } finally {
+      historical.close();
+      fixture.close();
     }
   });
 });
