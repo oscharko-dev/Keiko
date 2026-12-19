@@ -188,6 +188,38 @@ describe("MemoriaViva recall in a native Coding run", () => {
     }
   });
 
+  it("keeps the vault's lexical recall order through the managed relay", async () => {
+    const vault = vaultWithProjectFact("/repo");
+    const otherId = "mem-other-formatter" as MemoryId;
+    const otherBody = "Prettier validates generated assets during staged deployments.";
+    addProjectFact(vault, "/repo", otherId, otherBody);
+    addProjectFact(vault, "/repo", "mem-unrelated" as MemoryId, "Calendula grows in sunny places.");
+    const port = createCodingRuntimeProjectMemoryPort({
+      wordBackground: () => messageWordBackground(),
+      vault,
+      evidenceStore: createInMemoryEvidenceStore(),
+      redactString: (value) => value,
+    });
+    const recall = recallFor(port);
+    const binding = recall.resolve(SCOPES);
+    if (binding === undefined) throw new Error("Expected a binding.");
+    const question = "Which repository formats with Prettier?";
+    try {
+      const request = { runId: RUN, taskIntent: question, scopes: SCOPES };
+      const prepared = await port.recallForRun?.(request);
+      expect(prepared?.includedMemoryIds).toEqual([PROJECT_FACT_ID, otherId]);
+      const answer = await ask(recall.connections(undefined, binding, authority()), question);
+      expect(answer.structuredContent?.memoryCount).toBe(2);
+      const text = answer.structuredContent?.text;
+      if (typeof text !== "string") throw new Error("Missing recalled text");
+      expect(text).toContain(PROJECT_FACT_BODY);
+      expect(text).toContain(otherBody);
+      expect(text.indexOf(PROJECT_FACT_BODY)).toBeLessThan(text.indexOf(otherBody));
+    } finally {
+      await recall.close();
+    }
+  });
+
   async function deliversByShortName(
     question: string,
     body: string | readonly string[],
