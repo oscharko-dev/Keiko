@@ -203,16 +203,22 @@ function buildUnshareCommand(plan: IsolatedRunPlan): WrappedCommand {
   return { command: "unshare", args: unshareArgs(plan) };
 }
 
+/**
+ * The system and runtime folders an execution-root Seatbelt step may read besides its root: the
+ * OS's own tools and libraries, and the Node.js runtime Keiko runs on with its `lib` folder (its
+ * package manager); a Homebrew runtime also gets its prefix's libraries (`installedLibraryReads`).
+ * One list for the product and every test that builds this profile.
+ */
+export function executionRootSystemReadRoots(
+  execPath: string = process.execPath,
+): readonly string[] {
+  return ["/bin", "/usr/bin", "/usr/lib", dirname(execPath), resolve(dirname(execPath), "../lib")];
+}
+
 function seatbeltArgs(plan: IsolatedRunPlan): readonly string[] {
   const profile =
     plan.filesystem === "execution-root"
-      ? executionRootSeatbeltProfile(plan, [
-          "/bin",
-          "/usr/bin",
-          "/usr/lib",
-          dirname(process.execPath),
-          resolve(dirname(process.execPath), "../lib"),
-        ])
+      ? executionRootSeatbeltProfile(plan, executionRootSystemReadRoots())
       : SEATBELT_DENY_EGRESS_PROFILE;
   if (plan.filesystem !== "execution-root") return ["-p", profile, plan.command, ...plan.args];
   // #4878: an execution-root step starts with its sandbox member beside it, inside the same
