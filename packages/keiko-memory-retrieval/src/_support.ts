@@ -46,6 +46,7 @@ export const workspaceScope = (id = "w1"): MemoryScope => ({
 
 export interface BuildRecordOptions {
   readonly id?: string;
+  readonly evidenceSpan?: string;
   readonly scope?: MemoryScope;
   readonly type?: MemoryType;
   readonly body?: string;
@@ -69,6 +70,7 @@ function buildProvenance(options: BuildRecordOptions): MemoryRecord["provenance"
     capturedAt: options.capturedAt ?? 1_000,
     confidence: options.confidence ?? 0.8,
     sensitivity: options.sensitivity ?? "public",
+    ...(options.evidenceSpan === undefined ? {} : { evidenceSpan: options.evidenceSpan }),
   };
 }
 

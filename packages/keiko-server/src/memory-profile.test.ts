@@ -379,10 +379,12 @@ describe("Chat memory with the standing profile (#4228)", () => {
     return store;
   }
 
+  // In a vault this small no word is common to many memories, so the question shares no word with
+  // a fact here; which shared words name no topic the pool decides (#4205 L5).
   it("gives an unrelated question the profile and no retrieved memory", async () => {
     const store = vaultWithTablesAndDog();
     const result = await buildMemoryResult(
-      ask("Fasse mir die Quartalsergebnisse zusammen."),
+      ask("Fasse die Quartalsergebnisse zusammen."),
       deps(store),
       ctx,
     );
@@ -500,9 +502,15 @@ describe("Chat memory with the standing profile (#4228)", () => {
     expect(result.context.memories.map((memory) => memory.memoryId)).toEqual(["lists"]);
     expect(result.context.profile).toBeUndefined();
     expect(result.context.profileRetrievedCount).toBe(1);
-    expect(JSON.stringify(result)).not.toContain("Tabellen");
+    // The replaced value travels only labelled as such, for every question (#4205 L5).
+    expect(result.context.memories.map((memory) => memory.bodyExcerpt).join()).not.toContain(
+      "Tabellen",
+    );
+    expect(result.context.memories[0]?.earlierValues).toEqual([
+      "Ich bevorzuge Tabellen, wenn du mir Zahlen zeigst.",
+    ]);
 
-    // The same history answers a question about the past, labelled as replaced (#4223).
+    // A question about the past gets the same labelled history (#4223).
     const past = await buildMemoryResult(
       ask("Wie wolltest du mir Zahlen früher zeigen?"),
       deps(store),

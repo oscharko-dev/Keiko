@@ -61,11 +61,14 @@ export {
   MEMORY_LEARNING_SURFACES,
   MEMORY_STRUCTURED_PAYLOAD_KINDS,
   PROFILE_EXCLUDED_MEMORY_TAG,
+  CORRECTED_MEMORY_REASON,
   UNCONFIRMED_MEMORY_UPDATE_REASON,
+  isCorrectedMemoryValue,
   isUnconfirmedMemoryUpdate,
   STANDING_FACT_RETENTION_POLICY_KEY,
   evaluateMemorySuppression,
   isMemoryStatusRecallable,
+  memoryWordsText,
   personMemoryTags,
 } from "./memory-records.js";
 
@@ -117,15 +120,6 @@ export {
   validateMemoryStructuredPayload,
   validateMemoryValidityInterval,
 } from "./memory-validation.js";
-
-// ─── Shared negation vocabulary (consolidation #208 + governance #209) ────────
-export type { MemoryNegationTier } from "./memory-negation.js";
-export {
-  MEMORY_NEGATION_TIERS,
-  MEMORY_NEGATION_VOCABULARY,
-  hasMemoryNegationToken,
-  memoryNegationTokens,
-} from "./memory-negation.js";
 
 // ─── Operation validators ─────────────────────────────────────────────────────
 export {

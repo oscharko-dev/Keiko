@@ -23,6 +23,8 @@
 // this with a spy port that records every listByScope call.
 
 import {
+  isCorrectedMemoryValue,
+  memoryWordsText,
   scopeCoordinateKey,
   type MemoryEdge,
   type MemoryId,
@@ -33,11 +35,13 @@ import {
 import { assembleContextBlock, type AssembleContextOptions } from "./context.js";
 import { DEFAULT_MMR_LAMBDA, reorderByMmr, type MmrSameFact } from "./diversity.js";
 import { RetrievalError } from "./errors.js";
-import { asksAboutEarlierValues } from "./history-intent.js";
 import {
-  sharedCodingInformativeWordCountInText,
+  backgroundWordsOf,
+  hasInformativeWord,
+  poolWordsOf,
   sharedInformativeWordCountInText,
-  tokenize,
+  type CommonWords,
+  type PoolWords,
 } from "./relevance.js";
 import { rankMemories, type RankMemoriesQuery } from "./ranking.js";
 import { memorySourceParts, memorySourceSha256 } from "./source-digest.js";
@@ -436,9 +440,11 @@ function semanticScoresAboveFloor(
   return filtered;
 }
 
-function hasQuerySignal(request: MemoryRetrievalRequest): boolean {
-  const lexicalSignal = request.queryText !== undefined && tokenize(request.queryText).length > 0;
-  return lexicalSignal || hasPositiveSemanticSignal(request.semanticById);
+function hasQuerySignal(request: MemoryRetrievalRequest, commonWords: CommonWords): boolean {
+  return (
+    hasInformativeWord(request.queryText, commonWords) ||
+    hasPositiveSemanticSignal(request.semanticById)
+  );
 }
 
 interface ThresholdStep {
@@ -547,7 +553,8 @@ function supersedingSources(
 }
 
 // History of the same fact only: a superseded record of the memory's own scope and of a type the
-// request admits. Another scope belongs to another owner and is never shown.
+// request admits. Another scope belongs to another owner and is never shown. A value the person
+// corrected was never true, so it is no earlier value (the walk still reaches the ones before it).
 function isEarlierValue(
   record: MemoryRecord | undefined,
   home: string,
@@ -597,11 +604,14 @@ function earlierValuesOf(
       .filter((candidate) => isEarlierValue(candidate, home, request))
       .sort(newestFirst);
     values.push(
-      ...next.slice(0, EARLIER_VALUES_MAX - values.length).map((value) => ({
-        memoryId: value.id,
-        body: value.body,
-        sourceSha256: memorySourceSha256(value),
-      })),
+      ...next
+        .filter((value) => !isCorrectedMemoryValue(value))
+        .slice(0, EARLIER_VALUES_MAX - values.length)
+        .map((value) => ({
+          memoryId: value.id,
+          body: value.body,
+          sourceSha256: memorySourceSha256(value),
+        })),
     );
     frontier = next;
     edges =
@@ -612,11 +622,11 @@ function earlierValuesOf(
   return values;
 }
 
-// History reaches the answer only for a question about what held before (history-intent.ts).
+// A recalled fact brings the values it replaced, each labelled as an earlier value. Whether a
+// question asks about the past is the model's to read, never a word list's (#4205 L5).
 function earlierValueOption(
   source: EarlierValueSource,
 ): Pick<AssembleContextOptions, "earlierValuesOf"> {
-  if (!asksAboutEarlierValues(source.request.queryText)) return {};
   return {
     earlierValuesOf: (record): readonly EarlierMemoryValue[] => earlierValuesOf(source, record),
   };
@@ -626,17 +636,26 @@ interface StrictFloorInput {
   readonly request: MemoryRetrievalRequest;
   readonly candidates: ReadonlyMap<MemoryId, MemoryRecord>;
   readonly superseded: ReadonlyMap<MemoryId, readonly string[]>;
+  // The words most of the candidates state, so they name no topic (#4205 L5).
+  readonly commonWords: CommonWords;
+}
+
+// The text of a memory the strict floor reads: a Coding memory's source parts, else its statement
+// and the person's words that prove it.
+function floorText(record: MemoryRecord, request: MemoryRetrievalRequest): string {
+  return request.strictRelevanceProfile === "coding"
+    ? memorySourceParts(record).join("\n")
+    : memoryWordsText(record);
 }
 
 function sharedWords(input: StrictFloorInput, memoryId: MemoryId): number {
   const record = input.candidates.get(memoryId);
-  if (record === undefined) return 0;
-  const { queryText, strictRelevanceProfile } = input.request;
-  const coding = strictRelevanceProfile === "coding";
-  const current = coding ? memorySourceParts(record).join("\n") : record.body;
-  const count = coding ? sharedCodingInformativeWordCountInText : sharedInformativeWordCountInText;
-  const texts = [current, ...(input.superseded.get(memoryId) ?? [])];
-  return Math.max(...texts.map((text) => count(queryText, text)));
+  if (record === undefined || !wordsAreEvidence(input.request)) return 0;
+  const { queryText } = input.request;
+  const texts = [floorText(record, input.request), ...(input.superseded.get(memoryId) ?? [])];
+  return Math.max(
+    ...texts.map((text) => sharedInformativeWordCountInText(queryText, text, input.commonWords)),
+  );
 }
 
 // The strict floor of #4228: only a memory the question is about is retrieved. The standing
@@ -658,20 +677,64 @@ function applyStrictRelevanceFloor(
   return { ranked: kept, omitted };
 }
 
+// The words of the weighed memories: one pool for the lexical score, the query signal and both
+// floors, so a word names a topic in all of them or in none (#4205 L5).
+function poolWords(
+  candidates: readonly MemoryRecord[],
+  request: MemoryRetrievalRequest,
+): PoolWords {
+  const pool = poolWordsOf(candidates.map((record) => floorText(record, request)));
+  const background = backgroundWordsOf(request.queryText, request.wordBackground);
+  if (background.kind !== "read") return pool;
+  // A question word the person's messages state too often names no topic, however few memories
+  // share it (#4841).
+  return { ...pool, isCommon: (word) => pool.isCommon(word) || background.isCommon(word) };
+}
+
+// With too few of the person's messages to tell how they write, a shared word alone is no evidence
+// under the strict floor: recall fails toward nothing, never toward an unrelated memory (#4841).
+function wordsAreEvidence(request: MemoryRetrievalRequest): boolean {
+  return backgroundWordsOf(undefined, request.wordBackground).kind !== "too-small";
+}
+
+/** The words of the memories a recall would weigh, and which memories those are. */
+export interface ScopePool {
+  readonly words: PoolWords;
+  readonly memoryIds: ReadonlySet<MemoryId>;
+}
+
+/**
+ * The words of the memories a recall over `scopes` would weigh, read the way retrieval reads them.
+ * A caller that judges a text against those memories after the recall (which memories an answer
+ * used) takes the same rule instead of a word list of its own.
+ */
+export function poolWordsInScopes(
+  port: MemoryQueryPort,
+  { scopes, nowMs }: Pick<MemoryRetrievalRequest, "scopes" | "nowMs">,
+): ScopePool {
+  const request: MemoryRetrievalRequest = { scopes, nowMs };
+  const { filtered } = fetchAndFilter(port, request, validateAndResolve(request));
+  return {
+    words: poolWords(filtered.candidates, request),
+    memoryIds: new Set(filtered.candidates.map((record) => record.id)),
+  };
+}
+
 function applyRelevanceFloor(
   ranked: readonly IncludedMemory[],
   request: MemoryRetrievalRequest,
-  candidates: readonly MemoryRecord[],
+  pool: { readonly candidates: readonly MemoryRecord[]; readonly commonWords: CommonWords },
   superseded: () => ReadonlyMap<MemoryId, readonly string[]>,
 ): ThresholdStep {
   if (request.strictRelevanceFloor === true) {
     return applyStrictRelevanceFloor(ranked, {
       request,
-      candidates: new Map(candidates.map((record) => [record.id, record])),
+      candidates: new Map(pool.candidates.map((record) => [record.id, record])),
       superseded: superseded(),
+      commonWords: pool.commonWords,
     });
   }
-  if (!hasQuerySignal(request)) {
+  if (!hasQuerySignal(request, pool.commonWords)) {
     return { ranked, omitted: [] };
   }
   const kept: IncludedMemory[] = [];
@@ -713,10 +776,12 @@ function buildRankQuery(
   request: MemoryRetrievalRequest,
   resolved: ResolvedRequest,
   semanticById: ReadonlyMap<MemoryId, number> | undefined,
+  commonWords: CommonWords,
 ): RankMemoriesQuery {
   return {
     nowMs: request.nowMs,
     weights: resolved.weights,
+    commonWords,
     ...(request.queryText === undefined ? {} : { queryText: request.queryText }),
     // An empty set after the relevance floor offers no evidence for rank fusion.
     ...(semanticById?.size ? { semanticById } : {}),
@@ -793,13 +858,15 @@ export function retrieveMemoryContext(
     semanticById,
     resolved.semanticMinScore,
   );
-  const rankQuery = buildRankQuery(request, resolved, semanticById);
+  const commonWords = poolWords(filtered.candidates, request).isCommon;
+  const rankQuery = buildRankQuery(request, resolved, semanticById, commonWords);
   const ranked = rankMemories(
     filtered.candidates,
     rankQuery,
     edgesByMemory === undefined ? {} : { edgesByMemory },
   );
-  const thresholded = applyRelevanceFloor(ranked, relevanceRequest, filtered.candidates, () =>
+  const pool = { candidates: filtered.candidates, commonWords };
+  const thresholded = applyRelevanceFloor(ranked, relevanceRequest, pool, () =>
     supersededBodies(
       port,
       standingProfileCandidates(filtered.candidates, request.standingProfileIds),

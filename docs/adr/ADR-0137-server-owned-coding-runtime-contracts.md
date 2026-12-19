@@ -3751,8 +3751,11 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
 - A recall answers one question, so it takes retrieval's strict relevance floor (as Chat does): a
   pinned or corrected memory the question is not about stays out, while the start context keeps the
   standing policy. Coding recall compares the informative words of the question with the
-  substantive text, including a decision's stored reason. Shared ordinary usage verbs alone do not
-  qualify a Coding fact. A name below three characters, such as `CI`, `DB` or `Go`, is never
+  substantive text, including a decision's stored reason. A word the person writes in more than
+  one of ten of their own Chat messages (and at least three) names no topic, and with fewer than 50
+  of their messages a shared word alone is no evidence, so recall fails toward nothing (#4841); no
+  list of any language decides it. Until Coding recall reads the semantic match (#4859), a rarely
+  written word that two meanings share still qualifies. A name below three characters, such as `CI`, `DB` or `Go`, is never
   evidence on its own. Its meaning depends on the sentence around it, and no field of a record states
   that meaning. Reading it from the wording was tried and rejected: each reviewed version delivered
   an unrelated memory or lost the right one for some ordinary sentence. "Explain CI" therefore finds

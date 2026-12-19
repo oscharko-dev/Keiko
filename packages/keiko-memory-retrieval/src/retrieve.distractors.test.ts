@@ -424,7 +424,10 @@ describe("recall among near-topic distractors (diagnosis mv/diag-recall-distract
 
     it("control: a question about nothing stored supplies no filler (abstention is the floor's job)", () => {
       const store = storeA(0.1);
-      expect(recall(store, "Which colour is the moon?", { semanticById: new Map() })).toEqual([]);
+      // No list names "the" (#4205 L5). In this store only the 21 English records state it and the
+      // 300 fillers are not English, so no share can tell it from a topic; the question names none
+      // of the store's words.
+      expect(recall(store, "Which colour has a moon?", { semanticById: new Map() })).toEqual([]);
     });
   });
 

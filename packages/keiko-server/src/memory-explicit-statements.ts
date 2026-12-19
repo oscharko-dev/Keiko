@@ -10,7 +10,6 @@ import type {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { MemoryId, MemoryRecord, MemoryScope } from "@oscharko-dev/keiko-contracts/memory";
 import {
-  factReplacedByStatement,
   forgetsOnlyIfStored,
   isForgettableStatement,
   type CaptureOutcome,
@@ -39,7 +38,6 @@ import {
   embedAndStoreMemory,
   insertSalienceMemoryWithNoveltyGate,
   type NoveltyInsertOutcome,
-  type NoveltyInsertOptions,
 } from "./memory-embedding.js";
 import {
   CHAT_FORGET_SURFACE,
@@ -47,7 +45,6 @@ import {
   logExplicitMemoryRemember,
 } from "./memory-explicit-statement-log.js";
 import { forgetMemoryFromStatement, forgetStatementNotLearned } from "./memory-handlers.js";
-import { applyLearnedSupersession } from "./memory-learned-facts.js";
 
 type RejectedCaptureOutcome = Extract<CaptureOutcome, { readonly kind: "rejected" }>;
 
@@ -182,7 +179,7 @@ export async function rejectedActionFromOutcome(
     return forgetPreviousStatement(deps, statement);
   }
   logRefusedStatement(outcome, statement.correlationId);
-  return outcome.statement === undefined || outcome.statement === "ambient"
+  return outcome.statement === undefined
     ? { kind: "rejected", reason: outcome.reason }
     : statementRefused(outcome.reason);
 }
@@ -198,41 +195,14 @@ function refusedCandidateAction(
   return statementRefused(reason);
 }
 
-// A newer clear statement wins over what Keiko learned earlier (#4212). Only a learned fact, marked by
-// its evidence, gives way: what the person stated clearly before stays until they change it clearly.
-function replacementOptions(
-  vault: MemoryVaultStore,
-  candidate: MemoryRecord,
-): NoveltyInsertOptions {
-  const learned = vault
-    .listMemoriesByScope(candidate.scope, { status: ["accepted"] })
-    .filter((record) => record.provenance.evidenceSpan !== undefined);
-  const replaced = factReplacedByStatement(
-    candidate.body,
-    learned.map((record) => ({ id: record.id, body: record.body })),
-  );
-  if (replaced === null) return {};
-  const replaces = replaced.id as MemoryId;
-  const seen = learned.find((record) => record.id === replaces);
-  // The novelty gate awaits an embedding before the write. A fact changed meanwhile is no longer the
-  // one compared, so the clear statement is stored beside it and replaces nothing.
-  return {
-    replaces,
-    insert: (record): MemoryRecord => {
-      const current = vault.getMemory(replaces);
-      const unchanged = current?.status === seen?.status && current?.updatedAt === seen?.updatedAt;
-      return applyLearnedSupersession(vault, record, replaces, unchanged ? seen : undefined).record;
-    },
-  };
-}
-
 async function storeUnlessKnownParaphrase(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
   candidate: MemoryRecord,
 ): Promise<ExplicitStatementPersistence> {
+  // A clear statement replaces no learned fact by its words: it is stored beside one it may change,
+  // until the model reads "Merke dir" (#4205 step 7). Keeping both is visible and deletable.
   const outcome = await insertSalienceMemoryWithNoveltyGate(deps, vault, candidate, {
-    ...replacementOptions(vault, candidate),
     explicitStatement: true,
   });
   if (outcome.kind === "disabled" || outcome.kind === "suppressed") return outcome;
@@ -243,8 +213,6 @@ async function storeUnlessKnownParaphrase(
       confirmed: false,
     };
   }
-  if (outcome.kind === "stale")
-    throw new Error("A statement is never restated against a snapshot.");
   const existing = vault.getMemory(outcome.mergedInto);
   if (existing === undefined) throw new Error("Merged memory disappeared during capture.");
   return {
