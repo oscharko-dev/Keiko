@@ -1395,10 +1395,8 @@ function composeWindowsCandidateDeps(
     );
   try {
     const deps = buildUiHandlerDeps(options);
-    disposers.unshift(async () => {
-      await deps.codingRuntimeOrchestrator?.shutdown();
-      await deps.dispose?.();
-    });
+    // The full BFF disposal owns the actor shutdown outcome and records the closed proof.
+    disposers.unshift(async () => deps.dispose?.());
     expect(activation).toHaveBeenCalledOnce();
     return deps;
   } finally {
