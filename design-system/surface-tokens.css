@@ -69,6 +69,14 @@ html:root {
   --ed-breakpoint: var(--text-primary);
   --ed-breakpoint-disabled: var(--text-secondary);
   --ed-breakpoint-ring: var(--text-secondary);
+}
+
+/* Permission and destructive choices have equal visual weight. Only a
+   primary action uses the solid hover pair from the selected theme. */
+html:root {
+  --ai-permission-surface: var(--surface-primary);
+  --ai-permission-border: var(--border-default);
+  --button-primary-surface-hover: var(--accent-solid);
   --button-danger-text: var(--text-primary);
   --button-danger-surface: var(--surface-primary);
   --context-item-text-danger: var(--text-primary);

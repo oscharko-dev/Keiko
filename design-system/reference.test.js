@@ -1,6 +1,6 @@
 // Run from the repository root with node --test design-system/reference.test.js.
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { test } from "node:test";
 import { chromium } from "@playwright/test";
 import { createRequire } from "node:module";
@@ -54,6 +54,19 @@ test("surface inventory includes every window and presentation file exactly once
   const sources = readdirSync(here + "/surfaces")
     .map((name) => read("surfaces/" + name))
     .join("\n");
+  const paths = Array.from(
+    sources.matchAll(/\]\(\.\.\/\.\.\/(packages\/[^)]+)\)/gu),
+    (match) => match[1],
+  );
+  assert.equal(new Set(paths).size, paths.length);
+  for (const path of paths) assert.ok(existsSync(here + "/../" + path), path);
+  for (const [area, marker] of [
+    ["debug", ":scope .keiko-debug-breakpoint"],
+    ["workbench", "diagram theme"],
+    ["evidence", "BACK_TO_CHAT_HIGHLIGHT_MS"],
+  ]) {
+    assert.ok(read("inventory/" + area + ".txt").includes(marker), marker);
+  }
   const registry = read(
     "../packages/keiko-ui/src/app/components/desktop/windows/WindowsRegistry.ts",
   );
@@ -164,6 +177,7 @@ async function compareComposer(page) {
 /** @param {import("@playwright/test").Page} page */
 async function exerciseComposer(page) {
   await compareComposer(page);
+  await primaryHover(page);
   const boxes = page.locator(".c-composer");
   for (const box of await boxes.all()) {
     const input = box.locator("textarea");
@@ -240,9 +254,7 @@ async function exerciseComposer(page) {
     );
   }
   assert.match(await page.locator("#transcript").innerText(), /No command ran/u);
-  await page.locator("#open-review").click();
-  await page.keyboard.press("Escape");
-  assert.equal(await page.evaluate(() => document.activeElement?.id), "open-review");
+  await checkDialogs(page);
 }
 
 /** @param {import("@playwright/test").Page} page */
@@ -270,6 +282,7 @@ async function badgeLevels(page) {
 
 /** @param {import("@playwright/test").Page} page */
 async function exerciseControls(page) {
+  await primaryHover(page);
   await page.locator("#density").check();
   await page.locator("#sample-save").click();
   assert.equal(await page.locator("#sample-name").getAttribute("aria-invalid"), "true");
@@ -310,6 +323,10 @@ async function narrowComposer(page) {
     await chip.click();
     await page.locator("#models").getByRole("button", { name, exact: true }).click();
     await chip.getByText(name, { exact: true }).waitFor();
+    await chip.click();
+    assert.equal(await page.locator("#models button[aria-pressed=true]:focus").innerText(), name);
+    await page.keyboard.press("Escape");
+    assert.ok(await chip.evaluate((el) => el.matches(":focus")));
   }
   const layouts = await page.locator(".c-composer").evaluateAll((forms) =>
     forms.map((form) => {
@@ -335,6 +352,7 @@ async function narrowComposer(page) {
 
 /** @param {import("@playwright/test").Page} page */
 async function modelsLayout(page) {
+  assert.ok(await page.locator("#mock-details").evaluate((el) => el.hasAttribute("inert")));
   for (const lang of ["de", "en"]) {
     await page.locator('[data-lang-set="' + lang + '"]').click();
     assert.equal(
@@ -549,6 +567,80 @@ async function exerciseSchedule(page) {
   assert.equal(await calendar.inputValue(), "2029-02-28");
 }
 
+/** @param {import("@playwright/test").Page} page
+ * @param {string} state */
+async function recoveryContent(page, state) {
+  const chat = page.locator("#chat figure");
+  const runtime = page.locator("#runtime figure");
+  if (state === "empty") {
+    assert.doesNotMatch(await chat.innerText(), /What changed/u);
+    return;
+  }
+  assert.match(await chat.innerText(), /What changed/u);
+  assert.match(await runtime.innerText(), /Read-only command/u);
+  assert.equal(await runtime.locator("code").innerText(), "npm test -- duration");
+  assert.doesNotMatch(await runtime.innerText(), /\$ npm/u);
+  if (state === "loading") {
+    assert.match(await page.locator("#workbench figure").innerText(), /Read the current guide/u);
+    assert.doesNotMatch(await runtime.innerText(), /PASS|FAIL/u);
+  }
+  if (state === "failed") {
+    assert.match(await chat.innerText(), /Partial answer/u);
+    assert.match(await runtime.innerText(), /FAIL +duration/u);
+    assert.doesNotMatch(await runtime.innerText(), /2 passed/u);
+    const link = runtime.getByRole("link");
+    await link.focus();
+    assert.ok(await link.evaluate((el) => el.matches(":focus")));
+  }
+  if (state === "unavailable") {
+    assert.match(await page.locator("#editor figure").innerText(), /const result/u);
+  }
+  if (state === "ready") {
+    assert.match(await runtime.innerText(), /2 passed/u);
+    assert.doesNotMatch(await chat.innerText(), /Partial answer/u);
+  }
+}
+
+/** @param {import("@playwright/test").Page} page */
+async function primaryHover(page) {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.addScriptTag({ path: here + "/a11y-measure.js" });
+  for (const name of ["#sample-save", ".c-composer-send"]) {
+    const button = page.locator(name).first();
+    if (!(await button.count())) continue;
+    if (name === ".c-composer-send") await page.locator("#chat").fill("Test hover");
+    const atomic = () =>
+      button.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return (
+          style.transitionDuration === "0s" ||
+          !/(?:all|background|(?:^|, )color)/u.test(style.transitionProperty)
+        );
+      });
+    assert.ok(await atomic(), name + " leaves hover without mixing the two colour pairs");
+    await button.hover();
+    assert.ok(await atomic(), name + " enters hover without mixing the two colour pairs");
+    for (const high of [false, true]) {
+      const pass = await button.evaluate((el, hc) => {
+        const root = document.documentElement;
+        if (hc) root.dataset.hc = "more";
+        else delete root.dataset.hc;
+        const style = getComputedStyle(el);
+        return (
+          el.matches(":hover:enabled") &&
+          window.KeikoA11y.measure({ fg: style.color, bg: style.backgroundColor, min: 4.5 }).pass
+        );
+      }, high);
+      assert.ok(pass, name);
+    }
+    await page.evaluate(() => {
+      delete document.documentElement.dataset.hc;
+    });
+    await page.mouse.move(1, 1);
+  }
+  await page.emulateMedia({ reducedMotion: "reduce" });
+}
+
 /** @param {import("@playwright/test").Page} page */
 async function exerciseSurfaces(page) {
   const summaries = page.locator("details[id] > summary");
@@ -571,7 +663,7 @@ async function exerciseSurfaces(page) {
           );
           return [
             picker.value,
-            node.querySelector("[data-result]")?.hasAttribute("hidden"),
+            node.querySelector("[data-result]")?.getAttribute("aria-busy"),
             spoken.length,
             spoken[0]?.tagName,
             spoken[0]?.textContent.trim(),
@@ -582,13 +674,18 @@ async function exerciseSurfaces(page) {
     for (const result of results) {
       assert.deepEqual(result.slice(0, 4), [
         state,
-        state !== "ready",
+        String(state === "loading"),
         1,
         state === "failed" ? "DIV" : "OUTPUT",
       ]);
       assert.ok(result[4]);
     }
     assert.equal(new Set(results.map((result) => result[4])).size, results.length);
+    assert.equal(
+      await tiles.locator("[data-result]:visible").count(),
+      state === "empty" ? 0 : results.length,
+    );
+    await recoveryContent(page, state);
   }
   const first = tiles.first().locator("select");
   await first.focus();
@@ -635,6 +732,10 @@ async function exercisePage(page, name) {
   if (name === "controls") await exerciseControls(page);
   if (name === "guide") await exerciseSurfaces(page);
   if (name === "tokens") {
+    const search = page.locator("#search-tokens");
+    await search.fill("busy imagery");
+    assert.equal(await page.locator("#found").innerText(), "2 tokens");
+    await search.clear();
     const failed = await page.evaluate(() => window.referenceContrastFailures);
     assert.deepEqual(failed, []);
     const filter = page.locator("#availability");
@@ -649,12 +750,143 @@ async function exercisePage(page, name) {
     assert.ok(await page.getByText("--space-1", { exact: true }).isVisible());
     await filter.selectOption("all");
   }
-  if (name === "inputs") await exerciseSchedule(page);
+  if (name === "inputs") {
+    await exerciseSchedule(page);
+    await exerciseInputExamples(page);
+  }
   if (name === "components") {
     await badgeLevels(page);
     await exerciseGauges(page);
     await gaugeHover(page);
     await gaugeBounds(page);
+  }
+}
+
+/** @param {import("@playwright/test").Page} page */
+async function checkDialogs(page) {
+  for (const [width, height] of [
+    [1366, 900],
+    [320, 285],
+  ]) {
+    await page.setViewportSize({ width, height });
+    for (const opener of [page.locator("#open-review"), page.locator(".cmpModelChip").first()]) {
+      await opener.click();
+      const dialog = page.locator("dialog[open]");
+      const rect = await dialog.boundingBox();
+      assert.ok(
+        rect &&
+          Math.abs(2 * rect.x + rect.width - width) < 2 &&
+          Math.abs(2 * rect.y + rect.height - height) < 2,
+      );
+      if ((await dialog.getAttribute("id")) === "review-dialog") {
+        const body = dialog.getByRole("region", { name: "Git diff for format.ts" });
+        assert.ok(
+          await body.evaluate(
+            (el) => el.matches(":focus") && getComputedStyle(el).overflowY === "auto",
+          ),
+        );
+        assert.ok(await dialog.evaluate((el) => el.scrollHeight <= el.clientHeight));
+        await page.keyboard.press("Shift+Tab");
+        assert.ok(
+          await dialog
+            .getByRole("button", { name: "Close review" })
+            .evaluate((el) => el.matches(":focus")),
+        );
+      }
+      await page.keyboard.press("Escape");
+      assert.ok(await opener.evaluate((el) => el.matches(":focus")));
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 960 });
+}
+
+/** @param {import("@playwright/test").Page} page */
+async function exerciseInputExamples(page) {
+  const combo = page.locator("#combo-in");
+  await combo.focus();
+  await combo.press("ArrowDown");
+  await combo.press("Enter");
+  const model = await combo.inputValue();
+  assert.ok(model);
+  await combo.fill("other");
+  await combo.press("Escape");
+  assert.equal(await combo.inputValue(), model);
+  await combo.press("ArrowDown");
+  assert.equal(
+    await page.locator("#combo-list [aria-selected=true]").getAttribute("data-v"),
+    model,
+  );
+  await combo.press("Escape");
+  await page.locator(".c-tag button").first().press("Enter");
+  assert.equal(await page.locator(".c-tag button:focus").count(), 1);
+  assert.match(await page.locator("#tag-note").innerText(), /Removed @maya/u);
+  await page.keyboard.press("Enter");
+  assert.equal(await page.locator("#taginput:focus").count(), 1);
+  const chooser = page.waitForEvent("filechooser");
+  await page.locator("#drop").press("Enter");
+  await (
+    await chooser
+  ).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: globalThis.Buffer.alloc(0) });
+  assert.match(await page.locator("#file-result").innerText(), /Selected notes.txt/u);
+}
+
+/** @param {import("@playwright/test").Page} page */
+async function gitLayout(page) {
+  for (const width of [320, 768, 901, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 700 });
+    for (const mode of ["changes", "history", "empty"]) {
+      await page.locator('[data-go="' + mode + '"]').click();
+      assert.ok(await page.locator("#gwWin").evaluate((el) => el.scrollWidth <= el.clientWidth));
+      if (mode === "empty") continue;
+      const diff = page.getByRole("region", { name: "Selected file changes" });
+      assert.ok(await diff.evaluate((el) => el.clientWidth >= 200 && el.clientHeight > 0));
+      for (const item of [
+        page.locator(".gw-cell.last"),
+        page.locator(".gw-actions button").first(),
+        diff,
+      ]) {
+        await item.focus();
+        assert.ok(
+          await item.evaluate((el) => {
+            const rect = el.getBoundingClientRect();
+            const frame = el.closest("#gwWin")?.getBoundingClientRect();
+            return (
+              el.matches(":focus") && frame && rect.left >= frame.left && rect.right <= frame.right
+            );
+          }),
+        );
+      }
+    }
+  }
+}
+
+/** @param {import("@playwright/test").Page} page
+ * @param {string} name */
+async function compactLayout(page, name) {
+  if (name === "settings-models") await modelsLayout(page);
+  if (name === "workspace") await narrowComposer(page);
+  if (name === "git-window") await gitLayout(page);
+  if (name === "Keiko Icon System") {
+    for (const width of [901, 1024]) {
+      await page.setViewportSize({ width, height: 720 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    }
+  }
+  if (name === "messages") {
+    assert.ok(
+      await page
+        .locator(".map-table tbody td:nth-child(2)")
+        .evaluateAll((cells) => cells.every((el) => el.clientWidth >= 100)),
+    );
+  }
+  if (name === "ai-components") {
+    const controls = await page
+      .locator(".ai-permit-act button")
+      .evaluateAll((nodes) =>
+        nodes.map((el) => [el.className, getComputedStyle(el).backgroundColor]),
+      );
+    assert.equal(controls.length, 2);
+    assert.deepEqual(controls[0], controls[1]);
   }
 }
 
@@ -668,8 +900,7 @@ test("reference interactions, keyboard, contrast and reflow", async (t) => {
         try {
           await exercisePage(page, name);
           await accessibility(page);
-          if (name === "settings-models") await modelsLayout(page);
-          if (name === "workspace") await narrowComposer(page);
+          await compactLayout(page, name);
         } finally {
           await page.close();
         }

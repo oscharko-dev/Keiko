@@ -273,3 +273,7 @@ components PdfCanvasPage PdfCitationPreviewWindow
 1068 style minHeight
 1158 style height
 1166 style height
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/pdf-citation-preview-session.ts
+95 return BACK_TO_CHAT_HIGHLIGHT_ATTR = "data-back-to-chat-highlighted"
+96 return BACK_TO_CHAT_HIGHLIGHT_MS = 1800

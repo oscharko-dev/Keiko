@@ -11,9 +11,9 @@
     const query = search.value.trim().toLowerCase();
     let matches = 0;
     for (const group of groups) {
-      const entire = get("h2", window.HTMLHeadingElement, group)
-        .textContent.toLowerCase()
-        .includes(query);
+      const entire = Array.from(group.querySelectorAll("h2, p")).some((node) =>
+        node.textContent.toLowerCase().replaceAll(/\s+/gu, " ").includes(query),
+      );
       let count = 0;
       for (const token of group.querySelectorAll("code")) {
         const source = token.hasAttribute("data-reference-only")
@@ -69,11 +69,22 @@
         if (!result.pass) failures.push(text + " on " + surface);
       }
     }
-    const checks = pairs.length * materials.length * window.KeikoA11y.MODES.length;
+    for (const [ink, fill] of [
+      ["button-primary-text", "button-primary-surface"],
+      ["accent-solid-ink", "button-primary-surface-hover"],
+    ]) {
+      const result = window.KeikoA11y.measure({
+        fg: "var(--" + ink + ")",
+        bg: "var(--" + fill + ")",
+        min: 4.5,
+      });
+      if (!result.pass) failures.push(ink + " on " + fill);
+    }
+    const checks = (pairs.length * materials.length + 2) * window.KeikoA11y.MODES.length;
     get("#measurement", window.HTMLParagraphElement).textContent = failures.length
       ? "Needs review · " + failures.join(", ")
       : checks +
-        " checks passed in light, dark and both high contrast modes. Primary, secondary and hint text meet 4.5:1. Control edges, focus and status glyphs meet 3:1 across canvas, card, nested and inset surfaces.";
+        " checks passed in light, dark and both high contrast modes. Primary buttons at rest and on hover, secondary text and hints meet 4.5:1. Control edges, focus and status glyphs meet 3:1 across canvas, card, nested and inset surfaces.";
     return failures;
   }
   window.referenceContrastFailures = checkContrast();

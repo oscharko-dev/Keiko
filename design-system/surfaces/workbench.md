@@ -44,3 +44,4 @@ The transcript study leaves frame, long-session navigation, disclosures, interru
 - [codingWorkbenchMath.ts](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/codingWorkbenchMath.ts)
 - [codingWorkbenchPairingHold.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/codingWorkbenchPairingHold.tsx)
 - [workbench-slot.tsx](../../packages/keiko-ui/src/lib/workbench-slot.tsx)
+- [codingWorkbenchDiagram.ts](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/codingWorkbenchDiagram.ts)

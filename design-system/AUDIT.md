@@ -5,7 +5,7 @@ This audit compares [dev at 9dd31a0d2](https://github.com/oscharko-dev/Keiko/tre
 ## Scope and evidence
 
 - The [registry](../packages/keiko-ui/src/app/components/desktop/windows/WindowsRegistry.ts), [renderers](../packages/keiko-ui/src/app/components/desktop/widgets/index.tsx) and [offer policy](../packages/keiko-ui/src/app/components/desktop/windows/interfaceOffer.ts) give 43 window types. A registered renderer alone does not establish that a window is offered.
-- The 476 files include all 351 production TSX sources and 104 CSS sheets under the UI and editor source roots, plus 21 TypeScript entry, theme, styling and behaviour sources including the browser handoff. Excluded tests, harnesses, generated output, fixtures and third-party internals. Included providers with no visible control so a view changing ownership remains traceable.
+- The 478 files include all 351 production TSX sources and 104 CSS sheets under the UI and editor source roots, plus 23 TypeScript entry, theme, styling and behaviour sources including the browser handoff. Excluded tests, harnesses, generated output, fixtures and third-party internals. Included providers with no visible control so a view changing ownership remains traceable.
 - PostCSS found 19,157 declarations inside style rules and 6,025 selector occurrences, including nested conditions, keyframes and both palettes. 5,917 selectors lack an exact spelling in the original root CSS files. This is a migration search list. A local selector can already implement a documented pattern and a matching name can still differ in behaviour.
 - The TypeScript syntax tree yielded 786 JSX style attributes. The per-area indexes include named component candidates, inline property locations, typed style objects, DOM mutations and custom properties used outside the original CSS catalog. Component counts would overstate the number of unique controls because wrappers and partial views compose into one control.
 - The reference comparison covers anatomy, activation, loading, empty, retry, disabled, selection, conflict, unavailable and reduced-motion behaviour. It is source-based. Browser checks of the new examples do not establish conformance of the running product, assistive technology or an eight-hour session.
@@ -61,6 +61,21 @@ Each surface page lists its files exactly once and links to the [usage, do, avoi
 ### Changes in the 1.6.0 baseline
 
 The shared Button and ActionsMenu now own actions across panels. The model role view and new gauge bring their own component styles. Check slow and moderate readings against the [adoption decision](DECISIONS.md). A low reading alone is never a failure. The [catalogue](tokens.html) separates 408 compiled bindings, 28 selector-local product names and 52 reference additions. A name in a canonical source alone does not establish that it ships.
+
+### Computed values and responsive rules
+
+Sharing a name does not guarantee the same value. Compare the [product bindings](product-token-bindings.json) with the reference cascade and read values on their owning element. The reference is a proposal wherever these differ.
+
+| Role                               | Product at the audit revision                                                                                      | Reference and migration check                                                                                                                                   |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Light modal backdrop               | `--overlay-scrim` uses `oklch(0.3 0.01 160 / 0.34)`                                                                | The reference uses black at 55%. Compare nested contrast and background legibility before choosing a common scrim.                                              |
+| Light success                      | `--ok` uses `oklch(0.5 0.13 160)`                                                                                  | The reference uses hue 146 at the same lightness and chroma. Keep success distinct from selection and check the glyph against each surface.                     |
+| Workspace rail and right reserve   | 50 px each. At width ≤700 px or height ≤430 px both become 44 px. At width ≤420 px the right reserve becomes zero. | The reference exposes 50 px for both roles even at 320 px. Preserve the product breakpoints when migrating and test both sides of each threshold.               |
+| Primary hover and access questions | Product aliases retain their current bindings.                                                                     | The reference pairs solid fill and its ink for hover and uses a neutral border and surface for permission. Recheck the rendered states in all four appearances. |
+
+### Generated presentation
+
+The [debug index](inventory/debug.txt) includes the scoped Monaco stylesheet with its scope placeholder normalised. Review conditional, logpoint, disabled, hit and current-line shapes alongside inline values. The [Workbench index](inventory/workbench.txt) records diagram theme, layout and look. The [source index](inventory/evidence.txt) records the PDF return marker and its lifetime. See [diagram rendering](guide.html#workbench) and [citation return](guide.html#evidence). These generated rules are additional to the counts for CSS files above.
 
 ## Reading the style inventory
 

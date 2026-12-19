@@ -283,14 +283,29 @@
           </div>
         </div>
         <dialog id="review-dialog" aria-labelledby="review-title">
-          <div class="stack">
-            <h3 id="review-title">Review changes</h3>
-            <p>Whole task · src/format.ts</p>
+          <header class="row">
+            <span class="ico" data-licon="code" data-size="18" aria-hidden="true"></span>
+            <div class="viewer-name">
+              <h3 id="review-title" title="format.ts">format.ts</h3>
+              <span class="key">src · +1 −1</span>
+            </div>
+            <form method="dialog">
+              <button class="c-iconbtn" aria-label="Close review">
+                <span class="ico" data-licon="close" data-size="18" aria-hidden="true"></span>
+              </button>
+            </form>
+          </header>
+          <div
+            role="region"
+            aria-label="Git diff for format.ts"
+            tabindex="0"
+            autofocus
+            class="viewer-content"
+          >
             <pre
               class="well"
             ><span class="remove">− 1  export const unit = "sec"</span><span class="add">+ 1  export const unit = "s"</span></pre>
             <p>One line removed and one added.</p>
-            <form method="dialog"><button class="c-btn" autofocus>Close review</button></form>
           </div>
         </dialog>
         <p>

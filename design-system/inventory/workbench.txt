@@ -531,3 +531,8 @@ components CodingWorkbenchPairingHold
 
 packages/keiko-ui/src/lib/workbench-slot.tsx
 components WorkbenchSlotProvider
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/codingWorkbenchDiagram.ts
+132 diagram theme: dark ? "dark" : "neutral"
+135 diagram layout: "dagre"
+136 diagram look: "classic"

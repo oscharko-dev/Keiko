@@ -12,6 +12,7 @@
     const dictate = get('[aria-label="Dictate"]', window.HTMLButtonElement, form);
     const attachment = get(".cmp-attachment", window.HTMLDivElement, form);
     const remove = get("button", window.HTMLButtonElement, attachment);
+    let choice = "local";
     let selected = true;
     const send = get(".c-composer-send", window.HTMLButtonElement, form);
     const status = get("output", window.HTMLOutputElement, form);
@@ -77,7 +78,8 @@
         "close",
         () => {
           if (!picker.returnValue) return;
-          selected = picker.returnValue !== "clear";
+          choice = picker.returnValue;
+          selected = choice !== "clear";
           const option = get(
             'button[value="' + picker.returnValue + '"]',
             window.HTMLButtonElement,
@@ -90,7 +92,11 @@
         },
         { once: true },
       );
+      for (const option of picker.querySelectorAll("button")) {
+        if (option.value) option.setAttribute("aria-pressed", String(option.value === choice));
+      }
       picker.showModal();
+      get('button[aria-pressed="true"]', window.HTMLButtonElement, picker).focus();
     });
     attach.addEventListener("click", () => {
       attachment.hidden = false;

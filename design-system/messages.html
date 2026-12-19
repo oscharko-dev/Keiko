@@ -318,6 +318,48 @@
           grid-template-columns: 1fr;
         }
       }
+      @media (max-width: 46rem), (min-width: 901px) and (max-width: 1110px) {
+        .map-table,
+        .map-table tbody,
+        .map-table tr {
+          display: block;
+        }
+        .map-table thead {
+          position: absolute;
+          inline-size: 1px;
+          block-size: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+        }
+        .map-table tbody tr {
+          border-bottom: 1px solid var(--border-default);
+          padding-block: var(--space-4);
+        }
+        .map-table tbody td {
+          display: block;
+          width: auto;
+          border: 0;
+          padding: var(--space-2) 0;
+        }
+        .map-table tbody td::before {
+          display: block;
+          font-size: var(--text-label);
+          font-weight: var(--weight-semibold);
+          color: var(--text-secondary);
+        }
+        .map-table td:first-child::before {
+          content: "State" / "";
+        }
+        .map-table td:nth-child(2)::before {
+          content: "Level" / "";
+        }
+        .map-table td:nth-child(3)::before {
+          content: "Tone" / "";
+        }
+        .map-table td:nth-child(4)::before {
+          content: "Example" / "";
+        }
+      }
     </style>
   </head>
   <body class="ds">

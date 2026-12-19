@@ -9,6 +9,16 @@ components HierarchyTree CallHierarchyPanel
 171 style padding
 outside base sheets --ed-border
 
+packages/keiko-editor/src/components/debug-monaco-styles.ts
+12 local :scope .keiko-debug-breakpoint  | width=10px · height=10px · margin=3px auto 0 · border=1px solid var(--ed-breakpoint)
+13 local :scope .keiko-debug-breakpoint-conditional
+14 local :scope .keiko-debug-breakpoint-logpoint  | border-radius=1px
+15 local :scope .keiko-debug-breakpoint-ring  | border=2px solid var(--ed-breakpoint-disabled)
+16 local :scope .keiko-debug-breakpoint-hit  | box-shadow=0 0 0 3px var(--ed-breakpoint-ring), 0 0 0 6px color-mix(in oklch, var(--ed-breakpoint-ring) 20%, transparent)
+17 local :scope .keiko-debug-breakpoint-hit::after  | margin-inline-start=2px · border-width=4px 0 4px 6px
+18 local :scope .keiko-debug-current-line  | margin=4px auto 0 · border-width=5px 0 5px 8px
+19 local :scope .keiko-debug-inline-value  | border-radius=5px · padding=0 6px · margin-left=10px
+
 packages/keiko-ui/src/app/components/desktop/widgets/DebugPanelSessionHost.tsx
 components DebugPanelSessionHost
 

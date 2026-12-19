@@ -43,7 +43,7 @@
 .book .compact-stack {
   gap: var(--space-3);
 }
-.book .stack > * + * {
+.book .stack > * + :not(dialog) {
   margin: 0;
 }
 .book .pair {
@@ -307,4 +307,37 @@
 .book .token-list code[data-component-only]::after {
   content: "Product component · " attr(data-value);
   font-weight: var(--weight-medium);
+}
+
+.book dialog[open] {
+  margin: auto;
+}
+.book #review-dialog[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--space-4);
+  overflow: hidden;
+  inline-size: min(1180px, calc(100% - var(--space-9)));
+  max-block-size: min(920px, 90dvh);
+}
+.book .viewer-name {
+  flex: 1;
+  min-inline-size: 0;
+}
+.book .viewer-name h3 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.book .viewer-content {
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: auto;
+  padding: var(--space-2);
+}
+.book .viewer-content p {
+  margin-block-start: var(--space-3);
+}
+.book #models [aria-pressed="true"]::before {
+  content: "✓" / "";
 }

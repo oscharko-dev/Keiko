@@ -20,7 +20,13 @@
       const state = picker.value;
       const message = figure.getAttribute("data-" + state);
       if (!message) throw new Error("Missing preview for " + title);
-      result.hidden = state !== "ready";
+      result.hidden = state === "empty";
+      for (const fragment of result.querySelectorAll("[data-states]")) {
+        fragment.toggleAttribute(
+          "hidden",
+          !fragment.getAttribute("data-states")?.split(" ").includes(state),
+        );
+      }
       result.setAttribute("aria-busy", String(state === "loading"));
       if (state === "failed") feedback(status, failure, message, "failed", "error");
       else if (state === "ready") feedback(status, failure, message, "ok", "success");

@@ -38,7 +38,7 @@ function compact(value) {
 }
 
 /** @param {string} source */
-function styles(source) {
+function styles(source, offset = 0) {
   /** @type {string[]} */
   const lines = [];
   postcss.parse(source).walkRules((rule) => {
@@ -55,7 +55,7 @@ function styles(source) {
     });
     const kind = matched ? " shared " : " local ";
     const values = literals.length ? "  | " + literals.join(" · ") : "";
-    lines.push(rule.source?.start?.line + kind + compact(rule.selector) + values);
+    lines.push((rule.source?.start?.line ?? 1) + offset + kind + compact(rule.selector) + values);
   });
   return lines;
 }
@@ -86,9 +86,30 @@ function components(file, source) {
   const names = new Set();
   /** @type {string[]} */
   const lines = [];
+  /** @param {ts.Node} node
+   * @param {number} line */
+  function generatedStyles(node, line) {
+    if (ts.isTemplateExpression(node) && node.getText().includes(".keiko-debug-")) {
+      const css = node.getText().slice(1, -1).replaceAll("${root}", ":scope");
+      lines.push(...styles(css, line - 1));
+    }
+    if (
+      ts.isPropertyAssignment(node) &&
+      file.endsWith("/codingWorkbenchDiagram.ts") &&
+      ["theme", "look", "layout"].includes(node.name.getText())
+    )
+      lines.push(line + " diagram " + compact(node.getText()));
+    if (
+      file.endsWith("/pdf-citation-preview-session.ts") &&
+      ts.isVariableDeclaration(node) &&
+      node.name.getText().startsWith("BACK_TO_CHAT_HIGHLIGHT")
+    )
+      lines.push(line + " return " + compact(node.getText()));
+  }
   /** @param {ts.Node} node */
   function visit(node) {
     const line = tree.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+    generatedStyles(node, line);
     const name = componentName(node);
     if (name) names.add(name);
     if (ts.isJsxAttribute(node) && node.name.getText() === "style")

@@ -70,6 +70,10 @@
       background 0.13s,
       transform 0.06s;
   }
+  /* Swap primary ink and fill together, including on pointer leave. */
+  .c-btn--primary {
+    transition: transform 0.06s;
+  }
 }
 .c-btn:hover {
   border-color: var(--border-strong);
@@ -85,6 +89,8 @@
 }
 .c-btn--primary:hover {
   background: var(--button-primary-surface-hover);
+  color: var(--accent-solid-ink);
+  box-shadow: inset 0 0 0 var(--stroke) currentColor;
   border-color: transparent;
 }
 .c-btn--accent {
@@ -711,6 +717,8 @@
 }
 .c-composer-send:enabled:hover {
   background: var(--button-primary-surface-hover);
+  color: var(--accent-solid-ink);
+  box-shadow: inset 0 0 0 var(--stroke) currentColor;
 }
 
 /* ── model speed gauge ─────────────────────────────────────

@@ -25,9 +25,10 @@
     <style>
       /* Git-window showcase — scoped to this page only; every value reads a design token. */
       .gw-frame {
+        container-type: inline-size;
         width: 100%;
         max-width: 1180px;
-        height: 660px;
+        height: auto;
         display: flex;
         flex-direction: column;
       }
@@ -1000,6 +1001,72 @@
         background: var(--accent-dim);
         color: var(--accent-text);
         box-shadow: inset 0 0 0 1px var(--accent-line);
+      }
+
+      /* Let the frame follow the reference column, including beside the navigation rail. */
+      .gw-win {
+        min-block-size: min(660px, 80dvh);
+      }
+      .gw-diff {
+        max-block-size: 34rem;
+      }
+      @container (max-width: 56rem) {
+        .gw-win,
+        .gw-body,
+        .gw-left,
+        .gw-right,
+        .gw-changes,
+        .gw-diff {
+          flex: none;
+          inline-size: 100%;
+          min-inline-size: 0;
+        }
+        .gw-body {
+          flex-direction: column;
+        }
+        .gw-left {
+          border-right: none;
+        }
+        .gw-toolbar,
+        .gw-toolbar-empty,
+        .gw-actions,
+        .gw-diffhdr,
+        .gw-cdetail .row,
+        .gw-win .kx-winhead {
+          height: auto;
+          flex-wrap: wrap;
+          row-gap: var(--space-3);
+          padding-block: var(--space-3);
+        }
+        .gw-cell {
+          padding: var(--space-3) var(--space-5);
+          max-inline-size: 100%;
+        }
+        .gw-actions {
+          border: 0;
+          padding-inline: var(--space-5);
+        }
+        .gw-btn {
+          height: auto;
+          min-block-size: var(--control-height);
+        }
+        .gw-file,
+        .gw-commitrow {
+          gap: var(--space-3);
+          padding-inline: var(--space-3);
+        }
+        .gw-file > *,
+        .gw-commitrow > *,
+        .gw-agent > * {
+          min-width: 0;
+        }
+        .gw-diffhdr .gw-path {
+          overflow-wrap: anywhere;
+          min-inline-size: 0;
+        }
+        .gw-diff {
+          min-block-size: 10rem;
+        }
       }
     </style>
   </head>

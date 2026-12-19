@@ -781,6 +781,12 @@ a {
 
 /* These roles also cover examples that load the product-bound AI sheet. */
 .ds .ai-stop,
+.ds .ai-permit-h .ic {
+  background: transparent;
+}
+.ds .ai-permit-scope .gr {
+  color: var(--text-secondary);
+}
 .ds .ai-danger,
 .ds .ai-danger-h .ic,
 .ds .ai-danger p code {
