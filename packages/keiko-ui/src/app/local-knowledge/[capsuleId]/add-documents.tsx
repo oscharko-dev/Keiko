@@ -87,7 +87,7 @@ function nativeDocumentFilters(t: I18nTranslate): readonly NativeFileDialogFilte
   }));
 }
 
-export function parseFilesInput(value: string): readonly string[] {
+function parseFilesInput(value: string): readonly string[] {
   return Array.from(
     new Set(
       value
@@ -105,7 +105,7 @@ export function parseFilesInput(value: string): readonly string[] {
 // citations, instead of whole-file re-embedding on every refresh. Specific-file selection and
 // repository mode are mutually exclusive (a "some files from this repo" scope would defeat the
 // git-aware incremental logic), so repository mode wins outright and the files input is ignored.
-export function buildScope(
+function buildScope(
   rootPath: string,
   filesInput: string,
   repositoryMode: boolean,

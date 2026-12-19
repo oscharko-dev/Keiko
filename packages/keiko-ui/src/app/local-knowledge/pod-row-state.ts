@@ -131,7 +131,7 @@ function readyKind(input: PodStateInput): PodRowStateKind {
   return run?.status === "succeeded" && run.failedDocuments > 0 ? "partly-read" : "ready";
 }
 
-export function podStateKind(input: PodStateInput): PodRowStateKind {
+function podStateKind(input: PodStateInput): PodRowStateKind {
   const { lifecycleState } = input;
   if (lifecycleState === "indexing") {
     return runWasInterrupted(input.latestRun) ? "interrupted" : "processing";
@@ -150,7 +150,7 @@ export function podState(input: PodStateInput): PodRowState {
   return STATES[podStateKind(input)];
 }
 
-export function capsuleRowStateKind(capsule: CapsuleListEntry): PodRowStateKind {
+function capsuleRowStateKind(capsule: CapsuleListEntry): PodRowStateKind {
   return podStateKind({
     lifecycleState: capsule.lifecycleState,
     sourceCount: capsule.sourceCount,

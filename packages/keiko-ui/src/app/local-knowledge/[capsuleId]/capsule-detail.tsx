@@ -1045,7 +1045,7 @@ interface SourceStateView {
  * A source's one state in words (knowledge-pods.html#pod). Documents that could not be read are
  * attention, amber like the partly-read hint, never red: the rest of the pod still answers.
  */
-export function sourceStateView(
+function sourceStateView(
   src: SourceIndexStats,
   running: boolean,
   t: I18nTranslate,
@@ -1789,7 +1789,7 @@ function optionalResumeImplementation(resumeImpl: typeof resumeCapsuleLargeDocum
 // ---------------------------------------------------------------------------
 
 /** No search (embedding) model is active: adding documents starts nothing. */
-export function searchModelMissing(data: CapsuleDetailData): boolean {
+function searchModelMissing(data: CapsuleDetailData): boolean {
   const reason = data.health.embeddingCompatibility?.reason;
   return reason === "gateway-config-missing" || reason === "no-current-embedding-model";
 }

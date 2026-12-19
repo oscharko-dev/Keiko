@@ -460,7 +460,7 @@ function RunPart({ run, progress }: PartProps): ReactNode {
 // ---------------------------------------------------------------------------
 
 /** A calm hint with one next step, never a coloured block ("Red only for real errors"). */
-export function SearchModelHint({
+function SearchModelHint({
   onOpenModelSettings,
 }: {
   readonly onOpenModelSettings: (() => void) | undefined;

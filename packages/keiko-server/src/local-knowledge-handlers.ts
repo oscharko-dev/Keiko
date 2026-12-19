@@ -3670,12 +3670,10 @@ function assertFilesScopeSizeLimits(root: string, files: readonly string[]): voi
 // every guard below (denied paths, size ceiling, dedup) and the source's name treat both alike.
 // Anything else, including a path that does not exist, is left to the guard to refuse.
 function isRegularFileWithoutLink(path: string): boolean {
-  try {
-    return lstatSync(path, { throwIfNoEntry: false })?.isFile() === true;
-  } catch {
-    // An unreadable path is no file this request may read; the source guard refuses it.
-    return false;
-  }
+  // existsSync answers false, never throws, for a path the process may not look at (EACCES) or an
+  // invalid one; lstat then tells a regular file from a link or a folder.
+  if (!existsSync(path)) return false;
+  return lstatSync(path, { throwIfNoEntry: false })?.isFile() === true;
 }
 
 export function typedFileAsFilesScope(scope: KnowledgeSourceScope): KnowledgeSourceScope {

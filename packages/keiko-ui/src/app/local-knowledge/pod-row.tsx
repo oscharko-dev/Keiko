@@ -62,7 +62,7 @@ export interface PodNextAction {
   readonly onClick: () => void;
 }
 
-export function PodNextButton({ action }: { readonly action: PodNextAction }): ReactNode {
+function PodNextButton({ action }: { readonly action: PodNextAction }): ReactNode {
   return (
     <button
       type="button"

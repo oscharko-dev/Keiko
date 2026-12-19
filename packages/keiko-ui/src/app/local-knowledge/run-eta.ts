@@ -35,7 +35,7 @@ export const ETA_MAX_RATE_DEVIATION = 1 / 3;
 /** The recent rate is read over the last minute of readings. */
 export const ETA_RECENT_WINDOW_MS = 60_000;
 /** Readings kept per step: ten minutes at one reading every two seconds. */
-export const ETA_MAX_READINGS = 300;
+const ETA_MAX_READINGS = 300;
 /** Numbers refresh at most every two seconds; closer readings add nothing. */
 export const ETA_MIN_READING_GAP_MS = 2_000;
 

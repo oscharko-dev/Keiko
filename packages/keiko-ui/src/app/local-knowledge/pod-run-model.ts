@@ -8,8 +8,8 @@ import type {
   LocalKnowledgeRunLargeDocument,
 } from "@oscharko-dev/keiko-contracts";
 
-export type RunStepKey = "read" | "split" | "search";
-export type RunStepStatus = "done" | "now" | "later";
+type RunStepKey = "read" | "split" | "search";
+type RunStepStatus = "done" | "now" | "later";
 
 export interface RunStep {
   readonly key: RunStepKey;
