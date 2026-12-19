@@ -1,0 +1,256 @@
+Source index · 04a8e59f0 · settings
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/AutonomySettings.module.css
+1 local .root  | max-width=720px
+8 local .header
+15 local .header h2
+23 local .header p, .footnote
+32 shared .status  | border=1px solid var(--border-subtle)
+47 local .status::before  | width=6px · height=6px · box-shadow=0 0 0 3px var(--surface-accent-subtle)
+56 local .fieldset
+63 local .fieldset legend  | letter-spacing=0.02em
+71 local .group
+76 local .option  | min-height=62px · grid-template-columns=18px minmax(0, 1fr) · border=1px solid var(--border-subtle)
+94 local .option:hover
+99 local .option:focus-within  | outline=2px solid var(--focus-ring) · outline-offset=2px
+104 local .option[data-selected="true"]  | box-shadow=inset 3px 0 0 var(--accent), 0 0 0 1px color-mix(in srgb, var(--accent) 8%, transparent)
+112 local .option:has(input:disabled)
+117 local .option input  | width=16px · height=16px · border=1px solid var(--border-strong)
+127 local .option input:checked  | border=4px solid var(--accent)
+132 local .optionText
+138 local .optionText strong
+145 local .optionText span
+151 local .option[data-capped="true"] .optionText strong
+155 local .capped  | border=1px solid var(--border-subtle)
+167 local .notice, .error  | border-inline-start=3px solid var(--feedback-warning)
+180 local .error
+185 local .footnote  | border-top=1px solid var(--border-subtle)
+192 local .header
+197 shared .status
+201 local .option
+208 local .option, .option[data-selected="true"], .capped, .status, .notice, .error
+220 local .option[data-selected="true"]  | outline=2px solid Highlight
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/AutonomySettings.tsx
+components ModeOption GitHubIssueAccessToggle GitHubIssueAccessStatus GitHubIssueAccessSettings AutonomySettings
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/EditorProfilePortability.tsx
+components EditorProfilePortability PortabilityControls PortabilityStatus ImportPreview PreviewRow
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/EditorProfilesPanel.tsx
+components EditorProfilesPanel ProfileActions
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/EditorSettingsPanel.module.css
+1 local .section  | gap=12px
+6 local .header  | gap=4px
+11 local .title  | font-size=13px
+17 local .description, .meta, .empty, .help  | font-size=11px
+26 local .toolbar  | gap=8px
+33 local .profileCurrent  | font-size=11px
+39 local .profileActions  | gap=6px
+46 local .portability  | gap=10px · border=1px solid var(--border-subtle) · border-radius=10px · padding=12px
+55 local .preview  | gap=8px
+61 local .previewTable  | font-size=10px
+68 local .previewTable th, .previewTable td  | border-bottom=1px solid var(--border-subtle) · padding=6px
+76 local .previewTable code
+82 local .field  | gap=4px · font-size=10px
+89 local .input, .select  | min-height=32px · border=1px solid var(--border-default) · border-radius=7px · padding=5px 8px
+100 local .input:focus-visible, .select:focus-visible, .button:focus-visible, .checkbox:focus-visible  | outline=2px solid var(--accent) · outline-offset=2px
+108 local .checkboxField  | gap=7px · min-height=32px · font-size=10px
+117 local .checkbox
+121 local .button  | min-height=32px · border=1px solid var(--border-subtle) · border-radius=7px · padding=5px 9px · font-size=10px
+133 local .button:hover:not(:disabled)
+137 local .button:disabled, .input:disabled, .select:disabled
+144 local .alert  | gap=8px · border=1px solid var(--warn) · border-radius=8px · padding=8px · font-size=11px
+157 local .list  | gap=10px
+162 shared .card  | gap=10px · border=1px solid var(--border-subtle) · border-radius=10px · padding=12px
+171 local .cardHeader  | gap=10px
+178 local .name  | font-size=12px
+184 local .badges  | gap=4px
+190 local .badge  | border=1px solid var(--border-subtle) · border-radius=999px · font-size=9px · padding=2px 6px
+198 local .badge[data-tone="warn"]
+202 local .badge[data-tone="danger"]
+206 local .kbd  | border=1px solid var(--border-subtle) · border-radius=5px · font-size=10px · padding=1px 5px
+216 local .control  | gap=8px
+230 local .srOnly  | width=1px · height=1px
+241 local .confirmBackdrop  | background=rgb(0 0 0 / 45%)
+251 local .confirmDialog  | gap=10px · max-width=min(420px, 92vw) · border=1px solid var(--border-default) · border-radius=10px · padding=16px
+262 local .confirmDialog:focus-visible  | outline=2px solid var(--accent) · outline-offset=2px
+267 local .confirmTitle  | font-size=13px
+272 local .confirmBody  | font-size=11px
+278 local .confirmActions  | gap=8px
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/EditorSettingsPanel.tsx
+components EditorSettingsPanel EditorSettingCard SettingControl AiActivationConfirmDialog
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/KeyboardShortcutsPanel.tsx
+components KeyboardShortcutsPanel ShortcutHeader ShortcutToolbar ShortcutRow ShortcutSummary ShortcutActions RecordingControls ShortcutDiagnostics
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/ManagedLanguageSettings.module.css
+1 local .section  | gap=12px
+6 local .header  | gap=4px
+11 local .title  | font-size=13px
+17 local .description, .reason, .meta, .empty  | font-size=11px
+26 local .list  | gap=10px
+31 shared .card  | border=1px solid var(--border-subtle) · border-radius=10px · padding=12px · gap=10px
+40 local .cardHeader  | gap=12px
+47 local .language  | font-size=12px
+53 local .state  | gap=6px · border=1px solid var(--border-subtle) · border-radius=999px · padding=3px 8px · font-size=10px
+65 local .state[data-state="active"], .state[data-state="available"]
+70 local .state[data-state="degraded"], .state[data-state="restartRequired"], .state[data-state="starting"]
+76 local .state[data-state="unhealthy"], .state[data-state="disabledByPolicy"]
+81 local .details  | grid-template-columns=repeat(auto-fit, minmax(180px, 1fr)) · gap=8px
+87 local .detail  | border=1px solid var(--border-subtle) · border-radius=8px · padding=8px
+94 local .detailTitle  | font-size=10px · margin-bottom=5px
+101 local .capabilities  | gap=4px
+110 local .capability  | border=1px solid var(--border-subtle) · border-radius=999px · font-size=9px · padding=2px 6px
+119 local .actions  | gap=6px
+125 local .form  | gap=8px · border-top=1px solid var(--border-subtle) · padding-top=9px
+132 local .field  | gap=4px · font-size=10px
+139 local .input  | min-height=32px · border=1px solid var(--border-default) · border-radius=7px · padding=5px 8px
+149 local .input:focus-visible  | outline=2px solid var(--accent) · outline-offset=2px
+154 local .checkField  | gap=7px · font-size=10px
+162 local .button  | min-height=32px · border=1px solid var(--border-subtle) · border-radius=7px · padding=5px 9px · font-size=10px
+174 local .button:hover:not(:disabled)
+178 local .button:focus-visible  | outline=2px solid var(--accent) · outline-offset=2px
+183 local .button:disabled
+188 local .primary
+192 local .danger
+196 local .alert  | border=1px solid var(--danger) · border-radius=8px · padding=9px · gap=10px · font-size=11px
+208 local .dialogBackdrop  | padding=18px · background=color-mix(in srgb, var(--surface-primary) 78%, transparent)
+218 local .dialog  | width=min(420px, 100%) · border=1px solid var(--border-strong) · border-radius=10px · padding=14px · gap=10px
+229 local .dialogTitle  | font-size=13px
+235 local .dialogActions  | gap=7px
+241 local .srOnly  | width=1px · height=1px · margin=-1px
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/ManagedLanguageSettings.tsx
+components ManagedLanguageSettings LanguageCard CapabilitySummary HealthSummary ConfigurationSummary RuntimeSettingsEditor
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/McpServerAuthorization.tsx
+components McpServerAuthorization
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/McpServerAvailability.tsx
+components AvailabilityRows McpServerAvailability
+46 style overflowWrap
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/McpSettingsForm.tsx
+components FieldHelp TextField HeaderOptions RemoteFields RemoteConnectionOptions StoredEntries EnvironmentFileField LocalFields ToolPolicies ConnectionType FormNotices McpForm
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/McpSettingsImport.tsx
+components ImportError PreviewTarget ImportPreview ImportActions McpSettingsImport ImportEditor ImportTextInput ImportExample ImportFile
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/McpSettingsPanel.module.css
+1 local .cmpPanel  | gap=20px · max-width=960px · padding=20px · font-size=13px
+13 local .cmpPanel :is(h2, h3, p)
+16 local .cmpHeader h2  | font-size=20px · letter-spacing=-0.025em
+21 local .cmpHeader p  | margin-top=6px · max-width=480px
+26 local .cmpAvailability  | gap=10px · font-size=12px
+33 local .cmpAvailability svg  | width=16px · height=16px
+39 local .cmpOverview  | gap=12px
+43 local .cmpListHeading  | gap=12px
+49 local .cmpListHeading h3  | font-size=13px
+53 local .cmpListHeading > span  | font-size=12px
+57 local .cmpServers  | gap=12px
+64 local .cmpCard  | border=1px solid var(--border-subtle) · border-radius=12px
+70 local .cmpCardHeader  | gap=12px · padding=16px
+77 local .cmpServerIcon  | width=38px · height=38px · border=1px solid var(--border-subtle) · border-radius=10px
+88 local .cmpServerIcon svg  | width=20px · height=20px
+92 local .cmpServerIdentity  | min-width=100px
+96 local .cmpServerIdentity h3  | font-size=14px
+102 local .cmpTarget  | font-size=12px
+107 local .cmpBadge  | gap=6px · border=1px solid var(--border-subtle) · padding=4px 9px · border-radius=999px · font-size=11px
+117 local .cmpStatusDot  | width=6px · height=6px
+124 local .cmpBadge[data-state="connected"]  | background=color-mix(in srgb, var(--ok) 8%, transparent) · border-color=color-mix(in srgb, var(--ok) 25%, transparent)
+129 local .cmpBadge[data-state="failed"]
+132 local .cmpCardFooter  | gap=10px · padding=10px 16px · border-top=1px solid var(--border-subtle)
+141 local .cmpTransport  | font-size=11px
+145 local .cmpActions  | gap=8px
+151 local .cmpPanel button  | gap=7px · min-height=36px · padding=7px 11px · border=1px solid var(--border-default) · border-radius=8px · font-size=12px
+167 local .cmpPanel button svg  | width=15px · height=15px
+172 local .cmpPanel button:hover:not(:disabled)
+176 local .cmpPanel button.cmpPrimary  | background=color-mix(in srgb, var(--accent) 15%, var(--surface-elevated)) · border-color=color-mix(in srgb, var(--accent) 45%, var(--border-default))
+181 local .cmpPanel button.cmpPrimary:hover:not(:disabled)  | background=color-mix(in srgb, var(--accent) 24%, var(--surface-elevated))
+184 local .cmpPanel button.cmpDanger
+187 local .cmpPanel button:disabled
+191 local .cmpFormCard  | border=1px solid var(--border-subtle) · border-radius=12px · padding=20px
+197 local .cmpForm  | gap=16px
+205 local .cmpForm legend  | font-size=15px · padding=0 0 18px
+211 local .cmpForm label  | gap=7px · font-size=12px
+218 local .cmpForm :is(input:not([type="checkbox"]), textarea, select)  | min-height=38px · border=1px solid var(--border-default) · border-radius=8px · padding=9px 11px · font-size=13px
+231 local .cmpForm textarea
+234 local .cmpForm input[readonly]
+237 local .cmpForm input[type="file"]  | font-size=12px
+240 local .cmpForm input::file-selector-button  | border-radius=5px · padding=4px 7px · margin-right=8px
+249 local .cmpForm .cmpCheck  | gap=8px
+254 local .cmpCheck input  | width=16px · height=16px
+259 local .cmpForm p, .cmpHelp  | font-size=12px
+264 local .cmpPanel :is(input, select, textarea, button):focus-visible  | outline=2px solid var(--accent) · outline-offset=3px
+268 local .cmpAlert  | gap=16px · padding=14px 16px · border=1px solid color-mix(in srgb, var(--warn) 40%, var(--border-default)) · border-radius=10px · background=color-mix(in srgb, var(--warn) 6%, var(--surface-elevated))
+278 local .cmpAlert strong  | font-size=13px · margin-bottom=4px
+284 local .cmpAlert p  | font-size=12px
+288 local .cmpAlert > button
+291 local .cmpEmpty  | gap=8px · padding=32px 20px · border=1px dashed var(--border-default) · border-radius=12px
+301 local .cmpEmpty svg  | width=28px · height=28px · margin-bottom=6px
+307 local .cmpEmpty h3  | font-size=14px
+311 local .cmpRemoveConfirm  | gap=8px · padding=10px · border=1px solid var(--danger) · border-radius=8px
+320 local .cmpRemoveConfirm p  | font-size=12px
+325 local .cmpCardHeader  | gap=10px
+328 local .cmpBadge  | margin-left=50px
+331 local .cmpCardFooter
+335 local .cmpAlert
+341 local .cmpInputStack  | gap=var(--sp-2, 8px)
+347 local .cmpFieldHelp  | gap=6px · font-size=12px
+355 local .cmpFieldHelp svg  | width=14px · height=14px · flex=0 0 14px · margin-top=2px
+362 local .cmpDisclosure  | border=1px solid var(--border-subtle) · border-radius=8px · padding=10px 12px
+368 local .cmpDisclosure[open] > * + *  | margin-top=10px
+372 local .cmpDisclosure summary
+377 local .cmpPanel summary:focus-visible  | outline=2px solid var(--accent) · outline-offset=3px
+382 local .cmpImportInputs  | gap=8px
+388 local .cmpForm .cmpJson
+393 local .cmpImportPreview  | border=1px solid var(--border-default) · border-radius=8px · padding=14px
+400 local .cmpImportPreview h4  | margin=0 0 6px
+404 local .cmpImportPreview ul  | gap=6px · margin=10px 0 0
+412 local .cmpImportPreview li  | gap=4px 12px · border-top=1px solid var(--border-subtle) · padding-top=6px
+422 local .cmpPanel .cmpFormProblem, .cmpForm [role="alert"]
+427 local .cmpPanel .cmpImportSuccess  | border=1px solid var(--border-default) · border-radius=8px · padding=10px 12px
+435 local .cmpSetupActions  | grid-template-columns=repeat(auto-fit, minmax(min(100%, 245px), 1fr)) · gap=10px
+441 local .cmpSetupActions[hidden]
+445 local .cmpPanel .cmpSetupActions > button  | gap=11px · padding=12px
+454 local .cmpSetupActions > button > svg  | margin-top=2px
+458 local .cmpSetupActions > button > span  | gap=3px
+463 local .cmpSetupActions strong  | font-size=13px
+468 local .cmpSetupActions strong + span
+472 local .cmpRefused  | border-top=1px solid var(--border-subtle) · padding=10px 16px 12px · font-size=12px
+478 local .cmpRefused ul  | margin=4px 0 0 · padding-left=16px
+482 local .cmpRefusedName
+outside base sheets --sp-2
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/McpSettingsPanel.tsx
+components McpServerCard RefusedTools ServerAuthorization McpServerActions McpRemoveAction McpOverview McpSettingsError SetupActions McpSettingsPanel
+188 style margin minInlineSize
+218 style margin
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/SettingsPanel.module.css
+1 local .cmpVoiceSetupBadge  | background=color-mix(in oklab, var(--warn) 14%, transparent) · border-color=color-mix(in oklab, var(--warn) 30%, transparent)
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/SettingsPanel.tsx
+components VoiceEligibilityBadge EligibleChatBadge ConversationEligibilityBadge CapabilityApplyConfirmDialog CapabilityDisagreementActions ReadinessReportCopyButton ReasoningOnToolTurnsNote ReadinessNotes ReadinessSummary ModelActivationBar ModelRowActions ModelCapabilityRow GeneralPrefs ModelsTabContent SettingsPanel
+866 style {NATIVE_BLOCK_STYLE}
+1315 style object fill
+1316 style object bgFill
+1317 style object gridFill
+1318 style object cameraSmoothnessFill
+1321 style object frameBorderFill
+1324 style object frameInnerGlowFill
+1454 style {fill}
+1478 style {bgFill}
+1502 style {gridFill}
+1526 style {cameraSmoothnessFill}
+1551 style {frameBorderFill}
+1575 style {frameInnerGlowFill}
+1856 style {NATIVE_BLOCK_STYLE}
+1931 style background
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/WorkspaceSnippetsPanel.tsx
+components WorkspaceSnippetsPanel SnippetEditor SnippetField SnippetList

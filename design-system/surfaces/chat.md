@@ -1,0 +1,25 @@
+# Chat, streaming and history
+
+Streaming and tool examples lack a unified draft, history selection, interrupted answer and handoff lifecycle.
+
+[Usage, cautions and accessibility](../guide.html#chat) · [Shared states](../controls.html#matrix) · [Tokens](../tokens.html) · [Source index](../inventory/chat.txt)
+
+- Transcript and processing pipeline
+- Choice and workflow handoff
+- History and bulk selection
+
+## Migration package 2
+
+- [ChatProcessingPipeline.module.css](../../packages/keiko-ui/src/app/components/desktop/ChatProcessingPipeline.module.css)
+- [ChatProcessingPipeline.tsx](../../packages/keiko-ui/src/app/components/desktop/ChatProcessingPipeline.tsx)
+- [ChatWindow.module.css](../../packages/keiko-ui/src/app/components/desktop/ChatWindow.module.css)
+- [ChatWindow.tsx](../../packages/keiko-ui/src/app/components/desktop/ChatWindow.tsx)
+- [WorkflowHandoff.tsx](../../packages/keiko-ui/src/app/components/desktop/WorkflowHandoff.tsx)
+- [codingTaskHandoff.tsx](../../packages/keiko-ui/src/app/components/desktop/codingTaskHandoff.tsx)
+- [ChatSessionContext.tsx](../../packages/keiko-ui/src/app/components/desktop/context/ChatSessionContext.tsx)
+- [ChatChoiceNotice.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/ChatChoiceNotice.module.css)
+- [ChatHistoryDeleteConfirm.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/ChatHistoryDeleteConfirm.tsx)
+- [ChatHistoryPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/ChatHistoryPanel.tsx)
+- [ChatHistorySelection.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/ChatHistorySelection.module.css)
+- [ChatHistorySelectionToolbar.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/ChatHistorySelectionToolbar.tsx)
+- [useFollowNewest.ts](../../packages/keiko-ui/src/lib/useFollowNewest.ts)

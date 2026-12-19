@@ -1,0 +1,145 @@
+Source index · 04a8e59f0 · connections
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/atlassian-connectors/AtlassianConnectorsApp.tsx
+components AtlassianConnectorsApp
+20 style height
+
+packages/keiko-ui/src/app/atlassian-connectors/error.tsx
+components AtlassianConnectorsRouteError
+
+packages/keiko-ui/src/app/atlassian-connectors/page.tsx
+components AtlassianConnectorsPage
+
+packages/keiko-ui/src/app/components/desktop/widgets/connectors/AddConnectorForm.tsx
+components ProviderSelect EntryFieldsView EntryForm VerifyPhase AddConnectorForm
+
+packages/keiko-ui/src/app/components/desktop/widgets/connectors/AtlassianConnectorsPanel.tsx
+components ConnectorList AddConnectorButton AddConnectorAction ConnectorsHeading ConnectorsFeedback ConnectorsSection JiraLivePodsSection AtlassianConnectorsPanel
+
+packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorApprovalsPanel.tsx
+components ApprovalResultNotice OutcomeView ApprovalMeta ApprovalContentPreview ApprovalActions ApprovalRow ConnectorApprovalsPanel
+
+packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorCard.tsx
+components CardHeader DeleteConfirm CardActions CardManagement CardError CompatibilityNotice LiveConnectorCard ConnectorCard
+
+packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorScopeForm.tsx
+components ScopeChips JqlField ConnectorScopeForm
+
+packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorSyncPanel.tsx
+components SyncJobView ConnectorSyncPanel
+
+packages/keiko-ui/src/app/components/desktop/widgets/connectors/ConnectorUpdateForm.tsx
+components UpdateButtons ConnectorUpdateForm
+
+packages/keiko-ui/src/app/components/desktop/widgets/connectors/GitHubPodCard.tsx
+components StatusChip StatusHint PodActions RemoveConfirm ConnectionFacts RotateButtons RotateForm CardProblem VerifiedNotice CardPanel GitHubPodCard
+
+packages/keiko-ui/src/app/components/desktop/widgets/connectors/GitHubPodConnectionFields.tsx
+components NewGitHubConnectionFields UnusedConnectionRemoval
+
+packages/keiko-ui/src/app/components/desktop/widgets/connectors/GitHubPodEditor.tsx
+components GitHubPodEditor LoadedPodEditor ConnectionField DefaultRepositoryField TemplateSourceField TemplateDirectoryField ScopeFields PodSaveProblem PodEditorActions ConnectionChoice PodEditorForm
+
+packages/keiko-ui/src/app/components/desktop/widgets/connectors/GitHubPodsPanel.tsx
+components GitHubPodsPanel CreateButton GitHubPodList GitHubPodsFeedback
+
+packages/keiko-ui/src/app/components/desktop/widgets/connectors/GitHubRepositoryPicker.tsx
+components GitHubRepositoryFailure RepositoryList EmptyRepositories LookupFailure NameField RepositoryByName MoreRepositories GitHubRepositoryPicker
+
+packages/keiko-ui/src/app/components/desktop/widgets/connectors/GitHubTokenGuidance.tsx
+components PermissionList GitHubTokenGuidance
+
+packages/keiko-ui/src/app/components/desktop/widgets/connectors/LivePodCard.tsx
+components StatusChip FailedHint StatusHint VerifyAnnouncement LivePodActions LivePodIdentity LivePodHeader
+
+packages/keiko-ui/src/app/components/desktop/widgets/connectors/Notice.tsx
+components Notice
+
+packages/keiko-ui/src/app/components/desktop/widgets/connectors/PodActionsMenu.tsx
+components MenuList PodActionsMenu
+
+packages/keiko-ui/src/app/components/desktop/widgets/connectors/TextField.tsx
+components TextField
+
+packages/keiko-ui/src/app/components/desktop/widgets/connectors/VerifyConnectionStatus.tsx
+components VerifyConnectionStatus
+
+packages/keiko-ui/src/app/components/desktop/widgets/connectors/connectors.module.css
+7 local .scope
+11 local .scope:global(.acx-panel)  | gap=16px · padding=16px 18px · font-size=13px
+26 local .scope.cmpEmbedded  | --cmp-embedded-actions-gap=6px
+35 local .cmpEmbeddedToolbar
+39 local .cmpEmbeddedToolbar .cmpPodTitle
+43 local .cmpPodToolbarActions
+50 local .cmpCreatePodButton  | inline-size=12rem
+56 local .scope.cmpEmbedded .cmpPodList
+60 local .scope.cmpEmbedded .cmpPodSection
+64 local .scope.cmpEmbedded .cmpPodCard, .scope.cmpEmbedded .cmpPodEmpty  | padding=10px 12px · border=1px solid var(--border-subtle)
+74 local .scope.cmpEmbedded .cmpPodEmpty
+79 local .cmpEmbedded .cmpPodIdentity  | flex-basis=10rem
+83 local .scope :global(.acx-title)  | font-size=16px
+89 local .scope :global(.acx-subtitle)  | margin=4px 0 0 · font-size=12px
+96 local .scope :global(.acx-section)  | gap=10px
+102 local .scope :global(.acx-section-title)  | font-size=11px · letter-spacing=0.04em
+111 local .scope :global(.acx-list)  | gap=10px
+120 local .scope :global(.acx-card)  | gap=8px · padding=12px 14px · border=1px solid var(--border-strong)
+130 local .scope :global(.acx-card-head)  | gap=10px
+138 local .scope :global(.acx-card-title)  | font-size=13.5px
+145 local .scope :global(.acx-meta)  | font-size=11.5px
+153 local .scope :global(.acx-content-preview)  | padding=8px 10px · border=1px solid var(--border-strong) · font-size=12px
+166 local .scope :global(.acx-content-preview-label)
+173 local .scope :global(.acx-content-preview-unavailable)  | border-color=color-mix(in oklch, var(--feedback-warning) 45%, var(--border-strong)) · background=color-mix(in oklch, var(--feedback-warning) 12%, var(--surface-primary))
+180 local .scope :global(.acx-actions)  | gap=var(--cmp-embedded-actions-gap, 8px)
+187 local .scope :global(.acx-form)  | gap=12px · padding=14px · border=1px solid var(--border-strong)
+197 local .scope :global(.acx-field)  | gap=4px
+203 local .scope :global(.acx-label)  | font-size=11.5px
+209 local .scope :global(.acx-input), .scope :global(.acx-select)  | min-height=32px · padding=6px 9px · border=1px solid var(--border-strong) · font-size=13px
+221 local .scope :global(.acx-input):focus-visible, .scope :global(.acx-select):focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+227 local .scope :global(.acx-input[aria-invalid="true"])
+231 local .scope :global(.acx-hint)  | font-size=11px
+238 local .cmpTokenGuide summary
+243 local .cmpTokenGuide p, .cmpTokenGuide ul
+248 local .cmpTokenGuideHeading
+252 local .cmpTokenGuideList
+256 local .scope :global(.acx-error)  | font-size=11.5px
+263 local .scope :global(.acx-notice)  | gap=2px · padding=8px 10px · border=1px solid var(--border-strong) · font-size=12px
+276 local .scope :global(.acx-notice-label)
+280 local .scope :global(.acx-notice[data-tone="ok"])  | border-color=color-mix( in oklch, var(--feedback-success, var(--accent)) 45%, var(--border-strong) ) · background=color-mix( in oklch, var(--feedback-success, var(--accent)) 12%, var(--surface-primary) )
+294 local .scope :global(.acx-notice[data-tone="warning"])  | border-color=color-mix(in oklch, var(--feedback-warning) 45%, var(--border-strong)) · background=color-mix(in oklch, var(--feedback-warning) 12%, var(--surface-primary))
+299 local .scope :global(.acx-notice[data-tone="danger"])  | border-color=color-mix(in oklch, var(--feedback-danger) 45%, var(--border-strong)) · background=color-mix(in oklch, var(--feedback-danger) 12%, var(--surface-primary))
+304 local .scope :global(.acx-chips)  | gap=6px
+313 local .scope :global(.acx-chip)  | gap=6px · padding=2px 4px 2px 9px · border=1px solid var(--border-strong) · border-radius=999px · font-size=12px
+324 local .scope :global(.acx-chip-remove)  | width=18px · height=18px · border-radius=999px · font-size=13px
+338 local .scope :global(.acx-chip-remove):hover
+342 local .scope :global(.acx-chip-remove):focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=1px
+347 local .scope :global(.acx-counts)  | grid-template-columns=repeat(auto-fill, minmax(120px, 1fr)) · gap=2px 14px · font-size=12px
+357 local .scope :global(.acx-counts) dt
+362 local .scope :global(.acx-counts) dt::after
+366 local .scope :global(.acx-counts) dd
+372 local .scope :global(.acx-degraded)  | padding-left=16px · gap=2px · font-size=11.5px
+383 local .scope :global(.acx-badge-row)  | gap=8px
+390 local .scope :global(.acx-empty), .scope :global(.acx-muted)  | font-size=12px
+398 local .scope :global(.acx-status)  | font-size=12px
+406 local .cmpPodHead  | gap=8px 10px
+415 local .cmpPodIdentity  | flex=1 1 14rem
+420 local .cmpPodEmbeddedIdentity  | gap=8px
+426 local .cmpPodChip
+430 local .cmpPodUrl
+436 local .cmpPodMenu
+440 local .cmpPodMenuTrigger  | min-width=32px · padding-inline=8px · font-size=16px
+447 local .cmpPodMenuList  | top=calc(100% + 4px) · min-width=180px · padding=4px · border=1px solid var(--border-default) · border-radius=10px · box-shadow=0 8px 30px #0003
+461 local .cmpPodMenuItem  | min-height=30px · padding=0 10px · font-size=13px
+475 local .cmpPodMenuItem:hover, .cmpPodMenuItem:focus-visible
+481 local .cmpPodMenuItem[data-danger="true"]
+485 local .cmpPodActions
+491 local .cmpRepositoryPicker  | gap=6px
+501 local .cmpRepositoryLegend  | margin-bottom=4px
+506 local .cmpRepositoryByName  | gap=8px
+512 local .cmpRepositoryByName input
+517 local .cmpRepositoryRows  | gap=6px
+523 local .cmpRepositoryRow  | gap=8px
+outside base sheets --cmp-embedded-actions-gap
+
+packages/keiko-ui/src/app/components/desktop/widgets/connectors/sync-summary.tsx
+components JobStatusBadge SyncProgressCounts SyncChangeCounts SyncDegradation

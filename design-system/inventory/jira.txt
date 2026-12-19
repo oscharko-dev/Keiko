@@ -1,0 +1,111 @@
+Source index · 04a8e59f0 · jira
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/components/desktop/JiraAttachmentReview.module.css
+1 local .cmpFacts  | gap=4px · padding=8px 10px · border=1px solid var(--border-strong)
+
+packages/keiko-ui/src/app/components/desktop/JiraAttachmentReview.tsx
+components JiraAttachmentReview
+
+packages/keiko-ui/src/app/components/desktop/JiraChatTools.module.css
+1 local .cmpLayout
+6 local .cmpContent  | grid-template-columns=minmax(9rem, 11rem) minmax(0, 1fr)
+13 local .cmpContent[data-cards="false"]
+16 local .cmpStack  | gap=8px
+23 local .cmpContent
+27 local .cmpExchange  | gap=8px
+32 local .cmpCard  | gap=8px · padding=12px 14px · border=1px solid var(--border-strong)
+44 local .cmpCardBody  | gap=8px
+53 local .cmpCard p
+56 local .cmpActions  | gap=8px
+62 local .cmpIssues, .cmpProblems  | gap=4px
+70 local .cmpMoreIssues
+73 local .cmpProblems li  | padding-inline-start=10px · border-inline-start=2px solid var(--feedback-warning)
+77 local .cmpResultItems, .cmpResultProblems
+85 local .cmpResultTitle, .cmpResultTitle a
+92 local .cmpResultText
+95 local .cmpResultMore summary  | min-block-size=24px
+101 local .cmpResultMore summary:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+105 local .cmpResultProblems li  | border-inline-start=2px solid var(--feedback-warning)
+110 local .cmpPreview  | padding=8px · border=1px solid var(--border-strong)
+120 local .cmpPreview:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+126 local .cmpDraft  | padding=8px 10px · border=1px solid var(--border-strong)
+133 local .cmpDraft legend  | padding-inline=4px
+138 local .cmpDraftTree  | gap=4px
+145 local .cmpDraftTree .cmpDraftTree  | margin-block-start=4px · padding-inline-start=24px
+149 local .cmpDraftItem  | gap=8px
+155 local .cmpDraftItem input  | margin-block-start=3px
+159 local .cmpDraftItem input:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+163 local .cmpDraftSummary
+167 local .cmpFactsGroup
+173 local .cmpDraftNote
+178 local .cmpDraftBody
+182 local .cmpDraftFields  | gap=2px · margin=4px 0 0
+191 local .cmpDraftFields > div  | gap=0 8px
+198 local .cmpDraftFields dt
+204 local .cmpDraftFields dd
+210 local .cmpDraftFields .cmpDraftFields  | padding-inline-start=8px · border-inline-start=1px solid var(--border-subtle, var(--border-strong))
+215 local .cmpDraftValue
+220 local .cmpServerQuestion  | border-inline-start=2px solid var(--border-strong)
+225 local .cmpServerQuestion p
+229 local .cmpServerQuestionText  | max-block-size=12em
+237 local .cmpGitMessage
+243 local .cmpGitFiles  | margin-block-start=4px
+250 local .cmpGitFiles > legend
+255 local .cmpGitFiles > section  | max-block-size=12em · margin-block-start=2px
+260 local .cmpGitFiles ul  | padding-inline-start=1.25em
+264 local .cmpGitChange  | margin-inline-start=0.5em
+268 local .cmpGitDeleted > code
+271 local .cmpGitFiles > p  | margin=2px 0 0
+275 local .cmpDraftList  | padding-inline-start=16px
+280 local .cmpDraftMore  | min-block-size=24px · min-inline-size=24px · margin-inline-start=6px · padding=0 4px
+295 local .cmpDraftMore:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+301 local .cmpFigures  | gap=12px 24px
+307 local .cmpFigures div  | gap=2px
+312 local .cmpFigures dt
+315 local .cmpFigures dd
+
+packages/keiko-ui/src/app/components/desktop/JiraChatTools.tsx
+components KnowledgeCoverageNotice JiraToolResultDetails JiraContextLink JiraResultTitle JiraResultItem JiraResultItems JiraNotCreatedLine JiraResultCounts JiraMoreRows JiraResultList JiraItemName JiraProblemList JiraDraftProblemLine JiraRules JiraRuleList JiraRuleNotices JiraValidationLine JiraResultProblems JiraToolOutcome JiraToolExchange JiraCardBody JiraCardFrame JiraToolContents JiraChatTools ToolExchangeCards GitHubExchangeCard
+
+packages/keiko-ui/src/app/components/desktop/JiraDecisionActions.tsx
+components JiraDecisionActions
+
+packages/keiko-ui/src/app/components/desktop/JiraDraftPreview.tsx
+components CollapsibleText DraftValue DraftFields ItemFields ItemRelations DraftItem JiraDraftPreview
+
+packages/keiko-ui/src/app/components/desktop/JiraHumanInput.tsx
+components OwnerConfirmationField PrivateField PrivateInputActions PrivateInputControls PrivateInputReview PrivateInputRefresh JiraHumanInput
+
+packages/keiko-ui/src/app/components/desktop/JiraProgress.module.css
+2 local .cmpProgress  | gap=6px
+9 local .cmpTrack  | block-size=6px
+20 local .cmpTrack::-webkit-progress-bar
+23 local .cmpTrack::-webkit-progress-value  | transition=inline-size 200ms ease-out
+28 local .cmpTrack::-moz-progress-bar
+32 local .cmpProgress[data-tone="success"] .cmpTrack
+35 local .cmpProgress[data-tone="warning"] .cmpTrack
+39 local .cmpTrack::-webkit-progress-value
+44 local .cmpTrack[data-complete="true"]::-webkit-progress-value, .cmpProgress[data-stopped="true"] .cmpTrack::-webkit-progress-value
+49 local .cmpTrack  | border=1px solid CanvasText
+55 local .cmpProgress[data-indeterminate="true"] .cmpTrack
+60 local .cmpLabel
+64 local .cmpRegion  | gap=6px
+70 local .cmpProgress[data-indeterminate="true"] .cmpTrack  | animation=cmp-working 1.3s linear infinite
+81 shared to
+86 local .cmpProgress[data-indeterminate="true"] .cmpTrack  | background=color-mix(in srgb, var(--feedback-info) 40%, var(--border-subtle))
+
+packages/keiko-ui/src/app/components/desktop/JiraProgressCards.tsx
+components ProgressBar BatchProgress RequirementsReadCard
+
+packages/keiko-ui/src/app/components/desktop/JiraReportCard.tsx
+components EstimateField ReportStatus TemplateCoverage RequiredFields Compliance Figures ExportActions JiraReportCard
+
+packages/keiko-ui/src/app/components/desktop/JiraWriteApproval.tsx
+components WriteApprovalActions ActionDetails ServerQuestion ApprovalHeader StagedDraftNote GitHubChangeDetails GitWriteFile GitWriteFiles GitWriteFacts GitWriteDetails ApprovalContent PlainApprovalDetails ApprovalStatus JiraWriteApproval
+
+packages/keiko-ui/src/app/components/desktop/jiraNames.tsx
+components ChatJiraNames
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/JiraPodWorkspaceAction.tsx
+components JiraPodWorkspaceAction LivePodWorkspaceAction

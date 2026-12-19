@@ -1,0 +1,153 @@
+Source index · 04a8e59f0 · files
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/FilePreview.module.css
+1 local .cmpReferencedLine  | box-shadow=inset 2px 0 var(--text-accent)
+7 local .cmpReferencedLine  | outline=1px solid Highlight · outline-offset=-1px
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/FilePreview.tsx
+components ViewerPreviewActions MetadataRow CopyStatusOutput TextPreviewBanners PreviewRevealNotice PreviewSourceRow PreviewReadingRegion TextFilePreview ImageFilePreview BinaryFilePreview PreviewKindContent PreviewFailure RefreshStatusOutput ViewerPreviewFrame PanelCopyActions PanelTrailingActions PanelPreviewFrame FilePreview
+542 style {style}
+562 style { { "--fpv-gutter-w": `max(44px, calc(${String(String(props.lines.length).length)}ch + 16px)
+1118 style {NATIVE_BLOCK_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/FilesPresentation.module.css
+1 local .cmpScreenReaderOnly  | width=1px · height=1px · margin=-1px
+13 local .cmpEntry.cmpEntry, .cmpEntry .cmpName
+18 local .cmpEntry .cmpName
+22 local .cmpEntry[data-muted="true"] .cmpName
+26 local .cmpEntry[data-muted="true"] .cmpName, .cmpEntry[data-muted="true"] .cmpIcon
+31 local .cmpEntry.cmpEntry[data-readable="false"]
+35 local .cmpEntry[data-active="true"] .cmpName, .cmpEntry:focus-visible .cmpName
+40 local .cmpFolderIcon
+44 local .cmpProjectRoot  | gap=6px · min-height=28px · padding=4px 8px
+57 local .cmpRootName
+66 local .cmpRootPath  | font-size=11px
+74 local .cmpCaret  | transition=transform 120ms
+79 local .cmpCaret[data-open="true"]
+84 local .cmpCaret
+89 local .cmpProjectGroup
+96 local .cmpDeleteDialog
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/FilesRootBar.module.css
+1 local .cmpRootBar  | padding-right=2px
+8 local .cmpRootBar[data-navigation="false"]  | padding-top=32px
+12 local .cmpControls  | gap=5px
+18 local .cmpPath  | gap=5px
+24 local .cmpForward
+28 local .cmpRootGroup
+outside base sheets --files-root-action-reserve
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/FilesRootBar.tsx
+components RootControls RootPath FilesRootBar
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/FilesWidget.tsx
+components FilesWidget
+340 style color
+1121 DOM left
+1122 DOM top
+1964 style paddingLeft
+1971 style flex minWidth
+1995 style marginLeft
+2037 style { gitAggregate.conflicted ? { outline: "1px solid currentColor", fontWeight: 700 } : undefin
+2058 style paddingLeft
+2213 style paddingLeft
+2241 style { decoration.state === "conflicted" ? { outline: "1px solid currentColor", fontWeight: 700 }
+2292 style color
+2332 style …spread paddingLeft
+2340 style …spread paddingLeft
+2348 style marginLeft
+2367 style …spread paddingLeft
+2398 style marginLeft
+2409 style …spread paddingLeft
+2486 style {NATIVE_BLOCK_STYLE}
+2582 style height flexShrink visibility
+2590 style minWidth overflow textOverflow whiteSpace
+2603 style width height marginLeft
+2622 style right
+2632 style right
+2714 style position top left zIndex minWidth padding background border borderRadius boxShadow display flexDirection gap
+2849 style left top
+2864 style {NATIVE_BLOCK_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/MultiRootFilesWidget.module.css
+1 local .cmpRootExplorer
+11 local .cmpToolbar  | gap=6px · padding=7px · border-bottom=1px solid var(--line)
+21 local .cmpSelect  | flex=1 1 150px · min-height=30px · border=1px solid var(--line) · border-radius=var(--radius-control, 7px)
+32 local .cmpAction  | min-height=30px · padding=4px 8px · border=1px solid var(--line) · border-radius=var(--radius-control, 7px)
+44 local .cmpAction:hover:not(:disabled), .cmpAction:focus-visible, .cmpSelect:focus-visible, .cmpRootToggle:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=1px
+53 local .cmpAction:disabled, .cmpSelect:disabled
+59 local .cmpIssue  | padding=7px 9px · border-bottom=1px solid var(--line) · color=var(--danger, #c64141)
+67 local .cmpRootList
+74 local .cmpRootEntry  | border-bottom=1px solid var(--line)
+79 local .cmpRootGroup
+83 local .cmpRootGroup:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=-2px
+88 local :global(:root[data-input-modality="pointer"]) .cmpRootGroup:focus  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=-2px
+95 local .cmpRootHeader  | gap=5px · padding=6px 7px
+105 local .cmpRootHeader[data-focused="true"]  | box-shadow=inset 3px 0 0 var(--accent)
+109 local .cmpRootToggle  | flex=1 1 12rem · gap=6px · padding=4px · border=1px solid transparent · border-radius=var(--radius-control, 7px)
+125 local .cmpCaret  | transition=transform 120ms ease
+130 local .cmpCaret[data-expanded="true"]
+134 local .cmpRootName
+142 local .cmpRootPath  | font-size=11px
+152 local .cmpRootTree  | min-height=120px
+159 local .cmpRootHeader
+164 local .cmpRootToggle
+168 local .cmpAction  | min-height=34px
+172 local .cmpRootTree :global(.fpv-bar)
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/MultiRootFilesWidget.tsx
+components RootGroup AddRootToolbar MultiRootFilesWidget
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/ProjectTreeRoot.tsx
+components ProjectTreeRoot
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/ProjectPanel.tsx
+components ProjectCaretButton ProjectHeadButton ProjectChatList ProjectRow ProjectTree ProjectPanel
+18 style object PROJ_HEAD_ROW_STYLE
+26 style object PROJ_CARET_BTN_STYLE
+39 style object PROJECT_CHAT_GROUP_STYLE
+169 style {PROJ_CARET_BTN_STYLE}
+211 style {PROJ_HEAD_ROW_STYLE}
+260 style {PROJECT_CHAT_GROUP_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/SearchPanel.module.css
+1 local .panel
+7 local .controls  | gap=10px · padding=10px
+14 local .controlRow  | gap=8px
+21 local .modeGroup  | border=1px solid var(--border-default) · border-radius=7px
+29 local .modeButton  | border-right=1px solid var(--border-default) · font-size=12px · padding=7px 10px
+41 local .modeButton:last-child
+45 local .modeButton[aria-pressed="true"]
+50 local .modeButton:disabled
+55 local .checkLabel, .fieldLabel  | font-size=12px
+61 local .checkLabel  | gap=6px
+67 local .globGrid  | gap=8px
+73 local .fieldLabel  | gap=4px
+79 local .globInput  | border=1px solid var(--border-default) · border-radius=7px · font-size=12px · padding=7px 8px
+90 shared .status  | border-top=1px solid var(--border-default) · font-size=12px · padding=10px
+98 local .error
+102 local .results  | gap=8px · padding=0 10px 10px
+112 local .fileGroup  | border=1px solid var(--border-default) · border-radius=8px
+118 local .fileHeader  | border-bottom=1px solid var(--border-default) · font-size=12px · padding=8px 10px
+125 local .rootLabel  | margin-right=8px · border-radius=999px · padding=2px 6px
+134 local .rootHeading  | font-size=13px
+140 local .errorList  | margin=6px 0 0 · padding-left=18px
+145 local .match  | gap=8px · border-bottom=1px solid var(--border-default) · padding=8px 10px
+160 local .match:last-child
+164 local .match:focus-visible  | outline=2px solid var(--accent) · outline-offset=-2px
+169 local .match[aria-selected="true"]
+173 local .lineBadge  | font-size=11px
+179 local .snippet  | font-size=11px
+190 local .replaceReview  | min-height=320px · gap=8px · border-top=1px solid var(--border-default) · padding=10px
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/SearchPanel.tsx
+components RootErrors ReplaceReviews SearchPanel ToggleButton SearchQueryHeader SearchModeControls SearchGlobFields ReplaceControls SearchControls SearchPanelOutput SearchPanelResults SearchPanelState
+1326 style {NATIVE_BLOCK_STYLE}
+1332 style {NATIVE_BLOCK_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/SearchResultList.tsx
+components SearchResultList
+
+packages/keiko-ui/src/app/components/desktop/widgets/shared/projectTree.tsx
+components FileIcon

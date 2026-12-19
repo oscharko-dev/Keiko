@@ -1,0 +1,132 @@
+Source index · 04a8e59f0 · runtime
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/BrowserWidget.module.css
+1 local .lazyWidgetScope
+5 local .lazyWidgetScope:global(.browser)
+11 local .lazyWidgetScope :global(.bw-bar)  | gap=8px · padding=8px 10px · border-bottom=1px solid var(--line-soft)
+20 local .lazyWidgetScope :global(.bw-dot)  | width=9px · height=9px
+26 local .lazyWidgetScope :global(.bw-url)  | gap=7px · border-radius=7px · padding=5px 9px · font-size=11.5px
+38 local .lazyWidgetScope :global(.bw-view)
+44 local .lazyWidgetScope :global(.bw-overlay)  | font-size=12px · letter-spacing=0.08em
+58 local .lazyWidgetScope :global(.bw-field)  | gap=6px
+64 local .lazyWidgetScope :global(.bw-field-url)
+68 local .lazyWidgetScope :global(.bw-field-label)  | font-size=10.5px · letter-spacing=0.06em
+75 local .lazyWidgetScope :global(.bw-input)  | border=1px solid var(--border-strong) · border-radius=6px · padding=4px 8px · font-size=12px · min-width=80px
+85 local .lazyWidgetScope :global(.bw-input):focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=1px
+90 local .lazyWidgetScope :global(.bw-input-url)  | min-width=160px
+95 local .lazyWidgetScope :global(.bw-actions)  | gap=6px · padding=8px 10px · border-bottom=1px solid var(--line-soft)
+105 local .lazyWidgetScope :global(.bw-btn)  | border=1px solid var(--button-secondary-border) · padding=5px 10px · font-size=12px · min-height=28px · min-width=64px
+117 local .lazyWidgetScope :global(.bw-btn):hover:not(:disabled)
+121 local .lazyWidgetScope :global(.bw-btn):focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=1px
+126 local .lazyWidgetScope :global(.bw-btn):disabled
+132 local .lazyWidgetScope :global(.bw-btn)  | transition=background 0.12s, color 0.12s, border-color 0.12s, filter 0.12s
+141 local .lazyWidgetScope :global(.bw-btn-primary)
+147 local .lazyWidgetScope :global(.bw-btn-primary):hover:not(:disabled)
+152 local .lazyWidgetScope :global(.bw-btn-danger)  | background=color-mix(in oklch, var(--feedback-danger) 18%, var(--surface-inset)) · border-color=color-mix(in oklch, var(--feedback-danger) 55%, var(--border-subtle))
+158 local .lazyWidgetScope :global(.bw-btn-danger):hover:not(:disabled)  | background=color-mix(in oklch, var(--feedback-danger) 28%, var(--surface-inset))
+163 local .lazyWidgetScope :global(.bw-btn[aria-disabled="true"])
+168 local .lazyWidgetScope :global(.bw-btn[aria-disabled="true"]):hover
+173 local .lazyWidgetScope :global(.bw-btn-danger[aria-disabled="true"]):hover  | border-color=color-mix(in oklch, var(--feedback-danger) 55%, var(--border-subtle)) · background=color-mix(in oklch, var(--feedback-danger) 18%, var(--surface-inset))
+178 local .lazyWidgetScope :global(.bw-btn-primary[aria-disabled="true"]):hover
+182 local .lazyWidgetScope :global(.bw-input):disabled
+187 local .lazyWidgetScope :global(.bw-status)  | padding=6px 10px · font-size=11.5px
+194 local .lazyWidgetScope :global(.bw-error)  | padding=8px 10px · background=color-mix(in oklch, var(--danger) 12%, var(--card)) · border-top=1px solid var(--line-soft) · border-bottom=1px solid var(--line-soft) · font-size=12px
+203 local .lazyWidgetScope :global(.bw-screenshot)
+210 local .lazyWidgetScope :global(.bw-log)  | border-top=1px solid var(--line-soft) · max-height=140px
+216 local .lazyWidgetScope :global(.bw-log-list)  | padding=6px 10px · gap=3px · font-size=11.5px
+226 local .lazyWidgetScope :global(.bw-log-item)  | gap=8px
+232 local .lazyWidgetScope :global(.bw-log-kind)  | min-width=120px
+238 local .lazyWidgetScope :global(.bw-log-detail)
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/BrowserWidget.tsx
+components BrowserStatusLines BrowserPreview BrowserWidget
+657 style background
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/CommandsWidget.tsx
+components CommandResult CommandsWidget
+378 style {NATIVE_BLOCK_STYLE}
+383 style {NATIVE_BLOCK_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/ContainerStatusWidget.tsx
+components EngineStatusList ContainerCapabilityStatus ContainerResult ContainerStatusWidget
+189 style background marginInlineEnd
+201 style color
+221 style color
+228 style color
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/RuntimeHubWidget.tsx
+components RuntimeActionButton RuntimeHubWidget
+42 style justifyContent minHeight
+128 style display gridTemplateColumns gap
+135 style {NATIVE_BLOCK_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/TerminalWidget.module.css
+1 local .cmp-action-scope :global(.tm-action)  | padding=6px 14px · min-height=28px · min-width=56px · border=1px solid var(--button-secondary-border) · font-size=12.5px
+14 local .cmp-action-scope :global(.tm-action):hover:not(:disabled)
+20 local .lazyWidgetScope
+25 local .lazyWidgetScope:global(.terminal)  | padding=12px 14px · font-size=12.5px · gap=8px
+38 local .lazyWidgetScope :global(.tm-form)  | gap=8px
+44 local .lazyWidgetScope :global(.tm-field)  | gap=4px · font-size=12px
+53 local .lazyWidgetScope :global(.tm-field input), .lazyWidgetScope :global(.tm-field select)  | border=1px solid var(--line-strong) · padding=6px 9px · font-size=12.5px
+65 local :global(:root[data-input-modality="keyboard"]) .lazyWidgetScope :global(.tm-field input:focus), :global(:root[data-input-modality="keyboard"]) .lazyWidgetScope :global(.tm-field select:focus)  | box-shadow=0 0 0 2px var(--accent-glow)
+71 local :global(:root[data-input-modality="pointer"]) .lazyWidgetScope :global(.tm-field input:focus), :global(:root[data-input-modality="pointer"]) .lazyWidgetScope :global(.tm-field select:focus)
+78 local .lazyWidgetScope :global(.tm-field input):focus-visible, .lazyWidgetScope :global(.tm-field select):focus-visible  | outline=var(--focus-width, 2px) solid var(--accent-text) · outline-offset=1px
+84 local .lazyWidgetScope :global(.tm-field input):disabled, .lazyWidgetScope :global(.tm-field select):disabled
+90 local .lazyWidgetScope :global(.tm-field input::placeholder)
+94 local .lazyWidgetScope :global(.tm-actions)  | gap=8px · margin-top=2px
+101 local .lazyWidgetScope :global(.tm-action):disabled
+106 local .lazyWidgetScope :global(.tm-action):focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+112 local .lazyWidgetScope :global(.tm-field input), .lazyWidgetScope :global(.tm-field select)  | transition=border-color 0.12s, box-shadow 0.12s
+119 local .lazyWidgetScope :global(.tm-action)  | transition=background 0.12s, color 0.12s, border-color 0.12s
+127 local .lazyWidgetScope :global(.tm-action[data-primary="true"])
+133 local .lazyWidgetScope :global(.tm-action[data-primary="true"]):hover:not(:disabled)
+137 local .lazyWidgetScope :global(.tm-action[aria-disabled="true"])
+142 local .lazyWidgetScope :global(.tm-action[aria-disabled="true"]):hover
+148 local .lazyWidgetScope :global(.tm-action[data-primary="true"][aria-disabled="true"]):hover
+155 local .lazyWidgetScope :global(.tm-limits)  | font-size=11px
+161 local .lazyWidgetScope :global(.tm-error)  | gap=8px · padding=9px 11px · background=color-mix(in oklch, var(--danger) 12%, var(--card)) · border=1px solid var(--line-strong) · font-size=12.5px
+173 local .lazyWidgetScope :global(.tm-error-text)
+177 local .lazyWidgetScope :global(.tm-error-dismiss)  | min-height=24px · min-width=24px · border-radius=6px
+187 local .lazyWidgetScope :global(.tm-error-dismiss):hover
+192 local .lazyWidgetScope :global(.tm-error-dismiss):focus-visible  | outline=var(--focus-width, 2px) solid var(--accent-text) · outline-offset=2px
+197 local .lazyWidgetScope :global(.tm-result)  | gap=6px
+203 local .lazyWidgetScope :global(.tm-badges)  | gap=6px
+210 local .lazyWidgetScope :global(.tm-badge)  | padding=2px 8px · border-radius=999px · font-size=11px · border=1px solid var(--line-strong)
+222 local .lazyWidgetScope :global(.tm-badge-ok)  | background=color-mix(in oklch, var(--ok) 18%, var(--inset))
+228 local .lazyWidgetScope :global(.tm-badge-fail)  | background=color-mix(in oklch, var(--danger) 18%, var(--inset)) · border-color=color-mix(in oklch, var(--danger) 45%, transparent)
+234 local .lazyWidgetScope :global(.tm-badge-warn)  | background=color-mix(in oklch, var(--warn) 18%, var(--inset)) · border-color=color-mix(in oklch, var(--warn) 45%, transparent)
+240 local .lazyWidgetScope :global(.tm-stdout), .lazyWidgetScope :global(.tm-stderr)  | padding=8px 10px · border=1px solid var(--line-strong) · font-size=11.5px · max-height=16rem
+257 local .lazyWidgetScope :global(.tm-stderr)  | border-color=color-mix(in oklch, var(--danger) 40%, transparent)
+262 local .lazyWidgetScope :global(.tm-output-content)
+268 local .lazyWidgetScope :global(.tm-events)  | gap=2px
+277 local .lazyWidgetScope :global(.tm-event)  | gap=8px · padding=4px 6px · border-radius=6px · font-size=11.5px
+286 local .lazyWidgetScope :global(.tm-event):hover
+290 local .lazyWidgetScope :global(.tm-event-kind)  | font-size=10.5px · letter-spacing=0.04em · min-width=72px
+299 local .lazyWidgetScope :global(.tm-event-detail)
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/TerminalWidget.tsx
+components TerminalResult TerminalWidget
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/AutomationsPanel.tsx
+components AutomationsPanel
+29 style background
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/MobilePanel.module.css
+1 local .lazyWidgetScope
+5 local .lazyWidgetScope:global(.mob)
+9 local .lazyWidgetScope :global(.mob-qr)  | width=130px · height=130px · margin=8px auto 14px · border=1px solid var(--line)
+21 local .lazyWidgetScope :global(.mob-title)  | font-size=14px
+26 local .lazyWidgetScope :global(.mob-sub)  | font-size=12px · margin-top=4px
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/MobilePanel.tsx
+components MobilePanel
+34 style position color
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/PluginsPanel.module.css
+6 local .brandOnLight
+9 local :root[data-theme="light"] .brandOnLight
+13 local :root:not([data-theme="dark"]) .brandOnLight
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/PluginsPanel.tsx
+components PlugIcon PluginsPanel

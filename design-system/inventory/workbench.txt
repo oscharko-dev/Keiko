@@ -1,0 +1,534 @@
+Source index · 04a8e59f0 · workbench
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/components/desktop/LiveCodingSessionWarning.tsx
+components LiveCodingSessionWarning
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/AgentConflictBanner.tsx
+components ConflictActions AgentConflictBanner
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/AgentGateCard.tsx
+components AgentGateCard
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/AgentRunWidget.tsx
+components PreformattedScrollRegion ConfidenceSignal PreformattedResultCard RunReportResults EvidenceResults AgentRunResults AgentRunLog ApplyControl AgentRunControls AgentRunHeader AgentRunMeters AgentRunPermissions AgentRunErrors AgentRunWidget
+74 style {PREFORMATTED_REGION_STYLE}
+75 style {PREFORMATTED_CONTENT_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingRunContextNotice.tsx
+components ContextNoticeContent CodingRunContextNotice FreshSessionNotice FreshSessionJump
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchAgentToggle.module.css
+7 local .cmpAgentControl  | height=34px · gap=2px · border=1px solid var(--border-subtle) · border-radius=10px · padding=3px · font-size=12.5px
+25 local .cmpAgentOption  | border-radius=7px
+47 local .cmpAgentOption:hover:not(:disabled, [aria-pressed="true"])
+51 local .cmpAgentOption[aria-pressed="true"]  | box-shadow=0 0 0 1px var(--border-subtle)
+58 local .cmpAgentOption:focus-visible  | outline-offset=1px
+63 local .cmpAgentOption:disabled
+67 local .cmpAgentControl:has(.cmpAgentOption:disabled)
+72 local .cmpAgentOption
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchAgentToggle.tsx
+components AgentOption CodingWorkbenchAgentToggle
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchComposerMenu.tsx
+components MenuOptions ComposerMenuPopover SlashCommandPopover SkillMentionPopover
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchDisclosureChevron.tsx
+components DisclosureChevron
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchJourneyOutcome.module.css
+1 local .cmp-journey-state
+6 local .cmp-journey-state[data-state="completed"]
+9 local .cmp-journey-state[data-state="blocked"], .cmp-journey-state[data-state="recovery-required"]
+13 local .cmp-journey-state[data-state="stale"]
+16 local .cmp-journey-links, .cmp-journey-actions
+23 local .cmp-journey-links a  | text-underline-offset=0.2em
+29 local .cmp-journey-links a:focus-visible
+33 local .cmp-journey-groups  | grid-template-columns=repeat(auto-fit, minmax(min(100%, 16rem), 1fr))
+39 local .cmp-journey-group  | border=1px solid var(--border-subtle)
+46 local .cmp-journey-group h4, .cmp-journey-group p
+50 local .cmp-journey-value
+54 local .cmp-journey-state
+57 local .cmp-journey-group
+60 local .cmp-journey-links a
+65 local .cmp-journey-error
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchJourneyOutcome.tsx
+components CodingWorkbenchJourneyOutcome JourneyUnavailable JourneyCard ChangedFilesSummary RefreshButton ProposeReadyButton JourneyControls JourneyActionFeedback
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchJumpToLatest.tsx
+components JumpToLatest
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchNativeActionReview.tsx
+components CodingWorkbenchNativeActionReview ThreadExcerpt GitHubThreadResolution JiraWriteReview
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchPanelTitle.tsx
+components PanelTitle WorkbenchSection
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchProgress.module.css
+1 local .cmpAction  | min-height=1.75rem · border=1px solid var(--border-subtle)
+12 local .cmpAction:hover
+15 local .cmpAction:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=2px
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchProgress.tsx
+components CodingWorkbenchProgress
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRichContent.module.css
+10 local .cmpMathInline
+15 local .cmpMathDisplay
+23 local .cmpMathBlock  | border=1px solid var(--border-subtle)
+34 local .cmpMathBlock:focus-visible
+40 local .cmpMathSource  | font-size=0.92em
+47 local .cmpDiff  | max-block-size=32rem · border=1px solid var(--border-subtle)
+57 local .cmpDiff:focus-visible
+62 local .cmpDiagram
+68 local .cmpDiagramDrawing  | max-block-size=40rem · border=1px solid var(--border-subtle)
+79 local .cmpDiagramDrawing:focus-visible
+84 local .cmpDiagramTitle
+91 local .cmpDiagramNote
+98 local .cmpMathBlock, .cmpDiff, .cmpDiagramDrawing
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRichContent.tsx
+components TypesetMath MathFrame MathSpanImpl MathBlockView DiffSections DiffBlockView DrawnDiagram DiagramSourceView DiagramBlockView
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRunStatus.module.css
+4 local .cmpRunStatus
+17 local .cmpRunStatusLine
+28 local .cmpRunStatusIndicator  | width=0.5rem · height=0.5rem
+37 local .cmpRunStatus[data-working="true"] .cmpRunStatusIndicator  | width=0.875rem · height=0.875rem · border=2px solid var(--border-subtle) · animation=run-status-spin 0.9s linear infinite
+47 local .cmpRunStatus[data-attention="true"] .cmpRunStatusIndicator
+52 shared to
+58 local .cmpRunStatus[data-working="true"] .cmpRunStatusIndicator
+64 local .cmpRunStatusSummary
+71 local .cmpRunStatusFact  | border-inline-start=1px solid var(--border-subtle)
+78 local .cmpRunStatusNote
+84 local .cmpRunStatusReadiness
+90 local .cmpRunStatusReadiness > summary  | min-height=24px
+102 local .cmpRunStatusReadiness > summary:hover
+106 local .cmpRunStatusReadiness > summary:focus-visible  | outline-offset=2px
+111 local .cmpRunStatusReadiness > p
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRunStatus.tsx
+components ElapsedTime RunPhase FailedCommands ActiveAgent NativeRetry ReadinessDetails StopCauseNote VerificationGapDetailNote RunStatusSummary CodingWorkbenchRunStatus CodingWorkbenchRunAnnouncement
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchSections.tsx
+components StopIcon WorkbenchWelcome TaskStartSection TaskComposerBox FileReferences DeliveryNotice ComposerNotices SubmitBlockedFeedback ComposerFooter DictationControl ComposerConfigurationControls CodingModelControl SourceControl ReasoningControl ConnectorsControl AuthorityControl ComposerControls StopControl DeliveryControls RunningControl PausedControls StartControl
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchSlotScope.tsx
+components FurtherWorkbenchScope SlotUnavailable CodingWorkbenchSlotScope
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchTimeline.tsx
+components MemoryRecallCount Timeline TimelineContexts FirstStepWait RunModelProgress StartingMcpWait RunModelSpeed TimelineHeading RunDetailsToggle ActivityStatus QuestionSummary TimelineContent TimelineList TimelineRows TimelineSpacer MessageRow SentFilesNote KeikoNote ModelReasoning ReasoningSummary ReasoningPreview MessageContent MessageShedNote AssistantAnswer OutputLimitNote TextTrailing WorkbenchAnswerCopyButton ToolRow StepRow ToolRowItem CommandRow CommandLine CommandMeta CommandOutcomeFacts CommandRunFacts CommandBody CommandWhy CommandDetailStatus ToolRowTitle ToolRowBody ToolSubject FileChangeStat ToolRowDuration ToolSummaryEnd RunningFor ToolStateIcon ToolStateBadge ToolOutcome ToolPresentationDetails ToolGroupRow GroupedTools PlanRow PlanProgress EventRow RunFailureReport VerificationDetail QuestionRow TruncationMark
+1571 style blockSize
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchToolCheck.tsx
+components CodingWorkbenchToolCheck
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchToolDetail.tsx
+components ToolFailureLabel ToolDuration ToolOutputShortenedHint ToolFailureExplanation ToolTextDetail ToolTextBlock ToolOutputBlock ToolOutputText CommandOutput CommandOutputFooter CommandError
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchVerificationPreview.tsx
+components CodingWorkbenchVerificationPreviewReview
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.module.css
+1 local :global(.window):has(.shell)
+8 local :global(.win-body):has(> .shell)
+12 local .shell
+29 local .statusBadge, .resourceState, .activityBadge  | border=1px solid var(--border-subtle)
+47 local .statusSymbol  | font-size=0.65rem
+52 local .statusBadge[data-tone="success"], .resourceState[data-tone="success"], .activityBadge[data-state="succeeded"], .activityBadge[data-state="completed"], .activityBadge[data-state="committed"], .activityBadge[data-state="carried-out"]
+61 local .statusBadge[data-tone="warning"], .resourceState[data-tone="warning"], .activityBadge[data-state="cancelled"], .activityBadge[data-state="waiting-for-trust"], .activityBadge[data-state="isolation-unavailable"], .activityBadge[data-state="dependencies-unavailable"], .activityBadge[data-state="waiting-for-approval"], .activityBadge[data-state="not-done"]
+72 local .statusBadge[data-tone="danger"], .resourceState[data-tone="danger"], .activityBadge[data-state="failed"], .activityBadge[data-state="denied"]
+79 local .cmp-workbench-header
+83 local .cmpHeaderRow  | border-bottom=1px solid var(--border-subtle) · background=color-mix(in oklch, var(--surface-primary) 72%, transparent)
+91 local .cmp-trust-notice  | border-bottom=1px solid var(--border-subtle)
+102 local .cmp-trust-notice-text  | flex=1 1 24rem
+110 local .contextBar  | min-height=2.25rem · border-bottom=1px solid var(--border-subtle) · background=color-mix(in oklch, var(--surface-primary) 72%, transparent)
+122 local .contextItem  | border-inline-end=1px solid var(--border-subtle)
+132 local .contextItem:first-child
+136 local .contextItem:last-child
+140 local .contextLabel, .contextValue
+146 local .contextLabel
+150 local .contextValue
+158 local .contextItem[data-tone="warning"] .contextValue
+162 local .contextItem[data-mode="autonomous-delivery"] .contextValue
+166 local .cmpInfoBar  | min-height=2.5rem
+175 local .cmpInfoTrigger  | min-height=2rem · border=1px solid transparent
+189 local .cmpWorkspaceLocation code
+197 local .cmpInfoTrigger:hover, .cmpInfoTrigger[aria-expanded="true"]
+204 local .cmpInfoTrigger:focus-visible
+209 local .cmpInfoPopover  | width=min(22rem, calc(100vw - 8rem)) · max-height=min(28rem, calc(100vh - 10rem)) · border=1px solid var(--border-subtle)
+227 local .cmpInfoHeader
+236 local .cmpInfoHeader h3
+241 local .cmpInfoGrid
+248 local .cmpInfoRow  | grid-template-columns=6.75rem minmax(0, 1fr)
+255 local .cmpInfoDetails  | border-top=1px solid var(--border-subtle)
+260 local .cmpInfoDetails > summary
+266 local .cmpInfoRow dt
+273 local .cmpInfoRow dd
+281 local .cmpInfoRow[data-tone="warning"] dd
+285 local .cmpContextUsage  | border=1px solid var(--border-subtle)
+293 local .cmpContextUsage h4, .cmpContextUsage p, .cmpContextUsage dl
+299 local .cmpContextUsageHeading
+306 local .cmpContextUsageHeading span
+311 local .cmpContextMeter  | height=0.5rem
+320 local .cmpContextMeter > span
+324 local .cmpContextMeter > span[data-tone="messages"], .cmpContextSwatch[data-tone="messages"]
+329 local .cmpContextMeter > span[data-tone="system"], .cmpContextSwatch[data-tone="system"]
+334 local .cmpContextMeter > span[data-tone="tools"], .cmpContextSwatch[data-tone="tools"]
+339 local .cmpContextMeter > span[data-tone="adjustment"], .cmpContextSwatch[data-tone="adjustment"]
+344 local .cmpContextMeter > span[data-tone="reserve"], .cmpContextSwatch[data-tone="reserve"]
+349 local .cmpContextMeter > span[data-tone="free"], .cmpContextSwatch[data-tone="free"]
+354 local .cmpContextLegend, .cmpContextSummary
+360 local .cmpContextLegend > div, .cmpContextSummary > div
+367 local .cmpContextLegend dt
+373 local .cmpContextLegend dd, .cmpContextSummary dd
+379 local .cmpContextLegend dd span, .cmpContextUnavailable
+384 local .cmpContextSwatch  | width=0.65rem · height=0.65rem · border=1px solid var(--border-subtle)
+392 local .cmpContextUsage .cmpContextSummary  | border-block-start=1px solid var(--border-subtle)
+400 local .body
+409 local .body > *
+413 local .body > .session
+418 local .session  | --workbench-column=64rem · grid-template-rows=minmax(6rem, 1fr) minmax(0, auto)
+433 local .cmpSessionContent  | grid-template-rows=minmax(3rem, 1fr)
+442 local .sessionStream
+461 local .sessionStream > *  | width=min(100%, var(--workbench-column, 64rem))
+466 local .emptySession
+476 local .welcome  | width=min(100%, 24rem)
+489 shared .card  | border-bottom=1px solid var(--border-subtle)
+497 local .emptySession > .card  | width=min(100%, 43rem) · border=1px solid var(--card-border)
+506 local .permission, .recovery
+512 local .permission  | border=1px solid var(--ai-permission-border)
+517 local .recovery  | border=1px solid color-mix(in oklch, var(--feedback-danger) 45%, transparent) · background=color-mix(in oklch, var(--feedback-danger) 7%, var(--surface-primary))
+522 local .cmpRecoveryCancelSlot
+526 local .cmpRecoveryCancelUnavailable
+530 local .eyebrow, .label, .truthLabel  | letter-spacing=0.06em
+549 local .permission .label
+553 local .cardTitle
+560 local .cardTitle:focus-visible
+565 local .summary, .helpText, .boundaryNote, .resourceDetail, .sourceDetail, .timelineDetail, .emptyText
+578 local .summary, .helpText, .boundaryNote, .emptyText
+585 local output.summary
+589 local .alert  | border=1px solid var(--feedback-danger)
+606 local .card .alert
+613 local .cmpModelActivation
+619 local .cmpStreamNotice  | border=1px solid var(--border-subtle)
+635 local .cmpTaskSeedOverflow
+641 local .cmpTaskSeedOverflow details
+646 local .cmpTaskSeedOverflow textarea
+651 local .cmpTaskSeedActions
+657 local .composerDock  | width=min(calc(100% - 2 * var(--space-5)), var(--workbench-column, 64rem))
+673 local .cmpRepositorySelector
+686 local .cmpRepositorySelectorChip
+691 local .cmpSetupSelector  | grid-template-columns=repeat(auto-fit, minmax(min(100%, 14rem), 1fr))
+698 local .cmpSetupSelectorField
+704 local .cmpSetupSelectorField > span
+709 local .cmpSetupSelectorTrigger  | min-height=2.25rem · border=1px solid var(--border-subtle)
+721 local .cmpSetupSelectorTrigger:hover, .cmpSetupSelectorTrigger:focus-visible
+726 local .cmpSetupSelector > .cmpRepositorySelectorGit, .cmpSetupSelector > .cmpRepositorySelectorNotice
+733 local .cmpRepositorySelectorNotice:empty
+740 local .cmpRepositorySelectorTrigger  | max-width=min(100%, 19rem) · min-height=1.75rem · border=1px solid transparent
+756 local .cmpRepositorySelectorTrigger:hover, .cmpRepositorySelectorTrigger:focus-visible
+762 local .cmpRepositorySelectorGit
+771 local .cmpRepositorySelectorTrigger:disabled
+775 local .cmpRepositorySelectorGit:hover
+780 local .cmpRepositorySelectorNotice
+788 local .composerContext
+802 local .composerConfiguration
+807 local .composerConfiguration > div
+813 local .reasoningControl :global(.cmp-model-select)
+817 local .sourceControl  | flex=0 1 7.5rem · max-width=7.5rem
+822 local .reasoningControl  | flex=0 1 8.5rem · max-width=8.5rem
+830 local .authorityControl
+834 local .authorityControl > .cmpAuthorityTrigger
+839 local .authorityControl[data-full-access="true"] :global(.ksel-trigger)
+843 local .inlineActions, .controls, .setupActions
+851 local .runtimeControls  | width=min(100%, 64rem)
+863 local .runtimeControls > span
+867 local .resumeModeControl  | min-width=12rem
+874 local .resumeModeLabel
+881 local .resumeModeSelect  | border=1px solid var(--input-border)
+892 local .resumeModeSelect:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=2px
+897 local .button  | border=1px solid var(--button-secondary-border)
+911 local .button:hover:not(:disabled)
+915 local .button:focus-visible
+920 local .cmpDescriptionDraft  | max-height=220px · border=1px solid var(--border-subtle)
+933 local .button:disabled
+939 local .buttonPrimary
+945 local .buttonPrimary:hover:not(:disabled)
+949 local .buttonDanger  | border-color=color-mix(in oklch, var(--feedback-danger) 42%, transparent)
+955 local .buttonDanger:hover:not(:disabled)  | background=color-mix(in oklch, var(--feedback-danger) 12%, transparent)
+959 local .fieldLabel
+967 local .setupInput, .questionInput  | border=1px solid var(--input-border)
+980 local .cmpPathFieldRow
+987 local .cmpPathFieldRow > .setupInput
+992 local .setupInput:hover:not(:disabled), .questionInput:hover:not(:disabled)
+997 local .setupInput:focus-visible, .questionInput:focus-visible
+1004 local .setupInput:disabled
+1009 local .setupPanel, .setupPlan  | border=1px solid var(--border-subtle)
+1018 local .setupActions, .controls
+1023 local .cmpDiffPages
+1029 local .setupStatus
+1035 local .sourceGrid, .resourceGrid
+1043 local .sourceCard, .resourceCard, .truthRow  | border=1px solid var(--border-subtle)
+1052 local .sourceCard
+1059 local .sourceCard:has(input:focus-visible)
+1064 local .sourceCard[data-selected="true"]
+1069 local .sourceText
+1076 local .sourceName, .resourceName, .truthValue, .timelineTitle
+1087 local .statusBadge
+1092 local .truthRow
+1101 local .truthValue
+1105 local .resourceCard
+1112 local .resourceCard[data-status="loading"]
+1116 local .resourceCard[data-status="error"]
+1120 local .resourceCard[data-status="unavailable"]
+1124 local .resourceHeading
+1130 local .resourceState, .resourceDetail
+1135 local .researchGrant  | border=1px solid var(--border-subtle)
+1147 local .approvalFacts
+1154 local .approvalFact  | border-inline-start=2px solid var(--border-accent)
+1160 local .approvalFact dt
+1166 local .approvalFact dd
+1175 local .cmpApprovalDetails
+1181 local .cmpApprovalDetails > summary
+1186 local .cmpApprovalDetails > summary:hover
+1190 local .cmpApprovalDetails > summary:focus-visible  | outline-offset=2px
+1195 local .approvalResearch  | border=1px solid var(--border-accent)
+1203 local .approvalResearchTitle, .approvalResearchDetail
+1210 local .approvalResearchDetail
+1215 local .cmp-approval-commit-message  | max-block-size=16rem
+1225 local .cmp-approval-commit-message:focus-visible, .cmp-approval-commit-summary:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=2px
+1231 local .cmp-approval-commit-summary
+1237 local .approvalChangedFiles  | max-height=16rem
+1246 local .approvalChangedFile
+1255 local .cmp-approval-native-resource + .cmp-approval-native-resource  | border-block-start=1px solid var(--border-subtle)
+1262 local .timeline
+1272 local .timelineItem
+1277 local .timelineItem[data-timeline-kind="message"], .timelineItem[data-timeline-kind="question"]
+1282 local .timelineBody, .eventCard, .toolCard, .planCard, .questionInline
+1290 local .timelineDetail, .emptyText
+1295 local .timelineSpacer
+1299 local .timelineBody[data-message-role]
+1305 local .timelineBody[data-message-role="user"]  | border=1px solid var(--border-subtle)
+1315 local .timelineBody[data-message-role] .timelineTitle  | letter-spacing=0.01em
+1323 local .timelineBody[data-message-origin="keiko"]  | border=1px dashed var(--border-subtle)
+1331 local .cmpKeikoNote
+1335 local .cmpKeikoNoteText
+1343 local .messageText
+1352 local .messageText > p, .planCard p
+1359 local .messageText > p + p
+1363 local .messageText :global(.sm-root)
+1368 local .messageText :global(.sm-p)
+1372 local .messageText :global(.sm-inline-code)  | background=color-mix(in oklch, var(--surface-inset) 84%, transparent)
+1377 local .messageText :global(.sm-h)
+1383 local .cmpReasoning  | border-left=2px solid var(--border-subtle)
+1391 local .cmpReasoningSummary  | min-height=1.75rem
+1397 local .cmpReasoningLabel
+1402 local .cmpReasoningPreview
+1412 local .cmpReasoningPreview::before
+1416 local details[open] > .cmpReasoningSummary > .cmpReasoningPreview
+1420 local .cmpReasoningText
+1428 local .toolCard
+1433 local .cmpActivitySummary  | min-height=2rem
+1448 local .cmpActivitySummary::-webkit-details-marker
+1453 local .cmpDisclosureChevron  | vertical-align=-0.15em
+1462 local details[open] > summary > .cmpDisclosureChevron, [aria-expanded="true"] > .cmpDisclosureChevron
+1468 local summary:has(> .cmpDisclosureChevron)
+1472 local summary:has(> .cmpDisclosureChevron)::-webkit-details-marker
+1477 local .cmpDisclosureChevron
+1482 local .cmpActivitySummary:hover
+1488 local .cmpActivitySummary:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=-2px
+1493 local .toolCard .activityBadge
+1499 local .toolIcon
+1505 local .toolCard[data-tool-state="running"] .toolIcon  | animation=workbench-tool-pulse 1.6s var(--ease-standard) infinite
+1511 shared 50%
+1517 local .toolCard[data-tool-state="running"] .toolIcon
+1524 local .toolMeta
+1533 local .cmpActivitySummary > .toolMeta
+1537 local .toolMeta .timelineTitle
+1547 local .toolName
+1560 local .cmpActivitySummary:focus-visible .toolName
+1567 local .cmpToolOutcome
+1573 local .toolCount
+1580 local .cmpChangeStat
+1587 local .cmpChangeAdded
+1591 local .cmpChangeRemoved
+1598 local .toolCard[data-tool-state="failed"] .toolIcon, .toolCard[data-tool-state="exited"] .toolIcon, .toolCard[data-failure-origin] .toolIcon
+1604 local .toolCard[data-tool-state="denied"] .toolIcon, .toolCard[data-failure-origin="keiko-refused"] .toolIcon
+1609 local .toolCard[data-failure-origin="cancelled"] .toolIcon
+1613 local .cmpToolFailureLabels
+1621 local .cmpToolFailureOrigin
+1631 local .cmpToolFailureOrigin[data-origin="keiko-refused"]
+1635 local .cmpToolFailureOrigin[data-origin="cancelled"]
+1640 local .cmpToolFailureIcon  | border-inline=0.3rem solid transparent · border-bottom=0.55rem solid currentColor
+1647 local .cmpToolFailureOrigin[data-origin="keiko-refused"] .cmpToolFailureIcon  | width=0.6rem · height=0.6rem · border=1.5px solid currentColor
+1661 local .cmpToolFailureOrigin[data-origin="cancelled"] .cmpToolFailureIcon  | width=0.5rem · height=0.5rem
+1668 local .cmpToolRepeated
+1674 local .cmpToolDuration
+1682 local .cmpToolFailure
+1686 local .cmpToolHint
+1692 local .cmpToolBlock
+1697 local .cmpToolBlockLabel
+1704 local .cmpToolText  | border=1px solid var(--border-subtle)
+1721 local .cmpToolHiddenLines
+1731 local .cmpCmdCard  | border=1px solid var(--ai-tool-border, var(--border-subtle))
+1740 local .cmpCmdCard[data-tool-state="exited"], .cmpCmdCard[data-tool-state="failed"], .cmpCmdCard[data-failure-origin="command-failed"], .cmpCmdCard[data-failure-origin="keiko-refused"]  | border-color=color-mix(in oklch, var(--feedback-danger) 55%, var(--border-subtle))
+1747 local .cmpCmdCard[data-failure-origin="timed-out"], .cmpCmdCard[data-failure-origin="tool-error"]  | border-color=color-mix(in oklch, var(--feedback-warning) 55%, var(--border-subtle))
+1752 local .cmpCmdSummary
+1762 local .cmpCmdSummary::-webkit-details-marker
+1766 local .cmpCmdSummary > .cmpDisclosureChevron  | margin-top=0.15rem
+1770 local details[open] > .cmpCmdSummary
+1776 local .cmpCmdSummary:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=-2px
+1781 local .cmpCmdSummary:hover  | background=color-mix(in oklch, var(--surface-inset) 45%, transparent)
+1785 local .cmpCmdLine
+1796 local .cmpCmdPrompt
+1802 local .cmpCmdText
+1813 local .cmpCmdPending
+1818 local .cmpCmdMeta  | padding-top=0.15rem
+1832 local .cmpCmdMeta > *
+1836 local .cmpCmdMeta .cmpToolDuration, .cmpCmdMeta .cmpToolFailureLabels
+1841 local .cmpCmdMeta .activityBadge
+1847 local .cmpCmdExit
+1853 local .cmpCmdExit[data-exit="non-zero"]
+1859 local .cmpCmdCard[data-tool-state="running"] .cmpCmdPrompt  | animation=workbench-command-pulse 1.4s ease-in-out infinite
+1864 shared 50%
+1870 local .cmpCmdCard[data-tool-state="running"] .cmpCmdPrompt
+1875 local .cmpCmdBody
+1882 local .cmpCmdBody > .cmpToolOutcome, .cmpCmdBody > .cmpToolHint, .cmpCmdBody > .cmpToolFailure
+1888 local .cmpCmdOutput  | border=1px solid var(--border-subtle)
+1897 local .cmpCmdOutputText
+1907 local .cmpCmdHiddenLines  | border-block=1px dashed var(--border-subtle)
+1915 local .cmpCmdOutputFooter  | border-top=1px solid var(--border-subtle)
+1926 local .cmpCmdNoOutput
+1933 local .cmpCmdError  | border=1px solid color-mix(in oklch, var(--feedback-danger) 45%, var(--border-subtle))
+1942 local .cmpCmdErrorLabel
+1950 local .cmpCmdRetry
+1960 local .cmpCmdRetry:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=2px
+1970 local .cmpToolFacts
+1982 local .cmpToolFacts > p
+1988 local .cmpVerificationFacts
+1995 local .cmpVerificationFacts > p
+1998 local .planCard
+2001 local .planCard > .cmpActivitySummary > p
+2005 local .planSteps
+2014 local .planSteps li  | grid-template-columns=0.5rem minmax(0, 1fr) auto
+2023 local .planSteps li::before  | width=0.38rem · height=0.38rem
+2031 local .planSteps li[data-plan-state="active"]::before
+2035 local .planSteps li[data-plan-state="completed"]::before
+2039 local .planSteps li[data-plan-state="cancelled"]::before
+2043 local .planSteps .activityBadge
+2047 local .eventCard
+2052 local .eventCard .timelineDetail
+2061 local .timelineItem[data-event-tone="attention"] .eventCard  | border=1px solid var(--border-subtle) · border-inline-start=2px solid var(--feedback-warning)
+2069 local .timelineItem[data-event-tone="attention"] .eventCard > .cmpActivitySummary
+2073 local .timelineItem[data-event-tone="success"] .eventCard .timelineTitle
+2077 local .activityStatus
+2089 local .activityStatus[data-activity-state="paused"], .activityStatus[data-activity-state="recovery"], .activityStatus[data-activity-state="unavailable"], .activityStatus[data-activity-state="disconnected"]
+2096 local .activityStatus[data-activity-state="offline"], .activityStatus[data-activity-state="error"]
+2101 local .activityStatus p
+2107 local .cmpActivityRetry
+2118 local .cmpActivityRetry:hover  | text-underline-offset=0.15em
+2123 local .cmpActivityRetry:focus-visible
+2128 local .questionInline  | border=1px solid var(--feedback-warning)
+2136 local .questionStatus
+2142 local .questionRequests, .questionOptions
+2150 local .questionRequest  | border=1px solid var(--border-subtle)
+2160 local .questionFieldset
+2170 local .questionPrompt
+2175 local .questionOption
+2182 local .questionOptionText
+2190 local .changesMessage, .changesNotice  | border-inline-start=3px solid var(--feedback-info)
+2201 local .changesMessage[role="alert"]
+2206 local .changesMessage p
+2210 local .changesRevision
+2218 local .changesLayout  | grid-template-columns=minmax(12rem, 0.32fr) minmax(0, 1fr)
+2226 local .changesFiles, .changesDiffPane
+2231 local .changesPaneTitle
+2238 local .changesFileList  | max-height=32rem · border=1px solid var(--border-subtle)
+2249 local .changesFileList:focus-visible, .changesDiff:focus-visible
+2255 local .changesFileItem
+2259 local .changesFileButton  | block-size=3.375rem · border-bottom=1px solid var(--border-subtle)
+2278 local .changesFileButton:hover, .changesFileButton[aria-pressed="true"]
+2283 local .changesFileButton[aria-pressed="true"]  | box-shadow=inset 3px 0 0 var(--border-accent)
+2287 local .changesFileButton:focus-visible
+2292 local .changesPath
+2301 local .changesFileState
+2307 local .changesSpacer
+2311 local .changesDiff  | max-height=32rem · min-height=10rem · border=1px solid var(--border-subtle)
+2320 local .cmpAnswerLoading
+2327 local .cmpOutputLimitNote
+2333 local .cmpTextRetry
+2343 local .cmpTextRetry:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+2348 local .cmpMessageActions
+2355 local .truncationMark
+2363 local .cmpMessageShed
+2371 local .runtimeControls > span
+2375 local .sessionStream
+2379 local .composerDock
+2383 local .changesLayout, .sourceGrid, .resourceGrid
+2391 local .contextBar
+2399 local .contextItem
+2407 local .contextValue
+2411 local .sourceControl
+2415 local .runtimeControls
+2419 local .inlineActions
+2423 local .inlineActions .button
+2427 local .approvalFacts
+2431 local .welcome
+2437 local .sessionStream, .changesFileList, .changesDiff
+2445 local .card, .sourceCard, .resourceCard, .truthRow, .setupPanel, .setupPlan, .setupInput, .alert, .toolCard, .toolIcon, .planCard, .questionInline, .activityBadge, .changesMessage, .changesNotice, .changesFileList, .changesDiff, .changesFileButton
+2469 local .button, .buttonPrimary, .buttonDanger
+2478 local .cmp-draft-delivery-link
+2484 local .cmp-draft-delivery-link:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=2px
+2490 local .cmp-skills-disclosure  | border=1px solid var(--border-subtle)
+2499 local .cmp-skills-summary
+2506 local .cmp-skills-list
+2516 local .cmp-skill-row
+2524 local .cmp-skill-id
+2532 local .cmp-memory-text  | flex=1 1 16rem · font-size=0.8125rem
+2542 local .cmp-skills-unavailable
+2550 local .cmp-memory-summary, .cmp-memory-status  | font-size=0.8125rem
+2556 local .cmp-memory-summary  | min-block-size=24px
+2560 local .cmp-skill-category, .cmp-skill-readiness
+2566 local .cmpRunDetails  | min-height=2rem
+2579 local .cmpRunDetails:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=2px
+2583 local .cmpGroupedTools  | border-inline-start=1px solid var(--border-subtle)
+2590 local .cmpConversation
+2594 local .cmpChangesDisclosure  | border-top=1px solid var(--border-subtle)
+2600 local .cmpChangeCard  | border=1px solid var(--ai-tool-border)
+2610 local .cmpChangeCard:empty
+2614 local .cmpChangeCard > .cmpChangesDisclosure
+2618 local .cmpChangeCard > * + .cmpChangesDisclosure  | border-top=1px solid var(--border-subtle)
+2622 local .cmpChangesContent
+2626 local .cmpRunActions
+2633 local .cmpRunActions:empty
+2636 local .cmpRunActions .runtimeControls
+2641 local .cmpRunStop:hover:not(:disabled)  | border-color=color-mix(in oklch, var(--feedback-danger) 42%, transparent) · background=color-mix(in oklch, var(--feedback-danger) 12%, transparent)
+2649 local .cmpJumpToLatest
+2657 local .cmpJumpToLatest > .button  | box-shadow=0 10px 24px -18px rgb(var(--shadow-ink-rgb) / 0.75)
+2665 local .cmpJumpToLatestIcon  | inline-size=0.5rem · block-size=0.5rem · border-inline-end=2px solid currentColor · border-block-end=2px solid currentColor · transform=translateY(-2px) rotate(45deg)
+2674 local .cmpFirstStepWait
+2683 local .cmpFirstStepClock
+2688 local .cmpModelSpeedRow
+2694 local .cmpFirstStepPulse  | inline-size=0.5rem · block-size=0.5rem · animation=cmpFirstStepPulse 1.6s ease-in-out infinite
+2703 shared 0%, 100%
+2708 shared 50%
+2714 local .cmpFirstStepPulse
+outside base sheets --workbench-column --shadow-ink-rgb
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.tsx
+components WorkbenchContextControls CodingWorkbenchWindow NewWorkbenchButton WorkbenchAlert WorkbenchStatusNotice TaskBranchMovedNotice TaskSeedOverflowNotice TaskSeedReviewActions TaskSeedWaitingNotice TaskSeedUnreadNotice TaskSeedUnavailableNotice TaskSeedSaveFailed ActiveRunElsewhereNotice RunWorkspaceMismatchNotice DeploymentCeilingNotice EditorBridgeUnavailableNotice WorkbenchContent WorkbenchHeader WorkbenchColumns SessionContextBar RuntimeControls PermissionPrompt ApprovalDetails GitBranchReview ApprovalReviewContent ApprovalDecisionControls ChangesetReviewPanel ApprovalRequestedScope ApprovalChangedPaths ApprovalReviewBody ApprovalChangedFiles ResearchDestination ApprovalFacts ApprovalFact RecoveryPanel RecoveryPanelFooter RecoveryRetryAccess RecoverySummary RecoveryTaskActions RecoverySupportReport RecoveryButtons
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindowHost.tsx
+components CodingWorkbenchWindowHost CodingWorkbenchSlotWindow
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/_JourneyDetails.tsx
+components JourneyDetails JourneyIdentity JourneyCi JourneyReviewCounts JourneyDescription JourneyRemote JourneyFact JourneyTime
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/codingWorkbenchPairingHold.tsx
+components CodingWorkbenchPairingHold
+
+packages/keiko-ui/src/lib/workbench-slot.tsx
+components WorkbenchSlotProvider

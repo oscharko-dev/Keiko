@@ -1,0 +1,28 @@
+# Shared composer and attachments
+
+ComposerShell exists. Slot wrapping, code editing, file rejection, speed readings and failure recovery need one visual contract.
+
+[Usage, cautions and accessibility](../guide.html#composer) · [Shared states](../controls.html#matrix) · [Tokens](../tokens.html) · [Source index](../inventory/composer.txt)
+
+- ComposerShell and MarkdownComposer
+- Draft, attachments and paste
+- Markdown source and formatting
+- Speed, start and stop
+
+## Migration package 2
+
+- [AttachmentStrip.tsx](../../packages/keiko-ui/src/app/components/desktop/AttachmentStrip.tsx)
+- [ChatDraftStatus.tsx](../../packages/keiko-ui/src/app/components/desktop/ChatDraftStatus.tsx)
+- [ComposerShell.tsx](../../packages/keiko-ui/src/app/components/desktop/composer/ComposerShell.tsx)
+- [MarkdownComposer.module.css](../../packages/keiko-ui/src/app/components/desktop/composer/MarkdownComposer.module.css)
+- [MarkdownComposer.tsx](../../packages/keiko-ui/src/app/components/desktop/composer/MarkdownComposer.tsx)
+- [composer-code-runtime.ts](../../packages/keiko-ui/src/app/components/desktop/composer/composer-code-runtime.ts)
+- [composer-code-view.ts](../../packages/keiko-ui/src/app/components/desktop/composer/composer-code-view.ts)
+- [composerFiles.ts](../../packages/keiko-ui/src/app/components/desktop/composer/composerFiles.ts)
+- [composerParts.module.css](../../packages/keiko-ui/src/app/components/desktop/composer/composerParts.module.css)
+- [MarkdownEditor.module.css](../../packages/keiko-ui/src/app/components/desktop/markdown-editor/MarkdownEditor.module.css)
+- [MarkdownEditor.tsx](../../packages/keiko-ui/src/app/components/desktop/markdown-editor/MarkdownEditor.tsx)
+- [MarkdownEditorToolbar.tsx](../../packages/keiko-ui/src/app/components/desktop/markdown-editor/MarkdownEditorToolbar.tsx)
+- [ModelSpeed.module.css](../../packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeed.module.css)
+- [ModelSpeedIndicator.tsx](../../packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeedIndicator.tsx)
+- [ModelSpeedThresholdsContext.tsx](../../packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeedThresholdsContext.tsx)

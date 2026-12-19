@@ -1,0 +1,94 @@
+Source index · 04a8e59f0 · changes
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/shared/diffLineComment.module.css
+2 local .cmpDiffLine:has(> .cmp-diff-line-comment)
+6 local .cmp-diff-line-comment
+20 local .cmp-diff-line-comment:hover, .cmp-diff-line-comment:focus-visible
+26 local .cmp-diff-line-comment:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring)
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/shared/diffLineContent.tsx
+components PieceSpans DiffLineContent
+169 style kind wrapping
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/shared/diffOpenFile.module.css
+3 local .cmp-diff-open-file
+16 local .cmp-diff-open-file:hover, .cmp-diff-open-file:focus-visible
+22 local .cmp-diff-open-file:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px · border-radius=2px
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/shared/diffPresentation.module.css
+6 local .cmp-diff-emph  | border-radius=2px
+12 local .cmp-diff-emph.cmp-diff-emph-add  | background=color-mix(in oklch, var(--ok) 34%, transparent)
+16 local .cmp-diff-emph.cmp-diff-emph-del  | background=color-mix(in oklch, var(--danger) 38%, transparent)
+21 local .cmp-diff-split-row
+26 local .cmp-diff-split-cell  | padding=0 12px 0 4px
+32 local .cmp-diff-split-cell + .cmp-diff-split-cell  | border-inline-start=1px solid var(--border-subtle)
+36 local .cmp-diff-split-cell.cmp-diff-split-add  | background=color-mix(in oklch, var(--ok) 10%, transparent)
+40 local .cmp-diff-split-cell.cmp-diff-split-del  | background=color-mix(in oklch, var(--danger) 12%, transparent)
+44 local .cmp-diff-split-cell.cmp-diff-split-meta
+49 local .cmp-diff-split-empty
+53 local .cmp-diff-split-cell .cmp-diff-split-num  | inline-size=40px · padding-inline-end=8px · font-size=11px
+61 local .cmp-diff-split-cell .cmp-diff-split-gutter
+67 local .cmp-diff-split-cell .cmp-diff-split-src
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/shared/diffSplitView.tsx
+components SplitCell DiffSplitRows
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/shared/diffView.tsx
+components DiffLineKeyboardScope LineNumber DiffLineView HunkLines DiffHunkView DiffFilePath DiffFileSection
+316 style {NATIVE_BLOCK_STYLE}
+504 style {NATIVE_BLOCK_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/shared/selectableText.module.css
+11 local .cmp-selectable-text
+20 local .cmp-selectable-text-chrome
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchChanges.tsx
+components CodingWorkbenchChangesView ChangesContent ChangesMessage RetryMessage ReadyChanges ChangedFileList FileSpacer ChangedFileButton SelectedDiff DiffContent
+268 style blockSize
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchCiReadiness.module.css
+1 local .cmp-ci-state
+6 local .cmp-ci-state[data-state="technical-ready"]
+9 local .cmp-ci-state[data-state="failed"], .cmp-ci-state[data-state="blocked"]
+13 local .cmp-ci-state[data-state="stale"], .cmp-ci-state[data-state="unknown"]
+17 local .cmp-ci-groups  | grid-template-columns=repeat(auto-fit, minmax(min(100%, 13rem), 1fr))
+23 local .cmp-ci-checks  | border=1px solid var(--border-subtle)
+30 local .cmp-ci-checks h4
+33 local .cmp-ci-counts
+39 local .cmp-ci-counts > div
+45 local .cmp-ci-counts dd
+49 local .cmp-ci-value
+53 local .cmp-ci-checks
+56 local .cmp-ci-state
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchCiReadiness.tsx
+components CodingWorkbenchCiReadiness CiReadinessCard ObservationDetails CheckCounts ReviewContext Fact ObservedTime
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchCommitResult.tsx
+components CodingWorkbenchCommitResult CommitKernelFindings
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchCommitReview.tsx
+components StageReviewDiagnostic CodingWorkbenchCommitReview CodingWorkbenchCommitBinding
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchDeliveryReview.tsx
+components CodingWorkbenchDeliveryReview PullRequestText ReviewedText
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchDraftDelivery.tsx
+components CodingWorkbenchDraftDelivery PendingApprovalHint DraftDeliveryCard WorkbenchDescriptionCard WorkbenchDescriptionReview DescriptionReviewButton ObservedPullRequest DeliveryBinding DeliveryBindingFacts DeliveryFacts
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRevert.module.css
+4 local .cmpRevert
+18 local .cmpRevertSummary  | flex=1 1 16rem
+25 local .cmpRevertConfirm  | border=1px solid var(--border-subtle)
+40 local .cmpRevertConfirmText  | flex=1 1 16rem
+48 local .cmpRevertActions
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRevert.tsx
+components UnsettledNotice CodingWorkbenchRevertBar RevertRow RevertConfirmation
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindowedDiff.tsx
+components CodingWorkbenchDiffFiles WindowedDiff WindowedFileSection WindowStatus WindowNotice WindowFileIndex WindowPages
+
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/codingWorkbenchOpenFile.tsx
+components CodingWorkbenchOpenFileProvider

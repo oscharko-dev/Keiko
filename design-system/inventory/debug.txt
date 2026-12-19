@@ -1,0 +1,99 @@
+Source index · 04a8e59f0 · debug
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-editor/src/components/CallHierarchyPanel.tsx
+components HierarchyTree CallHierarchyPanel
+126 style display width padding textAlign
+162 style borderTop maxHeight overflow
+164 style display justifyContent padding
+171 style padding
+outside base sheets --ed-border
+
+packages/keiko-ui/src/app/components/desktop/widgets/DebugPanelSessionHost.tsx
+components DebugPanelSessionHost
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorDebugSessionHost.tsx
+components BreakpointContextMenu BreakpointTextDialog EditorDebugSessionHost
+225 style position zIndex insetInlineStart top
+294 style position zIndex insetInlineStart top
+584 style position insetInlineStart top
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/DebugPanel.tsx
+components DebugConsoleRowComponent BreakpointRow BreakpointsSection Tree WatchEditor CallStack DebugPanel
+67 style object PANEL_STYLE
+75 style object SECTION_STYLE
+80 style object TREE_ROW_STYLE
+81 style object GROUP_STYLE
+82 style object CALL_STACK_STYLE
+83 style object OUTPUT_STYLE
+252 style display alignItems flexWrap gap
+291 style {SECTION_STYLE}
+296 style {CALL_STACK_STYLE}
+366 style …spread padding
+416 style {SECTION_STYLE}
+420 style display gap
+439 style {GROUP_STYLE}
+508 style {CALL_STACK_STYLE}
+645 style {PANEL_STYLE}
+652 style {PANEL_STYLE}
+701 style {PANEL_STYLE}
+736 style {GROUP_STYLE}
+790 style {SECTION_STYLE}
+796 style display
+811 style {SECTION_STYLE}
+824 style {SECTION_STYLE}
+843 style {GROUP_STYLE}
+887 style {SECTION_STYLE}
+890 style {OUTPUT_STYLE}
+outside base sheets --surface-raised
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/DebuggingSettings.module.css
+1 local .section  | gap=12px
+6 local .header, .card, .copy, .dialog  | gap=8px
+14 local .title, .state, .dialogTitle
+21 local .title  | font-size=13px
+25 local .description, .reason, .guidance, .empty, .optInHelp  | font-size=11px
+35 shared .card  | border=1px solid var(--border-subtle) · border-radius=10px · padding=12px
+42 local .cardHeader, .optIn, .alert, .dialogActions  | gap=10px
+52 local .state  | border=1px solid var(--border-subtle) · border-radius=999px · font-size=10px · padding=3px 8px
+60 local .state[data-state="available"]
+64 local .state[data-state="disabledByPolicy"], .state[data-state="unavailable"]
+69 local .state[data-state="notProvisioned"]
+73 local .optIn  | border-top=1px solid var(--border-subtle) · padding-top=10px
+78 local .optInLabel  | font-size=11px
+84 local .toggle  | width=34px · height=20px · border=1px solid var(--border-default) · border-radius=999px
+96 local .toggle::after  | top=3px · left=3px · width=12px · height=12px
+108 local .toggle::after  | transition=transform 120ms ease
+113 local .toggle:checked
+118 local .toggle:checked::after  | transform=translateX(14px)
+123 local .toggle:focus-visible, .button:focus-visible  | outline=2px solid var(--accent) · outline-offset=2px
+129 local .toggle:disabled, .button:disabled
+135 local .alert  | border=1px solid var(--danger) · border-radius=8px · font-size=11px · padding=9px
+143 local .button  | min-height=32px · border=1px solid var(--border-subtle) · border-radius=7px · font-size=10px · padding=5px 9px
+155 local .danger
+159 local .dialogBackdrop  | padding=18px · background=color-mix(in srgb, var(--surface-primary) 78%, transparent)
+169 local .dialog  | width=min(420px, 100%) · border=1px solid var(--border-strong) · border-radius=10px · padding=14px
+178 local .dialogTitle  | font-size=13px
+182 local .srOnly  | width=1px · height=1px · margin=-1px
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/DebuggingSettings.tsx
+components DebuggingSettings
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/ProblemsPanel.tsx
+components VerificationSourceHealth ProblemRow SeverityFilterSelect SourceFilterSelect ProblemsListbox ProblemsPanel
+60 style object PANEL_STYLE
+67 style object LIST_STYLE
+74 style object ROW_BASE
+81 style object FILTER_ROW_STYLE
+82 style object SOURCE_HEALTH_STYLE
+111 style {SOURCE_HEALTH_STYLE}
+187 style …spread cursor
+189 style color fontWeight minWidth
+192 style flex
+193 style color fontVariantNumeric
+217 style display gap alignItems
+240 style display gap alignItems
+274 style {LIST_STYLE}
+364 style {PANEL_STYLE}
+367 style …spread …spread
+380 style margin color fontSize

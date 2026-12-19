@@ -1,0 +1,118 @@
+Source index · 04a8e59f0 · relationships
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/RelationshipEdgeBadge.tsx
+components ActivityIcon LifecycleIcon RelationshipEdgeBadge
+454 style object badgeStyle
+488 style {badgeStyle}
+509 style {badgeStyle}
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/RelationshipHealthPanel.tsx
+components NoteLine CategoryItems RelationshipFindingList OrphanedEndpointList BoundedCategorySentence InconclusiveState LifecycleTotals HealthFindingsBody RelationshipHealthPanel
+154 style margin fontSize color …spread
+178 style listStyle margin padding
+180 style marginBottom
+191 style display width gap alignItems textAlign fontSize
+200 style color
+203 style color
+206 style marginLeft color
+240 style marginBottom
+248 style margin fontSize color
+281 style marginBottom
+293 style margin fontSize color
+296 style listStyle margin padding
+298 style fontSize
+360 style marginBottom
+450 style padding height overflowY
+451 style display alignItems gap marginBottom
+452 style margin fontSize fontWeight color flexGrow
+460 style minHeight
+467 style fontSize color
+483 style fontSize color margin
+495 style fontSize color margin
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/RelationshipImpactCard.tsx
+components TruncationNote PathRelationships ImpactedEndpoints ImpactDirection RelationshipImpactCard
+47 style margin fontSize color borderLeft paddingLeft
+72 style marginTop
+73 style fontSize color cursor
+81 style listStyle margin padding
+83 style marginBottom
+93 style display width gap alignItems textAlign fontSize
+103 style color
+124 style listStyle margin padding
+126 style fontSize
+132 style margin fontSize color
+162 style marginBottom
+164 style fontSize color margin
+173 style marginBottom
+180 style margin fontSize color
+183 style fontSize color margin
+220 style marginTop padding border borderRadius background
+235 style display
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/RelationshipInspectorPanel.tsx
+components SkeletonBlock SectionLabel TypeSection EndpointSection LifecycleSection ActivitySection AuthoritySection AuditSection EvidenceSection ImpactSection DenialSection ActionRow RelationshipInspectorPanel
+105 style background borderRadius width display height
+115 style background borderRadius width display height
+137 style {style}
+153 style fontSize
+229 style background color
+238 style color fontSize
+315 style color
+323 style flexDirection gap alignItems
+325 style marginBottom
+331 style fontSize color display gap
+343 style color
+366 style color fontStyle
+416 style color
+428 style flexDirection alignItems gap
+430 style fontSize
+435 style color fontSize
+446 style color fontSize background border padding cursor minHeight minWidth
+491 style fontSize color margin
+622 style marginBottom
+624 style fontFamily fontSize color marginBottom
+634 style fontSize color
+638 style fontSize color marginTop
+717 style display gap flexWrap marginTop
+754 style color
+1061 style marginTop
+1067 style fontSize color marginTop
+1118 style marginTop
+1129 style marginTop
+1135 style fontSize color marginTop
+1142 style marginTop
+1155 style marginTop
+
+packages/keiko-ui/src/app/components/desktop/widgets/panels/RelationshipListPanel.tsx
+components RelationshipListPanel
+576 style …spread display flexWrap gap marginBottom
+591 style textTransform minWidth minHeight
+605 style minWidth minHeight
+612 style marginBottom
+619 style display marginBottom fontSize fontWeight
+634 style width background border borderRadius padding minHeight color fontSize
+657 style marginBottom
+662 style display marginBottom fontSize fontWeight
+672 style width background border borderRadius padding minHeight color fontSize
+703 style fontSize color marginBottom
+734 style {NATIVE_BLOCK_STYLE}
+757 style …spread display flexDirection gap opacity transition
+777 style opacity
+809 style flex minWidth display flexDirection
+811 style fontSize color overflow textOverflow whiteSpace
+824 style fontSize color overflow textOverflow whiteSpace
+837 style fontSize color whiteSpace
+844 style fontSize color whiteSpace
+859 style fontSize color padding
+
+packages/keiko-ui/src/app/relationships/RelationshipsView.tsx
+components RelationshipsView
+169 style display flexDirection height overflow background
+179 style display alignItems gap padding borderBottom flexShrink
+194 style flex minHeight marginRight
+205 style flex minWidth minHeight
+212 style display flex overflow
+214 style flex borderRight overflowY
+233 style flex overflowY

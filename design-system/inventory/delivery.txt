@@ -1,0 +1,626 @@
+Source index · 04a8e59f0 · delivery
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/components/desktop/GitHubDiffDialog.tsx
+components LayoutSwitch FileEntry FileList CompactFileJump DiffFileNavigation RawDiff FileModeNote DiffScrollPane DiffBody DiffMeta CopyAction DiffNotice GitHubDiffDialog
+
+packages/keiko-ui/src/app/components/desktop/GitHubResultCard.tsx
+components AuditVerdict AuditReviewers AuditCaveats AuditSummary ItemHeading ItemFacts CheckGaps IssueFields AuthoredBody LogExcerpt ItemBody DiffAction PatchNotice ResultItem EmptyResult RateLimitTime RefusalHint ResultNotices AddRepository GitHubNextPage WriteOrEmptyResult GitHubResultCard
+
+packages/keiko-ui/src/app/components/desktop/GitHubResults.module.css
+1 local .cmpHeading
+6 local .cmpEvidenceLink
+10 local .cmpEntry
+16 local .cmpEntry + .cmpEntry  | border-block-start=1px solid var(--border-subtle)
+22 local .cmpLog  | max-block-size=20rem
+32 local .cmpPatch  | max-block-size=20rem
+41 local .cmpDiffBody  | padding=var(--space-4) 24px
+48 local .cmpDiffFooter  | padding=12px 20px 14px 24px · border-block-start=1px solid var(--border-subtle)
+56 local .cmpDiffNotes
+64 local .cmpDiffSwitch  | gap=2px · padding=2px · border=1px solid var(--border-subtle)
+73 local .cmpDiffSwitch button  | block-size=26px
+86 local .cmpDiffSwitchMark  | inline-size=1em
+92 local .cmpDiffSwitch button:hover
+96 local .cmpDiffSwitch button[aria-pressed="true"]
+101 local .cmpDiffSwitch button:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=1px
+106 local .cmpDiffReadingWidth, .cmpDiffColumns
+113 local .cmpDiffReadingWidth
+117 local .cmpDiffColumns > .cmpDiffBody
+122 local .cmpDiffFiles  | inline-size=300px · border-inline-end=1px solid var(--border-subtle)
+130 local .cmpDiffFilesTitle  | padding-inline=8px · font-size=12px
+138 local .cmpDiffFiles ul  | gap=2px
+146 local .cmpDiffFiles button  | gap=6px · padding=6px 8px
+160 local .cmpDiffFiles button:hover, .cmpDiffFiles button:focus-visible
+165 local .cmpDiffFiles button .cmpDiffFileStat
+169 local .cmpDiffFileText
+175 local .cmpDiffFileName, .cmpDiffFileFolder
+182 local .cmpDiffFileName  | font=var(--weight-medium) 13px / 1.4 var(--font-ui)
+186 local .cmpDiffFileFolder  | font-size=11.5px
+192 local .cmpDiffBody [data-diff-part="file"]
+201 local .cmpDiffBody.cmpDiffTitled [data-diff-part="file"]  | inline-size=1px · block-size=1px
+210 local .cmpDiffFileJump  | border-block-end=1px solid var(--border-subtle)
+221 local .cmpDiffFileJump label
+227 local .cmpDiffFileJump select, .cmpDiffFileJump button  | border=1px solid var(--border-default)
+239 local .cmpDiffFileJump select:focus-visible, .cmpDiffFileJump button:focus-visible
+248 local .cmpDiffColumns
+252 local .cmpDiffFiles
+257 local .cmpDiffFileJump
+264 local .cmpDiffRaw
+270 local .cmpReviewCard, .cmpReviewContent
+275 local .cmpReviewContent
+282 local .cmpReviewCard summary, .cmpReviewContent summary
+287 local .cmpReviewContent > p
+291 local .cmpReviewPreview
+295 local .cmpReviewMetadata
+303 local .cmpReviewMetadata
+308 local .cmpReviewMetadata dd
+313 local .cmpDiffBody:focus-visible  | outline=2px solid var(--focus-ring, var(--accent-text)) · outline-offset=-2px
+319 local .cmpDiffMode  | padding=6px 12px
+
+packages/keiko-ui/src/app/components/desktop/GitHubReviewCard.tsx
+components SummaryRisks Summary Draft DraftPublicationActions PublishedReview MovedHead ReviewContent Templates GitHubReviewCard ReviewContinuation
+
+packages/keiko-ui/src/app/components/desktop/GitHubReviewConfirmation.tsx
+components HiddenCharacters ApprovalText ReplyTarget InlineReviewComment GitHubReviewConfirmation ReviewMetadata GitHubReviewProvenanceFields InlineReviewComments BaseRevision
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/GitDeliveryActionSheetCard.tsx
+components PreviewBranchDetails PreviewReadinessDetails PreviewSection ApprovalSection ExpectedBlockerList BlockedSection RecoverySection GitDeliveryActionSheetView GitDeliveryActionSheetCard
+549 style {NATIVE_FIELDSET_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/GovernedMergeCard.tsx
+components MergeBranchFields MergeTargetFields StrategySelector MergeReadinessPanel MergeApprovalGate MergeOutcome GovernedMergeBody GovernedMergeCard
+77 style object SECTION_STYLE
+86 style object HEADING_STYLE
+91 style object FIELD_STYLE
+100 style object ROW_STYLE
+101 style object PRIMARY_BTN
+109 style object GHOST_BTN
+117 style object LABEL_STYLE
+124 style object KV_LABEL
+341 style {SECTION_STYLE}
+342 style {HEADING_STYLE}
+345 style {ROW_STYLE}
+352 style …spread flex
+355 style {FIELD_STYLE}
+368 style font color margin
+397 style {SECTION_STYLE}
+398 style {HEADING_STYLE}
+401 style {LABEL_STYLE}
+404 style {FIELD_STYLE}
+423 style {KV_LABEL}
+430 style …spread flexDirection alignItems
+454 style {SECTION_STYLE}
+459 style {HEADING_STYLE}
+462 style {KV_LABEL}
+474 style {KV_LABEL}
+480 style {KV_LABEL}
+488 style margin paddingLeft font
+490 style color
+518 style {SECTION_STYLE}
+522 style {HEADING_STYLE}
+525 style {KV_LABEL}
+526 style …spread flexDirection alignItems
+571 style font color margin
+691 style display flexDirection gap padding overflow height
+701 style …spread font
+709 style position width height overflow clip
+729 style {ROW_STYLE}
+732 style {GHOST_BTN}
+740 style {PRIMARY_BTN}
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/GovernedPullRequestCard.tsx
+components PrTargetFields PrActionFieldset PrUpdatePrNumberField PrUpdateDraftStateField PrUpdateOnlyFields PrHeadBranchField PrTitleBodyFields PrDraftCheckbox PrMetadataFields PrSuggestions PrReadinessFacts PrReadinessPanel PrOutcome PrDescriptionStatusBadge PrDescriptionPreviewBody PrDescriptionPrNumberField PrDescriptionLanguageField PrDescriptionFields DescriptionActionButton PrDescriptionButtons PrDescriptionPanelStatus PrDescriptionPanel PrBodyHeader PrFormActionButtons GovernedPullRequestBody GovernedPullRequestCard
+102 style object SECTION_STYLE
+111 style object HEADING_STYLE
+116 style object FIELD_STYLE
+125 style object ROW_STYLE
+126 style object PRIMARY_BTN
+134 style object GHOST_BTN
+142 style object LABEL_STYLE
+149 style object KV_LABEL
+320 style {ROW_STYLE}
+342 style border borderRadius padding
+348 style {KV_LABEL}
+349 style {ROW_STYLE}
+350 style …spread flexDirection alignItems
+360 style …spread flexDirection alignItems
+392 style …spread flex
+395 style {FIELD_STYLE}
+408 style font color margin
+420 style …spread flex
+423 style {FIELD_STYLE}
+433 style font color
+446 style {ROW_STYLE}
+456 style {LABEL_STYLE}
+459 style {FIELD_STYLE}
+473 style {LABEL_STYLE}
+476 style {FIELD_STYLE}
+483 style {LABEL_STYLE}
+486 style …spread minHeight resize
+500 style …spread flexDirection alignItems
+519 style {SECTION_STYLE}
+520 style {HEADING_STYLE}
+546 style {KV_LABEL}
+553 style {KV_LABEL}
+571 style {KV_LABEL}
+580 style {KV_LABEL}
+592 style {KV_LABEL}
+612 style {SECTION_STYLE}
+616 style {HEADING_STYLE}
+621 style margin paddingLeft font
+623 style color
+974 style {KV_LABEL}
+993 style {LABEL_STYLE}
+1001 style …spread whiteSpace maxHeight overflow resize margin
+1010 style font color
+1037 style …spread flex
+1040 style {FIELD_STYLE}
+1052 style font color margin
+1068 style …spread flex
+1071 style {FIELD_STYLE}
+1093 style {ROW_STYLE}
+1138 style {primary ? PRIMARY_BTN : GHOST_BTN}
+1162 style {ROW_STYLE}
+1207 style font color
+1314 style font color
+1413 style {SECTION_STYLE}
+1417 style {HEADING_STYLE}
+1452 style object CARD_BODY_STYLE
+1460 style object LIVE_REGION_STYLE
+1482 style …spread font
+1490 style {LIVE_REGION_STYLE}
+1519 style {ROW_STYLE}
+1520 style {GHOST_BTN}
+1525 style {PRIMARY_BTN}
+1713 style {CARD_BODY_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/ReviewWidget.tsx
+components EvidenceControl ApplyControl ReviewFetchError ReviewWidget
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/AddRepositoryDialog.tsx
+components FolderButton CloneFields AddRepositoryDialog
+52 style object OVERLAY_STYLE
+62 style object DIALOG_STYLE
+79 style object FORM_STYLE
+86 style object FIELD_LABEL_STYLE
+96 style object MODE_TAB_STYLE
+101 style object MODE_TAB_ACTIVE_STYLE
+222 style …spread padding …spread
+268 style {FIELD_LABEL_STYLE}
+272 style {INPUT_STYLE}
+279 style {FIELD_LABEL_STYLE}
+281 style display gap
+284 style …spread flex
+477 style object CLONE_PROGRESS_STYLE
+666 style {OVERLAY_STYLE}
+674 style {DIALOG_STYLE}
+679 style {FORM_STYLE}
+685 style display alignItems gap
+686 style margin font color
+689 style flex
+692 style …spread padding
+703 style …spread display
+706 style display justifyContent
+711 style {PRIMARY_BTN}
+723 style display gap margin padding border
+730 style …spread …spread …spread
+746 style …spread …spread …spread
+772 style {FIELD_LABEL_STYLE}
+774 style display gap
+777 style …spread flex
+796 style {CLONE_PROGRESS_STYLE}
+803 style …spread color
+809 style …spread color
+814 style display justifyContent gap
+815 style {SECONDARY_BTN}
+820 style …spread …spread
+outside base sheets --surface-backdrop
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/BranchSelector.tsx
+components BranchSelector
+168 style display alignItems gap minWidth
+172 style …spread color overflow textOverflow whiteSpace
+182 style {SECONDARY_BTN}
+192 style position display alignItems gap
+203 style …spread minWidth …spread
+210 style {HEADER_ACCENT_ICON_STYLE}
+211 style overflow textOverflow
+221 style …spread …spread
+227 style {HEADER_ACCENT_ICON_STYLE}
+230 style {MENU_STYLE}
+233 style display marginBottom font color textTransform
+249 style …spread marginBottom
+266 style …spread maxHeight padding
+269 style …spread padding
+285 style …spread …spread …spread
+299 style float font
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/ChangesPane.tsx
+components ChangesPane ChangesList StatusErrorState ChangesBanner ChangeRow
+179 style display flexDirection minHeight flex
+180 style {TABS_ROW_STYLE}
+185 style display alignItems
+198 style {tabButtonStyle(active)}
+204 style {tabBadgeStyle(active)}
+208 style {tabUnderlineStyle(active)}
+220 style display flexDirection minHeight flex
+249 style display flexDirection minHeight flex
+322 style display flexDirection minHeight flex
+332 style {SUMMARY_STRIP_STYLE}
+333 style {CHANGES_COUNT_STYLE}
+342 style {STAGING_COUNT_STYLE}
+346 style {SUMMARY_ACTIONS_STYLE}
+349 style …spread …spread
+357 style …spread …spread
+368 style {STAGING_SCOPE_HINT_STYLE}
+372 style padding
+383 style …spread …spread padding fontSize
+394 style {FILE_LIST_STYLE}
+401 style listStyle margin padding
+436 style padding display flexDirection gap
+438 style margin
+443 style …spread alignSelf
+453 style object BANNER_ICON_STYLE
+482 style {bannerStyle(danger)}
+483 style {BANNER_ICON_STYLE}
+516 style {LOADING_STATE_STYLE}
+523 style {EMPTY_STATE_STYLE}
+525 style {SUBTLE_TEXT_STYLE}
+531 style {EMPTY_STATE_STYLE}
+533 style {SUBTLE_TEXT_STYLE}
+540 style object STAGE_INPUT_STYLE
+575 style object focusedBoxStyle
+585 style padding
+586 style {fileRowStyle(selected)}
+588 style position display flex cursor
+599 style {STAGE_INPUT_STYLE}
+604 style {focusedBoxStyle}
+615 style display alignItems gap minWidth flex border background cursor textAlign padding
+628 style {FILE_PATH_STYLE}
+629 style {FILE_NAME_STYLE}
+634 style {statusSquareStyle(statusLetter)}
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/CommitComposer.tsx
+components CommitFlowActions CommitDraftText CommitDraftSuggestion CopyCommitDraftAction CommitDraftReview PrimaryCommitAction DescriptionField CommitActionLayout GenerateCommitDraftAction PolicyBlockNotice CommitGateNotice CommitDraftSuggestionSlot PreviewErrorBlock CommitPolicyPreviewSlot SuggestedPrefixLine CommitMessageFields CommitEditorActions CommitFeedback CommitComposerContents CommitComposer CommitPolicyPreview
+179 style object FLOW_ACTION_STYLE
+196 style {FLOW_ROW_STYLE}
+200 style …spread …spread
+204 style color
+213 style …spread …spread
+217 style color
+242 style display gap minWidth
+243 style display gap
+244 style …spread fontSize
+247 style overflowWrap
+252 style display gap
+253 style …spread fontSize
+258 style margin whiteSpace overflowWrap lineHeight
+273 style {DRAFT_SUGGESTION_STYLE}
+274 style …spread fontSize color
+275 style …spread fontSize
+285 style …spread border margin minInlineSize
+287 style display alignItems gap flexWrap
+291 style …spread fontSize
+294 style display alignItems gap flexWrap
+296 style {SECONDARY_BTN}
+370 style display alignItems gap flexWrap
+373 style {SECONDARY_BTN}
+383 style …spread fontSize color
+398 style {DRAFT_REVIEW_STYLE}
+400 style display alignItems gap flexWrap minWidth flex
+448 style …spread width …spread
+460 style …spread width …spread
+490 style { layout === "workspace" ? COMMIT_WORKSPACE_DESCRIPTION_FIELD_STYLE : DESCRIPTION_FIELD_STYL
+543 style display gap
+546 style …spread width …spread
+556 style …spread fontSize color
+561 style {SUBTLE_TEXT_STYLE}
+566 style …spread fontSize color
+616 style display flexDirection gap
+620 style …spread fontSize color
+625 style …spread fontSize color
+648 style display alignItems gap padding borderRadius background boxShadow
+658 style color flex paddingTop
+661 style …spread fontSize color margin
+851 style …spread boxShadow
+859 style {SUBTLE_TEXT_STYLE}
+864 style …spread alignSelf
+946 style …spread fontSize color
+947 style {MONO_INLINE_STYLE}
+971 style {summaryFieldStyle(false)}
+991 style …spread fontSize color
+1551 style {props.layout === "workspace" ? COMMIT_WORKSPACE_PANEL_STYLE : COMMIT_PANEL_STYLE}
+1554 style {COMMIT_HEADER_STYLE}
+1555 style margin font
+1585 style {PREVIEW_STYLE}
+1587 style display alignItems gap flexWrap
+1591 style …spread fontSize color
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/ConfirmDialog.tsx
+components ConfirmActions ConfirmDialog
+18 style object OVERLAY_STYLE
+27 style object PANEL_STYLE
+42 style object DANGER_BTN
+49 style object ACTIONS_STYLE
+56 style object TEXT_STYLE
+119 style {SECONDARY_BTN}
+124 style {ACTIONS_STYLE}
+129 style …spread …spread
+183 style {OVERLAY_STYLE}
+185 style {PANEL_STYLE}
+186 style …spread fontWeight
+187 style …spread color
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/ConnectPanel.tsx
+components RepositoryErrorNotice UnavailableRepositoryRow AvailableRepositoryRow RepositoryList RecentRepositories ConnectPanel
+75 style display flexDirection alignItems gap
+76 style …spread fontSize margin
+79 style {SECONDARY_BTN}
+109 style …spread cursor
+112 style …spread opacity
+115 style display flexDirection gap minWidth flex
+116 style fontSize fontWeight color
+119 style {MONO_PATH_STYLE}
+120 style …spread fontSize
+124 style {UNAVAILABLE_BADGE_STYLE}
+139 style {recentRowStyle(false)}
+143 style {RECENT_MEDALLION_STYLE}
+146 style display flexDirection gap minWidth flex
+147 style fontSize fontWeight color
+148 style {MONO_PATH_STYLE}
+150 style color
+171 style {REPOSITORY_LIST_STYLE}
+199 style display flexDirection gap
+207 style …spread …spread fontSize
+214 style …spread fontSize
+232 style {CONNECT_WRAP_STYLE}
+233 style {CONNECT_COLUMN_STYLE}
+234 style {CONNECT_MEDALLION_STYLE}
+237 style {CONNECT_TITLE_STYLE}
+238 style {CONNECT_SUBTITLE_STYLE}
+240 style display alignItems gap marginTop
+241 style {PRIMARY_BTN}
+244 style {SECONDARY_BTN}
+249 style width marginTop textAlign
+250 style {RECENT_LABEL_STYLE}
+260 style {AGENT_HINT_STYLE}
+263 style display color marginTop
+267 style fontSize color lineHeight
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/ConnectToChatDialog.tsx
+components ModeToggle ChatField BaseBranchField HeadBranchField ConnectDialogActions ConnectDialogFields DialogChrome ConnectDialogForm ConnectToChatDialog
+48 style object OVERLAY_STYLE
+64 style object FORM_STYLE
+169 style display gap margin padding border
+175 style …spread flex
+183 style …spread flex
+206 style display flexDirection gap
+207 style {SUBTLE_TEXT_STYLE}
+222 style {SUBTLE_TEXT_STYLE}
+241 style display flexDirection gap
+242 style {SUBTLE_TEXT_STYLE}
+254 style {SUBTLE_TEXT_STYLE}
+268 style display flexDirection gap
+269 style {SUBTLE_TEXT_STYLE}
+273 style …spread …spread
+292 style display justifyContent gap
+293 style {SECONDARY_BTN}
+299 style …spread …spread
+347 style margin font
+350 style {SUBTLE_TEXT_STYLE}
+477 style {OVERLAY_STYLE}
+479 style {FORM_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/DiffPane.tsx
+components DiffPane DiffPathLabel CommitDetailHeader DiffBody
+155 style display flexDirection minWidth minHeight flex
+158 style {DIFF_HEADER_STYLE}
+160 style flex
+163 style …spread border margin padding minWidth
+171 style {scopeButtonStyle(active)}
+183 style flex minHeight overflow
+202 style {DIFF_PATH_STYLE}
+204 style color
+213 style {COMMIT_DETAIL_HEADER_STYLE}
+214 style margin fontSize fontWeight color
+218 style display alignItems gap flexWrap fontSize color
+227 style …spread fontSize
+230 style color
+232 style {HASH_CHIP_STYLE}
+235 style flex
+236 style color
+265 style padding
+272 style {LOADING_STATE_STYLE}
+280 style {SUBTLE_TEXT_STYLE}
+291 style …spread …spread padding
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/GitClientWindow.tsx
+components CommitWorkspacePane GitRightPaneContent OptionalContent BranchOutcomeBanner ConnectedRepositoryError GitClientWindow
+891 style {COMMIT_WORKSPACE_PANE_STYLE}
+919 style {PANE_STYLE}
+920 style {DIFF_HEADER_STYLE}
+921 style {SECONDARY_BTN}
+922 style transform
+1338 style object CREATED_BRANCH_NOTICE_STYLE
+1357 style padding
+1359 style {CREATED_BRANCH_NOTICE_STYLE}
+1387 style padding
+2619 style {WORKSPACE_STYLE}
+2624 style position width height overflow clip
+2676 style {BODY_STYLE}
+2689 style {sidebarStyle(sidebarWidth)}
+2724 style {SIDEBAR_RESIZER_STYLE}
+2735 style minWidth minHeight display
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/HistoryPane.tsx
+components HistoryPane CommitDetailMeta
+101 style padding
+108 style {LOADING_STATE_STYLE}
+115 style {EMPTY_STATE_STYLE}
+117 style {SUBTLE_TEXT_STYLE}
+123 style {EMPTY_STATE_STYLE}
+125 style {SUBTLE_TEXT_STYLE}
+131 style {EMPTY_STATE_STYLE}
+133 style {SUBTLE_TEXT_STYLE}
+145 style …spread display padding fontSize
+152 style …spread …spread
+158 style display
+165 style {commitRowStyle(selected)}
+169 style …spread fontSize
+173 style display flexDirection gap minWidth flex
+176 style fontSize fontWeight color whiteSpace overflow textOverflow lineHeight
+189 style display alignItems gap fontSize color
+197 style color
+204 style {HEAD_PILL_STYLE}
+213 style display flexDirection alignItems gap padding
+224 style …spread color margin
+230 style …spread minWidth
+242 style …spread margin
+261 style display gridTemplateColumns gap width textAlign font color
+272 style margin color overflowWrap
+276 style margin color
+280 style margin color
+282 style margin color
+284 style margin color
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/NewBranchDialog.tsx
+components NewBranchDialog
+110 style position inset width maxWidth height maxHeight margin padding border zIndex display placeItems background
+127 style display flexDirection gap width padding border borderRadius background boxShadow
+143 style display alignItems gap
+145 style margin font
+149 style display flexDirection gap
+151 style font color textTransform
+162 style {INPUT_STYLE}
+167 style display flexDirection gap
+169 style font color textTransform
+200 style {SUBTLE_TEXT_STYLE}
+211 style display justifyContent gap
+212 style {SECONDARY_BTN}
+218 style …spread …spread
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/RepositoryToolbar.tsx
+components ToolbarCell ToolbarIconButton ToolbarActions EmptyRepositoryToolbar RepositoryCell LockedAddRepositoryButton BranchCell SyncCell ConnectedToolbarCells ConnectedRepositoryToolbar RepositoryToolbar
+144 style …spread minWidth maxWidth boxSizing cursor …spread
+157 style display flexDirection gap minWidth maxWidth flex
+166 style {TOOLBAR_CELL_LABEL_STYLE}
+195 style {TOOLBAR_ICON_BTN}
+200 style color
+219 style {TOOLBAR_ACTIONS_STYLE}
+258 style {TOOLBAR_EMPTY_STYLE}
+259 style display alignItems gap color
+261 style fontSize color
+265 style width height background
+266 style display alignItems gap color
+268 style fontSize color
+272 style flex
+274 style …spread …spread
+275 style color
+314 style object REPOSITORY_TRIGGER_STYLE
+360 style display alignItems gap minWidth maxWidth
+362 style color flex
+406 style {TOOLBAR_ICON_BTN}
+409 style color fontWeight
+593 style {TOOLBAR_STYLE}
+595 style flex
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/SyncControl.tsx
+components SyncControl
+221 style display flexWrap alignItems gap minWidth maxWidth
+233 style …spread minWidth height padding …spread
+262 style display minWidth maxWidth overflow textOverflow whiteSpace font color
+277 style {SECONDARY_BTN}
+282 style …spread maxWidth
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/WorktreeMutationConfirmDialog.tsx
+components WorktreeMutationConfirmDialog
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/git-client-styles.ts
+16 style object WORKSPACE_STYLE
+30 style object TOOLBAR_STYLE
+41 style object TOOLBAR_EMPTY_STYLE
+53 style object TOOLBAR_CELL_STYLE
+66 style object TOOLBAR_CELL_LABEL_STYLE
+77 style object TOOLBAR_ACTIONS_STYLE
+86 style object BODY_STYLE
+94 style object SIDEBAR_STYLE
+113 style object SIDEBAR_RESIZER_STYLE
+127 style object PANE_STYLE
+138 style object BUTTON_BASE
+152 style object SECONDARY_BTN
+161 style object TOOLBAR_ICON_BTN
+176 style object PRIMARY_BTN
+192 style object TABS_ROW_STYLE
+249 style object SUMMARY_STRIP_STYLE
+258 style object CHANGES_COUNT_STYLE
+267 style object STAGING_COUNT_STYLE
+277 style object SUMMARY_ACTIONS_STYLE
+286 style object STAGING_SCOPE_HINT_STYLE
+293 style object COMPACT_BTN
+309 style object FILE_LIST_STYLE
+388 style object FILE_NAME_STYLE
+399 style object FILE_PATH_STYLE
+412 style object COMMIT_PANEL_STYLE
+427 style object COMMIT_WORKSPACE_PANE_STYLE
+437 style object COMMIT_WORKSPACE_PANEL_STYLE
+451 style object COMMIT_HEADER_STYLE
+477 style object DESCRIPTION_FIELD_STYLE
+491 style object COMMIT_WORKSPACE_DESCRIPTION_FIELD_STYLE
+498 style object FLOW_ROW_STYLE
+507 style object DIFF_HEADER_STYLE
+518 style object DIFF_PATH_STYLE
+529 style object SCOPE_TOGGLE_STYLE
+556 style object HISTORY_LIST_STYLE
+599 style object HEAD_PILL_STYLE
+611 style object HASH_CHIP_STYLE
+620 style object COMMIT_DETAIL_HEADER_STYLE
+632 style object CONNECT_WRAP_STYLE
+642 style object CONNECT_COLUMN_STYLE
+651 style object CONNECT_MEDALLION_STYLE
+662 style object CONNECT_TITLE_STYLE
+670 style object CONNECT_SUBTITLE_STYLE
+678 style object RECENT_LABEL_STYLE
+703 style object RECENT_MEDALLION_STYLE
+715 style object AGENT_HINT_STYLE
+729 style object SUBTLE_TEXT_STYLE
+740 style object LOADING_STATE_STYLE
+742 style object MONO_PATH_STYLE
+750 style object MONO_INLINE_STYLE
+756 style object EMPTY_STATE_STYLE
+770 style object PREVIEW_STYLE
+782 style object INPUT_STYLE
+794 style object MENU_STYLE
+807 style object LIST_STYLE
+819 style object REPO_OPTION_STYLE
+832 style object REPO_OPTION_SELECTED_STYLE
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/git-client-ui.tsx
+components StatusPill CodeList MutationOutcome
+60 style display alignItems gap width padding borderRadius border background color font whiteSpace
+77 style width height borderRadius background
+99 style margin font color textTransform letterSpacing
+109 style margin paddingLeft font
+111 style color lineHeight
+185 style …spread boxShadow background
+194 style …spread color
+223 style …spread boxShadow
+231 style margin font color
+241 style margin paddingLeft font
+243 style color lineHeight
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/governed-delivery-shared.tsx
+components GovernedField GovernedEmpty GovernedPolicyFacts GovernedFieldRow GovernedDeliveryOutcome
+12 style object FIELD_STYLE
+22 style object FIELD_LABEL_STYLE
+31 style object FACT_STYLE
+46 style {FIELD_LABEL_STYLE}
+49 style {FIELD_STYLE}
+67 style padding color font
+85 style {FACT_STYLE}
+88 style {FACT_STYLE}
+108 style display gap flexWrap
+229 style font color
+238 style display flexDirection gap
+240 style font color margin
+244 style margin paddingLeft font
+246 style color

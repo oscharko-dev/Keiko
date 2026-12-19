@@ -1,0 +1,110 @@
+Source index · 04a8e59f0 · dialogs
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/components/desktop/modals/CommandPalette.tsx
+components DesktopCommandPalette CommandQuery CommandList CommandPalette
+196 style width background color border
+252 style margin padding
+262 style {NATIVE_BLOCK_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/modals/GatewayConfigUpload.tsx
+components GatewayConfigUpload GatewayConfigUploadStatus
+
+packages/keiko-ui/src/app/components/desktop/modals/GatewaySetupDialog.module.css
+1 local .cmp-head-controls
+8 local .cmp-theme-toggle  | min-height=36px · border=1px solid var(--border-subtle)
+22 local .cmp-theme-toggle:hover
+28 local .cmp-theme-toggle:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=2px
+34 local .cmp-theme-toggle
+41 local .cmp-config-upload  | border=1px solid var(--border-subtle)
+52 local .cmp-config-upload > div  | flex=1 1 240px
+56 local .cmp-config-upload h3
+63 local .cmp-config-upload p
+69 local .cmp-config-upload-action  | min-height=36px · border=1px solid var(--border-default)
+84 local .cmp-config-upload-action:hover
+89 local .cmp-config-upload-action:focus-within  | outline=2px solid var(--focus-ring) · outline-offset=2px
+96 local .cmp-config-upload-action-disabled
+101 local .cmp-config-upload-alert
+107 local .cmp-config-upload-applied
+114 local .cmp-config-upload, .cmp-config-upload-action
+
+packages/keiko-ui/src/app/components/desktop/modals/GatewaySetupDialog.tsx
+components GatewayFieldShell GatewayBaseUrlField GatewayApiKeyField GatewayApiKeyHeaderField GatewayApiVersionField GatewayTimeoutField GatewayDeploymentNamesField GatewayImageInputModelsField GatewayWorkflowEligibleModelsField GatewayEndpointProtocolFields GatewayFieldsSection GatewayStoredCredentials GatewayModelSection VoiceGuidanceNote VoiceTextField VoiceDictateDeploymentField VoiceRealtimeDeploymentField VoiceRealtimeTranscriptionDeploymentField VoiceSpeechOutputDeploymentField VoiceOutputVoiceField VoiceProviderLocalityField VoiceProtocolSelectField VoiceApiVersionField VoiceEndpointUrlField VoiceCredentialField VoiceAuthHeaderField VoiceTimeoutField VoiceSemanticTurnDetectionField VoiceDeploymentFields VoiceAdvancedDeploymentFields VoiceConnectionFields VoiceFieldsSection VoiceStoredCredentials VoiceModelSection FigmaSection GatewaySetupStatus GatewaySetupActions GatewaySetupDialog
+2693 style {NATIVE_BLOCK_STYLE}
+2698 style {NATIVE_BLOCK_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/modals/NewWindowDialog.tsx
+components NewWindowDialog
+425 style position inset margin padding color
+
+packages/keiko-ui/src/app/components/desktop/modals/PermControl.tsx
+components PermControl
+
+packages/keiko-ui/src/app/components/desktop/modals/RelationshipCreateDialog.tsx
+components RelationshipCreateDialog
+332 style …spread maxWidth width
+338 style borderBottom
+339 style fontWeight fontSize color
+353 style marginLeft
+359 style padding display flexDirection gap
+364 style fontSize color display marginBottom
+396 style fontSize color marginTop
+402 style display gap
+403 style flex
+406 style fontSize color display marginBottom
+421 style width background border borderRadius padding minHeight color fontSize
+440 style flex
+443 style fontSize color display marginBottom
+458 style width background border borderRadius padding minHeight color fontSize
+474 style display gap
+475 style flex
+478 style fontSize color display marginBottom
+493 style width background border borderRadius padding minHeight color fontSize
+512 style flex
+515 style fontSize color display marginBottom
+530 style width background border borderRadius padding minHeight color fontSize
+549 style fontSize color display marginBottom
+559 style width background border borderRadius padding minHeight color fontSize resize
+584 style fontSize
+593 style fontSize color
+609 style marginBottom
+611 style fontFamily fontSize color marginBottom
+621 style fontSize color
+632 style marginTop
+642 style display gap justifyContent marginTop
+653 style minWidth minHeight
+666 style minWidth minHeight
+
+packages/keiko-ui/src/app/components/desktop/modals/ViewerDialog.tsx
+components ViewerHeader ViewerDialog ViewerBody
+208 style {{ "--viewer-reading-zoom": String(zoom) } as CSSProperties}
+
+packages/keiko-ui/src/app/components/desktop/modals/modalShell.module.css
+3 local .cmpShellBackdrop  | padding=24px
+13 local .cmpShellDialog  | border=1px solid var(--modal-border)
+28 local .cmpShellHeader  | padding=18px 20px 16px 24px · border-bottom=1px solid var(--border-subtle)
+37 local .cmpShellHeader h2  | letter-spacing=-0.005em
+44 local .cmpShellHeader p  | margin=2px 0 0
+51 local .cmpShellBackdrop  | padding=8px
+
+packages/keiko-ui/src/app/components/desktop/modals/viewerDialog.module.css
+3 local .cmpViewer  | inline-size=min(1180px, 100%) · block-size=min(920px, 100%)
+9 local .cmpViewer:focus
+13 local .cmpViewerHeader  | min-block-size=56px · border-bottom=1px solid var(--border-subtle)
+22 local .cmpViewerIcon
+28 local .cmpViewerTitle
+33 local .cmpViewerTitle h2
+42 local .cmpViewerMeta
+52 local .cmpViewerActions
+60 local .cmpViewerAction  | inline-size=32px · block-size=32px
+69 local .cmpViewerAction:hover
+74 local .cmpViewerAction:disabled
+79 local .cmpViewerAction:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=1px
+84 local .cmpViewerBody
+94 local .cmpViewerReadingScale
+105 local .cmpViewer
+111 local from  | transform=translateY(4px)
+outside base sheets --viewer-reading-zoom
+
+packages/keiko-ui/src/app/components/desktop/windows/WindowBodyBoundary.tsx
+components WindowBodyBoundary

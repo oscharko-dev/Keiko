@@ -1,0 +1,249 @@
+Source index · 04a8e59f0 · editor
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-editor/src/components/EditorStatusBar.tsx
+components EditorStatusBar
+
+packages/keiko-editor/src/components/KeikoCodeEditor.tsx
+components EditorLoadingBox EditorRuntimeErrorBox EditorDiagnosticMarkerButton EditorDiagnosticOverview EditorStatusFooter ReadyEditorSurface EditorLoadStateSurface EditorBody CallHierarchySurface KeikoCodeEditor
+40 style width height
+51 style display width height alignItems justifyContent padding textAlign
+125 style { { position: "absolute", top: `clamp(0px, ${String(top)}%, calc(100% - ${String( DIAGNOSTIC
+159 style position top right bottom width pointerEvents zIndex
+358 style position flex minHeight
+413 style display flexDirection width height
+
+packages/keiko-editor/src/components/KeikoDiffEditor.tsx
+components ChangeSummary TruncationNotice DiffStatusDot FileRow FileList ToolbarButton DiffToolbar DiffEditorView DiffPane DiffEditorColumn KeikoDiffEditor
+97 style display width height borderRadius backgroundColor
+255 style flex margin padding listStyle overflowY
+393 style width height
+526 style display flexDirection flex minHeight
+536 style position flex minHeight
+576 style display flexDirection width height
+580 style display flexDirection flex minHeight
+
+packages/keiko-editor/src/monaco/theme-resolver.ts
+416 DOM position
+417 DOM visibility
+418 DOM pointerEvents
+454 DOM color
+
+packages/keiko-ui/src/app/components/desktop/EditorMenu.tsx
+components EditorTile EditorMenu
+69 style width height borderRadius background
+71 style color fontSize
+80 style width height borderRadius background
+87 style color
+177 style color
+208 style color
+
+packages/keiko-ui/src/app/components/desktop/EditorPaletteHostRegistryContext.tsx
+components EditorPaletteHostRegistryProvider
+
+packages/keiko-ui/src/app/components/desktop/EditorShellActionsContext.tsx
+components EditorShellActionsProvider
+
+packages/keiko-ui/src/app/components/desktop/widgets/MultiRootEditorHost.module.css
+1 local .cmpHost
+9 local .cmpRootTabs  | gap=5px · padding=6px 7px · border-bottom=1px solid var(--line)
+21 local .cmpRootTab  | gap=6px · min-height=32px · padding=4px 8px · border=1px solid var(--line) · border-radius=var(--radius-control, 7px)
+36 local .cmpRootTab[aria-selected="true"]  | box-shadow=inset 0 -2px 0 var(--accent)
+41 local .cmpRootTab:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=1px
+46 local .cmpSession
+52 local .cmpSession[hidden]
+56 local .cmpIssue  | padding=7px 9px · color=var(--danger, #c64141)
+64 local .cmpRootTabs  | padding=5px
+68 local .cmpRootTab  | min-height=36px
+
+packages/keiko-ui/src/app/components/desktop/widgets/MultiRootEditorHost.tsx
+components EditorRootTab MultiRootEditorHost
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorBreadcrumbBar.tsx
+components EditorBreadcrumbBar
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorConflicts.module.css
+1 local .editorSurface :global(.keiko-conflict-region-0)  | background=color-mix(in oklch, var(--ok) 12%, transparent)
+5 local .editorSurface :global(.keiko-conflict-region-1)  | background=color-mix(in oklch, var(--text-secondary) 12%, transparent)
+9 local .editorSurface :global(.keiko-conflict-region-2)  | background=color-mix(in oklch, var(--accent) 12%, transparent)
+13 local .editorSurface :global(.keiko-conflict-mark-0)  | border-left=3px solid var(--ok)
+17 local .editorSurface :global(.keiko-conflict-mark-1)  | border-left=3px dotted var(--text-secondary)
+21 local .editorSurface :global(.keiko-conflict-mark-2)  | border-left=3px dashed var(--accent)
+25 local .badge  | border=1px dashed currentColor · border-radius=999px · font-size=10px · padding=1px 4px
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorDiffSurface.tsx
+components EditorDiffSurface
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorDocumentActions.tsx
+components EditorDocumentActions
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorEmptyState.module.css
+4 local .empty  | gap=10px · padding=32px 24px
+17 local .icon
+22 local .title  | font-size=15px
+29 local .desc  | margin=0 0 4px · max-width=360px · font-size=12.5px
+37 local .primary  | gap=7px · padding=8px 15px · border=1px solid var(--accent-solid) · border-radius=9px · font-size=13px
+51 local .primary:hover:not(:disabled)
+55 local .primary:disabled
+60 local .primary:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+65 local .manual  | gap=6px · width=min(360px, 100%) · margin-top=2px
+72 local .input  | padding=7px 9px · border=1px solid var(--border-subtle) · border-radius=8px · font-size=12px
+84 local .input:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=-1px
+89 local .open  | padding=7px 13px · border=1px solid var(--button-secondary-border, var(--border-subtle)) · border-radius=8px · font-size=12px
+101 local .open:hover:not(:disabled)
+105 local .open:disabled
+110 local .open:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=2px
+115 local .notice  | margin=2px 0 0 · max-width=360px · font-size=11.5px
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorEmptyState.tsx
+components EditorEmptyState
+132 style {NATIVE_BLOCK_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorFileHistoryPanel.module.css
+1 local .panel  | width=min(520px, 100%) · border-inline-start=1px solid color-mix(in oklch, var(--ed-fg) 22%, transparent) · box-shadow=-8px 0 24px color-mix(in oklch, #000 22%, transparent)
+16 local .panel:focus-visible  | outline=2px solid var(--ed-focus) · outline-offset=-2px
+21 local .header, .comparisonHeader, .rowTitle, .notice, .confirmActions
+30 local .header  | min-height=48px · gap=8px · padding=8px 10px · border-block-end=1px solid color-mix(in oklch, var(--ed-fg) 16%, transparent)
+37 local .headingGroup  | gap=2px
+44 local .heading  | font-size=14px
+49 local .file, .comparisonDescription, .rowSummary time, .rowSummary > span:last-child  | font-size=11px
+60 local .iconButton, .actionButton, .actions button, .comparisonHeader button, .confirm button, .notice button  | border=1px solid color-mix(in oklch, var(--ed-fg) 22%, transparent) · border-radius=6px · background=color-mix(in oklch, var(--ed-bg) 84%, var(--ed-fg) 4%)
+73 local .iconButton, .notice button  | width=30px · height=30px
+83 local .iconButton:hover, .iconButton:focus-visible, .actionButton:hover, .actionButton:focus-visible, .actions button:hover, .actions button:focus-visible, .comparisonHeader button:hover, .comparisonHeader button:focus-visible, .confirm button:hover, .confirm button:focus-visible, .notice button:hover, .notice button:focus-visible, .rowSummary:hover, .rowSummary:focus-visible  | outline=2px solid var(--ed-focus) · outline-offset=-2px
+102 local .notice  | gap=8px · padding=8px 10px · border-block-end=1px solid color-mix(in oklch, var(--warn) 38%, transparent) · background=color-mix(in oklch, var(--warn) 13%, var(--ed-bg)) · font-size=12px
+112 local .state  | padding=24px · font-size=13px
+121 local .state p  | margin=0 0 12px
+125 local .actionButton, .comparisonHeader button, .confirm button  | min-height=32px · padding=6px 10px
+132 local .listViewport
+139 local .list  | padding=6px
+145 local .row  | height=148px · grid-template-rows=74px 1fr · gap=6px · padding=6px · border-block-end=1px solid color-mix(in oklch, var(--ed-fg) 13%, transparent)
+154 local .rowSummary  | gap=4px · padding=7px · border-radius=6px
+167 local .rowSummary[aria-pressed="true"]
+171 local .rowTitle  | gap=6px · font-size=12px
+179 local .pinnedBadge  | gap=3px · padding=2px 5px · border-radius=999px · background=color-mix(in oklch, var(--accent) 18%, transparent) · font-size=10px
+192 local .actions  | gap=4px
+201 local .actions button  | min-height=27px · padding=3px 7px · font-size=11px
+207 local .comparison
+214 local .comparisonHeader  | min-height=42px · gap=8px · padding=6px 8px · border-block-end=1px solid color-mix(in oklch, var(--ed-fg) 16%, transparent) · font-size=12px
+223 local .comparisonDescription
+229 local .diff
+234 local .diffLoading
+240 local .confirmBackdrop  | padding=16px · background=color-mix(in oklch, #000 52%, transparent)
+250 local .confirm  | width=min(390px, 100%) · padding=16px · border=1px solid color-mix(in oklch, var(--ed-fg) 25%, transparent) · border-radius=10px · box-shadow=0 14px 40px color-mix(in oklch, #000 35%, transparent)
+259 local .confirm h3, .confirm p
+264 local .confirm h3  | font-size=15px
+268 local .confirm p  | font-size=12px
+274 local .confirmActions  | gap=8px
+280 local .panel
+285 local .comparisonHeader
+292 local .panel, .confirmBackdrop
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorFileHistoryPanel.tsx
+components HistoryHeader HistoryEmptyState HistoryRow HistoryList ConfirmAction HistoryComparisonView EditorFileHistoryPanel
+480 style height
+492 style height
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorGitHunkPeek.module.css
+1 local .editorSurface
+8 local .editorSurface :global(.keiko-git-gutter)
+14 local .editorSurface :global(.keiko-git-gutter)::before  | font-size=9px
+21 local .editorSurface :global(.keiko-git-gutter-staged)::before
+26 local .editorSurface :global(.keiko-git-gutter-unstaged)::before
+30 local .editorSurface :global(.keiko-git-gutter-added)  | border-left=3px solid var(--ok)
+34 local .editorSurface :global(.keiko-git-gutter-modified)  | border-left=3px dashed var(--accent)
+38 local .editorSurface :global(.keiko-git-gutter-deleted)  | border-left=3px double var(--danger)
+42 local .editorSurface :global(.keiko-blame-gutter)
+48 local .editorSurface :global(.keiko-blame-gutter)::before  | border=1px solid var(--border-strong) · font-size=8px · height=12px · line-height=10px · width=12px
+62 local .peek  | border=1px solid var(--border-strong) · border-radius=6px · inset=auto 12px 12px 48px · max-height=min(42%, 320px)
+74 local .header  | border-bottom=1px solid var(--border-subtle) · gap=8px · padding=6px 8px
+87 local .title  | font-size=12px
+95 local .close  | border=1px solid var(--border-subtle) · border-radius=4px · min-height=28px · min-width=28px
+105 local .close:focus-visible  | outline=2px solid var(--focus-ring) · outline-offset=2px
+110 local .notice  | padding=6px 8px
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorGitHunkPeek.tsx
+components EditorGitHunkPeek
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorOutline.module.css
+1 local .outline  | border-block-end=1px solid color-mix(in oklch, var(--ed-fg) 18%, transparent) · background=color-mix(in oklch, var(--ed-bg) 88%, transparent)
+11 local .outline[data-expanded="true"]  | height=160px
+16 local .outlineHeader  | gap=6px · min-height=30px · padding=5px 7px
+24 local .outlineTitle  | font-size=12px
+35 local .outlineToggle, .outlineRow, .breadcrumbButton
+41 local .outlineToggle  | width=24px · height=24px · border=1px solid color-mix(in oklch, var(--ed-fg) 18%, transparent) · border-radius=6px · background=color-mix(in oklch, var(--ed-bg) 78%, transparent)
+52 local .outlineToggleIcon
+58 local .outlineToggleIcon[data-open="true"]
+62 local .outlineToggle:hover, .outlineToggle:focus-visible, .outlineRow:hover, .outlineRow:focus-visible, .breadcrumbButton:hover, .breadcrumbButton:focus-visible  | outline=2px solid var(--ed-focus) · outline-offset=-2px
+73 local .outlineBody  | padding=2px 5px 7px
+80 local .outlineTree  | gap=1px
+86 local .outlineRow  | grid-template-columns=14px minmax(0, 1fr) auto · min-height=24px · border-radius=5px
+99 local .outlineRow[aria-selected="true"]
+103 local .outlineCaret
+110 local .outlineCaret[data-open="true"]
+114 local .outlineName  | font-size=12px
+123 local .outlineKind  | font-size=10px
+137 local .outlineEmpty  | padding=10px 7px 12px · font-size=12px
+145 local .breadcrumbs  | gap=2px · min-height=28px · padding=4px 8px · border-block-end=1px solid color-mix(in oklch, var(--ed-fg) 14%, transparent) · background=color-mix(in oklch, var(--ed-bg) 92%, transparent) · font-size=12px
+157 local .breadcrumbFile, .breadcrumbButton
+165 local .breadcrumbSegment  | gap=2px
+172 local .breadcrumbFile
+177 local .breadcrumbButton  | max-width=220px · border-radius=5px
+185 local .breadcrumbSeparator
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorOutlinePanel.tsx
+components EditorOutlinePanel
+227 style paddingLeft
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorRuntimeWidget.module.css
+1 local .themeTokens  | --ed-inlay-bg=color-mix(in oklch, var(--fg) 8%, transparent) · --ed-inlay-value-bg=color-mix(in oklch, var(--info) 14%, transparent)
+9 local .cmpEditorHost  | padding-right=4px
+25 local .tabRow
+33 local .tabHitClosable
+37 local span.cmpTabClose  | flex=0 0 28px · width=28px · height=28px · min-width=24px · min-height=24px · margin-left=4px
+48 local div.cmpToolbar  | gap=4px · padding-bottom=3px
+56 local .cmpPrimaryAction, .cmpDocumentActions > summary  | min-height=30px · border=1px solid transparent · font=400 12px var(--font-ui)
+70 local .cmpPrimaryAction  | padding=4px 8px
+74 local .cmpPrimaryAction[aria-disabled="true"]
+79 local .cmpDocumentActions > summary  | width=30px
+84 local .cmpPrimaryAction:hover:not([aria-disabled="true"]), .cmpDocumentActions > summary:hover, .cmpDocumentActions[open] > summary, .cmpDocumentActionPanel > button:hover
+92 local .cmpPrimaryAction:focus-visible, .cmpDocumentActions > summary:focus-visible, .cmpDocumentActionPanel > button:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=-2px
+99 local div.cmpDocumentActionPanel  | min-width=170px · max-width=min(300px, calc(100vw - 24px))
+105 local .cmpDocumentActionPanel > button  | padding=8px 10px · font=400 13px var(--font-ui)
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorRuntimeWidget.tsx
+components SourcePreviewReopenButton EditorRuntimeWidget
+296 style object EDITOR_REVIEW_SURFACE_STYLE
+305 style object EDITOR_REVIEW_DIFF_GROUP_STYLE
+315 style object EDITOR_RENAME_INCOMPLETE_STYLE
+344 style object EDITOR_REVIEW_ACTIONS_STYLE
+348 style object EDITOR_AGENT_PRESENCE_STYLE
+360 style object EDITOR_AGENT_PRESENCE_MARKER_STYLE
+4514 style {EDITOR_REVIEW_SURFACE_STYLE}
+4517 style {EDITOR_REVIEW_DIFF_GROUP_STYLE}
+4526 style {EDITOR_REVIEW_ACTIONS_STYLE}
+4561 style {EDITOR_REVIEW_SURFACE_STYLE}
+4564 style {EDITOR_REVIEW_DIFF_GROUP_STYLE}
+4573 style {EDITOR_REVIEW_ACTIONS_STYLE}
+4597 style {EDITOR_REVIEW_SURFACE_STYLE}
+4603 style {EDITOR_RENAME_INCOMPLETE_STYLE}
+4608 style {EDITOR_REVIEW_DIFF_GROUP_STYLE}
+4675 style position flex minHeight height
+5206 style position inset margin color
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorSurface.tsx
+components EditorSurface
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorWidget.module.css
+6 local .paneResizer.paneResizerRow[aria-orientation="vertical"]  | width=7px · min-width=7px
+14 local .paneResizer.paneResizerRow[aria-orientation="vertical"]::before  | top=14px · bottom=14px · width=1px
+24 local .paneResizer.paneResizerColumn[aria-orientation="horizontal"]  | height=7px · min-height=7px
+32 local .paneResizer.paneResizerColumn[aria-orientation="horizontal"]::before  | right=14px · left=14px · height=1px
+
+packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorWidget.tsx
+components DirtyCloseDialog PaneActions WorkspaceRegistrationNotice EditorWidget
+359 style position inset margin color
+1326 DOM setProperty
+1382 DOM setProperty
+2082 style {{ "--ed-split-ratio": `${String(node.ratio)}%` } as CSSProperties}
+2144 style { { "--ed-sidebar-width": editorSidebarTrackWidth(layout.sidebarWidth) } as CSSProperties }
+2235 style { { "--ed-tab-drag-x": `${String(tabDragPosition.x)}px`, "--ed-tab-drag-y": `${String(tabDra

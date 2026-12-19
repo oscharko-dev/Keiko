@@ -1,0 +1,49 @@
+Source index · 04a8e59f0 · voice
+Key and migration rules in ../AUDIT.md
+
+packages/keiko-ui/src/app/components/desktop/KeikoAvatarScene.module.css
+4 local .cmpAvatarScene
+15 local .cmpAvatarImage
+26 local .cmpAvatarScene[data-avatar-scene="workspace"] .cmpAvatarImage  | width=min(20rem, calc(100vw - var(--space-12)), calc(42vh * 4 / 3))
+32 local .cmpAvatarScene[data-avatar-scene="workbench"]
+36 local .cmpAvatarScene[data-avatar-scene="workbench"] .cmpAvatarImage  | max-width=min(13rem, 100%)
+45 local .cmpAvatarAction
+60 local .cmpAvatarAction:hover
+64 local .cmpAvatarAction:active
+68 local .cmpAvatarAction:focus-visible  | outline=var(--focus-width, 2px) solid var(--focus-ring) · outline-offset=calc(-1 * var(--focus-width, 2px))
+74 local .cmpAvatarAction
+78 local .cmpAvatarAction:hover
+88 local .cmpSceneBackdrop  | mask-image=radial-gradient( ellipse calc(var(--scene-fade-rx, 0px) * var(--scene-fade-reach, 1.7)) calc(var(--scene-fade-ry, 0px) * var(--scene-fade-reach, 1.7)) at var(--scene-fade-x, 50%) var(--scene-fade-y, 50%), rgb(0 0 0 / 0%) 0%, rgb(0 0 0 / 0%) 70%, rgb(0 0 0 / 7%) 75%, rgb(0 0 0 / 26%) 80%, rgb(0 0 0 / 50%) 85%, rgb(0 0 0 / 74%) 90%, rgb(0 0 0 / 93%) 95%, rgb(0 0 0 / 100%) 100% )
+outside base sheets --scene-fade-rx --scene-fade-reach --scene-fade-ry --scene-fade-x --scene-fade-y
+
+packages/keiko-ui/src/app/components/desktop/KeikoAvatarScene.tsx
+components SceneImageElement KeikoAvatarScene WorkspaceEmptyScene
+125 DOM setProperty
+152 DOM removeProperty
+
+packages/keiko-ui/src/app/components/desktop/VoiceDialogMode.tsx
+components KeikoLogoGlyph VoiceDialogModeSwitch VoiceDialogInterruptButton VoiceProfileSelect VoiceDialogSessionStatus VoiceDialogControls VoiceDialogTurnControls
+
+packages/keiko-ui/src/app/components/desktop/VoiceDictation.module.css
+1 local .cmpWaveform  | min-height=36px
+12 local .cmpWaveform[data-recording="true"]  | mask-image=linear-gradient(to right, transparent, #000 33%, #000 96%, transparent)
+19 local .cmpWaveform svg  | min-width=384px · height=24px
+31 local .cmpWaveform line  | transition=transform 80ms linear, opacity var(--dur-fast, 120ms) var(--ease-standard, ease)
+41 local .cmpWaveform line[data-speech="true"]
+46 local .cmpWaveform line
+51 local .cmpStatus  | font-size=0.85rem
+58 local .cmpStop  | width=12px · height=12px · border-radius=2px
+
+packages/keiko-ui/src/app/components/desktop/VoiceDictation.tsx
+components VoiceDictationButton VoiceDictationComposerStatus VoiceLevelMeter RecordingPreview FinalizingPreview TranscribingPreview ErrorPreview ReadyPreview VoiceDictationPreview VoiceDictationPreviewFromController
+332 style {NATIVE_FIELDSET_STYLE}
+
+packages/keiko-ui/src/app/components/desktop/VoiceDictationWaveform.tsx
+components WaveformTrace VoiceDictationWaveform
+96 style transform
+
+packages/keiko-ui/src/app/components/desktop/VoicePlayback.tsx
+components SpeakerGlyph VoicePlaybackMuteButton VoicePlaybackStatus VoicePlaybackStatusFromBinding
+
+packages/keiko-ui/src/app/components/desktop/VoiceRealtime.tsx
+components VoiceRealtimeButton VoiceMemoryActivity VoiceRealtimeStatus VoiceRealtimeStatusFromController
