@@ -36,15 +36,26 @@ function scopeWith(
   return { ...next, templateId: eligibleTemplate(next, defaultId, next.templateId) };
 }
 
-/**
- * Adds a repository once. One that is already selected stays as it is, and a selection at the
- * limit takes no further one, so a late answer never removes or exceeds what the person chose.
- */
+export function sameRepository(
+  left: GitHubRepositoryIdentity,
+  right: GitHubRepositoryIdentity,
+): boolean {
+  return left.id === right.id && left.owner === right.owner && left.name === right.name;
+}
+
+/** Refresh a selected repository in place, even at the limit. Only new IDs need a free slot. */
 export function scopeAfterAdd(
   scope: GitHubPodScope,
   repo: GitHubRepositoryIdentity,
 ): GitHubPodScope {
-  if (scope.repositories.some(({ id }) => id === repo.id)) return scope;
+  const selected = scope.repositories.find(({ id }) => id === repo.id);
+  if (selected !== undefined) {
+    if (sameRepository(selected, repo)) return scope;
+    return scopeWith(
+      scope,
+      scope.repositories.map((item) => (item.id === repo.id ? repo : item)),
+    );
+  }
   if (scope.repositories.length >= MAX_GITHUB_POD_REPOSITORIES) return scope;
   return scopeWith(scope, [...scope.repositories, repo]);
 }

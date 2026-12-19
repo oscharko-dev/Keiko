@@ -33,6 +33,7 @@ import { TextField } from "./TextField";
 import { GitHubRepositoryPicker, repositoryLabel } from "./GitHubRepositoryPicker";
 import {
   eligibleTemplate,
+  sameRepository,
   scopeAfterAdd,
   scopeAfterToggle,
   type GitHubPodScope,
@@ -172,7 +173,9 @@ function sameScope(pod: GitHubPodView, next: GitHubPodSelection | undefined): bo
     next.defaultRepositoryId === pod.defaultRepositoryId &&
     JSON.stringify(next.templateSource) === JSON.stringify(pod.templateSource) &&
     next.repositories.length === pod.repositories.length &&
-    next.repositories.every((repo) => pod.repositories.some(({ id }) => id === repo.id))
+    next.repositories.every((repo) =>
+      pod.repositories.some((stored) => sameRepository(stored, repo)),
+    )
   );
 }
 

@@ -251,7 +251,7 @@ export const GITHUB_REVIEW_AUDIT_DECLARATION = {
 
 export interface GitHubReviewAuditOptions<Context extends ManagedMcpInvocationContext> extends Pick<
   GitHubReadProviderOptions<Context>,
-  "binding" | "request" | "reviewTemplates" | "foreignTarget"
+  "binding" | "request" | "reviewTemplates" | "foreignTarget" | "selectArguments"
 > {
   readonly observe?: (correlationId: string, observation: GitHubReviewAuditObservation) => void;
   /** The clock a windowed question starts by; milliseconds since the epoch. */
@@ -292,6 +292,7 @@ interface AuditOutcome {
 }
 
 interface Connection {
+  readonly args: CatalogJsonObject;
   readonly binding: GitHubReadBinding;
   readonly repository: GitHubRepository;
   readonly read: GitHubReviewRead;
@@ -304,12 +305,20 @@ interface Unconnected {
   readonly facts?: CatalogJsonObject;
 }
 
+function auditPageNumber(value: unknown): number | undefined {
+  const page = value === undefined ? 1 : positive(value);
+  return page !== undefined && page <= PAGE_MAX ? page : undefined;
+}
+
 /** The connection, repository and page a call names, or why it names none. */
 function connect<Context extends ManagedMcpInvocationContext>(
   options: GitHubReviewAuditOptions<Context>,
-  args: CatalogJsonObject,
+  requested: CatalogJsonObject,
   context: Context,
 ): Connection | Unconnected {
+  const selected = options.selectArguments?.(requested, context, GITHUB_REVIEW_AUDIT);
+  if (selected === null) return { reason: "invalid-arguments" };
+  const args = selected ?? requested;
   // A link to another GitHub host refuses every read of the turn, like the other reads, and names
   // both hosts the way they do.
   const foreign = options.foreignTarget?.(context);
@@ -320,8 +329,8 @@ function connect<Context extends ManagedMcpInvocationContext>(
     };
   const binding = options.binding(context);
   if (binding === undefined) return { reason: "connector-scope-missing" };
-  const page = args.page === undefined ? 1 : positive(args.page);
-  if (page === undefined || page > PAGE_MAX) return { reason: "invalid-arguments" };
+  const page = auditPageNumber(args.page);
+  if (page === undefined) return { reason: "invalid-arguments" };
   const repository = resolveGitHubRepository(binding.scope, args.repository);
   if (repository === undefined)
     return { reason: unresolvedGitHubRepositoryReason(args.repository) };
@@ -331,7 +340,7 @@ function connect<Context extends ManagedMcpInvocationContext>(
       ? options.request(binding, query, context)
       : Promise.resolve({ kind: "stale-connection" });
   };
-  return { binding, repository, read, page };
+  return { args, binding, repository, read, page };
 }
 
 /** One page of pull requests, audited and shaped as a result. */
@@ -354,7 +363,7 @@ async function auditedPage(
 
 async function execute<Context extends ManagedMcpInvocationContext>(
   options: GitHubReviewAuditOptions<Context>,
-  args: CatalogJsonObject,
+  requested: CatalogJsonObject,
   context: Context,
   memo: WindowMemo,
 ): Promise<AuditOutcome> {
@@ -362,9 +371,9 @@ async function execute<Context extends ManagedMcpInvocationContext>(
     result: githubReadRefusal(reason, facts),
     seen: { ...REFUSED_FACTS, outcome: "refused", reason },
   });
-  const connection = connect(options, args, context);
+  const connection = connect(options, requested, context);
   if ("reason" in connection) return refuse(connection.reason, connection.facts);
-  const { binding, repository, read } = connection;
+  const { args, binding, repository, read } = connection;
   const source = options.reviewTemplates?.(context) ?? {};
   const templates = await readTemplates(read, binding, repository, source);
   if ("refused" in templates) return refuse(templates.refused);

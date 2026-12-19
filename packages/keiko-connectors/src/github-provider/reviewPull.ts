@@ -23,6 +23,7 @@ import type { GitHubTemplateSubject } from "./reviewTemplates.js";
 
 export type GitHubReviewRead = (request: GitHubOperationRequest) => Promise<GitHubHttpReadResult>;
 export type GitHubReviewReadTool =
+  | "github.review-audit"
   | "github.review-templates"
   | "github.review-summary"
   | "github.stage-review"
