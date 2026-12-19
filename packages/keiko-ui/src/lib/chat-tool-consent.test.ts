@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "@oscharko-dev/keiko-contracts/bff-wire";
 import * as api from "./api";
@@ -47,6 +50,18 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
+it("keeps consent polling and streamed tool projections off the initial desktop path", () => {
+  const hook = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../app/components/desktop/hooks/useChatSession.ts",
+  );
+  const source = readFileSync(hook, "utf8");
+  for (const name of ["chat-tool-consent", "chat-tool-events"]) {
+    expect(source.includes(`from "@/lib/${name}"`)).toBe(false);
+    expect(source.includes(`import("@/lib/${name}")`)).toBe(true);
+  }
+});
+
 describe("buffered Chat consent observation", () => {
   it("records a correlated body-free observation failure and retries only the read", async () => {
     vi.useFakeTimers();

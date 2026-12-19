@@ -10,14 +10,29 @@ export function watchBufferedModelStatusLazily(
   signal: AbortSignal,
   publish: (retrying: boolean) => void,
 ): () => void {
+  return watchBufferedRequest(
+    signal,
+    import("./chat-buffered-model-status"),
+    ({ watchBufferedModelStatus }) => watchBufferedModelStatus(signal, publish),
+    "Chat model status observation failed.",
+  );
+}
+
+/** Both request observers must stop even if their chunk arrives after settlement. */
+export function watchBufferedRequest<T>(
+  signal: AbortSignal,
+  loading: Promise<T>,
+  start: (observer: T) => () => void,
+  failure: "Chat model status observation failed." | "Chat tool consent observation failed.",
+): () => void {
   let stopped = false;
   let stopWatch: (() => void) | undefined;
-  import("./chat-buffered-model-status")
-    .then(({ watchBufferedModelStatus }) => {
-      if (!stopped && !signal.aborted) stopWatch = watchBufferedModelStatus(signal, publish);
+  loading
+    .then((observer) => {
+      if (!stopped && !signal.aborted) stopWatch = start(observer);
     })
     .catch((error: unknown) => {
-      reportClientDiagnostic("Chat model status observation failed.", {
+      reportClientDiagnostic(failure, {
         kind: "other",
         errorKind: "unavailable",
         errorEvidence: clientErrorEvidence(error),

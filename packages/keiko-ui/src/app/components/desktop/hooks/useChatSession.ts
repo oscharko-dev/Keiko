@@ -4,12 +4,9 @@ import { notifyCompletedChatMemoryChanges } from "@/lib/memory-vault-view-change
 import { isMemoryInterfaceOffered } from "../windows/interfaceOffer";
 import type { LiveCodingSessionMemoryHold } from "@/lib/live-coding-session";
 import {
-  applyChatReadConsent,
-  applyChatToolExchange,
-  applyChatWriteApproval,
-} from "@/lib/chat-tool-events";
-import { watchBufferedModelStatusLazily } from "@/lib/chat-buffered-model-status-lazy";
-import { watchChatToolConsent } from "@/lib/chat-tool-consent";
+  watchBufferedModelStatusLazily,
+  watchBufferedRequest,
+} from "@/lib/chat-buffered-model-status-lazy";
 import { notifyCodingHistoryRepositoryRemoved } from "@/lib/coding-history-events";
 import {
   restoredPendingToolTurn,
@@ -3769,45 +3766,18 @@ function restoredToolTurnStatus(message: ChatMessage): SendStatus {
     return awaitsToolDecision(message) ? "awaiting-decision" : "contacting";
   return message.turnState ?? "contacting";
 }
-function applyStreamWriteApproval(
+type ChatToolEvents = typeof import("@/lib/chat-tool-events");
+
+function applyStreamToolEvent(
   previous: SessionState,
-  event: Parameters<typeof applyChatWriteApproval>[1],
+  messageId: string,
   optimisticId: string,
+  project: (message: ChatMessage) => ChatMessage,
 ): SessionState {
   return {
     ...previous,
     messages: previous.messages.map((message) =>
-      message.id === optimisticId || message.id === event.messageId
-        ? applyChatWriteApproval(message, event)
-        : message,
-    ),
-  };
-}
-function applyStreamToolExchange(
-  previous: SessionState,
-  event: Parameters<typeof applyChatToolExchange>[1],
-  optimisticId: string,
-): SessionState {
-  return {
-    ...previous,
-    messages: previous.messages.map((message) =>
-      message.id === optimisticId || message.id === event.messageId
-        ? applyChatToolExchange(message, event)
-        : message,
-    ),
-  };
-}
-function applyStreamReadConsent(
-  previous: SessionState,
-  event: Parameters<typeof applyChatReadConsent>[1],
-  optimisticId: string,
-): SessionState {
-  return {
-    ...previous,
-    messages: previous.messages.map((message) =>
-      message.id === optimisticId || message.id === event.messageId
-        ? applyChatReadConsent(message, event)
-        : message,
+      message.id === optimisticId || message.id === messageId ? project(message) : message,
     ),
   };
 }
@@ -4931,6 +4901,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       signal: AbortSignal,
       resolve: (outcome: SendAttemptOutcome) => void,
       context: StreamFailureContext,
+      tools: ChatToolEvents,
     ): import("@/lib/api").StreamHandlers => {
       const beforeTurn = acknowledgedChatRef.current;
       let statusFlippedToStreaming = false;
@@ -4980,7 +4951,11 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         },
         onWriteApproval: (event): void => {
           if (isSupersededOrAborted(chatId, signal) || event.approval.chatId !== chatId) return;
-          setState((previous) => applyStreamWriteApproval(previous, event, optimisticId));
+          setState((previous) =>
+            applyStreamToolEvent(previous, event.messageId, optimisticId, (message) =>
+              tools.applyChatWriteApproval(message, event),
+            ),
+          );
           updateOwnedSendStatus(
             signal,
             event.approval.state === "pending" ? "awaiting-decision" : "contacting",
@@ -4988,12 +4963,18 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         },
         onToolExchange: (event): void => {
           if (isSupersededOrAborted(chatId, signal)) return;
-          setState((previous) => applyStreamToolExchange(previous, event, optimisticId));
+          setState((previous) =>
+            applyStreamToolEvent(previous, event.messageId, optimisticId, (message) =>
+              tools.applyChatToolExchange(message, event),
+            ),
+          );
         },
         onReadConsent: ({ messageId, grant }): void => {
           if (isSupersededOrAborted(chatId, signal) || grant.chatId !== chatId) return;
           setState((previous) =>
-            applyStreamReadConsent(previous, { messageId, grant }, optimisticId),
+            applyStreamToolEvent(previous, messageId, optimisticId, (message) =>
+              tools.applyChatReadConsent(message, { messageId, grant }),
+            ),
           );
         },
         onToken: (text: string): void => {
@@ -5125,16 +5106,25 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           kind: "other",
           correlationId: request.correlationId ?? newClientCorrelationId(),
         };
-        const handlers = buildStreamHandlers(
-          chat.id,
-          tempAssistantId,
-          optimisticId,
-          signal,
-          resolve,
-          context,
-        );
-        sendDesktopChatStream(requestBody, signal, handlers, context.correlationId).catch(
-          (error_: unknown): void => {
+        import("@/lib/chat-tool-events")
+          .then((tools) => {
+            if (isSupersededOrAborted(chat.id, signal)) {
+              removeTempMessage(tempAssistantId);
+              resolve({ status: "cancelled" });
+              return;
+            }
+            const handlers = buildStreamHandlers(
+              chat.id,
+              tempAssistantId,
+              optimisticId,
+              signal,
+              resolve,
+              context,
+              tools,
+            );
+            return sendDesktopChatStream(requestBody, signal, handlers, context.correlationId);
+          })
+          .catch((error_: unknown): void => {
             removeTempMessage(tempAssistantId);
             if (error_ instanceof StreamingUnavailableError) {
               // Only an explicit unsupported-stream capability permits buffered replay.
@@ -5151,8 +5141,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
               // which matches the behaviour of sendUngroundedBuffered and sendGrounded.
               handleStreamUngroundedTransportFailure(error_, context, setError, resolve);
             }
-          },
-        );
+          });
       });
     },
     [buildStreamHandlers, removeTempMessage, uiLanguage],
@@ -5170,28 +5159,35 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         if (!isSupersededOrAborted(request.chat.id, request.signal))
           setModelServiceRetrying(retrying);
       });
-      const stopConsentWatch = watchChatToolConsent(
-        request.chat,
-        request.chat.projectPath,
-        clientTurnId === undefined
-          ? undefined
-          : (): Promise<string> => canonicalTurnReferenceForClient(request.chat.id, clientTurnId),
+      const stopConsentWatch = watchBufferedRequest(
         request.signal,
-        (message) => {
-          if (isSupersededOrAborted(request.chat.id, request.signal)) return;
-          setState((previous) => ({
-            ...previous,
-            messages: replaceCanonicalTurnMessages(
-              previous.messages,
-              [request.optimisticId],
-              [message],
-            ),
-          }));
-          updateOwnedSendStatus(
+        import("@/lib/chat-tool-consent"),
+        ({ watchChatToolConsent }) =>
+          watchChatToolConsent(
+            request.chat,
+            request.chat.projectPath,
+            clientTurnId === undefined
+              ? undefined
+              : (): Promise<string> =>
+                  canonicalTurnReferenceForClient(request.chat.id, clientTurnId),
             request.signal,
-            awaitsToolDecision(message) ? "awaiting-decision" : "contacting",
-          );
-        },
+            (message) => {
+              if (isSupersededOrAborted(request.chat.id, request.signal)) return;
+              setState((previous) => ({
+                ...previous,
+                messages: replaceCanonicalTurnMessages(
+                  previous.messages,
+                  [request.optimisticId],
+                  [message],
+                ),
+              }));
+              updateOwnedSendStatus(
+                request.signal,
+                awaitsToolDecision(message) ? "awaiting-decision" : "contacting",
+              );
+            },
+          ),
+        "Chat tool consent observation failed.",
       );
       return (): void => {
         stopModelStatusWatch();
