@@ -212,6 +212,81 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     expect(recorded.calls.reduce((sum, size) => sum + size, 0)).toBe(7);
   });
 
+  // #4780: a flush handed the batcher one request's worth of chunks, so with four in-flight
+  // slots only one request was ever open. Hosted embedders answer full parallel requests several
+  // times faster than one at a time. The first call goes alone; once the gateway answered, a
+  // window fills every slot.
+  it("keeps one full request in flight for every concurrency slot", async () => {
+    const recorded = recordingAdapter();
+    let open = 0;
+    let mostOpen = 0;
+    const adapter: OpenAIEmbeddingAdapter = {
+      ...recorded.adapter,
+      requestBatch: async (req): Promise<OpenAIEmbeddingBatchOutcome> => {
+        open += 1;
+        mostOpen = Math.max(mostOpen, open);
+        // Answer on a later turn, so requests issued together overlap.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        open -= 1;
+        return recorded.adapter.requestBatch?.(req) ?? { ok: false, kind: "transport" };
+      },
+    };
+    const files = shortFiles(20);
+    const run = await indexFiles(files, adapter, { batchSize: 4, concurrency: 4 });
+
+    expect(run.vectorCount).toBe(20);
+    expect(recorded.calls).toEqual([4, 4, 4, 4, 4]);
+    expect(embeddedIds(run.events)).toEqual(Object.keys(files).sort().map(idOf));
+    expect(mostOpen).toBe(4);
+  });
+
+  it("goes back to one request at a time once a full window is left unanswered", async () => {
+    let answered = 0;
+    const recorded = recordingAdapter(() => {
+      answered += 1;
+      // The first call is answered; every later one times out, as a gateway that dies mid-run.
+      return answered === 1 ? undefined : { ok: false, kind: "timeout" };
+    });
+    const run = await indexFiles(shortFiles(40), recorded.adapter, {
+      batchSize: 2,
+      concurrency: 4,
+    });
+
+    // One answered call, one unanswered window of four, then single requests until the breaker
+    // has counted five unanswered calls.
+    expect(recorded.calls).toEqual([2, 2, 2, 2, 2, 2, 2, 2, 2]);
+    const terminal = run.events.at(-1);
+    expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).toBe(
+      EMBEDDING_GATEWAY_UNAVAILABLE_CODE,
+    );
+  });
+
+  it("embeds a long document in full requests across every concurrency slot", async () => {
+    const recorded = recordingAdapter();
+    let open = 0;
+    let mostOpen = 0;
+    const adapter: OpenAIEmbeddingAdapter = {
+      ...recorded.adapter,
+      requestBatch: async (req): Promise<OpenAIEmbeddingBatchOutcome> => {
+        open += 1;
+        mostOpen = Math.max(mostOpen, open);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        open -= 1;
+        return recorded.adapter.requestBatch?.(req) ?? { ok: false, kind: "transport" };
+      },
+    };
+    // Distinct paragraphs, so no two chunks share one embedding input.
+    const long = Array.from(
+      { length: 2400 },
+      (_, i) => `Paragraph ${String(i)} with several words in it.`,
+    ).join("\n\n");
+    const run = await indexFiles({ "a-long.txt": long }, adapter, { batchSize: 4, concurrency: 4 });
+
+    expect(run.vectorsOf("a-long.txt")).toBeGreaterThan(20);
+    expect(Math.max(...recorded.calls)).toBeLessThanOrEqual(4);
+    expect(mostOpen).toBe(4);
+  });
+
   it("embeds a document larger than the batch on its own, as before", async () => {
     const recorded = recordingAdapter();
     const long = "Paragraph with several words in it.\n\n".repeat(400);
