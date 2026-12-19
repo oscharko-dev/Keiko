@@ -18,6 +18,7 @@ import {
   opendirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -768,6 +769,36 @@ describe("acquireManifestLock — mutual exclusion across processes", () => {
     store.update?.("run-2", () => "[2]");
     expect(existsSync(abandoned)).toBe(false);
     expect(readdirSync(staging)).toHaveLength(8);
+  });
+
+  it("waits for a new update to admit a staging directory replaced during idle recovery", () => {
+    const dir = freshDir();
+    const store = createNodeEvidenceStore(dir);
+    const staging = join(dir, ...STAGING_PATH);
+    mkdirSync(staging, { recursive: true, mode: 0o700 });
+    for (let index = 0; index < 8; index += 1) {
+      const suffix = String(index).padStart(12, "0");
+      writeFileSync(join(staging, `.00000000-0000-4000-8000-${suffix}.pidtmp`), "unconfirmed");
+    }
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      store.update?.("run-1", () => "[1]");
+      expect(vi.getTimerCount()).toBe(1);
+      renameSync(staging, join(dir, ".keiko", "retained-staging"));
+      mkdirSync(staging, { mode: 0o700 });
+      const nonce = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+      const moved = join(staging, `.${nonce}.pidtmp`);
+      writeFileSync(moved, `2147483646\n${nonce}\n`);
+
+      vi.advanceTimersByTime(25);
+      expect(existsSync(moved)).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+      store.update?.("run-2", () => "[2]");
+      expect(existsSync(moved)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each(["new lock", "dead owner"])(

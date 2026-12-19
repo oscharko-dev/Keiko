@@ -556,10 +556,16 @@ function retryDeferredStagedManifestReleases(directory: string): void {
   if (deferred.size === 0) deferredStagedManifestReleases.delete(directory);
 }
 
-function reclaimAbandonedStagingLinks(realBase: string, directory: string): void {
+function reclaimAbandonedStagingLinks(
+  realBase: string,
+  directory: string,
+  resumeOnly = false,
+): void {
   try {
     assertPrivateReclaimParent(realBase);
-    const entries = stagingScanFor(directory);
+    if (resumeOnly) assertCurrentStagingParents(realBase, directory);
+    const entries = stagingScanFor(directory, resumeOnly);
+    if (entries === undefined) return;
     for (let index = 0; index < MANIFEST_RELEASES_PER_BATCH; index += 1) {
       const entry = entries.readSync();
       if (entry === null) {
@@ -576,18 +582,33 @@ function reclaimAbandonedStagingLinks(realBase: string, directory: string): void
   }
 }
 
+function assertCurrentStagingParents(realBase: string, directory: string): void {
+  const label = "evidence update lock staging directory";
+  const internal = existingOwnedDirectory(join(realBase, ".keiko"), nodeWorkspaceFs, label, {
+    parentReal: realBase,
+  });
+  if (internal === undefined || dirname(directory) !== internal)
+    throw new EvidenceWriteError(RECLAIM_UNAVAILABLE);
+  assertPrivateReclaimParent(internal);
+  const staging = existingOwnedDirectory(directory, nodeWorkspaceFs, label, {
+    parentReal: internal,
+  });
+  if (staging !== directory) throw new EvidenceWriteError(RECLAIM_UNAVAILABLE);
+  assertPrivateReclaimParent(staging);
+}
+
 function continueStagingScan(realBase: string, directory: string): void {
   const scan = stagingScans.get(directory);
   if (scan === undefined || scan.continuation !== undefined) return;
   const continuation = setTimeout(() => {
     delete scan.continuation;
-    reclaimAbandonedStagingLinks(realBase, directory);
+    reclaimAbandonedStagingLinks(realBase, directory, true);
   }, MANIFEST_LOCK_POLL_MS);
   continuation.unref();
   scan.continuation = continuation;
 }
 
-function stagingScanFor(directory: string): Dir {
+function stagingScanFor(directory: string, resumeOnly: boolean): Dir | undefined {
   const { dev, ino } = lstatSync(directory);
   const previous = stagingScans.get(directory);
   if (previous?.dev === dev && previous.ino === ino) {
@@ -596,6 +617,7 @@ function stagingScanFor(directory: string): Dir {
     return previous.entries;
   }
   closeStagingScan(directory);
+  if (resumeOnly) return undefined;
   if (stagingScans.size >= MAX_STAGING_SCANS) {
     const oldest = stagingScans.keys().next().value;
     if (oldest !== undefined) closeStagingScan(oldest);
