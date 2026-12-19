@@ -3,6 +3,10 @@
    ds.css — Keiko Design System site chrome + Foundations primitives.
    Loads on top of keiko-tokens.css (tokens are the single source).
    ============================================================ */
+/* Let the browser render native pickers, steppers and scrollbars on the dark canvas. */
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
 *,
 *::before,
 *::after {

@@ -62,6 +62,16 @@ async function visit(browser, name, theme) {
   await page.goto(new globalThis.URL(name + ".html", import.meta.url).href);
   await page.evaluate(() => document.fonts.ready);
   assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+  const wrongScheme = await page
+    .locator("html, input, select, textarea")
+    .evaluateAll(
+      (nodes, appearance) =>
+        nodes
+          .filter((node) => getComputedStyle(node).colorScheme !== appearance)
+          .map((node) => node.id || node.tagName),
+      theme,
+    );
+  assert.deepEqual(wrongScheme, []);
   return page;
 }
 
