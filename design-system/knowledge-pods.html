@@ -593,6 +593,12 @@
         max-width: 620px;
       }
       .kp-dlg {
+        position: static;
+        margin: 0;
+        width: auto;
+        height: auto;
+        max-height: none;
+        overflow: visible;
         max-width: 500px;
         border: 1px solid var(--popover-border);
         border-radius: var(--radius-surface);
@@ -811,7 +817,8 @@
       .lang-switch {
         display: inline-flex;
         gap: 4px;
-        margin-top: 12px;
+        margin: 12px 0 0;
+        min-inline-size: 0;
         padding: 3px;
         border: 1px solid var(--line);
         border-radius: 9px;
@@ -934,10 +941,10 @@
           and a quick, safe way to delete it. Everything technical stays one click away under
           <b>Technical details</b>.
         </p>
-        <div class="lang-switch" role="group" aria-label="Example language">
+        <fieldset class="lang-switch" aria-label="Example language">
           <button type="button" data-lang-set="en" aria-pressed="true">EN</button
           ><button type="button" data-lang-set="de" aria-pressed="false">DE</button>
-        </div>
+        </fieldset>
       </header>
 
       <!-- 01 PRINCIPLES -->
@@ -1373,7 +1380,7 @@
           </div>
           <div>
             <div class="kp-dlg-wrap mock" lang="en">
-              <div class="kp-dlg" role="dialog" aria-label="New Knowledge Pod">
+              <dialog class="kp-dlg" open aria-label="New Knowledge Pod">
                 <h4>
                   <span class="kp-ico kp-ico--doc"
                     ><svg aria-hidden="true"><use href="#mark-pod" /></svg></span
@@ -1394,7 +1401,7 @@
                     Create pod
                   </button>
                 </div>
-              </div>
+              </dialog>
             </div>
             <p class="kp-cap"><b>Name first</b> · one field, focus in it, Enter creates.</p>
           </div>
@@ -2447,7 +2454,7 @@
         </div>
         <div class="kp-pair">
           <div class="kp-dlg-wrap mock" lang="en">
-            <div class="kp-dlg" role="dialog" aria-label="Connect Jira">
+            <dialog class="kp-dlg" open aria-label="Connect Jira">
               <h4>
                 <span class="kp-ico"
                   ><img
@@ -2478,10 +2485,10 @@
                 <button class="c-btn" data-copy="act.cancel">Cancel</button
                 ><button class="c-btn c-btn--primary" data-copy="act.connect">Connect</button>
               </div>
-            </div>
+            </dialog>
           </div>
           <div class="kp-dlg-wrap mock" lang="en">
-            <div class="kp-dlg" role="dialog" aria-label="Connect GitHub">
+            <dialog class="kp-dlg" open aria-label="Connect GitHub">
               <h4>
                 <span class="kp-ico kp-ico--gh"
                   ><svg aria-hidden="true"><use href="#mark-github" /></svg></span
@@ -2511,7 +2518,7 @@
                   Connect and choose repositories
                 </button>
               </div>
-            </div>
+            </dialog>
           </div>
         </div>
       </section>
