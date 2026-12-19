@@ -1098,7 +1098,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/report-ci-test-escapes.mjs "$RUNNER_TEMP/ci-test-failures"
       - name: Record a complete green full-test control
-        if: ${{ needs.change-scope.outputs.test-packages == '' && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') && (needs.coverage-packages.result == 'success' || needs.verified-tree.outputs.coverage-complement == '[]') && needs.coverage-scripts.result == 'success' && (needs.coverage-ui.result == 'success' || needs.verified-tree.outputs.coverage-pr-ui == 'true') }}
+        if: ${{ needs.change-scope.outputs.test-packages == '' && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') && needs.verified-tree.outputs.coverage-pr-packages != 'true' && needs.coverage-packages.result == 'success' && needs.coverage-scripts.result == 'success' && needs.coverage-ui.result == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-green-test-control-v1

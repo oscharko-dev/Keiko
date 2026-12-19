@@ -66,7 +66,9 @@ export function controlMatch(record, pull, control, gitEvidence) {
 export function settledByGreenControl(record, pull, receipts, gitEvidence) {
   return receipts.some(
     (receipt) =>
-      receipt.at >= record.at && controlMatch(record, pull, receipt, gitEvidence) !== null,
+      receipt.at >= record.at &&
+      (receipt.pr === undefined || (receipt.pr === record.pr && receipt.head === record.head)) &&
+      controlMatch(record, pull, receipt, gitEvidence) !== null,
   );
 }
 
@@ -151,20 +153,24 @@ function readAdmittedRecord(repo, run, scratch, failed) {
 function validReceipt(receipt, source) {
   if (!SHA.test(receipt.commit) || !SHA.test(receipt.tree)) return false;
   if (source.event === "pull_request") {
-    return (
-      Number.isSafeInteger(receipt.pr) &&
-      SHA.test(receipt.base) &&
-      SHA.test(receipt.head) &&
-      receipt.head === source.head_sha
+    const associatedPull = source.pull_requests?.some(
+      ({ number, head, base }) =>
+        number === receipt.pr && head?.sha === receipt.head && base?.sha === receipt.base,
     );
+    return associatedPull === true && receipt.head === source.head_sha;
   }
-  return receipt.commit === source.head_sha && source.event !== "workflow_dispatch";
+  return receipt.pr === undefined && receipt.commit === source.head_sha;
 }
 
 function greenReceipts(repo, currentRun, scratch) {
+  const active = ghJson("api", `repos/${repo}/actions/runs/${currentRun}`);
+  const cutoff = Date.parse(active.created_at);
+  if (!Number.isFinite(cutoff))
+    throw new Error("Cannot determine the failing control's admission time");
   return retainedArtifacts(repo, CONTROL_ARTIFACT).flatMap((artifact) => {
     const run = artifact.workflow_run.id;
-    if (String(run) === currentRun) return [];
+    const recorded = Date.parse(artifact.created_at);
+    if (String(run) === currentRun || !Number.isFinite(recorded) || recorded >= cutoff) return [];
     const source = ghJson("api", `repos/${repo}/actions/runs/${String(run)}`);
     if (
       source.status !== "completed" ||
@@ -177,7 +183,8 @@ function greenReceipts(repo, currentRun, scratch) {
     }
     const receipt = artifactJson(repo, run, CONTROL_ARTIFACT, "control.json", scratch);
     if (!validReceipt(receipt, source)) {
-      throw new Error(`Invalid full-control evidence from run ${String(run)}`);
+      console.warn(`Ignoring unbound full-control evidence from run ${String(run)}`);
+      return [];
     }
     return [{ ...receipt, at: artifact.created_at }];
   });

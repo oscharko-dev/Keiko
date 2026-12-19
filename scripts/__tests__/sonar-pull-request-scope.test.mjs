@@ -289,8 +289,9 @@ describe("runPullRequestScope", () => {
       reports: { "coverage/packages/lcov.info": `${lcovRecord(source)}\n` },
     });
     const read = run.input.read;
+    const selectedReport = resolve(run.checkout, "coverage/packages/lcov.info");
     run.input.read = (path) => {
-      if (path.endsWith("lcov.info") && !path.includes("coverage/packages/")) {
+      if (path.endsWith("lcov.info") && path !== selectedReport) {
         throw new Error("Unselected LCOV read");
       }
       return read(path);
