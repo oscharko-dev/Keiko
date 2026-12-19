@@ -24,6 +24,7 @@
       items: [
         ["foundations.html", "Foundations"],
         ["Keiko Icon System.html", "Icons &middot; Lift"],
+        ["avatars.html", "Keiko avatars"],
         ["motion.html", "Motion"],
         ["accessibility.html", "Accessibility"],
         ["a11y-audit.html", "Measured Contrast"],

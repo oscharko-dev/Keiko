@@ -767,6 +767,61 @@ async function translatedStatus(page) {
   assert.equal((await status.textContent())?.trim(), "Fehlgeschlagen");
   await page.locator('[data-lang-set="en"]').click();
 }
+/** @param {import("@playwright/test").Page} page */
+async function exerciseAvatars(page) {
+  assert.equal(await page.locator("main a[download], a[href$='.gif']").count(), 0);
+  const links = page.locator("main [data-original]");
+  const files = await links.evaluateAll((nodes) =>
+    nodes.map((link) => link.getAttribute("data-original")),
+  );
+  assert.equal(files.length, 8);
+  assert.equal(new Set(files).size, 8);
+  for (const file of files) assert.ok(file && existsSync(here + "/" + file));
+  assert.equal(await page.locator("img[src$='.gif']").count(), 0);
+  const preview = page.locator("[data-art]");
+  assert.equal(await preview.count(), 7);
+  for (const button of await preview.all()) {
+    await button.press("Enter");
+    const dialog = page.locator("#art-preview[open]");
+    await dialog.waitFor();
+    await page.locator("#art").evaluate(async (el) => {
+      if (!(el instanceof window.HTMLImageElement)) throw new Error("Missing artwork");
+      await el.decode();
+    });
+    await page.keyboard.press("Escape");
+    assert.ok(await button.evaluate((el) => el.matches(":focus")));
+  }
+  // The dialog queues its close event. A newer preview can open before it arrives.
+  await page.evaluate(async () => {
+    const dialog = document.querySelector("#art-preview");
+    const buttons = document.querySelectorAll("button[data-art]");
+    if (!(dialog instanceof window.HTMLDialogElement)) throw new Error("Missing dialog");
+    const [first, second] = Array.from(buttons);
+    if (!(first instanceof window.HTMLButtonElement && second instanceof window.HTMLButtonElement))
+      throw new Error("Missing preview controls");
+    first.click();
+    const closed = new Promise((done) =>
+      dialog.addEventListener("close", () => done(undefined), { once: true }),
+    );
+    dialog.close();
+    second.click();
+    await closed;
+  });
+  assert.match((await page.locator("#art").getAttribute("src")) ?? "", /planning-compact[.]png$/u);
+  await page.keyboard.press("Escape");
+  const play = page.locator("#play-avatar");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await play.scrollIntoViewIfNeeded();
+  await play.press("Enter");
+  assert.match((await page.locator("#portrait").getAttribute("src")) ?? "", /portrait[.]gif$/u);
+  await play.press("Space");
+  assert.match((await page.locator("#portrait").getAttribute("src")) ?? "", /portrait[.]jpeg$/u);
+  await play.press("Enter");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await play.waitFor({ state: "hidden" });
+  assert.match((await page.locator("#portrait").getAttribute("src")) ?? "", /portrait[.]jpeg$/u);
+}
+
 /** @param {import("@playwright/test").Page} page
  * @param {string} name */
 async function exercisePage(page, name) {
@@ -1353,6 +1408,7 @@ test("reference interactions, keyboard, contrast and reflow", async (t) => {
         const page = await visit(browser, name, theme);
         try {
           if (name === "git-window") await gitSpokenStatus(page);
+          if (name === "avatars") await exerciseAvatars(page);
           await exercisePage(page, name);
           await accessibility(page);
           await compactLayout(page, name);
