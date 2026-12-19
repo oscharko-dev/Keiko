@@ -958,6 +958,7 @@ describe("runCli", () => {
       ...extraFiles,
     });
     writeJson(root, "packages/keiko-ui/coverage/coverage-summary.json", { total: file(0, 0) });
+    writeJson(root, "coverage/scripts/coverage-summary.json", { total: file(0, 0) });
     writeJson(root, "baseline.json", {
       schemaVersion: COVERAGE_BASELINE_SCHEMA_VERSION,
       target: CONSTITUTIONAL_COVERAGE_MINIMUM,

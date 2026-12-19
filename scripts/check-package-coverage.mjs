@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { KEIKO_REPOSITORY_GATE_CONTRACT } from "./sonar-quality-gate-contract.mjs";
 import { readJsonFile } from "./lib/json.mjs";
+import { coverageSelection } from "./lib/ci-test-selection.mjs";
 import { PACKAGE_COVERAGE_GATE_SCRIPTS } from "./lib/package-coverage-gate-scripts.mjs";
 
 // ADR-0158 D3: the constitutional 85 has exactly one definition. The package ratchet target and
@@ -220,11 +221,7 @@ export function listPackages(root) {
 // they are identical — the config cannot be imported from a plain `.mjs` script without pulling in
 // vitest, so this is the "duplicate with a parity test" side of AGENTS.md's rule rather than a
 // second hand-written definition that could drift.
-export const PACKAGE_COVERAGE_INCLUDE = [
-  "packages/*/src/**/*.{ts,tsx}",
-  "src/**/*.{ts,tsx}",
-  ...PACKAGE_COVERAGE_GATE_SCRIPTS,
-];
+export const PACKAGE_COVERAGE_INCLUDE = ["src/**/*.{ts,tsx}", "packages/*/src/**/*.{ts,tsx}"];
 export const PACKAGE_COVERAGE_EXCLUDE = [
   "packages/keiko-ui/**",
   "**/*.test.*",
@@ -486,7 +483,13 @@ function loadCoverageSummaries(root, paths) {
     if (!existsSync(absolute)) {
       throw new Error(`Coverage summary not found: ${absolute}`);
     }
-    return readJsonFile(absolute);
+    const summary = readJsonFile(absolute);
+    if (coveragePath !== "coverage/scripts/coverage-summary.json") return summary;
+    return Object.fromEntries(
+      Object.entries(summary).filter(([file]) =>
+        PACKAGE_COVERAGE_GATE_SCRIPTS.includes(normalizeCoverageFile(root, file)),
+      ),
+    );
   });
 }
 
@@ -684,13 +687,19 @@ export function buildCoverageBaseline({ metric, packages, fileFloors }) {
   };
 }
 
-function defaultCoveragePaths(options) {
+function defaultCoveragePaths(options, selection) {
   if (options.coverage.length > 0) {
     return options.coverage;
   }
   return [
     "coverage/packages/coverage-summary.json",
-    "packages/keiko-ui/coverage/coverage-summary.json",
+    ...(selection === null || selection.includes(UI_PACKAGE)
+      ? ["packages/keiko-ui/coverage/coverage-summary.json"]
+      : []),
+    ...(selection === null &&
+    (options.enforceFileFloors || options.fileFloorThreshold !== undefined)
+      ? ["coverage/scripts/coverage-summary.json"]
+      : []),
   ];
 }
 
@@ -773,12 +782,22 @@ function reportFileFloors(evaluations) {
   console.log("file-floors: PASS — no governed file regressed below its recorded floor.");
 }
 
+function eligiblePackages(root, selection) {
+  const allPackages = listPackages(root);
+  if (selection?.some((name) => !allPackages.includes(name))) {
+    throw new Error("CI coverage selection names an unknown workspace");
+  }
+  return selection ?? allPackages;
+}
+
 function loadEvaluationContext(root, options) {
-  const coverageSummaries = loadCoverageSummaries(root, defaultCoveragePaths(options));
+  const selection = coverageSelection();
+  const eligible = eligiblePackages(root, selection);
+  const coverageSummaries = loadCoverageSummaries(root, defaultCoveragePaths(options, selection));
   const packages = aggregatePackageCoverage({
     root,
     coverageSummaries,
-    packages: selectPackages(listPackages(root), options),
+    packages: selectPackages(eligible, options),
   });
   const filePercents = collectFilePercents(root, coverageSummaries);
   const existing =
@@ -802,7 +821,7 @@ function loadEvaluationContext(root, options) {
   // every package would satisfy by construction. `existing` is carried separately because per-file
   // enforcement must read the committed store and nothing else (see requireFileFloorStore).
   const baseline = existing ?? (options.writeBaseline === undefined ? undefined : generated);
-  return { packages, filePercents, generated, existing, baseline };
+  return { packages, filePercents, generated, existing, baseline, selection };
 }
 
 // ADR-0158 D1: an enforcement pass that governs nothing must not be indistinguishable from a
@@ -819,6 +838,15 @@ function requireFileFloorStore(existingBaseline) {
     );
   }
   return floors;
+}
+
+export function scopedFileFloors(floors, selection) {
+  if (selection === null) return floors;
+  return Object.fromEntries(
+    Object.entries(floors).filter(([file]) =>
+      selection.some((name) => file.startsWith(`packages/${name}/`)),
+    ),
+  );
 }
 
 function evaluateAll(options, context) {
@@ -839,12 +867,14 @@ function evaluateAll(options, context) {
     ),
     releaseTargets: evaluateReleaseTargets({
       packages: context.packages,
-      releaseTargets: options.releaseTargets,
+      releaseTargets: options.releaseTargets.filter(
+        ({ packageName }) => context.selection === null || context.selection.includes(packageName),
+      ),
     }),
     fileFloors: options.enforceFileFloors
       ? evaluateFileFloors({
           filePercents: context.filePercents,
-          fileFloors: requireFileFloorStore(context.existing),
+          fileFloors: scopedFileFloors(requireFileFloorStore(context.existing), context.selection),
         })
       : undefined,
   };

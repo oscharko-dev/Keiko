@@ -189,7 +189,11 @@ measurement. The resolver reuses an earlier run only when all of these hold:
   full matrix before any lookup;
 - a completed, successful `pull_request` run of `ci.yml` on the edited head executed every reused
   job (D2 unchanged, so a run that itself reused evidence never qualifies);
-- that same run recorded exactly this run's candidate merge tree and base.
+- that same run recorded exactly this run's candidate merge tree, base and test plan (#4900).
+  On a scope-matched edit only, coverage jobs omitted by that plan need no previous success.
+  On a byte-identical `dev` push, a complete scoped receipt supplies the measured coverage.
+  The dev run measures the complement and combines both inputs before the full branch evaluation.
+  Unavailable or incomplete evidence selects a full run.
 
 The `Verified tree` job runs `check:review-bot-suppression` on every pull-request event before the
 resolver, so the edited metadata is checked whether or not the matrix is reused. The `ci`

@@ -569,7 +569,7 @@ describe("CI test/gate wiring guard", () => {
     // The tagged release stages its one npm root tarball on a separate Ubuntu job.
     // #4851 retires the three Linux release lanes and adds one release-inputs lane that keeps the
     // stable tag's authority and approval checks they carried.
-    expect(nodeSetupCount).toBe(34);
+    expect(nodeSetupCount).toBe(35);
     expect(verificationCount).toBe(nodeSetupCount);
     expect(runtimeWorkflows).not.toMatch(/node-version: "(?:22|24)\./u);
     expect(ci).not.toContain("RUNTIME_QUALIFICATION_RESULT");
@@ -746,7 +746,7 @@ describe("CI test/gate wiring guard", () => {
     ci.split("\n").filter((line) => line.trim() === `run: ${command}`).length;
 
   it("measures each coverage suite exactly once per run", () => {
-    expect(runLineCount("npm run test:coverage:ui")).toBe(1);
+    expect(ci.match(/^\s*run: npm run test:coverage:ui(?: -- .*|)$/gmu)).toHaveLength(1);
     // #4288: the script suite is sharded; its one measuring line is the shard command and its one
     // reassembly line is the merge. The unsharded entry point stays a local-only command.
     const runLinesStartingWith = (prefix) =>
