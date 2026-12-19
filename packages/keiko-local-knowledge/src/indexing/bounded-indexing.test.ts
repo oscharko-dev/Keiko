@@ -239,6 +239,40 @@ describe("bounded large-document indexing", () => {
     expect(checkpoint?.terminalDiagnostics[0]?.code).toBe("RESOURCE_POLICY_EXCEEDED");
   });
 
+  // #4780: the bounded path read one request's worth of chunks per window, so a large document
+  // kept one request in flight however many slots the run allowed.
+  it("keeps a full request in flight for every slot once the gateway answered", async () => {
+    const happy = happyAdapter();
+    let open = 0;
+    let mostOpen = 0;
+    const adapter: OpenAIEmbeddingAdapter = {
+      ...happy,
+      request: async (req) => {
+        open += 1;
+        mostOpen = Math.max(mostOpen, open);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        open -= 1;
+        return happy.request(req);
+      },
+    };
+    const events = await drain(
+      runIndexingJob(
+        options(syntheticDoc(24, 12), {
+          batchSize: 1,
+          concurrency: 4,
+          embeddingAdapter: adapter,
+          progressiveExtractors: [
+            syntheticProgressiveExtractor({ totalPages: 24, pageChars: 12, pagesPerWindow: 2 }),
+          ],
+        }),
+      ),
+    );
+
+    expect(events.some((event) => event.kind === "job-failed")).toBe(false);
+    expect(countVectorsForDocument(store._internal.db, capsuleId, documentId)).toBeGreaterThan(4);
+    expect(mostOpen).toBe(4);
+  });
+
   it("fails with a controlled checkpoint when the embedding batch policy is exceeded", async () => {
     const content = syntheticDoc(6, 12);
     const events = await drain(

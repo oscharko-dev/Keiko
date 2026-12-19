@@ -34,8 +34,10 @@ import type { KnowledgeStore } from "../store.js";
 
 // ─── Defaults (declared up-front so callers can reason about behaviour) ──────
 // Hard caps tracked in the orchestrator. The contract scope (#196) requires:
-//   * batch size cap = 64 chunks per embedding flush
-//   * concurrent in-flight batches ≤ 4
+//   * batch size cap = 64 chunks per embedding request
+//   * concurrent in-flight requests ≤ 4
+// One embedding window therefore holds batchSize × concurrency chunks, so every in-flight slot
+// carries a full request (#4780).
 // Lower defaults are not exposed because they bias toward "more requests, smaller batches"
 // which costs more roundtrips without saving memory in our pipeline.
 export const DEFAULT_INDEXING_BATCH_SIZE = 64;
@@ -298,6 +300,9 @@ export interface EmbedBatchOptions {
   readonly store: KnowledgeStore;
   readonly pinnedIdentity: EmbeddingModelIdentity;
   readonly concurrency: number;
+  // Most inputs one embedding request carries; the batcher's own item cap still applies.
+  // Absent → the batcher's cap alone.
+  readonly maxItemsPerRequest?: number;
   readonly signal?: AbortSignal;
   readonly now: () => number;
   readonly idSource: () => string;

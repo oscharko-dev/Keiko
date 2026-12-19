@@ -367,11 +367,17 @@ const BATCH_CHAR_CAP = 120_000;
 const QWEN3_EMBEDDING_INPUT_TOKEN_CAP = 32_000;
 const BATCH_TOKEN_CAP = 30_000;
 
+function requestItemCap(maxItemsPerRequest: number | undefined): number {
+  if (maxItemsPerRequest === undefined) return BATCH_ITEM_CAP;
+  return Math.max(1, Math.min(BATCH_ITEM_CAP, Math.floor(maxItemsPerRequest)));
+}
+
 function groupIntoBatches(
   requests: readonly UniqueChunkRequest[],
   options: EmbedBatchOptions,
 ): readonly (readonly UniqueChunkRequest[])[] {
   const tokenizer = options.tokenizer ?? conservativeTokenEstimatorTokenizer;
+  const itemCap = requestItemCap(options.maxItemsPerRequest);
   const batches: UniqueChunkRequest[][] = [];
   let current: UniqueChunkRequest[] = [];
   let currentChars = 0;
@@ -381,7 +387,7 @@ function groupIntoBatches(
     const tokens = tokenizer.countTokens(request.representative.text);
     if (
       current.length > 0 &&
-      (current.length >= BATCH_ITEM_CAP ||
+      (current.length >= itemCap ||
         currentChars + len > BATCH_CHAR_CAP ||
         currentTokens + tokens > BATCH_TOKEN_CAP)
     ) {
