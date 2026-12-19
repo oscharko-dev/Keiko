@@ -19,7 +19,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { unwiredSecurityLogSink, type SecurityLogSink } from "@oscharko-dev/keiko-security";
-import { isProcessAlive } from "@oscharko-dev/keiko-security/process-scope";
+import { currentProcessId, isProcessAlive } from "@oscharko-dev/keiko-security/process-scope";
 import {
   inspectWindowsOwnerPrivateFiles,
   protectWindowsOwnerPrivateFile,
@@ -88,7 +88,7 @@ export function sweepStaleRegistryEgressUserconfigs(
     if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
     const directory = join(parent, entry.name);
     const owner = ownerOf(directory);
-    if (owner === undefined || owner === process.pid || runs(owner)) continue;
+    if (owner === undefined || owner === currentProcessId() || runs(owner)) continue;
     remove(directory);
     swept += 1;
   }
@@ -167,7 +167,7 @@ export function writeRegistryEgressUserconfig(
     assertSameFolder(directory, made);
     const url = authenticatedProxyUrl(proxy);
     const auth = registryAuthLine(options.registryAuth);
-    const owner = ownerLine(process.pid);
+    const owner = ownerLine(currentProcessId());
     writeCredential(userconfig, `${owner}proxy=${url}\nhttps-proxy=${url}\n${auth}`, (opened) => {
       if (windows) assertWindowsCustody(directory, userconfig, opened, options);
     });
