@@ -868,7 +868,8 @@ interface CapsuleScoreResult {
   readonly sawIdentityIncompatible: boolean;
 }
 
-interface LexicalCandidate {
+/** Exported for tests only. */
+export interface LexicalCandidate {
   readonly chunkId: string;
   readonly capsuleId: KnowledgeCapsuleId;
   readonly bm25Score: number;
@@ -890,6 +891,10 @@ interface LexicalCandidate {
   // flag — so a genuine strict match from one chained-question leg is never discounted just
   // because a different leg needed the fallback.
   readonly viaOrFallback: boolean;
+  // Whether the passage holds an exact term of the question that few passages hold, such as an
+  // identifier (`RARE_EXACT_TERM_MAX_PASSAGES`). Fusion never lets a dense leader pass such a
+  // passage (#4882).
+  readonly holdsRareExactTerm: boolean;
 }
 
 export interface FusedCandidate {
@@ -903,6 +908,8 @@ export interface FusedCandidate {
   readonly lexicalBm25Score?: number;
   /** Set when the dense-leader floor lifted this candidate (#4882). */
   readonly denseLeaderLifted?: true;
+  /** Set when a keyword copy of this passage holds a rare exact term of the question (#4882). */
+  readonly holdsRareExactTerm?: true;
 }
 
 const RRF_K = 60;
@@ -1234,6 +1241,7 @@ function readFtsCandidatesForCapsule(
     ...keywordCoverage(row.exact_text, coverageOf),
     // Overwritten by `collectLexicalCandidatesPass` with the actual per-pass fallback status.
     viaOrFallback: false,
+    holdsRareExactTerm: false,
   }));
 }
 
@@ -1317,6 +1325,30 @@ function boundaryExactMatches(exactText: string, exactTerms: readonly string[]):
   return exactTerms.filter((term) => holdsExactTerm(haystack, term));
 }
 
+/**
+ * An exact term that at most this many passages hold names them, as an identifier does ("Where
+ * is Q1FY24 mentioned?"). Terms more passages hold, such as a source name ("TechCrunch") or a date
+ * ("October 6th"), describe the question but identify no passage (#4882).
+ */
+const RARE_EXACT_TERM_MAX_PASSAGES = 3;
+
+// The question's exact terms that more passages hold than identify one: every term but the rare
+// ones, counted over the passages the exact scan verified on word boundaries. A term is common when
+// more than min(limit, RARE_EXACT_TERM_MAX_PASSAGES) passages hold it. Counts are per Knowledge Pod
+// and filtered scope and cover only the scan window, so a term whose substring hits mostly fail the
+// word-boundary check can count as rare. Exported for tests only.
+export function commonExactTerms(
+  held: readonly { readonly terms: readonly string[] }[],
+  limit: number,
+): ReadonlySet<string> {
+  const counts = new Map<string, number>();
+  for (const { terms } of held) {
+    for (const term of terms) counts.set(term, (counts.get(term) ?? 0) + 1);
+  }
+  const most = Math.min(limit, RARE_EXACT_TERM_MAX_PASSAGES);
+  return new Set([...counts].filter(([, count]) => count > most).map(([term]) => term));
+}
+
 function readExactLexicalCandidatesForCapsule(
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
@@ -1342,6 +1374,7 @@ function readExactLexicalCandidatesForCapsule(
   const held = rows
     .map((row) => ({ row, terms: boundaryExactMatches(row.exact_text, exactTerms) }))
     .filter(({ terms }) => terms.length > 0);
+  const common = commonExactTerms(held, limit);
   return held
     .map(({ row, terms }): LexicalCandidate => ({
       chunkId: row.chunk_id,
@@ -1350,6 +1383,7 @@ function readExactLexicalCandidatesForCapsule(
       lexicalPriority: terms.length,
       // Overwritten by `collectLexicalCandidatesPass` with the actual per-pass fallback status.
       viaOrFallback: false,
+      holdsRareExactTerm: terms.some((term) => !common.has(term)),
     }))
     .sort(lexicalCandidateAsc)
     .slice(0, limit);
@@ -1447,9 +1481,7 @@ function mergeExactLexicalCandidates(
             heldShare: Math.max(candidate.heldShare, existing.heldShare),
             holdsQuestion: candidate.holdsQuestion || existing.holdsQuestion,
           };
-    if (existing === undefined || lexicalCandidateAsc(promoted, existing) < 0) {
-      byKey.set(key, promoted);
-    }
+    byKey.set(key, keepLexicalCopy(existing, promoted, lexicalCandidateAsc));
   }
 }
 
@@ -1715,6 +1747,7 @@ function upsertFusedCandidate(
       ...(patch.denseScore !== undefined ? { denseScore: patch.denseScore } : {}),
       ...(patch.lexicalRank !== undefined ? { lexicalRank: patch.lexicalRank } : {}),
       ...(patch.lexicalBm25Score !== undefined ? { lexicalBm25Score: patch.lexicalBm25Score } : {}),
+      ...(patch.holdsRareExactTerm === true ? { holdsRareExactTerm: true } : {}),
     });
     return;
   }
@@ -1788,6 +1821,7 @@ function fuseCandidates(
         capsuleId: candidate.capsuleId,
         lexicalRank: rank,
         lexicalBm25Score: candidate.bm25Score,
+        ...(candidate.holdsRareExactTerm ? { holdsRareExactTerm: true as const } : {}),
       },
       increment,
     );
@@ -1800,8 +1834,10 @@ function fuseCandidates(
 // that names a source ("as reported by TechCrunch") fills the keyword lane with such passages and
 // pushed the dense lane's answer, which never names the source, out of the results. The candidate
 // with best dense rank r (r <= DENSE_LEADER_COUNT; with several query variants, the first such
-// candidate in fused order) never falls below fused position 2r. Position 1 is never taken by a
-// lift: it stays with whichever lane earned it. Later diversity selection may still reorder.
+// candidate in fused order) never falls below fused position 2r, except behind a passage that
+// holds a rare exact term of the question, such as an identifier: a lift never passes it.
+// Position 1 is never taken by a lift: it stays with whichever lane earned it. Later diversity
+// selection may still reorder.
 const DENSE_LEADER_COUNT = 3;
 
 /** Exported for tests only. */
@@ -1809,22 +1845,34 @@ export function keepDenseLeaders(sorted: readonly FusedCandidate[]): readonly Fu
   const order = [...sorted];
   for (let rank = 1; rank <= DENSE_LEADER_COUNT; rank += 1) {
     const at = order.findIndex((candidate) => candidate.denseRank === rank);
-    const floor = 2 * rank - 1;
-    if (at === -1 || at <= floor) continue;
-    const ahead = order[floor - 1];
-    const anchor = order[floor];
+    if (at === -1) continue;
+    const target = liftTarget(order, at, 2 * rank - 1);
+    const ahead = order[target - 1];
+    const anchor = order[target];
     const leader = order[at];
-    if (ahead === undefined || anchor === undefined || leader === undefined) continue;
+    if (target >= at || ahead === undefined || anchor === undefined || leader === undefined) {
+      continue;
+    }
     order.splice(at, 1);
     // Later steps re-sort by score and break ties by this order, so the lifted score lies between
-    // the two candidates it lands between and never passes the one ahead of its floor.
-    order.splice(floor, 0, {
+    // the two candidates it lands between and never passes the one ahead of its target.
+    order.splice(target, 0, {
       ...leader,
       score: (ahead.score + anchor.score) / 2,
       denseLeaderLifted: true,
     });
   }
   return order;
+}
+
+// The position a leader at `at` is lifted to: its floor, but never ahead of a passage that holds a
+// rare exact term of the question, such as an identifier, which identifies that passage (#4882).
+function liftTarget(order: readonly FusedCandidate[], at: number, floor: number): number {
+  let target = floor;
+  for (let index = floor; index < at; index += 1) {
+    if (order[index]?.holdsRareExactTerm === true) target = index + 1;
+  }
+  return target;
 }
 
 function denseCandidateLanes(candidates: readonly DenseCandidate[]): readonly DenseCandidate[][] {
@@ -1852,18 +1900,33 @@ function dedupeDenseCandidates(candidates: readonly DenseCandidate[]): readonly 
   return [...byKey.values()];
 }
 
-function dedupeLexicalCandidates(
+/** Exported for tests only. */
+export function dedupeLexicalCandidates(
   candidates: readonly LexicalCandidate[],
 ): readonly LexicalCandidate[] {
   const byKey = new Map<string, LexicalCandidate>();
   for (const candidate of candidates) {
     const key = `${String(candidate.capsuleId)}|${candidate.chunkId}`;
-    const existing = byKey.get(key);
-    if (existing === undefined || preferredCopy(candidate, existing) < 0) {
-      byKey.set(key, candidate);
-    }
+    byKey.set(key, keepLexicalCopy(byKey.get(key), candidate, preferredCopy));
   }
   return [...byKey.values()];
+}
+
+/**
+ * The copy of one passage that `prefer` ranks first, holding a rare exact term when any copy
+ * does. Which copy wins decides only the passage's rank inputs; whether it holds an identifier is
+ * a fact about the passage, so it survives every merge of copies from lanes, passes and legs
+ * (#4882). Exported for tests only.
+ */
+export function keepLexicalCopy(
+  existing: LexicalCandidate | undefined,
+  candidate: LexicalCandidate,
+  prefer: (a: LexicalCandidate, b: LexicalCandidate) => number,
+): LexicalCandidate {
+  if (existing === undefined) return candidate;
+  const winner = prefer(candidate, existing) < 0 ? candidate : existing;
+  const rare = candidate.holdsRareExactTerm || existing.holdsRareExactTerm;
+  return winner.holdsRareExactTerm === rare ? winner : { ...winner, holdsRareExactTerm: rare };
 }
 
 // Which copy of one passage that several question legs found keeps its lexical credit: a copy a
