@@ -5756,7 +5756,7 @@
         },
         {
           "store": "local-knowledge",
-          "description": "Stored Knowledge Pods are not changed by the update. Retrieval refuses a pod whose index was built with another embedding model or endpoint than the central one (the first of the preferred embedding order) until a full re-embed moves it onto that model; its health names the cause. A pod indexed with the central model needs nothing. An earlier version reads a re-embedded pod as before.",
+          "description": "Knowledge schema 34 to 35 adds the active embedding model, a shadow vector table and migration records. A store with pods adopts the model most of its pods were indexed with, so the usual case needs no re-index. Retrieval refuses a pod indexed with another embedding model or endpoint until it is re-indexed; the Knowledge Pods page names it. Pod content, text and policies carry forward. Restore the matching pre-update backup before downgrading.",
           "remediation": "local-knowledge-reindex-required",
           "userActionRequired": false
         },
@@ -5772,9 +5772,10 @@
       "oneClickEligible": true,
       "releaseNoteBullets": [
         "Before you update: Keiko no longer publishes a Linux download. On Linux, install Keiko from the npm package. An installed Linux archive from an earlier release keeps working, but it no longer updates itself and tells you to install the npm package (npm install -g @oscharko-dev/keiko). #4851",
-        "Before you update: Keiko answers every Knowledge Pod question with one embedding model, the one marked In use in Settings > Models. A Knowledge Pod indexed with another embedding model no longer contributes to answers until it is re-embedded (Full re-embed current model). With a single embedding model there is nothing to do. #4831",
+        "Before you update: if you use more than one embedding model, some Knowledge Pods may need a re-index after the update. Keiko answers every Knowledge Pod question with one central embedding model and keeps the model most of your pods already use. Pods indexed with another model do not answer until they are re-indexed; the Knowledge Pods page names them and offers Re-index these pods. #4821",
         "New: Chat and the Coding Workbench show the model speed in a small gauge next to the model name, coloured while the model answers and grey afterwards, measured exactly in tokens per second. #4868",
         "New: the model can search the Knowledge Pods again with other words while it answers, before it says that the documents do not cover the question. #4831",
+        "New: when the configured embedding model changes, the Knowledge Pods page asks first, and for each pod you choose to re-index it, delete it or leave it. Re-indexed pods keep answering with the old model until all of them are ready, then switch together. #4821",
         "Improved: a Knowledge Pod passage that shares only a single word with the question no longer outranks one that answers it, and a configured reranker judges more passages before Keiko picks the best ones. #4831",
         "Improved: Keiko indexes Knowledge Pods with many short documents in fewer model requests. #4831",
         "Improved: Settings > Models shows the gateway connection, the model roles and the models grouped by kind, with one status word and the same buttons and menu on every row. You activate models one at a time, from their own row. #4821",

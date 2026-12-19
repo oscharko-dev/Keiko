@@ -13,10 +13,12 @@ described in the [release policy](docs/release/release-policy.md).
   installed Linux archive from an earlier release keeps working, but it no longer updates itself
   and tells you to install the npm package with `npm install -g @oscharko-dev/keiko`. macOS and
   Windows downloads are unchanged. #4851
-- Keiko now answers every Knowledge Pod question with one embedding model, the one marked “In use”
-  in Settings > Models. A Knowledge Pod that was indexed with another embedding model no longer
-  contributes to answers until you open it and choose “Full re-embed current model”. If you only
-  use one embedding model, there is nothing to do. #4831
+- If you use more than one embedding model, some Knowledge Pods may need a re-index after the
+  update. Keiko now answers every Knowledge Pod question with one central embedding model, so
+  answers never mix two embedding spaces. After the update, Keiko keeps the model most of your pods
+  already use. Pods indexed with another model do not answer until they are re-indexed. The Knowledge
+  Pods page names them; choose "Re-index these pods" and then "Start re-indexing". Until then, a question to such
+  a pod says that it needs a re-index. #4821
 
 ### New
 
@@ -27,6 +29,10 @@ described in the [release policy](docs/release/release-policy.md).
 - Keiko can search your Knowledge Pods again while it answers. When the first passages are not
   enough, the model searches with other words before it answers or says that the documents do not
   cover the question. #4831
+- Changing the embedding model is safe. When the configured embedding model changes, the Knowledge
+  Pods page asks before anything happens, and for each pod you choose to re-index it, delete it or
+  leave it. Re-indexed pods keep answering with the old model until all of them are ready, then
+  switch together. #4821
 
 ### Improved
 
