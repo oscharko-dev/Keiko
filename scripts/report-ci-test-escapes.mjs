@@ -241,7 +241,7 @@ function expectedInventories(env) {
   return packages + ui + 3;
 }
 
-function reportEscapes(directory, env) {
+export function reportEscapes(directory, env) {
   const { count, failed } = reportedFailures(directory);
   const control = controlIdentity(json(env.GITHUB_EVENT_PATH));
   const expected = expectedInventories(env);

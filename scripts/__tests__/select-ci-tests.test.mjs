@@ -2,11 +2,10 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { URL, fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
 
-const selector = fileURLToPath(new URL("../select-ci-tests.mjs", import.meta.url));
+import { runSelector } from "../select-ci-tests.mjs";
 
 function write(root, path, text) {
   const file = join(root, path);
@@ -72,15 +71,13 @@ function fixture(root, version) {
   return { base, head, candidate, tree };
 }
 
-function evaluate(root, { base, head, candidate }, overrides) {
+async function evaluate(root, { base, head, candidate }, overrides) {
   const output = join(root, "outputs");
   writeFileSync(output, "");
   const event = join(root, "event.json");
   writeFileSync(event, JSON.stringify({ number: 42 }));
-  execFileSync(process.execPath, [selector], {
-    cwd: root,
-    encoding: "utf8",
-    env: {
+  await runSelector(
+    {
       ...process.env,
       GITHUB_EVENT_NAME: "pull_request",
       GITHUB_BASE_REF: "dev",
@@ -88,14 +85,15 @@ function evaluate(root, { base, head, candidate }, overrides) {
       GITHUB_OUTPUT: output,
       GITHUB_EVENT_PATH: event,
       RUNNER_TEMP: root,
-      GITHUB_STEP_SUMMARY: "",
+      GITHUB_STEP_SUMMARY: join(root, "summary.md"),
       KEIKO_CHANGE_BASE_SHA: base,
       KEIKO_CHANGE_HEAD_SHA: head,
       KEIKO_CANDIDATE_SHA: candidate,
       KEIKO_CI_FULL_TESTS: "",
       ...overrides,
     },
-  });
+    root,
+  );
   return readFileSync(output, "utf8");
 }
 
@@ -105,12 +103,15 @@ describe("the GitHub CI selector entry point", () => {
     ["off switch", "1.0.0", { KEIKO_CI_FULL_TESTS: "true" }, true],
     ["nightly", "1.0.0", { GITHUB_EVENT_NAME: "schedule" }, true],
     ["release cut", "1.1.0", {}, true],
+    ["release target", "1.0.0", { GITHUB_BASE_REF: "release/1.0" }, true],
+    ["unexpected head", "1.0.0", { KEIKO_CHANGE_HEAD_SHA: "c".repeat(40) }, true],
     ["invalid candidate", "1.0.0", { KEIKO_CANDIDATE_SHA: "bad" }, true],
-  ])("selects the safe plan for %s", (_label, version, overrides, full) => {
+  ])("selects the safe plan for %s", async (_label, version, overrides, full) => {
     const root = mkdtempSync(join(tmpdir(), "keiko-select-ci-"));
     try {
       const commits = fixture(root, version);
-      const output = evaluate(root, commits, overrides);
+      const output = await evaluate(root, commits, overrides);
+      expect(readFileSync(join(root, "summary.md"), "utf8")).toContain("Test selection:");
       if (full) {
         expect(output).toContain("test-scope=full");
         expect(output).toContain("test-packages=\n");
