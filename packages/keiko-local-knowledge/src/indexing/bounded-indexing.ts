@@ -49,6 +49,7 @@ import {
 } from "./chunk-indexed-text-persist.js";
 import { upsertLexicalRows } from "./lexical-index-persist.js";
 import type { ChunkToEmbed, EmbedBatchResult, EmbedRetryOptions } from "./types.js";
+import { countVectorsForDocument } from "./vector-persist.js";
 
 export interface BoundedChunkParams {
   readonly capsuleId: KnowledgeCapsuleId;
@@ -232,11 +233,9 @@ interface ChunkOffsetRow {
   readonly context_status: string | null;
 }
 
-// Selects the next batch of chunks that do NOT yet have a vector. The missing-vector gate is the
-// resume mechanism: it self-heals across an interrupted embed, an externally deleted vector, and an
-// incompatible-checkpoint restart (which deletes vectors first), without trusting a fragile cursor.
-// Exported only so a test can pin its query plan: each batch must find the missing vectors by index.
-export const SELECT_BOUNDED_CHUNKS_SQL = [
+// The missing-vector gate is the source of truth on resume. The keyset only narrows subsequent
+// reads within a pass, so an already embedded prefix is not walked for every batch.
+const SELECT_MISSING_CHUNKS_SQL = [
   "SELECT c.id, c.source_id, c.order_index, c.safe_excerpt_hash,",
   "  c.contextual_retrieval_key, c.context_prefix, c.augmented_text, c.context_status,",
   "  COALESCE(c.character_start, pu.character_start) AS char_start,",
@@ -245,19 +244,14 @@ export const SELECT_BOUNDED_CHUNKS_SQL = [
   "JOIN parsed_units AS pu ON pu.capsule_id = c.capsule_id AND pu.id = c.parsed_unit_id",
   "LEFT JOIN vectors AS v ON v.capsule_id = c.capsule_id AND v.chunk_id = c.id",
   "WHERE c.capsule_id = :c AND c.document_id = :d AND v.id IS NULL",
-  "ORDER BY c.order_index ASC",
-  "LIMIT :limit",
 ].join(" ");
-
-const COUNT_VECTORS_SQL =
-  "SELECT COUNT(*) AS n FROM vectors WHERE capsule_id = :c AND document_id = :d";
-
-function embeddedChunkCount(db: DatabaseSync, deps: BoundedEmbedDeps): number {
-  const row = db
-    .prepare(COUNT_VECTORS_SQL)
-    .get({ c: String(deps.capsuleId), d: String(deps.documentId) }) as { n: number };
-  return row.n;
-}
+const ORDER_AND_LIMIT_CHUNKS_SQL = " ORDER BY c.order_index ASC, c.id ASC LIMIT :limit";
+// The first-window plan is pinned against a chunk-keyed vector lookup.
+export const SELECT_BOUNDED_CHUNKS_SQL = SELECT_MISSING_CHUNKS_SQL + ORDER_AND_LIMIT_CHUNKS_SQL;
+const SELECT_BOUNDED_CHUNKS_AFTER_SQL =
+  SELECT_MISSING_CHUNKS_SQL +
+  " AND (c.order_index, c.id) > (:afterOrder, :afterId)" +
+  ORDER_AND_LIMIT_CHUNKS_SQL;
 
 export interface BoundedEmbedDeps {
   readonly store: KnowledgeStore;
@@ -294,12 +288,22 @@ function nextBatch(
   db: DatabaseSync,
   deps: BoundedEmbedDeps,
   limit: number,
+  after: ChunkOffsetRow | undefined,
 ): readonly ChunkOffsetRow[] {
-  return db.prepare(SELECT_BOUNDED_CHUNKS_SQL).all({
+  const params = {
     c: String(deps.capsuleId),
     d: String(deps.documentId),
     limit,
-  }) as unknown as readonly ChunkOffsetRow[];
+  };
+  const rows =
+    after === undefined
+      ? db.prepare(SELECT_BOUNDED_CHUNKS_SQL).all(params)
+      : db.prepare(SELECT_BOUNDED_CHUNKS_AFTER_SQL).all({
+          ...params,
+          afterOrder: after.order_index,
+          afterId: after.id,
+        });
+  return rows as unknown as readonly ChunkOffsetRow[];
 }
 
 // One window fills every in-flight request once the gateway has answered (#4780); before that it
@@ -396,6 +400,7 @@ function embedOptions(deps: BoundedEmbedDeps): Parameters<typeof embedChunkBatch
 
 interface EmbedAccumulator {
   vectorCount: number;
+  embeddedCursor: number;
   readonly errors: IndexingJobError[];
   lastChunkId: ChunkId | null;
   cancelled: boolean;
@@ -433,10 +438,13 @@ async function embedOneBatch(
   );
   const result: EmbedBatchResult = await embedChunkBatch(batch, embedOptions(deps));
   acc.vectorCount += result.vectors.length;
+  acc.embeddedCursor += result.vectors.length;
   acc.errors.push(...result.errors);
   const lastVector = result.vectors.at(-1);
-  if (lastVector !== undefined) acc.lastChunkId = lastVector.chunkId;
-  if (acc.lastChunkId !== null) deps.onBatch?.(embeddedChunkCount(db, deps), acc.lastChunkId);
+  if (lastVector !== undefined) {
+    acc.lastChunkId = lastVector.chunkId;
+    deps.onBatch?.(acc.embeddedCursor, lastVector.chunkId);
+  }
   return result.errors.length === 0;
 }
 
@@ -460,10 +468,37 @@ function sawCancellationError(acc: EmbedAccumulator): boolean {
 }
 
 interface EmbedLoopState {
-  previousFirstId?: string;
+  after: ChunkOffsetRow | undefined;
   /** Embedding requests issued so far, which the resource policy bounds. */
   batchCount: number;
   answered: boolean;
+  repairing: boolean;
+}
+
+function nextBatchWithRepair(
+  db: DatabaseSync,
+  deps: BoundedEmbedDeps,
+  acc: EmbedAccumulator,
+  loop: EmbedLoopState,
+): readonly ChunkOffsetRow[] {
+  const limit = windowLimit(deps, loop);
+  const rows = nextBatch(db, deps, limit, loop.after);
+  if (rows.length > 0 || loop.after === undefined) return rows;
+
+  // A vector may have disappeared while an embedding request was in flight. Allow one pass
+  // over the remaining holes, then leave a retryable failure if the store keeps changing.
+  const missing = nextBatch(db, deps, limit, undefined);
+  if (missing.length === 0) return missing;
+  if (loop.repairing) {
+    acc.errors.push({
+      code: "PERSISTENCE_FAILED",
+      message: "document vectors changed during indexing",
+    });
+    return [];
+  }
+  loop.repairing = true;
+  acc.embeddedCursor = countVectorsForDocument(db, deps.capsuleId, deps.documentId);
+  return missing;
 }
 
 async function embedLoopStep(
@@ -476,15 +511,15 @@ async function embedLoopStep(
     markCancelled(acc);
     return "stop";
   }
-  const rows = nextBatch(db, deps, windowLimit(deps, loop));
-  const firstRow = rows[0];
-  if (firstRow === undefined || firstRow.id === loop.previousFirstId) return "stop";
+  const rows = nextBatchWithRepair(db, deps, acc, loop);
+  const lastRow = rows.at(-1);
+  if (lastRow === undefined) return "stop";
   if (batchPolicyExceeded(deps, loop.batchCount)) {
     appendBatchPolicyError(acc);
     return "stop";
   }
   loop.batchCount += Math.ceil(rows.length / deps.batchSize);
-  loop.previousFirstId = firstRow.id;
+  loop.after = lastRow;
   const embeddedBefore = acc.vectorCount;
   const ok = await embedOneBatch(db, deps, rows, acc);
   if (acc.vectorCount > embeddedBefore) loop.answered = true;
@@ -502,11 +537,17 @@ export async function embedDocumentChunksBounded(
   const db = deps.store._internal.db;
   const acc: EmbedAccumulator = {
     vectorCount: 0,
+    embeddedCursor: countVectorsForDocument(db, deps.capsuleId, deps.documentId),
     errors: [],
     lastChunkId: null,
     cancelled: false,
   };
-  const loop: EmbedLoopState = { batchCount: 0, answered: false };
+  const loop: EmbedLoopState = {
+    after: undefined,
+    batchCount: 0,
+    answered: false,
+    repairing: false,
+  };
   for (;;) {
     if ((await embedLoopStep(db, deps, acc, loop)) === "stop") break;
   }
@@ -514,7 +555,7 @@ export async function embedDocumentChunksBounded(
     vectorCount: acc.vectorCount,
     errors: acc.errors,
     lastChunkId: acc.lastChunkId,
-    embeddedCursor: embeddedChunkCount(db, deps),
+    embeddedCursor: countVectorsForDocument(db, deps.capsuleId, deps.documentId),
     cancelled: acc.cancelled,
   };
 }

@@ -177,9 +177,14 @@ and retrieval citation excerpts.
 2. **Orchestrator** (`bounded-indexing.ts`): a document carrying an
    `extraction_checkpoints` row is chunked by reading each parsed unit's text via
    `readDocumentTextSpan` (byte-identical chunk ids/offsets/hashes to the full-text
-   chunker), then embedded one batch at a time over chunks that have no vector yet —
-   the missing-vector gate is the self-healing resume. The checkpoint advances
-   between batches; an incompatible checkpoint restarts with a
+   chunker), then embedded in bounded windows over chunks without a vector. Within
+   each pass, the query seeks after the last chunk's order and ID. A new run starts
+   from the first missing vector, independent of the stored progress cursor. A
+   final scan checks for gaps behind the current position. It allows one repair
+   pass and records `PERSISTENCE_FAILED` if gaps remain after that pass. The durable
+   checkpoint advances after each window. Its vector count is seeded from the
+   store, incremented by the vectors written in each window and recounted when
+   repair begins or the run ends. An incompatible checkpoint restarts with a
    `CHECKPOINT_INCOMPATIBLE` diagnostic.
 3. **BFF** (`local-knowledge-handlers.ts`): exposes the resource policy
    (operator-overridable `KEIKO_LK_LARGE_DOC_THRESHOLD_BYTES`), per-document
