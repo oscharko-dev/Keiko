@@ -40,6 +40,7 @@ interface TombstoneRow {
   readonly forgotten_at: number;
   readonly forgetter_surface: string;
   readonly body_hash: string | null;
+  readonly evidence_hash: string | null;
   readonly reviewer_id: string | null;
   readonly original_status: string | null;
   readonly reason: string | null;
@@ -49,8 +50,9 @@ interface TombstoneRow {
 const INSERT_SQL = `
 INSERT INTO memory_tombstones (
   id, memory_id, scope_kind, scope_coordinate, type, forgotten_at,
-  forgetter_surface, body_hash, reviewer_id, original_status, reason, body_embedding, body_embedding_space
-) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+  forgetter_surface, body_hash, reviewer_id, original_status, reason, body_embedding, body_embedding_space,
+  evidence_hash
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 `;
 
 // Forget-tombstone rows whose body_embedding is present, scoped for the semantic suppression scan
@@ -114,8 +116,9 @@ WHERE scope_kind = ? AND scope_coordinate = ? AND body_hash = ?
 // `IN (?, ?)` predicate stays index-eligible and matches nothing extra.
 function selectSuppressionBodyHashesSql(personOnly: boolean): string {
   return `
-SELECT body_hash FROM memory_tombstones
-WHERE scope_kind = ? AND scope_coordinate = ? AND body_hash IN (?, ?)
+SELECT body_hash, evidence_hash FROM memory_tombstones
+WHERE scope_kind = ? AND scope_coordinate = ?
+  AND (body_hash IN (?, ?) OR evidence_hash = ?)
   AND ${refusingPredicate(personOnly)}
 `;
 }
@@ -136,6 +139,7 @@ function rowToTombstone(row: TombstoneRow, cipher: MemoryContentCipher): MemoryT
   return {
     ...base,
     ...(row.body_hash === null ? {} : { bodyHash: row.body_hash }),
+    ...(row.evidence_hash === null ? {} : { evidenceHash: row.evidence_hash }),
     ...(row.reviewer_id === null ? {} : { reviewerId: row.reviewer_id as MemoryReviewerId }),
     ...(row.original_status === null
       ? {}
@@ -186,6 +190,7 @@ export function insertTombstoneRow(
     reason,
     sealedEmbedding,
     bodyEmbedding === undefined ? null : tombstoneSpaceDigest(bodyEmbedding),
+    tombstone.evidenceHash ?? null,
   );
 }
 
@@ -438,11 +443,17 @@ export function selectForgetSuppressionBodyHashPresence(
     scopeCoordinateOf(scope),
     currentBodyHash,
     legacyBodyHash,
-  ) as unknown as readonly { readonly body_hash: string | null }[];
+    currentBodyHash,
+  ) as unknown as readonly {
+    readonly body_hash: string | null;
+    readonly evidence_hash: string | null;
+  }[];
   let current = false;
   let legacy = false;
+  // The words are those of a forgotten fact when they are its body or, for a learned fact, the
+  // person's words it rested on (v19).
   for (const row of rows) {
-    if (row.body_hash === currentBodyHash) current = true;
+    if (row.body_hash === currentBodyHash || row.evidence_hash === currentBodyHash) current = true;
     if (row.body_hash === legacyBodyHash) legacy = true;
   }
   return { current, legacy };

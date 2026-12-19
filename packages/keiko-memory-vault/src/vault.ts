@@ -124,7 +124,7 @@ import type {
   DeleteMemoryOptions,
   MemoryBatchUpdate,
   ForgetTombstoneRefusalOptions,
-  ListMemoriesOptions,
+  BodyLookupOptions,
   MemoryDeleteResult,
   MemoryEmbeddingInput,
   MemoryEmbeddingRow,
@@ -611,6 +611,7 @@ function buildTombstone(
     forgottenAt: options.nowMs,
     forgetterSurface: options.forgetterSurface,
     bodyHash: opts.bodySuppressionHash(record.body),
+    ...evidenceHashOf(record, opts),
     originalStatus: record.status,
   };
   return {
@@ -618,6 +619,17 @@ function buildTombstone(
     ...(options.reviewerId === undefined ? {} : { reviewerId: options.reviewerId }),
     ...(reason === undefined ? {} : { reason }),
   };
+}
+
+// A learned fact's evidence fingerprint, so its forget also refuses the person's same words (v19).
+function evidenceHashOf(
+  record: MemoryRecord,
+  opts: ResolvedOptions,
+): { readonly evidenceHash?: string } {
+  const evidence = record.provenance.evidenceSpan;
+  return evidence === undefined || evidence.trim().length === 0
+    ? {}
+    : { evidenceHash: opts.bodySuppressionHash(evidence) };
 }
 
 function buildStatementTombstone(
@@ -1169,7 +1181,7 @@ function readMemoryCenterPage(
 interface BodyLookup {
   readonly scope: MemoryScope;
   readonly body: string;
-  readonly options?: ListMemoriesOptions | undefined;
+  readonly options?: BodyLookupOptions | undefined;
 }
 
 function listMemoryMetadataByBody(

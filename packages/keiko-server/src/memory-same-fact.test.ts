@@ -19,6 +19,8 @@ describe("statesOneFact", () => {
     ["Team A owns the release.", "Team B owns the release."],
     // Uncertain is two facts: a reworded duplicate is kept twice rather than risk a lost value.
     ["the user prefers postgres", "postgres is the database the user works with"],
+    // No word list decides that "the" carries nothing: an added word is a second statement.
+    ["I write Atlas in Rust.", "I write the Atlas in Rust."],
   ])("keeps two different values apart: %s / %s", (a, b) => {
     expect(statesOneFact(a, b)).toBe(false);
   });
@@ -26,7 +28,6 @@ describe("statesOneFact", () => {
   it.each([
     ["Bevorzugt Tabellen", "Bevorzugt Tabellen."],
     ["the user prefers postgres", "The user prefers Postgres."],
-    ["I write Atlas in Rust.", "I write the Atlas in Rust."],
   ])("calls a proven restatement one fact: %s / %s", (a, b) => {
     expect(statesOneFact(a, b)).toBe(true);
   });

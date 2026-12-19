@@ -69,25 +69,13 @@ describe("extractCandidatesFromUserText", () => {
     expect(result[0].proposal.type).toBe("correction");
   });
 
-  it("emits a user-scoped identity candidate for a natural German self-introduction", () => {
-    const result = extractCandidatesFromUserText("Hallo Keiko, ich bin Paul.", ctx());
-    expect(result[0]?.kind).toBe("candidate");
-    if (result[0]?.kind !== "candidate") return;
-    expect(result[0].proposal.type).toBe("semantic-fact");
-    expect(result[0].proposal.body).toBe("The user's name is Paul.");
-    expect(result[0].proposal.scope).toEqual({ kind: "user", userId: "u-1" });
-    expect(result[0].proposal.provenance.sourceKind).toBe("system-default");
-    expect(result[0].proposal.provenance.captureRationale).toBe(
-      "Automatically inferred from conversation (identity statement)",
-    );
-  });
-
-  it("captures strong name phrases even without title casing", () => {
-    const result = extractCandidatesFromUserText("my name is paul", ctx());
-    expect(result[0]?.kind).toBe("candidate");
-    if (result[0]?.kind !== "candidate") return;
-    expect(result[0].proposal.body).toBe("The user's name is paul.");
-  });
+  // A name the person tells is the learning model's to understand, in any language (#4205 L3).
+  it.each(["Hallo Keiko, ich bin Paul.", "my name is paul"])(
+    "learns no name from %s by a phrase rule",
+    (text) => {
+      expect(extractCandidatesFromUserText(text, ctx())).toEqual([]);
+    },
+  );
 
   it("returns [] when no intent matches", () => {
     expect(extractCandidatesFromUserText("what is the weather", ctx())).toEqual([]);

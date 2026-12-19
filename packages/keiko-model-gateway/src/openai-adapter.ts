@@ -311,33 +311,62 @@ function rememberChatCompatibility(
   endpoints.set(url, { mode, expiresAt: now + STRICT_STREAM_OPTIONS_REPROBE_MS });
 }
 
-// Deployments that rejected the `reasoning_effort` a request only preferred (reasoningPreference
-// "off"), keyed by endpoint URL and model id (one gateway URL serves many models); later requests
-// omit it. Scoped and bounded like the memos above, and set only once a retry was accepted.
+// Deployments that rejected the `reasoning_effort` a request only preferred (reasoningPreference),
+// keyed by endpoint URL, model id (one gateway URL serves many models) and the preferred wire value
+// (a model that rejects "none" may accept "low"); later requests omit it. Scoped and bounded like
+// the memos above, and set only once a retry was accepted.
 let reasoningOmittedEndpoints = new WeakMap<object, Set<string>>();
+
+// Deployments seen reasoning: an answer that reported reasoning tokens or returned reasoning text
+// (#4844). A "low" preference is sent only to them, so it can only lower what a model already
+// spends and never switch reasoning on for a model that answers without it by default. Learned from
+// the provider's own answers, never from a list of model names; keyed and bounded like the memos
+// above.
+let reasoningObservedEndpoints = new WeakMap<object, Set<string>>();
 
 // Requests whose logical call already dropped the preference after a rejection: the compatibility
 // retries outside the reasoning wrapper (stream options, stream) share the request object, so they
 // keep the omission even when the shared memo was not (or could not be) written.
 const reasoningDroppedRequests = new WeakSet();
 
-function reasoningMemoKey(url: string, modelId: string): string {
+function reasoningEndpointKey(url: string, modelId: string): string {
   return `${url}\n${modelId}`;
+}
+
+function reasoningMemoKey(url: string, modelId: string, preference: ReasoningPreference): string {
+  return `${reasoningEndpointKey(url, modelId)}\n${preference}`;
 }
 
 function reasoningOmitted(scope: object, key: string): boolean {
   return reasoningOmittedEndpoints.get(scope)?.has(key) === true;
 }
 
-function rememberReasoningOmitted(scope: object, key: string): void {
-  const endpoints = reasoningOmittedEndpoints.get(scope) ?? new Set<string>();
+function rememberBounded(memo: WeakMap<object, Set<string>>, scope: object, key: string): void {
+  const endpoints = memo.get(scope) ?? new Set<string>();
   endpoints.delete(key);
   if (endpoints.size >= MAX_STRICT_STREAM_OPTIONS_ENDPOINTS) {
     const oldest = endpoints.values().next().value;
     if (oldest !== undefined) endpoints.delete(oldest);
   }
   endpoints.add(key);
-  reasoningOmittedEndpoints.set(scope, endpoints);
+  memo.set(scope, endpoints);
+}
+
+function rememberReasoningOmitted(scope: object, key: string): void {
+  rememberBounded(reasoningOmittedEndpoints, scope, key);
+}
+
+function reasoningObserved(scope: object, key: string): boolean {
+  return reasoningObservedEndpoints.get(scope)?.has(key) === true;
+}
+
+// Whether an answer shows the model reasoned: the provider's own reasoning-token count, or
+// reasoning text it returned beside the answer.
+function answerShowsReasoning(
+  reasoningTokens: number | undefined,
+  reasoningBytes: number,
+): boolean {
+  return (reasoningTokens ?? 0) > 0 || reasoningBytes > 0;
 }
 
 function forgetReasoningOmitted(scope: object, key: string): void {
@@ -346,6 +375,7 @@ function forgetReasoningOmitted(scope: object, key: string): void {
 
 export function resetChatCompatibilityMemoForTests(): void {
   reasoningOmittedEndpoints = new WeakMap<object, Set<string>>();
+  reasoningObservedEndpoints = new WeakMap<object, Set<string>>();
   chatCompatibilityEndpoints = new WeakMap<object, Map<string, ChatCompatibilityMemo>>();
   outputTokenFieldEndpoints = new WeakMap<object, Map<string, OutputTokenField>>();
 }
@@ -780,8 +810,15 @@ function reasoningEffortField(
     return { reasoning_effort: "none" };
   }
   if (request.reasoningEffort !== undefined) return { reasoning_effort: request.reasoningEffort };
-  // A server-chosen preference for a mechanical call: lowest precedence, wire-only "none".
-  return request.reasoningPreference === "off" ? { reasoning_effort: "none" } : {};
+  // A server-chosen preference: lowest precedence; "off" is the wire-only "none".
+  const preference = request.reasoningPreference;
+  return preference === undefined ? {} : { reasoning_effort: preferredReasoningWire(preference) };
+}
+
+type ReasoningPreference = NonNullable<ProviderGatewayRequest["reasoningPreference"]>;
+
+function preferredReasoningWire(preference: ReasoningPreference): DispatchedReasoningEffort {
+  return preference === "off" ? "none" : preference;
 }
 
 // Whether the wire "none" comes from the preference alone: an explicit effort or the tool-calling
@@ -791,7 +828,7 @@ function sendsReasoningPreference(
   config: ModelProviderConfig,
 ): boolean {
   return (
-    request.reasoningPreference === "off" &&
+    request.reasoningPreference !== undefined &&
     request.reasoningEffort === undefined &&
     !(request.tools !== undefined && requiresNoReasoningWithTools(config.modelId))
   );
@@ -2118,6 +2155,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       }
       const payload = await this.readBody(response, config, secrets, dispatched.signal);
       const answer = this.finishedResponse(payload, request, config, secrets, catalog, start);
+      this.noteReasoningOf(toolRequest, config, payload);
       settleCallerAttempt(dispatched.reservation, answer.usage, true);
       return answer;
     } catch (error_) {
@@ -2311,6 +2349,12 @@ export class OpenAiAdapter implements ProviderAdapter {
       throw error;
     }
     this.logStreamRead(read, report, outcome);
+    this.noteReasoning(
+      read.request,
+      read.config,
+      report.providerUsage?.reasoningTokens,
+      report.reasoningBytes,
+    );
     return answer;
   }
 
@@ -2815,14 +2859,75 @@ export class OpenAiAdapter implements ProviderAdapter {
     config: ModelProviderConfig,
     url: string,
   ): ProviderGatewayRequest {
-    if (request.reasoningPreference === undefined) return request;
-    const omitted =
-      reasoningDroppedRequests.has(request) ||
-      reasoningOmitted(
-        this.deps.compatibilityMemoScope ?? config,
-        reasoningMemoKey(url, config.modelId),
-      );
-    return omitted ? { ...request, reasoningPreference: undefined } : request;
+    const preference = request.reasoningPreference;
+    if (preference === undefined) return request;
+    const sent = this.mayPreferReasoning(request, preference, config, url);
+    return sent ? request : { ...request, reasoningPreference: undefined };
+  }
+
+  // Whether this deployment gets the request's reasoning preference: not after it rejected that
+  // value, and "low" only where it was seen reasoning (reasoningObservedEndpoints).
+  private mayPreferReasoning(
+    request: ProviderGatewayRequest,
+    preference: ReasoningPreference,
+    config: ModelProviderConfig,
+    url: string,
+  ): boolean {
+    const scope = this.deps.compatibilityMemoScope ?? config;
+    if (reasoningDroppedRequests.has(request)) return false;
+    if (reasoningOmitted(scope, reasoningMemoKey(url, config.modelId, preference))) return false;
+    return (
+      preference === "off" || reasoningObserved(scope, reasoningEndpointKey(url, config.modelId))
+    );
+  }
+
+  // The preference this request puts on the wire, decided before the call.
+  private sentReasoningPreference(
+    request: ProviderGatewayRequest,
+    config: ModelProviderConfig,
+    url: string,
+  ): ReasoningPreference | undefined {
+    const preference = request.reasoningPreference;
+    if (preference === undefined || !sendsReasoningPreference(request, config)) return undefined;
+    return this.mayPreferReasoning(request, preference, config, url) ? preference : undefined;
+  }
+
+  // Notes a deployment whose whole answer body shows reasoning (#4844).
+  private noteReasoningOf(
+    request: GatewayCallRequest,
+    config: ModelProviderConfig,
+    payload: unknown,
+  ): void {
+    const reasoning = reasoningOfChatPayload(payload);
+    const usage = providerReportedUsageOf(isRecord(payload) ? payload.usage : undefined);
+    const bytes = reasoning === undefined ? 0 : UTF8.encode(reasoning).byteLength;
+    this.noteReasoning(request, config, usage?.reasoningTokens, bytes);
+  }
+
+  // Whether the request put a reasoning level on the wire. A "low" preference that was held back
+  // (the deployment was not yet seen reasoning) did not, so a model only the learner uses still
+  // shows its default.
+  private wireCarriedReasoning(request: GatewayCallRequest, config: ModelProviderConfig): boolean {
+    if (request.reasoningEffort !== undefined) return true;
+    const preference = request.reasoningPreference;
+    if (preference === undefined) return false;
+    return this.mayPreferReasoning(request, preference, config, chatCompletionsUrl(config));
+  }
+
+  // Notes a deployment that reasoned in a settled answer to a request that put no reasoning level on
+  // the wire (#4844): only the model's own default counts, so an effort a caller chose (a Workbench
+  // turn's "high" that switches a model's reasoning on) never makes "low" look like a reduction.
+  private noteReasoning(
+    request: GatewayCallRequest,
+    config: ModelProviderConfig,
+    reasoningTokens: number | undefined,
+    reasoningBytes: number,
+  ): void {
+    if (this.wireCarriedReasoning(request, config)) return;
+    if (!answerShowsReasoning(reasoningTokens, reasoningBytes)) return;
+    const scope = this.deps.compatibilityMemoScope ?? config;
+    const key = reasoningEndpointKey(chatCompletionsUrl(config), config.modelId);
+    if (!reasoningObserved(scope, key)) rememberBounded(reasoningObservedEndpoints, scope, key);
   }
 
   // A request that only PREFERRED no reasoning (reasoningPreference "off") is answered once without
@@ -2837,19 +2942,20 @@ export class OpenAiAdapter implements ProviderAdapter {
   ): Promise<DispatchedResponse> {
     const url = chatCompletionsUrl(config);
     const scope = this.deps.compatibilityMemoScope ?? config;
-    const key = reasoningMemoKey(url, config.modelId);
-    const sent =
-      sendsReasoningPreference(request, config) &&
-      !reasoningDroppedRequests.has(request) &&
-      !reasoningOmitted(scope, key);
+    const sent = this.sentReasoningPreference(request, config, url);
     const first = await run();
-    if (!sent || first.response.ok || !isStrictChatShapeRejection(first.response.status)) {
+    if (
+      sent === undefined ||
+      first.response.ok ||
+      !isStrictChatShapeRejection(first.response.status)
+    ) {
       return first;
     }
     const secrets = [config.apiKey, config.baseUrl];
     const payload = await this.readErrorBody(first.response.clone(), config, secrets, first.signal);
     if (isContextOverflow(first.response.status, payload)) return first;
     if (!rejectsReasoningEffortParameter(payload)) return first;
+    const key = reasoningMemoKey(url, config.modelId, sent);
     first.dispose();
     this.logChatCompatibilityRetry(url, config, first.response.status, "reasoning_effort");
     reasoningDroppedRequests.add(request);

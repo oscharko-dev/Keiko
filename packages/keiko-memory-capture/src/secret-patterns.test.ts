@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { looksLikeSecretShape } from "@oscharko-dev/keiko-contracts/memory";
 
-import { looksLikeEuDePii, scanForSecrets } from "./secret-patterns.js";
+import {
+  looksLikeEuDePii,
+  looksLikePersonalIdentifier,
+  scanForSecrets,
+} from "./secret-patterns.js";
 
 // Literal credential shapes are assembled by string concatenation so push-protection scanners
 // never see a real-looking secret in source. Each fragment is meaningless in isolation; the
@@ -280,5 +284,35 @@ describe("looksLikeEuDePii — review-policy markers, not hard rejections", () =
 
   it("does not make PII shapes a credential hard rejection", () => {
     expect(scanForSecrets("Meine IBAN ist DE89 3704 0044 0532 0130 00")).toBeNull();
+  });
+});
+
+// Text pasted from a PDF or a word processor separates digit groups with a no-break, em or narrow
+// space, or writes full-width digits. The stored text is normalised, so the check must read the
+// same number in every such form (#4205 B1).
+describe("an identifier written with other spaces or digit forms", () => {
+  it.each([
+    ["a no-break space", "\u00a0"],
+    ["an em space", "\u2003"],
+    ["a narrow no-break space", "\u202f"],
+  ])("finds a phone number and an IBAN separated by %s", (_name, space) => {
+    expect(looksLikePersonalIdentifier(`Ruf mich an: +49${space}151${space}1234567`)).toBe(true);
+    expect(
+      looksLikePersonalIdentifier(
+        `Konto DE89${space}3704${space}0044${space}0532${space}0130${space}00`,
+      ),
+    ).toBe(true);
+    expect(looksLikeEuDePii(`DE89${space}3704${space}0044${space}0532${space}0130${space}00`)).toBe(
+      true,
+    );
+  });
+
+  it("finds a phone number written in full-width digits or with an invisible joiner", () => {
+    expect(looksLikePersonalIdentifier("Ruf mich an: +４９ １５１ １２３４５６７")).toBe(true);
+    expect(looksLikePersonalIdentifier("Ruf mich an: +49 151\u200b 1234567")).toBe(true);
+  });
+
+  it("keeps plain words without a number unflagged", () => {
+    expect(looksLikePersonalIdentifier("Ich\u00a0mag\u2003Tabellen")).toBe(false);
   });
 });

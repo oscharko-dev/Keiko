@@ -29,7 +29,28 @@ export {
   isMemoryForgetReference,
   isRememberRequest,
 } from "./intent-explicit.js";
-export { extractSalientMemories, SALIENCE_FACT_TYPES } from "./salience.js";
+export {
+  callSalienceWindow,
+  extractSalientMemories,
+  learnFromSalienceTurnAnswer,
+  SALIENCE_FACT_TYPES,
+  salienceTurnAnswer,
+  splitSalienceWindowAnswer,
+  statesWords,
+  type LearnedItem,
+  type SalienceLearnDeps,
+  type SalienceTurnAnswer,
+  type SalienceTurnLearning,
+  type SalienceWindowAnswer,
+} from "./salience.js";
+export {
+  MAX_WINDOW_TEXT_CHARS,
+  MAX_WINDOW_TURNS,
+  planSalienceWindow,
+  windowTextChars,
+  type SalienceWindowPlan,
+  type SalienceWindowTurn,
+} from "./salience-window.js";
 export {
   DECISION_STATUSES,
   REASON_MOODS,
@@ -37,11 +58,10 @@ export {
   REASON_SPEAKERS,
 } from "./decision-structure.js";
 export { sameFactWord } from "./words.js";
-export { FACT_DROP_REASONS, mayResolvePreviousTurn } from "./fact-admission.js";
+export { FACT_DROP_REASONS } from "./fact-admission.js";
 export {
   FACT_CHANGE_BASES,
   FACT_RELATION_LABELS,
-  factReplacedByStatement,
   statesSameFact,
   type FactChangeBasis,
   type FactRelationLabel,

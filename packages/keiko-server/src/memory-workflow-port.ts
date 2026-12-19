@@ -14,6 +14,7 @@ import {
   renderMemoryContextEntry,
   retrieveMemoryContext,
   type MemoryRetrievalRequest,
+  type MemoryWordBackground,
 } from "@oscharko-dev/keiko-memory-retrieval";
 import { renderedVersionOf } from "./memory-admission.js";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
@@ -31,6 +32,8 @@ interface WorkflowMemoryPortOptions {
   readonly now?: (() => number) | undefined;
   readonly isEnabled?: (() => boolean) | undefined;
   readonly strictRelevanceProfile?: MemoryRetrievalRequest["strictRelevanceProfile"];
+  /** How often the person's own messages state a word, read afresh for each on-demand recall. */
+  readonly wordBackground?: (() => MemoryWordBackground) | undefined;
 }
 
 function workflowAuditIdentity({ runId, invocationId }: WorkflowMemoryPortOptions): {
@@ -225,6 +228,32 @@ function recordWorkflowUsedAudit(
   );
 }
 
+// One question's retrieval request: an on-demand question takes the strict floor, the profile and
+// the person's word background; the standing context keeps the permissive floor.
+function workflowRetrievalRequest(
+  options: WorkflowMemoryPortOptions,
+  nowMs: number,
+  scopes: readonly MemoryScope[],
+  ask: {
+    readonly queryText: string | undefined;
+    readonly budgetTokens: number | undefined;
+    readonly onDemand: boolean;
+  },
+): MemoryRetrievalRequest {
+  const { queryText, budgetTokens, onDemand } = ask;
+  return {
+    scopes,
+    nowMs,
+    ...(queryText === undefined ? {} : { queryText }),
+    ...(budgetTokens === undefined ? {} : { budgetTokens }),
+    strictRelevanceFloor: onDemand,
+    strictRelevanceProfile: onDemand ? options.strictRelevanceProfile : undefined,
+    ...(onDemand && options.wordBackground !== undefined
+      ? { wordBackground: options.wordBackground() }
+      : {}),
+  };
+}
+
 function createWorkflowContextGetter(
   options: WorkflowMemoryPortOptions,
   now: () => number,
@@ -241,14 +270,7 @@ function createWorkflowContextGetter(
     }
     const onDemand = contextOptions?.onDemand === true;
     const result = retrieveMemoryContext(
-      {
-        scopes,
-        nowMs: now(),
-        ...(queryText === undefined ? {} : { queryText }),
-        ...(budgetTokens === undefined ? {} : { budgetTokens }),
-        strictRelevanceFloor: onDemand,
-        strictRelevanceProfile: onDemand ? options.strictRelevanceProfile : undefined,
-      },
+      workflowRetrievalRequest(options, now(), scopes, { queryText, budgetTokens, onDemand }),
       queryPort,
     );
     recordWorkflowRetrievalAudits(

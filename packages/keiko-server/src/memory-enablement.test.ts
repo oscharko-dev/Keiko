@@ -32,6 +32,7 @@ import {
 } from "./coding-runtime/test-support/projectMemory.js";
 import type { RouteContext } from "./routes.js";
 import { withMemoryAllowed } from "./test-support/memory-on-store.js";
+import { ORDINARY_MESSAGE_HISTORY } from "./coding-runtime/test-support/messageHistory.js";
 
 const directories: string[] = [];
 
@@ -53,6 +54,25 @@ function enablementRequest(body = "", query = ""): RouteContext {
     correlationId: "test-memory-enablement",
     url: new URL(`http://localhost/api/memory/enablement${query}`),
   };
+}
+
+function writeOrdinaryHistory(deps: ReturnType<typeof buildUiHandlerDeps>): void {
+  const root = stateDirectory();
+  deps.store.createProject(root, "History");
+  const chatId = deps.store.createChat(root, "History", "fixture").id;
+  ORDINARY_MESSAGE_HISTORY.forEach((content, index) => {
+    deps.store.createMessage({
+      chatId,
+      role: "user",
+      content,
+      timestamp: index + 1,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    });
+  });
 }
 
 // The tests below prove the person's and the operator's decisions with MemoriaViva offered; the
@@ -206,6 +226,9 @@ describe("memory enablement", () => {
     try {
       if (deps.memoryVault === undefined) throw new Error("Missing memory vault");
       addProjectFact(deps.memoryVault, "/repo", PROJECT_FACT_ID, PROJECT_FACT_BODY);
+      // A Coding recall weighs words by the person's own messages; a new installation has too few
+      // for a word to count (#4841), so the person has written an ordinary history first.
+      writeOrdinaryHistory(deps);
       const coding = codingProjectMemory(deps);
       const request = {
         runId: "run-undecided",

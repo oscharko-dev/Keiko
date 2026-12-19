@@ -41,6 +41,7 @@ export {
 export { createMemoryContentCipher, type MemoryContentCipher } from "./cipher.js";
 export type {
   DeleteMemoryOptions,
+  BodyLookupOptions,
   ListMemoriesOptions,
   MemoryAccessStat,
   MemoryConversationTouch,

@@ -1499,7 +1499,8 @@ test("voice dialogue @smoke — turn-based identity memory stays in the private 
 }, testInfo) => {
   skipUnlessMemoriaVivaOffered();
   const name = `Vinaq${repetitionTag(testInfo)}`;
-  const transcript = `Hallo Keiko, ich bin ${name}.`;
+  // The learner (the model mock) states the fact the marker carries; no rule reads "ich bin" (#4205).
+  const transcript = `Hallo Keiko, ich bin ${name} KEIKO_E2E_JOURNAL_CAPTURE.`;
   await allowMemory(request);
   await page.addInitScript(BATCH_AUDIO_INIT);
   await stubCapability(page, BATCH_VOICE_CAPABILITY);

@@ -3091,7 +3091,10 @@ it("refuses routine Memory under the operator ceiling when an empty-pack Jira tu
   expect(vault.listMemoriesAcrossScopes(vault.listMemoryScopes())).toEqual([]);
   const memory = (result.body as GroundedAnswer).memory;
   expect(memory?.context.memories).toEqual([]);
-  expect(memory?.actions).toEqual([{ kind: "rejected", reason: "operator-restriction" }]);
+  // The turn stores nothing and names no Memory action: the background learning pass decides about
+  // a routine fact and refuses it under this ceiling (memory-learning.test.ts, "learns no routine
+  // fact while the operator ceiling restricts Memory, even in Full access").
+  expect(memory?.actions).toEqual([]);
 });
 
 it("abstains from fabricated Jira facts after a rejected write with empty Data evidence", async () => {
