@@ -15,7 +15,12 @@ import {
   checkJiraManagedMutationTemplates,
   executeJiraManagedMutation,
 } from "./jira-managed-mutations.js";
-import { field, LINKS_FIELD, response } from "../../../tests/support/jira-managed-remote.js";
+import {
+  field,
+  LABEL_FIELD,
+  LINKS_FIELD,
+  response,
+} from "../../../tests/support/jira-managed-remote.js";
 
 const SECTIONS = "## Context\n## Acceptance criteria\n";
 const FULL_DESCRIPTION = "h2. Context\nWhy\nh2. Acceptance criteria\n* works";
@@ -1243,6 +1248,24 @@ describe("dry run before approval", () => {
       expect(f.writes()).toHaveLength(1);
     },
   );
+
+  it("checks a draft template independently of single-create search availability", async () => {
+    const f = fixture(SET(template(ALL_POINTS)), {
+      issue: {},
+      fieldCatalog: true,
+      createFields: [...CREATE_FIELDS, LABEL_FIELD],
+    });
+    const args = { ...CREATE, fields: { summary: "A draft without the required sections" } };
+    expect(await f.check("jira.create", args)).toMatchObject({
+      ok: false,
+      reason: "field-validation",
+      violations: expect.any(Array),
+    });
+    expect(f.paths().some((path) => path.endsWith("/search"))).toBe(false);
+    expect(await f.run("jira.create", CREATE)).toMatchObject({ ok: false });
+    expect(f.paths().some((path) => path.endsWith("/search"))).toBe(true);
+    expect(f.writes()).toEqual([]);
+  });
 
   it("reports violations and performs no write", async () => {
     const f = fixture(SET(template(ALL_POINTS)));

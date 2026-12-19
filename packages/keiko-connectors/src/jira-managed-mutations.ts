@@ -265,10 +265,10 @@ import {
 } from "./jira-mutation-confirmation.js";
 
 type MutationValidation = { readonly ok: true } | Extract<JiraMutationAttempt, { ok: false }>;
-/** Templates govern the write; `check` stops after admission, before any POST or PUT. */
+/** Only the write mode may dispatch. A template projection leaves duplicate lookup to admission. */
 interface MutationPolicy {
   readonly templates: JiraIssueTemplateSource | undefined;
-  readonly check: boolean;
+  readonly mode: "write" | "check" | "templates";
   readonly descriptionConvertedHeadingCount?: number;
   readonly descriptionProjection?: "supported-markdown";
 }
@@ -556,13 +556,18 @@ async function prepareWithAdmittedArguments(
     readonly fields: NonNullable<ReturnType<typeof fieldsInput>>;
     readonly links: NonNullable<ReturnType<typeof parseJiraIssueLinks>>;
   },
-  templates: JiraIssueTemplateSource | undefined,
+  policy: MutationPolicy,
   trace: JiraTraceRequest | undefined,
 ): Promise<JiraCreatePreparation> {
   const { projectId, issueTypeId, fields, links } = create;
   const metadata = await jiraCreateMutationMetadata(request, projectId, issueTypeId);
   if (!metadata.ok) return metadata;
-  const twin = await draftTwin(request, { projectId, issueTypeId, fields, links }, metadata.fields);
+  // Staging checks the projected fields only. An unrelated search refusal must never
+  // hide a template violation. Full admission still reconciles before any write.
+  const twin: DraftTwin =
+    policy.mode === "templates"
+      ? { kind: "new", item: twinItem(create, metadata.fields) }
+      : await draftTwin(request, create, metadata.fields);
   if (twin.kind === "repeat") return twin.attempt;
   const prepared = createdFields(fields, metadata.fields, trace, twin);
   if (!prepared.ok) return validationFailure(prepared);
@@ -570,7 +575,7 @@ async function prepareWithAdmittedArguments(
     request,
     { projectId, issueTypeId, fields: prepared.fields, links, ...descriptionMetric(prepared) },
     metadata.fields,
-    templates,
+    policy.templates,
   );
   return admitted.ok && twin.item !== undefined
     ? { ...admitted, draftIdentity: twin.item.identity }
@@ -582,6 +587,14 @@ export async function prepareJiraCreate(
   request: JiraMutationRequest,
   args: CatalogJsonObject,
   templates: JiraIssueTemplateSource | undefined,
+  trace?: JiraTraceRequest,
+): Promise<JiraCreatePreparation> {
+  return prepareCreateForPolicy(request, args, { templates, mode: "write" }, trace);
+}
+async function prepareCreateForPolicy(
+  request: JiraMutationRequest,
+  args: CatalogJsonObject,
+  policy: MutationPolicy,
   trace?: JiraTraceRequest,
 ): Promise<JiraCreatePreparation> {
   if (args.requirementIds !== undefined && trace === undefined) return UNTRACED_REFERENCES;
@@ -598,7 +611,7 @@ export async function prepareJiraCreate(
   return prepareWithAdmittedArguments(
     request,
     { projectId, issueTypeId, fields, links },
-    templates,
+    policy,
     trace,
   );
 }
@@ -608,9 +621,9 @@ async function createIssue(
   policy: MutationPolicy,
   trace?: JiraTraceRequest,
 ): Promise<JiraMutationAttempt> {
-  const prepared = await prepareJiraCreate(request, args, policy.templates, trace);
+  const prepared = await prepareCreateForPolicy(request, args, policy, trace);
   if (!prepared.ok) return prepared;
-  return policy.check ? CHECKED : dispatchPreparedCreate(request, prepared);
+  return policy.mode !== "write" ? CHECKED : dispatchPreparedCreate(request, prepared);
 }
 /** The fields a create sends: traced to its requirements, and with its draft identity. */
 function createdFields(
@@ -871,7 +884,9 @@ async function createWithMetadata(
 ): Promise<JiraMutationAttempt> {
   const prepared = await prepareCreateWithMetadata(request, create, metadata, policy.templates);
   if (!prepared.ok) return prepared;
-  return policy.check ? CHECKED : dispatchPreparedCreate(request, prepared, onAcknowledged);
+  return policy.mode !== "write"
+    ? CHECKED
+    : dispatchPreparedCreate(request, prepared, onAcknowledged);
 }
 function confirmCreatedIssue(
   request: JiraMutationRequest,
@@ -969,7 +984,7 @@ async function admitFieldMutation(
     ...(transition === undefined ? {} : { transition }),
   });
   if (!gate.ok) return { stop: gate };
-  return policy.check ? { stop: CHECKED } : { links: gate.links ?? linked.links };
+  return policy.mode !== "write" ? { stop: CHECKED } : { links: gate.links ?? linked.links };
 }
 /** The edit rule over the fields a transition carries, or undefined when it carries none. */
 function carriedFieldsGate(
@@ -1310,7 +1325,7 @@ async function assignIssue(
   if (!allowed.ok) return allowed;
   const gate = await admitAssignment(request, issueKey, name, policy);
   if (!gate.ok) return gate;
-  if (policy.check) return CHECKED;
+  if (policy.mode !== "write") return CHECKED;
   const prior = await readJiraMutationIssue(request, issueKey, ["assignee"]);
   if (!prior.ok) return prior;
   if (jiraAssignmentAlreadyHeld(prior, name)) return jiraAlreadyHeldRefusal(issueKey);
@@ -1506,7 +1521,7 @@ async function executeJiraDraftItemInner(
       ...descriptionMetric(prepared),
     },
     metadata.fields,
-    { templates: connection.issueTemplates, check: false },
+    { templates: connection.issueTemplates, mode: "write" },
     connection.onCreatedIssueAcknowledged,
   );
 }
@@ -2149,7 +2164,7 @@ function executeJiraManagedMutationInner(
     operation,
     structuredClone(source),
     requestFor(connection, context),
-    { templates: connection.issueTemplates, check: false },
+    { templates: connection.issueTemplates, mode: "write" },
     trace,
   );
 }
@@ -2183,7 +2198,7 @@ function checkedAttempt(
   trace?: JiraTraceRequest,
 ): Promise<JiraMutationAttempt> {
   return withJiraEpicLinkTargetCheck(connection, context, () =>
-    checkedAttemptInner(operation, source, context, connection, trace),
+    checkedAttemptInner(operation, source, context, connection, "check", trace),
   );
 }
 function checkedAttemptInner(
@@ -2191,6 +2206,7 @@ function checkedAttemptInner(
   source: CatalogJsonObject,
   context: ManagedMcpInvocationContext,
   connection: JiraManagedConnection,
+  mode: "check" | "templates",
   trace?: JiraTraceRequest,
 ): Promise<JiraMutationAttempt> {
   if (!jiraOperationInReleaseScope(operation)) return Promise.resolve(OUT_OF_RELEASE_SCOPE);
@@ -2208,7 +2224,7 @@ function checkedAttemptInner(
     operation,
     structuredClone(source),
     requestFor(connection, context),
-    { templates: connection.issueTemplates, check: true },
+    { templates: connection.issueTemplates, mode },
     trace,
   );
 }
@@ -2221,7 +2237,7 @@ export async function checkJiraManagedMutationTemplates(
   // Template rules only: no Epic Link target check runs here (it needs the invocation's agile
   // request, which this entry does not install). A draft item's Epic Link is judged by
   // `jiraDraftFieldRefusals`, which knows which relations are only stand-ins for other items.
-  const attempt = await checkedAttemptInner(operation, source, context, connection);
+  const attempt = await checkedAttemptInner(operation, source, context, connection, "templates");
   if (attempt.ok) return { ok: true };
   // A Jira that cannot be read is told apart from a pass, so a caller can stop reading it.
   if (attempt.violations === undefined)
