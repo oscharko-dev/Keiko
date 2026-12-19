@@ -530,6 +530,11 @@ export function resolveJiraDraftItem(
 function labelsWritable(metadata: readonly JiraFieldMetadata[]): boolean {
   return metadata.some((field) => field.id === "labels" && field.operations.includes("set"));
 }
+/** The versioned digest is sufficient by itself when the field has only one slot. */
+function primaryMarker(item: JiraDraftItem): string {
+  return item.identity.replace(JIRA_DRAFT_IDENTITY_PREFIX, DESCRIPTION_IDENTITY_PREFIX);
+}
+
 /** The item's fields with its identity label added, when the create screen offers labels. */
 export function withJiraDraftIdentity(
   fields: Readonly<Record<string, unknown>>,
@@ -541,15 +546,18 @@ export function withJiraDraftIdentity(
   // issue without the labels the caller asked for.
   if (fields.labels !== undefined && !Array.isArray(fields.labels)) return fields;
   const labels = (fields.labels ?? []) as readonly unknown[];
-  const primary = labels.includes(item.identity) ? labels : [...labels, item.identity];
-  const marker = item.identity.replace(JIRA_DRAFT_IDENTITY_PREFIX, DESCRIPTION_IDENTITY_PREFIX);
-  const optional = item.previousIdentity === undefined ? [marker] : [item.previousIdentity, marker];
-  const extra = optional.filter((label) => !primary.includes(label));
-  // A compatibility alias is only safe with its generation marker. The searchable
-  // primary always goes through normal field validation, even on a full screen.
-  const combined =
-    primary.length + extra.length <= JIRA_METADATA_MAX_VALUES ? [...primary, ...extra] : primary;
-  return { ...fields, labels: combined };
+  const marker = primaryMarker(item);
+  const compatibility =
+    item.previousIdentity === undefined ? [item.identity] : [item.identity, item.previousIdentity];
+  const required = labels.includes(marker) ? [] : [marker];
+  const extra = compatibility.filter((label) => !labels.includes(label));
+  // Keep the versioned identity even when no compatibility aliases fit. Field
+  // validation still decides whether all user, trace and required labels fit.
+  const available = JIRA_METADATA_MAX_VALUES - labels.length - required.length;
+  return {
+    ...fields,
+    labels: [...labels, ...(extra.length <= available ? extra : []), ...required],
+  };
 }
 
 const JQL_BACKSLASH = String.raw`\\`;
@@ -559,6 +567,8 @@ function jqlString(value: string): string {
 }
 function identityQuery(item: JiraDraftItem, label: string | undefined): string {
   const scope = `project = ${item.projectId} AND issuetype = ${item.issueTypeId}`;
+  if (label === item.identity)
+    return `${scope} AND (labels = ${jqlString(label)} OR labels = ${jqlString(primaryMarker(item))})`;
   if (label !== undefined) return `${scope} AND labels = ${jqlString(label)}`;
   // Without a labels field the exact summary is the identity; Jira's text match is only a filter.
   const phrase = '"' + normalizedSummary(item.fields) + '"';
@@ -830,7 +840,7 @@ async function labelledCandidates(
   return { ok: true, candidates: [...primary.candidates, ...additional] };
 }
 
-/** Only the old writer left a single draft label without a generation marker. */
+/** Unversioned digests need a scope check before they can identify historical work. */
 function legacyLabels(fields: Readonly<Record<string, unknown>>): string[] {
   const labels = asArray(fields.labels) ?? [];
   if (
@@ -907,6 +917,14 @@ function storedLink(value: unknown): unknown {
     issueKey: issueKeyOf(link.outwardIssue ?? link.inwardIssue),
   };
 }
+function matchesScopeDigest(labels: readonly string[], signature: string): boolean {
+  const limit = JIRA_DRAFT_SEARCH_PAGES_MAX * JIRA_DRAFT_SEARCH_PAGE_SIZE;
+  for (let index = 0; index < limit; index++) {
+    if (labels.includes(identityLabel(signature, index))) return true;
+  }
+  return false;
+}
+
 function otherLinkScope(
   candidate: Candidate,
   item: JiraDraftItem,
@@ -916,14 +934,18 @@ function otherLinkScope(
   if (raw === undefined || raw.length > JIRA_ISSUE_LINKS_MAX) return false;
   const links = parseJiraIssueLinks(raw.map(storedLink));
   if (links?.length !== raw.length) return false;
-  const signature = identitySignature({ ...item, links }, relations, "");
+  const stored = { ...item, links };
+  const signature = identitySignature(stored, relations, "");
   if (signature === identitySignature(item, relations, "")) return false;
   const labels = legacyLabels(candidate.fields);
-  const limit = JIRA_DRAFT_SEARCH_PAGES_MAX * JIRA_DRAFT_SEARCH_PAGE_SIZE;
-  for (let index = 0; index < limit; index++) {
-    if (labels.includes(identityLabel(signature, index))) return true;
-  }
-  return false;
+  if (matchesScopeDigest(labels, signature)) return true;
+  // A bare digest can also include the description. Verify it only against
+  // the exact submitted text, with the same resolved parent and stored links.
+  const description = draftDescription(item);
+  return (
+    description !== "" &&
+    matchesScopeDigest(labels, identitySignature(stored, relations, description))
+  );
 }
 
 function legacySelection(

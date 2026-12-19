@@ -146,7 +146,7 @@ describe("bulk reuses the actual individual create admission owner", () => {
     for (const entry of values)
       expect(asRecord(asRecord(entry)?.fields)?.labels).toEqual([
         ...labels,
-        expect.stringMatching(/^keiko-draft-[0-9a-f]{20}$/u),
+        expect.stringMatching(/^keiko-draft-v2-[0-9a-f]{20}$/u),
       ]);
   });
 

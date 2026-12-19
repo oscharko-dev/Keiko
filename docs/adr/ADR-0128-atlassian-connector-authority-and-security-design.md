@@ -1757,10 +1757,11 @@ deterministic identity label
 scope — its parent field and target, and its links, each resolved to the existing issue's key or to
 the target draft item's own identity, never to the draft-local `ref`; items identical in all of that
 are told apart by their order of occurrence — so two same-summary tasks under different parents are
-two issues). User and trace labels and the searchable primary identity take priority within
-the field limit. When space permits, the writer also records the earlier description-free
-label and a `keiko-draft-v2-<20 hex>` marker identifying the current digest. The writer
-omits the optional pair together if there is insufficient space. Retry checks the earlier
+two issues). Each labelled create carries the current digest in a searchable
+`keiko-draft-v2-<20 hex>` marker, even with one slot left after user and trace labels.
+When space permits, the writer also records the unversioned digest and the earlier
+description-free label. The primary query searches both forms of the current digest in
+the same project and issue type. Retry checks the earlier
 labels for separate, partial and reordered approvals. The paged summary search finds
 older labels independently of the current selection. The connector verifies their original
 positions within the search window. An exact label takes precedence over a compacted

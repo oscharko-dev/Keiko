@@ -257,6 +257,45 @@ describe("executeJiraChatDraft (#4178)", () => {
     },
   );
 
+  it.each([true, false])(
+    "retains distinct approvals and replay at label capacity (linked first %s)",
+    async (linkedFirst) => {
+      const jira = syntheticJira();
+      const labels = Array.from({ length: 99 }, (_, i) => "user-" + String(i));
+      const fields = { summary: "Capacity", description: "Unchanged description", labels };
+      const plain: CatalogJsonObject = {
+        ref: "plain",
+        projectId: "10000",
+        issueTypeId: "10001",
+        fields,
+      };
+      const linked: CatalogJsonObject = {
+        ...plain,
+        ref: "linked",
+        links: [{ type: "Blocks", direction: "outward", issueKey: "SYN-7" }],
+      };
+      const approvals = linkedFirst ? [linked, plain] : [plain, linked];
+      for (const [index, entry] of approvals.entries()) {
+        const result = await executeJiraChatDraft(execution(jira, { items: [entry] }));
+        expect(result.data, "Approval " + String(index + 1)).toMatchObject({
+          outcome: "succeeded",
+          createdCount: 1,
+        });
+      }
+      for (const [index, entry] of approvals.entries()) {
+        const retry = await executeJiraChatDraft(execution(jira, { items: [entry] }));
+        expect(itemsOf(retry)).toMatchObject([
+          { state: "existing", issueKey: "SYN-" + String(index + 1) },
+        ]);
+        expect(jira.issues[index]?.fields.labels).toEqual([
+          ...labels,
+          expect.stringMatching(/^keiko-draft-v2-[0-9a-f]{20}$/u),
+        ]);
+      }
+      expect(jira.posts()).toHaveLength(2);
+    },
+  );
+
   it("keeps same-title parents distinct across Chats and a reordered retry", async () => {
     const jira = syntheticJira();
     const red = tree("red", "Topic red");

@@ -323,13 +323,15 @@ function syntheticJira(options: {
     if (url.pathname.endsWith("/search")) {
       const jql = url.searchParams.get("jql") ?? "";
       queries.push(jql);
-      const label = /labels = "([^"]+)"/u.exec(jql)?.[1];
+      const labels = Array.from(jql.matchAll(/labels = "([^"]+)"/gu), (match) => match[1]);
       // Jira's text match: the phrase occurs in the summary, so near matches are candidates too.
       const phrase = /summary ~ "\\"(.*)\\""/u.exec(jql)?.[1] ?? "";
       const found = issues.filter((issue) =>
-        label === undefined
+        labels.length === 0
           ? String(issue.fields.summary).includes(phrase)
-          : (issue.fields.labels as readonly string[] | undefined)?.includes(label) === true,
+          : labels.some(
+              (label) => Array.isArray(issue.fields.labels) && issue.fields.labels.includes(label),
+            ),
       );
       // Jira pages its results and states the size of the whole candidate set.
       const startAt = Number(url.searchParams.get("startAt") ?? "0");
@@ -445,7 +447,7 @@ describe("executeJiraDraftItem", () => {
     });
     expect(writes()).toBe(1);
     expect(jira.queries.slice(-2)).toEqual([
-      `project = 10000 AND issuetype = 10001 AND labels = "${identity}"`,
+      `project = 10000 AND issuetype = 10001 AND (labels = "${identity}" OR labels = "${identity.replace("keiko-draft-", "keiko-draft-v2-")}")`,
       'project = 10000 AND issuetype = 10001 AND summary ~ "\\"Item epic\\""',
     ]);
   });
@@ -715,29 +717,33 @@ describe("a draft item's identity binds its relation scope", () => {
     expect(writes(jira)).toBe(0);
   });
 
-  it("separates a legacy linked issue from an unrelated unlinked approval", async () => {
-    const linked = draft([
-      item("a", { links: [{ type: "Blocks", direction: "outward", issueKey: "SYN-7" }] }),
-    ]);
-    const existing = [
-      {
-        key: "SYN-1",
-        id: "10001",
-        fields: {
-          summary: "Item a",
-          description: null,
-          labels: [linked.items[0]?.identity],
-          issuelinks: [{ type: { name: "Blocks" }, outwardIssue: { key: "SYN-7" } }],
+  it.each(["", "Original description"])(
+    "separates a linked issue carrying one bare digest (%j) from unlinked work",
+    async (description) => {
+      const fields = { summary: "Item a", ...(description === "" ? {} : { description }) };
+      const linked = draft([
+        item("a", { fields, links: [{ type: "Blocks", direction: "outward", issueKey: "SYN-7" }] }),
+      ]);
+      const existing = [
+        {
+          key: "SYN-1",
+          id: "10001",
+          fields: {
+            ...fields,
+            description: description || null,
+            labels: [linked.items[0]?.identity],
+            issuelinks: [{ type: { name: "Blocks" }, outwardIssue: { key: "SYN-7" } }],
+          },
         },
-      },
-    ];
-    const jira = syntheticJira({ labels: true, existing });
-    expect(await runItem(jira, draft([item("a")]), 0)).toMatchObject({
-      ok: true,
-      receipt: { issueKey: "SYN-2" },
-    });
-    expect(writes(jira)).toBe(1);
-  });
+      ];
+      const jira = syntheticJira({ labels: true, description: true, existing });
+      expect(await runItem(jira, draft([item("a", { fields })]), 0)).toMatchObject({
+        ok: true,
+        receipt: { issueKey: "SYN-2" },
+      });
+      expect(writes(jira)).toBe(1);
+    },
+  );
 
   it.each(
     [
@@ -793,7 +799,11 @@ describe("a draft item's identity binds its relation scope", () => {
           ok: true,
           receipt: { issueKey: "SYN-1" },
         });
-      expect(jira.issues[0]?.fields.labels).toEqual([...labels, "req", parsed.items[0]?.identity]);
+      expect(jira.issues[0]?.fields.labels).toEqual([
+        ...labels,
+        "req",
+        parsed.items[0]?.identity.replace("keiko-draft-", "keiko-draft-v2-"),
+      ]);
       expect(writes(jira)).toBe(1);
     },
   );

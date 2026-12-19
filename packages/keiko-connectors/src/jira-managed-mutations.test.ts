@@ -1775,7 +1775,9 @@ it("refuses a create a Keiko draft already made, naming the existing key (S19 of
     },
   });
   expect(f.searches()).toEqual([
-    expect.stringMatching(/^project = 10000 AND issuetype = 10001 AND labels = "keiko-draft-/u),
+    expect.stringMatching(
+      /^project = 10000 AND issuetype = 10001 AND \(labels = "keiko-draft-([0-9a-f]{20})" OR labels = "keiko-draft-v2-\1"\)$/u,
+    ),
   ]);
   expect(f.http.mock.calls.some(([request]) => request.method === "POST")).toBe(false);
 });
@@ -1860,8 +1862,9 @@ it("keeps all 99 supplied labels and the searchable identity", async () => {
   expect(await f.run({ ...TWIN_CREATE, fields: { ...TWIN_CREATE.fields, labels } })).toMatchObject({
     ok: true,
   });
-  const identity = /labels = "([^"]+)"/u.exec(f.searches()[0] ?? "")?.[1];
-  expect(f.created().labels).toEqual([...labels, identity]);
+  const marker = /labels = "(keiko-draft-v2-[0-9a-f]{20})"/u.exec(f.searches()[0] ?? "")?.[1];
+  expect(marker).toBeDefined();
+  expect(f.created().labels).toEqual([...labels, marker]);
 });
 
 it.each([false, true])(

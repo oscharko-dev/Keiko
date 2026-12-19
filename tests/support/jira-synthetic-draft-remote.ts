@@ -112,11 +112,13 @@ function projectBody(issueTypes: SyntheticJira["issueTypes"]): Record<string, un
   };
 }
 function matchesQuery(issue: StoredIssue, jql: string): boolean {
-  const label = /labels = "([^"]+)"/u.exec(jql)?.[1];
+  const labels = Array.from(jql.matchAll(/labels = "([^"]+)"/gu), (match) => match[1]);
   const phrase = /summary ~ "\\"(.*)\\""/u.exec(jql)?.[1];
-  return label === undefined
+  return labels.length === 0
     ? phrase !== undefined && String(issue.fields.summary).includes(phrase)
-    : (issue.fields.labels as readonly string[] | undefined)?.includes(label) === true;
+    : labels.some(
+        (label) => Array.isArray(issue.fields.labels) && issue.fields.labels.includes(label),
+      );
 }
 
 function searchPage(url: URL, issues: readonly StoredIssue[]): Response {
