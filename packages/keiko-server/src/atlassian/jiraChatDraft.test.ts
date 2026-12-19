@@ -238,6 +238,12 @@ describe("executeJiraChatDraft (#4178)", () => {
         createdCount: 4,
       });
       retainEarlierLabels(jira, items);
+      const partial = await executeJiraChatDraft(execution(jira, { items: blue }));
+      expect(itemsOf(partial)).toEqual([
+        expect.objectContaining({ ref: "blue", state: "existing", issueKey: "SYN-3" }),
+        expect.objectContaining({ ref: "childblue", state: "existing", issueKey: "SYN-4" }),
+      ]);
+      expect(jira.posts()).toHaveLength(4);
       const retry = await executeJiraChatDraft(execution(jira, { items: [...blue, ...red] }));
       expect(itemsOf(retry)).toEqual(
         expect.arrayContaining([

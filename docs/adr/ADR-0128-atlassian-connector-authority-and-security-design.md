@@ -1760,7 +1760,10 @@ are told apart by their order of occurrence — so two same-summary tasks under 
 two issues). Creates also retain the previous label computed without the description, including
 the earlier identities of related items. Every new labelled issue carries a
 `keiko-draft-v2-<20 hex>` marker identifying the current digest. Retry checks the earlier
-labels for separate and reordered approvals. A different marked identity or a confirmed
+labels for separate, partial and reordered approvals. The paged summary search finds
+older labels independently of the current selection. The connector verifies their original
+positions within the search window using the labels of resolved relations, counting only
+identical work when matching repeated items. A different marked identity or a confirmed
 difference in the legacy description or resolved parent identifies other work. An explicit
 null description is blank. Missing evidence cannot establish a difference. Reuse requires
 one issue key and numeric ID across the results. Reusing any match requires the same summary, description and resolved

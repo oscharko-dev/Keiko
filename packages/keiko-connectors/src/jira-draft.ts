@@ -49,8 +49,8 @@ export interface JiraDraftItem extends ParsedJiraDraftItem {
   readonly identity: string;
   /** A pre-description label can be reused only after checking the stored work. */
   readonly previousIdentity?: string;
-  /** Earlier labels when same-title work was approved separately or in a different order. */
-  readonly earlierLabels?: readonly string[];
+  /** Occurrence among identical items, independent of other descriptions. */
+  readonly occurrence?: number;
   /**
    * Another item of the same draft has the same project, issue type, summary and parent. Without a
    * labels field those are all Jira can be searched for, so the two cannot be told apart.
@@ -421,86 +421,35 @@ function nextOccurrence(occurrences: Map<string, number>, group: string): number
 function identityMap(
   ordered: readonly ParsedJiraDraftItem[],
   describe: (item: ParsedJiraDraftItem) => string,
-  groupByWork?: ReadonlyMap<string, string>,
+  positions?: Map<string, number>,
 ): ReadonlyMap<string, string> {
   const identities = new Map<string, string>();
   const occurrences = new Map<string, number>();
   for (const item of ordered) {
     const signature = identitySignature(item, identities, describe(item));
-    const group =
-      groupByWork === undefined
-        ? signature
-        : identitySignature(item, groupByWork, draftDescription(item));
-    identities.set(item.ref, identityLabel(signature, nextOccurrence(occurrences, group)));
+    const occurrence = nextOccurrence(occurrences, signature);
+    positions?.set(item.ref, occurrence);
+    identities.set(item.ref, identityLabel(signature, occurrence));
   }
   return identities;
 }
 
-/** A child's old label embeds its parent's old label. Propagate each possible
- * parent position down the tree even when the child titles themselves are unique. */
-function includeEarlierParents(
-  ordered: readonly ParsedJiraDraftItem[],
-  groups: Map<string, Set<string>>,
-  separate: ReadonlyMap<string, string>,
-  identities: ReadonlyMap<string, string>,
-): void {
-  const occurrences = new Map<string, number>();
-  for (const item of ordered) {
-    const parent = item.parent?.ref;
-    if (parent === undefined) continue;
-    const siblings = groups.get(separate.get(parent) ?? "");
-    const labels = groups.get(separate.get(item.ref) ?? "");
-    if (siblings === undefined || labels === undefined) throw new Error("Missing draft identity");
-    const work = identitySignature(item, identities, draftDescription(item));
-    const occurrence = nextOccurrence(occurrences, work);
-    for (const label of siblings) {
-      const earlier = new Map(separate).set(parent, label);
-      labels.add(identityLabel(identitySignature(item, earlier, ""), occurrence));
-    }
-  }
-}
-
-/** An older approval may have used any order for differently described siblings.
- * Group their old labels by the identity each had when approved separately. The
- * occurrence of truly identical work remains part of that identity. */
-function earlierLabels(
-  ordered: readonly ParsedJiraDraftItem[],
-  previous: ReadonlyMap<string, string>,
-  separate: ReadonlyMap<string, string>,
-  identities: ReadonlyMap<string, string>,
-): ReadonlyMap<string, ReadonlySet<string>> {
-  const groups = new Map<string, Set<string>>();
-  for (const { ref } of ordered) {
-    const group = separate.get(ref);
-    const label = previous.get(ref);
-    if (group === undefined || label === undefined) throw new Error("Missing draft identity");
-    const labels = groups.get(group) ?? new Set([group]);
-    labels.add(label);
-    groups.set(group, labels);
-  }
-  includeEarlierParents(ordered, groups, separate, identities);
-  return groups;
-}
-
 /** Only identical work depends on occurrence. Keep earlier labels readable across upgrades. */
 function withIdentities(ordered: readonly ParsedJiraDraftItem[]): readonly JiraDraftItem[] {
-  const identities = identityMap(ordered, draftDescription);
+  const positions = new Map<string, number>();
+  const identities = identityMap(ordered, draftDescription, positions);
   const previous = identityMap(ordered, () => "");
-  const separate = identityMap(ordered, () => "", identities);
-  const groups = earlierLabels(ordered, previous, separate, identities);
   const identified = ordered.map((item) => {
     const identity = identities.get(item.ref);
     const previousIdentity = previous.get(item.ref);
     if (identity === undefined || previousIdentity === undefined)
       throw new Error("Missing draft identity");
-    const others = [...(groups.get(separate.get(item.ref) ?? "") ?? [])].filter(
-      (label) => label !== identity && label !== previousIdentity,
-    );
+    const occurrence = positions.get(item.ref) ?? 0;
     return {
       ...item,
       identity,
       ...(previousIdentity === identity ? {} : { previousIdentity }),
-      ...(others.length === 0 ? {} : { earlierLabels: others }),
+      ...(occurrence === 0 ? {} : { occurrence }),
     };
   });
   const searchable = identified.map((item) => unlabelledSignature(item, identities));
@@ -606,9 +555,10 @@ function searchCandidates(
   request: JiraMutationRequest,
   item: JiraDraftItem,
   label: string | undefined,
+  includeLabels = false,
 ): Promise<Candidates> {
   const fields = ["summary", "description"];
-  if (label !== undefined) fields.push("labels");
+  if (label !== undefined || includeLabels) fields.push("labels");
   if (item.parent !== undefined) fields.push(item.parent.fieldId);
   return collectCandidates(
     request,
@@ -849,21 +799,135 @@ async function labelledCandidates(
   return labelledCandidates(request, item, rest, [...collected, ...additional]);
 }
 
+/** Only the old writer left a single draft label without a generation marker. */
+function legacyLabels(fields: Readonly<Record<string, unknown>>): string[] {
+  const labels = asArray(fields.labels) ?? [];
+  if (
+    labels.some(
+      (label) => typeof label === "string" && label.startsWith(DESCRIPTION_IDENTITY_PREFIX),
+    )
+  )
+    return [];
+  return labels.filter(
+    (label): label is string =>
+      typeof label === "string" && /^keiko-draft-[0-9a-f]{20}$/u.test(label),
+  );
+}
+
+/** The previous writer identified relations through the linked item's original label.
+ * Read it from the resolved issue, independent of the current selection or order. */
+async function legacyRelations(
+  request: JiraMutationRequest,
+  refs: readonly string[],
+  keys: ReadonlyMap<string, string>,
+  identities = new Map<string, string>(),
+): Promise<ReadonlyMap<string, string> | undefined> {
+  const [ref, ...rest] = refs;
+  if (ref === undefined) return identities;
+  const key = keys.get(ref);
+  if (!isSafeAtlassianIdentifier(key)) return undefined;
+  const response = await request(`issue/${encodeURIComponent(key)}?fields=labels`, "GET");
+  if (!response.ok || response.body?.key !== key) return undefined;
+  const labels = legacyLabels(asRecord(response.body.fields) ?? {});
+  if (labels.length !== 1 || labels[0] === undefined) return undefined;
+  return legacyRelations(request, rest, keys, identities.set(ref, labels[0]));
+}
+
+/** Number only historical positions occupied by this exact work. An earlier
+ * differently described sibling must not shift a retry of two identical items. */
+function legacyOccurrence(
+  item: JiraDraftItem,
+  eligible: readonly Candidate[],
+  relations: ReadonlyMap<string, string>,
+): readonly Candidate[] {
+  const positions = new Map<string, Candidate[]>();
+  for (const candidate of eligible) {
+    for (const label of legacyLabels(candidate.fields)) {
+      const group = positions.get(label) ?? [];
+      group.push(candidate);
+      positions.set(label, group);
+    }
+  }
+  const signature = identitySignature(item, relations, "");
+  const limit = JIRA_DRAFT_SEARCH_PAGES_MAX * JIRA_DRAFT_SEARCH_PAGE_SIZE;
+  let rank = 0;
+  for (let index = 0; index < limit; index++) {
+    const group = positions.get(identityLabel(signature, index));
+    if (group === undefined) continue;
+    if (rank === (item.occurrence ?? 0)) return group;
+    rank++;
+  }
+  return [];
+}
+
+/** A subset can omit items that gave an earlier approval its position. Search
+ * by scope and verify the historical signature even on a current hit, so a
+ * second key from a different generation remains an explicit conflict. */
+async function recoverLegacySelection(
+  request: JiraMutationRequest,
+  item: JiraDraftItem,
+  parentKey: string | undefined,
+  keys: ReadonlyMap<string, string>,
+  direct: readonly Candidate[],
+): Promise<JiraDraftReconciliation> {
+  const current = direct.filter(({ fields }) => {
+    const labels = legacyLabels(fields);
+    return labels.length === 0 || (draftDescription(item) !== "" && labels.includes(item.identity));
+  });
+  const found = await searchCandidates(request, item, undefined, true);
+  if (!found.ok) return { kind: "refused", attempt: found.attempt };
+  const additional = found.candidates.filter(
+    (issue) => !direct.some(({ key, id }) => key === issue.key && id === issue.id),
+  );
+  const eligible = [...direct, ...additional].filter(
+    (candidate) =>
+      !current.includes(candidate) &&
+      legacyLabels(candidate.fields).length > 0 &&
+      normalizedSummary(candidate.fields) === normalizedSummary(item.fields) &&
+      !differentLegacyWork(candidate, item, parentKey),
+  );
+  if (eligible.length === 0) return reconcileCandidates(current, item, parentKey, true);
+  const relations = await legacyRelations(request, jiraDraftDependencies(item), keys);
+  if (relations === undefined || eligible.some(({ fields }) => legacyLabels(fields).length > 1))
+    return { kind: "refused", attempt: { ok: false, reason: "conflict" } };
+  const assigned = new Set(keys.values());
+  const ranked = legacyOccurrence(item, eligible, relations);
+  // Deselecting an earlier identical item can leave a gap in the historical
+  // positions. Its exact label remains evidence unless a prior ref used it.
+  const exact = eligible.filter((issue) => direct.includes(issue));
+  const selected = ranked.length > 0 ? ranked : exact;
+  const available = (issue: Candidate): boolean => !assigned.has(issue.key);
+  const matches = selected.filter(available);
+  // A gap or a position beyond the search window cannot establish absence.
+  if (matches.length === 0 && eligible.some(available))
+    return { kind: "refused", attempt: { ok: false, reason: "conflict" } };
+  return reconcileCandidates([...current, ...matches], item, parentKey, true);
+}
+
 /** Find exactly one matching issue before a draft, single or bulk create or recovery. */
 export async function reconcileJiraDraftItem(
   request: JiraMutationRequest,
   item: JiraDraftItem,
   metadata: readonly JiraFieldMetadata[],
   parentKey: string | undefined,
+  keys: ReadonlyMap<string, string> = new Map(),
 ): Promise<JiraDraftReconciliation> {
   if (!labelsWritable(metadata)) return searchBySummary(request, item, parentKey);
-  const labels = [item.identity, item.previousIdentity, ...(item.earlierLabels ?? [])].filter(
+  const labels = [item.identity, item.previousIdentity].filter(
     (value): value is string => value !== undefined,
   );
   const found = await labelledCandidates(request, item, labels);
   if (!found.ok) return { kind: "refused", attempt: found.attempt };
   const matches = found.candidates.filter((issue) => !distinctWork(issue, item, parentKey));
-  return reconcileCandidates(matches, item, parentKey, true);
+  if (
+    matches.some(
+      ({ fields }) =>
+        !Array.isArray(fields.labels) ||
+        normalizedSummary(fields) !== normalizedSummary(item.fields),
+    )
+  )
+    return reconcileCandidates(matches, item, parentKey, true);
+  return recoverLegacySelection(request, item, parentKey, keys, matches);
 }
 
 async function searchBySummary(

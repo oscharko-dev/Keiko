@@ -1477,6 +1477,7 @@ async function executeJiraDraftItemInner(
     item,
     metadata.fields,
     jiraDraftParentKey(item, keys),
+    keys,
   );
   if (found.kind === "existing") return existingItemWithLinks(request, found.attempt, links);
   if (found.kind !== "absent") return found.attempt;
@@ -1683,6 +1684,7 @@ export async function findJiraDraftItem(
     item,
     metadata.fields,
     jiraDraftParentKey(item, keys),
+    keys,
   );
   return found.kind === "absent" ? { ok: false, reason: "not-found" } : found.attempt;
 }
