@@ -9,7 +9,8 @@ import type {
   KnowledgeSourceId,
   LargeDocumentResourcePolicy,
 } from "@oscharko-dev/keiko-contracts";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { StatementSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createCapsule } from "../capsule-lifecycle.js";
 import { addSourceToCapsule } from "../source-lifecycle.js";
@@ -24,6 +25,7 @@ import type { OpenAIEmbeddingAdapter } from "@oscharko-dev/keiko-model-gateway";
 import { countVectorsForDocument } from "./vector-persist.js";
 import { selectExtractionCheckpoint } from "./checkpoint-persist.js";
 import { deterministicVector, happyAdapter } from "./_support.js";
+import { embedDocumentChunksBounded, type BoundedEmbedDeps } from "./bounded-indexing.js";
 import type { IndexingEvent, IndexingOptions } from "./types.js";
 
 const ROOT = "/srv/bounded";
@@ -106,7 +108,117 @@ function tableCount(table: "document_text_windows" | "extraction_checkpoints"): 
   return row.n;
 }
 
+async function seedBoundedEmbedding(): Promise<{
+  readonly vectorCount: number;
+  readonly first: string;
+}> {
+  await drain(runIndexingJob(options(syntheticDoc(6, 12))));
+  const db = store._internal.db;
+  const vectorCount = countVectorsForDocument(db, capsuleId, documentId);
+  expect(vectorCount).toBeGreaterThan(2);
+  // Model the database left by an interrupted pass. Equal ordinals also exercise the keyset's tie break.
+  db.prepare("UPDATE chunks SET order_index = 0 WHERE document_id = ?").run(String(documentId));
+  const first = db
+    .prepare("SELECT id FROM vectors WHERE document_id = ? ORDER BY chunk_id LIMIT 1")
+    .get(String(documentId)) as { readonly id: string } | undefined;
+  if (first === undefined) throw new Error("Expected a persisted seed vector");
+  db.prepare("DELETE FROM vectors WHERE document_id = ? AND id != ?").run(
+    String(documentId),
+    first.id,
+  );
+  return { vectorCount, first: first.id };
+}
+
+function resumeBoundedEmbedding(
+  onBatch: NonNullable<BoundedEmbedDeps["onBatch"]>,
+): ReturnType<typeof embedDocumentChunksBounded> {
+  return embedDocumentChunksBounded({
+    store,
+    capsuleId,
+    documentId,
+    batchSize: 1,
+    concurrency: 1,
+    adapter: happyAdapter(),
+    identity: DEFAULT_EMBEDDING,
+    now: () => 1,
+    idSource: () => "test-vector-storage",
+    onBatch,
+  });
+}
+
 describe("bounded large-document indexing", () => {
+  it("seeks into the remaining chunks and counts the stored vectors only at the run boundaries", async () => {
+    const { vectorCount } = await seedBoundedEmbedding();
+    const db = store._internal.db;
+    const prepare = vi.spyOn(db, "prepare");
+    const reads = vi.spyOn(StatementSync.prototype, "get");
+    const onBatch = vi.fn<NonNullable<BoundedEmbedDeps["onBatch"]>>();
+    try {
+      const result = await resumeBoundedEmbedding(onBatch);
+      expect(result.errors).toEqual([]);
+      expect(result.embeddedCursor).toBe(vectorCount);
+      expect(onBatch).toHaveBeenCalledTimes(vectorCount - 1);
+      expect(onBatch.mock.calls.map(([cursor]) => cursor)).toEqual(
+        Array.from({ length: vectorCount - 1 }, (_, index) => index + 2),
+      );
+      const queries = prepare.mock.calls.map(([sql]) => sql);
+      const countReads = reads.mock.contexts.filter(
+        (statement) =>
+          statement instanceof StatementSync &&
+          statement.sourceSQL.includes("COUNT(*) AS n FROM vectors"),
+      );
+      expect(countReads).toHaveLength(2);
+      const batchQueries = queries.filter((sql) => sql.includes("v.id IS NULL"));
+      const seeks = batchQueries.filter((sql) => sql.includes(":afterOrder"));
+      expect(seeks).toHaveLength(vectorCount - 1);
+      const [seek] = seeks;
+      if (seek === undefined) throw new Error("Expected a keyset batch query");
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${seek}`).all({
+        c: String(capsuleId),
+        d: String(documentId),
+        afterOrder: 0,
+        afterId: "",
+        limit: 1,
+      });
+      expect(plan.map(({ detail }) => detail)).toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(/idx_chunks_capsule_document_order.*order_index>\?/u),
+        ]),
+      );
+    } finally {
+      reads.mockRestore();
+      prepare.mockRestore();
+    }
+  });
+
+  it("repairs a vector lost behind the current position before completing", async () => {
+    const { vectorCount, first } = await seedBoundedEmbedding();
+    const deleteVector = store._internal.db.prepare("DELETE FROM vectors WHERE id = ?");
+    const progress: number[] = [];
+    const result = await resumeBoundedEmbedding((cursor): void => {
+      if (progress.length === 0) deleteVector.run(first);
+      progress.push(cursor);
+    });
+
+    expect(result.errors).toEqual([]);
+    expect(result.embeddedCursor).toBe(vectorCount);
+    expect(result.vectorCount).toBe(vectorCount);
+    expect(progress.at(-1)).toBe(vectorCount);
+  });
+
+  it("reports a persistence failure when the document keeps losing vectors during repair", async () => {
+    const { vectorCount, first } = await seedBoundedEmbedding();
+    const deleteVector = store._internal.db.prepare("DELETE FROM vectors WHERE id = ?");
+    const result = await resumeBoundedEmbedding((): void => {
+      deleteVector.run(first);
+    });
+
+    expect(result.errors).toEqual([
+      { code: "PERSISTENCE_FAILED", message: "document vectors changed during indexing" },
+    ]);
+    expect(result.embeddedCursor).toBe(vectorCount - 1);
+  });
+
   it("extracts, chunks, embeds, and checkpoints a large document end-to-end", async () => {
     const content = syntheticDoc(6, 12);
     const events = await drain(runIndexingJob(options(content)));
