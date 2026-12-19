@@ -166,7 +166,7 @@ describe("EmbeddingMigrationPanel", () => {
 
     expect(await screen.findByText("Re-indexing: 4 of 9 passages")).toBeVisible();
     expect(screen.getByText("Left as is: answers again only after a re-index")).toBeVisible();
-    expect(screen.getByText(/keep answering with old-embed/)).toBeVisible();
+    expect(screen.getByText(/pods indexed with old-embed keep answering with it/)).toBeVisible();
     await userEvent.setup().click(screen.getByRole("button", { name: "Stop re-indexing" }));
     await waitFor(() => expect(cancelMock).toHaveBeenCalledTimes(1));
   });
@@ -320,6 +320,25 @@ describe("EmbeddingMigrationPanel", () => {
         { capsuleId: "cap-b", choice: "reindex" },
       ]),
     );
+  });
+
+  it("never shows a pod that keeps answering as unavailable while a repair runs", async () => {
+    fetchMock.mockResolvedValue({
+      ...NEEDED,
+      active: { modelId: TARGET },
+      needed: false,
+      running: true,
+      pods: [
+        { ...NEEDED.pods[0]!, choice: "leave", state: "pending" },
+        { ...NEEDED.pods[1]!, reindexRequired: true, choice: "reindex", state: "reindexing" },
+      ],
+    });
+    render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
+
+    const current = await screen.findByText(`Already on ${TARGET}: keeps answering`);
+    expect(current).toBeVisible();
+    expect(current.closest("li")).toHaveAttribute("data-tone", "neutral");
+    expect(screen.queryByText("Left as is: answers again only after a re-index")).toBeNull();
   });
 
   it("offers a retry when re-indexing a pod left behind failed", async () => {

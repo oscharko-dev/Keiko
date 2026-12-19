@@ -683,11 +683,11 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.large.phase.failed": "Failed",
   "localKnowledge.migration.title": "Embedding model change",
   "localKnowledge.migration.needed":
-    "The embedding model changed from {from} to {to}. Each Knowledge Pod needs a new index built with {to}. Until the change completes, every pod keeps answering with {from}.",
+    "The embedding model changed from {from} to {to}. Each Knowledge Pod needs a new index built with {to}. Until the change completes, pods indexed with {from} keep answering with it.",
   "localKnowledge.migration.neededUnconfigured":
     "Your Knowledge Pods were indexed with {from}, which is no longer configured, so they cannot answer. Each pod needs a new index built with {to}.",
   "localKnowledge.migration.failedSummary":
-    "Re-indexing with {to} failed for {failed} of {total} Knowledge Pods. The change completes once every pod is ready, deleted or left as it is. Until then, pods keep answering with {from}.",
+    "Re-indexing with {to} failed for {failed} of {total} Knowledge Pods. The change completes once every pod is ready, deleted or left as it is. Until then, pods indexed with {from} keep answering with it.",
   "localKnowledge.migration.failedSummaryUnconfigured":
     "Re-indexing with {to} failed for {failed} of {total} Knowledge Pods. The change completes once every pod is ready, deleted or left as it is.",
   "localKnowledge.migration.repair":
@@ -696,7 +696,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.retry": "Retry",
   "localKnowledge.migration.repairAction": "Re-index these pods",
   "localKnowledge.migration.running":
-    "Re-indexing Knowledge Pods with {to}. Until every chosen pod is ready, all pods keep answering with {from}. Then re-indexed pods answer with {to}, and pods left as they are stop answering until they are re-indexed.",
+    "Re-indexing Knowledge Pods with {to}. Until every chosen pod is ready, pods indexed with {from} keep answering with it. Then re-indexed pods answer with {to}, and pods left as they are stop answering until they are re-indexed.",
   "localKnowledge.migration.runningUnconfigured":
     "Re-indexing Knowledge Pods with {to}. Re-indexed pods answer again once every chosen pod is ready. Pods left as they are stay unavailable until they are re-indexed.",
   "localKnowledge.migration.runningRepair":
@@ -708,7 +708,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.stopFailed": "Re-indexing could not be stopped. Try again.",
   "localKnowledge.migration.confirm.title": "Change the embedding model?",
   "localKnowledge.migration.confirm.body":
-    "Your Knowledge Pods were indexed with {from}. Until the change completes, they keep answering with {from}. Then re-indexed pods answer with {to}, deleted pods are gone, and pods left as they are stop answering until they are re-indexed.",
+    "Until the change completes, pods indexed with {from} keep answering with it. Then re-indexed pods answer with {to}, deleted pods are gone, and pods left as they are stop answering until they are re-indexed.",
   "localKnowledge.migration.confirm.bodyUnconfigured":
     "Your Knowledge Pods were indexed with {from}, which is no longer configured, so they cannot answer now. Re-indexed pods answer with {to} once the change completes. Pods left as they are stay unavailable until they are re-indexed.",
   "localKnowledge.migration.confirm.counts":
@@ -743,6 +743,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.state.stopped": "Stopped",
   "localKnowledge.migration.state.failed": "Failed: {reason}",
   "localKnowledge.migration.state.left": "Left as is: answers again only after a re-index",
+  "localKnowledge.migration.state.current": "Already on {to}: keeps answering",
   "localKnowledge.migration.reason.incomplete": "not every passage could be re-indexed",
   "localKnowledge.migration.reason.changed":
     "the pod changed during re-indexing. Try again to include it",

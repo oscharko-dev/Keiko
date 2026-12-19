@@ -67,6 +67,7 @@ export {
   readEmbeddingMigrationTarget,
   reembedPodIntoShadow,
   reopenChangedPods,
+  isEmptyEmbeddingMigration,
   settleInterruptedEmbeddingMigration,
   startEmbeddingMigration,
   type CentralEmbeddingModelRef,

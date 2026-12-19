@@ -15,6 +15,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import {
   addSourceToCapsule,
+  deleteCapsule,
   getCapsule,
   openKnowledgeStore,
   resolveKnowledgeStorePath,
@@ -361,6 +362,50 @@ describe("central embedding-model migration routes (#4821)", () => {
     expect(proof).toMatchObject({ reason: "target-changed" });
   });
 
+  it("never deletes a pod when the central model moves while the start verifies the target", async () => {
+    const tmp = tempWorkspace();
+    const capsuleId = await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
+    // Both models stay configured; only the central choice moves back to the old one, and it moves
+    // while the start's model check is talking to the new model.
+    const deps: { -readonly [K in keyof UiHandlerDeps]: UiHandlerDeps[K] } = {
+      ...depsFor(tmp, NEW_MODEL),
+    };
+    const moveCentralBack = (modelId: string): void => {
+      if (modelId === NEW_MODEL) {
+        deps.config = { ...configWith(NEW_MODEL), retrieval: { embeddingModelId: OLD_MODEL } };
+      }
+    };
+    deps.localKnowledgeEmbeddingRequest = (request): Promise<OpenAIEmbeddingOutcome> => {
+      moveCentralBack(request.modelId);
+      return Promise.resolve({ ok: true, value: vectorFor(request.modelId) });
+    };
+    deps.localKnowledgeEmbeddingBatchRequest = (request): Promise<OpenAIEmbeddingBatchOutcome> => {
+      moveCentralBack(request.modelId);
+      return Promise.resolve({
+        ok: true,
+        value: request.inputs.map(() => vectorFor(request.modelId)),
+      });
+    };
+    const sink = capture();
+
+    const result = await handleStartEmbeddingMigration(
+      ctx(
+        "POST",
+        { targetModelId: NEW_MODEL, pods: [{ capsuleId, choice: "delete" }] },
+        "corr-migration-moved-in-preflight",
+      ),
+      deps,
+    );
+
+    expect(result.status).toBe(409);
+    expect(podModel(tmp, capsuleId)).toBe(OLD_MODEL);
+    const proof = expectActivityLogProof(
+      "embedding-migration.refused.line",
+      formatActivityLogProofLine(lineFor(sink, "embedding-migration.refused")),
+    );
+    expect(proof).toMatchObject({ reason: "target-changed" });
+  });
+
   it("refuses a start that leaves a pod undecided", async () => {
     const tmp = tempWorkspace();
     await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
@@ -556,6 +601,39 @@ describe("central embedding-model migration routes (#4821)", () => {
     await awaitEmbeddingMigrationRun(dbPathOf(tmp));
     expect(retried.status).toBe(202);
     expect(podModel(tmp, capsuleId)).toBe(NEW_MODEL);
+  });
+
+  // CodeRabbit on #4888: a change whose pods were all deleted and whose run was interrupted before
+  // its cutover kept its target, with no pod left to start and no run left to stop.
+  it("completes a change that has no pod left, with a logged cutover, once its run is gone", async () => {
+    const tmp = tempWorkspace();
+    const capsuleId = await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
+    const store = openKnowledgeStore({ dbPath: dbPathOf(tmp) });
+    try {
+      const identity = getCapsule(store, capsuleId as KnowledgeCapsuleId)?.embeddingModelIdentity;
+      if (identity === undefined) throw new Error("expected the pod");
+      startEmbeddingMigration(
+        store,
+        { ...identity, modelId: NEW_MODEL, vectorDimensions: DIMENSIONS[NEW_MODEL] ?? 0 },
+        [],
+      );
+      deleteCapsule(store, capsuleId as KnowledgeCapsuleId);
+    } finally {
+      store.close();
+    }
+    const sink = capture();
+
+    const status = statusOf(
+      await handleGetEmbeddingMigration(
+        ctx("GET", {}, "corr-migration-empty"),
+        depsFor(tmp, NEW_MODEL),
+      ),
+    );
+
+    expect(status).toMatchObject({ active: { modelId: NEW_MODEL }, needed: false, running: false });
+    const line = lineFor(sink, "embedding-migration.cut-over");
+    expect(line.correlationId).toBe("corr-migration-empty");
+    expect(line.extra).toMatchObject({ movedPodCount: 0, leftPodCount: 0 });
   });
 
   // Audit of #4821: a cancel that arrived while the start still checked the new model found no run

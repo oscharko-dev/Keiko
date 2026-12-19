@@ -30,6 +30,7 @@ import {
   adoptActiveCentralEmbedding,
   cancelEmbeddingMigration,
   cutOverEmbeddingMigration,
+  isEmptyEmbeddingMigration,
   settleInterruptedEmbeddingMigration,
   listEmbeddingMigrationPods,
   readActiveCentralEmbedding,
@@ -481,6 +482,24 @@ describe("central embedding-model migration (#4821)", () => {
       ]),
     );
     expect(settleInterruptedEmbeddingMigration(store)).toBe(0);
+  });
+
+  // CodeRabbit on #4888: a change whose pods were all deleted and whose run was interrupted before
+  // its cutover kept its target with nothing left to start or stop.
+  it("detects an interrupted change that has no pod left, which a cutover completes", async () => {
+    const store = await twoPodStore();
+    startEmbeddingMigration(store, TARGET, []);
+    deleteCapsule(store, POD_A);
+    deleteCapsule(store, POD_B);
+
+    expect(isEmptyEmbeddingMigration(store)).toBe(true);
+    expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true, movedPodCount: 0 });
+    expect(isEmptyEmbeddingMigration(store)).toBe(false);
+    expect(readEmbeddingMigrationTarget(store)).toBeUndefined();
+    expect(readActiveCentralEmbedding(store)).toEqual({
+      modelId: TARGET.modelId,
+      provider: TARGET.provider,
+    });
   });
 
   it("discards earlier shadow work when the target model changes again", async () => {

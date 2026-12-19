@@ -697,11 +697,11 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.large.phase.failed": "Fehlgeschlagen",
   "localKnowledge.migration.title": "Wechsel des Embedding-Modells",
   "localKnowledge.migration.needed":
-    "Das Embedding-Modell wurde von {from} auf {to} geändert. Jeder Knowledge Pod braucht einen neuen Index mit {to}. Bis der Wechsel abgeschlossen ist, antworten alle Pods weiter mit {from}.",
+    "Das Embedding-Modell wurde von {from} auf {to} geändert. Jeder Knowledge Pod braucht einen neuen Index mit {to}. Bis der Wechsel abgeschlossen ist, antworten Pods, die mit {from} indexiert sind, weiter mit diesem Modell.",
   "localKnowledge.migration.neededUnconfigured":
     "Deine Knowledge Pods wurden mit {from} indexiert. Dieses Modell ist nicht mehr konfiguriert, deshalb können sie nicht antworten. Jeder Pod braucht einen neuen Index mit {to}.",
   "localKnowledge.migration.failedSummary":
-    "Bei {failed} von {total} Knowledge Pods ist die Neu-Indexierung mit {to} fehlgeschlagen. Der Wechsel ist abgeschlossen, sobald jeder Pod fertig, gelöscht oder unverändert gelassen ist. Bis dahin antworten die Pods weiter mit {from}.",
+    "Bei {failed} von {total} Knowledge Pods ist die Neu-Indexierung mit {to} fehlgeschlagen. Der Wechsel ist abgeschlossen, sobald jeder Pod fertig, gelöscht oder unverändert gelassen ist. Bis dahin antworten Pods, die mit {from} indexiert sind, weiter mit diesem Modell.",
   "localKnowledge.migration.failedSummaryUnconfigured":
     "Bei {failed} von {total} Knowledge Pods ist die Neu-Indexierung mit {to} fehlgeschlagen. Der Wechsel ist abgeschlossen, sobald jeder Pod fertig, gelöscht oder unverändert gelassen ist.",
   "localKnowledge.migration.repair":
@@ -710,7 +710,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.retry": "Erneut versuchen",
   "localKnowledge.migration.repairAction": "Diese Pods neu indexieren",
   "localKnowledge.migration.running":
-    "Die Knowledge Pods werden mit {to} neu indexiert. Bis jeder gewählte Pod fertig ist, antworten alle Pods weiter mit {from}. Danach antworten neu indexierte Pods mit {to}, und unverändert gelassene Pods antworten erst nach einer Neu-Indexierung wieder.",
+    "Die Knowledge Pods werden mit {to} neu indexiert. Bis jeder gewählte Pod fertig ist, antworten Pods, die mit {from} indexiert sind, weiter mit diesem Modell. Danach antworten neu indexierte Pods mit {to}, und unverändert gelassene Pods antworten erst nach einer Neu-Indexierung wieder.",
   "localKnowledge.migration.runningUnconfigured":
     "Die Knowledge Pods werden mit {to} neu indexiert. Neu indexierte Pods antworten wieder, sobald jeder gewählte Pod fertig ist. Unverändert gelassene Pods bleiben bis zu einer Neu-Indexierung nicht verfügbar.",
   "localKnowledge.migration.runningRepair":
@@ -723,7 +723,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "Die Neu-Indexierung konnte nicht angehalten werden. Versuche es erneut.",
   "localKnowledge.migration.confirm.title": "Embedding-Modell wechseln?",
   "localKnowledge.migration.confirm.body":
-    "Deine Knowledge Pods wurden mit {from} indexiert. Bis der Wechsel abgeschlossen ist, antworten sie weiter mit {from}. Danach antworten neu indexierte Pods mit {to}, gelöschte Pods sind entfernt, und unverändert gelassene Pods antworten erst nach einer Neu-Indexierung wieder.",
+    "Bis der Wechsel abgeschlossen ist, antworten Pods, die mit {from} indexiert sind, weiter mit diesem Modell. Danach antworten neu indexierte Pods mit {to}, gelöschte Pods sind entfernt, und unverändert gelassene Pods antworten erst nach einer Neu-Indexierung wieder.",
   "localKnowledge.migration.confirm.bodyUnconfigured":
     "Deine Knowledge Pods wurden mit {from} indexiert. Dieses Modell ist nicht mehr konfiguriert, deshalb können sie gerade nicht antworten. Neu indexierte Pods antworten mit {to}, sobald der Wechsel abgeschlossen ist. Unverändert gelassene Pods bleiben bis zu einer Neu-Indexierung nicht verfügbar.",
   "localKnowledge.migration.confirm.counts":
@@ -758,6 +758,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.migration.state.ready": "Fertig",
   "localKnowledge.migration.state.stopped": "Angehalten",
   "localKnowledge.migration.state.failed": "Fehlgeschlagen: {reason}",
+  "localKnowledge.migration.state.current": "Bereits mit {to} indexiert: antwortet weiter",
   "localKnowledge.migration.state.left":
     "Unverändert: antwortet erst nach einer Neu-Indexierung wieder",
   "localKnowledge.migration.reason.incomplete": "nicht jeder Abschnitt konnte neu indexiert werden",

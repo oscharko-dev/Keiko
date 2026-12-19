@@ -787,34 +787,37 @@
             differs from the one the pods were indexed with, the Knowledge Pods hub shows a warning
             banner above the pod list: <span class="cls">EmbeddingMigrationPanel</span> in
             <span class="cls">app/local-knowledge/</span>. It names both models and states the
-            consequence in words. While the old model is still configured, the pods keep answering
-            with it. Once it is gone, they cannot answer until they are re-indexed.
+            consequence in words. While the old model is still configured, the pods indexed with it
+            keep answering. Once it is gone, they cannot answer until they are re-indexed.
           </p>
           <p>
             The banner's one action opens a dialog in two steps. The first step states one timeline:
-            until the change completes, every pod keeps answering with the old model; then
-            re-indexed pods answer with the new one, deleted pods are gone, and pods left as they
-            are stop answering until they are re-indexed. It also states how many pods and documents
-            the change affects. Cancel changes nothing. The second step asks, for all pods at once
-            or pod by pod, for one of three choices: re-index now, delete, or leave as is. Each
-            choice is a radio group with the pod's name and document count as its legend, in the
-            accent colour. A Back button returns to the first step. Start stays disabled until every
-            pod has a choice, and a caption under the choices says why: how many are still open, or
-            that the deletion still needs its confirmation; the disabled button is described by it.
-            A delete choice adds a danger box that names the pods, says they are deleted as soon as
-            the change starts and that stopping does not bring them back, and a checkbox that must
-            be ticked first. With a delete choice the start button turns to the danger style and
-            names the number of pods it deletes.
+            until the change completes, pods indexed with the old model keep answering with it (a
+            pod already left on another model stays unavailable); then re-indexed pods answer with
+            the new one, deleted pods are gone, and pods left as they are stop answering until they
+            are re-indexed. It also states how many pods and documents the change affects. Cancel
+            changes nothing. The second step asks, for all pods at once or pod by pod, for one of
+            three choices: re-index now, delete, or leave as is. Each choice is a radio group with
+            the pod's name and document count as its legend, in the accent colour. A Back button
+            returns to the first step. Start stays disabled until every pod has a choice, and a
+            caption under the choices says why: how many are still open, or that the deletion still
+            needs its confirmation; the disabled button is described by it. A delete choice adds a
+            danger box that names the pods, says they are deleted as soon as the change starts and
+            that stopping does not bring them back, and a checkbox that must be ticked first. With a
+            delete choice the start button turns to the danger style and names the number of pods it
+            deletes.
           </p>
           <p>
             While the change runs, the banner lists every pod with its state in words: waiting,
             re-indexing with passages done out of the total, ready, stopped, failed with the reason
-            and what to do next, or left as is. A coloured edge repeats that state but never carries
-            it alone. A visually hidden status line announces how many chosen pods are ready, or how
-            many failed, without reading every counter on each poll. Stop re-indexing ends the run
-            and keeps the old model for every pod; a caption says that pods chosen for deletion are
-            already deleted. A failed stop says so in an alert and gives the button back. When the
-            run settles, the pod list reloads.
+            and what to do next, or left as is. While a repair re-indexes only pods left behind,
+            every other pod reads already on the active model and keeps answering, in the neutral
+            tone. A coloured edge repeats that state but never carries it alone. A visually hidden
+            status line announces how many chosen pods are ready, or how many failed, without
+            reading every counter on each poll. Stop re-indexing ends the run and keeps the old
+            model for every pod; a caption says that pods chosen for deletion are already deleted. A
+            failed stop says so in an alert and gives the button back. When the run settles, the pod
+            list reloads.
           </p>
           <p>
             No state is a dead end. A run that settles with a failed pod turns the banner to the

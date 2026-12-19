@@ -23,6 +23,7 @@ import {
   readEmbeddingMigrationTarget,
   reembedPodIntoShadow,
   reopenChangedPods,
+  isEmptyEmbeddingMigration,
   settleInterruptedEmbeddingMigration,
   startEmbeddingMigration,
   storedEmbeddingProviderMatches,
@@ -44,7 +45,7 @@ import {
 import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
 import type { ModelProviderConfig } from "@oscharko-dev/keiko-model-gateway";
 
-import { correlationIdOrUnknown } from "./correlation.js";
+import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import { normalizedEndpointFingerprint } from "./embedding-provider-identity.js";
@@ -485,19 +486,30 @@ function sameModel(
   return left.modelId === right.modelId && left.provider === right.provider;
 }
 
+// A record whose run is gone is settled before it is reported: one with no pod left completes with
+// a logged cutover (nothing is left to re-index), any other has its open pods marked interrupted.
+function settleRunlessMigration(store: KnowledgeStore, correlationId: string): void {
+  if (isEmptyEmbeddingMigration(store)) {
+    cutOver(store, correlationId);
+    return;
+  }
+  settleInterruptedEmbeddingMigration(store);
+}
+
 // The active model is reported as the store recorded it, even when it is no longer configured: a
 // replaced model must still show as active, so the migration away from it is offered (#4821).
 export function embeddingMigrationStatus(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
   dbPath: string,
+  correlationId: string = UNKNOWN_CORRELATION_ID,
 ): EmbeddingMigrationStatusResponse {
+  const running = RUNS.has(dbPath) || STARTING.has(dbPath);
+  if (!running) settleRunlessMigration(store, correlationId);
   const config = currentGatewayConfig(deps);
   const target = centralEmbeddingModel(config);
   const guard = activeCentralEmbeddingModel(config, store);
   const active = readActiveCentralEmbedding(store);
-  const running = RUNS.has(dbPath) || STARTING.has(dbPath);
-  if (!running) settleInterruptedEmbeddingMigration(store);
   return {
     ...(active === undefined ? {} : { active: { modelId: active.modelId } }),
     activeConfigured: sameModel(guard, active),
@@ -509,13 +521,17 @@ export function embeddingMigrationStatus(
 }
 
 export async function handleGetEmbeddingMigration(
-  _ctx: RouteContext,
+  ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   return runHandler(() => {
     const env = openStoreForDeps(deps);
+    const correlationId = correlationIdOrUnknown(ctx.correlationId);
     try {
-      return { status: 200, body: embeddingMigrationStatus(deps, env.store, env.dbPath) };
+      return {
+        status: 200,
+        body: embeddingMigrationStatus(deps, env.store, env.dbPath, correlationId),
+      };
     } finally {
       env.close();
     }
@@ -681,12 +697,14 @@ function lateRefusal(
   return choicesRefusal(store, choices);
 }
 
-// The endpoint the preflight verified must still be the configured one once it answered: a
-// configuration change during the await never lets stored text reach an unverified endpoint.
-function endpointMovedDuringPreflight(
+// The model the preflight verified must still be the central one, on the same endpoint, once it
+// answered: a configuration change during the await never lets the choices (deletions included)
+// apply to a change the person did not confirm, nor stored text reach an unverified endpoint.
+function targetMovedDuringPreflight(
   deps: UiHandlerDeps,
   verified: { readonly modelId: string; readonly provider: string },
 ): boolean {
+  if (!sameModel(centralEmbeddingModel(currentGatewayConfig(deps)), verified)) return true;
   return verifiedTargetProvider(deps, verified) === undefined;
 }
 
@@ -710,7 +728,7 @@ async function startMigration(
     reserved = true;
     const verified = await verifiedNewCapsuleEmbeddingIdentity(deps, checked.provider);
     if (!verified.ok) return refuse(correlationId, "target-preflight-failed", verified.result);
-    if (endpointMovedDuringPreflight(deps, verified.identity)) {
+    if (targetMovedDuringPreflight(deps, verified.identity)) {
       return refuse(correlationId, "target-changed", refusalResponse("target-changed"));
     }
     const late = lateRefusal(env.store, choices, reservation);
@@ -718,7 +736,10 @@ async function startMigration(
     logStarted(correlationId, checked.provider.modelId, choices);
     applyChoices(env.store, verified.identity, choices);
     launchRun(deps, env.dbPath, correlationId);
-    return { status: 202, body: embeddingMigrationStatus(deps, env.store, env.dbPath) };
+    return {
+      status: 202,
+      body: embeddingMigrationStatus(deps, env.store, env.dbPath, correlationId),
+    };
   } finally {
     if (reserved) STARTING.delete(env.dbPath);
     env.close();
@@ -757,7 +778,10 @@ export async function handleCancelEmbeddingMigration(
           { droppedShadowRowCount, ...BODY_FREE },
         ),
       );
-      return { status: 200, body: embeddingMigrationStatus(deps, env.store, env.dbPath) };
+      return {
+        status: 200,
+        body: embeddingMigrationStatus(deps, env.store, env.dbPath, correlationId),
+      };
     } finally {
       env.close();
     }

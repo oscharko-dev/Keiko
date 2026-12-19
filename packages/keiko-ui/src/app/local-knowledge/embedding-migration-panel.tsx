@@ -162,7 +162,19 @@ function failureReason(code: string | undefined, t: I18nTranslate): string {
   return t("localKnowledge.migration.reason.other");
 }
 
-function podStateText(pod: EmbeddingMigrationPodStatus, t: I18nTranslate): string {
+// A repair re-indexes only pods left behind; every other pod is sent as "leave" because it is
+// already on the active model and keeps answering, so it is never shown as unavailable.
+function isCurrentPod(pod: EmbeddingMigrationPodStatus, mode: Mode): boolean {
+  return mode === "repair" && pod.choice === "leave" && pod.reindexRequired !== true;
+}
+
+function podStateText(
+  pod: EmbeddingMigrationPodStatus,
+  mode: Mode,
+  to: string,
+  t: I18nTranslate,
+): string {
+  if (isCurrentPod(pod, mode)) return t("localKnowledge.migration.state.current", { to });
   if (pod.choice === "leave") return t("localKnowledge.migration.state.left");
   if (pod.state === "reindexing") {
     return t("localKnowledge.migration.state.reindexing", {
@@ -181,7 +193,11 @@ function podStateText(pod: EmbeddingMigrationPodStatus, t: I18nTranslate): strin
   return t("localKnowledge.migration.state.pending");
 }
 
-function podTone(pod: EmbeddingMigrationPodStatus): "ok" | "warn" | "danger" | "neutral" {
+function podTone(
+  pod: EmbeddingMigrationPodStatus,
+  mode: Mode,
+): "ok" | "warn" | "danger" | "neutral" {
+  if (isCurrentPod(pod, mode)) return "neutral";
   if (pod.choice === "leave") return "warn";
   if (pod.state === "ready") return "ok";
   if (pod.state === "failed" && pod.errorCode !== "cancelled") return "danger";
@@ -190,18 +206,22 @@ function podTone(pod: EmbeddingMigrationPodStatus): "ok" | "warn" | "danger" | "
 
 function ProgressList({
   pods,
+  mode,
+  to,
   headingId,
 }: {
   readonly pods: readonly EmbeddingMigrationPodStatus[];
+  readonly mode: Mode;
+  readonly to: string;
   readonly headingId: string;
 }): ReactNode {
   const t = useTranslate();
   return (
     <ul className={styles.cmpMigrationPods} aria-labelledby={headingId}>
       {pods.map((pod) => (
-        <li key={pod.capsuleId} className={styles.cmpMigrationPod} data-tone={podTone(pod)}>
+        <li key={pod.capsuleId} className={styles.cmpMigrationPod} data-tone={podTone(pod, mode)}>
           <span className={styles.cmpMigrationPodName}>{pod.displayName}</span>
-          <span className={styles.cmpMigrationPodState}>{podStateText(pod, t)}</span>
+          <span className={styles.cmpMigrationPodState}>{podStateText(pod, mode, to, t)}</span>
         </li>
       ))}
     </ul>
@@ -397,7 +417,12 @@ function MigrationBanner({
           <h3 id={progressId} className="visually-hidden">
             {t("localKnowledge.migration.progress")}
           </h3>
-          <ProgressList pods={status.pods} headingId={progressId} />
+          <ProgressList
+            pods={status.pods}
+            mode={mode}
+            to={status.active?.modelId ?? status.target?.modelId ?? ""}
+            headingId={progressId}
+          />
         </>
       ) : null}
       <BannerActions status={status} mode={mode} onChoose={onChoose} onReload={onReload} />

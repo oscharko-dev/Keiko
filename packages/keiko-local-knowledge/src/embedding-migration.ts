@@ -477,6 +477,14 @@ export function settleInterruptedEmbeddingMigration(store: KnowledgeStore): numb
   return open.length;
 }
 
+// A record with no pod left (every pod was deleted before its run could cut over) has nothing to
+// re-index: the caller completes it with a cutover, otherwise it would hold its target with no
+// action left to start or stop it.
+export function isEmptyEmbeddingMigration(store: KnowledgeStore): boolean {
+  if (readEmbeddingMigrationTarget(store) === undefined) return false;
+  return store._internal.db.prepare("SELECT 1 FROM capsules LIMIT 1").get() === undefined;
+}
+
 function hasUndecidedPods(db: Db): boolean {
   const row = db
     .prepare(
