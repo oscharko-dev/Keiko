@@ -423,8 +423,8 @@ describe("live UI journey wiring", () => {
     for (const control of [
       "Create Knowledge Pod",
       "Source path",
-      "Relative document paths",
-      "Index this Knowledge Pod now",
+      "Process only specific documents",
+      "Process this Knowledge Pod now",
       "Use in this chat",
       "Active in this chat",
       "Matches Jira.",
