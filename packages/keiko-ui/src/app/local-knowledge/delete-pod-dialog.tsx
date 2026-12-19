@@ -41,10 +41,7 @@ function podGoneText(documentCount: number | undefined, t: I18nTranslate): strin
   return t("localKnowledge.pod.delete.gone.counted.many", { count: documentCount });
 }
 
-function deleteConsequences(
-  target: DeletePodTarget,
-  t: I18nTranslate,
-): readonly Consequence[] {
+function deleteConsequences(target: DeletePodTarget, t: I18nTranslate): readonly Consequence[] {
   if (target.kind === "collection") {
     return [
       {
