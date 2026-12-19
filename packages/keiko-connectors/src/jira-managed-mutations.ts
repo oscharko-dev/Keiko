@@ -229,7 +229,6 @@ import {
 } from "./jira-managed-template-gate.js";
 import {
   jiraDraftDependencies,
-  jiraDraftIdentity,
   jiraDraftParentKey,
   JIRA_DRAFT_STAND_IN_KEY,
   parseJiraDraft,
@@ -572,8 +571,8 @@ async function prepareWithAdmittedArguments(
     metadata.fields,
     templates,
   );
-  return admitted.ok && twin.identity !== undefined
-    ? { ...admitted, draftIdentity: twin.identity }
+  return admitted.ok && twin.item !== undefined
+    ? { ...admitted, draftIdentity: twin.item.identity }
     : admitted;
 }
 /** The existing single-create admission owner, also used before the one native bulk effect.
@@ -625,8 +624,7 @@ function createdFields(
     trace === undefined ? prepared.fields : traceCreateFields(prepared.fields, metadata, trace);
   return {
     ...prepared,
-    fields:
-      twin.identity === undefined ? traced : withJiraDraftIdentity(traced, metadata, twin.identity),
+    fields: twin.item === undefined ? traced : withJiraDraftIdentity(traced, metadata, twin.item),
   };
 }
 function descriptionMetric(
@@ -675,7 +673,7 @@ function ambiguousTwinRefusal(): Extract<JiraMutationAttempt, { ok: false }> {
     reason: "conflict",
     detail: {
       messages: [
-        "Several issues already match this issue: a Keiko draft created it more than once in this project with this type and summary. Nothing was created. Look them up in Jira instead of creating it again.",
+        "Keiko could not confirm a unique match for this draft. Nothing was created. Check the existing issues in Jira before retrying.",
       ],
     },
   };
@@ -707,19 +705,19 @@ function twinItem(
 }
 type DraftTwin =
   | { readonly kind: "repeat"; readonly attempt: Extract<JiraMutationAttempt, { ok: false }> }
-  | { readonly kind: "new"; readonly identity: string | undefined };
-const UNIDENTIFIED: DraftTwin = { kind: "new", identity: undefined };
+  | { readonly kind: "new"; readonly item: JiraDraftItem | undefined };
+const UNIDENTIFIED: DraftTwin = { kind: "new", item: undefined };
 /**
  * Whether a Keiko draft already created exactly this create, found by the draft identity a draft
- * item with the same project, type and summary carries (S19 of epic #4173: the draft recognised
+ * item with the same project, type, summary and description carries (S19 of epic #4173: the draft recognised
  * both epics as existing and said not to create them again, then Gemma created both with
  * jira.create). A match refuses the create and names the existing key; nothing is sent. Otherwise
  * the create carries that same identity, so a later draft of the item recognises the issue instead
  * of creating it a second time (S19, Qwen: jira.create first, then a draft of the same epic). Only a
  * create that hangs from nothing can be such a twin: one with links, or with a field that points at
  * another issue (a parent or epic link), never is, and neither is a create on a screen without
- * labels, where no identity label exists. Several matches refuse it too; a search that cannot be
- * completed leaves the create unmarked.
+ * labels, where no identity label exists. Only an unavailable initial lookup permits an
+ * unmarked create. Incomplete evidence after the search begins stops both create paths.
  */
 async function draftTwin(
   request: JiraMutationRequest,
@@ -729,13 +727,12 @@ async function draftTwin(
   const item = twinItem(create, metadata);
   if (item === undefined) return UNIDENTIFIED;
   const found = await reconcileJiraDraftItem(request, item, metadata, undefined);
-  if (found.kind === "absent") return { kind: "new", identity: item.identity };
-  if (found.kind === "refused" && !found.attempt.ok && found.attempt.reason === "conflict")
-    return { kind: "repeat", attempt: ambiguousTwinRefusal() };
+  if (found.kind === "absent") return { kind: "new", item };
+  if (found.kind === "refused" && found.initialLookupUnavailable === true) return UNIDENTIFIED;
   const receipt = found.kind === "existing" && found.attempt.ok ? found.attempt.receipt : undefined;
   const issueKey = receipt?.issueKey;
   return issueKey === undefined
-    ? UNIDENTIFIED
+    ? { kind: "repeat", attempt: ambiguousTwinRefusal() }
     : { kind: "repeat", attempt: existingTwinRefusal({ ...receipt, issueKey }) };
 }
 interface CreateRequest {
@@ -1479,6 +1476,7 @@ async function executeJiraDraftItemInner(
     item,
     metadata.fields,
     jiraDraftParentKey(item, keys),
+    keys,
   );
   if (found.kind === "existing") return existingItemWithLinks(request, found.attempt, links);
   if (found.kind !== "absent") return found.attempt;
@@ -1505,13 +1503,7 @@ function draftItemCreateFields(
   metadata: readonly JiraFieldMetadata[],
   trace: JiraTraceRequest | undefined,
 ): JiraFieldValidationResult {
-  const prepared = prepareJiraDescriptionFields(fields, metadata);
-  if (!prepared.ok) return prepared;
-  const identified = withJiraDraftIdentity(prepared.fields, metadata, jiraDraftIdentity(item));
-  return {
-    ...prepared,
-    fields: trace === undefined ? identified : traceCreateFields(identified, metadata, trace),
-  };
+  return createdFields(fields, metadata, trace, { kind: "new", item });
 }
 
 /** One draft item the field validation of its create refuses, in that validation's own words. */
@@ -1685,6 +1677,7 @@ export async function findJiraDraftItem(
     item,
     metadata.fields,
     jiraDraftParentKey(item, keys),
+    keys,
   );
   return found.kind === "absent" ? { ok: false, reason: "not-found" } : found.attempt;
 }

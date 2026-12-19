@@ -111,6 +111,28 @@ function projectBody(issueTypes: SyntheticJira["issueTypes"]): Record<string, un
     ...(issueTypes === undefined ? {} : { issueTypes }),
   };
 }
+function matchesQuery(issue: StoredIssue, jql: string): boolean {
+  const labels = Array.from(jql.matchAll(/labels = "([^"]+)"/gu), (match) => match[1]);
+  const phrase = /summary ~ "\\"(.*)\\""/u.exec(jql)?.[1];
+  return labels.length === 0
+    ? phrase !== undefined && String(issue.fields.summary).includes(phrase)
+    : labels.some(
+        (label) => Array.isArray(issue.fields.labels) && issue.fields.labels.includes(label),
+      );
+}
+
+function searchPage(url: URL, issues: readonly StoredIssue[]): Response {
+  const jql = url.searchParams.get("jql") ?? "";
+  const found = issues.filter((issue) => matchesQuery(issue, jql));
+  const startAt = Number(url.searchParams.get("startAt") ?? 0);
+  return json({
+    startAt,
+    maxResults: 50,
+    total: found.length,
+    issues: found.slice(startAt, startAt + 50),
+  });
+}
+
 export function syntheticJira(existing: StoredIssue[] = []): SyntheticJira {
   const issues = [...existing];
   const refuse = new Set<string>();
@@ -128,14 +150,7 @@ export function syntheticJira(existing: StoredIssue[] = []): SyntheticJira {
         last: true,
         total: CREATE_FIELDS.length,
       });
-    if (url.pathname.endsWith("/search")) {
-      const label = /labels = "([^"]+)"/u.exec(url.searchParams.get("jql") ?? "")?.[1];
-      const found = issues.filter((issue) =>
-        (issue.fields.labels as readonly string[] | undefined)?.includes(label ?? "-"),
-      );
-      // Jira states the page it served: where it starts, the size it honours and the total.
-      return json({ startAt: 0, maxResults: 50, total: found.length, issues: found });
-    }
+    if (url.pathname.endsWith("/search")) return searchPage(url, issues);
     const issue = issues.find((entry) => url.pathname.endsWith(`/issue/${entry.key}`));
     return issue === undefined ? json({}, 404) : json(issue);
   };

@@ -162,6 +162,170 @@ function itemsOf(result: Awaited<ReturnType<typeof executeJiraChatDraft>>): unkn
 }
 
 describe("executeJiraChatDraft (#4178)", () => {
+  const tree = (ref: string, description?: string, child = "Shared child"): CatalogJsonObject[] => [
+    {
+      ref,
+      projectId: "10000",
+      issueTypeId: "10001",
+      fields: {
+        summary: "Shared milestone",
+        ...(description === undefined ? {} : { description }),
+      },
+    },
+    {
+      ref: `child${ref}`,
+      projectId: "10000",
+      issueTypeId: "10001",
+      fields: { summary: child },
+      parent: { fieldId: "parent", ref },
+    },
+  ];
+
+  // Retain precisely the markers the pre-description writer would have emitted.
+  function retainEarlierLabels(
+    jira: SyntheticJira,
+    items: CatalogJsonObject[],
+    blank = false,
+  ): void {
+    const parsed = parseJiraDraft({ items });
+    for (const [index, issue] of jira.issues.entries()) {
+      const current = parsed?.items[index];
+      const label = current?.previousIdentity ?? current?.identity;
+      expect(issue.fields.labels).toContain(label);
+      issue.fields.labels = [label];
+      if (blank && index === 0) issue.fields.description = null;
+    }
+  }
+
+  it.each(["upgrade", "upgrade-blank", "blank-first", "blank-last"] as const)(
+    "reconciles independent same-title approvals and their child keys after %s",
+    async (scenario) => {
+      const jira = syntheticJira();
+      const first = tree(
+        "first",
+        scenario === "blank-first" || scenario === "upgrade-blank" ? undefined : "Topic red",
+      );
+      const second = tree("second", scenario === "blank-last" ? undefined : "Topic blue");
+      const approve = (items: CatalogJsonObject[]): ReturnType<typeof executeJiraChatDraft> =>
+        executeJiraChatDraft(execution(jira, { items }));
+      expect((await approve(first)).data).toMatchObject({ createdCount: 2 });
+      if (scenario.startsWith("upgrade"))
+        retainEarlierLabels(jira, first, scenario === "upgrade-blank");
+      expect((await approve(second)).data).toMatchObject({ createdCount: 2 });
+      expect(jira.issues.map(({ fields }) => fields.parent)).toEqual([
+        undefined,
+        { key: "SYN-1" },
+        undefined,
+        { key: "SYN-3" },
+      ]);
+      for (const items of [first, second, [...second, ...first]]) {
+        const retry = await approve(items);
+        expect(itemsOf(retry)).toHaveLength(items.length);
+        for (const row of itemsOf(retry)) expect(row).toMatchObject({ state: "existing" });
+      }
+      expect(jira.posts()).toHaveLength(4);
+    },
+  );
+
+  it.each([true, false])(
+    "recovers reordered combined legacy approvals (same child title %s)",
+    async (same) => {
+      const jira = syntheticJira();
+      const red = tree("red", "Topic red", same ? undefined : "Item childred");
+      const blue = tree("blue", "Topic blue", same ? undefined : "Item childblue");
+      const items = [...red, ...blue];
+      expect((await executeJiraChatDraft(execution(jira, { items }))).data).toMatchObject({
+        createdCount: 4,
+      });
+      retainEarlierLabels(jira, items);
+      const partial = await executeJiraChatDraft(execution(jira, { items: blue }));
+      expect(itemsOf(partial)).toEqual([
+        expect.objectContaining({ ref: "blue", state: "existing", issueKey: "SYN-3" }),
+        expect.objectContaining({ ref: "childblue", state: "existing", issueKey: "SYN-4" }),
+      ]);
+      expect(jira.posts()).toHaveLength(4);
+      const retry = await executeJiraChatDraft(execution(jira, { items: [...blue, ...red] }));
+      expect(itemsOf(retry)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ ref: "blue", state: "existing", issueKey: "SYN-3" }),
+          expect.objectContaining({ ref: "childblue", state: "existing", issueKey: "SYN-4" }),
+          expect.objectContaining({ ref: "red", state: "existing", issueKey: "SYN-1" }),
+          expect.objectContaining({ ref: "childred", state: "existing", issueKey: "SYN-2" }),
+        ]),
+      );
+      expect(jira.posts()).toHaveLength(4);
+    },
+  );
+
+  it.each([true, false])(
+    "retains distinct approvals and replay at label capacity (linked first %s)",
+    async (linkedFirst) => {
+      const jira = syntheticJira();
+      const labels = Array.from({ length: 99 }, (_, i) => "user-" + String(i));
+      const fields = { summary: "Capacity", description: "Unchanged description", labels };
+      const plain: CatalogJsonObject = {
+        ref: "plain",
+        projectId: "10000",
+        issueTypeId: "10001",
+        fields,
+      };
+      const linked: CatalogJsonObject = {
+        ...plain,
+        ref: "linked",
+        links: [{ type: "Blocks", direction: "outward", issueKey: "SYN-7" }],
+      };
+      const approvals = linkedFirst ? [linked, plain] : [plain, linked];
+      for (const [index, entry] of approvals.entries()) {
+        const result = await executeJiraChatDraft(execution(jira, { items: [entry] }));
+        expect(result.data, "Approval " + String(index + 1)).toMatchObject({
+          outcome: "succeeded",
+          createdCount: 1,
+        });
+      }
+      for (const [index, entry] of approvals.entries()) {
+        const retry = await executeJiraChatDraft(execution(jira, { items: [entry] }));
+        expect(itemsOf(retry)).toMatchObject([
+          { state: "existing", issueKey: "SYN-" + String(index + 1) },
+        ]);
+        expect(jira.issues[index]?.fields.labels).toEqual([
+          ...labels,
+          expect.stringMatching(/^keiko-draft-v2-[0-9a-f]{20}$/u),
+        ]);
+      }
+      expect(jira.posts()).toHaveLength(2);
+    },
+  );
+
+  it("keeps same-title parents distinct across Chats and a reordered retry", async () => {
+    const jira = syntheticJira();
+    const red = tree("red", "Topic red");
+    const blue = tree("blue", "Topic blue");
+    for (const items of [red, blue]) {
+      const result = await executeJiraChatDraft(execution(jira, { items }));
+      expect(result.data).toMatchObject({ outcome: "succeeded", createdCount: 2 });
+    }
+    expect(jira.issues.map((issue) => issue.fields.description ?? issue.fields.parent)).toEqual([
+      "Topic red",
+      { key: "SYN-1" },
+      "Topic blue",
+      { key: "SYN-3" },
+    ]);
+    const retry = await executeJiraChatDraft(
+      execution(jira, {
+        items: [...tree("first", "Topic blue"), ...tree("second", "Topic red")],
+      }),
+    );
+    expect(itemsOf(retry)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ ref: "first", state: "existing", issueKey: "SYN-3" }),
+        expect.objectContaining({ ref: "childfirst", state: "existing", issueKey: "SYN-4" }),
+        expect.objectContaining({ ref: "second", state: "existing", issueKey: "SYN-1" }),
+        expect.objectContaining({ ref: "childsecond", state: "existing", issueKey: "SYN-2" }),
+      ]),
+    );
+    expect(jira.posts()).toHaveLength(4);
+  });
+
   it("passes each dispatched item ref to the source guard, including link continuations", async () => {
     const jira = syntheticJira();
     const beforeMutation = vi.fn<(itemRef?: string) => boolean>(() => true);
@@ -1013,7 +1177,12 @@ describe("source traceability of a draft (#4179)", () => {
     expect(close).toHaveBeenCalledTimes(1);
     // A mention of a requirement in prose is not a reference: nothing is scraped.
     expect(untraced?.fields.description).toBe("Siehe LH-001 und keiko-req-LH-001.");
-    expect(untraced?.fields.labels).toEqual([expect.stringMatching(/^keiko-draft-/u)]);
+    const other = parseJiraDraft(TRACED)?.items.find(({ ref }) => ref === "other");
+    expect(untraced?.fields.labels).toEqual([
+      other?.identity,
+      other?.previousIdentity,
+      expect.stringMatching(/^keiko-draft-v2-[0-9a-f]{20}$/u),
+    ]);
     expect(itemsOf(result)[1]).not.toHaveProperty("trace");
   });
 

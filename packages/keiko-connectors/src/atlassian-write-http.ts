@@ -170,10 +170,14 @@ function isRetryable(method: AtlassianWriteHttpMethod, result: AtlassianHttpBody
 
 function classifyTransport(
   result: Extract<AtlassianHttpBodyResult, { kind: "timeout" | "network-error" }>,
+  initial: AtlassianHttpBodyResult,
 ): AtlassianWriteHttpOutcome {
-  return result.kind === "timeout"
-    ? { ok: false, reason: "timeout" }
-    : { ok: false, reason: "unavailable" };
+  // A lost retry does not erase the response that triggered the retry.
+  return {
+    ok: false,
+    reason: result.kind === "timeout" ? "timeout" : "unavailable",
+    ...(initial.kind === "response" ? { httpStatus: initial.status } : {}),
+  };
 }
 
 function failureReason(
@@ -456,7 +460,7 @@ export async function executeAtlassianWriteRequest(
     clampedPerRequestTimeoutMs(deadlineAt, now, requestTimeoutCeilingMs(request)),
   );
   const result = await driveRetryLoop(deps, request, initial, deadlineAt, now, isAborted, sleep);
-  if (result.kind !== "response") return classifyTransport(result);
+  if (result.kind !== "response") return classifyTransport(result, initial);
   const classified = classifyResponse(result, request.expect);
   if (
     request.jiraApplicationRole === "version" &&

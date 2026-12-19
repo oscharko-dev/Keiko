@@ -1707,11 +1707,11 @@ function twinFixture(found: readonly { key: string; id: string }[]): {
     if (url.pathname.includes("createmeta"))
       return Promise.resolve(
         response({
-          values: [...FIELDS, labels, epicLink],
+          values: [...FIELDS, labels, epicLink, field("description", "string")],
           start: 0,
           size: 100,
           last: true,
-          total: 6,
+          total: 7,
         }),
       );
     if (url.pathname.endsWith("/search"))
@@ -1775,7 +1775,9 @@ it("refuses a create a Keiko draft already made, naming the existing key (S19 of
     },
   });
   expect(f.searches()).toEqual([
-    expect.stringMatching(/^project = 10000 AND issuetype = 10001 AND labels = "keiko-draft-/u),
+    expect.stringMatching(
+      /^project = 10000 AND issuetype = 10001 AND \(labels = "keiko-draft-([0-9a-f]{20})" OR labels = "keiko-draft-v2-\1"\)$/u,
+    ),
   ]);
   expect(f.http.mock.calls.some(([request]) => request.method === "POST")).toBe(false);
 });
@@ -1787,7 +1789,11 @@ it("creates when no draft made this issue, carrying the identity a draft of it w
   const identity = /labels = "(keiko-draft-[0-9a-f]{20})"/u.exec(search ?? "")?.[1];
   expect(identity).toBeDefined();
   // S19 of #4173 (Qwen): a later draft of the same epic searches for this label and reconciles.
-  expect(f.created().labels).toEqual(["anforderung", identity]);
+  expect(f.created().labels).toEqual([
+    "anforderung",
+    identity,
+    identity?.replace("keiko-draft-", "keiko-draft-v2-"),
+  ]);
 });
 
 it("refuses a create when two issues carry its draft identity, sending nothing", async () => {
@@ -1800,12 +1806,112 @@ it("refuses a create when two issues carry its draft identity, sending nothing",
   expect(f.http.mock.calls.some(([request]) => request.method === "POST")).toBe(false);
 });
 
-it("still creates once when the identity search cannot be completed", async () => {
+it.each(["failed", "malformed", "second page", "earlier label"] as const)(
+  "stops a standalone create after a confirmed draft hit and incomplete lookup (%s)",
+  async (failure) => {
+    const f = twinFixture([]);
+    const base = f.http.getMockImplementation();
+    if (base === undefined) throw new Error("Missing fixture");
+    f.http.mockImplementation((request) => {
+      const url = new URL(request.url);
+      if (!url.pathname.endsWith("/search")) return base(request);
+      const label = /labels = "([^"]+)"/u.exec(url.searchParams.get("jql") ?? "")?.[1];
+      if (f.searches().length > 1 || label === undefined)
+        return Promise.resolve(failure === "malformed" ? response({}) : response({}, 400));
+      const fields = {
+        summary: TWIN_CREATE.fields.summary,
+        ...(failure === "earlier label" ? { description: "Topic blue" } : {}),
+        labels: [label, label.replace("keiko-draft-", "keiko-draft-v2-")],
+      };
+      return Promise.resolve(
+        response({
+          startAt: 0,
+          maxResults: 1,
+          total: failure === "second page" ? 2 : 1,
+          issues: [{ key: "SYN-4", id: "10004", fields }],
+        }),
+      );
+    });
+    const args =
+      failure === "earlier label"
+        ? { ...TWIN_CREATE, fields: { ...TWIN_CREATE.fields, description: "Topic blue" } }
+        : TWIN_CREATE;
+    const result = await f.run(args);
+    expect(f.searches()).toHaveLength(2);
+    expect(f.http.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(0);
+    expect(result).toMatchObject({ ok: false, reason: "conflict" });
+  },
+);
+
+it("refuses a create after an unreadable initial identity response", async () => {
   const f = twinFixture([]);
   const base = f.http.getMockImplementation();
   f.http.mockImplementation((request) =>
     new URL(request.url).pathname.endsWith("/search")
-      ? Promise.resolve(response({}, 500))
+      ? Promise.resolve(response([]))
+      : (base?.(request) ?? Promise.resolve(response({}, 404))),
+  );
+  const result = await f.run(TWIN_CREATE);
+  expect(f.http.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(0);
+  expect(result).toMatchObject({ ok: false, reason: "conflict" });
+});
+
+it("keeps all 99 supplied labels and the searchable identity", async () => {
+  const f = twinFixture([]);
+  const labels = Array.from({ length: 99 }, (_, i) => "tag-" + String(i));
+  expect(await f.run({ ...TWIN_CREATE, fields: { ...TWIN_CREATE.fields, labels } })).toMatchObject({
+    ok: true,
+  });
+  const marker = /labels = "(keiko-draft-v2-[0-9a-f]{20})"/u.exec(f.searches()[0] ?? "")?.[1];
+  expect(marker).toBeDefined();
+  expect(f.created().labels).toEqual([...labels, marker]);
+});
+
+it.each([false, true])(
+  "refuses an initial HTTP error even when the next read loses transport (%s)",
+  async (lost) => {
+    let calls = 0;
+    const f = twinFixture([]);
+    const base = f.http.getMockImplementation();
+    f.http.mockImplementation((request) =>
+      new URL(request.url).pathname.endsWith("/search")
+        ? Promise.resolve(
+            lost && calls++ > 0 ? { kind: "network-error" as const } : response({}, 500),
+          )
+        : (base?.(request) ?? Promise.resolve(response({}, 404))),
+    );
+    expect(await f.run(TWIN_CREATE)).toMatchObject({ ok: false, reason: "conflict" });
+    expect(f.http.mock.calls.filter(([req]) => req.method === "POST")).toHaveLength(0);
+  },
+);
+
+it("rejects a compatibility result whose total changes between pages", async () => {
+  const f = twinFixture([]);
+  const base = f.http.getMockImplementation();
+  f.http.mockImplementation((request) => {
+    const url = new URL(request.url);
+    if (!url.pathname.endsWith("/search") || url.searchParams.get("jql")?.includes("labels ="))
+      return base?.(request) ?? Promise.resolve(response({}, 404));
+    const startAt = Number(url.searchParams.get("startAt"));
+    return Promise.resolve(
+      response({
+        startAt,
+        maxResults: 1,
+        total: startAt === 0 ? 2 : 1,
+        issues: startAt === 0 ? [{ key: "SYN-4", id: "10004", fields: { summary: "Other" } }] : [],
+      }),
+    );
+  });
+  expect(await f.run(TWIN_CREATE)).toMatchObject({ ok: false, reason: "conflict" });
+  expect(f.http.mock.calls.filter(([req]) => req.method === "POST")).toHaveLength(0);
+});
+
+it("still creates once when the initial identity read received no response", async () => {
+  const f = twinFixture([]);
+  const base = f.http.getMockImplementation();
+  f.http.mockImplementation((request) =>
+    new URL(request.url).pathname.endsWith("/search")
+      ? Promise.resolve({ kind: "network-error" as const })
       : (base?.(request) ?? Promise.resolve(response({}, 404))),
   );
   expect(await f.run(TWIN_CREATE)).toMatchObject({ ok: true, receipt: { issueKey: "SYN-9" } });
