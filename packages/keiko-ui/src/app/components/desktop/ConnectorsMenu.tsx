@@ -445,6 +445,10 @@ function podSwitchAvailability(
   return { disabled: props.busy || (!bound && !canPick && !keepFocus), checking: keepFocus };
 }
 
+function checkingPodHint(t: ReturnType<typeof useTranslate>): string {
+  return t("chat.connectors.checking");
+}
+
 function PodSwitches(props: PodSwitchesProps): ReactNode {
   const t = useTranslate();
   const focus = useFocusFallback();
@@ -475,7 +479,7 @@ function PodSwitches(props: PodSwitchesProps): ReactNode {
             {...podSwitchAvailability(props, bound, canPick, checking)}
             onFocus={props.trackFocus}
             tone={confirmed ? tone : undefined}
-            hint={checking ? t("chat.connectors.checking") : podRowHint(pod, props, t)}
+            hint={checking ? checkingPodHint(t) : podRowHint(pod, props, t)}
             onToggle={(on, from) => {
               if (on && !canPick) return;
               if (!on) focus.leaving(from);
@@ -493,7 +497,7 @@ function podRowHint(
   props: Pick<PodSwitchesProps, "loading" | "repairHint">,
   t: ReturnType<typeof useTranslate>,
 ): string | undefined {
-  if (pod === undefined) return props.loading ? t("chat.connectors.checking") : undefined;
+  if (pod === undefined) return props.loading ? checkingPodHint(t) : undefined;
   return pod.ready ? undefined : props.repairHint;
 }
 
@@ -659,7 +663,7 @@ function unlistedKnowledgeRows(
       disabled={busy}
       onFocus={leaving}
       tone="attention"
-      hint={menu.loading ? t("chat.connectors.checking") : undefined}
+      hint={menu.loading ? checkingPodHint(t) : undefined}
       onToggle={(_on, from) => {
         leaving(from);
         menu.onToggle(key, false);
@@ -700,7 +704,7 @@ function knowledgeSwitchRows({
           checking={!on && menu.loading}
           onFocus={leaving}
           tone={pod.ready ? "connected" : "attention"}
-          hint={menu.loading ? t("chat.connectors.checking") : knowledgePodHint(pod, t)}
+          hint={menu.loading ? checkingPodHint(t) : knowledgePodHint(pod, t)}
           describedBy={helpId}
           onToggle={(next, from) => {
             if (!next) leaving(from);
