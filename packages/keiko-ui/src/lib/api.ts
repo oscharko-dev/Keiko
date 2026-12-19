@@ -1295,32 +1295,33 @@ export async function fetchChats(
   chatId?: string,
 ): Promise<ChatsResponse> {
   const path = `/api/chats?projectPath=${encodeURIComponent(projectPath)}`;
-  const load = (query: string): Promise<ChatsResponse> =>
+  const load = (query: string): Promise<ChatsResponse & { readonly nextCursor?: string }> =>
     fetchJson(path + query, undefined, undefined, correlationId);
   if (chatId !== undefined) return load(`&id=${encodeURIComponent(chatId)}`);
 
-  // History filters by title and status locally. Walk the server's recency order for both tabs.
-  const limit = 100;
-  const chats = new Map<string, ChatsResponse["chats"][number]>();
-  // A deleted boundary can replay a whole timestamp group. Keep each preceding row available
-  // as a one-use fallback cursor, so a replay cannot terminate the walk or repeat forever.
-  const boundaries: ChatsResponse["chats"][number][] = [];
-  let before: ChatsResponse["chats"][number] | undefined;
+  // A chat can move in recency order while History loads. Seek by stable server identity,
+  // then order for display once, preserving the server's tie order across both tabs.
+  const chats: ChatsResponse["chats"][number][] = [];
+  let cursor: string | undefined;
   for (;;) {
-    const cursor =
-      before === undefined
-        ? ""
-        : `&before=${encodeURIComponent(before.id)}&beforeUpdatedAt=${String(before.updatedAt)}`;
-    const page = await load(`&limit=${String(limit)}${cursor}`);
-    for (const chat of page.chats) {
-      if (!chats.has(chat.id)) boundaries.push(chat);
-      chats.set(chat.id, chat);
-    }
-    if (page.chats.length < limit || page.chats.some((chat) => chat.id === before?.id)) break;
-    before = boundaries.pop();
-    if (before === undefined) break;
+    const continuation = cursor === undefined ? "" : `&cursor=${cursor}`;
+    const page = await load(`&history=1&limit=100${continuation}`);
+    chats.push(...page.chats);
+    if (page.nextCursor === undefined) break;
+    cursor = nextHistoryCursor(page.nextCursor, cursor);
   }
-  return { chats: Array.from(chats.values()) };
+  return { chats: chats.sort((left, right) => right.updatedAt - left.updatedAt) };
+}
+
+function nextHistoryCursor(value: string, previous: string | undefined): string {
+  if (
+    typeof value !== "string" ||
+    !/^[1-9]\d*$/u.test(value) ||
+    !Number.isSafeInteger(Number(value)) ||
+    (previous !== undefined && Number(value) >= Number(previous))
+  )
+    throw new TypeError("Invalid chat history cursor.");
+  return value;
 }
 
 export interface CreateChatInput {

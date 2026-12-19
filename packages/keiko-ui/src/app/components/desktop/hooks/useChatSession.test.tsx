@@ -1210,7 +1210,9 @@ describe("useChatSession bootstrap", () => {
       );
       vi.mocked(fetchModels).mockResolvedValue({ models: [model()] });
       vi.mocked(fetchProjects).mockResolvedValue({ projects: [project()] });
-      vi.mocked(fetchChats).mockResolvedValue({ chats: earlier });
+      vi.mocked(fetchChats).mockImplementation((_path, _correlation, id) =>
+        Promise.resolve({ chats: id === created.id ? [created] : earlier }),
+      );
       vi.mocked(createDesktopChat).mockResolvedValue({
         chat: created,
         project: project(),
@@ -1226,6 +1228,45 @@ describe("useChatSession bootstrap", () => {
         });
       expect(result.current.chats).toHaveLength(103);
       expect(result.current.chats.at(-1)).toEqual(earlier.at(-1));
+    },
+  );
+
+  it.each([
+    { autoCreate: true, outcome: "missing" },
+    { autoCreate: false, outcome: "missing" },
+    { autoCreate: false, outcome: "offline" },
+    { autoCreate: false, outcome: "stale upsert" },
+  ])(
+    "does not reopen a chat deleted in another tab after creation (automatic $autoCreate, $outcome)",
+    async ({ autoCreate, outcome }) => {
+      const created = chat({ id: "removed", updatedAt: 200 });
+      const earlier = Array.from({ length: 102 }, (_, index) =>
+        chat({ id: `older-${String(index)}`, updatedAt: 150 - index, status: "closed" }),
+      );
+      vi.mocked(fetchModels).mockResolvedValue({ models: [model()] });
+      vi.mocked(fetchProjects).mockResolvedValue({ projects: [project()] });
+      vi.mocked(fetchChats).mockImplementation(async (_path, _correlation, id) => {
+        if (id === undefined) return { chats: earlier };
+        if (outcome === "offline") throw new TypeError("disconnected");
+        if (outcome === "stale upsert") notifyChatUpsert({ ...created, title: "Older title" });
+        return { chats: [] };
+      });
+      vi.mocked(createDesktopChat).mockResolvedValue({
+        chat: created,
+        project: project(),
+        projects: [project()],
+        chats: [created, ...earlier.slice(0, 99)],
+        messages: [],
+      });
+      const { result } = renderHook(() => useChatSession({ autoCreate }));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      if (!autoCreate)
+        await act(async () => {
+          expect(await result.current.openNewChat()).toBeUndefined();
+        });
+      expect(fetchChats).toHaveBeenCalledWith(created.projectPath, expect.any(String), created.id);
+      expect(result.current.chats).toEqual(earlier);
+      expect(result.current.activeChat).toBeUndefined();
     },
   );
 
@@ -1266,6 +1307,7 @@ describe("useChatSession bootstrap", () => {
     });
     expect(result.current.activeChat?.id).toBe(created.id);
     expect(result.current.chats).toHaveLength(103);
+    expect(vi.mocked(fetchChats).mock.calls.filter(([path]) => path === target.path)).toHaveLength(1);
     expect(result.current.chats.at(-1)).toEqual(earlier.at(-1));
   });
 
@@ -1354,8 +1396,10 @@ describe("useChatSession bootstrap", () => {
     await act(async () => {
       notifyChatDeleted("older-1");
       notifyChatUpsert(chat({ id: "older-2", title: "Acknowledged", updatedAt: 222 }));
+      const renamed = { ...created, title: "New title", updatedAt: 223 };
+      notifyChatUpsert(renamed);
       load.resolve({ chats: [created, ...earlier.slice(1)] });
-      await creation;
+      expect(await creation).toEqual(renamed);
     });
     expect(result.current.chats.some((row) => row.id === "older-0" || row.id === "older-1")).toBe(
       false,
@@ -5492,6 +5536,37 @@ describe("useChatSession sendMessage — ungrounded attachment descriptors", () 
     expect(result.current.error).toBeUndefined();
   });
 
+  it("releases only the delivered attachments when reconnect confirms a lost reply", async () => {
+    const { result } = await setupUngroundedAttachmentSession();
+    vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("disconnected"));
+    vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
+    const stage = async (name: string): Promise<void> => {
+      await act(async () => {
+        expect(
+          await result.current.addPendingAttachment(new File(["text"], name, { type: "text/plain" })),
+        ).toEqual({ ok: true });
+      });
+    };
+    await stage("delivered.txt");
+    act(() => result.current.setDraft("Review"));
+    await act(async () => {
+      await result.current.sendMessage({ clientTurnId: "lost-document" });
+    });
+    expect(result.current.sendStatus).toBe("failed");
+    await stage("later.txt");
+    vi.mocked(fetchChatMessages).mockResolvedValue({
+      messages: [
+        await canonicalMessage("lost-document", { id: "question", content: "Review" }),
+        await canonicalMessage("lost-document", { id: "reply", role: "assistant", content: "OK" }),
+      ],
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(result.current.sendStatus).toBe("completed");
+    expect(result.current.pendingAttachments.map(({ name }) => name)).toEqual(["later.txt"]);
+  });
+
   it("clears attachments after reconciliation proves a lost response completed", async (): Promise<void> => {
     const { result } = await setupUngroundedAttachmentSession();
     let clientTurnId: string | undefined;
@@ -6235,6 +6310,56 @@ describe("Chat transcript recovery across browser tabs", () => {
       "chat-1",
       expect.objectContaining({ text: "", expectedRevision: 5 }),
     );
+  });
+
+  it("rechecks a stopped turn after the first commit lookup fails", async () => {
+    const { result } = await mountChat(false);
+    const messages = await pair("stopped", "Committed", "Finished");
+    const completion = deferred<Awaited<ReturnType<typeof sendDesktopChat>>>();
+    vi.mocked(sendDesktopChat).mockReturnValueOnce(completion.promise);
+    vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
+    act(() => result.current.setDraft("Committed"));
+    let sent: Promise<void> | undefined;
+    act(() => {
+      sent = result.current.sendMessage({ clientTurnId: "stopped" });
+    });
+    await waitFor(() => expect(sendDesktopChat).toHaveBeenCalledOnce());
+    await act(async () => {
+      result.current.cancelSend();
+      completion.reject(new DOMException("cancelled", "AbortError"));
+      await sent;
+    });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages });
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(result.current.messages).toEqual(messages);
+    expect(result.current.sendStatus).toBe("completed");
+    expect(result.current.draft).toBe("");
+  });
+
+  it("shows a restored draft even when the post-commit refresh fails", async () => {
+    const { result } = await mountChat(false);
+    vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("offline"));
+    vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
+    act(() => result.current.setDraft("Earlier"));
+    await act(async () => {
+      await result.current.sendMessage({ clientTurnId: "earlier" });
+    });
+    const latest = await pair("current", "Later", "Received");
+    complete(false, latest);
+    vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
+    act(() => result.current.setDraft("Later"));
+    await act(async () => {
+      await result.current.sendMessage({ clientTurnId: "current" });
+    });
+    expect(result.current.draft).toBe("Earlier");
+    const prior = await pair("earlier", "Earlier", "Confirmed");
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [...prior, ...latest] });
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(result.current.draft).toBe("");
   });
 
   it("saves the earlier unconfirmed draft after a later question succeeds", async () => {

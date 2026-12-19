@@ -145,6 +145,7 @@ export function useVoiceDialogMode(options: UseVoiceDialogModeOptions): VoiceDia
   // Re-validate the selection whenever the offered personas change (deployment switch, late probe). A
   // selection no longer offered is replaced by the current validated preference.
   useEffect(() => {
+    if (availablePersonas.length === 0) return;
     setPersona((current) =>
       current !== undefined && availablePersonas.includes(current)
         ? current

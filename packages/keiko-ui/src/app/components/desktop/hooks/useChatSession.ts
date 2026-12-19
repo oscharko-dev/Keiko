@@ -1840,18 +1840,27 @@ async function completeCreatedHistory(
 ): Promise<typeof created & { readonly removed?: boolean }> {
   if (created.chats.length < 100) return created;
   const path = created.project.path;
-  const load = startSharedChatListLoad(path);
+  const pending = sharedChatListInflight.get(path);
+  const load = pending ?? startSharedChatListLoad(path);
   const catalog = trackProjectChatCatalog(path, load);
-  try {
-    const history = await load.promise;
-    // The creation page predates this snapshot. Only the new chat can be absent from an
-    // already pending project load, so never replay the rest of that page over a fresh read.
-    const snapshot = history.chats.some((chat) => chat.id === created.chat.id)
-      ? history.chats
-      : [created.chat, ...history.chats];
+  const complete = (snapshot: readonly Chat[]): typeof created & { removed: boolean } => {
     const chats = catalog.reconcile(snapshot);
     const chat = chats.find((row) => row.id === created.chat.id);
     return { ...created, chat: chat ?? created.chat, chats, removed: chat === undefined };
+  };
+  let fresh: readonly Chat[] | undefined;
+  try {
+    const history = await load.promise;
+    if (history.chats.some((chat) => chat.id === created.chat.id)) return complete(history.chats);
+    // Only a load already running at creation can predate the new chat. A fresh walk
+    // may race a deletion in another tab, so let an exact lookup decide membership.
+    if (pending !== undefined) return complete([...history.chats, created.chat]);
+    fresh = history.chats;
+    const lookup = await fetchChats(path, load.correlationId, created.chat.id);
+    const found = lookup.chats.find((row) => row.id === created.chat.id);
+    if (found !== undefined) return complete([...fresh, found]);
+    notifyChatDeleted(created.chat.id);
+    return complete(fresh);
   } catch (error) {
     // A disconnected refresh must not turn a committed creation into a failed create request.
     reportClientDiagnostic("Chat history refresh after creation failed.", {
@@ -1860,8 +1869,10 @@ async function completeCreatedHistory(
       errorKind: bffRequestErrorKind(error),
       errorEvidence: clientErrorEvidence(error),
     });
-    const chats = catalog.reconcile(historyAfterCreation(known, created));
-    return { ...created, chats, removed: !chats.some((chat) => chat.id === created.chat.id) };
+    if (fresh === undefined) return complete(historyAfterCreation(known, created));
+    // The full read succeeded. An unavailable ID lookup cannot override its absence.
+    const chats = catalog.reconcile(fresh).filter((row) => row.id !== created.chat.id);
+    return { ...created, chats, removed: true };
   } finally {
     catalog.close();
   }
@@ -3365,6 +3376,7 @@ interface TranscriptRead {
       }
     | {
         readonly kind: "uncertain";
+        readonly consumedAttachmentIds: readonly string[];
         readonly optimisticId: string;
         readonly reference: string;
         readonly draftRevision: number | undefined;
@@ -3372,6 +3384,7 @@ interface TranscriptRead {
 }
 
 interface TypedDraftRecovery {
+  readonly consumedAttachmentIds: readonly string[];
   readonly pending?: boolean | undefined;
   readonly confirmedAssistantId?: string | undefined;
   readonly failedCanonicalTurn?: boolean | undefined;
@@ -4737,17 +4750,17 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           ),
           ...(creationRequestId === undefined ? {} : { creationRequestId }),
         });
-        notifyChatUpsert(created.chat);
         const complete = await completeCreatedHistory(created, sessionStateRef.current.chats);
         if (complete.removed === true) return undefined;
+        notifyChatUpsert(complete.chat);
         if (!current()) {
           reportSupersededChatNavigation();
-          return created.chat;
+          return complete.chat;
         }
-        activeChatIdRef.current = created.chat.id;
-        activeProjectPathRef.current = created.project.path;
+        activeChatIdRef.current = complete.chat.id;
+        activeProjectPathRef.current = complete.project.path;
         setState((previous) => sessionAfterChatCreate(previous, complete, preservedSelection));
-        return created.chat;
+        return complete.chat;
       } catch (error_) {
         if (current()) setError(errorMessage(error_));
         else reportSupersededChatNavigation();
@@ -5449,11 +5462,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }
       if (decision === "confirmed" && turn.kind === "uncertain") {
         setError(undefined);
+        releasePendingAttachments(turn.consumedAttachmentIds);
         updateSendStatus("completed");
       }
       return true;
     },
-    [setDraft, updateSendStatus],
+    [releasePendingAttachments, setDraft, updateSendStatus],
   );
 
   // The response contains just this turn. Only a fresh read taken after its commit can show
@@ -5817,9 +5831,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   );
 
   const ownsSubmittedTurn = useCallback(
-    (input: TypedDraftRecovery): boolean =>
+    (input: TypedDraftRecovery, observing = false): boolean =>
       mountedRef.current &&
-      (!input.signal.aborted || input.confirmedAssistantId !== undefined) &&
+      (observing || !input.signal.aborted || input.confirmedAssistantId !== undefined) &&
       activeChatIdRef.current === input.chatId &&
       activeProjectPathRef.current === input.projectPath &&
       latestSendSignalRef.current === input.signal,
@@ -5890,9 +5904,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         return undefined;
       const previous = previousUnconfirmedText(sessionStateRef.current.messages, input.chatId, []);
       const revision = setDraft(previous);
-      if (previous === "") return undefined;
-      setSubmittedDraft({ chatId: input.chatId, revision });
-      return revision;
+      // This revision restores another question. Keep it visible until a later
+      // transcript confirms it, without masking an edit made in the meantime.
+      return previous === "" ? undefined : revision;
     },
     [setDraft],
   );
@@ -5905,7 +5919,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       optimisticId: string,
       voice: boolean,
     ): void => {
-      if (!ownsSubmittedTurn(input)) return;
+      const observing = needsTranscriptRecovery(input, voice);
+      if (!ownsSubmittedTurn(input, observing)) return;
       const draftRevision = settleSubmittedDraft(input);
       if (input.confirmedAssistantId !== undefined) {
         // Grounded and reconciled turns already loaded the committed transcript.
@@ -5919,7 +5934,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
             assistantId: input.confirmedAssistantId,
             optimisticId,
           });
-      } else if (needsTranscriptRecovery(input, voice)) {
+      } else if (observing) {
         const reference = canonicalReference(chat.id, clientTurnId);
         if (input.draftRevision !== undefined)
           setState((previous) =>
@@ -5929,6 +5944,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           chat,
           {
             kind: "uncertain",
+            consumedAttachmentIds: input.consumedAttachmentIds,
             optimisticId,
             reference,
             draftRevision: input.draftRevision,
@@ -6043,6 +6059,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           preserveUserOnMissing: options?.clientTurnId !== undefined,
         });
         const recovery: TypedDraftRecovery = {
+          consumedAttachmentIds,
           confirmedAssistantId:
             settled.status === "completed" ? settled.assistantMessageId : undefined,
           pending,

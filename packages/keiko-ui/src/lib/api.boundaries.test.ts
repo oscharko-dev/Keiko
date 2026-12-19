@@ -98,9 +98,12 @@ describe("API BFF boundary helpers", () => {
       ...(index === 201 ? { status: "closed" } : {}),
     }));
     const fetchMock = vi.fn<typeof fetch>((input) => {
-      const before = new URL(String(input), "https://example.invalid").searchParams.get("before");
-      const offset = rows.findIndex(({ id }) => id === before) + 1;
-      return Promise.resolve(jsonResponse({ chats: rows.slice(offset, offset + 100) }));
+      const params = new URL(String(input), "https://example.invalid").searchParams;
+      expect(params.get("history")).toBe("1");
+      expect(params.get("limit")).toBe("100");
+      const offset = rows.length - Number(params.get("cursor") ?? rows.length + 1) + 1;
+      const nextCursor = offset + 100 < rows.length ? String(rows.length - offset - 99) : undefined;
+      return Promise.resolve(jsonResponse({ chats: rows.slice(offset, offset + 100), nextCursor }));
     });
     vi.stubGlobal("fetch", fetchMock);
     const result = await fetchChats("/repo");
@@ -116,14 +119,40 @@ describe("API BFF boundary helpers", () => {
       updatedAt: 1,
     }));
     const request = vi.fn<typeof fetch>((input) => {
-      const before = new URL(String(input), "https://example.invalid").searchParams.get("before");
-      if (before === "199") rows.splice(199, 1);
-      const offset = rows.findIndex((row) => row.id === before) + 1;
-      return Promise.resolve(jsonResponse({ chats: rows.slice(offset, offset + 100) }));
+      const params = new URL(String(input), "https://example.invalid").searchParams;
+      expect(params.get("history")).toBe("1");
+      const cursor = params.get("cursor");
+      if (cursor === "3") rows.splice(199, 1);
+      const available = rows.filter(({ id }) => 202 - Number(id) < Number(cursor ?? "203"));
+      const nextCursor = available.length > 100 ? String(202 - Number(available[99]?.id)) : undefined;
+      return Promise.resolve(jsonResponse({ chats: available.slice(0, 100), nextCursor }));
     });
     vi.stubGlobal("fetch", request);
     const result = await fetchChats("/repo");
     expect(result.chats.slice(-2).map((row) => row.id)).toEqual(["200", "201"]);
+  });
+
+  it("keeps a chat touched during the history walk and orders equal times stably", async () => {
+    const row = okBody().chat as object;
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({
+        chats: [{ ...row, id: "first", updatedAt: 10 }, { ...row, id: "second", updatedAt: 10 }],
+        nextCursor: "5",
+      }))
+      .mockResolvedValueOnce(jsonResponse({ chats: [{ ...row, id: "touched", updatedAt: 20 }] }));
+    vi.stubGlobal("fetch", request);
+    const result = await fetchChats("/repo");
+    expect(result.chats.map(({ id }) => id)).toEqual(["touched", "first", "second"]);
+    expect(request.mock.calls[1]?.[0]).toBe("/api/chats?projectPath=%2Frepo&history=1&limit=100&cursor=5");
+  });
+
+  it.each(["5", "6", "0", "invalid"])("rejects a stalled or invalid cursor %s", async (cursor) => {
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ chats: [], nextCursor: "5" }))
+      .mockResolvedValueOnce(jsonResponse({ chats: [], nextCursor: cursor }));
+    vi.stubGlobal("fetch", request);
+    await expect(fetchChats("/repo")).rejects.toThrow(/cursor/iu);
+    expect(request).toHaveBeenCalledTimes(2);
   });
 
   it("selects a chat by encoded identity without requesting a larger list page", async () => {
