@@ -23,6 +23,9 @@
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
     <style>
+      .contrast-card {
+        padding: var(--space-4) var(--space-8);
+      }
       .ac-table {
         width: 100%;
         border-collapse: collapse;
@@ -52,7 +55,8 @@
         padding: 8px 14px;
         border-radius: var(--radius-sm);
         font-size: 14px;
-        white-space: nowrap;
+        max-inline-size: 100%;
+        white-space: normal;
       }
       .ac-role {
         font-size: 12.5px;
@@ -73,6 +77,17 @@
         color: var(--accent-text);
         border: 1px solid var(--accent-line);
         background: var(--accent-dim);
+      }
+      @media (max-width: 40rem) {
+        .main .contrast-card {
+          padding-inline: var(--space-3);
+        }
+        .ac-table {
+          table-layout: fixed;
+        }
+        .ac-table :is(.ac-sample, .pass) {
+          padding-inline: var(--space-1);
+        }
       }
       .pass.aaa {
         color: var(--accent-text);
@@ -197,7 +212,7 @@
             current theme.
           </p>
         </div>
-        <div class="card" style="padding: 8px 24px">
+        <div class="card contrast-card">
           <table class="ac-table">
             <thead>
               <tr>
@@ -298,7 +313,7 @@
             <b>Contrast → Auto / High</b> — or let the OS drive it.
           </p>
         </div>
-        <div class="card" style="padding: 8px 24px; margin-bottom: 18px">
+        <div class="card contrast-card" style="margin-bottom: var(--space-7)">
           <table class="ac-table">
             <thead>
               <tr>

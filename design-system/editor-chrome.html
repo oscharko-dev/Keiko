@@ -35,48 +35,30 @@
         <div class="ey">Guidelines · 10 · Editor</div>
         <h1>Editor chrome &amp; tabs</h1>
         <p class="lead">
-          The frame around the code well — the parts a developer reads a hundred times an hour
-          without noticing. Tabs, breadcrumbs, splits, minimap and the status bar. We
-          <b style="color: var(--fg)">orient</b> at the strong ideas in JetBrains IDEs and rebuild
-          them in the Keiko hand: one monochrome surface, one green accent reserved for state, every
-          value from
+          Keep the file name, path and cursor position visible together. A marker identifies the
+          active tab and a dot marks unsaved edits. Use the same editor tokens across views,
+          starting with
           <code style="font-family: var(--font-mono); color: var(--accent-text)">--ed-*</code>.
         </p>
       </header>
 
       <!-- 01 SHOWCASE -->
       <section class="sec" id="showcase">
-        <div
-          class="sec-head"
-          style="
-            display: flex;
-            align-items: flex-end;
-            justify-content: space-between;
-            gap: 20px;
-            flex-wrap: wrap;
-          "
-        >
-          <div>
-            <div class="num">01 — SHOWCASE</div>
-            <h2>The frame, assembled</h2>
-            <p>
-              Title bar, tab strip, breadcrumbs, code well, minimap and status bar — every chrome
-              token in one surface. Switch the appearance to preview it in place.
-            </p>
-          </div>
-          <div class="vseg" role="group" aria-label="Editor appearance">
-            <button type="button" data-variant="dark" aria-pressed="true">Dark</button>
-            <button type="button" data-variant="light" aria-pressed="false">Light</button>
-            <button type="button" data-variant="hc" aria-pressed="false">High-contrast</button>
-          </div>
+        <div class="sec-head">
+          <div class="num">01 — SHOWCASE</div>
+          <h2>Finding your place in a file</h2>
+          <p>
+            Use Appearance and Contrast in the navigation to compare this example with the rest of
+            the workspace. On a narrow screen, open Browse first.
+          </p>
         </div>
 
-        <div class="ev-frame" id="edDemo" data-theme="dark">
+        <div class="ev-frame" id="edDemo">
           <div class="ev-titlebar">
             <span class="ev-traffic"><i></i><i></i><i></i></span>
             <span class="ev-proj">Keiko</span>
             <span class="ev-branch"
-              ><span class="ico" data-licon="branch" data-size="13"></span>release/0.3.0</span
+              ><span class="ico" data-licon="branch" data-size="13"></span>feature/client</span
             >
             <span class="grow"></span>
             <span class="ev-tools">
@@ -136,7 +118,8 @@
                 ><span class="ev-gln">3</span><span class="ev-gln">4</span
                 ><span class="ev-gln cur">5</span><span class="ev-gln">6</span
                 ><span class="ev-gln">7</span><span class="ev-gln">8</span
-                ><span class="ev-gln">9</span><span class="ev-gln">10</span>
+                ><span class="ev-gln">9</span><span class="ev-gln">10</span
+                ><span class="ev-gln">11</span>
               </div>
               <div class="ev-lines">
                 <span class="ev-line"
@@ -150,7 +133,7 @@
                 ><span class="ev-line"
                   ><span class="t-key">export</span> <span class="t-key">interface</span>
                   <span class="t-typ">Agent</span> <span class="t-pun">{</span></span
-                ><span class="ev-line active">
+                ><span class="ev-line active indent">
                   <span class="t-prop">id</span><span class="t-op">:</span>
                   <span class="t-typ">string</span><span class="t-pun">;</span>
                   <span class="t-prop">status</span><span class="t-op">:</span>
@@ -166,17 +149,17 @@
                   ><span class="t-op">:</span> <span class="t-typ">Promise</span
                   ><span class="t-op">&lt;</span><span class="t-typ">Agent</span
                   ><span class="t-pun">[]&gt;</span> <span class="t-pun">{</span></span
-                ><span class="ev-line">
+                ><span class="ev-line indent">
                   <span class="t-key">const</span> <span class="t-var">res</span>
                   <span class="t-op">=</span> <span class="t-key">await</span>
                   <span class="t-fn">fetch</span><span class="t-pun">(</span
                   ><span class="t-str">`/api/agents`</span><span class="t-pun">)</span
                   ><span class="t-pun">;</span></span
-                ><span class="ev-line">
+                ><span class="ev-line indent">
                   <span class="t-key">return</span> <span class="t-var">res</span
                   ><span class="t-op">.</span><span class="t-fn">json</span
                   ><span class="t-pun">();</span></span
-                >
+                ><span class="ev-line"><span class="t-pun">}</span></span>
               </div>
             </div>
             <div class="ev-minimap" aria-hidden="true">
@@ -194,12 +177,16 @@
           </div>
           <div class="ev-status">
             <span class="br"
-              ><span class="ico" data-licon="branch" data-size="13"></span>release/0.3.0</span
+              ><span class="ico" data-licon="branch" data-size="13"></span>feature/client</span
             >
-            <span class="di e"><span class="ico" data-licon="error" data-size="13"></span>1</span>
-            <span class="di w"><span class="ico" data-licon="alert" data-size="13"></span>2</span>
+            <span class="di e"
+              ><span class="ico" data-licon="error" data-size="13"></span>1 error</span
+            >
+            <span class="di w"
+              ><span class="ico" data-licon="alert" data-size="13"></span>2 warnings</span
+            >
             <span class="sp"></span>
-            <span class="it">Ln 5, Col 28</span>
+            <span class="it">Ln 5, Col 44</span>
             <span class="it">Spaces: 2</span>
             <span class="it">UTF-8</span>
             <span class="it">LF</span>
@@ -209,7 +196,7 @@
         <p class="muted-cap" style="margin-top: 14px">
           One frame, six chrome systems. The active tab carries the 2&nbsp;px accent marker;
           <code>agent.ts</code> shows an unsaved dot; <code>types.ts</code> is an italic preview
-          tab. Everything else is neutral — the surface stays quiet so the code is loud.
+          tab. The footer gives the diagnostic counts and cursor position.
         </p>
       </section>
 
@@ -361,7 +348,7 @@
             shouting.
           </p>
         </div>
-        <div class="ev-frame" style="display: grid; grid-template-columns: 1fr 1fr">
+        <div class="ev-frame ev-split">
           <div
             style="
               border-right: 1px solid var(--line);
@@ -388,7 +375,7 @@
                   <span class="t-fn">url</span><span class="t-pun">(</span
                   ><span class="t-var">p</span><span class="t-pun">)</span>
                   <span class="t-pun">{</span><span class="ev-caret"></span></span
-                ><span class="ev-line">
+                ><span class="ev-line indent">
                   <span class="t-key">return</span> <span class="t-var">base</span>
                   <span class="t-op">+</span> <span class="t-var">p</span
                   ><span class="t-pun">;</span></span
@@ -520,12 +507,11 @@
           <div class="num">05 — STATUS BAR</div>
           <h2>The status line, mapped</h2>
           <p>
-            Quiet by default, dense with truth. Diagnostics on the left (counts, branch), document
-            facts on the right (position, indent, encoding, EOL, language). Each item is a click
-            target that opens its own control.
+            Keep the branch and diagnostics together. Let the document details wrap as a group when
+            the editor narrows. Keep each label beside its value.
           </p>
         </div>
-        <div class="ev-anat" style="padding-top: 34px">
+        <div class="ev-anat">
           <div
             class="ev-status"
             style="
@@ -535,48 +521,42 @@
             "
           >
             <span class="br"
-              ><span class="ico" data-licon="branch" data-size="13"></span>release/0.3.0</span
+              ><span class="ico" data-licon="branch" data-size="13"></span>feature/client</span
             >
-            <span class="di e"><span class="ico" data-licon="error" data-size="13"></span>1</span>
-            <span class="di w"><span class="ico" data-licon="alert" data-size="13"></span>2</span>
+            <span class="di e"
+              ><span class="ico" data-licon="error" data-size="13"></span>1 error</span
+            >
+            <span class="di w"
+              ><span class="ico" data-licon="alert" data-size="13"></span>2 warnings</span
+            >
             <span class="sp"></span>
-            <span class="it">Ln 5, Col 28</span>
+            <span class="it">Ln 5, Col 44</span>
             <span class="it">Spaces: 2</span>
             <span class="it">UTF-8</span>
             <span class="it">LF</span>
             <span class="it">TypeScript</span>
-            <span class="ev-callout" style="left: 24px; top: -28px">1</span>
-            <span class="ev-callout" style="left: 128px; top: -28px">2</span>
-            <span class="ev-callout" style="right: 236px; top: -28px">3</span>
-            <span class="ev-callout" style="right: 150px; top: -28px">4</span>
-            <span class="ev-callout" style="right: 40px; top: -28px">5</span>
           </div>
         </div>
         <div class="ev-legend">
           <div class="li">
-            <span class="n">1</span>
             <div>
               <b>Branch</b> — current VCS branch, accent-tinted. Click → branch switcher.
               <code>--ed-statusbar-accent</code>
             </div>
           </div>
           <div class="li">
-            <span class="n">2</span>
             <div>
               <b>Diagnostics</b> — error + warning counts, status hues, shape-coded icons. Click →
               Problems. <code>--ed-error / --ed-warn</code>
             </div>
           </div>
           <div class="li">
-            <span class="n">3</span>
             <div><b>Caret position</b> — <code>Ln, Col</code>. Click → Go to line.</div>
           </div>
           <div class="li">
-            <span class="n">4</span>
             <div><b>Document facts</b> — indent, encoding, line ending. Each opens its picker.</div>
           </div>
           <div class="li">
-            <span class="n">5</span>
             <div>
               <b>Language</b> — resolved language mode for the file. Click → language switcher.
             </div>
@@ -652,7 +632,7 @@
                     ><span class="t-var">s</span><span class="t-pun">,</span>
                     <span class="t-var">a</span><span class="t-pun">)</span>
                     <span class="t-pun">{</span></span
-                  ><span class="ev-line">
+                  ><span class="ev-line indent">
                     <span class="t-key">switch</span> <span class="t-pun">(</span
                     ><span class="t-var">a</span><span class="t-op">.</span
                     ><span class="t-prop">type</span><span class="t-pun">)</span>
@@ -660,7 +640,7 @@
                   ><span class="ev-line">
                     <span class="t-key">case</span> <span class="t-str">"add"</span
                     ><span class="t-op">:</span></span
-                  ><span class="ev-line">
+                  ><span class="ev-line indent">
                     <span class="t-key">return</span> <span class="t-pun">[</span
                     ><span class="t-op">...</span><span class="t-var">s</span
                     ><span class="t-pun">,</span> <span class="t-var">a</span
@@ -668,7 +648,7 @@
                     ><span class="t-pun">];</span></span
                   ><span class="ev-line">
                     <span class="t-key">default</span><span class="t-op">:</span></span
-                  ><span class="ev-line">
+                  ><span class="ev-line indent">
                     <span class="t-key">return</span> <span class="t-var">s</span
                     ><span class="t-pun">;</span></span
                   ><span class="ev-line"><span class="t-pun">}}</span></span>
@@ -790,24 +770,6 @@
       </section>
     </main>
 
-    <script>
-      var demo = document.getElementById("edDemo");
-      document.querySelectorAll(".vseg button").forEach(function (b) {
-        b.addEventListener("click", function () {
-          document.querySelectorAll(".vseg button").forEach(function (x) {
-            x.setAttribute("aria-pressed", "false");
-          });
-          b.setAttribute("aria-pressed", "true");
-          var v = b.dataset.variant;
-          demo.dataset.theme = v === "light" ? "light" : "dark";
-          if (v === "hc") {
-            demo.dataset.hc = "more";
-          } else {
-            delete demo.dataset.hc;
-          }
-        });
-      });
-    </script>
     <script src="theme-control.js"></script>
   </body>
 </html>

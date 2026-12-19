@@ -1692,3 +1692,63 @@ test("reference interactions, keyboard, contrast and reflow", async (t) => {
     }
   }
 });
+
+/** @param {import("@playwright/test").Page} page */
+async function readingDefects(page) {
+  return page.evaluate(() => {
+    /** @type {string[]} */
+    const defects = [];
+    if (document.documentElement.scrollWidth > window.innerWidth) defects.push("page scroll");
+    document.querySelectorAll(".ev-code, .ed-code").forEach((box) => {
+      if (!box.getClientRects().length) return;
+      const numbers = box.querySelectorAll(":scope > :is(.ev-gutter,.ed-gutter) > *");
+      const source = box.querySelectorAll(":scope > :is(.ev-lines,.ed-lines) > *");
+      if (!source.length || numbers.length !== source.length) defects.push("line count");
+      for (const [i, line] of source.entries()) {
+        const rect = line.getBoundingClientRect();
+        const gutter = numbers[i]?.getBoundingClientRect();
+        if (!gutter || Math.abs(rect.top - gutter.top) > 1 || rect.width < 1)
+          defects.push("misaligned line " + (i + 1));
+      }
+    });
+    const selector =
+      ".ev-code, .ed-code, .ev-frame, .ed-demo, .canvas-demo, .vw-win, .ac-table, .ev-console, .gx, .difg";
+    for (const el of document.querySelectorAll(selector)) {
+      const style = getComputedStyle(el);
+      if (el.scrollWidth > el.clientWidth + 2 && style.overflowX !== "auto")
+        defects.push(el.className + " clipped horizontally");
+      if (el.scrollHeight > el.clientHeight + 2 && style.overflowY === "hidden")
+        defects.push(el.className + " clipped vertically");
+    }
+    return [...new Set(defects)];
+  });
+}
+
+test("editor lines, workspace diagrams and contrast tables survive text spacing and reflow", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const specimens = pages.filter(
+    (name) => name.startsWith("editor-") || ["patterns", "accessibility"].includes(name),
+  );
+  for (const name of specimens) {
+    await t.test(name, async (subtest) => {
+      const page = await visit(browser, name, "light");
+      subtest.after(() => page.close());
+      const problems = [];
+      for (const spacing of ["normal", "expanded"]) {
+        if (spacing === "expanded") {
+          await page.addStyleTag({
+            content: `* {line-height:1.5!important;letter-spacing:0.12em!important;word-spacing:0.16em!important}
+                      p {margin-block-end:2em!important}`,
+          });
+        }
+        for (const width of [320, 660, 910, 1270]) {
+          await page.setViewportSize({ width, height: 800 });
+          const defects = await readingDefects(page);
+          if (defects.length) problems.push({ spacing, width, defects });
+        }
+      }
+      assert.deepEqual(problems, []);
+    });
+  }
+});

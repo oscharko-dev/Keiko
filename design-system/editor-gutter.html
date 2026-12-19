@@ -26,9 +26,9 @@
     <style>
       .gx {
         display: grid;
-        grid-template-columns: 24px 34px 6px 16px 1fr;
+        grid-template-columns: 24px 34px 6px 16px minmax(0, 1fr);
         align-items: center;
-        height: 1.7em;
+        min-block-size: 1lh;
         font: 400 13px/1.7 var(--font-mono);
       }
       .gx .bpm {
@@ -53,7 +53,8 @@
         color: var(--ed-fold-arrow);
       }
       .gx .gc {
-        white-space: pre;
+        white-space: normal;
+        overflow-wrap: anywhere;
         color: var(--ed-fg);
         padding-left: 8px;
       }
@@ -62,6 +63,19 @@
         box-shadow: inset 2px 0 0 var(--ed-bracket-match);
         margin-left: -8px;
         padding-left: 16px;
+      }
+      .run-choices {
+        margin: var(--space-4) var(--space-5);
+        max-inline-size: var(--measure-form);
+        inline-size: fit-content;
+      }
+      .run-choices .ev-menu {
+        min-inline-size: 0;
+      }
+      .run-choices .ev-mi {
+        min-block-size: var(--control-height);
+        block-size: auto;
+        flex-wrap: wrap;
       }
       .gwell {
         background: var(--ed-bg);
@@ -238,8 +252,8 @@
                 ><span class="t-num">2</span><span class="t-pun">);</span></span
               >
             </div>
-            <div style="position: absolute; left: 30px; top: 8px; z-index: 6">
-              <div class="ev-menu" style="min-width: 188px">
+            <div class="run-choices">
+              <div class="ev-menu">
                 <div class="ev-mi on">
                   <span class="mic" style="color: var(--ed-run-glyph)"
                     ><span class="ico" data-licon="run" data-size="14"></span></span

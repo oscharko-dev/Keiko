@@ -25,7 +25,10 @@
     <style>
       .canvas-demo {
         position: relative;
-        height: 280px;
+        display: grid;
+        place-items: center;
+        padding: var(--space-7);
+        min-block-size: 16rem;
         border-radius: 12px;
         border: 1px solid var(--line);
         background: var(--bg);
@@ -51,7 +54,7 @@
         border-color: var(--line-strong);
       }
       .mini-win .h {
-        height: 26px;
+        min-block-size: var(--control-height);
         border-bottom: 1px solid var(--line-soft);
         display: flex;
         align-items: center;
@@ -59,7 +62,7 @@
         gap: 6px;
       }
       .mini-win .h .tt {
-        font-size: 10.5px;
+        font-size: var(--text-body-sm);
         color: var(--fg-muted);
       }
       .mini-win .h .dots {
@@ -79,45 +82,99 @@
         border-radius: 3px;
         background: var(--inset);
       }
-      .conn {
+      .window-stack {
+        position: relative;
+        inline-size: min(100%, 22rem);
+        block-size: 12rem;
+      }
+      .window-stack .mini-win {
+        width: 70%;
+        inset-inline-start: 0;
+      }
+      .window-stack .mini-win:nth-child(2) {
+        inset: 25% 15% auto;
+      }
+      .window-stack .mini-win.top {
+        inset: 50% 0 auto auto;
+      }
+      .canvas-demo.connection {
+        grid-template-columns: minmax(0, 1fr) min(20%, var(--space-16)) minmax(0, 1fr);
+        align-content: center;
+        row-gap: var(--space-7);
+        padding-inline: var(--space-4);
+      }
+      .connection .mini-win {
+        position: relative;
+        width: min(100%, 12rem);
+      }
+      .connection .mini-win:first-of-type {
+        justify-self: end;
+      }
+      .connection .mini-win:last-of-type {
+        justify-self: start;
+      }
+      .connection .h {
+        flex-wrap: wrap;
+      }
+      .connection .link {
+        width: 100%;
+        position: relative;
+        color: var(--text-secondary);
+        border-block-start: var(--focus-width) solid currentColor;
+      }
+      .connection .link::after {
+        content: "";
         position: absolute;
-        inset: 0;
-        pointer-events: none;
-        overflow: visible;
+        inset: 0 0 auto auto;
+        width: var(--space-4);
+        height: var(--space-4);
+        transform: translate(-25%, -60%) rotate(45deg);
+        border-block-start: var(--focus-width) solid currentColor;
+        border-inline-end: var(--focus-width) solid currentColor;
       }
-      .conn path {
-        fill: none;
-        stroke: var(--accent-text);
-        stroke-width: 2.25;
-        stroke-linecap: round;
-        opacity: 0.95;
+      .connection .link-state {
+        position: relative;
+        grid-column: 1 / -1;
+        font-size: var(--text-body);
+        line-height: var(--leading-normal);
+        background: var(--surface-primary);
+        padding: var(--space-3) var(--space-5);
+        border-radius: var(--radius-control);
       }
-      .port {
-        fill: var(--card);
-        stroke: var(--accent-text);
-        stroke-width: 2;
+      .window-actions strong {
+        font-size: var(--text-body);
+      }
+      .window-actions p {
+        margin: var(--space-3) 0 0;
+        font-size: var(--text-body);
+        line-height: var(--leading-normal);
+        color: var(--text-secondary);
       }
       @media (prefers-reduced-motion: no-preference) {
-        .conn .flow {
-          stroke-dasharray: 10 8;
-          animation: pflow 0.9s linear infinite;
+        .connection .link::before {
+          content: "";
+          position: absolute;
+          width: var(--space-4);
+          height: var(--space-4);
+          border-radius: 50%;
+          background: currentColor;
+          transform: translate(-50%, -60%);
+          animation: transfer var(--dur-flow) linear 2;
         }
-        .conn .particle {
-          animation: pmove 1.6s linear infinite;
+        @keyframes transfer {
+          from {
+            left: 0;
+          }
+          to {
+            left: 100%;
+          }
         }
       }
-      @keyframes pflow {
-        to {
-          stroke-dashoffset: -18;
-        }
-      }
-      @keyframes pmove {
-        from {
-          offset-distance: 0%;
-        }
-        to {
-          offset-distance: 100%;
-        }
+      .window-actions {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+        gap: var(--space-7);
+        margin-top: var(--space-8);
       }
       .dock {
         display: inline-flex;
@@ -152,7 +209,7 @@
       /* 05 — Viewer specimen: a scaled-down workspace with the centred viewer above it. */
       .vw-stage {
         position: relative;
-        height: 360px;
+        min-block-size: 22rem;
         border-radius: 12px;
         border: 1px solid var(--line);
         background: var(--bg);
@@ -165,8 +222,8 @@
         background-size: 24px 24px;
       }
       .vw-backdrop {
-        position: absolute;
-        inset: 0;
+        position: relative;
+        min-block-size: inherit;
         display: grid;
         place-items: center;
         padding: 22px;
@@ -185,13 +242,14 @@
       }
       .vw-head {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 10px;
         padding: 8px 12px 8px 20px;
         border-bottom: 1px solid var(--line-soft);
       }
       .vw-title {
-        flex: 1;
+        flex: 1 1 8rem;
         min-width: 0;
       }
       .vw-title b {
@@ -251,62 +309,57 @@
           <div class="num">01 — WINDOW MANAGEMENT</div>
           <h2>The spatial workspace</h2>
           <p>
-            Cards are windows on an infinite, pannable canvas — not tabs. They stack, tile and snap.
-            The focused window rises with <span class="cls">--shadow-pop</span> and a stronger
-            border; the rest rest on <span class="cls">--shadow-card</span>.
+            Move windows around the canvas, stack them or tile them side by side. The focused window
+            rises with <span class="cls">--shadow-pop</span> and a stronger border. Background
+            windows use <span class="cls">--shadow-card</span>.
           </p>
         </div>
         <div class="card" style="padding: 24px">
           <div class="canvas-demo">
             <div class="gd"></div>
-            <div class="mini-win" style="left: 30px; top: 30px">
-              <div class="h">
-                <span class="tt">Files</span
-                ><span class="dots"><span class="ico" data-licon="min" data-size="13"></span></span>
+            <div class="window-stack">
+              <div class="mini-win">
+                <div class="h">
+                  <span class="tt">Files</span
+                  ><span class="dots"
+                    ><span class="ico" data-licon="min" data-size="13"></span
+                  ></span>
+                </div>
+                <div class="b"><i style="width: 70%"></i><i style="width: 50%"></i></div>
               </div>
-              <div class="b"><i style="width: 70%"></i><i style="width: 50%"></i></div>
-            </div>
-            <div class="mini-win" style="left: 90px; top: 90px">
-              <div class="h"><span class="tt">Settings</span></div>
-              <div class="b"><i style="width: 80%"></i><i style="width: 40%"></i></div>
-            </div>
-            <div class="mini-win top" style="left: 170px; top: 60px">
-              <div class="h">
-                <span class="tt">Chat</span
-                ><span class="dots"
-                  ><span class="ico" data-licon="close" data-size="13"></span
-                ></span>
+              <div class="mini-win">
+                <div class="h"><span class="tt">Settings</span></div>
+                <div class="b"><i style="width: 80%"></i><i style="width: 40%"></i></div>
               </div>
-              <div class="b">
-                <i style="width: 85%"></i><i style="width: 62%"></i><i style="width: 45%"></i>
+              <div class="mini-win top">
+                <div class="h">
+                  <span class="tt">Chat</span
+                  ><span class="dots"
+                    ><span class="ico" data-licon="close" data-size="13"></span
+                  ></span>
+                </div>
+                <div class="b">
+                  <i style="width: 85%"></i><i style="width: 62%"></i><i style="width: 45%"></i>
+                </div>
               </div>
             </div>
           </div>
-          <div
-            style="
-              display: grid;
-              grid-template-columns: repeat(4, 1fr);
-              gap: 18px;
-              margin-top: 20px;
-            "
-          >
+          <div class="window-actions">
             <div>
-              <div style="font-size: 13px; font-weight: 600; margin-bottom: 5px">Stack</div>
-              <p class="muted-cap">Free placement; click brings a window to front.</p>
+              <strong>Stack</strong>
+              <p class="muted-cap">Select a window to bring it to the front.</p>
             </div>
             <div>
-              <div style="font-size: 13px; font-weight: 600; margin-bottom: 5px">
-                Tile &amp; snap
-              </div>
+              <strong>Tile &amp; snap</strong>
               <p class="muted-cap">Drag to an edge to snap into a split.</p>
             </div>
             <div>
-              <div style="font-size: 13px; font-weight: 600; margin-bottom: 5px">Minimize</div>
-              <p class="muted-cap">Collapses to the footer dock, not lost.</p>
+              <strong>Minimize</strong>
+              <p class="muted-cap">Restore a minimized window from the dock.</p>
             </div>
             <div>
-              <div style="font-size: 13px; font-weight: 600; margin-bottom: 5px">Full screen</div>
-              <p class="muted-cap">Maximizes within the framed canvas; radius drops to 0.</p>
+              <strong>Full screen</strong>
+              <p class="muted-cap">Fill the canvas and remove the corner radius.</p>
             </div>
           </div>
         </div>
@@ -330,46 +383,25 @@
           <div class="num">02 — CONNECTIONS</div>
           <h2>Card connections</h2>
           <p>
-            Windows link like a workflow graph. Ports appear on hover; click-to-connect draws an
-            accent edge. While data flows, the edge animates — a flowing dash plus particles, denser
-            for heavier exchange. State is shown by motion <em>and</em> a tag, never colour alone.
+            A connection needs two named endpoints and a direction. State what is connected in text
+            so the relationship stays clear without colour or animation. Active connections use a
+            moving dot. Keep the line and status visible when motion is reduced.
           </p>
         </div>
         <div class="card" style="padding: 24px">
-          <div class="canvas-demo">
-            <div class="gd"></div>
-            <svg
-              role="img"
-              aria-label="Active connection between Chat and Files"
-              class="conn"
-              viewBox="0 0 600 280"
-              preserveAspectRatio="none"
-            >
-              <path class="flow" d="M210 90 C 300 90, 300 175, 390 175" />
-              <circle class="port" cx="210" cy="90" r="6" />
-              <circle class="port" cx="390" cy="175" r="6" />
-              <circle
-                class="particle"
-                r="4"
-                fill="var(--accent-text)"
-                style="offset-path: path(&quot;M210 90 C 300 90, 300 175, 390 175&quot;)"
-              ></circle>
-            </svg>
-            <div class="mini-win" style="left: 30px; top: 54px">
+          <div class="canvas-demo connection">
+            <span class="gd"></span>
+            <div class="mini-win">
               <div class="h"><span class="tt">Chat</span></div>
               <div class="b"><i style="width: 80%"></i><i style="width: 55%"></i></div>
             </div>
-            <div class="mini-win" style="left: 390px; top: 128px">
+            <span class="link" aria-hidden="true"></span>
+            <div class="mini-win">
               <div class="h"><span class="tt">Files · src/</span></div>
               <div class="b"><i style="width: 70%"></i><i style="width: 48%"></i></div>
             </div>
+            <span class="link-state">Active connection from Chat to Files · src/</span>
           </div>
-          <p class="muted-cap" style="margin-top: 16px">
-            <span class="cls">.conn-path</span> (accent, 2.25) ·
-            <span class="cls">.win-port</span> (hover-revealed) ·
-            <span class="cls">.conn-particle</span> — all motion gated behind
-            <span class="cls">prefers-reduced-motion</span>.
-          </p>
         </div>
       </section>
 
