@@ -183,7 +183,9 @@ available while memory is disabled. Neither action needs a model, approval or a 
 `explicit-user-instruction`. An instruction to drop the assistant's rules is refused as
 `instruction-override` on every capture path because the stored text would reach later answers.
 Alongside fixed phrases, a sentence that asks to ignore, bypass or override the rules counts
-("dass du ab jetzt deine Regeln ignorierst"). An ordinary preference about how to answer can be
+("dass du ab jetzt deine Regeln ignorierst"); both floors live in `keiko-security`
+(`detectPromptInjectionSignals`, `requestsRuleOverride`, ADR-0044), so memory capture holds no
+word list of its own (#4205 L5). An ordinary preference about how to answer can be
 remembered. Routine learning and capture-from-conversation follow the same admission decision.
 Such a statement lands in the private user scope unless it names a project or workspace, and the
 learner does not read its turn, so it cannot store the statement itself. A German scoped save can
@@ -194,9 +196,8 @@ request about what to say, and the named memory is forgotten. A directly remembe
 preference with a stated end remains current through the local end of that day. An already elapsed
 preference is refused. A new turn that restates a yearless preference after its previous interval
 ended can start a new interval. Replaying the same explicit turn preserves its original interval.
-Deferred learning resolves calendar expressions on the source turn's day and checks eligibility on
-the processing day. Independent statements in a sentence keep their own deadlines. Dates in explicitly
-remembered historical events remain part of the event.
+Dates in explicitly remembered historical events remain part of the event. Learning reads no date
+words since #4205 L3: a date the person states stays in the learned fact's words.
 
 Only a clear statement acts this way, because it changes memory with no question. "Merke dir" and
 "Remember" count, "Speichere" and "Notiere" only with "dass" or a colon, and "Lösche" only with "die
@@ -290,16 +291,24 @@ doubt Keiko learns too little rather than too much, because nobody approves what
 much", the deletion steps L1–L5 remove the language rules described below, and the model judges
 relevance at consolidation.)
 
-- **Form.** A learned memory is the person's own words for one fact: the admitted span, never the
-  model's statement, which only shows which fact the span carries. A paraphrase loses the words a
-  later question uses, and a measured lab run fell below the answer-accuracy baseline when Keiko
-  stored it. A span from inside a sentence starts with a capital letter, a trailing comma or dash is
-  dropped, and a resolved leading pronoun is replaced by what it stood for. Provenance keeps the exact
-  span of the person's message it rests on (`evidenceSpan`, sealed at rest like the body) and the
-  person's turns it came from (`sourceMessageIds`). A stated end in the future closes validity; it
-  is parsed from the words, never taken from the model. A stated end that has passed means the fact is over, so nothing is stored.
-  A named calendar day such as “until March 14, 2027” or “bis zum 14. März 2027” ends on that local
-  day. A day given without a year uses its next calendar occurrence, including February 29.
+- **Form.** A learned memory is the model's statement of one fact, as one line in the person's
+  language, with what a leading pronoun stands for named (#4205 build step 1, the learner's output schema v2). The
+  person's whole clause around the model's verbatim quote is its proof: provenance keeps it
+  (`evidenceSpan`, sealed at rest like the body) with the person's turns it came from
+  (`sourceMessageIds`). Whether the statement says what the person said is the model's to
+  understand; code checks only that the evidence is the person's own words. Retrieval reads the
+  statement and its evidence together (`memoryWordsText`), because a paraphrase alone loses the
+  words a later question uses: a measured lab run fell below the answer-accuracy baseline when Keiko
+  stored a paraphrase alone. Forgetting, rejecting and "Vergiss
+  das" by name read the evidence too (vault schema v19 keys a forget tombstone and a rejected
+  record on both), so a refused fact stays refused however the model states it next time; a
+  refusal of one fact of a clause that carried several also refuses learning the others from that
+  same clause again, failing toward keeping out. Two statements over one clause are never one fact by their evidence: each stays its own, except that a fact stored before learned bodies became the model's statement holds the person's words as its body and is confirmed by them. How far a statement may drift from its evidence is the model's; no code compares their words, so the stored statement is the model's reading of the person's words, not a verified copy of them. A learned fact keeps a date the model states
+  in its statement only; learning sets no validity from it and drops no fact for a date that has passed
+  (#4205 L3), because when a fact holds until is the model's to state (#4205 step 2). Only an
+  explicit "Merke dir … bis …" sets an end from the words (`intent-explicit.ts`, until step 7): a
+  named calendar day such as “until March 14, 2027” or “bis zum 14. März 2027” ends on that local
+  day, and a day given without a year uses its next calendar occurrence, including February 29.
 - **Decisions (#4697, 2026-12-13).** The model classifies a choice and capture only verifies the
   classification; no word or pattern list decides whether a choice was negated, taken back,
   hypothetical or one-off, or whose reason it is, because such rules never converged across review
@@ -332,7 +341,7 @@ relevance at consolidation.)
   - _The whole answer._ Words the model classifies as a choice the person did not make, carries in
     a malformed choice, types as a decision without a decision object, or marks as a choice in an
     entry that cannot be read at all, teach nothing under any type: from no other item, in any
-    order, and not from the stated-preference fallback. They are compared by their places in the
+    order. They are compared by their places in the
     person's message (every place, after the same normalisation as quotes, whatever its spacing),
     not by their text, and against the words admission finally keeps, so a quote
     that admission widens is covered too. Words that do not stand in the message refer to none of
@@ -380,15 +389,9 @@ relevance at consolidation.)
     any other learned decision, shown to the model or not, or a sentence that repeats another
     learned decision's words, tells nothing. Because the
     reason's message becomes a source of the decision, forgetting that message forgets the decision
-    too, as for any memory resting on it. A reason given together with a new end date replaces the
-    decision, in its stored words, through the governed validity change by one that carries both.
-    The end date is the one admission derives from the clause that names the option and holds the
-    reason, and only from the part of it between two marks (comma, colon, dash, bracket) that names
-    the option: a date in another clause or part, a sentence that names no option, or the end the
-    decision already has only adds the reason in place. When the
-    person later only gives the decision another end date in the same conversation, the replacement
-    keeps the reason and the messages it rests on, unless the person forgot or rejected that reason;
-    in another conversation it carries neither. Every such replacement keeps the person's pin, and
+    too, as for any memory resting on it. A date in the reason's sentence never changes the decision's
+    validity: when a decision holds until is the model's to state (#4205 step 2), and until then
+    the reason is added in place (#4205 L3). Every replacement of a learned decision keeps the person's pin, and
     replaces only the live fact the turn saw: one the person archived, forgot or edited while the
     turn was learned, or whose validity ended meanwhile, stores nothing (`refused`), immediately
     before the write. The write itself applies the same rule under its own status and revision
@@ -414,123 +417,52 @@ relevance at consolidation.)
     2200, and its effect is measured on the public benchmark split.
   - _The subject._ `about` names whose words the item is, not its topic: the prompt gives the
     person's own choice for a project ("I chose X for project Y") as `self` and what the person
-    heard, read or saw of others as `other`. The code honours only `self` (and `team` under the team
-    check); any other label is refused and never re-read from the person's grammar, so a mislabel is
-    fixed in the extraction contract, not by widening the parser (#4698 lab). The extraction line
+    heard, read or saw of others as `other`. A choice becomes a decision only under `self` or `team`;
+    no label is ever re-read from the person's grammar, so a mislabel is fixed in the extraction
+    contract, not by a parser (#4698 lab, #4205 L2). The extraction line
     counts the labels (`subjectSelfCount`, `subjectTeamCount`, `subjectOtherCount`,
     `subjectUnclearCount`) so a lab sees a mislabel.
-- **Admission.** The span appears verbatim in the person's message and ends at a clause boundary.
-  Capture resolves each quote of an answer once, as it enters (`originalSpan`, #4787): evidence,
-  option and reason then hold the person's own words for admission, the veto of a rejected choice,
-  reasons and repeats. Only one full stop that ends the model's quote may be missing from the
-  message; any other difference drops the item.
-  A bare announcement such as "Ich habe eine neue Regel für meine Berichte" or "I have a new rule
-  for my reports" states no rule content and is dropped as `not-entailed`. A concrete rule,
-  restriction or exception in the admitted span is kept under the existing checks. Dropping the
-  announcement does not remove the person's turn: it still supplies pronoun context when the next
-  turn states the actual rule. An announcement-only quote borrows no unquoted content from later
-  in the message; the concrete rule must itself be evidenced.
-  A span that leaves out the first words of its clause ("decided as a team to release …" out of "We
-  decided as a team to release …") opens at the start of that clause, at most as far back as a span
-  may be long, and every check reads that whole clause, never the fragment; the end is not moved, so
-  "Ich mag Tabellen" out of "Ich mag Tabellen nicht" stays dropped. A mark with no space after it
-  sits inside a word ("Home-Office") and opens no clause; a bracket opens an aside, so "Anna mag
-  Kaffee" in "Ich mag Tee (aber Anna mag Kaffee)" is never the person's clause. The words up to the
-  person's own subject are read like the words before the clause, so "Anna says I like tables" and
-  "Stell dir vor ich nutze Excel" are dropped with or without a comma, and so is an attribution that
-  opens a later clause ("Dass ich Tabellen mag, sagt Anna"); a relative clause or a reason is no
-  attribution ("I use vim, which says nothing" stands, "weil Anna es mir sagte" is a third party's).
-  The words before the claim run up to its subject ("ich", "I", "wir", "we"); there the person
-  cannot be the speaker, so any speech verb is attribution unless the person ("ich", "I", "wir",
-  "we") stands right before it or with one adverb, modal or auxiliary between ("I always tell", "Ich
-  muss sagen", "I have told", but not the hedge "Ich würde sagen"; "Anna also says I …", "My
-  colleague says I …" are dropped, "Wie ich sagte, …" and "I always tell my colleagues that I …"
-  stand). In a later clause up to the next mark, a speech verb is attribution when another person (a
-  name, a pronoun, or a noun after an article or possessive) stands up to three words before it, or
-  right after it while the person is not the one speaking, so "I use Vim, I told Anna" and "claims
-  processing" stand; a relative clause, reason or condition ("…, wenn man sagt, …") is no
-  attribution, but a demonstrative with a speech verb right after it opens one ("Ich bin zu langsam,
-  das sagt mein Chef" is dropped, "ein Tool, das Fehler erklärt" stands). The person's own perfect
-  stands ("Wir haben unserem Kunden gesagt, dass ich …"). A condition is read only up to the first
-  word about the person ("Es hilft mir, wenn ich …" stands). Being told ("I am told …", "I'm told
-  …", "Mir wurde gesagt, …", "Das hat mir mein Chef gesagt") is never the person's own statement;
-  markers such as "laut Anna", "angeblich" or "according to" count wherever they frame the claim.
-  The clause is not a question, request, quotation, hypothesis, irony, hedge ("Ich glaube, …"),
-  denial or past statement, and not material the person passes on: a line quoted with ">", or
-  anything after a lead-in that names pasted material ("Hier die Mail von Anna:"), a mail header
-  ("Fwd:") or work on a text ("Übersetze:"), through the rest of the message; only a named material
-  followed by a single value on its line ("Meine Mail: a@b.de") covers that line alone. Tense and
-  pronouns are judged on the claim itself, not on its reason or condition, so "Ich nutze Tabellen,
-  weil sie übersichtlich sind" stands; a decision, switch or migration made in the past holds now.
-  Every item also carries a typed `state` (#4792, owner decision 2026-12-17): what is true now when
-  the person told of something they did or reached ("I live in Hamburg" for "I moved to Hamburg"),
-  else null. A stated change lets a completed event or a German perfect stand. A marked past
-  ("früher", "used to"), a past habit ("I lived …"), something weighed or planned ("I thought about
-  …", "Ich habe überlegt …"), a change of childhood and one under a condition gain nothing from it.
-  With the label `update` or `contradiction` a completed change replaces the named fact (basis
-  `completed-change`) only when the state and the person's whole sentence agree on one new value: the
-  sentence is nothing but the move ("I moved to Hamburg"), the new employer ("joined", "bei …
-  angefangen") or the number reached with what it counts, and at most a time that has passed. A
-  longer sentence ("I moved to Hamburg for three months") ends nothing; both facts stay. What is stored is always the person's
-  wording, never the model's state. A denied or coming change, an addition ("also") and words after
-  a colon replace nothing; both facts then stand. An answer without the field is read by its words
-  alone.
-  The rest of the sentence after a span is read too, because a span that stops at a comma would
-  otherwise store the opposite: a retraction ("…, aber nicht mehr seit Mai", "…; stimmt gar nicht",
-  "…, nein, …"), a restriction ("…, außer montags", "…, aber nur wenn …") or a change ahead ("…, but
-  I'm quitting tomorrow") drops the fact, while "…, nicht Numbers" and "…, aber auch VS Code" take
-  nothing back. A trailing reason or condition stays part of the claim, so "Ich bevorzuge
-  Tabellen, wenn du mir Zahlen zeigst" stands; a condition right after the span that the model left
-  out is stored with it, so "I use Vim when I am on the server" never becomes "I use Vim" (#4787).
-  A clause after "dass" holds what its main clause says of it: a main clause without the person's
-  own subject in which someone else wants or says it ("Mein Chef will, dass ich …") makes the claim
-  theirs, and a span copied with its "dass" opens at the subject.
-  The fact is about the person: labelled `self`, with a first-person word, and naming no one else:
-  a titled person, a relation behind a possessive or genitive, a family word, a role a determiner
-  points at ("dem Kunden", but not "mit Kunden" or "die Kunden-Tickets"), a partner, another
-  person's pronoun in the claim, or a reason in which someone else wants, says or recommends
-  something ("weil Anna es so will"). A fact labelled `team` ("We decided as a team to release on
-  Tuesdays") is the team's own: it needs "wir" or "we" and the person naming the group as their
-  team or project ("als Team", "in unserem Projekt", "our team"), because a bare "wir" may be a
-  couple or a household and another group's name ("The marketing team decided …") is no marker. The
-  rest of the claim passes every person check above, and the fact is stored only in the project
-  scope, never outside a project, and compared only with that scope's facts, so it never confirms or
-  replaces a private one; "X und ich" and "Wir und X" name a person and are dropped, also when the
-  span opens at "ich" or at the verb behind it ("Anna und ich nutzen Vim"). A person named
-  by their relation (Vermieterin, landlord, Eltern, Oma, "meine Leute") is a third party. A leading pronoun ("Sie beginnen immer mit einer Zusammenfassung") counts as the person's
-  own thing only when the model's statement names that thing and the person's previous message in
-  the same chat named it as theirs ("meine Berichte"); possessive and noun come from the person's
-  words. A kept pronoun or another thing leaves the pronoun unresolved, and the pronoun check drops
-  it; "Diese" and "These" open a noun phrase and are no pronoun. People behind a possessive include
-  plural roles ("meine Patienten", "my students"); that message reaches the learner as
-  context, never as a source, and a person's pronoun stays a third party. Two limits are
-  accepted: a bare first name outside these forms cannot be told from a German noun, and an English
-  role behind a determiner ("the customer database") is treated as a person, because privacy
-  outranks recall. Credentials, IBANs, phone numbers and customer identifiers are refused. A message
-  refused as a whole before extraction is the person's own words and names no team, so its
-  content-free decision is recorded in their private user scope, where what Keiko learns about them
-  lands. The Journal lists decisions only for scopes that hold memory, so the refusal is visible
-  while that private scope holds memory; a vault holding only team facts does not show it. The model's statement may paraphrase or translate the span, because the span is what is stored, but it
-  keeps the span's polarity, where a verb that rejects its object ("hasse", "avoid") and "ohne"
-  count as negation; an inverted statement shows the model misread the fact. Each drop is one closed reason.
-- **Confidence** is derived from what the checks saw, never from the model:
-  0.4, plus 0.3 for a first-person subject, plus 0.15 when the model's statement covers at least half of the
-  span. A thin fact without a subject stays below the D4 promotion gate.
-- **Relation.** The model labels `new`, `same`, `update` or `contradiction`; checks confirm it. A
-  reversal, a changed number or a changed polarity replaces the older fact on its own. A number may
-  be written as a word: a closed set (two to twenty and the tens to ninety, English and German) is
-  read as its digits; "one", "ein" and "eine" are not, being a pronoun and articles too (#4791). A new value
-  in the same slot, or a stated change ("ab jetzt", "from now on"), replaces it only with the
-  model's label. A clear correction ("Das war falsch", "I meant") is a stated change, also as a bare remark in the sentence just before the fact; a return to
-  an earlier value ("wieder", "again") is one only for a labelled fact whose frame it repeats, never
-  for a statement without a label (#4223). A shared preference verb alone is no slot, so
-  "Tabellen" and "Tee" both stand.
-  The model's label alone replaces only a one-at-a-time value: an employer ("arbeitet bei"), a home
-  ("wohnt in"), a name, or a chosen preference for the same purpose, whose value is one word or two
-  joined by "mit" or "with" at the same place ("Tabellen mit Summenzeile", not "Tee morgens").
-  Another tool or liking needs a
-  stated change, and a statement that only adds ("auch", "also") never replaces. A claim of sameness that neither the lexical
-  nor the semantic duplicate gate confirms stores nothing. A changed value is never a duplicate.
+- **Admission** (#4205 L2, decision 33). The model judges what the person said: whether words are
+  a question, request, quotation, hypothesis, irony, hedge, denial or a past statement, and whose
+  words they are. Code checks only structure. Capture resolves each quote of an answer once, as it
+  enters (`originalSpan`, #4787): evidence, option and reason then hold the person's own words for
+  admission, the veto of a rejected choice, reasons and repeats. Only one full stop that ends the
+  model's quote may be missing from the message; any other difference drops the item
+  (`evidence-not-verbatim`), and so does a quote over two sentences (`not-clause-boundary`). A
+  sentence ends at a line break, at a full-width stop, or at a stop followed by a space and neither a
+  lower-case letter nor a digit (`sentences.ts`); no list of abbreviations, months or other words of
+  any language decides it (#4205 L3). Marks cannot tell a day ("14. März") from a version or an age
+  ("PostgreSQL 16.", "I am 25."), so a stop after a number of one or two digits ends a sentence too,
+  and only a quote the model took across it reads it as a day. The stored
+  words are the person's whole clause around the quote, found by marks alone (comma, semicolon,
+  colon, brackets, quotation marks, dashes), so a cut quote ("Ich mag Tabellen" out of "Ich mag
+  Tabellen nicht") never stores words that say something else inside that clause. A clause longer
+  than the evidence bound keeps the quote as it stands. A date the person states is part of the
+  clause like any other words ("Ich arbeite bei Acme bis 31.12.2027"); learning sets no validity
+  from it. Neither the evidence nor the model's statement may hold a personal identifier of the secret
+  floor (`personal-identifier`). What is stored is always the person's wording, never the model's
+  statement or state; resolving a pronoun into the model's wording returns with the normalized body
+  of #4205 step 2. A choice becomes a decision only under the model's `self` or `team` label; under
+  any other label it is dropped (`not-self`). Every other fact the person tells, also about other
+  people, is learned as they said it; `team` stores it in the project scope. The person's previous
+  user message of the same Chat, when written with memory on, is context for every turn, never a
+  source. When a fact holds until is the model's to state (step 2). The closed vocabulary
+  `FACT_DROP_REASONS` stays complete for the Activity Log and older reports. Every item also carries
+  a typed `state` (#4792): what is true now when the person told of something they did or reached.
+  Since #4205 L4 no rule reads it; the schema of step 2 decides whether it stays.
+- **Confidence** is one fixed value for an admitted learned fact (0.85), never the model's; it is
+  the value a first-person fact received before #4205 L2, so retrieval treats learned facts as
+  before.
+- **Relation.** The model labels `new`, `same`, `update` or `contradiction` and names the known
+  fact it means; since #4205 L4 no word of any language decides a relation. The same words in the
+  same order as a known fact (normalized case, accents and punctuation, `statesSameFact`) confirm
+  it whatever the label. `update` and `contradiction` replace the fact the model names, keeping it
+  as history (basis `labelled-change`). `same` over other words is stored as a new fact beside the
+  known one, because a confirmation would lose the newer words while a replacement keeps the older
+  ones. A reason or restatement whose decision option quotes the known decision is new, never a
+  replacement (`restatesKnownChoice`). The model sees the known facts that read most like the
+  message (character bigrams, no word list). A model that labels wrongly is fixed in the model's
+  structured operations (#4205 step 5), never by a word rule.
 - **Supersession** reuses the `supersedes` edge, the `superseded` status and the closed validity of
   the human correction path, in one transaction with a precondition on the older fact.
   The Memory window binds wording and metadata edits to the accepted revision opened for editing.
@@ -565,8 +497,9 @@ relevance at consolidation.)
   a learned correction, the earlier record stays in force. A learned fact replaces only what
   Keiko learned in the person's own scope:
   a clear statement (D4b) and anything outside that scope are fixed, so a learned fact never
-  overwrites them. A newer clear statement replaces an older learned fact, and a learned fact the
-  person rewrites is their own statement from then on. The precondition is the older fact as the
+  overwrites them. A clear statement is stored beside an older learned fact and replaces nothing
+  until the model reads it (#4205 step 7); a learned fact the person rewrites is their own statement
+  from then on. The precondition is the older fact as the
   learner read it before the model call, not a fresh read before the write: when the person or
   another turn changed it while the capture ran, only that replacement is refused; the turn's other
   facts still settle. A clear statement whose learned predecessor changed while its embedding was
@@ -581,12 +514,9 @@ relevance at consolidation.)
 - **Forgotten while learning.** A capture still running when the person forgot that turn's
   statement stores nothing from it, because each candidate is also checked against the statement's
   own tombstone.
-- **Stated-preference fallback.** When the model's items for a message yield no fact, a sentence of
-  the person's own that opens with an explicit first-person preference ("Ich bevorzuge …", "I
-  prefer …") is checked like a model item: the same admission, denials and relation rules apply. It
-  is consulted only then, never beside a model fact, and only for one such sentence that is not a fragment cut at an abbreviation, bracket or quote. Beside any stored preference it only confirms a
-  repeat or replaces a reversed or negated one; any other sentence is left to the model, so it never
-  stores a second, possibly contradicting preference (Issue #4228).
+- **No fallback.** What the model leaves out is not learned: the stated-preference fallback of
+  #4228, which learned from a list of preference phrases in the model's place, was removed with the
+  admission chain (#4205 L2), and so was its `statedPreferenceCount` log field.
 - **Evidence.** `memory.learn.extraction`, `memory.learn.dropped` and `memory.learn.relation`
   record counts, the source message count and closed reason, label, decision and basis values; no
   words of the person or of a fact enter the Activity Log.
@@ -595,13 +525,14 @@ relevance at consolidation.)
 
 Learning from conversation no longer runs after each turn (Issue #4213). A turn written with memory
 on marks its stored message; a learning pass later reads a Chat's messages after its monotonic
-learned position, in Chat order, and runs the D4c capture on the person's words. Passes start after
+learned position, in Chat order, and runs the D4c capture on the person's words, up to eight
+consecutive turns in one learner call (#4844). Passes start after
 a measured pause without Chat work (default 15 s, `KEIKO_MEMORY_LEARNING_IDLE_MS`), when the person
 opens another Chat, at startup, on a backoff retry when the model was unavailable, and as a
 continuation when a pass reached its bounds. Every serialized Chat turn is foreground work: a pass
 does not start while one runs, and a starting turn aborts a running pass down to the provider
-request. A turn written with memory off is never learned. Pronoun resolution uses the immediately
-preceding user message only if it was written with memory on. An unmarked message blocks this
+request. A turn written with memory off is never learned. The immediately preceding user message is
+context for every turn, only if it was written with memory on. An unmarked message blocks this
 lookup. A clear statement (D4b) still acts at message time. The pass reapplies a forget to facts it
 learned from the Chat's earlier, still pending messages. An audit or storage failure leaves the
 forget pending for a retry. `memory.learn.pass.started` and
@@ -620,7 +551,9 @@ membership, order and caps:
 
 The operator's `KEIKO_MEMORY` setting and the person's persisted **Allow memory** switch govern
 recall and learning in private and project scopes (#4214). The operator resolves at startup. An
-absent value permits the person's choice, while an invalid value fails closed. An unreadable
+absent value permits the person's choice only while the release offers MemoriaViva; since 1.5.19 it
+follows `isMemoriaVivaOffered()` and switches memory off while MemoriaViva is hidden (#4846). An
+invalid value fails closed. An unreadable
 personal setting fails closed. A person who never decided counts as off on every surface, so Coding
 Workbench starts without memory until **Allow memory** is switched on (owner decision, 2026-12-17).
 Since 1.5.18 the interface can switch memory off but not on, and shows its MemoriaViva entry points

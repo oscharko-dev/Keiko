@@ -14,6 +14,7 @@ import {
   createLocalKnowledgeStoreVectorIndexPort,
   listCapsuleSources,
   listCapsules,
+  embeddingIdentityMatchesCentralModel,
   listRepositoryChunkLineRanges,
   readRepositoryFileFingerprints,
   repositoryContentFingerprint,
@@ -21,6 +22,7 @@ import {
   scoreVector,
   shapeEmbeddingQuery,
   vectorIndexPortAsRepoAdapter,
+  type CentralEmbeddingModel,
   type KnowledgeStore,
   type RepositoryChunkLineRange,
   type RepositoryFileFingerprint,
@@ -32,6 +34,7 @@ import {
   type OpenAIEmbeddingSuccess,
   type OpenAIEmbeddingOutcome,
   type GatewaySpendReservation,
+  type ModelProviderConfig,
 } from "@oscharko-dev/keiko-model-gateway";
 import {
   type SemanticSearchInput,
@@ -50,6 +53,9 @@ import { isValidScopePath } from "@oscharko-dev/keiko-contracts/connected-contex
 import { raceAbortDeadline } from "./abort-race.js";
 import { currentGatewayConfig, type UiHandlerDeps } from "./deps.js";
 import {
+  activeCentralEmbeddingModel,
+  activeCentralEmbeddingProvider,
+  centralEmbeddingModel,
   configuredEmbeddingProviders,
   localKnowledgeEmbeddingAdapterForProvider,
 } from "./local-knowledge-handlers.js";
@@ -110,6 +116,8 @@ interface EmbeddingContext extends SemanticRefreshOptions {
     typeof localKnowledgeEmbeddingAdapterForProvider
   >;
   readonly repositoryPod: ResolvedRepositoryPod;
+  // The same central model the adapter embeds with (#4821): a pod of another model is refused.
+  readonly centralEmbeddingModel: CentralEmbeddingModel | undefined;
   readonly observePodRetrieval?:
     ((observation: RepositoryPodRetrievalObservation) => void) | undefined;
 }
@@ -556,7 +564,7 @@ async function freshPodDocuments(
   let unavailableFileCount = 0;
   for (const document of documents) {
     if (semanticOperationStopped(ctx)) break;
-    const state = await podDocumentFreshness(ctx, pod, document);
+    const state = await podDocumentFreshness(ctx, pod, document); // NOSONAR typescript:S9382 -- the stop check runs before every read
     if (state === "fresh") fresh.push(document);
     else if (state === "stale") stale.push(document);
     else if (state === "unavailable") unavailableFileCount += 1;
@@ -674,6 +682,9 @@ async function repositoryPodHits(
       chunkFilter,
       ...(signal === undefined ? {} : { signal }),
       ...(pod.context.vectorIndex === undefined ? {} : { vectorIndex: pod.context.vectorIndex }),
+      ...(ctx.centralEmbeddingModel === undefined
+        ? {}
+        : { centralEmbeddingModel: ctx.centralEmbeddingModel }),
       ...(observeQueryEmbedding === undefined ? {} : { observeQueryEmbedding }),
     },
   );
@@ -1070,12 +1081,23 @@ function refreshMatch(
     : undefined;
 }
 
+function podAdmittedForCentralModel(ctx: EmbeddingContext): boolean {
+  const central = ctx.centralEmbeddingModel;
+  return (
+    central === undefined ||
+    embeddingIdentityMatchesCentralModel(ctx.repositoryPod.capsule.embeddingModelIdentity, central)
+  );
+}
+
 async function refreshedSemanticHits(
   ctx: EmbeddingContext,
   prepared: PreparedSemanticSearch,
   stale: readonly CandidateDocument[],
   queryVector?: Float32Array,
 ): Promise<readonly SemanticSearchMatch[]> {
+  // A pod indexed with another model than the central one is refused as a whole (#4821): a
+  // stale file of it must not reach the embedding model through the refresh either.
+  if (!podAdmittedForCentralModel(ctx)) return [];
   const limit = refreshFileLimit(ctx);
   const deadlineAtMs = refreshDeadline(ctx);
   if (!refreshAllowed(ctx, prepared, stale.length, limit, deadlineAtMs)) return [];
@@ -1093,7 +1115,7 @@ async function refreshedSemanticHits(
     if (query === undefined) return [];
     for (const document of stale.slice(0, limit)) {
       if (refreshStopped(ctx, prepared.signal, deadlineAtMs)) break;
-      const hit = await refreshedDocumentHit(ctx, prepared, document, query, deadlineAtMs);
+      const hit = await refreshedDocumentHit(ctx, prepared, document, query, deadlineAtMs); // NOSONAR typescript:S9382 -- the deadline and stop check run before every request
       if (hit !== undefined) hits.push(hit);
     }
   } catch {
@@ -1190,13 +1212,40 @@ function refreshedTextRedactor(
   return (text) => String(redactor(text));
 }
 
+// A repository pod is a Knowledge Pod: it answers with the store's active central model (#4821).
+function repoSemanticEmbeddingModel(
+  config: ReturnType<typeof currentGatewayConfig>,
+  options: ConfiguredRepoSemanticSearchOptions,
+): {
+  readonly provider: ModelProviderConfig | undefined;
+  readonly central: CentralEmbeddingModel | undefined;
+} {
+  const podStore: KnowledgeStore | undefined = options.repositoryPod?.store;
+  if (podStore === undefined) {
+    return {
+      provider: configuredEmbeddingProviders(config)[0],
+      central: centralEmbeddingModel(config),
+    };
+  }
+  if (!podStore._internal.db.isOpen) {
+    // A closed pod store is an unavailable pod, exactly as resolveRepositoryPod reports it. Any
+    // other store failure propagates to the lease's own recorded failure path.
+    observePodDegradation(options, "pod-unavailable");
+    return { provider: undefined, central: undefined };
+  }
+  return {
+    provider: activeCentralEmbeddingProvider(config, podStore),
+    central: activeCentralEmbeddingModel(config, podStore),
+  };
+}
+
 export function configuredRepoSemanticSearchProviderFor(
   deps: UiHandlerDeps,
   signal: AbortSignal | undefined,
   options: ConfiguredRepoSemanticSearchOptions = {},
 ): SemanticSearchProvider | undefined {
   const config = currentGatewayConfig(deps);
-  const provider = configuredEmbeddingProviders(config)[0];
+  const { provider, central } = repoSemanticEmbeddingModel(config, options);
   if (provider === undefined) {
     return undefined;
   }
@@ -1223,6 +1272,7 @@ export function configuredRepoSemanticSearchProviderFor(
       Math.min(MAX_SEMANTIC_CANDIDATES, options.maxCandidates ?? MAX_SEMANTIC_CANDIDATES),
     ),
     localKnowledgeEmbeddingAdapter: localKnowledgeEmbeddingAdapterForProvider(deps, provider),
+    centralEmbeddingModel: central,
     reserveRefreshSpend: refreshSpendReserver(
       deps,
       config,

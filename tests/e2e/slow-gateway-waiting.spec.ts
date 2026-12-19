@@ -9,7 +9,7 @@ import { activateChatModel, E2E_CHAT_MODEL_ID } from "./support/chat-model-activ
 // extremely slow, and Keiko keeps waiting. This journey drives the real stack (browser -> BFF ->
 // gateway -> loopback provider) against a provider paced like such a gateway
 // (tests/e2e/support/model-mock-server.mjs, `KEIKO_E2E_PACED` and `KEIKO_E2E_BUSY`) and proves the
-// calm wait notice, the overloaded-service notice and the speed indicator's levels.
+// calm wait notice, the overloaded-service notice and the composer speed gauge's levels and numbers.
 // KEIKO_E2E_SCREENSHOT_DIR, when set, keeps review screenshots of each state.
 
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
@@ -78,34 +78,91 @@ async function keepScreenshot(chat: Locator, name: string): Promise<void> {
   await chat.screenshot({ path: join(directory, `${name}.png`) });
 }
 
+// The composer's speed gauge (owner decision 2026-12-18) is always there: coloured while the model
+// answers, grey at rest with the last measured speed. The paced provider streams `cps` characters a
+// second, which Keiko estimates at four characters a token. A live reading may lag the truth by
+// one provider slice over its span (within a tenth); the reading at rest is within a twentieth.
+function speedGauge(chat: Locator): Locator {
+  return chat.locator("[data-model-speed]");
+}
+
+function speedButton(chat: Locator): Locator {
+  return speedGauge(chat).getByRole("button");
+}
+
+async function keepHoverScreenshot(chat: Locator, name: string): Promise<void> {
+  await speedButton(chat).hover();
+  await expect(speedGauge(chat).getByRole("tooltip")).toBeVisible();
+  await keepScreenshot(chat, name);
+  await chat.page().mouse.move(0, 0);
+}
+
 test("waits calmly for a slow first token, then shows the slow model's speed", async ({
   page,
   request,
 }) => {
   const chat = await openChat(page, request, "Slow gateway");
+  const gauge = speedGauge(chat);
+  await expect(gauge).toBeVisible();
+  await expect(speedButton(chat)).toHaveAttribute(
+    "aria-label",
+    "Model speed. No answer measured yet.",
+  );
+  await keepHoverScreenshot(chat, "chat-gauge-rest-empty");
   await send(chat, "KEIKO_E2E_PACED delay=14000 cps=12 chars=360 Summarize the release notes.");
   const notice = chat.getByText("The model is answering slowly right now. Keiko keeps waiting.");
   await expect(notice).toBeVisible({ timeout: 13_000 });
   await expect(chat.locator("[data-model-wait='slow']")).toContainText(/waiting 1\d s/u);
+  await expect(gauge).not.toHaveAttribute("data-level");
   await keepScreenshot(chat, "chat-slow-wait");
-  const pill = chat.locator("[data-model-speed]");
-  await expect(pill).toHaveAttribute("data-level", "slow", { timeout: 15_000 });
-  await expect(pill).toHaveAttribute("aria-label", /Slow.*First text after 1\d(\.\d)? s/u);
-  await keepScreenshot(chat, "chat-speed-slow");
+  await expect(gauge).toHaveAttribute("data-level", "slow", { timeout: 15_000 });
+  await expect(speedButton(chat)).toHaveAttribute(
+    "aria-label",
+    /Slow, about (2\.[7-9]|3(\.[0-3])?) tokens per second\. First output after 1[45](\.\d)? s/u,
+  );
+  await keepHoverScreenshot(chat, "chat-gauge-slow");
   await expect(notice).toBeHidden();
-  await expect(pill).toBeHidden({ timeout: 40_000 });
+  // 12 characters a second are 3 tokens a second; the reading at rest is the answer's last one.
+  await expect(gauge).not.toHaveAttribute("data-level", { timeout: 40_000 });
+  await expect(gauge).toBeVisible();
+  await expect(speedButton(chat)).toHaveAttribute(
+    "aria-label",
+    /Last answer: about (2\.9|3|3\.1) tokens per second/u,
+  );
+  await keepHoverScreenshot(chat, "chat-gauge-rest-last");
 });
 
 test("shows a fast model's speed in green", async ({ page, request }) => {
   const chat = await openChat(page, request, "Fast gateway");
   await send(chat, "KEIKO_E2E_PACED delay=300 cps=160 chars=2400 Describe the architecture.");
-  const pill = chat.locator("[data-model-speed]");
-  await expect(pill).toHaveAttribute("data-level", "fast", { timeout: 10_000 });
-  await keepScreenshot(chat, "chat-speed-fast");
-  await expect(pill).toBeHidden({ timeout: 30_000 });
+  const gauge = speedGauge(chat);
+  await expect(gauge).toHaveAttribute("data-level", "fast", { timeout: 10_000 });
+  await expect(speedButton(chat)).toHaveAttribute(
+    "aria-label",
+    /Fast, about (3[6-9]|4[0-4]) tokens per second/u,
+  );
+  await keepHoverScreenshot(chat, "chat-gauge-fast");
+  await expect(gauge).not.toHaveAttribute("data-level", { timeout: 30_000 });
+  await expect(speedButton(chat)).toHaveAttribute(
+    "aria-label",
+    /Last answer: about (3[89]|4[0-2]) tokens per second/u,
+  );
 });
 
-// Codex review 2026-12-12: the indicator measures the model's own progress, so one long paragraph
+test("shows a moderate model's speed in amber", async ({ page, request }) => {
+  const chat = await openChat(page, request, "Moderate gateway");
+  await send(chat, "KEIKO_E2E_PACED delay=300 cps=40 chars=900 Summarize the changes.");
+  const gauge = speedGauge(chat);
+  await expect(gauge).toHaveAttribute("data-level", "moderate", { timeout: 10_000 });
+  await expect(speedButton(chat)).toHaveAttribute(
+    "aria-label",
+    /Moderate, about (9(\.\d)?|10(\.\d)?|11) tokens per second/u,
+  );
+  await keepHoverScreenshot(chat, "chat-gauge-moderate");
+  await expect(gauge).not.toHaveAttribute("data-level", { timeout: 40_000 });
+});
+
+// Codex review 2026-12-12: the gauge measures the model's own progress, so one long paragraph
 // that the BFF publishes only at its end still shows the model's speed while it streams.
 test("shows the model's speed while one long paragraph is still held back", async ({
   page,
@@ -116,10 +173,10 @@ test("shows the model's speed while one long paragraph is still held back", asyn
     chat,
     "KEIKO_E2E_PACED delay=300 cps=160 chars=2400 paragraph=one Explain the module in one paragraph.",
   );
-  const pill = chat.locator("[data-model-speed]");
-  await expect(pill).toHaveAttribute("data-level", "fast", { timeout: 10_000 });
+  const gauge = speedGauge(chat);
+  await expect(gauge).toHaveAttribute("data-level", "fast", { timeout: 10_000 });
   await expect(chat.getByText("Keiko waits. Keiko waits.")).toHaveCount(0);
-  await expect(pill).toBeHidden({ timeout: 30_000 });
+  await expect(gauge).not.toHaveAttribute("data-level", { timeout: 30_000 });
 });
 
 test("says at once that Keiko keeps trying while the gateway is overloaded", async ({
@@ -134,7 +191,23 @@ test("says at once that Keiko keeps trying while the gateway is overloaded", asy
   );
   const notice = chat.getByText("The model service is busy right now. Keiko keeps trying.");
   await expect(notice).toBeVisible({ timeout: 8_000 });
+  await expect(speedGauge(chat)).not.toHaveAttribute("data-level");
   await keepScreenshot(chat, "chat-gateway-busy");
-  await expect(chat.locator("[data-model-speed]")).toBeVisible({ timeout: 20_000 });
+  // 80 characters a second are exactly 20 tokens a second, the green bound: either level is right.
+  await expect(speedGauge(chat)).toHaveAttribute("data-level", /fast|moderate/u, {
+    timeout: 20_000,
+  });
   await expect(notice).toBeHidden();
+});
+
+// The Coding Workbench composer carries the same quiet gauge right of its model chip, grey at rest,
+// with its explanation on hover (owner decision 2026-12-18, one look for Chat and Workbench).
+test("shows the same speed gauge at rest in the Coding Workbench composer", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Coding Workbench", exact: true })).toBeVisible();
+  const gauge = page.locator("[data-model-speed]").first();
+  await expect(gauge).toBeVisible();
+  await gauge.getByRole("button").hover();
+  await expect(gauge.getByRole("tooltip")).toBeVisible();
 });

@@ -1,0 +1,111 @@
+/* Issue #4848: a first-run setup step, said calmly. A neutral card with one accent mark, never the
+   danger colours of an alert: nothing is broken, the person has not set Keiko up yet. */
+.cmpSetupHint {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  min-width: 0;
+  gap: var(--space-2) var(--space-3);
+  align-items: start;
+  margin: var(--space-3) var(--space-6);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-surface);
+  padding: var(--space-3) var(--space-4);
+  color: var(--text-primary);
+  background: var(--surface-inset);
+}
+
+.cmpSetupHintFlush {
+  margin-inline: 0;
+}
+
+.cmpSetupHintMark {
+  display: grid;
+  width: var(--space-7);
+  height: var(--space-7);
+  place-items: center;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-pill);
+  color: var(--text-accent);
+  background: var(--feedback-info-surface);
+}
+
+.cmpSetupHintText {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-1);
+}
+
+.cmpSetupHintTitle {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-snug);
+}
+
+.cmpSetupHintBody {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-body-sm);
+  line-height: var(--leading-normal);
+}
+
+.cmpSetupHintActions {
+  display: flex;
+  min-width: 0;
+  grid-column: 2;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.cmpSetupHintButton {
+  min-height: var(--control-height);
+  max-width: 100%;
+  border: 1px solid var(--button-secondary-border);
+  border-radius: var(--radius-control);
+  padding: 0 var(--control-pad-x);
+  color: var(--button-secondary-text);
+  background: var(--button-secondary-surface);
+  font: inherit;
+  font-size: var(--text-label);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+.cmpSetupHintButton:hover {
+  background: var(--button-secondary-surface-hover);
+}
+
+.cmpSetupHintButton:focus-visible {
+  outline: var(--focus-w) solid var(--focus-ring);
+  outline-offset: var(--space-1);
+}
+
+.cmpSetupHintButtonPrimary {
+  border-color: var(--button-primary-surface);
+  color: var(--button-primary-text);
+  background: var(--button-primary-surface);
+}
+
+.cmpSetupHintButtonPrimary:hover {
+  background: var(--button-primary-surface-hover);
+}
+
+@media (forced-colors: active) {
+  .cmpSetupHint,
+  .cmpSetupHintFlush {
+    margin-inline: 0;
+  }
+
+  .cmpSetupHintMark {
+    border-color: CanvasText;
+  }
+
+  /* The accent fill and its dark ink are theme colours; name the person's own system pair. */
+  .cmpSetupHintButtonPrimary,
+  .cmpSetupHintButtonPrimary:hover {
+    border-color: ButtonText;
+    color: ButtonText;
+    background: ButtonFace;
+  }
+}

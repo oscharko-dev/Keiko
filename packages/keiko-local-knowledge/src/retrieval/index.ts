@@ -9,6 +9,11 @@ export {
   type EnumerationScope,
   type RetrievalDependencies,
 } from "./retrieval-runner.js";
+export {
+  embeddingIdentityMatchesCentralModel,
+  storedEmbeddingProviderMatches,
+  type CentralEmbeddingModel,
+} from "./central-embedding-model.js";
 export { shapeEmbeddingQuery } from "./embedding-query-shaping.js";
 export { scoreVector } from "./vector-scoring.js";
 

@@ -39,6 +39,8 @@ const HOST = "127.0.0.1";
 // changes what the browser shows and reddens the smoke.
 const REPLY_MARKER = "KEIKO_E2E_STREAM_OK";
 const JOURNAL_CAPTURE_MARKER = "KEIKO_E2E_JOURNAL_CAPTURE";
+// A sentence the model labels a preference, as it would "I prefer linen aprons".
+const JOURNAL_PREFERENCE_MARKER = "KEIKO_E2E_JOURNAL_PREFERENCE";
 // Which of the two the server sends follows KEIKO_CONTENT_REDACTION; either is a grounded request.
 const GROUNDED_PROMPT_MARKERS = [GROUNDED_SYSTEM_PROMPT, GROUNDED_SYSTEM_PROMPT_PRESERVING].map(
   (prompt) => JSON.stringify(prompt).slice(1, -1),
@@ -218,6 +220,17 @@ function streamCompletion(res, rawRequest) {
   res.end();
 }
 
+// Witnesses that exist only in real source content the server read (a source excerpt, a PDF's text
+// layer), never in the person's fixture question, so the reply proves the content reached the model.
+const SOURCE_WITNESS_REPLIES = [
+  // uf-4757 (#4857): only a PDF reader can see this text, which sits in a Flate-compressed stream.
+  ["KEIKO_E2E_PDF_WITNESS", "The handbook PDF was read: it carries the PDF witness."],
+  [
+    "KEIKO_E2E_READ_METADATA",
+    "The supplied files include src/read.ts and src/cited.ts [src/cited.ts:1]. src/excluded.ts was not supplied.",
+  ],
+];
+
 function completionContent(rawRequest) {
   if (
     rawRequest.includes("Prepare one standalone Markdown skill") &&
@@ -231,13 +244,14 @@ function completionContent(rawRequest) {
   if (isGroundedRequest(rawRequest) && rawRequest.includes(GROUNDING_PARITY_EVIDENCE_MARKER)) {
     return GROUNDING_PARITY_REPLY;
   }
-  // This witness exists only in the real source excerpt, never in the user's fixture question.
-  if (rawRequest.includes("KEIKO_E2E_READ_METADATA")) {
-    return "The supplied files include src/read.ts and src/cited.ts [src/cited.ts:1]. src/excluded.ts was not supplied.";
-  }
+  const witness = SOURCE_WITNESS_REPLIES.find(([marker]) => rawRequest.includes(marker));
+  if (witness !== undefined) return witness[1];
   const { messages = [] } = JSON.parse(rawRequest);
   return isSalienceRequest(messages)
-    ? salienceReply(messages, [JOURNAL_CAPTURE_MARKER])
+    ? salienceReply(messages, [
+        JOURNAL_CAPTURE_MARKER,
+        { marker: JOURNAL_PREFERENCE_MARKER, type: "preference" },
+      ])
     : profileDispatchWitness(messages);
 }
 

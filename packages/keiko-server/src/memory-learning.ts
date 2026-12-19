@@ -31,14 +31,28 @@ import {
   LOCAL_CONVERSATION_MEMORY_USER_ID,
   type ConversationMemoryRuntimeContext,
 } from "./memory-conversation-context.js";
-import { learnStoredTurn, type StoredTurnLearning } from "./memory-salience.js";
+import {
+  askLearningWindow,
+  learnStoredTurn,
+  mayLearnInWindow,
+  type StoredLearningTurn,
+  type StoredTurnLearning,
+  type StoredWindowTurn,
+} from "./memory-salience.js";
 import { memoryLearningState, memoryTurnMayBeNoted } from "./memory-enablement.js";
 import {
   erasedByLaterForget,
   replayPendingForget,
   type PendingForgetInput,
 } from "./memory-learning-forget.js";
-import { explicitStatementKind } from "@oscharko-dev/keiko-memory-capture";
+import {
+  explicitStatementKind,
+  MAX_WINDOW_TEXT_CHARS,
+  MAX_WINDOW_TURNS,
+  windowTextChars,
+  type LearnedItem,
+  type SalienceWindowAnswer,
+} from "@oscharko-dev/keiko-memory-capture";
 import {
   emptyLearningPassTally,
   logLearningPassSettled,
@@ -169,6 +183,21 @@ function readIdleMs(deps: UiHandlerDeps): number {
 
 type ChatPassOutcome = "done" | "operator-parked" | "cancelled" | "unavailable";
 
+// What waited when the pass read a Chat: its planned turns and how long the oldest had waited until
+// then (#4844). A message time is written by the store but a client can set it, so the age is
+// clamped to a whole number of milliseconds the log can hold.
+function noteBacklog(
+  tally: LearningPassTally,
+  turns: readonly LearningTurn[],
+  nowMs: number = Date.now(),
+): void {
+  tally.backlogTurnCount += turns.length;
+  const oldest = turns[0]?.user.position.timestamp;
+  if (oldest === undefined) return;
+  const age = Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.round(nowMs - oldest)));
+  tally.oldestBacklogAgeMs = Math.max(tally.oldestBacklogAgeMs ?? 0, age);
+}
+
 function countMemoryOffTurn(tally: LearningPassTally): "done" {
   tally.memoryOffTurnCount += 1;
   return "done";
@@ -212,6 +241,32 @@ interface TurnScope {
   readonly signal: AbortSignal;
   readonly tally: LearningPassTally;
   readonly passId: string;
+}
+
+// The window a Chat's turns are read in (#4844): one learner call answered for these turns, which
+// each turn then learns from in Chat order. It lives for one Chat of one pass.
+interface OpenWindow {
+  readonly turnIds: readonly string[];
+  readonly answer: SalienceWindowAnswer;
+  readonly learned: Map<number, LearnedItem>;
+}
+
+interface ChatWindows {
+  current?: OpenWindow;
+}
+
+// Whether a waiting turn may be read in the same learner call as the turn before it: its memory is
+// on and learning, and it would reach the model on its own.
+function mayJoinWindow(
+  deps: UiHandlerDeps,
+  turn: LearningTurn,
+  stored: StoredLearningTurn,
+): boolean {
+  return (
+    turn.user.mark !== undefined &&
+    turn.user.learningSuppressed !== true &&
+    mayLearnInWindow(deps, stored)
+  );
 }
 
 interface RunningPass {
@@ -683,6 +738,7 @@ export class MemoryLearningRuntime {
     const rows = store.listPending(chat.id, PENDING_PAGE);
     const plan = planLearningTurns(rows, rows.length === PENDING_PAGE);
     if (plan.leadingEnd !== undefined) store.advance(chat.id, plan.leadingEnd);
+    noteBacklog(scope.tally, plan.turns);
     const turns = plan.turns.slice(0, MAX_TURNS_PER_CHAT_PASS);
     const outcome = await this.learnTurns(store, chat, turns, scope);
     if (outcome === "operator-parked" && this.deps.memoryOperatorSwitch === "invalid") {
@@ -751,22 +807,106 @@ export class MemoryLearningRuntime {
     chat: { readonly id: string; readonly selectedModel: string },
     turns: readonly LearningTurn[],
     scope: TurnScope,
+    windows: ChatWindows = {},
   ): Promise<ChatPassOutcome> {
     const [turn, ...rest] = turns;
     if (turn === undefined) return "done";
     if (scope.signal.aborted) return "cancelled";
-    const outcome = await this.learnTurn(turn, chat.selectedModel, scope);
+    const outcome = await this.learnTurn(turn, rest, chat.selectedModel, scope, windows);
     if (outcome !== "done") return outcome;
     store.advance(chat.id, turn.end);
-    return this.learnTurns(store, chat, rest, scope);
+    return this.learnTurns(store, chat, rest, scope, windows);
+  }
+
+  // The turn as the learner reads it, under its memory mark.
+  private storedTurn(
+    turn: LearningTurn,
+    mark: NonNullable<PendingLearningMessage["mark"]>,
+    modelId: string,
+    scope: TurnScope,
+  ): StoredLearningTurn {
+    const { context, passId } = scope;
+    return {
+      request: {
+        content: turn.user.content,
+        sourceMessageId: turn.user.id,
+        memory: { enabled: true, ...(mark.mode === undefined ? {} : { mode: mark.mode }) },
+      },
+      context,
+      modelId,
+      assistantText: turn.assistantText,
+      surface: mark.surface,
+      sourceSurface: mark.sourceSurface ?? storedMemorySurface(this.deps.store, mark.surface, turn),
+      correlationId: turn.correlationId,
+      parentCorrelationId: passId,
+      sourcePosition: turn.user.position,
+    };
+  }
+
+  // The turns after this one that its learner call also reads: consecutive, each one that would
+  // reach the model on its own, within the window's turn and text bounds.
+  private windowMembers(
+    first: StoredLearningTurn,
+    following: readonly LearningTurn[],
+    modelId: string,
+    scope: TurnScope,
+  ): [StoredLearningTurn, ...StoredLearningTurn[]] {
+    const members: [StoredLearningTurn, ...StoredLearningTurn[]] = [first];
+    let chars = windowTextChars({
+      userText: first.request.content,
+      assistantText: first.assistantText,
+    });
+    for (const turn of following) {
+      if (members.length >= MAX_WINDOW_TURNS || turn.user.mark === undefined) break;
+      const stored = this.storedTurn(turn, turn.user.mark, modelId, scope);
+      chars += windowTextChars({ userText: turn.user.content, assistantText: turn.assistantText });
+      if (chars > MAX_WINDOW_TEXT_CHARS || !mayJoinWindow(this.deps, turn, stored)) break;
+      members.push(stored);
+    }
+    return members;
+  }
+
+  // The window this turn learns from: the open one that holds it, or a new one asked for now.
+  private async windowFor(
+    turn: LearningTurn,
+    stored: StoredLearningTurn,
+    following: readonly LearningTurn[],
+    scope: TurnScope,
+    windows: ChatWindows,
+  ): Promise<StoredWindowTurn | "unavailable" | "failed" | "cancelled" | undefined> {
+    if (!mayLearnInWindow(this.deps, stored)) return undefined;
+    const open = windows.current;
+    const index = open?.turnIds.indexOf(turn.user.id) ?? -1;
+    if (open !== undefined && index !== -1) {
+      return { answer: open.answer, index, learned: open.learned };
+    }
+    // A turn whose window failed is asked alone next: a model that cannot attribute items to turns
+    // still learns it, and a turn that breaks every answer no longer holds its neighbours back.
+    const members: readonly [StoredLearningTurn, ...StoredLearningTurn[]] = this.failedAttempts.has(
+      turn.user.id,
+    )
+      ? [stored]
+      : this.windowMembers(stored, following, stored.modelId, scope);
+    scope.tally.learnerCallCount += 1;
+    const ask = await askLearningWindow(this.deps, members, scope.signal);
+    if (ask.kind !== "asked") return ask.kind;
+    const learned = new Map<number, LearnedItem>();
+    windows.current = {
+      turnIds: members.map((member) => member.request.sourceMessageId ?? ""),
+      answer: ask.answer,
+      learned,
+    };
+    return { answer: ask.answer, index: 0, learned };
   }
 
   private async learnTurn(
     turn: LearningTurn,
+    following: readonly LearningTurn[],
     modelId: string,
     scope: TurnScope,
+    windows: ChatWindows,
   ): Promise<ChatPassOutcome> {
-    const { context, signal, tally, passId } = scope;
+    const { context, signal, tally } = scope;
     tally.turnCount += 1;
     const mark = turn.user.mark;
     if (mark === undefined) return countMemoryOffTurn(tally);
@@ -782,27 +922,14 @@ export class MemoryLearningRuntime {
     if (forget !== undefined) return forget;
     const switchedOff = memorySwitchOutcome(this.deps, turn, tally);
     if (switchedOff !== undefined) return switchedOff;
-    const learning = await learnStoredTurn(
-      this.deps,
-      {
-        request: {
-          content: turn.user.content,
-          sourceMessageId: turn.user.id,
-          memory: { enabled: true, ...(mark.mode === undefined ? {} : { mode: mark.mode }) },
-        },
-        context,
-        modelId,
-        assistantText: turn.assistantText,
-        surface: mark.surface,
-        sourceSurface:
-          mark.sourceSurface ?? storedMemorySurface(this.deps.store, mark.surface, turn),
-        correlationId: turn.correlationId,
-        parentCorrelationId: passId,
-        sourcePosition: turn.user.position,
-        erasedLater: erasedByLaterForget(this.deps, { context, position: turn.user.position }),
-      },
-      signal,
-    );
+    const stored = {
+      ...this.storedTurn(turn, mark, modelId, scope),
+      erasedLater: erasedByLaterForget(this.deps, { context, position: turn.user.position }),
+    };
+    const window = await this.windowFor(turn, stored, following, scope, windows);
+    if (window === "failed") return this.settleFailedTurn(turn, tally);
+    if (typeof window === "string") return window;
+    const learning = await learnStoredTurn(this.deps, stored, signal, window);
     return this.settleTurn(turn, learning, tally);
   }
 

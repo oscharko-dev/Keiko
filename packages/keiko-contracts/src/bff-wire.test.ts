@@ -1032,6 +1032,12 @@ describe("GroundingLimits defaults and back-compat constants", () => {
     expect(DEFAULT_GROUNDING_LIMITS.hybridMaxExcerptBytes).toBe(131_072);
   });
 
+  it("DEFAULT_GROUNDING_LIMITS.maxRerankCandidates is 64, clamped at 100", () => {
+    expect(DEFAULT_GROUNDING_LIMITS.maxRerankCandidates).toBe(64);
+    expect(resolveGroundingLimits({ maxRerankCandidates: 500 }).maxRerankCandidates).toBe(100);
+    expect(resolveGroundingLimits({ maxRerankCandidates: 0 }).maxRerankCandidates).toBe(64);
+  });
+
   it("back-compat MAX_CONNECTED_SOURCES equals DEFAULT_GROUNDING_LIMITS.maxConnectedSources", () => {
     expect(MAX_CONNECTED_SOURCES).toBe(DEFAULT_GROUNDING_LIMITS.maxConnectedSources);
   });

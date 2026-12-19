@@ -292,6 +292,9 @@ async function startInstalledUi(tmp, configPath, uiDbPath, evidenceDir, memoryDi
       env: {
         ...process.env,
         KEIKO_MEMORY_DIR: memoryDir,
+        // The journey proves the installed memory pipeline, which runs only where memory is
+        // offered; a release that hides MemoriaViva offers it to labs this way (#4846).
+        KEIKO_MEMORY: "on",
         KEIKO_CODING_DEPLOYMENT_CEILING: "autonomous-delivery",
         KEIKO_OS_KEYCHAIN: "off",
         [LAUNCHER_SECRET_CHANNEL_ENV]: LAUNCHER_SECRET_STDIN_CHANNEL,

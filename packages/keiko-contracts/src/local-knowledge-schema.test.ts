@@ -281,8 +281,8 @@ describe("countRows guard (KEIKO-1041)", () => {
 });
 
 describe("LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION", () => {
-  it("is the integer 34 and is distinct from the contract-surface string version", () => {
-    expect(LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION).toBe(34);
+  it("is the integer 35 and is distinct from the contract-surface string version", () => {
+    expect(LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION).toBe(35);
     expect(typeof LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION).toBe("number");
     expect(typeof LOCAL_KNOWLEDGE_SCHEMA_VERSION).toBe("string");
     // Same numeric meaning, different *types* — the test pins the distinct kinds so a
@@ -640,9 +640,10 @@ describe("lineage enforcement", () => {
             a.documentId,
             b.chunkId,
             embedding,
-            "p",
-            "m",
-            4,
+            // cap-A's own model, so only the lineage key can refuse the row.
+            "openai",
+            "text-embedding-3-small",
+            1536,
             "cosine",
             "ref",
             1,

@@ -206,6 +206,7 @@ const REQUIREMENTS_VIEWS = new Map<string, WidgetMessageKey>([
 const DOCUMENT_VIEWS = new Map<string, WidgetMessageKey>([
   ["read", "chat.processing.source"],
   ["search", "chat.processing.search"],
+  ["retrieve", "chat.processing.retrieve"],
 ]);
 
 function exchangeLabel(exchange: ChatToolExchange): WidgetMessageKey {

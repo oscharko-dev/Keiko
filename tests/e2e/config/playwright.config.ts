@@ -1,9 +1,10 @@
-import { defineConfig, devices } from "@playwright/test";
+import { defineConfig, devices, type PlaywrightTestConfig } from "@playwright/test";
 import { join } from "node:path";
-import { devServerEnv } from "../support/dev-server-env.js";
+import { devServerEnv, HERMETIC_OUTBOUND_ENV } from "../support/dev-server-env.js";
 import { modelMockWebServer } from "../support/model-mock-web-server.js";
 import { e2eStateDir } from "../support/e2e-state-dir.js";
 import { FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET } from "../support/file-history-2531.js";
+import { artifactServerCommand, artifactUnderTest } from "../support/artifact-under-test.js";
 
 const root = process.cwd();
 const publicPort = Number(process.env.KEIKO_E2E_UI_PORT ?? "32183");
@@ -113,6 +114,45 @@ const prepareRuntimeConfig = [
   `fs.writeFileSync(${JSON.stringify(runtimeConfigPath)}, JSON.stringify(cfg, null, 2));`,
 ].join(" ");
 
+// #4857 (all-round release lab, Tier 1): with KEIKO_E2E_ARTIFACT the same journeys run against the
+// installed artifact a customer receives; without it, against the development runner below.
+const artifact = artifactUnderTest();
+
+type WebServer = Exclude<NonNullable<PlaywrightTestConfig["webServer"]>, readonly unknown[]>;
+
+function keikoWebServer(): WebServer {
+  const prepare = `node -e ${JSON.stringify(prepareRuntimeConfig)}`;
+  const common = {
+    cwd: root,
+    url: `http://127.0.0.1:${String(publicPort)}`,
+    reuseExistingServer: false,
+    timeout: 120_000,
+  };
+  if (artifact !== undefined) {
+    const server = artifactServerCommand({
+      artifact,
+      publicPort,
+      stateDir,
+      runtimeConfigPath,
+      launcherSecret: FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET,
+    });
+    return {
+      ...common,
+      command: `${prepare} && ${server.command}`,
+      env: { ...HERMETIC_OUTBOUND_ENV, ...server.env },
+    };
+  }
+  return {
+    ...common,
+    command: `${prepare} && node scripts/dev-runner.mjs`,
+    env: {
+      ...devServerEnv({ publicPort, bffPort, nextPort, stateDir, runtimeConfigPath }),
+      KEIKO_DEV_UI_STATIC_ROOT: join(root, "dist", "ui", "static"),
+      KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET: FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET,
+    },
+  };
+}
+
 export default defineConfig({
   globalSetup: join(root, "tests", "e2e", "support", "paired-browser-state.ts"),
   testDir: join(root, "tests", "e2e"),
@@ -176,17 +216,6 @@ export default defineConfig({
     // The packages and the export are built by the npm script before Playwright starts (#4673):
     // built here, a full UI build ran inside this server's start timeout and a slow runner timed
     // out before any test ran. The dev runner refuses to start without the export's index.html.
-    {
-      cwd: root,
-      command: `node -e ${JSON.stringify(prepareRuntimeConfig)} && node scripts/dev-runner.mjs`,
-      url: `http://127.0.0.1:${String(publicPort)}`,
-      reuseExistingServer: false,
-      timeout: 120_000,
-      env: {
-        ...devServerEnv({ publicPort, bffPort, nextPort, stateDir, runtimeConfigPath }),
-        KEIKO_DEV_UI_STATIC_ROOT: join(root, "dist", "ui", "static"),
-        KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET: FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET,
-      },
-    },
+    keikoWebServer(),
   ],
 });

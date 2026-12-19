@@ -343,7 +343,7 @@ async function persistStreamedTurn(
     modelId,
     userMessage,
   );
-  const updatedChat = commitChatAfterTurn(deps, chat, request, modelId);
+  const updatedChat = commitChatAfterTurn(deps, chat, request, modelId, correlationId);
   const [canonicalUser, assistantMessage] = completeDesktopChatTurn(
     deps,
     prepared,

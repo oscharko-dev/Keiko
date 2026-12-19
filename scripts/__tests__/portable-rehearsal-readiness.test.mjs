@@ -8,7 +8,11 @@ import {
   portableRehearsalReadiness,
   runPortableRehearsalReadiness,
 } from "../portable-rehearsal-readiness.mjs";
-import { PORTABLE_RELEASE_IMPACT_CONTRACT, PORTABLE_TARGET_NAMES } from "../portable-runtime.mjs";
+import {
+  PORTABLE_RELEASE_IMPACT_CONTRACT,
+  PORTABLE_RELEASE_TARGET_NAMES,
+  PORTABLE_TARGET_NAMES,
+} from "../portable-runtime.mjs";
 
 const rootPackage = { name: "@oscharko-dev/keiko", version: "2.3.4" };
 
@@ -55,18 +59,26 @@ describe("portable release rehearsal readiness", () => {
 
     expect(result.ready).toBe(false);
     expect(result.reason).toBe(
-      `no single reviewed and approved release-impact entry stages ${PORTABLE_TARGET_NAMES.join(", ")} for v2.3.4`,
+      `no single reviewed and approved release-impact entry stages ${PORTABLE_RELEASE_TARGET_NAMES.join(", ")} for v2.3.4`,
     );
   });
 
-  it("names exactly the targets an approved contract does not cover", () => {
+  it("names exactly the released targets an approved contract does not cover", () => {
     const entry = approvedEntry();
-    entry.portableRuntimeArtifactContract.targets = PORTABLE_TARGET_NAMES.filter(
-      (name) => name !== "linux-x64",
-    );
+    entry.portableRuntimeArtifactContract.targets = ["windows-x64", "macos-arm64"];
 
     expect(portableRehearsalReadiness({ catalog: { entries: [entry] }, rootPackage }).reason).toBe(
-      "no single reviewed and approved release-impact entry stages linux-x64 for v2.3.4",
+      `no single reviewed and approved release-impact entry stages ${PORTABLE_RELEASE_TARGET_NAMES.join(", ")} for v2.3.4`,
+    );
+  });
+
+  it("needs no staging approval for a target that is no longer released (#4851)", () => {
+    const entry = approvedEntry();
+    entry.portableRuntimeArtifactContract.targets = [...PORTABLE_RELEASE_TARGET_NAMES];
+
+    expect(PORTABLE_RELEASE_TARGET_NAMES).not.toContain("linux-x64");
+    expect(portableRehearsalReadiness({ catalog: { entries: [entry] }, rootPackage }).ready).toBe(
+      true,
     );
   });
 

@@ -154,8 +154,15 @@ export interface ModelProviderConfig {
   readonly circuitBreaker?: CircuitBreakerConfig | undefined;
 }
 
+// The request and response shape a rerank endpoint speaks (#4821). `cohere` (the default) is
+// `POST {baseUrl}/rerank` with `documents` and `top_n`, answered by `results[]`: LiteLLM, vLLM,
+// llama.cpp, Jina, Infinity and Cohere. `tei` is Hugging Face Text Embeddings Inference: `texts`
+// in, a bare `[{ index, score }]` array out.
+export type RerankApiDialect = "cohere" | "tei";
+
 export interface RerankerConfig {
   readonly modelId: string;
+  readonly api?: RerankApiDialect | undefined;
   readonly baseUrl: string;
   readonly apiKey: string;
   readonly apiKeyHeaderName?: string | undefined;
@@ -246,6 +253,10 @@ export interface GroundedAnswersConfig {
 // "on"; only an explicit "off" opts out.
 export type GatewayFeatureSwitch = "on" | "off";
 
+export interface RetrievalModelsConfig {
+  readonly embeddingModelId: string;
+}
+
 export interface GatewayConfig {
   /** File-owned exact connector targets; setup requests cannot create or widen this block. */
   readonly atlassian?: AtlassianNetworkConfig;
@@ -268,6 +279,9 @@ export interface GatewayConfig {
   readonly capabilities?: readonly ModelCapability[] | undefined;
   readonly grounding?: Partial<GroundingLimits> | undefined;
   readonly reranker?: RerankerConfig | undefined;
+  // The ONE central embedding model of Knowledge Pods (#4821). Absent keeps the deterministic
+  // choice: the cheapest configured embedding provider first.
+  readonly retrieval?: RetrievalModelsConfig | undefined;
   readonly egress?: OutboundHttpEgressConfig | undefined;
   readonly figma?: FigmaConnectorConfig | undefined;
   readonly branding?: GatewayBrandingConfig | undefined;

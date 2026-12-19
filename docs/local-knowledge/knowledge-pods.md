@@ -241,6 +241,36 @@ read rechecks the attached scope, lifecycle and model-use policy, and revision-b
 changed sources. The inventory is bounded to 10,000 document descriptors and the existing complete
 text reader to 4,000,000 characters per document; exclusions remain explicit.
 
+### Follow-up search inside a turn
+
+A pod answer is not one-shot. `knowledge.documents` view `retrieve` takes the model's own question
+(`query`, up to 200 characters) and returns up to 8 passages ranked by Keiko's hybrid retrieval over
+the attached Pods: each with a stable `passageId`, the document name, its `documentScope` for a
+following `read`, a page or section location, up to 1,200 characters of untrusted text, and `isNew`
+when the turn has not seen it (#4799). A passage whose excerpt cannot be shown safely carries
+`sourceUnavailable: true` instead of `text` and has no `cite` number, because no excerpt of it
+reached the model. The model can search again with other words as often as it needs. A turn (or
+Coding run) has 24 searches as a runaway guard, every successful search names `remainingSearches`
+(the `no-new-evidence` and `retrieval-budget-spent` refusals carry only `reason` and `nextStep`),
+and two searches in a row that add no new passage end the follow-ups with the closed refusal
+`no-new-evidence`; a spent budget refuses with `retrieval-budget-spent`. A search that finds nothing
+answers `evidence: "none-found"`, the closed signal a later central "Ask Human" tool acts on; this
+view never asks the person itself. Every search uses the central embedding model and the pod guard
+above, the same scope, policy and redaction as the other views, and keyword search alone when no
+embedding model is configured. `knowledge.documents.operation` records `operation: "retrieve"` with
+`newPassageCount` and `remainingSearchCount`, never the query or passage text.
+
+A model without a knowledge tool turn (no verified tool calling) gets the same second chance in
+plain text. Its answer prompt offers up to 2 further searches: a reply that is exactly one line
+`SEARCH: <words>` makes Keiko run the same scoped hybrid retrieval with those words, without the
+broad-query rewrite, put up to half a window of new passages in front of the earlier ones and ask
+again, saying how many searches are left. A search that repeats an earlier one (case, spacing and
+punctuation aside), finds no new passage or fails ends the searching, and the last request tells
+the model to answer from what it has. A citation repair never carries the offer. A reply that is
+still a search request is never shown as an answer: Keiko's own not-found notice stands instead.
+`search.citations.reconciled` records the search count, the added passage count and the closed
+outcome, never the search words.
+
 When a document or review call refuses a stale continuation, changed source or no-longer-selected
 document, Chat renders the canonical refusal in the selected UI language and explains how to restart
 from the current Pod inventory. It never treats the refusal as a successful read, replays a call,
@@ -398,11 +428,105 @@ Three clarifications on the current behavior:
   `status: "disabled"` with failure kind `not-configured` and is treated as an ordinary searched
   pod, not a degraded one, on both the single-scope and hybrid grounding paths. Only genuine
   failures (unavailable, timeout, transport, invalid-response) degrade the pod activity row.
-- Reranker input is bounded by the existing grounding budgets. The Knowledge Pod path caps
-  candidate count and excerpt length with `maxPromptReferences` and `maxExcerptChars` (its
-  input is already rank-capped upstream, so it needs no separate pre-fusion pool budget),
-  while the connector+folder hybrid path additionally applies `hybridMaxCandidates` and
+- The reranker speaks the Cohere rerank shape by default (`POST {baseUrl}/rerank` with
+  `documents` and `top_n`, answered by `results[]`), which LiteLLM, vLLM, llama.cpp, Jina, Infinity
+  and Cohere serve. A Hugging Face Text Embeddings Inference endpoint needs `reranker.api: "tei"`
+  (or `KEIKO_RERANKER_API=tei`): `texts` in, a bare `[{ index, score }]` array out. Any other
+  response shape is `invalid-response` and keeps the fused order (#4821).
+- Reranker input is bounded by the grounding budgets. On the Knowledge Pod path a configured
+  reranker judges up to `maxRerankCandidates` fused passages (default 64, ceiling 100, never
+  fewer than `maxPromptReferences`), each cut to `maxExcerptChars`, and the answer keeps the
+  reranker's best `maxPromptReferences`. The pool is wider than the answer so the reranker can
+  bring a passage that fusion ranked lower into the answer (#4821). Without a reranker the answer
+  keeps the first `maxPromptReferences` passages in fused order. The connector+folder hybrid path additionally applies `hybridMaxCandidates` and
   `hybridMaxExcerptBytes` to bound its pre-fusion RRF candidate pool.
+
+### One central embedding model
+
+Every Knowledge Pod question is embedded with ONE central embedding model (#4821). There is no
+per-pod embedding model or reranker, and the Create dialog still asks only for a name.
+
+**Configured and active model.** The Model Gateway configuration names the central model with
+`retrieval.embeddingModelId`; without it, the first embedding model in the preferred order
+(cheapest cost class first, the configured order breaking ties) is central. The knowledge store
+records the model its pods actually use, the **active** model. The first time a store with pods is
+asked, it adopts the model most of its pods were indexed with, so an upgrade never re-points
+existing pods. A store with no pods simply follows the configured model. After that, only a
+completed change moves the active model: editing the configuration never re-points the query model
+on its own.
+
+**Index guard.** Questions are embedded with the active model while it is still configured,
+otherwise with the configured one. Retrieval refuses, as a whole, any pod whose index was built with
+another model or through another endpoint: neither its dense lane nor its keyword lane contributes,
+no question vector is requested for it, its embedding lane reports `identity-incompatible`, and a
+question to such pods alone answers with the `incompatible-embedding-identity` re-index state. Two
+embedding spaces are never combined in one answer. Pod health names the cause:
+`pinned-model-not-central` when the pod's model is configured but is not the active one,
+`gateway-provider-mismatch` when the model id still matches but its endpoint changed,
+`pinned-model-not-configured` when the pod's model is no longer configured at all, and
+`configured-model-not-embedding` when it is configured but is not an embedding model. A full
+re-embed moves it onto the active model. New pods, including connector
+pods, bind only the active model after its own preflight, never another configured model in its
+place; while the active model has left the configuration and the change is unfinished, a new pod is
+refused with a message that points to the Knowledge Pods hub. Pods indexed before the endpoint
+fingerprint existed are compared by model id alone.
+
+**Changing the model.** When the configured model differs from the active one, the Knowledge Pods
+hub shows a banner naming both models. Its dialog first confirms the change with the number of
+pods and documents affected, then asks for every pod, or all at once: re-index now, delete, or
+leave as is. Start stays disabled until every pod has a choice, and deleting needs its own
+acknowledgement of exactly the pods to delete. Nothing is re-indexed or deleted without that
+choice; a configuration edit on its own changes nothing.
+
+The chosen pods are re-embedded with the new model into a separate shadow table while the old
+vectors keep answering. When every chosen pod is complete, one transaction moves them all onto the
+new model and makes it active: a question sees either the old model everywhere or the new one
+everywhere. Pods left as they are keep their old index, refuse questions with the re-index state
+after the cutover, and move to the new model with their own full re-index. A pod that changes
+during its re-embed is re-embedded again (up to three rounds, then it fails with
+`changed-during-migration`); a pod deleted meanwhile leaves the change without ending it; a pod
+created meanwhile joins it. Stopping the change drops the shadow work; a failed or interrupted
+run keeps it until the next start. Retry starts again from the same choices and re-indexes the chosen
+pods from the beginning. Either way the old model and every old index stay in service. A second start while one runs is refused.
+
+The start is bound to the model the dialog showed: when the configured model changed since the
+person chose, the start is refused and the dialog asks again. Stored text goes only to the endpoint
+the start verified; if the configuration moves the model to another endpoint, the run stops and the
+pods wait for a new start. A pod whose settings do not allow sending its content to an embedding
+model is never re-indexed by the change; it fails with that reason, exactly as ordinary indexing
+refuses it.
+
+Changing only the reranker needs no re-index and applies to every pod at once.
+
+The gateway configuration names the central embedding model next to the existing central
+reranker. `embeddingModelId` must name a configured provider; a configuration that names none
+fails to load:
+
+```json
+{
+  "retrieval": { "embeddingModelId": "qwen3-embedding-8b" }
+}
+```
+
+### Embedding many short documents together
+
+Indexing embeds the chunks of several documents in one call when the gateway's transport accepts an
+array of inputs (#4780). Chunked documents wait until the indexing batch size (64 chunks by default)
+is reached, the source ends, or a large page-windowed document needs the gateway; they are then
+embedded together, in discovery order, with the embedding batcher's item, character and token caps
+still in force. A document larger than the batch is embedded on its own as before, and a scalar
+transport keeps one document per flush. Each document is still finalized on its own. If a shared
+call fails deterministically, every document it left incomplete is embedded alone, so only the
+document whose input is refused fails. `INCOMPATIBLE_EMBEDDING_IDENTITY` fails every document of the
+group and is not retried per document; a cancellation of the shared call is batch-wide too, but
+settles nothing (each document gets its pre-run state back). A cancellation during the retries alone
+keeps the documents already stored; only the documents not yet settled get their pre-run state back.
+If the shared call fails only transiently, each document it left incomplete fails, but the failed
+call advances the outage breaker once, not once per document (the later documents carry
+`outageAlreadyCounted`); all of them are settled and reported before the breaker ends the run.
+Cancellation and every early end give waiting documents their pre-run state back.
+`indexing.document.embedding-started` records `flushDocumentCount`, `flushChunkCount` and
+`isolationRetry` for a shared flush.
 
 ## Retrieval activity projection
 

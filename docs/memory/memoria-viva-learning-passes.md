@@ -22,15 +22,9 @@ touch. The position and confirmation count commit together, so a retry after the
 before the Chat cursor advances cannot reinforce the same fact twice. A later turn can still
 confirm it again.
 
-When the model's items for a message yield no fact, a preference the person states about themself in
-a sentence of its own ("Ich bevorzuge …", "I prefer …") is still learned from their words. It passes
-the same admission, relation and denial checks as a model item, so a question, a quote, someone
-else's preference or an identifier stays out. A sentence cut short at an abbreviation ("z.B.") is
-not learned, nor is a sentence split inside brackets or quotes, and a message with two such sentences is left to the model. Beside any stored preference the fallback only confirms a repeat or replaces a reversed
-or negated one; "I prefer spaces" beside "I prefer tabs" is left to the model, so the fallback never
-stores a second, possibly contradicting preference.
-The vocabulary is deliberately narrow: only these explicit first-person preference openings.
-`memory.learn.extraction` counts the facts it learned or confirmed as `statedPreferenceCount`.
+What the model leaves out of a message is not learned. The stated-preference fallback, which learned
+from a list of preference phrases in the model's place, was removed with the admission chain
+(#4205 L2), and with it the `statedPreferenceCount` field of `memory.learn.extraction`.
 
 | Trigger        | When                                                                             |
 | -------------- | -------------------------------------------------------------------------------- |
@@ -67,7 +61,11 @@ affected candidate. The cancelled turn stays pending for the next pass.
 - **Unavailable**: the model is unavailable or a pending forget could not commit because of an audit
   or storage failure. The turn stays pending and a `retry` pass follows.
 - **Failed**: other extraction errors are recorded as body-free diagnostics and retried. After three
-  attempts the turn is skipped so it cannot hold the Chat back.
+  attempts the turn is skipped so it cannot hold the Chat back. An answer that holds no item list at
+  all, or whose items name none of its turns, is such an error for every turn of its learner call:
+  the turns stay pending, the turn that opened the call is asked alone next, so a model that cannot
+  name turns still learns and one turn that breaks every answer holds no neighbour back, and the
+  third failure lets go of that turn, never of all of them.
 
 A forget that names a fact ("Vergiss, dass …") is noted for the pass whatever the switch said when
 the person wrote it: an invalid `KEIKO_MEMORY` value, memory off or a Chat that opted out only keep
@@ -104,12 +102,38 @@ turns that could have been learned before the next message. A cancelled pass cos
 model call; the turn is learned again. The default is therefore 15 s. Longer pauses only pay off
 beyond two minutes, where most turns wait for the next pause or for a change of Chat.
 
+## Cost per turn
+
+One learner call reads a window of up to eight consecutive waiting turns of a Chat
+(`MAX_WINDOW_TURNS`), at most 24,000 characters of their words (`MAX_WINDOW_TEXT_CHARS`), so a
+backlog no longer costs one serial model call per turn (#4844). A window holds only turns that may
+reach the model on their own: a turn written with memory off, a clear statement (D4b) or a turn the
+secret floor keeps back ends the window and is handled alone, so a window never carries words a
+single-turn call would not. Each turn is shown with its date; the assistant's answer is marked as
+context only, never as a source of the person's facts. The known facts shown are the union of each
+turn's most similar facts, at most 24, numbered once for the whole window. Each item the model
+returns names its turn; a fact that updates one an earlier turn of the same window stated names that
+item's position (`earlier`), which resolves to the stored fact when the later turn is learned. The
+answer is split per turn and every turn passes the same checks as before: verbatim evidence from its
+own words, the secret floor and the structural relation check.
+
+The call asks for `reasoningEffort: "low"` where the model's capability lists that effort, and
+otherwise for the gateway's `reasoningPreference: "low"`: few gateways declare their efforts, so the
+preference is what reaches most installations. The gateway sends that preference only to a
+deployment it has seen reasoning by default and stops asking a deployment that rejected it while
+that gateway configuration lives, so the learner never switches reasoning on for a model that
+answers without it (`salienceReasoningEffortFor`, `openai-adapter.ts`). A turn without a letter or
+digit in any script ("?!", "👍") costs no call. Every worded turn, a question too, reaches the model:
+whether it states a fact is the model's to read, not a rule's.
+
 ## Evidence
 
 `memory.learn.pass.started` and `memory.learn.pass.settled` carry the pass id as correlation and the
 triggering request (or `UNKNOWN_CORRELATION_ID` for a timer) as parent. The settled line records the
 closed trigger and outcome, Chat, turn, learned, skipped, memory-off, forgotten and failed counts,
-the capture action count, the Chats still pending, the duration and, for a cancelled pass, the
-cancellation latency. The learning model call carries the pass id as its parent correlation, and the
+the capture action count, the Chats still pending, the backlog it found (`backlogTurnCount`, the
+turns waiting in the Chats it read, at most one page each, and `oldestBacklogAgeMs`, how long the
+oldest of them had waited; #4844), the learner calls it made (`learnerCallCount`), the duration and, for a cancelled pass, the cancellation
+latency. The learning model call carries the pass id as its parent correlation, and the
 existing `memory.learn.extraction`, `memory.learn.dropped` and `memory.learn.relation` lines carry
 the turn's correlation. No words of the person or of a fact enter the Activity Log.

@@ -743,7 +743,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.setup.missingRepository":
     "Der Repository-Pfad liegt in keinem lokalen Git-Repository. Gib den Pfad eines vorhandenen Checkouts an.",
   "codingWorkbench.setup.unsafePath":
-    "Der Repository-Pfad liegt außerhalb der Ordner, die diese Installation binden darf. Wähle einen Ordner innerhalb eines erlaubten Workspace-Roots.",
+    "In diesem Ordner kann Keiko nicht arbeiten: Er liegt außerhalb der erlaubten Ordner oder enthält Keikos eigenes Programm oder seine Daten. Wähle einen anderen Ordner.",
   "codingWorkbench.setup.lockContention":
     "Eine andere Aktion hält diesen Task Workspace gerade. Warte einen Moment und versuche es dann erneut.",
   "codingWorkbench.setup.provisioningFailed":
@@ -1039,6 +1039,20 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.source.unavailableReason.conversation-request-failed":
     "Keiko konnte das Gateway nicht erreichen, um {model} zu aktivieren.",
   "codingWorkbench.modelActivation.action": "{model} aktivieren",
+  "codingWorkbench.setupHint.choose-model.title": "Richte ein Modell ein, um loszulegen",
+  "codingWorkbench.setupHint.choose-model.body":
+    "Keiko braucht ein Modell aus deinem Gateway, bevor es mit Code arbeiten kann. Füge eins unter Einstellungen > Modelle hinzu.",
+  "codingWorkbench.setupHint.activate-model.title": "Aktiviere ein Modell, um loszulegen",
+  "codingWorkbench.setupHint.activate-model.body":
+    "Deine Modelle sind eingerichtet. Aktiviere eins unter Einstellungen > Modelle, dann kann Keiko loslegen.",
+  "codingWorkbench.setupHint.choose-repository.title": "Wähle, wo Keiko arbeitet",
+  "codingWorkbench.setupHint.choose-repository.body":
+    "Wähle das Repository oder den Ordner, in dem Keiko arbeiten soll.",
+  "codingWorkbench.setupHint.action.choose-model": "Modell einrichten",
+  "codingWorkbench.setupHint.action.activate-model": "Modell aktivieren",
+  "codingWorkbench.setupHint.action.choose-repository": "Repository wählen",
+  "codingWorkbench.composer.model.setup.choose-model": "Modell wählen",
+  "codingWorkbench.composer.model.setup.activate-model": "Modell aktivieren",
   "codingWorkbench.modelActivation.settings": "Details unter Einstellungen > Modelle",
   "codingWorkbench.toolCheck.action": "Tool-Aufrufe prüfen",
   "codingWorkbench.modelSource.gateway": "Keiko Gateway",

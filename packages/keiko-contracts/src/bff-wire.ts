@@ -165,6 +165,10 @@ export interface GroundingLimits {
   readonly referenceBudget: number; // connector reference budget (was DEFAULT_REFERENCE_BUDGET)
   readonly hybridMaxCandidates: number; // NEW: shared global top-K for the hybrid rerank
   readonly hybridMaxExcerptBytes: number; // NEW: shared excerpt-byte budget for the hybrid rerank
+  // Knowledge Pod passages a configured reranker may judge before the answer keeps
+  // maxPromptReferences of them (#4821). Wider than maxPromptReferences so the reranker can bring a
+  // passage that fusion ranked lower into the answer; never below maxPromptReferences in use.
+  readonly maxRerankCandidates: number;
 }
 
 // Frozen at runtime: `as const` is compile-time only, and these are shared singletons a consumer
@@ -177,6 +181,7 @@ export const DEFAULT_GROUNDING_LIMITS: GroundingLimits = Object.freeze({
   referenceBudget: 10,
   hybridMaxCandidates: 100,
   hybridMaxExcerptBytes: 131_072,
+  maxRerankCandidates: 64,
 });
 
 // Hard safety ceilings: an operator config may TUNE a limit but never raise it past these
@@ -189,6 +194,7 @@ export const GROUNDING_LIMIT_CEILINGS: GroundingLimits = Object.freeze({
   referenceBudget: 256,
   hybridMaxCandidates: 256,
   hybridMaxExcerptBytes: 524_288,
+  maxRerankCandidates: 100,
 });
 
 // Pure resolver: fill each field from `partial` when it is a positive integer, else the default;
@@ -211,6 +217,7 @@ export function resolveGroundingLimits(partial?: Partial<GroundingLimits>): Grou
     referenceBudget: pick("referenceBudget"),
     hybridMaxCandidates: pick("hybridMaxCandidates"),
     hybridMaxExcerptBytes: pick("hybridMaxExcerptBytes"),
+    maxRerankCandidates: pick("maxRerankCandidates"),
   };
 }
 
@@ -942,7 +949,11 @@ export interface UpdateChatMessagePatch {
  * a name the operating system could not give (a parent that became inaccessible).
  */
 export type ProjectReadDenial =
-  "deny-list" | "program-folder" | "installation-payload" | "unresolvable-name";
+  | "deny-list"
+  | "program-folder"
+  | "installation-payload"
+  | "keiko-data-folder"
+  | "unresolvable-name";
 
 export interface ProjectWithAvailability extends Project {
   readonly available: boolean;
@@ -1232,6 +1243,16 @@ export function parseUpdateMemoryAutonomyPolicyWire(
         expectedRevision: Number(candidate.expectedRevision),
       }
     : undefined;
+}
+
+/**
+ * Whether this release offers MemoriaViva (owner decision 2026-12-18, #4846). While it is not
+ * offered, the interface hides every way in and the server's operator switch is off unless the
+ * operator sets `KEIKO_MEMORY=on`, so no path recalls or learns memory, whatever a person chose
+ * earlier. Stored memory stays untouched. This is the one place that decides it.
+ */
+export function isMemoriaVivaOffered(): boolean {
+  return false;
 }
 
 export type MemoryOperatorSwitchState = "on" | "off" | "invalid";
@@ -2043,6 +2064,8 @@ export interface SafeRerankerConfig {
 /** Credential-free model metadata and the startup observation already in progress. */
 export interface GatewayModelsResponseWire {
   readonly models: ModelCapability[];
+  /** The embedding model every Knowledge Pod, repository search and memory binds (#4821). */
+  readonly embeddingModelId?: string;
   readonly startupReadinessPending?: true;
 }
 

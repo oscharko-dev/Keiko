@@ -10,6 +10,7 @@
 
 import type { MemorySensitivity } from "@oscharko-dev/keiko-contracts/memory";
 import { classifySensitivity } from "./policy.js";
+import { identifierShape } from "./secret-patterns.js";
 
 // Single-character-class patterns; no nesting. The phone-shape pattern accepts an optional
 // leading +, then 7–14 digits with separators (space, dash, dot) so the total digit run isn't
@@ -75,6 +76,7 @@ export function classifyEgressSensitivity(
   text: string,
   defaultSensitivity: MemorySensitivity = "public",
 ): MemorySensitivity {
-  if (EMAIL_RE.test(text) || looksLikeTelephoneNumber(text)) return "confidential";
+  const shape = identifierShape(text);
+  if (EMAIL_RE.test(shape) || looksLikeTelephoneNumber(shape)) return "confidential";
   return classifySensitivity(text, defaultSensitivity);
 }

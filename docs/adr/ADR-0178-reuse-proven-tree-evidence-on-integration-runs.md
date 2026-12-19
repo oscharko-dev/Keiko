@@ -210,6 +210,26 @@ the edit run measures the full matrix itself. GitHub keeps one pending run per g
 that arrives while a push's run is still pending replaces it; the edit run carries the same new
 head, finds no green run for it, and measures the full matrix in the push run's place.
 
+### D7 — The release reuses the pull request's macOS qualifications of the same tree (#4804)
+
+`release.yml` runs two qualifications that a pull-request workflow already runs with the same
+committed command on the same tree: the staged customer-shape Workbench journey
+(`coding-workbench-customer-shape.yml`, check `Qualify staged Coding Workbench on macOS 15`) and
+the macOS native boundary (`macos-native-boundary.yml`). Both need a hosted macOS arm64 runner, which
+GitHub could not assign for three 1.5.17 publish attempts. The `authorize` job asks
+`scripts/lib/release-tree-proof.mjs` whether the pull-request head that carries the tag's tree has a
+single successful GitHub Actions check of that name. That check's job must belong to a `pull_request`
+run of the committed workflow file in this repository, on that head. If so, the release job is
+skipped. The publisher re-derives the same proof with its own reads before it accepts a skipped
+job. Every unreadable, ambiguous or unbound fact proves nothing, and the job runs as before. A failed
+lookup never stops the release. A pull-request run checks out the merge candidate
+`refs/pull/N/merge`, and the pull-request job adds only read-only steps (the merge-candidate check and
+a host inspection) around the same command. The proof therefore rests on D1's tree equality: the tag's
+tree must equal the head's tree, which any later change of the base breaks. A skipped job that calls
+the reusable native-boundary workflow is accepted only when the caller itself is listed as skipped.
+The npm runtime admission of the staged tarball still runs on every
+release, because no pull request qualifies that artifact.
+
 ## Consequences
 
 - An integration run of an already-proven tree completes in about two minutes for the reused gates

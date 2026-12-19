@@ -1,0 +1,108 @@
+"use client";
+
+import { useEffect, type ReactNode, type RefObject } from "react";
+
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { modelSetupStep, type SetupCondition, type SetupStep } from "@/lib/setup-condition";
+import type { ModelActivation } from "@/lib/useModelActivation";
+import { SetupHint, type SetupHintAction } from "../../SetupHint";
+import {
+  useCodingWorkbenchTranslate,
+  type CodingWorkbenchTranslate,
+} from "./coding-workbench-i18n";
+import type { WorkbenchModelReadiness } from "./codingWorkbenchModelReadiness";
+
+// #4848: a Workbench that only waits to be set up says what comes next, calmly. A model nobody
+// activated yet keeps its in-place activation (U-12) as the hint's action; any other model step
+// opens Settings > Models; a missing repository opens the window's own repository picker. A
+// repository alone needs no hint: the setup card below already is that step.
+
+interface HintInput {
+  readonly readiness: WorkbenchModelReadiness | null;
+  readonly activation: ModelActivation;
+  readonly onOpenSettings: (() => void) | undefined;
+  readonly onChooseRepository: () => void;
+}
+
+/** The model this window can activate in place, or null. */
+function inPlaceModel(input: HintInput, first: SetupStep): string | null {
+  return first === "activate-model" && input.readiness?.kind === "not-activated"
+    ? input.readiness.modelId
+    : null;
+}
+
+function stepAction(
+  step: SetupStep,
+  input: HintInput,
+  t: CodingWorkbenchTranslate,
+  primary: boolean,
+): SetupHintAction | null {
+  if (step === "choose-repository") {
+    const label = t("codingWorkbench.setupHint.action.choose-repository");
+    return { label, onSelect: input.onChooseRepository, primary };
+  }
+  const model = inPlaceModel(input, step);
+  if (model !== null) {
+    return {
+      label: t("codingWorkbench.modelActivation.action", { model }),
+      onSelect: (): void => input.activation.activate(model),
+      primary,
+      testId: "coding-workbench-model-activation",
+    };
+  }
+  const open = input.onOpenSettings;
+  if (open === undefined) return null;
+  return { label: t(`codingWorkbench.setupHint.action.${step}`), onSelect: open, primary };
+}
+
+function hintActions(
+  steps: readonly SetupStep[],
+  input: HintInput,
+  t: CodingWorkbenchTranslate,
+): readonly SetupHintAction[] {
+  return steps
+    .map((step, index) => stepAction(step, input, t, index === 0))
+    .filter((action): action is SetupHintAction => action !== null);
+}
+
+/** Focuses and opens the window's repository picker. */
+export function openRepositoryPicker(
+  scope: RefObject<HTMLElement | null>,
+  t: CodingWorkbenchTranslate,
+): void {
+  const label = JSON.stringify(t("codingWorkbench.repository.choose"));
+  const picker = scope.current?.querySelector<HTMLElement>(`[aria-label=${label}]`);
+  picker?.focus();
+  picker?.click();
+}
+
+export function CodingWorkbenchSetupHint({
+  setup,
+  ...input
+}: HintInput & { readonly setup: SetupCondition }): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const step = modelSetupStep(setup);
+  const running = input.activation.state.status === "running";
+  const steps = setup.kind === "setup-needed" ? setup.steps : [];
+  const shownSteps = step === null || running ? "" : steps.join("+");
+  useEffect(() => {
+    // Body-free: the closed step names only, never a model or repository.
+    if (shownSteps !== "")
+      reportClientDiagnostic(`[keiko] coding workbench setup hint: ${shownSteps}`);
+  }, [shownSteps]);
+  if (step === null || running) return null;
+  const model = inPlaceModel(input, step);
+  return (
+    <SetupHint
+      mark="model"
+      testId="coding-workbench-setup-hint"
+      title={t(`codingWorkbench.setupHint.${step}.title`)}
+      body={
+        model === null
+          ? t(`codingWorkbench.setupHint.${step}.body`)
+          : t("codingWorkbench.source.unavailableReason.conversation-not-activated", { model })
+      }
+      actions={hintActions(steps, input, t)}
+    />
+  );
+}

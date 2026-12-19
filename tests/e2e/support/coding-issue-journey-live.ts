@@ -434,8 +434,12 @@ async function selectWorkbenchRepository(page: Page, repositoryRoot: string): Pr
  * classification instead of a second copy of the rule. */
 async function displayedChatModelIds(page: Page): Promise<readonly string[]> {
   const settings = await openSettingsTab(page, "Models");
-  const rows = settings.locator(".ml-row").filter({ has: page.getByTestId("conv-elig-ok") });
-  const names = await rows.locator(".ml-name").allTextContents();
+  const rows = settings
+    .locator("li[data-model-row]")
+    .filter({ has: page.getByTestId("conv-elig-ok") });
+  const names = await rows.evaluateAll((elements) =>
+    elements.map((element) => element.getAttribute("data-model-row") ?? ""),
+  );
   await closeSettingsWindow(page);
   return names.map((name) => name.trim()).filter((name) => name.length > 0);
 }
@@ -464,8 +468,8 @@ async function usableModelSource(page: Page, timeoutMs = 120_000): Promise<boole
   );
 }
 
-// Real affordance: SettingsPanel.tsx's Models tab, `ModelCapabilityRow`'s "Run readiness check"
-// button (`t("settings.models.runReadiness")`) -- it POSTs GATEWAY_READINESS_ENDPOINT with no
+// Real affordance: the Models tab row's one readiness button (ModelSettingsView.tsx `ChatRowActions`:
+// "Activate" before a verdict, "Check again" after one) -- it POSTs GATEWAY_READINESS_ENDPOINT with no
 // `probes` filter, so the server runs its whole `DEFAULT_PROBES` set (chat, streaming, tool_calling,
 // json_schema, embedding -- gateway-readiness.ts), not only `tool_calling` as the removed direct
 // call requested. There is no narrower control a real user can reach: this is the finest-grained
@@ -473,13 +477,8 @@ async function usableModelSource(page: Page, timeoutMs = 120_000): Promise<boole
 // so the proof this function exists to capture is still produced.
 async function refreshToolCallingProof(page: Page, modelId: string): Promise<void> {
   const settings = await openSettingsTab(page, "Models");
-  const modelRow = settings
-    .locator(".ml-row")
-    .filter({ has: page.getByText(modelId, { exact: true }) });
-  const readinessButton = modelRow.getByRole("button", {
-    name: "Run readiness check",
-    exact: true,
-  });
+  const modelRow = settings.locator(`li[data-model-row=${JSON.stringify(modelId)}]`);
+  const readinessButton = modelRow.getByRole("button", { name: /^(Activate|Check again)$/u });
   await expect(readinessButton).toBeEnabled({ timeout: 60_000 });
   // The default response wait is the 30s `actionTimeout`. This one fronts the gateway's WHOLE
   // default probe set -- chat, streaming, tool calling, json schema, embedding -- each a real
@@ -687,7 +686,7 @@ async function waitForLiveWorkbenchIdentity(
 // an expired proof must go through the production readiness route, which is protected by the same
 // durable qualification-spend admission as every subsequent provider request. Filtering the stale
 // model out before that call made a valid configured profile impossible to qualify.
-// Real affordance: SettingsPanel.tsx's Models tab "Update credentials" button
+// Real affordance: the Models tab's "Edit connection" button
 // (`t("settings.models.updateCredentials")`, shown once a gateway is already configured) opens
 // GatewaySetupDialog.tsx with `preserveExisting={gatewayConfigured}` (SettingsPanel.tsx's
 // `ModelsTabContent`). That prop is exactly the removed direct call's `preserveExisting: true`:
@@ -700,7 +699,7 @@ async function waitForLiveWorkbenchIdentity(
 // true, so no other field needs to be touched for "Test & save" to become enabled.
 async function enableCodingWorkflowEligibility(page: Page, modelId: string): Promise<void> {
   const settings = await openSettingsTab(page, "Models");
-  await settings.getByRole("button", { name: "Update credentials", exact: true }).click();
+  await settings.getByRole("button", { name: "Edit connection", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Update Keiko credentials" });
   await expect(dialog).toBeVisible();
   await dialog.getByLabel("Coding-safe workflow models").fill(modelId);

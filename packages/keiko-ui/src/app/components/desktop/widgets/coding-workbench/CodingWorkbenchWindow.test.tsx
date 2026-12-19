@@ -1,6 +1,6 @@
 import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
 import { draftDeliveryReview, draftDeliverySnapshot } from "./_draftDeliveryTestSupport";
-import { CODING_MODEL_STORAGE_KEY } from "./codingModelPreference";
+import { loadSavedCodingModel, resetSavedCodingModelForTests } from "./codingModelPreference";
 import { descriptionStatusSnapshot } from "./_workbenchDescriptionStatusTestSupport";
 import { journeyFixture } from "./_journeyOutcomeTestSupport";
 import {
@@ -138,6 +138,15 @@ const chatCatalogMock = vi.hoisted(() => ({
 // PR #3625 review: whether the latest catalog refresh settled, so a test can tell an empty list
 // published mid-refresh from one a successful refresh settled on.
 const catalogRefreshMock = vi.hoisted(() => ({ settled: false }));
+
+// MemoriaViva is hidden from the interface (#4846); memory requests are tested as if it were
+// offered, and the hidden case is proven explicitly.
+const interfaceOffer = vi.hoisted(() => ({ memory: true }));
+vi.mock("../../windows/interfaceOffer", async (original) => ({
+  ...(await original<typeof import("../../windows/interfaceOffer")>()),
+  isMemoryInterfaceOffered: (): boolean => interfaceOffer.memory,
+}));
+
 vi.mock("@/lib/chat-draft-api", () => ({
   readChatDraft: vi.fn(),
   writeChatDraft: vi.fn(),
@@ -199,10 +208,24 @@ const gitHistoryMock = vi.hoisted(() => vi.fn());
 const filesSearchMock = vi.hoisted(() => vi.fn());
 const commandsHookMock = vi.hoisted(() => vi.fn());
 
+// #4849: the coding model choice lives on the server; this stands in for it.
+const codingModelServer = vi.hoisted(() => ({
+  choice: null as string | null,
+  writes: [] as string[],
+  writeFails: false,
+}));
+
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
   return {
     ...actual,
+    fetchCodingModelChoice: (): Promise<string | null> => Promise.resolve(codingModelServer.choice),
+    saveCodingModelChoice: (modelId: string): Promise<void> => {
+      if (codingModelServer.writeFails) return Promise.reject(new TypeError("offline"));
+      codingModelServer.writes.push(modelId);
+      codingModelServer.choice = modelId;
+      return Promise.resolve();
+    },
     fetchGitStatus: (...args: Parameters<typeof actual.fetchGitStatus>): unknown =>
       gitStatusMock(...args),
     fetchGitHistory: (...args: Parameters<typeof actual.fetchGitHistory>): unknown =>
@@ -625,6 +648,13 @@ function trustStatus(
   };
 }
 
+// The page has read the server's model choice before the window renders, as after any first load.
+async function serverChoice(modelId: string | null): Promise<void> {
+  codingModelServer.choice = modelId;
+  resetSavedCodingModelForTests();
+  await loadSavedCodingModel();
+}
+
 // FILE scope, not one describe's: three top-level suites in this file render
 // `CodingWorkbenchWindow`, which reads `research.grant` and `editorBridge.pendingReview` on every
 // render. While these defaults lived inside the first describe, the other two saw them only because
@@ -632,7 +662,10 @@ function trustStatus(
 // reorder, an `only`, or a `clearMocks` config would have handed those renders `undefined` hook
 // results (#3381 review). A suite that needs a different default overrides it in its own
 // `beforeEach`, which runs after this one.
-beforeEach(() => {
+beforeEach(async () => {
+  interfaceOffer.memory = true;
+  Object.assign(codingModelServer, { choice: null, writes: [], writeFails: false });
+  await serverChoice(null);
   taskSessionHookMock.mockReturnValue(defaultTaskSession());
   chatCatalogMock.activeProject = undefined;
   chatCatalogMock.projects = [];
@@ -1541,6 +1574,24 @@ describe("CodingWorkbenchWindow", () => {
     await user.click(screen.getByRole("button", { name: "Start coding run" }));
     expect(liveActions.start).toHaveBeenCalledWith("Investigate the failing test", {
       projectMemoryEnabled: true,
+      expectedWorkspaceRoot: "/repo",
+      expectedWorkspaceBranch: "main",
+    });
+  });
+
+  it("starts a new run with memory off while the interface does not offer MemoriaViva (#4846)", async () => {
+    interfaceOffer.memory = false;
+    const user = userEvent.setup();
+    const liveActions = renderWorkbench(
+      liveState(),
+      actions(),
+      undefined,
+      activeWorkspaceWithBinding("/repo", "/repo", { taskBranch: "main" }),
+    );
+    await user.type(screen.getByLabelText("Task instructions"), "Investigate the failing test");
+    await user.click(screen.getByRole("button", { name: "Start coding run" }));
+    expect(liveActions.start).toHaveBeenCalledWith("Investigate the failing test", {
+      projectMemoryEnabled: false,
       expectedWorkspaceRoot: "/repo",
       expectedWorkspaceBranch: "main",
     });
@@ -7857,16 +7908,12 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
     expect(liveActions.adoptModel).not.toHaveBeenCalledWith("model-a");
   });
 
-  it("does not adopt a saved model nobody activated; it elects the activated fallback", () => {
-    window.localStorage.setItem(CODING_MODEL_STORAGE_KEY, "model-b");
+  it("does not adopt a saved model nobody activated; it elects the activated fallback", async () => {
+    await serverChoice("model-b");
     publishCatalog([MODEL_A, { ...MODEL_B, conversationReady: undefined }]);
-    try {
-      const liveActions = renderWorkbench(liveState({ selectedModelId: null }));
-      expect(liveActions.adoptModel).toHaveBeenCalledWith("model-a");
-      expect(liveActions.adoptModel).not.toHaveBeenCalledWith("model-b");
-    } finally {
-      window.localStorage.removeItem(CODING_MODEL_STORAGE_KEY);
-    }
+    const liveActions = renderWorkbench(liveState({ selectedModelId: null }));
+    expect(liveActions.adoptModel).toHaveBeenCalledWith("model-a");
+    expect(liveActions.adoptModel).not.toHaveBeenCalledWith("model-b");
   });
 
   it("removes a refuted configured model from the picker and restores it after recovery", async () => {
@@ -7894,8 +7941,8 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
     expect(liveActions.adoptModel).not.toHaveBeenCalled();
   });
 
-  it("restores the saved choice after all refuted coding models recover", () => {
-    window.localStorage.setItem(CODING_MODEL_STORAGE_KEY, "model-b");
+  it("restores the saved choice after all refuted coding models recover", async () => {
+    await serverChoice("model-b");
     publishCatalog([{ ...MODEL_B, conversationReady: false }]);
     // The producer publishes no model here (the refuted one is filtered out); the refresh settled.
     catalogRefreshMock.settled = true;
@@ -7905,19 +7952,15 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       actions: liveActions,
     });
     const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-    try {
-      expect(liveActions.adoptModel).toHaveBeenCalledWith(null);
-      vi.mocked(liveActions.adoptModel).mockClear();
-      runtimeHookMock.mockReturnValue({
-        state: liveState({ selectedModelId: null }),
-        actions: liveActions,
-      });
-      publishCatalog([{ ...MODEL_B, conversationReady: true }]);
-      view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
-      expect(liveActions.adoptModel).toHaveBeenCalledWith("model-b");
-    } finally {
-      window.localStorage.removeItem(CODING_MODEL_STORAGE_KEY);
-    }
+    expect(liveActions.adoptModel).toHaveBeenCalledWith(null);
+    vi.mocked(liveActions.adoptModel).mockClear();
+    runtimeHookMock.mockReturnValue({
+      state: liveState({ selectedModelId: null }),
+      actions: liveActions,
+    });
+    publishCatalog([{ ...MODEL_B, conversationReady: true }]);
+    view.rerender(<CodingWorkbenchWindow selectedRoot="/repo" />);
+    expect(liveActions.adoptModel).toHaveBeenCalledWith("model-b");
   });
 
   // #3642 selection stability, ADR-0171 D2: a held choice that nobody activated in this process is
@@ -8028,6 +8071,134 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
     });
   });
 
+  // #4848: a first start is not broken; the person has not set Keiko up yet. The Workbench says what
+  // to do next in one calm hint (a polite status with direct actions), never a red alert, and the
+  // status line and model chip say no "unavailable". A check that ran and failed keeps the alert.
+  describe("a first start that only needs setting up", () => {
+    const FRESH: ModelCapability = { ...MODEL_A, conversationReady: undefined };
+    const unavailableSource = (reason: string): ReturnType<typeof liveState>["source"] => ({
+      status: "ready",
+      value: {
+        runtimePreference: "managed-gateway",
+        modelSource: "keiko-model-gateway",
+        runtimeSource: "keiko-sidecar",
+        available: false,
+        unavailableReason: reason,
+        verification: "unverified",
+      },
+      error: null,
+    });
+    // The runtime names no reason of its own: it waits for the model like everything else.
+    const waitingRuntime = (): ReturnType<typeof liveState>["runtime"] => ({
+      status: "ready",
+      error: null,
+      value: {
+        schemaVersion: "1",
+        requestedMode: "governed-assist",
+        deploymentCeiling: "supervised-coding",
+        effectiveMode: "governed-assist",
+        runtimeAvailable: false,
+        selectableAgents: ["build"],
+        runtimeUnavailableReason: "runtime-unqualified",
+      },
+    });
+    const renderFirstStart = (
+      reason: string,
+      options: { readonly root?: string; readonly onOpenSettings?: () => void } = {},
+    ): void => {
+      runtimeHookMock.mockReturnValue({
+        state: liveState({
+          canStart: false,
+          selectedModelId: null,
+          source: unavailableSource(reason),
+          runtime: waitingRuntime(),
+          run: { status: "ready", value: null, error: null },
+        }),
+        actions: actions(),
+      });
+      render(
+        <CodingWorkbenchWindow
+          selectedRoot={options.root}
+          onOpenSettings={options.onOpenSettings}
+        />,
+      );
+    };
+
+    it.each([
+      {
+        reason: "no-tool-calling",
+        catalog: [FRESH],
+        title: "Activate a model to get started",
+        action: "Activate a model",
+        chip: "Activate a model",
+      },
+      {
+        reason: "missing-config",
+        catalog: [],
+        title: "Set up a model to get started",
+        action: "Set up a model",
+        chip: "Choose a model",
+      },
+    ])("says calmly what comes next for $reason", async (scenario) => {
+      publishCatalog(scenario.catalog);
+      const onOpenSettings = vi.fn();
+      renderFirstStart(scenario.reason, { root: "/repo", onOpenSettings });
+
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      const hint = screen.getByTestId("coding-workbench-setup-hint");
+      expect(within(hint).getByRole("status")).toHaveTextContent(scenario.title);
+      const announcement = screen.getByTestId("coding-runtime-announcement");
+      expect(announcement).toHaveTextContent(/^No active coding run\.$/u);
+      expect(announcement).not.toHaveTextContent(/unavailable/iu);
+      expect(screen.getByRole("combobox", { name: /Coding model/u })).toHaveTextContent(
+        scenario.chip,
+      );
+      await userEvent.setup().click(within(hint).getByRole("button", { name: scenario.action }));
+      expect(onOpenSettings).toHaveBeenCalledOnce();
+      expect(await axe(document.body)).toHaveNoViolations();
+    });
+
+    it("offers the repository picker beside the model step when no repository is bound", async () => {
+      publishCatalog([FRESH]);
+      renderFirstStart("no-tool-calling", { onOpenSettings: vi.fn() });
+
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      const hint = screen.getByTestId("coding-workbench-setup-hint");
+      const buttons = within(hint).getAllByRole("button");
+      expect(buttons.map((button) => button.textContent)).toEqual([
+        "Activate a model",
+        "Choose a repository",
+      ]);
+      expect(await axe(document.body)).toHaveNoViolations();
+      await userEvent
+        .setup()
+        .click(within(hint).getByRole("button", { name: "Choose a repository" }));
+      // The action opens the window's own repository picker.
+      expect(screen.getByRole("combobox", { name: "Choose coding repository" })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+    });
+
+    it("keeps the red alert when an activated model failed the tool-calling check", () => {
+      publishCatalog([MODEL_A]);
+      renderFirstStart("no-tool-calling", { root: "/repo" });
+
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        /automatic tool-calling check did not confirm/u,
+      );
+      expect(screen.queryByTestId("coding-workbench-setup-hint")).not.toBeInTheDocument();
+    });
+
+    it("keeps the red alert for a deployment policy that disables the source", () => {
+      publishCatalog([FRESH]);
+      renderFirstStart("deployment-policy-disabled", { root: "/repo" });
+
+      expect(screen.getByRole("alert")).toHaveTextContent(/deployment policy disables/u);
+      expect(screen.queryByTestId("coding-workbench-setup-hint")).not.toBeInTheDocument();
+    });
+  });
+
   // U-12 (#4491): after every start a configured model is simply not activated in this server
   // process (ADR-0171 D2). The Workbench says so and offers the person's own activation in place;
   // it is the same route and readiness check Settings > Models runs. A failed check is a different
@@ -8080,11 +8251,15 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       vi.unstubAllGlobals();
     });
 
-    it("says it is not activated yet and offers the activation, with no Settings detour", async () => {
+    // #4848: not activated yet is a setup step, said in the calm setup hint (a polite status),
+    // never in the red alert.
+    it("says calmly it is not activated yet and offers the activation, with no Settings detour", async () => {
       renderNotReady(NOT_ACTIVATED);
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "model-a is not activated yet in this session.",
-      );
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      const hint = screen.getByTestId("coding-workbench-setup-hint");
+      const status = within(hint).getByRole("status");
+      expect(status).toHaveTextContent("Activate a model to get started");
+      expect(status).toHaveTextContent("model-a is not activated yet in this session.");
       expect(screen.getByRole("button", { name: "Activate model-a" })).toBeEnabled();
       expect(screen.queryByRole("button", { name: /Settings > Models/u })).not.toBeInTheDocument();
       expect(await axe(document.body)).toHaveNoViolations();
@@ -8092,19 +8267,18 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
 
     // U-29: at a 1024x768 window the session columns painted over the button. jsdom has no layout, so
     // pin the structure; the frame-styles test pins the flow CSS of the shared parent.
-    it("renders the alert and the activation as in-flow siblings ahead of the session columns", () => {
+    it("renders the setup hint with its activation in flow, ahead of the session columns", () => {
       renderNotReady(NOT_ACTIVATED);
-      const alert = screen.getByRole("alert");
+      const hint = screen.getByTestId("coding-workbench-setup-hint");
       const activation = screen.getByTestId("coding-workbench-model-activation");
-      const body = alert.parentElement;
+      expect(hint.contains(activation)).toBe(true);
+      const body = hint.parentElement;
       expect(body).not.toBeNull();
-      expect(activation.parentElement).toBe(body);
       const children = Array.from(body?.children ?? []);
-      expect(children.indexOf(alert)).toBeLessThan(children.indexOf(activation));
       const columns = children[children.length - 1];
-      expect(children.indexOf(activation)).toBeLessThan(children.length - 1);
-      expect(columns?.contains(activation)).toBe(false);
-      expect(columns?.contains(alert)).toBe(false);
+      expect(children.indexOf(hint)).toBeLessThan(children.length - 1);
+      expect(columns?.contains(hint)).toBe(false);
+      expect(hint.getAttribute("style")).toBeNull();
       expect(activation.getAttribute("style")).toBeNull();
     });
 
@@ -8281,7 +8455,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       });
       render(<CodingWorkbenchWindow selectedRoot="/repo" />);
 
-      expect(screen.getByRole("alert")).toHaveTextContent(
+      expect(screen.getByTestId("coding-workbench-setup-hint")).toHaveTextContent(
         "model-a is not activated yet in this session.",
       );
       await userEvent.setup().click(screen.getByRole("button", { name: "Activate model-a" }));
@@ -8316,23 +8490,19 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       expect(screen.getByRole("button", { name: "Activate model-a" })).toBeEnabled();
     });
 
-    it("names the last used model when none is selected", () => {
-      window.localStorage.setItem(CODING_MODEL_STORAGE_KEY, "model-b");
-      try {
-        publishCatalog([NOT_ACTIVATED, { ...MODEL_B, conversationReady: undefined }]);
-        runtimeHookMock.mockReturnValue({
-          state: liveState({
-            canStart: false,
-            selectedModelId: null,
-            source: notReadySource(),
-          }),
-          actions: actions(),
-        });
-        render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-        expect(screen.getByRole("button", { name: "Activate model-b" })).toBeInTheDocument();
-      } finally {
-        window.localStorage.removeItem(CODING_MODEL_STORAGE_KEY);
-      }
+    it("names the last used model when none is selected", async () => {
+      await serverChoice("model-b");
+      publishCatalog([NOT_ACTIVATED, { ...MODEL_B, conversationReady: undefined }]);
+      runtimeHookMock.mockReturnValue({
+        state: liveState({
+          canStart: false,
+          selectedModelId: null,
+          source: notReadySource(),
+        }),
+        actions: actions(),
+      });
+      render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.getByRole("button", { name: "Activate model-b" })).toBeInTheDocument();
     });
   });
 
@@ -8576,7 +8746,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
     expect(liveActions.adoptModel).toHaveBeenCalledWith(MODEL_B.id);
   });
 
-  it("records actual Workbench catalog and held/restored selection without raw identifiers", () => {
+  it("records actual Workbench catalog and held/restored selection without raw identifiers", async () => {
     const diagnostic = vi.fn();
     setClientDiagnosticWriter(diagnostic);
     const pending = HELD_B;
@@ -8587,7 +8757,7 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       source: "background",
       correlationId: "catalog-read-123",
     };
-    window.localStorage.setItem(CODING_MODEL_STORAGE_KEY, MODEL_B.id);
+    await serverChoice(MODEL_B.id);
     runtimeHookMock.mockReturnValue({
       state: liveState({ selectedModelId: MODEL_B.id }),
       actions: actions(),
@@ -8628,13 +8798,11 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       }),
     );
     expect(JSON.stringify(diagnostic.mock.calls)).not.toContain(MODEL_B.id);
-    window.localStorage.removeItem(CODING_MODEL_STORAGE_KEY);
     resetClientDiagnosticWriter();
   });
 
   describe("model selection event provenance", () => {
     afterEach(() => {
-      window.localStorage.removeItem(CODING_MODEL_STORAGE_KEY);
       resetClientDiagnosticWriter();
       vi.restoreAllMocks();
     });
@@ -8666,10 +8834,10 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       );
     }
 
-    it("records an automatically restored preference as elected", () => {
+    it("records an automatically restored preference as elected", async () => {
       const writer = vi.fn();
       setClientDiagnosticWriter(writer);
-      window.localStorage.setItem(CODING_MODEL_STORAGE_KEY, MODEL_B.id);
+      await serverChoice(MODEL_B.id);
       observeCatalog([MODEL_A, MODEL_B], "origin-initial-123");
       const liveActions = actions();
       runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
@@ -8732,20 +8900,14 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
           actions: liveActions,
         });
         const view = render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-        if (storageFails)
-          vi.spyOn(
-            Object.getPrototypeOf(window.localStorage) as Storage,
-            "setItem",
-          ).mockImplementationOnce(() => {
-            throw new DOMException("storage unavailable", "SecurityError");
-          });
+        codingModelServer.writeFails = storageFails;
         const user = userEvent.setup();
         await user.click(screen.getByRole("combobox", { name: "Coding model: model-a" }));
         await user.click(screen.getByRole("option", { name: MODEL_B.id }));
         expect(liveActions.setSelectedModel).toHaveBeenCalledWith(MODEL_B.id);
-        expect(window.localStorage.getItem(CODING_MODEL_STORAGE_KEY)).toBe(
-          storageFails ? null : MODEL_B.id,
-        );
+        await waitFor(() => {
+          expect(codingModelServer.writes).toEqual(storageFails ? [] : [MODEL_B.id]);
+        });
         runtimeHookMock.mockReturnValue({
           state: liveState({ selectedModelId: MODEL_B.id }),
           actions: liveActions,
@@ -8760,13 +8922,10 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
   // #3873 live review: after a run with "gemma-4-31b-it" the composer fell back to the first offered
   // model on the next visit. Like the run authority, an explicit human choice is saved and restored
   // while the gateway still offers it; the default the Workbench elects by itself is never saved.
+  // #4849: the server keeps it, so another browser or port restores it too.
   describe("persisted coding model choice", () => {
-    afterEach(() => {
-      window.localStorage.removeItem(CODING_MODEL_STORAGE_KEY);
-    });
-
-    it("restores the model the operator chose last instead of the first offered model", () => {
-      window.localStorage.setItem(CODING_MODEL_STORAGE_KEY, "model-b");
+    it("restores the model the operator chose last instead of the first offered model", async () => {
+      await serverChoice("model-b");
       chatCatalogMock.models = [MODEL_A, MODEL_B];
       const liveActions = renderWorkbench(liveState());
 
@@ -8777,26 +8936,30 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
     });
 
-    it("falls back to the current default when the saved model is no longer offered", () => {
-      window.localStorage.setItem(CODING_MODEL_STORAGE_KEY, "retired-model");
+    it("falls back to the current default when the saved model is no longer offered", async () => {
+      await serverChoice("retired-model");
       chatCatalogMock.models = [MODEL_A, MODEL_B];
       const liveActions = renderWorkbench(liveState());
 
       expect(liveActions.adoptModel).toHaveBeenCalledWith("model-a");
-      expect(window.localStorage.getItem(CODING_MODEL_STORAGE_KEY)).toBe("retired-model");
+      // The retired choice stays on the server: the model may be configured again later.
+      expect(codingModelServer.writes).toEqual([]);
+      expect(codingModelServer.choice).toBe("retired-model");
     });
 
     it("saves an explicit choice from the composer but never the elected default", async () => {
       chatCatalogMock.models = [MODEL_A, MODEL_B];
       const liveActions = renderWorkbench(liveState({ selectedModelId: "model-a" }));
-      expect(window.localStorage.getItem(CODING_MODEL_STORAGE_KEY)).toBeNull();
+      expect(codingModelServer.writes).toEqual([]);
 
       const user = userEvent.setup();
       await user.click(screen.getByRole("combobox", { name: "Coding model: model-a" }));
       await user.click(screen.getByRole("option", { name: "model-b" }));
 
       expect(liveActions.setSelectedModel).toHaveBeenCalledWith("model-b");
-      expect(window.localStorage.getItem(CODING_MODEL_STORAGE_KEY)).toBe("model-b");
+      await waitFor(() => {
+        expect(codingModelServer.writes).toEqual(["model-b"]);
+      });
     });
   });
 

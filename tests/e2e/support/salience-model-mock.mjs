@@ -4,11 +4,11 @@
 
 import { SALIENCE_SYSTEM_PROMPT } from "../../../packages/keiko-memory-capture/dist/salience.js";
 
-// The user message may open with known facts and the previous message; the person's words follow.
-const SALIENCE_USER_PREFIX = "User said:\n";
+// The learner reads numbered turns (#4844): "Turn N, <date>", "User said:", the person's words, then
+// the assistant's answer as context. Known facts and the previous message come first.
+const TURN_BLOCK =
+  /^Turn (\d+)[^\n]*\nUser said:\n([\s\S]*?)(?=\nAssistant answered|\n\nTurn \d+|$(?![\s\S]))/gmu;
 const SENTENCE_BOUNDARY = /(?<=[.!?])\s+/u;
-
-export const NO_SALIENCE_ITEMS = JSON.stringify({ items: [] });
 
 export function readBody(req) {
   return new Promise((resolve) => {
@@ -28,25 +28,42 @@ export function isSalienceRequest(messages) {
   );
 }
 
-function currentUserText(messages) {
+function windowTurns(messages) {
   const current = messages.at(-1);
-  if (current?.role !== "user" || typeof current.content !== "string") return undefined;
-  const start = current.content.lastIndexOf(SALIENCE_USER_PREFIX);
-  return start === -1 ? undefined : current.content.slice(start + SALIENCE_USER_PREFIX.length);
+  if (current?.role !== "user" || typeof current.content !== "string") return [];
+  return [...current.content.matchAll(TURN_BLOCK)].map(([, turn, said]) => ({
+    turn: Number(turn),
+    said: said ?? "",
+  }));
 }
 
-// Extraction learns only the person's own words: the fact is the sentence of the person's current
-// message that carries one of the markers, verbatim. Known facts and the previous message precede
-// "User said:" and are never a source.
+// A marker is a string (the model labels the sentence a fact) or { marker, type } for the label a
+// model gives a sentence of that kind, such as a preference.
+function markerOf(candidate) {
+  return typeof candidate === "string" ? { marker: candidate, type: "fact" } : candidate;
+}
+
+// Extraction learns only the person's own words: a fact is the sentence of a turn's words that
+// carries one of the markers, verbatim, named by its turn. Known facts, the previous message and
+// the assistant's answers are never a source.
 export function salienceReply(messages, markers) {
-  const userText = currentUserText(messages);
-  const marker = markers.find((candidate) => userText?.includes(candidate) === true);
-  if (userText === undefined || marker === undefined) return NO_SALIENCE_ITEMS;
-  const fact = userText.split(SENTENCE_BOUNDARY).find((part) => part.includes(marker));
-  if (fact === undefined) return NO_SALIENCE_ITEMS;
-  return JSON.stringify({
-    items: [
-      { body: fact, evidence: fact, about: "self", type: "fact", relation: "new", related: null },
-    ],
-  });
+  const items = [];
+  for (const { turn, said } of windowTurns(messages)) {
+    const found = markers.map(markerOf).find(({ marker }) => said.includes(marker));
+    const fact =
+      found === undefined
+        ? undefined
+        : said.split(SENTENCE_BOUNDARY).find((part) => part.includes(found.marker));
+    if (found === undefined || fact === undefined) continue;
+    items.push({
+      turn,
+      body: fact,
+      evidence: fact,
+      about: "self",
+      type: found.type,
+      relation: "new",
+      related: null,
+    });
+  }
+  return JSON.stringify({ items });
 }

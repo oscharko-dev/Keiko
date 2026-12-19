@@ -100,10 +100,16 @@ async function createFreshChatWindow(page: Page): Promise<void> {
 async function runVisibleReadiness(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Settings" }).click();
   const settings = page.getByRole("region", { name: /^Settings/u });
-  await settings.getByRole("button", { name: "Run readiness check" }).first().click();
-  await expect(settings.getByText("Working today", { exact: true }).first()).toBeVisible({
-    timeout: 30_000,
-  });
+  await settings
+    .getByRole("button", { name: /^(Activate|Check again)$/u })
+    .first()
+    .click();
+  // The check's verdict: its chat answer passed (the ok item of the check list).
+  const checks = settings.getByLabel("Verified capabilities").first();
+  await expect(checks).toBeVisible({ timeout: 30_000 });
+  await expect(
+    checks.locator('[data-tone="ok"]').filter({ hasText: "Answers a chat" }),
+  ).toBeVisible();
   await settings.getByRole("button", { name: "Close Settings window" }).click();
 }
 

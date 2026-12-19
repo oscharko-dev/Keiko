@@ -13,12 +13,20 @@ export {
 export const MODEL_SPEED_CHARS_PER_TOKEN = 4;
 /** The rate is measured over this rolling window. */
 export const MODEL_SPEED_WINDOW_MS = 5_000;
-/** No rate is shown before the answer has streamed this long: one burst is no speed. */
-export const MODEL_SPEED_MIN_SPAN_MS = 1_000;
+/**
+ * No rate is shown before two observed lengths lie this far apart: one burst is no speed, and a
+ * count may lag its text by up to one producer slice, an error that shrinks as the span grows.
+ */
+export const MODEL_SPEED_MIN_SPAN_MS = 2_000;
 /** How much of each new measurement enters the shown rate: smooth, without lagging behind. */
 export const MODEL_SPEED_SMOOTHING = 0.35;
-/** A level changes only once the rate is this far past the threshold, so the colour never flickers. */
-export const MODEL_SPEED_HYSTERESIS = 0.1;
+/**
+ * A level changes only once the rate is this far past the threshold, so the colour never flickers.
+ * Five per cent is enough since the rate is measured between observed lengths (audit 2026-12-18):
+ * a steady stream now reads within a few per cent of its truth, where the clock-based rate swung by
+ * up to a quarter. A wider band would show a 19 tok/s stream as green under "green from 20".
+ */
+export const MODEL_SPEED_HYSTERESIS = 0.05;
 
 export type ModelSpeedLevel = "fast" | "moderate" | "slow";
 
@@ -29,8 +37,6 @@ interface Sample {
 
 /** The rate holds still once the text has not grown this long: a pause is not a slow model. */
 export const MODEL_SPEED_FREEZE_MS = 2_000;
-/** The indicator hides once the text has not grown this long (a tool runs, or the model thinks). */
-export const MODEL_SPEED_QUIET_MS = 4_000;
 
 /** What one stream has shown so far, as the meter keeps it. */
 export interface ModelSpeedTrace {
@@ -74,30 +80,40 @@ export function observeModelText(
   };
 }
 
-// The text length at the start of the window: the newest sample at or before it, or the first one.
-function windowBase(samples: readonly Sample[], windowStart: number): Sample | undefined {
-  let base = samples[0];
-  for (const sample of samples) {
-    if (sample.at > windowStart) break;
-    base = sample;
+// The sample the window starts at: the newest one at or before its start, else the oldest one. The
+// sample of the first output is never a base: it is written the moment the output starts, while
+// every later count arrives on the producer's own interval, up to one interval after its text
+// (audit 2026-12-18), so measuring from it under-reads by that lag over the whole first window.
+function windowBase(trace: ModelSpeedTrace, windowStart: number): Sample | undefined {
+  const usable = trace.samples.filter((sample) => sample.at !== trace.firstTokenAt);
+  let base = usable[0];
+  let previous: Sample | undefined;
+  for (const sample of usable) {
+    // A pause longer than the freeze (a tool call, a thinking stretch) is no slow model: the rate
+    // starts again after it, as `tickModelSpeed` held it still during it.
+    const resumed = previous !== undefined && sample.at - previous.at > MODEL_SPEED_FREEZE_MS;
+    if (resumed || sample.at <= windowStart) base = sample;
+    previous = sample;
   }
   return base;
 }
 
-/** The raw rate over the rolling window ending `now`; undefined before there is enough to tell. */
+/**
+ * The raw rate over the rolling window that ends at the newest sample; undefined before there is
+ * enough to tell. It is measured between two observed lengths only (audit 2026-12-18): the text
+ * that arrived after the window's first sample, over the time between that sample and the newest.
+ * Measuring up to the clock instead counted time whose text had not arrived yet, so a provider at
+ * exactly 20 tok/s read 18 and an answer's last reading sank after its end. `now` only bounds the
+ * window; a pause therefore never lowers the rate (`tickModelSpeed` freezes it as well).
+ */
 export function rawTokensPerSecond(trace: ModelSpeedTrace, now: number): number | undefined {
   const latest = trace.samples.at(-1);
-  if (latest === undefined || trace.firstTokenAt === undefined) return undefined;
-  if (now - trace.firstTokenAt < MODEL_SPEED_MIN_SPAN_MS) return undefined;
-  const base = windowBase(trace.samples, now - MODEL_SPEED_WINDOW_MS);
-  if (base === undefined) return undefined;
-  // The first sample carries the first token itself: it counts from the moment it arrived.
-  const fromChars =
-    base === trace.samples[0] && base.at > now - MODEL_SPEED_WINDOW_MS
-      ? trace.baselineChars
-      : base.chars;
-  const spanMs = Math.max(now - base.at, MODEL_SPEED_MIN_SPAN_MS);
-  return (latest.chars - fromChars) / MODEL_SPEED_CHARS_PER_TOKEN / (spanMs / 1000);
+  if (latest === undefined || latest.at > now) return undefined;
+  const base = windowBase(trace, latest.at - MODEL_SPEED_WINDOW_MS);
+  if (base === undefined || base === latest) return undefined;
+  const spanMs = latest.at - base.at;
+  if (spanMs < MODEL_SPEED_MIN_SPAN_MS) return undefined;
+  return (latest.chars - base.chars) / MODEL_SPEED_CHARS_PER_TOKEN / (spanMs / 1000);
 }
 
 /** One tick of the shown rate: the new measurement eased into the previous one. */

@@ -17,6 +17,8 @@ const visualRegression = readFileSync(
   "utf8",
 );
 const ciWorkflow = parse(ci, { maxAliasCount: 0 });
+/** Windows-only proofs of the cross-platform matrix run in its `full` leg alone (#4855). */
+const WINDOWS_FULL_LEG = "runner.os == 'Windows' && matrix.leg == 'full'";
 const mutationWorkflow = parse(mutation, { maxAliasCount: 0 });
 const nightlyPerfEvidenceWorkflow = parse(nightlyPerfEvidence, { maxAliasCount: 0 });
 const mutationScope = readFileSync(resolve(root, "scripts/check-mutation-scope.mjs"), "utf8");
@@ -1270,11 +1272,15 @@ describe("dev quality workflows", () => {
   });
 
   it.each([
-    ["portable-secure-read", "Compile and functionally qualify the real secure-read helper"],
-    ["cross-platform-smoke", "Verify productive native sources on Windows"],
+    [
+      "portable-secure-read",
+      "Compile and functionally qualify the real secure-read helper",
+      "runner.os == 'Windows'",
+    ],
+    ["cross-platform-smoke", "Verify productive native sources on Windows", WINDOWS_FULL_LEG],
   ])(
     "installs the pinned Windows runtime toolchain before %s builds a shipping helper",
-    (jobId, proof) => {
+    (jobId, proof, windowsOnly) => {
       const job = ciWorkflow.jobs[jobId];
       expect(job.permissions).toEqual({ contents: "read" });
       const proofAt = job.steps.findIndex((step) => step.name === proof);
@@ -1285,7 +1291,7 @@ describe("dev quality workflows", () => {
       expect(proofAt).toBeGreaterThan(installAt);
       expect(job.steps[installAt]).toEqual({
         name: "Install the pinned Windows runtime toolchain",
-        if: "runner.os == 'Windows'",
+        if: windowsOnly,
         "timeout-minutes": 30,
         run: "pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1",
       });
@@ -1314,7 +1320,7 @@ describe("dev quality workflows", () => {
       (step) => step.name === "Smoke the Windows command spawn wrapper",
     );
     expect(cmdSpawnSmoke, "command spawn wrapper smoke step must exist").toBeDefined();
-    expect(cmdSpawnSmoke.if).toBe("runner.os == 'Windows'");
+    expect(cmdSpawnSmoke.if).toBe(WINDOWS_FULL_LEG);
     expect(cmdSpawnSmoke.run).toContain("node scripts/__tests__/windows-cmd-spawn-smoke.mjs");
     // A step-level `continue-on-error: true` soft-fails the step while the job (and therefore
     // the cross-platform matrix result in the `ci` aggregate) still reports success,
@@ -1327,7 +1333,7 @@ describe("dev quality workflows", () => {
       (step) => step.name === "Smoke the Windows setup bootstrap",
     );
     expect(setupBootstrapSmoke, "setup bootstrap smoke step must exist").toBeDefined();
-    expect(setupBootstrapSmoke.if).toBe("runner.os == 'Windows'");
+    expect(setupBootstrapSmoke.if).toBe(WINDOWS_FULL_LEG);
     expect(setupBootstrapSmoke.run).toContain(
       "node scripts/__tests__/windows-setup-bootstrap-smoke.mjs",
     );
@@ -1353,7 +1359,7 @@ describe("dev quality workflows", () => {
     const regression = steps[regressionIndex];
 
     expect(regression, "Windows Git reparse regression step must exist").toBeDefined();
-    expect(regression.if).toBe("runner.os == 'Windows'");
+    expect(regression.if).toBe(WINDOWS_FULL_LEG);
     expect(regression.run).toBe("node scripts/__tests__/windows-git-reparse-smoke.mjs");
     expect(regression["continue-on-error"]).toBeUndefined();
     expect(buildIndex).toBeGreaterThanOrEqual(0);
@@ -1367,7 +1373,7 @@ describe("dev quality workflows", () => {
     );
     const regression = steps[regressionIndex];
     expect(regression).toBeDefined();
-    expect(regression.if).toBe("runner.os == 'Windows'");
+    expect(regression.if).toBe(WINDOWS_FULL_LEG);
     expect(regression.run).toBe(
       "node node_modules/vitest/vitest.mjs run packages/keiko-server/src/task-workspace/local-checkout.test.ts",
     );
@@ -1382,7 +1388,7 @@ describe("dev quality workflows", () => {
     );
     const lane = steps[laneIndex];
     expect(lane, "Windows recursive search lane must exist").toBeDefined();
-    expect(lane.if).toBe("runner.os == 'Windows'");
+    expect(lane.if).toBe(WINDOWS_FULL_LEG);
     expect(lane["continue-on-error"]).toBeUndefined();
     expect(laneIndex).toBeGreaterThan(steps.findIndex((step) => step.name === "Build"));
     const [command, ...filters] = lane.run.trim().split(/\s+/u);

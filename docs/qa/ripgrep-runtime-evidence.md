@@ -126,7 +126,7 @@ Every OpenCode launch resolves one verified ripgrep before the child starts
 ## CI
 
 `npm run provision:ripgrep` is a setup step, immediately before the work that needs the binary, in
-the portable-assets stage jobs (`stage`, `stage-linux-manual`, `stage-linux-production`), the
+the portable-assets stage job (`stage`), the
 pull-request customer-shape job (`qualify`) and the release customer-shape job
 (`qualify-customer-shape`). The stage jobs also run `scripts/smoke-portable-ripgrep.mjs` against the
 staged tree. The customer-shape qualifier installs the npm package together with the runtime

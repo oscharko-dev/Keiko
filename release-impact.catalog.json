@@ -5613,6 +5613,197 @@
         "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4795#7812644072",
         "rationale": "On 2026-12-17 the repository owner ordered 1.5.18 as the dependency bundle together with the non-memory findings of #4795, the slow cold start pairing fix #4801, the slow first Git start #4805 and the release recovery #4804. Later the same day the owner added the PDF indexing fix #4834 and ordered that the interface no longer offer a way to switch memory on. The entry is approved under the owner's standing release mandate of the same day; the owner did not read it line by line. The WMI client proof of #4795 stays open for a real Windows run. The release pull request merges only after the required checks pass on its exact head with no open review conversation; the protected dev checks and the exact-commit release workflow govern publication."
       }
+    },
+    {
+      "packageName": "@oscharko-dev/keiko",
+      "distTag": "latest",
+      "registry": "https://registry.npmjs.org/",
+      "publishGates": [
+        "version-consistency",
+        "publish-manifests",
+        "release-impact",
+        "workspace-supply-chain",
+        "package-surface",
+        "qi-supply-chain",
+        "install-smoke"
+      ],
+      "portableRuntimeArtifactContract": {
+        "programEpic": 1944,
+        "parentEpic": 1942,
+        "issue": 1948,
+        "stagingOnly": true,
+        "signingScope": "evaluation",
+        "targets": ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"]
+      },
+      "id": "2026-12-18-keiko-1.5.19-first-start-and-hidden-surfaces",
+      "packageVersion": "1.5.19",
+      "releaseTag": "v1.5.19",
+      "supportedFrom": [
+        "0.2.0",
+        "1.5.0",
+        "1.5.1",
+        "1.5.2",
+        "1.5.3",
+        "1.5.4",
+        "1.5.5",
+        "1.5.6",
+        "1.5.7",
+        "1.5.8",
+        "1.5.9",
+        "1.5.10",
+        "1.5.11",
+        "1.5.12",
+        "1.5.13",
+        "1.5.14",
+        "1.5.15",
+        "1.5.16",
+        "1.5.17",
+        "1.5.18"
+      ],
+      "releaseNoteCategory": "fixes",
+      "releaseNotePriority": "normal",
+      "userVisibleChange": "behavioral",
+      "userVisibleSummary": "Keiko no longer preselects a folder that holds its own .keiko and never works inside its own data folders. A first start without a model or repository shows calm setup hints. MemoriaViva, the Prompt Enhancer, Quality Intelligence and Figma Snapshot are hidden, and Keiko uses no memory while MemoriaViva is hidden. Workspace windows keep their arrangement when the browser window changes size.",
+      "internalOnly": false,
+      "observableImpact": true,
+      "defaultPatchNotes": true,
+      "affectedStateStores": [],
+      "stateImpact": [],
+      "userActionRequired": false,
+      "remediation": "no-action-required",
+      "oneClickEligible": true,
+      "releaseNoteBullets": [
+        "First start: Keiko no longer preselects a folder that contains its own .keiko, such as the npm folder or a project where you ran keiko start. You choose the project yourself, and that folder stays usable. Keiko's own data folders are never used as a workspace. #4847",
+        "First start: without a model or a repository, Chat and the Coding Workbench show calm setup hints with a direct action instead of errors. Real failures still show as errors. #4848",
+        "Memory: MemoriaViva is hidden, and Keiko uses no memory on any path while it is hidden, also if you had switched memory on before. Your stored memories stay untouched. #4846",
+        "Interface: the Prompt Enhancer, Quality Intelligence and Figma Snapshot are hidden until each is offered again. Their windows in a saved layout are not restored. #4846",
+        "Workspace: windows keep their arrangement when the browser window changes size, for example on a smaller monitor. The workspace zooms out instead of shrinking and moving windows, and a reload on another screen shows the same part of the arrangement. Layouts saved by earlier versions are adopted. #4756",
+        "Sidebar: the Files and outline launchers sit together in a calmer layout.",
+        "README: the Windows caveat is gone, and the README, the security boundaries and the Trust overview describe how OpenCode is bounded.",
+        "Releases: a publish reuses the pull request's macOS qualifications of the identical tree, and the Windows install smokes run in parallel. #4804 #4855",
+        "Dependencies: @types/node, rolldown and @testing-library/user-event move to their reviewed versions. #4845"
+      ],
+      "review": {
+        "status": "reviewed",
+        "reviewer": "release-owner",
+        "reviewedAt": "2026-12-18",
+        "humanApproved": true,
+        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4850#7841781707",
+        "rationale": "On 2026-12-18 the repository owner ordered 1.5.19 as one release pull request: the Dependabot updates of #4845, deployments recorded only for real publishes, the README and security boundaries, the publish reuse of the pull request's macOS qualifications (#4804), the parallel Windows smokes (#4855), the paired-baseline runbook rule (#4852), the hidden surfaces including MemoriaViva with memory switched off on the server (#4846), first start (#4847, #4848), the instrument register (#4858) and the release lab Tier 1 (#4857). The window arrangement fix #4758 landed on dev during the release and ships with it. Every series was audited independently before its push. The owner froze the scope the same day. The entry is approved under the owner's standing release mandate; the owner did not read it line by line. The release pull request merges only after the required checks pass on its exact head with no open review conversation."
+      }
+    },
+    {
+      "packageName": "@oscharko-dev/keiko",
+      "distTag": "latest",
+      "registry": "https://registry.npmjs.org/",
+      "publishGates": [
+        "version-consistency",
+        "publish-manifests",
+        "release-impact",
+        "workspace-supply-chain",
+        "package-surface",
+        "qi-supply-chain",
+        "install-smoke"
+      ],
+      "portableRuntimeArtifactContract": {
+        "programEpic": 1944,
+        "parentEpic": 1942,
+        "issue": 1948,
+        "stagingOnly": true,
+        "signingScope": "evaluation",
+        "targets": ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"]
+      },
+      "id": "2026-12-18-keiko-1.6.0-calm-settings-and-remembered-models",
+      "packageVersion": "1.6.0",
+      "releaseTag": "v1.6.0",
+      "supportedFrom": [
+        "0.2.0",
+        "1.5.0",
+        "1.5.1",
+        "1.5.2",
+        "1.5.3",
+        "1.5.4",
+        "1.5.5",
+        "1.5.6",
+        "1.5.7",
+        "1.5.8",
+        "1.5.9",
+        "1.5.10",
+        "1.5.11",
+        "1.5.12",
+        "1.5.13",
+        "1.5.14",
+        "1.5.15",
+        "1.5.16",
+        "1.5.17",
+        "1.5.18",
+        "1.5.19"
+      ],
+      "releaseNoteCategory": "new-additions",
+      "releaseNotePriority": "normal",
+      "userVisibleChange": "behavioral",
+      "userVisibleSummary": "Chat and the Coding Workbench show the model speed in a small gauge. Settings > Models is calmer and self-explaining, and red appears only for real errors. Knowledge Pod answers find the right passage more reliably, can search again while answering, and use one central embedding model; pods indexed with another model need a re-index. Activated models and the chosen Coding and Chat models are remembered across updates, browsers and ports. Keiko no longer publishes a Linux download; Linux installs from the npm package.",
+      "internalOnly": false,
+      "observableImpact": true,
+      "defaultPatchNotes": true,
+      "affectedStateStores": [
+        "gateway-config",
+        "local-knowledge",
+        "memory-vault-store",
+        "portable-install-state"
+      ],
+      "stateImpact": [
+        {
+          "store": "gateway-config",
+          "description": "Keiko now keeps the Coding Workbench model choice and the new-chat default model in two private files beside the UI database; each holds a salted digest of the model id, never the id. An activation record survives an update and only has its product version restamped. A choice an earlier version kept in the browser moves to the server once. A downgrade ignores the new model choice files; an earlier version discards the restamped activation record, so its models must be activated again.",
+          "remediation": "no-action-required",
+          "userActionRequired": false
+        },
+        {
+          "store": "local-knowledge",
+          "description": "Knowledge schema 34 to 35 adds the active embedding model, a shadow vector table and migration records. A store with pods adopts the model most of its pods were indexed with, so the usual case needs no re-index; an installation with several embedding models may have pods to re-index, and one whose pods were indexed with a model that is no longer configured has to re-index all of them. Retrieval refuses a pod indexed with another embedding model or endpoint until it is re-indexed; the Knowledge Pods page names it. Pod content, text and policies carry forward. The change is forward-only: an earlier Keiko refuses a schema-35 store, so a downgrade needs a copy of the data folder made before the update.",
+          "remediation": "no-action-required",
+          "userActionRequired": false
+        },
+        {
+          "store": "memory-vault-store",
+          "description": "Memory vault schema 18 to 19 adds a keyed evidence fingerprint to memories and forget records. Stored memories are kept, also while memory is off. An earlier Keiko refuses a schema-19 vault as newer than it supports.",
+          "remediation": "no-action-required",
+          "userActionRequired": false
+        },
+        {
+          "store": "portable-install-state",
+          "description": "An installed linux-x64 portable archive from an earlier release that would otherwise update is refused with the reason portable-target-unpublished and an instruction to install the npm package; the archive itself keeps working. Windows and macOS archives update as before.",
+          "remediation": "no-action-required",
+          "userActionRequired": false
+        }
+      ],
+      "userActionRequired": false,
+      "remediation": "no-action-required",
+      "oneClickEligible": true,
+      "releaseNoteBullets": [
+        "Before you update: Keiko no longer publishes a Linux download. On Linux, install Keiko from the npm package. An installed Linux archive from an earlier release keeps working, but it no longer updates itself and tells you to install the npm package (npm install -g @oscharko-dev/keiko). #4851",
+        "Before you update: if you use more than one embedding model, some Knowledge Pods may need a re-index after the update. Keiko answers every Knowledge Pod question with one central embedding model and keeps the model most of your pods already use. Pods indexed with another model do not answer until they are re-indexed; the Knowledge Pods page names them and offers Re-index these pods. If the model your pods were indexed with is no longer configured, all of them need a re-index. #4821",
+        "Before you update: the update changes how Keiko stores Knowledge Pods, and an older Keiko, such as 1.5.19, cannot open them afterwards. If you may want to go back, close Keiko and copy its data folder before you update. It is called .keiko and is in the folder you start Keiko from or in your home folder; if you find both, copy both. If you set another data folder, copy that one. #4821",
+        "New: Chat and the Coding Workbench show the model speed in a small gauge next to the model name, coloured while the model answers and grey afterwards, measured exactly in tokens per second. #4868",
+        "New: the model can search the Knowledge Pods again with other words while it answers, before it says that the documents do not cover the question. #4831",
+        "New: when the configured embedding model changes, the Knowledge Pods page asks first, and for each pod you choose to re-index it, delete it or leave it. Re-indexed pods keep answering with the old model until all of them are ready, then switch together. #4821",
+        "Improved: Knowledge Pod search ranks a passage by how much of the question it covers, so a single shared word counts for little, and a configured reranker judges more passages before Keiko picks the best ones. #4831",
+        "Improved: Keiko indexes Knowledge Pods with many short documents in fewer model requests when the embedding model accepts several texts at once. #4831",
+        "Improved: Settings > Models shows the gateway connection, the model roles and the models grouped by kind, with one status word and the same buttons and menu on every row. You activate models one at a time, from their own row. #4821",
+        "Improved: messages are calmer. Red appears only for a real error, a risk of data loss or a security risk; setup steps appear as hints with a next step. #4821",
+        "Improved: an activated model stays activated after an update. Keiko forgets it on a new installation, a changed connection or credentials, Deactivate, or a check that proves it fails. #4849",
+        "Improved: the Coding Workbench remembers the chosen model in every browser, on every port and after an update, and a new Chat starts with the chat model you used last. #4849",
+        "Fixed: a model check that did not finish no longer shows the whole gateway as failed. #4821"
+      ],
+      "review": {
+        "status": "reviewed",
+        "reviewer": "release-owner",
+        "reviewedAt": "2026-12-18",
+        "humanApproved": true,
+        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#4873#7850220941",
+        "rationale": "On 2026-12-18 the repository owner ordered 1.6.0, the first release under the release policy (#4871), for the afternoon of 2026-12-19 and asked for a curated changelog that can be sent to users. It carries the queued series: model activations kept across updates and the Coding and Chat model choices on the server (#4849), calm hints with one severity mapping and the composer speed gauge (#4868), the Settings > Models redesign (#4821), the Knowledge Pod retrieval series (#4831) with the embedding migration (#4821), the memory learning series (#4841, hidden and off by default), the governance and release-policy documents, the README without memory, and the removal of the Linux archive and its dormant tooling (#4851, #4854). Every series was audited independently before its push. The entry is approved under the owner's standing release mandate; the owner did not read it line by line. The release pull request merges only after the required checks pass on its exact head with no open review conversation. The release is one catalog row, as since 1.5.17; its bullets carry the changelog section they belong to, and CHANGELOG.md is written from them."
+      }
     }
   ]
 }

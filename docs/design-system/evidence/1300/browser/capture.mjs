@@ -23,6 +23,7 @@ import { readFile, readdir, mkdir } from "node:fs/promises";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { INTERFACE_HIDDEN_WINDOW_TYPES } from "../../../../../packages/keiko-ui/src/app/components/desktop/windows/interfaceOffer.ts";
 import { codingAppSessionAcknowledgement } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { deriveContextProfileFromCapability } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 import {
@@ -259,8 +260,18 @@ const WORKSPACE_WINDOWS = [
   },
 ];
 const WINDOWS_BY_ID = Object.fromEntries(WORKSPACE_WINDOWS.map((win) => [win.id, win]));
+// A window the release does not offer is never restored, so a scenario seeds and requires only the
+// windows of offered types, read from the interface's one list (#4846).
+const HIDDEN_WINDOW_IDS = WORKSPACE_WINDOWS.filter((win) =>
+  INTERFACE_HIDDEN_WINDOW_TYPES.has(win.type),
+).map((win) => win.id);
 function scenarioWindows(ids) {
-  return ids.map((id) => WINDOWS_BY_ID[id]);
+  return ids.map((id) => WINDOWS_BY_ID[id]).filter((win) => !HIDDEN_WINDOW_IDS.includes(win.id));
+}
+function offeredSelectors(selectors) {
+  return selectors.filter(
+    (selector) => !HIDDEN_WINDOW_IDS.some((id) => selector.startsWith(`[data-window-id="${id}"]`)),
+  );
 }
 const SCENARIOS = [
   {
@@ -277,18 +288,18 @@ const SCENARIOS = [
       "issue-1300-quality",
       "issue-1300-local-knowledge",
     ]),
-    requiredSelectors: [
+    requiredSelectors: offeredSelectors([
       '[data-window-id="issue-1300-chat"]',
       '[data-window-id="issue-1300-chat"] [data-markdown-composer][contenteditable="true"]',
       '[data-window-id="issue-1300-quality"]',
       '[data-window-id="issue-1300-local-knowledge"]',
-    ],
+    ]),
   },
   {
     id: "workspace-memory-relationships",
     description: "seeded workspace windows: MemoriaViva and Relationships",
     windows: scenarioWindows(["issue-1300-memoria", "issue-1300-relationships"]),
-    requiredSelectors: [
+    requiredSelectors: offeredSelectors([
       '[data-window-id="issue-1300-memoria"]',
       '[data-window-id="issue-1300-memoria"] header .mc-view-actions [role="switch"]',
       '[data-window-id="issue-1300-memoria"] section[aria-label="What Keiko knows about you"] .mc-row',
@@ -296,19 +307,19 @@ const SCENARIOS = [
       '[data-window-id="issue-1300-memoria"] li[data-status="accepted"] .mc-row-delete',
       '[data-window-id="issue-1300-memoria"] ul[aria-label="Not used"] li[data-status="proposed"] .mc-row-delete',
       '[data-window-id="issue-1300-relationships"]',
-    ],
+    ]),
   },
   {
     id: "workspace-files-editor",
     description: "seeded workspace windows: Files and Editor",
     windows: scenarioWindows(["issue-1300-files", "issue-1300-editor"]),
-    requiredSelectors: [
+    requiredSelectors: offeredSelectors([
       '[data-window-id="issue-1300-files"]',
       '[data-window-id="issue-1300-files"] .files .files-tree',
       '[data-window-id="issue-1300-editor"]',
       '[data-window-id="issue-1300-editor"] .editor-workspace[data-trust-settled="true"]',
       '[data-window-id="issue-1300-editor"] .ed-panes-root',
-    ],
+    ]),
   },
   // Issue #1574 (EV3) — Git client window shell at a generous desktop size. The required selectors
   // prove the composed desktop IA rendered: the window frame, the Git workspace root, the repository
@@ -318,7 +329,7 @@ const SCENARIOS = [
     id: "git-window-desktop",
     description: "Git client window shell at a generous desktop size",
     windows: scenarioWindows(["issue-1574-git-desktop"]),
-    requiredSelectors: [
+    requiredSelectors: offeredSelectors([
       '[data-window-id="issue-1574-git-desktop"]',
       '[data-window-id="issue-1574-git-desktop"] [aria-label="Git"]',
       '[data-window-id="issue-1574-git-desktop"] [role="combobox"][aria-label="Repository"]',
@@ -328,7 +339,7 @@ const SCENARIOS = [
       // Issue #1575 — per-file staging checkboxes and the pinned commit composer.
       '[data-window-id="issue-1574-git-desktop"] nav[aria-label="Changed files"] input[type="checkbox"]',
       '[data-window-id="issue-1574-git-desktop"] section[aria-label="Commit"]',
-    ],
+    ]),
   },
   // Issue #1574 (EV3) — the same shell at a constrained window size. The IA must stay coherent when the
   // window is narrow: the same window frame, Git workspace root, repository/branch selectors, tablist,
@@ -337,7 +348,7 @@ const SCENARIOS = [
     id: "git-window-constrained",
     description: "Git client window shell at a constrained window size",
     windows: scenarioWindows(["issue-1574-git-constrained"]),
-    requiredSelectors: [
+    requiredSelectors: offeredSelectors([
       '[data-window-id="issue-1574-git-constrained"]',
       '[data-window-id="issue-1574-git-constrained"] [aria-label="Git"]',
       '[data-window-id="issue-1574-git-constrained"] [role="combobox"][aria-label="Repository"]',
@@ -347,7 +358,7 @@ const SCENARIOS = [
       // Issue #1575 — staging checkboxes and the pinned commit composer must survive the reflow.
       '[data-window-id="issue-1574-git-constrained"] nav[aria-label="Changed files"] input[type="checkbox"]',
       '[data-window-id="issue-1574-git-constrained"] section[aria-label="Commit"]',
-    ],
+    ]),
   },
 ];
 const FILE_CONTENT = "export function App() { return <main>Issue #1300 evidence</main>; }\n";

@@ -20,9 +20,10 @@ Optional native signing is available only to native jobs attached to the protect
 `portable-release-signing`. Environment protection and workflow validation are independent controls;
 both must pass.
 
-Configure the environment to allow only selected tags matching `v*` and require the repository's
-stable-release reviewers. Before a signing job references the environment or requests OIDC, the
-workflow must also prove all of the following:
+Configure the environment with a deployment tag policy that allows only tags matching `v*`. It has
+no required-reviewer rule: human control is the owner's release request, which the release workflow
+verifies before any stable tag exists. Before a signing job references the environment or requests
+OIDC, the workflow must also prove all of the following:
 
 1. The event is a `push` of a tag; `workflow_dispatch` must never select the signing environment,
    receive its secrets, or request an Azure OIDC token.
@@ -95,31 +96,16 @@ must delete the temporary keychain and decoded files; cleanup failure fails the 
 
 ### Linux
 
-- Identity: GitHub's keyless OIDC identity for the protected `portable-assets` workflow in
-  `oscharko-dev/Keiko`; no repository-managed signing key or secret is accepted. Production
-  discovery accepts that identity only at a stable tag (`@refs/tags/v<major>.<minor>.<patch>`).
-  The `dev` release rehearsal
-  ([ADR-0177](../adr/ADR-0177-rehearse-the-stable-release-on-every-dev-push.md)) signs as
-  `@refs/heads/dev` from the `portable-release-rehearsal` environment; only the rehearsal lane of
-  `scripts/linux-portable-signing.mjs` accepts that identity, and its archive is never published.
-- Signed subject: the canonical bytes of the exact `linux-x64` runtime-qualification receipt after
-  the staged runtime has passed the real namespace-gateway suite.
-- Binding: the receipt fixes the source commit, target, `linux-namespace-gateway` backend,
-  activation manifest, packaged supervisor, secure-read helper, and approved OpenCode digest.
-- Verification: the producer verifies the generated Sigstore bundle before sealing the archive; a
-  fresh runner with no OIDC permission verifies it offline against the dependency-pinned embedded
-  public trust root and exact repository/workflow identity, then reruns the real qualification
-  against the sealed receipt. Runtime discovery repeats the offline verification.
-- Availability: missing bubblewrap/unshare support, missing or malformed bundle, identity drift,
-  stale receipt, component drift, or a non-Linux backend refuses activation. Linux has no unsigned
-  evaluation or unconfined production fallback.
+Retired (#4851, #4854): Keiko no longer publishes a `linux-x64` archive, and no release signs a
+Linux runtime-qualification receipt. Installed Linux archives from earlier releases keep verifying
+their receipt offline against the stable-tag `portable-assets` workflow identity at runtime
+discovery; a missing or drifted receipt still refuses activation.
 
 ## Configuration references
 
 All references are scoped to `portable-release-signing`. Values are provisioned outside the
-repository. The `dev` release rehearsal never enters that environment; it runs in
-`portable-release-rehearsal`, which holds no references, and no workflow step reads a secret outside
-a stable-tag condition. Names may be documented; live values must not appear in commits, manifests,
+repository. The `dev` release rehearsal never enters that environment, and no workflow step reads a
+secret outside a stable-tag condition. Names may be documented; live values must not appear in commits, manifests,
 evidence, logs, issues, or pull requests.
 
 | Reference                                         | GitHub storage                 | Purpose                                          |
@@ -410,7 +396,8 @@ durable signer-identity rotation, but it still requires replacement verification
 
 On suspected compromise:
 
-1. disable the `portable-release-signing` environment and its deployment approvals;
+1. close the `portable-release-signing` environment: keep its custom deployment policy and delete
+   the `v*` rule, so no ref may use it;
 2. disable/delete the Azure federated credential and revoke the affected Azure profile or Apple
    certificate/API key;
 3. clear affected environment secrets and stop all in-flight release runs;

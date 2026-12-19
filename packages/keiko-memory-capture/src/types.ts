@@ -103,7 +103,7 @@ export interface CapturePolicyOptions {
 // Discriminated outcome union. Every kind carries the minimum payload the next layer needs.
 // `kind:"candidate"` always carries `requiresApproval` so the BFF route can immediately decide
 // whether to display a confirmation prompt without re-reading the proposal's sensitivity.
-export type CaptureStatementKind = "forget" | "update" | "correction" | "remember" | "ambient";
+export type CaptureStatementKind = "forget" | "update" | "correction" | "remember";
 
 export type CaptureOutcome =
   | {
@@ -196,8 +196,6 @@ export type SalienceDiagnostic =
       readonly rawItemCount: number;
       readonly acceptedCount: number;
       readonly knownFactCount: number;
-      /** Facts learned or confirmed from the person's own stated preference after the model gave none. */
-      readonly statedPreferenceCount?: number;
       /** Decisions learned and reasons added to learned decisions (#4697). */
       readonly decisionCount?: number;
       readonly reasonAddedCount?: number;

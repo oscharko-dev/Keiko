@@ -37,6 +37,7 @@ import {
 } from "./gateway-readiness.js";
 import {
   configuredEmbeddingProviders,
+  openStoreForDeps,
   resolveNewCapsuleEmbeddingIdentity,
   selectEmbeddingModelId,
 } from "./local-knowledge-handlers.js";
@@ -94,9 +95,14 @@ function config(
     readonly litellm?: boolean;
     /** Chat models that claim tool calling without a proof: the Workbench has to prove them. */
     readonly toolCapable?: boolean;
+    /** The one central embedding model (#4821); unnamed, the first embedding model is central. */
+    readonly centralEmbedding?: string;
   } = {},
 ): GatewayConfig {
   return parseGatewayConfig({
+    ...(options.centralEmbedding === undefined
+      ? {}
+      : { retrieval: { embeddingModelId: options.centralEmbedding } }),
     providers: [CHAT_A, CHAT_B, CHAT_C, EMBEDDING_A, EMBEDDING_B].map((modelId) => ({
       modelId,
       baseUrl: ENDPOINT,
@@ -157,6 +163,7 @@ function gatewayDouble(): GatewayDouble {
       const path = String(url);
       const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
         readonly model?: string;
+        readonly input?: unknown;
       };
       const model = body.model ?? "unknown";
       requests.push(`${path.slice(path.lastIndexOf("/") + 1)}:${model}`);
@@ -164,7 +171,14 @@ function gatewayDouble(): GatewayDouble {
         return Promise.resolve(
           rejectEmbedding.has(model)
             ? new Response("cannot embed", { status: 400 })
-            : Response.json({ data: [{ embedding: [3, 4] }], model }),
+            : Response.json({
+                // One vector per input, as a real gateway answers a batch.
+                data: (Array.isArray(body.input) ? body.input : [body.input]).map((_, index) => ({
+                  embedding: [3, 4],
+                  index,
+                })),
+                model,
+              }),
         );
       const status = chatStatus.get(model);
       const error = chatErrors.get(model);
@@ -1039,7 +1053,18 @@ it("reads the Workbench profile of a restored selection passively, and of an exp
   expect(gateway.requestsFor(CHAT_C)).toBe(0);
 });
 
-it("proves a never-probed embedding alias when a Knowledge Pod first binds it, and never binds one that cannot embed", async () => {
+async function bindNewPodEmbedding(
+  deps: UiHandlerDeps,
+): ReturnType<typeof resolveNewCapsuleEmbeddingIdentity> {
+  const env = openStoreForDeps(deps);
+  try {
+    return await resolveNewCapsuleEmbeddingIdentity(deps, env.store);
+  } finally {
+    env.close();
+  }
+}
+
+it("binds a Knowledge Pod only to the central embedding model, proves it at binding, and never binds one that cannot embed", async () => {
   const gateway = gatewayDouble();
   gateway.rejectEmbedding.add(EMBEDDING_A);
   const deps = composition();
@@ -1050,17 +1075,26 @@ it("proves a never-probed embedding alias when a Knowledge Pod first binds it, a
   await settle();
   // Startup probed the embedding in use only; the other alias is listed, never probed.
   expect(gateway.requestsFor(EMBEDDING_B)).toBe(0);
-  const bound = await resolveNewCapsuleEmbeddingIdentity(deps);
+  // The central model cannot embed: the binding is refused, and the other configured alias is never
+  // bound in its place, nor even asked (#4821: one central model for every pod).
+  const refusedCentral = await bindNewPodEmbedding(deps);
+  expect(refusedCentral.ok).toBe(false);
+  expect(gateway.requestsFor(EMBEDDING_B)).toBe(0);
+  // Naming the healthy alias as the central model binds it, with the binding's own preflight.
+  const central = composition();
+  central.gatewayConfig?.set(config({ centralEmbedding: EMBEDDING_B }), true, "corr-central");
+  await settle(150);
+  const before = gateway.requestsFor(EMBEDDING_B);
+  const bound = await bindNewPodEmbedding(central);
   expect(bound.ok).toBe(true);
   if (bound.ok) expect(bound.identity.modelId).toBe(EMBEDDING_B);
-  // Every binding preflights the alias it binds: the proof is the binding's own, never inherited.
-  expect(gateway.requestsFor(EMBEDDING_B)).toBeGreaterThan(0);
-  // An alias that cannot embed is refused, never bound.
+  expect(gateway.requestsFor(EMBEDDING_B)).toBeGreaterThan(before);
+  // A central alias that cannot embed is refused, never bound.
   gateway.rejectEmbedding.add(EMBEDDING_B);
   const another = composition();
-  another.gatewayConfig?.set(config(), true, "corr-embedding-refused");
+  another.gatewayConfig?.set(config({ centralEmbedding: EMBEDDING_B }), true, "corr-refused");
   await settle(150);
-  const refused = await resolveNewCapsuleEmbeddingIdentity(another);
+  const refused = await bindNewPodEmbedding(another);
   expect(refused.ok).toBe(false);
 });
 

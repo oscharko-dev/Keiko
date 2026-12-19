@@ -392,6 +392,7 @@ describe("ScopeConnectButton", () => {
           referenceBudget: 10,
           hybridMaxCandidates: 24,
           hybridMaxExcerptBytes: 131072,
+          maxRerankCandidates: 64,
         },
       });
       render(

@@ -2381,11 +2381,11 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
   it("seeds an ambient launch directory without inferring package-script trust", async () => {
     const projectDir = tmp("launch-project-");
     const evidenceDir = tmp("ev-launch-");
-    const dbPath = join(projectDir, ".keiko", "ui", "keiko-ui.db");
+    const dbPath = join(tmp("db-launch-"), "keiko-ui.db");
     const deps = buildUiHandlerDeps({
       configPath: undefined,
       evidenceDir,
-      env: {},
+      env: { KEIKO_STATE_DIR: tmp("state-launch-") },
       uiDbPath: dbPath,
       initialProjectPath: projectDir,
     });
@@ -2428,6 +2428,53 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
       resetServerLogger();
     }
   });
+
+  interface OwnDataLayout {
+    readonly db?: string;
+    readonly state?: string;
+  }
+  // #4847: a launch folder that holds Keiko's own data (the documented npm folder, a source
+  // checkout, a global start from the home folder: all keep `<cwd>/.keiko` or the UI data folder
+  // below the launch folder) is no project. Keiko starts without one, and the skip is recorded
+  // body-free with its closed reason.
+  for (const [label, layout] of [
+    [
+      "the UI database",
+      (project: string): OwnDataLayout => ({ db: join(project, ".keiko", "ui", "keiko-ui.db") }),
+    ],
+    [
+      "the runtime state directory",
+      (project: string): OwnDataLayout => ({ state: join(project, ".keiko") }),
+    ],
+  ] as const) {
+    it(`does not seed a launch directory that holds ${label}`, async () => {
+      const projectDir = tmp("launch-own-data-");
+      const placed = layout(projectDir);
+      const activityLog = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink: activityLog, level: "info" }));
+      const deps = buildUiHandlerDeps({
+        configPath: undefined,
+        evidenceDir: tmp("ev-launch-own-data-"),
+        env: { KEIKO_STATE_DIR: placed.state ?? tmp("state-launch-own-data-") },
+        uiDbPath: placed.db ?? join(tmp("db-launch-own-data-"), "keiko-ui.db"),
+        initialProjectPath: projectDir,
+      });
+
+      try {
+        expect(deps.preferredProjectPath).toBeUndefined();
+        expect(deps.store.listProjects()).toEqual([]);
+        const lines = activityLog.events.filter((event) => event.op === "workspace.root.denied");
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatchObject({
+          extra: { decision: "denied", reason: "keiko-data-folder" },
+        });
+        expect(JSON.stringify(lines[0])).not.toContain("launch-own-data-");
+      } finally {
+        await deps.dispose?.();
+        resetServerLogger();
+      }
+    });
+  }
 
   // ADR-0121 D9: a Keiko that runs inside its own program folder (folder packages, managed portable
   // launch) holds program files and, in a team package, the gateway token; it starts with no
@@ -2492,8 +2539,8 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     const deps = buildUiHandlerDeps({
       configPath: undefined,
       evidenceDir: tmp("ev-launcher-selected-"),
-      env: {},
-      uiDbPath: join(projectDir, ".keiko", "ui", "keiko-ui.db"),
+      env: { KEIKO_STATE_DIR: tmp("state-launcher-selected-") },
+      uiDbPath: join(tmp("db-launcher-selected-"), "keiko-ui.db"),
       initialProjectPath: projectDir,
       initialProjectTrustSource: "explicit-launcher-selection",
     });

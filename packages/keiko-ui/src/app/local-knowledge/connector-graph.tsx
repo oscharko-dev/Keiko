@@ -56,10 +56,11 @@ import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { CapsuleSetComposeDialog } from "./capsule-set-compose";
+import { EmbeddingMigrationPanel } from "./embedding-migration-panel";
 import { GitHubPodsPanel } from "@/app/components/desktop/widgets/connectors/GitHubPodsPanel";
 import { AtlassianConnectorsPanel } from "@/app/components/desktop/widgets/connectors/AtlassianConnectorsPanel";
 import podStyles from "@/app/components/desktop/widgets/connectors/connectors.module.css";
-import { PodActionsMenu } from "@/app/components/desktop/widgets/connectors/PodActionsMenu";
+import { ActionsMenu } from "@/app/components/desktop/widgets/shared/ActionsMenu";
 import { CapsuleDetail } from "./[capsuleId]/capsule-detail";
 import {
   getWorkspaceCenter,
@@ -717,7 +718,7 @@ function CapsuleRowActions({
           {t("localKnowledge.row.addToWorkspace")}
         </button>
       )}
-      <PodActionsMenu
+      <ActionsMenu
         label={t("localKnowledge.row.actionsLabel", { name: displayName })}
         disabled={busy}
         items={[
@@ -1322,6 +1323,7 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
       {capsuleSetActionError !== null ? (
         <AlertBanner message={capsuleSetActionError} onDismiss={clearCapsuleSetActionError} />
       ) : null}
+      <EmbeddingMigrationPanel onPodsChanged={reload} />
       <section
         aria-label={t("localKnowledge.overview.sectionLabel")}
         aria-busy={isLoading}

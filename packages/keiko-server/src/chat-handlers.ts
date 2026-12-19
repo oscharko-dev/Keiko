@@ -81,6 +81,7 @@ import {
   resolveEffectiveCodingWorkbenchMode,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import {
+  conversationDefaultRank,
   electConversationDefault,
   preferredConversationModelOrder,
 } from "@oscharko-dev/keiko-contracts/runtime/gateway";
@@ -132,7 +133,7 @@ import {
   semanticRetrievalGateForText,
   retrievalRequestSignals,
 } from "./memory-retrieval-signals.js";
-import { memoriesUsedInAnswer } from "./memory-answer-use.js";
+import { memoriesUsedInConversationAnswer } from "./memory-answer-use.js";
 import { awaitInitializedConversationReadiness } from "./gateway-readiness.js";
 import {
   chatTurnBrowserSessionEnded,
@@ -252,6 +253,7 @@ import {
   refusedMemoryStatement,
 } from "./memory-turn-enablement.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import { rememberChatModelChoice, savedChatModelChoice } from "./model-choice-handlers.js";
 import {
   logChatCreationOpenedEvent,
   logChatCreationRejectionEvent,
@@ -397,7 +399,7 @@ function chatCapability(deps: UiHandlerDeps, modelId: string): ModelCapability |
   return resolvedModelCapability(deps, modelId);
 }
 
-function defaultChatModelId(deps: UiHandlerDeps): string {
+function defaultChatModelId(deps: UiHandlerDeps, correlationId: string | undefined): string {
   const config = currentGatewayConfig(deps);
   if (config === undefined) {
     return DEFAULT_CHAT_MODEL;
@@ -415,20 +417,45 @@ function defaultChatModelId(deps: UiHandlerDeps): string {
     currentConversationReadinessPresentation(deps, model.id);
   // Readiness breaks ties within the best rank tier. Opening a local chat can keep a
   // configured model while its readiness is unknown; inference checks readiness separately.
+  const elected =
+    chatModels.find((model) => model.id === DEFAULT_CHAT_MODEL && conversationReady(model)) ??
+    electConversationDefault(preferActivatedModels(deps, chatModels), readinessObservation);
+  const saved = savedChatModelChoice(deps, correlationId ?? UNKNOWN_CORRELATION_ID);
   return (
-    (
-      chatModels.find((model) => model.id === DEFAULT_CHAT_MODEL && conversationReady(model)) ??
-      electConversationDefault(preferActivatedModels(deps, chatModels), readinessObservation)
-    )?.id ?? DEFAULT_CHAT_MODEL
+    (rememberedChatModel(chatModels, saved, elected, conversationReady) ?? elected)?.id ??
+    DEFAULT_CHAT_MODEL
   );
+}
+
+/**
+ * #4849: the chat model the person chose last starts the new Chat while it is still ready —
+ * but never from a worse conversation-default rank tier than the elected default, so a
+ * remembered special-purpose (OCR) model cannot capture the default of a general chat.
+ */
+function rememberedChatModel(
+  chatModels: readonly ModelCapability[],
+  saved: string | undefined,
+  elected: ModelCapability | undefined,
+  conversationReady: (model: ModelCapability) => boolean,
+): ModelCapability | undefined {
+  const chosen = chatModels.find((model) => model.id === saved && conversationReady(model));
+  if (chosen === undefined) return undefined;
+  if (elected !== undefined && conversationDefaultRank(chosen) > conversationDefaultRank(elected)) {
+    return undefined;
+  }
+  return chosen;
 }
 
 function explicitChatModelId(body: Record<string, unknown>): string | undefined {
   return typeof body.modelId === "string" && body.modelId.length > 0 ? body.modelId : undefined;
 }
 
-function modelFromBody(body: Record<string, unknown>, deps: UiHandlerDeps): string | RouteResult {
-  const modelId = explicitChatModelId(body) ?? defaultChatModelId(deps);
+function modelFromBody(
+  body: Record<string, unknown>,
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+): string | RouteResult {
+  const modelId = explicitChatModelId(body) ?? defaultChatModelId(deps, correlationId);
   const capability = chatCapability(deps, modelId);
   if (
     capability?.kind !== "chat" ||
@@ -1668,7 +1695,12 @@ export function recordConversationMemoryUse(
 ): void {
   const vault = deps.memoryVault;
   if (vault === undefined || context === undefined || memory.context.memories.length === 0) return;
-  const usedIds = memoriesUsedInAnswer(memory.context.memories, assistantText);
+  const usedIds = memoriesUsedInConversationAnswer(
+    vault,
+    conversationMemoryScopes(context),
+    memory.context.memories,
+    assistantText,
+  );
   if (usedIds.length > 0) {
     vault.recordUse(usedIds, Date.now(), context.conversationId);
   }
@@ -1979,9 +2011,22 @@ export function commitChatAfterTurn(
   admittedChat: Chat,
   request: SendDesktopChatRequest,
   modelId: string,
+  correlationId: string = UNKNOWN_CORRELATION_ID,
 ): Chat {
   const current = deps.store.findChatById(request.chatId);
   if (current === undefined) throw new UiStoreError("NOT_FOUND", "Chat not found.", 404);
+  // #4849: the model of the last answered turn starts the next new Chat, in every browser.
+  rememberChatModelChoice(deps, modelId, correlationId);
+  const update = chatUpdateAfterTurn(admittedChat, current, request, modelId);
+  return update === undefined ? current : deps.store.updateChat(request.chatId, update);
+}
+
+function chatUpdateAfterTurn(
+  admittedChat: Chat,
+  current: Chat,
+  request: SendDesktopChatRequest,
+  modelId: string,
+): { title?: string; selectedModel?: string } | undefined {
   const title =
     admittedChat.title === DEFAULT_CHAT_TITLE && current.title === DEFAULT_CHAT_TITLE
       ? request.content.slice(0, 60)
@@ -1990,11 +2035,11 @@ export function commitChatAfterTurn(
     current.selectedModel === admittedChat.selectedModel && current.selectedModel !== modelId
       ? modelId
       : undefined;
-  if (title === undefined && selectedModel === undefined) return current;
-  return deps.store.updateChat(request.chatId, {
+  if (title === undefined && selectedModel === undefined) return undefined;
+  return {
     ...(title === undefined ? {} : { title }),
     ...(selectedModel === undefined ? {} : { selectedModel }),
-  });
+  };
 }
 
 // #152 — assemble the exact gateway prompt from the history snapshot captured synchronously after
@@ -3112,6 +3157,7 @@ function commitBufferedTurn(
   },
   redactedContent: string,
   memoryActions: readonly ConversationMemoryActionWire[],
+  correlationId: string,
 ): RouteResult {
   const { request, chat, modelId, memoryContext } = turn;
   const createdAssistant = createAssistantMessage(
@@ -3121,7 +3167,7 @@ function commitBufferedTurn(
     modelId,
     result.userMessage,
   );
-  const updatedChat = commitChatAfterTurn(deps, chat, request, modelId);
+  const updatedChat = commitChatAfterTurn(deps, chat, request, modelId, correlationId);
   const [userMessage, assistantMessage] = completeDesktopChatTurn(
     deps,
     turn,
@@ -3180,7 +3226,15 @@ async function finalizeBufferedTurn(
     failDesktopChatTurn(deps, request, "cancelled");
     return requestCancelledResult();
   }
-  return commitBufferedTurn(deps, turn, memory, result, redactedContent, memoryActions);
+  return commitBufferedTurn(
+    deps,
+    turn,
+    memory,
+    result,
+    redactedContent,
+    memoryActions,
+    correlationId ?? UNKNOWN_CORRELATION_ID,
+  );
 }
 
 interface HeldChatDescription {
@@ -3473,12 +3527,12 @@ export async function handleCreateDesktopChat(
   const explicitModelId = explicitChatModelId(body);
   const replay = await replayDesktopChat(ctx, deps, body, explicitModelId);
   if (replay !== undefined) return replay;
-  const modelId = modelFromBody(body, deps);
+  const modelId = modelFromBody(body, deps, ctx.correlationId);
   if (isRouteResult(modelId)) {
     logChatCreationRejection(
       ctx,
       deps,
-      explicitModelId ?? defaultChatModelId(deps),
+      explicitModelId ?? defaultChatModelId(deps, ctx.correlationId),
       modelId.status,
     );
     return modelId;
@@ -3505,6 +3559,9 @@ async function persistDesktopChat(
           }
         : {}),
     });
+    if (explicitChatModelId(body) !== undefined) {
+      rememberChatModelChoice(deps, modelId, ctx.correlationId ?? UNKNOWN_CORRELATION_ID);
+    }
     const envelope = await chatEnvelope(deps, project, chat, ctx);
     logChatCreationOpenedEvent(
       ctx.correlationId,
@@ -4906,7 +4963,13 @@ function commitRegeneratedChatTurn(
     redactedContent,
     Date.now(),
   );
-  const updatedChat = commitChatAfterTurn(deps, chat, memoryRequest, modelId);
+  const updatedChat = commitChatAfterTurn(
+    deps,
+    chat,
+    memoryRequest,
+    modelId,
+    delivered.correlationId,
+  );
   // The replacement answer's memory use counts like any committed answer's (#4698 review): the
   // same guarded post-commit effect, on the memory it was actually sent.
   runPostCommitMemoryEffect(

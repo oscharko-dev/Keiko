@@ -15,6 +15,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "..", "..");
 
 const ci = readFileSync(resolve(repoRoot, ".github/workflows/ci.yml"), "utf8");
+/** Windows-only proofs of the cross-platform matrix run in its `full` leg alone (#4855). */
+const WINDOWS_FULL_LEG = "runner.os == 'Windows' && matrix.leg == 'full'";
 const windowsNativeQuality = readFileSync(
   resolve(repoRoot, "scripts/native-quality/windows-native-quality.ps1"),
   "utf8",
@@ -126,7 +128,7 @@ it("runs the selected Windows OpenCode proof without release authority", () => {
     (step) => step.name === "Qualify the selected Windows OpenCode through the shipping supervisor",
   );
   expect(proof).toMatchObject({
-    if: "runner.os == 'Windows'",
+    if: WINDOWS_FULL_LEG,
     shell: "pwsh",
     run: 'node scripts/testing/qualify-opencode-windows-candidate.mjs --compiled-package "$($PWD.Path)/node_modules/@oscharko-dev/keiko-coding-runtime-win32-x64"',
   });
@@ -148,7 +150,8 @@ it("restores the stock container access before every hosted Windows OpenCode qua
       qualified.push(`${file}:${name}`);
       expect(steps[proof - 1], `${file}:${name}`).toEqual({
         name: "Restore the stock container access of the hosted Windows image",
-        if: "runner.os == 'Windows'",
+        // The cross-platform matrix runs Windows-only proofs in its `full` leg alone (#4855).
+        if: file === "ci.yml" ? WINDOWS_FULL_LEG : "runner.os == 'Windows'",
         shell: "pwsh",
         "timeout-minutes": 5,
         run: "./scripts/restore-hosted-windows-container-access.ps1",
@@ -564,7 +567,9 @@ describe("CI test/gate wiring guard", () => {
     // `sonar-rules-engine` (#4667) adds one lane for the whole-tree SonarJS check after a rule
     // engine change, with the same pinned setup and verification.
     // The tagged release stages its one npm root tarball on a separate Ubuntu job.
-    expect(nodeSetupCount).toBe(36);
+    // #4851 retires the three Linux release lanes and adds one release-inputs lane that keeps the
+    // stable tag's authority and approval checks they carried.
+    expect(nodeSetupCount).toBe(34);
     expect(verificationCount).toBe(nodeSetupCount);
     expect(runtimeWorkflows).not.toMatch(/node-version: "(?:22|24)\./u);
     expect(ci).not.toContain("RUNTIME_QUALIFICATION_RESULT");
@@ -582,6 +587,12 @@ describe("CI test/gate wiring guard", () => {
       (step) => step.run === "npm run typecheck",
     );
     expect(coreTypecheck).toHaveLength(1);
+    // #4855: the typecheck runs once per OS, on the full leg only.
+    const smokeTypecheck = parse(ci).jobs["cross-platform-smoke"].steps.filter(
+      (step) => step.run === "npm run typecheck",
+    );
+    expect(smokeTypecheck).toHaveLength(1);
+    expect(smokeTypecheck[0].if).toBe("matrix.leg == 'full'");
     expect(crossPlatform).toContain("- name: Build");
     expect(crossPlatform).toContain("Installable-package smoke with native optional dependencies");
     expect(crossPlatform).toContain("Verify productive native sources on macOS");
@@ -602,6 +613,48 @@ describe("CI test/gate wiring guard", () => {
     expect(crossPlatform).toContain("npm run smoke:install");
     expect(crossPlatform).toContain("Verify productive native sources on Windows");
     expect(crossPlatform).toContain("Smoke the Windows setup bootstrap");
+  });
+
+  // #4855: Windows runs its two installable smokes as parallel legs. Each OS keeps exactly one
+  // `full` leg, the install legs exist only on Windows, and every smoke runs exactly once per OS.
+  it("splits the cross-platform smoke legs without duplicating or dropping a proof", () => {
+    const job = parse(ci).jobs["cross-platform-smoke"];
+    expect(job.strategy.matrix.os).toBe(
+      "${{ fromJSON(needs.change-scope.outputs.cross-platform-os) }}",
+    );
+    expect(job.strategy.matrix.leg).toEqual(["full", "install", "install-optional"]);
+    expect(job.strategy.matrix.include).toBeUndefined();
+    expect(job.strategy.matrix.exclude).toEqual([
+      { os: "macos-latest", leg: "install" },
+      { os: "macos-latest", leg: "install-optional" },
+    ]);
+    const legsOf = (os) =>
+      job.strategy.matrix.leg.filter(
+        (leg) => !job.strategy.matrix.exclude.some((rule) => rule.os === os && rule.leg === leg),
+      );
+    expect(legsOf("macos-latest")).toEqual(["full"]);
+    expect(legsOf("windows-latest")).toEqual(["full", "install", "install-optional"]);
+    const smoke = (command) => job.steps.find((step) => step.run === command);
+    expect(smoke("npm run smoke:install").if).toBe(
+      "(matrix.leg == 'install' && runner.os == 'Windows') || (matrix.leg == 'full' && runner.os != 'Windows')",
+    );
+    expect(smoke("npm run smoke:install:optional").if).toBe(
+      "(matrix.leg == 'install-optional' && runner.os == 'Windows') || (matrix.leg == 'full' && runner.os != 'Windows')",
+    );
+    const label = (step) => step.name ?? step.uses ?? step.run;
+    for (const step of job.steps) expect(step["continue-on-error"], label(step)).toBeUndefined();
+    const windowsOnly = job.steps.filter(
+      (step) =>
+        !String(step.run).startsWith("npm run smoke:install") &&
+        String(step.if).includes("runner.os == 'Windows'"),
+    );
+    expect(windowsOnly.length).toBeGreaterThan(10);
+    for (const step of windowsOnly) expect(step.if, label(step)).toBe(WINDOWS_FULL_LEG);
+    // A step without a condition runs in every leg, so it must be shared setup, never a proof
+    // that belongs to one OS: such a step would run three times on Windows.
+    for (const step of job.steps.filter((candidate) => candidate.if === undefined)) {
+      expect(label(step), "unconditional step names an OS").not.toMatch(/Windows|macOS/u);
+    }
   });
 
   for (const command of REQUIRED_CI_COMMANDS) {
@@ -763,7 +816,9 @@ describe("native host regression coverage", () => {
     );
     expect(step).toContain("TZ: Europe/Berlin");
     expect(step).toContain("node node_modules/vitest/vitest.mjs run");
-    expect(step).not.toContain("if:");
+    // Every OS has exactly one `full` leg, which owns this suite (#4855).
+    expect(step).toContain("        if: matrix.leg == 'full'\n");
+    expect(step.match(/^ {8}if:/gmu)).toHaveLength(1);
     for (const path of [
       "packages/keiko-server/src/knowledge-chat-turn.test.ts",
       "packages/keiko-server/src/editor/verificationRuntimeTarget.test.ts",
@@ -785,7 +840,9 @@ describe("native host regression coverage", () => {
 describe("secret-scanning queue credential custody", () => {
   it("reads alerts only through the dev-bound environment secret and keeps the job token narrow", () => {
     expect(secretScanningQueueWorkflow).toMatch(/^permissions: \{\}$/mu);
-    expect(secretScanningQueueWorkflow).toMatch(/^ {4}environment: secret-scanning-read$/mu);
+    expect(secretScanningQueueWorkflow).toMatch(
+      /^ {4}environment: \{ name: secret-scanning-read, deployment: false \}$/mu,
+    );
     expect(secretScanningQueueWorkflow).toMatch(
       /^ {4}permissions:\n {6}contents: read\n {6}issues: write\n {4}steps:$/mu,
     );

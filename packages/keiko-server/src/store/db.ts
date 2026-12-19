@@ -102,7 +102,7 @@ import {
   invalidateJiraPod as sqlInvalidateJiraPod,
   invalidateGitHubPod as sqlInvalidateGitHubPod,
 } from "./chats.js";
-import { searchGatewayMessageUnits } from "./chatHistorySearch.js";
+import { messageWordCounts, searchGatewayMessageUnits } from "./chatHistorySearch.js";
 import {
   type ClientTurnRecord,
   countMessages as sqlCountMessages,
@@ -929,6 +929,7 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
     },
     searchGatewayMessageUnits: (chatId, terms, visit) =>
       searchGatewayMessageUnits(db, chatId, terms, visit),
+    messageWordCounts: () => messageWordCounts(db),
     chatHistoryRevision: (chatId): number => sqlChatHistoryRevision(db, chatId),
     readChatContinuityCheckpoint: (chatId) =>
       readContinuityCheckpoint(db, chatId, options.redactContentString),

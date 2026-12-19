@@ -296,124 +296,13 @@ describe("captureSalientFromTurn", () => {
     expect(readMemories(vault, ctx).filter((record) => record.status !== "rejected")).toEqual([]);
   });
 
-  // #4212 review: a paraphrased repeat that names an end date reached only the semantic gate, which
-  // confirmed the fact and dropped the date.
-  it("ends a known fact when a restated repeat names an end date", async () => {
-    const vault = makeVault();
-    const ctx = context();
-    const config = salienceConfig("gpt-test", false);
-    const vector = Float32Array.from({ length: 3072 }, (_, i) => ((i + 1) % 7) / 7);
-    let answer = "";
-    const deps = makeDeps({
-      memoryVault: vault,
-      configPresent: true,
-      codingRuntimeDeploymentCeiling: "autonomous-delivery",
-      config: {
-        ...config,
-        providers: [
-          ...config.providers,
-          { ...config.providers[0], modelId: "text-embedding-3-large" } as never,
-        ],
-      },
-      modelPortFactory: () => fakeModel(answer),
-      localKnowledgeEmbeddingRequest: () =>
-        Promise.resolve({
-          ok: true as const,
-          value: { vector, modelId: "text-embedding-3-large" },
-        }),
-    });
-    const say = async (content: string, item: Record<string, unknown>): Promise<void> => {
-      answer = JSON.stringify([{ about: "self", type: "fact", ...item }]);
-      await captureSalientFromTurn(
-        deps,
-        { content, memory: { enabled: true, mode: "autonomous-delivery" } },
-        ctx,
-        "gpt-test",
-        "Gern.",
-      );
-    };
-    await say("Ich arbeite bei Acme.", {
-      body: "Ich arbeite bei Acme",
-      evidence: "Ich arbeite bei Acme",
-    });
-    // A restatement the one same-fact rule proves (#4698): only the case differs.
-    const paraphrase = "ich arbeite bei Acme";
-    await say(`${paraphrase} bis Dezember 2027.`, {
-      body: paraphrase,
-      evidence: paraphrase,
-      relation: "same",
-      related: 1,
-    });
-
-    const live = readMemories(vault, ctx).filter((record) => record.status === "accepted");
-    expect(live.map((record) => record.body)).toEqual([paraphrase]);
-    expect(new Date(live[0]?.validity.validUntil ?? 0).getUTCFullYear()).toBe(2027);
-  });
-
-  it("keeps both facts when a paraphrase labelled same names an end date (#4698)", async () => {
-    const vault = makeVault();
-    const ctx = context();
-    const config = salienceConfig("gpt-test", false);
-    const vector = Float32Array.from({ length: 3072 }, (_, i) => ((i + 1) % 7) / 7);
-    let answer = "";
-    const deps = makeDeps({
-      memoryVault: vault,
-      configPresent: true,
-      codingRuntimeDeploymentCeiling: "autonomous-delivery",
-      config: {
-        ...config,
-        providers: [
-          ...config.providers,
-          { ...config.providers[0], modelId: "text-embedding-3-large" } as never,
-        ],
-      },
-      modelPortFactory: () => fakeModel(answer),
-      localKnowledgeEmbeddingRequest: () =>
-        Promise.resolve({
-          ok: true as const,
-          value: { vector, modelId: "text-embedding-3-large" },
-        }),
-    });
-    const say = async (content: string, item: Record<string, unknown>): Promise<void> => {
-      answer = JSON.stringify([{ about: "self", type: "fact", ...item }]);
-      await captureSalientFromTurn(
-        deps,
-        { content, memory: { enabled: true, mode: "autonomous-delivery" } },
-        ctx,
-        "gpt-test",
-        "Gern.",
-      );
-    };
-    await say("Ich arbeite bei Acme.", {
-      body: "Ich arbeite bei Acme",
-      evidence: "Ich arbeite bei Acme",
-    });
-    // The words do not prove one fact, so the dated paraphrase is a second fact (#4698).
-    const paraphrase = "Ich arbeite in der Firma Acme";
-    await say(`${paraphrase} bis Dezember 2027.`, {
-      body: paraphrase,
-      evidence: paraphrase,
-      relation: "same",
-      related: 1,
-    });
-
-    const live = readMemories(vault, ctx).filter((record) => record.status === "accepted");
-    expect(live.map((record) => record.body).sort()).toEqual(
-      ["Ich arbeite bei Acme", paraphrase].sort(),
-    );
-    const dated = live.find((record) => record.body === paraphrase);
-    const kept = live.find((record) => record.body === "Ich arbeite bei Acme");
-    expect(new Date(dated?.validity.validUntil ?? 0).getUTCFullYear()).toBe(2027);
-    expect(kept?.validity.validUntil).toBeUndefined();
-  });
-
   it.each([
-    ["a new time", "Ich starte den Lauf um 02:20", "Ich starte den Lauf täglich um 02:50", false],
-    ["a negation", "Ich nutze PostgreSQL für Atlas", "Ich nutze nicht PostgreSQL für Atlas", true],
-    ["another team", "Ich arbeite in Team A", "Ich arbeite in Team B", false],
+    ["a new time", "Ich starte den Lauf um 02:20", "Ich starte den Lauf täglich um 02:50"],
+    ["a negation", "Ich nutze PostgreSQL für Atlas", "Ich nutze nicht PostgreSQL für Atlas"],
+    ["another team", "Ich arbeite in Team A", "Ich arbeite in Team B"],
   ] as const)(
     "never confirms %s labelled same, so no value is lost (#4698)",
-    async (_case, first, second, replacedByWords) => {
+    async (_case, first, second) => {
       const vault = makeVault();
       const ctx = context();
       const config = salienceConfig("gpt-test", false);
@@ -457,69 +346,9 @@ describe("captureSalientFromTurn", () => {
           )
           .map((record) => record.body)
           .sort();
-      // A negation the words prove replaces the fact and keeps it as an earlier value; anything
-      // else the words do not prove is stored beside it.
-      expect(bodiesWith("accepted")).toEqual(replacedByWords ? [second] : [first, second].sort());
-      expect(bodiesWith("superseded")).toEqual(replacedByWords ? [first] : []);
-    },
-  );
-
-  it.each([
-    [17, 2026],
-    [19, undefined],
-  ] as const)(
-    "anchors a stored yearless deadline to its source day when processed on November %s",
-    async (day, expectedYear) => {
-      const sourceAt = new Date(2026, 10, 17, 9).getTime();
-      const processedAt = new Date(2026, 10, day, 12).getTime();
-      const vault = makeVault();
-      const ctx = context();
-      const deps = makeDeps({
-        memoryVault: vault,
-        configPresent: true,
-        config: salienceConfig("gpt-test", false),
-        codingRuntimeDeploymentCeiling: "autonomous-delivery",
-        modelPortFactory: () => fakeModel("[]"),
-      });
-      const clock = vi.spyOn(Date, "now").mockReturnValue(processedAt);
-      try {
-        const outcome = await learnStoredTurn(
-          deps,
-          {
-            request: {
-              content: "I prefer tables until November 18.",
-              sourceMessageId: "deadline-turn",
-              memory: { enabled: true, mode: "autonomous-delivery" },
-            },
-            context: ctx,
-            modelId: "gpt-test",
-            assistantText: "OK.",
-            surface: "desktop",
-            correlationId: "deadline-pass",
-            parentCorrelationId: "deadline-parent",
-            sourcePosition: { timestamp: sourceAt, rowid: 1 },
-          },
-          new AbortController().signal,
-        );
-        const records = vault.listMemoriesAcrossScopes(conversationMemoryScopes(ctx), {
-          includeExpired: true,
-        });
-        expect(outcome).toEqual({
-          outcome: "learned",
-          actionCount: expectedYear === undefined ? 0 : 1,
-        });
-        if (expectedYear === undefined) expect(records).toHaveLength(0);
-        else {
-          expect(records).toHaveLength(1);
-          expect(records[0]?.validity).toEqual({
-            validFrom: processedAt,
-            validUntil: new Date(expectedYear, 10, 18, 23, 59, 59, 999).getTime(),
-          });
-          expect(records[0]?.createdAt).toBe(processedAt);
-        }
-      } finally {
-        clock.mockRestore();
-      }
+      // Other words labelled "same" are stored beside the fact; no word list reads a change into them.
+      expect(bodiesWith("accepted")).toEqual([first, second].sort());
+      expect(bodiesWith("superseded")).toEqual([]);
     },
   );
 
@@ -782,7 +611,8 @@ describe("captureSalientFromTurn", () => {
     );
     expect(actions).toHaveLength(1);
     const records = readMemories(vault, ctx);
-    expect(records[0]?.body).toBe("Ich bin Oliver");
+    expect(records[0]?.body).toBe("Ich bin Oliver.");
+    expect(records[0]?.provenance.evidenceSpan).toBe("ich bin Oliver");
   });
 
   it("uses json_schema responseFormat only when the configured model supports it", async () => {
@@ -952,6 +782,62 @@ describe("captureSalientFromTurn", () => {
     expect(countMemories(vault, ctx)).toBe(3);
   });
 
+  // #4844: learning keeps up with a conversation only if its per-turn call stays cheap.
+  // The capability's own "low" goes as an explicit effort; everywhere else the call carries the
+  // gateway's "low" preference, which the gateway sends only to a model it saw reasoning.
+  it.each([
+    [["minimal", "low", "medium"], "low", undefined],
+    [["medium", "high"], undefined, "low"],
+    [undefined, undefined, "low"],
+  ] as const)(
+    "asks for low reasoning effort, explicitly only where the model lists it (%j)",
+    async (reasoningEfforts, expected, preference) => {
+      const seen: GatewayRequest[] = [];
+      const base = salienceConfig("gpt-test", false);
+      const capability = base.capabilities?.[0];
+      if (capability === undefined) throw new Error("expected a capability");
+      const deps = makeDeps({
+        memoryVault: makeVault(),
+        configPresent: true,
+        config: {
+          ...base,
+          capabilities: [
+            reasoningEfforts === undefined ? capability : { ...capability, reasoningEfforts },
+          ],
+        },
+        modelPortFactory: () => capturingModel(seen, () => ATLAS_FACTS),
+      });
+      await captureSalientFromTurn(
+        deps,
+        { content: USER_TEXT, memory: { enabled: true } },
+        context(),
+        "gpt-test",
+        "ok",
+      );
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.reasoningEffort).toBe(expected);
+      expect(seen[0]?.reasoningPreference).toBe(preference);
+    },
+  );
+
+  it("asks for the low reasoning preference without a gateway configuration", async () => {
+    const seen: GatewayRequest[] = [];
+    const deps = makeDeps({
+      memoryVault: makeVault(),
+      modelPortFactory: () => capturingModel(seen, () => ATLAS_FACTS),
+    });
+    await captureSalientFromTurn(
+      deps,
+      { content: USER_TEXT, memory: { enabled: true } },
+      context(),
+      "gpt-test",
+      "ok",
+    );
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ reasoningPreference: "low" });
+    expect(seen[0]?.reasoningEffort).toBeUndefined();
+  });
+
   it("uses the configured salience model alias and deterministic seed when supported", async () => {
     const vault = makeVault();
     const seen: GatewayRequest[] = [];
@@ -1038,7 +924,7 @@ describe("captureSalientFromTurn", () => {
     },
   );
 
-  it("forwards assistant text to the salience model as a context-only assistant message", async () => {
+  it("forwards assistant text to the salience model marked as context only", async () => {
     const vault = makeVault();
     let salienceMessages: GatewayRequest["messages"] = [];
     const deps = makeDeps({
@@ -1071,17 +957,12 @@ describe("captureSalientFromTurn", () => {
       "gpt-test",
       "assistant-context-marker",
     );
-    expect(salienceMessages.map((message) => message.role)).toEqual([
-      "system",
-      "assistant",
-      "user",
-    ]);
+    // The answer follows the turn it answers, marked as context, in the learner's one message (#4844).
+    expect(salienceMessages.map((message) => message.role)).toEqual(["system", "user"]);
     const userMessage = salienceMessages.find((message) => message.role === "user");
-    const assistantMessage = salienceMessages.find((message) => message.role === "assistant");
-    expect(userMessage?.content).toContain(USER_TEXT);
-    expect(userMessage?.content).not.toContain("assistant-context-marker");
-    expect(assistantMessage?.content).toContain("CONTEXT ONLY");
-    expect(assistantMessage?.content).toContain("assistant-context-marker");
+    expect(userMessage?.content).toContain(
+      `User said:\n${USER_TEXT}\nAssistant answered (CONTEXT ONLY — never a source of user facts):\nassistant-context-marker`,
+    );
   });
 
   it("persists learned records with the salience captureRationale through validation", async () => {

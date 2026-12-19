@@ -8,6 +8,7 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import { mockRequest, mockResponse } from "./_support.js";
+import { isMemoriaVivaOffered } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { buildUiHandlerDeps } from "./deps.js";
 import {
   handleGetMemoryEnablement,
@@ -17,6 +18,7 @@ import {
   memoryEnablement,
   memoryLearningState,
   memoryTurnEnabled,
+  memoryEffectivelyEnabled,
   resolveMemoryOperatorSwitch,
 } from "./memory-enablement.js";
 import {
@@ -30,6 +32,7 @@ import {
 } from "./coding-runtime/test-support/projectMemory.js";
 import type { RouteContext } from "./routes.js";
 import { withMemoryAllowed } from "./test-support/memory-on-store.js";
+import { ORDINARY_MESSAGE_HISTORY } from "./coding-runtime/test-support/messageHistory.js";
 
 const directories: string[] = [];
 
@@ -53,9 +56,30 @@ function enablementRequest(body = "", query = ""): RouteContext {
   };
 }
 
+function writeOrdinaryHistory(deps: ReturnType<typeof buildUiHandlerDeps>): void {
+  const root = stateDirectory();
+  deps.store.createProject(root, "History");
+  const chatId = deps.store.createChat(root, "History", "fixture").id;
+  ORDINARY_MESSAGE_HISTORY.forEach((content, index) => {
+    deps.store.createMessage({
+      chatId,
+      role: "user",
+      content,
+      timestamp: index + 1,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    });
+  });
+}
+
+// The tests below prove the person's and the operator's decisions with MemoriaViva offered; the
+// release default without an operator value is proved on its own.
 function start(
   dir: string,
-  value?: string,
+  value: string | undefined = "on",
 ): {
   readonly deps: ReturnType<typeof buildUiHandlerDeps>;
   readonly log: ReturnType<typeof createBufferedServerLogSink>;
@@ -87,7 +111,7 @@ function codingProjectMemory(
 
 describe("memory enablement", () => {
   it.each([
-    [undefined, "on"],
+    [undefined, "off"],
     [" ON ", "on"],
     [" OFF ", "off"],
     ["", "invalid"],
@@ -140,6 +164,36 @@ describe("memory enablement", () => {
     }
   });
 
+  // Owner decision 2026-12-18 (#4846): while the release does not offer MemoriaViva, no path recalls
+  // or learns memory without an operator value, also for a person who had allowed it earlier.
+  it("keeps memory off on every path while the release does not offer MemoriaViva", async () => {
+    expect(isMemoriaVivaOffered()).toBe(false);
+    const dir = stateDirectory();
+    const deps = buildUiHandlerDeps({
+      env: { KEIKO_STATE_DIR: dir, KEIKO_OS_KEYCHAIN: "off" },
+      uiDbPath: join(dir, "ui.sqlite"),
+      evidenceDir: join(dir, "evidence"),
+      configPath: undefined,
+      activityLog: createBufferedServerLogSink(),
+    });
+    try {
+      withMemoryAllowed(deps.store);
+      const coding = codingProjectMemory(deps);
+      expect(handleGetMemoryEnablement(enablementRequest(), deps).body).toMatchObject({
+        operator: "off",
+        person: true,
+        effective: false,
+        decidedBy: "operator",
+      });
+      expect(memoryEffectivelyEnabled(deps)).toBe(false);
+      expect(memoryTurnEnabled(deps, { enabled: true })).toBe(false);
+      expect(coding.isEnabled?.()).toBe(false);
+      expect(memoryLearningState(deps)).toBe("off");
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
   // Owner decision 2026-12-17: an installation whose person never decided runs without memory, also
   // in Coding, whose runs ask for memory on their own. One stored decision opens every path.
   it("keeps memory off on every path of an untouched installation", async () => {
@@ -172,6 +226,9 @@ describe("memory enablement", () => {
     try {
       if (deps.memoryVault === undefined) throw new Error("Missing memory vault");
       addProjectFact(deps.memoryVault, "/repo", PROJECT_FACT_ID, PROJECT_FACT_BODY);
+      // A Coding recall weighs words by the person's own messages; a new installation has too few
+      // for a word to count (#4841), so the person has written an ordinary history first.
+      writeOrdinaryHistory(deps);
       const coding = codingProjectMemory(deps);
       const request = {
         runId: "run-undecided",

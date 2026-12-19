@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 449,
-  "completeClassCount": 449,
+  "supportedClassCount": 450,
+  "completeClassCount": 450,
   "completeness": "complete",
   "classes": [
     {
@@ -15531,6 +15531,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": false
+            },
+            {
+              "name": "wordEvidence",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
@@ -29011,6 +29017,279 @@
       "completeness": "complete"
     },
     {
+      "failureClass": "embedding-migration",
+      "requirementContract": "embedding-migration",
+      "productSurfaces": ["keiko-server"],
+      "lifecycleTransitions": ["end", "failure", "start", "state"],
+      "lifecycleOperations": {
+        "start": ["embedding-migration.started"],
+        "state": ["embedding-migration.pod-settled"],
+        "end": ["embedding-migration.cancelled", "embedding-migration.cut-over"],
+        "failure": ["embedding-migration.refused", "embedding-migration.run-failed"],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "embedding-migration.cancelled",
+          "mode": "correlation"
+        },
+        {
+          "op": "embedding-migration.cut-over",
+          "mode": "correlation"
+        },
+        {
+          "op": "embedding-migration.pod-settled",
+          "mode": "correlation"
+        },
+        {
+          "op": "embedding-migration.refused",
+          "mode": "correlation"
+        },
+        {
+          "op": "embedding-migration.run-failed",
+          "mode": "correlation"
+        },
+        {
+          "op": "embedding-migration.started",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": [
+        "embedding-migration.cancelled",
+        "embedding-migration.cut-over",
+        "embedding-migration.pod-settled",
+        "embedding-migration.started"
+      ],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "embedding-migration.cancelled",
+          "owner": "keiko-server",
+          "category": "indexing",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "droppedShadowRowCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["embedding-migration.cancelled.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "embedding-migration.cut-over",
+          "owner": "keiko-server",
+          "category": "indexing",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "activeModelDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            },
+            {
+              "name": "leftPodCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "movedPodCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "digest", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["embedding-migration.cut-over.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "embedding-migration.pod-settled",
+          "owner": "keiko-server",
+          "category": "indexing",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "capsuleIdDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            },
+            {
+              "name": "chunkCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "embeddedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "podErrorKind",
+              "type": "string",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "podState",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "digest",
+            "error-kind",
+            "loss-state"
+          ],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["embedding-migration.pod-settled.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "embedding-migration.refused",
+          "owner": "keiko-server",
+          "category": "indexing",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["embedding-migration.refused.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "embedding-migration.run-failed",
+          "owner": "keiko-server",
+          "category": "indexing",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "failureKind",
+              "type": "string",
+              "dataClass": "error-kind",
+              "required": true
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "safe-platform-class",
+              "required": false
+            }
+          ],
+          "evidenceClasses": [
+            "completeness-state",
+            "error-kind",
+            "loss-state",
+            "safe-platform-class"
+          ],
+          "frameCauseEvidence": {
+            "frames": true,
+            "causeChain": true
+          },
+          "proofIds": ["embedding-migration.run-failed.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "embedding-migration.started",
+          "owner": "keiko-server",
+          "category": "indexing",
+          "lifecycle": "start",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "deletePodCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "leavePodCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "reindexPodCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "targetModelDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "digest", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["embedding-migration.started.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
       "failureClass": "embedding-not-started",
       "requirementContract": "embedding-not-started",
       "productSurfaces": ["keiko-local-knowledge"],
@@ -29069,9 +29348,27 @@
               "type": "string",
               "dataClass": "digest",
               "required": true
+            },
+            {
+              "name": "flushChunkCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "flushDocumentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "isolationRetry",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
-          "evidenceClasses": ["completeness-state", "count", "digest", "loss-state"],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "digest", "loss-state"],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false
@@ -33147,6 +33444,7 @@
         "state": [
           "gateway.activation.persistence",
           "gateway.conversation.admission",
+          "gateway.model-choice.persistence",
           "gateway.readiness.automatic.joined",
           "gateway.readiness.automatic.withheld",
           "gateway.readiness.busy-retained",
@@ -33165,6 +33463,10 @@
         },
         {
           "op": "gateway.conversation.admission",
+          "mode": "correlation"
+        },
+        {
+          "op": "gateway.model-choice.persistence",
           "mode": "correlation"
         },
         {
@@ -33212,6 +33514,7 @@
       "resourceSignals": [
         "gateway.activation.persistence",
         "gateway.conversation.admission",
+        "gateway.model-choice.persistence",
         "gateway.readiness.automatic.completed",
         "gateway.readiness.automatic.joined",
         "gateway.readiness.automatic.started",
@@ -33300,6 +33603,42 @@
             "causeChain": false
           },
           "proofIds": ["gateway.conversation.admission.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "gateway.model-choice.persistence",
+          "owner": "keiko-server",
+          "category": "gateway",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "action",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "surface",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["gateway.model-choice.persistence.line"],
           "replayReferences": [],
           "missingObligations": []
         },
@@ -46661,6 +47000,24 @@
               "required": false
             },
             {
+              "name": "followUpSearchAddedReferenceCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "followUpSearchCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "followUpSearchOutcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "groupedMarkerCount",
               "type": "integer",
               "dataClass": "count",
@@ -46668,6 +47025,18 @@
             },
             {
               "name": "insufficiencyDeclaredCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "lexicalCandidateCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "lexicalPartialCoverageCount",
               "type": "integer",
               "dataClass": "count",
               "required": false
@@ -49268,12 +49637,6 @@
               "required": true
             },
             {
-              "name": "statedPreferenceCount",
-              "type": "integer",
-              "dataClass": "count",
-              "required": false
-            },
-            {
               "name": "subjectOtherCount",
               "type": "integer",
               "dataClass": "count",
@@ -49430,6 +49793,12 @@
               "required": true
             },
             {
+              "name": "backlogTurnCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "cancelLatencyMs",
               "type": "integer",
               "dataClass": "duration",
@@ -49466,10 +49835,22 @@
               "required": true
             },
             {
+              "name": "learnerCallCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "memoryOffTurnCount",
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "oldestBacklogAgeMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
             },
             {
               "name": "outcome",
@@ -53047,6 +53428,12 @@
               "required": true
             },
             {
+              "name": "newPassageCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "operation",
               "type": "string",
               "dataClass": "closed-enum",
@@ -53060,6 +53447,12 @@
             },
             {
               "name": "readRequirementCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "remainingSearchCount",
               "type": "integer",
               "dataClass": "count",
               "required": false

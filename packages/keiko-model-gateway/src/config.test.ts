@@ -476,6 +476,40 @@ describe("parseGatewayConfig", () => {
     });
   });
 
+  // #4821: the ONE central embedding model is explicit and must name a configured provider.
+  it("parses the central embedding model and refuses a malformed or dangling one", () => {
+    const raw = validRaw() as Record<string, unknown>;
+    expect(parseGatewayConfig(raw).retrieval).toBeUndefined();
+    expect(
+      parseGatewayConfig({ ...raw, retrieval: { embeddingModelId: "example-chat-model" } })
+        .retrieval,
+    ).toEqual({ embeddingModelId: "example-chat-model" });
+    for (const retrieval of ["example-chat-model", {}, { embeddingModelId: "" }]) {
+      expect(() => parseGatewayConfig({ ...raw, retrieval })).toThrow(ConfigInvalidError);
+    }
+    expect(() =>
+      parseGatewayConfig({ ...raw, retrieval: { embeddingModelId: "not-configured" } }),
+    ).toThrow(/retrieval\.embeddingModelId must name a configured provider/u);
+  });
+
+  // #4821: the rerank dialect is a closed choice; absent stays the Cohere shape.
+  it("parses the reranker api dialect and refuses any other value", () => {
+    const reranker = {
+      modelId: "qwen3-reranker",
+      baseUrl: "https://tei.local",
+      apiKey: "rerank-secret",
+    };
+    const parse = (extra: Record<string, unknown>): ReturnType<typeof parseGatewayConfig> =>
+      parseGatewayConfig({
+        ...(validRaw() as Record<string, unknown>),
+        reranker: { ...reranker, ...extra },
+      });
+    expect(parse({ api: "tei" }).reranker?.api).toBe("tei");
+    expect(parse({ api: "cohere" }).reranker?.api).toBe("cohere");
+    expect(parse({}).reranker?.api).toBeUndefined();
+    expect(() => parse({ api: "jina" })).toThrow(/reranker\.api/u);
+  });
+
   it("keeps a reranker's gateway-connection mark and refuses any other value", () => {
     const reranker = {
       modelId: "qwen3-reranker",

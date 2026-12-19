@@ -300,3 +300,127 @@ describe("OpenAiAdapter reasoningPreference", () => {
     });
   });
 });
+
+// reasoningPreference "low" (#4844): the background learner's cost per turn. Sent only to a
+// deployment that reasoned by default in an earlier answer, so it lowers reasoning and never
+// switches it on for a model that answers without it.
+describe("OpenAiAdapter reasoningPreference low", () => {
+  const LOW: GatewayRequest = { ...REQUEST, reasoningPreference: "low" };
+  const PLAIN: GatewayRequest = { modelId: CONFIG.modelId, messages: REQUEST.messages };
+
+  function reasoned(how: "tokens" | "text" | "none"): Response {
+    const message =
+      how === "text"
+        ? { role: "assistant", content: "ok", reasoning_content: "Thought about it." }
+        : { role: "assistant", content: "ok" };
+    return Response.json({
+      choices: [{ message, finish_reason: "stop" }],
+      usage: {
+        completion_tokens: 40,
+        completion_tokens_details: { reasoning_tokens: how === "tokens" ? 32 : 0 },
+      },
+    });
+  }
+
+  function streamedWithReasoningTokens(): Response {
+    const frames = [
+      'data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":null}]}',
+      'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}',
+      'data: {"choices":[],"usage":{"completion_tokens":40,"completion_tokens_details":{"reasoning_tokens":32}}}',
+      "data: [DONE]",
+      "",
+    ];
+    return new Response(frames.join("\n\n"), { headers: { "content-type": "text/event-stream" } });
+  }
+
+  const sentEfforts = (h: Harness): unknown[] => h.bodies.map((body) => body.reasoning_effort);
+
+  it("sends nothing to a deployment it has not seen reasoning", async () => {
+    const h = harness(() => reasoned("none"));
+    await ask(h, PLAIN);
+    await ask(h, LOW);
+    expect(sentEfforts(h)).toEqual([undefined, undefined]);
+  });
+
+  it.each(["tokens", "text"] as const)(
+    "sends low once a default answer showed reasoning (%s)",
+    async (how) => {
+      const h = harness(() => reasoned(how));
+      await ask(h, LOW);
+      await ask(h, PLAIN);
+      await ask(h, LOW);
+      expect(sentEfforts(h)).toEqual([undefined, undefined, "low"]);
+      const dispatch = h.events.filter((event) => event.op === "chat.request.dispatch").at(-1);
+      expect(dispatch?.extra).toMatchObject({ reasoningEffort: "low" });
+    },
+  );
+
+  it("learns from an answer whose low preference was held back", async () => {
+    const h = harness(() => reasoned("tokens"));
+    await ask(h, LOW);
+    await ask(h, LOW);
+    expect(sentEfforts(h)).toEqual([undefined, "low"]);
+  });
+
+  it("learns from a streamed answer's reasoning-token count", async () => {
+    const h = harness((body) => (body.stream === true ? streamedWithReasoningTokens() : answer()));
+    const chunks: unknown[] = [];
+    for await (const chunk of h.adapter.callStream(PLAIN, CONFIG)) chunks.push(chunk);
+    expect(chunks.at(-1)).toMatchObject({ type: "done" });
+    await ask(h, LOW);
+    expect(sentEfforts(h)).toEqual([undefined, "low"]);
+  });
+
+  it("does not count reasoning a caller's own effort switched on", async () => {
+    const h = harness(() => reasoned("tokens"));
+    await ask(h, { ...PLAIN, reasoningEffort: "high" });
+    await ask(h, { ...PLAIN, reasoningPreference: "off" });
+    await ask(h, LOW);
+    expect(sentEfforts(h)).toEqual(["high", "none", undefined]);
+  });
+
+  it("keeps what it saw per model of a shared endpoint", async () => {
+    const h = harness(() => reasoned("tokens"));
+    await ask(h, PLAIN);
+    const other = { ...CONFIG, modelId: "other-model" };
+    await h.adapter.call({ ...LOW, modelId: other.modelId }, other);
+    expect(sentEfforts(h)).toEqual([undefined, undefined]);
+  });
+
+  it("retries once without low when the provider rejects it, and does not ask again", async () => {
+    const h = harness((body) =>
+      body.reasoning_effort === "low"
+        ? rejection(
+            "Unsupported value: 'reasoning_effort' does not support 'low'",
+            "reasoning_effort",
+          )
+        : reasoned("tokens"),
+    );
+    await ask(h, PLAIN);
+    await expect(ask(h, LOW)).resolves.toMatchObject({ content: "ok" });
+    await ask(h, LOW);
+    expect(sentEfforts(h)).toEqual([undefined, "low", undefined, undefined]);
+  });
+
+  it("does not drop low because the same deployment rejected none", async () => {
+    const h = harness((body) =>
+      body.reasoning_effort === "none"
+        ? rejection(
+            "Unsupported value: 'reasoning_effort' does not support 'none'",
+            "reasoning_effort",
+          )
+        : reasoned("tokens"),
+    );
+    await ask(h, PLAIN);
+    await ask(h, REQUEST);
+    await ask(h, LOW);
+    expect(sentEfforts(h)).toEqual([undefined, "none", undefined, "low"]);
+  });
+
+  it("lets an explicit reasoningEffort win over the preference", async () => {
+    const h = harness(() => reasoned("tokens"));
+    await ask(h, PLAIN);
+    await ask(h, { ...LOW, reasoningEffort: "medium" });
+    expect(sentEfforts(h)).toEqual([undefined, "medium"]);
+  });
+});

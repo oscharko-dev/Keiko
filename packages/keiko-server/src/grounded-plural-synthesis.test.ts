@@ -221,6 +221,8 @@ describe("grounded synthesis with offered tools (#4179)", () => {
     expect(system).toEqual({ role: "system", content: GROUNDED_TOOL_TURN_GUIDANCE });
     expect(GROUNDED_TOOL_TURN_GUIDANCE).toContain("Evidence is ranked excerpts");
     expect(GROUNDED_TOOL_TURN_GUIDANCE).toContain("read all with an offered tool");
+    // #4799: a pod answer is not one-shot; the model searches again in its own words first.
+    expect(GROUNDED_TOOL_TURN_GUIDANCE).toContain("search again with view retrieve");
   });
 
   it("points progress, compliance and coverage questions at one jira.report call (#4181)", () => {

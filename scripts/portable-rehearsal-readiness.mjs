@@ -1,7 +1,7 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { PORTABLE_TARGET_NAMES, reviewedStagingEntryMatches } from "./portable-runtime.mjs";
+import { PORTABLE_RELEASE_TARGET_NAMES, reviewedStagingEntryMatches } from "./portable-runtime.mjs";
 
 // Decides whether a dev push can rehearse the stable portable release at all. A tagged run stages
 // every target from the reviewed release-impact entry of the current version; when that approval does
@@ -32,7 +32,7 @@ export function portableRehearsalReadiness({ catalog, rootPackage }) {
       reason: `${releaseTag} is a prerelease, and the stable lane rehearses stable versions only`,
     };
   }
-  const unstaged = PORTABLE_TARGET_NAMES.filter(
+  const unstaged = PORTABLE_RELEASE_TARGET_NAMES.filter(
     (target) =>
       catalog.entries.filter((entry) =>
         reviewedStagingEntryMatches(entry, rootPackage, releaseTag, target),

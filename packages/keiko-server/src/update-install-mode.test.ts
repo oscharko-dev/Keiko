@@ -850,11 +850,13 @@ function linuxPortableMode(
   );
 }
 
-it("recognizes a registered Linux install through the existing portable detector", () => {
-  expect(linuxPortableMode()).toMatchObject({
-    status: "supported",
+it("tells a registered Linux install that Linux is no longer published (#4851)", () => {
+  const mode = linuxPortableMode();
+  expect(mode).toMatchObject({
+    status: "unsupported",
     installKind: "portable-managed",
-    recommendedAction: "portable-managed-update",
+    reason: "portable-target-unpublished",
+    recommendedAction: "manual-download",
     portable: {
       target: "linux-x64",
       status: "managed",
@@ -862,6 +864,8 @@ it("recognizes a registered Linux install through the existing portable detector
       packageVersion: "1.2.3",
     },
   });
+  expect(mode.manualInstructions).toContain("no longer published for Linux");
+  expect(mode.manualInstructions).toContain("npm install -g @oscharko-dev/keiko");
   expect(linuxPortableMode().packageManager).toBeUndefined();
 });
 it("recognizes a Linux bootstrap without offering package-manager installation", () => {

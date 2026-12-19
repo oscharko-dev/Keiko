@@ -6,6 +6,7 @@ import { CODING_MEMORY_RECALL_SERVER_NAME } from "@oscharko-dev/keiko-contracts/
 import { useCodingWorkbenchRunMemories } from "@/lib/useCodingWorkbenchRunMemories";
 import type { UseCodingWorkbenchSafeActivityResult } from "@/lib/useCodingWorkbenchSafeActivity";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
+import { isMemoryInterfaceOffered } from "../../windows/interfaceOffer";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { CodingRunContextNotice } from "./CodingRunContextNotice";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
@@ -69,7 +70,15 @@ export function runMemoriesSignalIsLive(refresh: string | undefined): boolean {
  * run whose memory use Keiko no longer knows, or whose used memories the list cannot show, says so
  * instead of looking like a run that used none (#4698 review).
  */
-export function CodingWorkbenchRunMemories({
+export function CodingWorkbenchRunMemories(props: {
+  readonly runId: string | undefined;
+  readonly refresh: string | undefined;
+}): ReactNode {
+  // While the interface does not offer MemoriaViva (#4846) a run lists no memories and reads none.
+  return isMemoryInterfaceOffered() ? <OfferedRunMemories {...props} /> : null;
+}
+
+function OfferedRunMemories({
   runId,
   refresh,
 }: {

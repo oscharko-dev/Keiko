@@ -1,4 +1,4 @@
-# Public API surface — 1.5.18
+# Public API surface — 1.6.0
 
 This document summarizes the current approved customer-facing surface for
 `@oscharko-dev/keiko`. It is current-state only: the heading names the product version whose surface
@@ -119,6 +119,15 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 
 ## Stability notes
 
+- 1.6.0: CLI entrypoints and root exports are unchanged. The server adds the authenticated route
+  `GET`/`PUT /api/coding-workbench/model-choice`, which keeps the Coding Workbench's model choice
+  across restarts, browsers and updates; a new Chat without an explicit model starts with the chat
+  model the person used last (#4849).
+- 1.5.19: CLI entrypoints are unchanged. `@oscharko-dev/keiko-contracts/bff-wire` adds
+  `isMemoriaVivaOffered()`, the one decision whether the release offers MemoriaViva (#4846), and the
+  workspace refusal reason `keiko-data-folder` (#4847). The internal contracts leaf
+  `runtime/task-workspace-primitives` is new and re-exported unchanged by `runtime/task-workspace`
+  (#4756).
 - 1.5.18: CLI entrypoints are unchanged. `@oscharko-dev/keiko-contracts` adds
   `CODING_APP_SESSION_PAIRING_MAX_AGE_MS`, the shared bound of a launcher pairing link (#4801).
 - 1.5.17: CLI entrypoints and root exports are unchanged. The Coding runtime failure codes in

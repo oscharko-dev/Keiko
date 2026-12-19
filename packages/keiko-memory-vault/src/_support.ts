@@ -48,6 +48,8 @@ export function rewindPlaintextFixtureSchema(db: DatabaseSync): void {
     DROP TABLE memory_message_sources;`);
   db.exec("DROP INDEX idx_memories_scope_body_hash");
   db.exec("DROP INDEX idx_memories_body_hash_pending");
+  db.exec("DROP INDEX idx_memories_scope_evidence_hash");
+  db.exec("ALTER TABLE memories DROP COLUMN evidence_hash");
   db.exec("ALTER TABLE memories DROP COLUMN source_surface");
   db.exec("ALTER TABLE memories DROP COLUMN body_hash");
   db.exec("ALTER TABLE memories DROP COLUMN evidence_span");

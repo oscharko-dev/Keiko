@@ -105,12 +105,13 @@ import { MarkdownSkillControl, MarkdownSkillNotice } from "./skills/MarkdownSkil
 import composerParts from "./composer/composerParts.module.css";
 import { ContextStatusPanel } from "./ContextStatusPanel";
 import { Icons } from "./Icons";
-import {
-  ChatModelProgressNotice,
-  ModelSpeedIndicator,
-  ToolWaitNotice,
-} from "./model-speed/ModelSpeedIndicator";
+import { ChatModelProgressNotice, ToolWaitNotice } from "./model-speed/ModelSpeedIndicator";
 import { useChatModelProgress } from "./model-speed/useChatModelProgress";
+import { ModelSpeedGauge } from "./model-speed/ModelSpeedGauge";
+import {
+  ModelSpeedReadingProvider,
+  useReportModelSpeed,
+} from "./model-speed/ModelSpeedReadingContext";
 import { AnswerCopyButton } from "./AnswerCopyButton";
 import {
   answerReadingText,
@@ -267,7 +268,14 @@ import type {
   ModelCapability,
   VoiceCapabilityResolution,
 } from "@/lib/types";
-import { isConversationEligibleModel } from "@/lib/types";
+import {
+  catalogVerdicts,
+  chatModelBlocker,
+  classifySetup,
+  modelSetupStep,
+  type SetupCondition,
+} from "@/lib/setup-condition";
+import { SetupHint } from "./SetupHint";
 import { latestRegenerableAssistantId } from "./chat-regenerate-eligibility";
 import { useMemoryAllowed } from "./hooks/useMemoryAllowed";
 
@@ -301,6 +309,8 @@ interface ChatWindowProps {
   readonly openEditorFile?: (request: OpenEditorFileRequest) => OpenEditorFileResult;
   readonly previewWindows?: PdfCitationPreviewWindowApi;
   readonly onOpenRunResult?: (message: ChatMessage) => void;
+  /** Opens Settings > Models: the next step a first-run setup hint offers (#4848). */
+  readonly onOpenModelSettings?: () => void;
 }
 
 // Stable id for the no-model alert so aria-describedby chains can reference it.
@@ -1593,8 +1603,8 @@ function ConversationThreadImpl({
   );
 }
 
-// The live turn's own rows: the typing row with its calm wait notices, then the speed indicator
-// while the answer streams (owner decision 2026-12-12). Its once-a-second clock re-renders only
+// The live turn's own rows: the typing row with its calm wait notices; the turn's speed goes to the
+// composer's gauge (owner decisions 2026-12-12, 2026-12-18). Its once-a-second clock re-renders only
 // these rows, never the conversation above them.
 function ChatPendingTurn({
   sending,
@@ -1613,27 +1623,27 @@ function ChatPendingTurn({
 }): ReactNode {
   const session = useChatSessionContext();
   const modelServiceRetrying = session.modelServiceRetrying === true;
+  const chatKey = `${activeChat?.id ?? "new"}:${String(messages.length)}`;
   const progress = useChatModelProgress({
     live: sending,
     measuring: sendStatus === "contacting" || sendStatus === "streaming",
-    chatKey: `${activeChat?.id ?? "new"}:${String(messages.length)}`,
+    chatKey,
     messages,
     streamingAssistantMessage,
     progress: session.modelProgress,
   });
   const { modelSpeed, toolWait, runningTool } = progress;
+  // The turn's speed shows on the composer's gauge (owner decision 2026-12-18). While the service
+  // is retried, the failed attempt's output is no speed: the gauge rests and the row says why.
+  useReportModelSpeed(chatKey, modelSpeed, { resting: modelServiceRetrying });
   const tool =
     runningTool === undefined ? null : <ToolWaitNotice view={toolWait} tool={runningTool} />;
   if (sendStatus === "streaming")
-    return (
+    return tool === null ? null : (
       <div className="chat-turn chat-turn-pending">
         <div className="chat-turn-cell chat-turn-prompt" />
         <div className={`chat-turn-cell chat-turn-answer ${styles.cmpModelSpeedRow}`}>
-          {tool === null ? (
-            <ModelSpeedIndicator view={modelSpeed} />
-          ) : (
-            <WaitStatusRegion>{tool}</WaitStatusRegion>
-          )}
+          <WaitStatusRegion>{tool}</WaitStatusRegion>
         </div>
       </div>
     );
@@ -2528,6 +2538,7 @@ function ComposerContextControls({
           }}
         />
       </div>
+      <ModelSpeedGauge />
       <ChatContextMeterContainer session={session} />
       <ChatSkillControl session={session} />
       <ComposerConnectorsControl session={session} />
@@ -2986,26 +2997,59 @@ function ChatSourceTransitionStatus({
   );
 }
 
-// Models are configured but none has a verdict in this process: `conversationReady` is undefined
-// after every start (nobody activated one) and also when an activation's check timed out or met a
-// busy gateway. The sentence is true for both and names the way out, Settings > Models, not a
-// gateway check. A model whose check failed keeps the general sentence.
-function modelsAwaitActivation(capabilities: readonly ModelCapability[] | undefined): boolean {
-  return (
-    capabilities?.some(
-      (model) => isConversationEligibleModel(model) && model.conversationReady === undefined,
-    ) ?? false
-  );
+// #4848: no activated model is a setup step while nothing was checked and failed (a first start,
+// an update, a changed connection): a calm hint that names the next step and opens Settings >
+// Models. A catalog that proves a failure (every model failed its check, or none could be read)
+// keeps the alert. `lib/setup-condition.ts` decides it for Chat and the Workbench alike.
+function chatModelSetup(capabilities: readonly ModelCapability[] | undefined): SetupCondition {
+  return classifySetup({
+    modelBlocker: chatModelBlocker(capabilities),
+    modelReadiness: null,
+    catalog: catalogVerdicts(capabilities),
+  });
 }
 
-function NoModelAlert(): ReactNode {
+function NoModelAlert({
+  onOpenModelSettings,
+}: {
+  readonly onOpenModelSettings: (() => void) | undefined;
+}): ReactNode {
   const t = useTranslate();
   const { modelCatalogRead } = useChatSessionCatalog();
-  const awaitingActivation = modelsAwaitActivation(modelCatalogRead?.capabilities);
+  const step = modelSetupStep(chatModelSetup(modelCatalogRead?.capabilities));
+  useEffect(() => {
+    // Body-free: the closed step name only.
+    if (step !== null) reportClientDiagnostic(`[keiko] chat setup hint: ${step}`);
+  }, [step]);
+  if (step === null) {
+    return (
+      <div id={NO_MODEL_ALERT_ID} role="alert" className="gw-error cmp-no-model">
+        {t("chat.noModelAlert")}
+      </div>
+    );
+  }
   return (
-    <div id={NO_MODEL_ALERT_ID} role="alert" className="gw-error cmp-no-model">
-      {t(awaitingActivation ? "chat.noModelActivated" : "chat.noModelAlert")}
-    </div>
+    <SetupHint
+      id={NO_MODEL_ALERT_ID}
+      mark="model"
+      testId="chat-setup-hint"
+      flush
+      title={t(`chat.setupHint.${step}.title`)}
+      body={t(
+        step === "activate-model" ? "chat.noModelActivated" : "chat.setupHint.choose-model.body",
+      )}
+      actions={
+        onOpenModelSettings === undefined
+          ? []
+          : [
+              {
+                label: t(`chat.setupHint.action.${step}`),
+                onSelect: onOpenModelSettings,
+                primary: true,
+              },
+            ]
+      }
+    />
   );
 }
 
@@ -6049,6 +6093,7 @@ function ChatWindowStatusHeader({
   memoryDisclosure,
   noEligibleModels,
   loading,
+  onOpenModelSettings,
 }: {
   readonly activeChat: Chat | undefined;
   readonly replaceChat: (chat: Chat) => void;
@@ -6063,6 +6108,7 @@ function ChatWindowStatusHeader({
   readonly memoryDisclosure: MemoryDisclosureState;
   readonly noEligibleModels: boolean;
   readonly loading: boolean;
+  readonly onOpenModelSettings: (() => void) | undefined;
 }): ReactNode {
   return (
     <>
@@ -6085,7 +6131,7 @@ function ChatWindowStatusHeader({
       ) : null}
       {noEligibleModels ? (
         <div className="chatw-foot">
-          <NoModelAlert />
+          <NoModelAlert onOpenModelSettings={onOpenModelSettings} />
         </div>
       ) : null}
       {/* AC #3: loading status — polite live region, non-technical wording */}
@@ -6437,6 +6483,7 @@ export function ChatWindow({
   openEditorFile,
   previewWindows,
   onOpenRunResult,
+  onOpenModelSettings,
 }: ChatWindowProps): ReactNode {
   const locale = useLocale();
   const session = useChatSessionContext();
@@ -6612,59 +6659,61 @@ export function ChatWindow({
   const connectorWindows = useWorkspaceConnectorWindows(previewWindows?.add);
   return (
     <ConnectorWindowsProvider value={connectorWindows}>
-      <div
-        className={`chatw${effectiveCompact ? " chatw-compact" : ""}${effectiveMinimal ? " chatw-minimal" : ""}`}
-      >
-        <ChatWindowStatusHeader
-          activeChat={activeChat}
-          replaceChat={replaceChat}
-          memoryControl={memoryControl}
-          pendingGitChangeComparisons={linkedGitChangeComparisons}
-          latestMemory={latestMemory}
-          memoryBudgetTokens={memoryBudgetTokens}
-          setMemoryBudgetTokens={setMemoryBudgetTokens}
-          forgetMemoryAction={forgetMemoryAction}
-          memoryDisclosure={memoryDisclosure}
-          noEligibleModels={noEligibleModels}
-          loading={loading}
-        />
-        {/* uiux-fix F009 C078 — the log is a scrollable region with (often) no
+      <ModelSpeedReadingProvider modelKey={session.selectedModel}>
+        <div
+          className={`chatw${effectiveCompact ? " chatw-compact" : ""}${effectiveMinimal ? " chatw-minimal" : ""}`}
+        >
+          <ChatWindowStatusHeader
+            activeChat={activeChat}
+            replaceChat={replaceChat}
+            memoryControl={memoryControl}
+            pendingGitChangeComparisons={linkedGitChangeComparisons}
+            latestMemory={latestMemory}
+            memoryBudgetTokens={memoryBudgetTokens}
+            setMemoryBudgetTokens={setMemoryBudgetTokens}
+            forgetMemoryAction={forgetMemoryAction}
+            memoryDisclosure={memoryDisclosure}
+            noEligibleModels={noEligibleModels}
+            loading={loading}
+            onOpenModelSettings={onOpenModelSettings}
+          />
+          {/* uiux-fix F009 C078 — the log is a scrollable region with (often) no
           focusable children: tabIndex makes it keyboard-scrollable (axe
           scrollable-region-focusable); role="log" keeps the implicit polite
           live-region semantics the previous aria-live="polite" provided.
           C090 — onScroll tracks whether the reader is near the bottom. */}
-        <ChatWindowLog
-          regionRef={logRegionRef}
-          stickRef={stickRef}
-          onLogScroll={onLogScroll}
-          pendingQuestionScrollRef={pendingQuestionScrollRef}
-          focusedQuestionId={focusedQuestionId}
-          setFocusedQuestionId={setFocusedQuestionId}
-          visible={visible}
-          hasLiveStreamingAssistant={hasLiveStreamingAssistant}
-          activeChat={activeChat}
-          effectiveMinimal={effectiveMinimal}
-          showQuestionMap={showQuestionMap}
-          questionMapItems={questionMapItems}
-          scrollToQuestion={scrollToQuestion}
-          streamingAssistantMessage={streamingAssistantMessage}
-          onOpenRunResult={onOpenRunResult}
-          repositoryRoots={repositoryRoots}
-          openRepositoryReference={openRepositoryReference}
-          previewWindows={previewWindows}
-          windowId={windowId}
-          sending={sending}
-          sendStatus={sendStatus}
-          regeneratingMessageId={regeneratingMessageId}
-          cancelGrounded={cancelGrounded}
-          regenerateMessage={regenerateMessage}
-          cancelSend={cancelSend}
-          registerQuestionAnchor={registerQuestionAnchor}
-          lastSentDocuments={lastSentDocuments}
-          lastSentImages={lastSentImages}
-        />
+          <ChatWindowLog
+            regionRef={logRegionRef}
+            stickRef={stickRef}
+            onLogScroll={onLogScroll}
+            pendingQuestionScrollRef={pendingQuestionScrollRef}
+            focusedQuestionId={focusedQuestionId}
+            setFocusedQuestionId={setFocusedQuestionId}
+            visible={visible}
+            hasLiveStreamingAssistant={hasLiveStreamingAssistant}
+            activeChat={activeChat}
+            effectiveMinimal={effectiveMinimal}
+            showQuestionMap={showQuestionMap}
+            questionMapItems={questionMapItems}
+            scrollToQuestion={scrollToQuestion}
+            streamingAssistantMessage={streamingAssistantMessage}
+            onOpenRunResult={onOpenRunResult}
+            repositoryRoots={repositoryRoots}
+            openRepositoryReference={openRepositoryReference}
+            previewWindows={previewWindows}
+            windowId={windowId}
+            sending={sending}
+            sendStatus={sendStatus}
+            regeneratingMessageId={regeneratingMessageId}
+            cancelGrounded={cancelGrounded}
+            regenerateMessage={regenerateMessage}
+            cancelSend={cancelSend}
+            registerQuestionAnchor={registerQuestionAnchor}
+            lastSentDocuments={lastSentDocuments}
+            lastSentImages={lastSentImages}
+          />
 
-        {/* Issue #1560 — ONE composer render site across the empty→populated transition. The composer was
+          {/* Issue #1560 — ONE composer render site across the empty→populated transition. The composer was
           previously rendered in two separate conditional slots (one for visible.length === 0, one for
           > 0). Because those are distinct positions in the child list, React unmounted the empty-state
           ComposerCore and mounted a fresh one the instant the first message landed — resetting its local
@@ -6674,42 +6723,43 @@ export function ChatWindow({
           and its live dialogue session — across the empty→populated transition. The condition is the
           exact union of the two prior slots (a chat is open, or messages exist), and the placeholder
           keeps the empty+loading "Connecting…" wording, so the rendered surface is unchanged. */}
-        <MissingEvidenceActions
-          chat={activeChat}
-          answer={
-            session.latestGrounded ??
-            messages.findLast(
-              (message) => message.role === "assistant" && message.groundedAnswer !== undefined,
-            )?.groundedAnswer
-          }
-          onChatChanged={replaceChat}
-          setDraft={session.setDraft}
-          draft={draft}
-          focusComposer={() => composerInputRef.current?.focus()}
-        />
-        <ChatDraftStatus persistence={session.draftPersistence} />
-        <ChatSourceTransitionStatus transition={session.groundingScopeTransition} />
-        <ChatWindowComposerFooter
-          visible={visible}
-          activeChat={activeChat}
-          suspended={suspended}
-          effectiveCompact={effectiveCompact}
-          effectiveMinimal={effectiveMinimal}
-          effectiveControlsNarrow={effectiveControlsNarrow}
-          effectiveBarCompact={effectiveBarCompact}
-          ready={ready}
-          loading={loading}
-          onSubmit={submitComposer}
-          inputRef={composerInputRef}
-          error={displayedError}
-          clearError={session.clearError}
-          notice={notice}
-          clearNotice={session.clearNotice}
-          canonicalVoiceTurnRequiresRetry={canonicalVoiceTurnRequiresRetry === true}
-          retryPendingCanonicalVoiceTurn={retryPendingCanonicalVoiceTurn}
-          discardPendingCanonicalVoiceTurn={discardPendingCanonicalVoiceTurn}
-        />
-      </div>
+          <MissingEvidenceActions
+            chat={activeChat}
+            answer={
+              session.latestGrounded ??
+              messages.findLast(
+                (message) => message.role === "assistant" && message.groundedAnswer !== undefined,
+              )?.groundedAnswer
+            }
+            onChatChanged={replaceChat}
+            setDraft={session.setDraft}
+            draft={draft}
+            focusComposer={() => composerInputRef.current?.focus()}
+          />
+          <ChatDraftStatus persistence={session.draftPersistence} />
+          <ChatSourceTransitionStatus transition={session.groundingScopeTransition} />
+          <ChatWindowComposerFooter
+            visible={visible}
+            activeChat={activeChat}
+            suspended={suspended}
+            effectiveCompact={effectiveCompact}
+            effectiveMinimal={effectiveMinimal}
+            effectiveControlsNarrow={effectiveControlsNarrow}
+            effectiveBarCompact={effectiveBarCompact}
+            ready={ready}
+            loading={loading}
+            onSubmit={submitComposer}
+            inputRef={composerInputRef}
+            error={displayedError}
+            clearError={session.clearError}
+            notice={notice}
+            clearNotice={session.clearNotice}
+            canonicalVoiceTurnRequiresRetry={canonicalVoiceTurnRequiresRetry === true}
+            retryPendingCanonicalVoiceTurn={retryPendingCanonicalVoiceTurn}
+            discardPendingCanonicalVoiceTurn={discardPendingCanonicalVoiceTurn}
+          />
+        </div>
+      </ModelSpeedReadingProvider>
     </ConnectorWindowsProvider>
   );
 }

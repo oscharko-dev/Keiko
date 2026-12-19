@@ -711,7 +711,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.setup.missingRepository":
     "The repository path is not inside a local Git repository. Enter the path of an existing checkout.",
   "codingWorkbench.setup.unsafePath":
-    "The repository path is outside the folders this installation may bind. Choose a folder inside an allowed workspace root.",
+    "Keiko cannot work in this folder: it lies outside the allowed folders or holds Keiko's own program or data. Choose another folder.",
   "codingWorkbench.setup.lockContention":
     "Another action currently holds this task workspace. Wait a moment, then try again.",
   "codingWorkbench.setup.provisioningFailed":
@@ -1002,6 +1002,20 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.source.unavailableReason.conversation-request-failed":
     "Keiko could not reach the gateway to activate {model}.",
   "codingWorkbench.modelActivation.action": "Activate {model}",
+  "codingWorkbench.setupHint.choose-model.title": "Set up a model to get started",
+  "codingWorkbench.setupHint.choose-model.body":
+    "Keiko needs a model from your gateway before it can work on code. Add one in Settings > Models.",
+  "codingWorkbench.setupHint.activate-model.title": "Activate a model to get started",
+  "codingWorkbench.setupHint.activate-model.body":
+    "Your models are set up. Activate one in Settings > Models, then Keiko can start.",
+  "codingWorkbench.setupHint.choose-repository.title": "Choose where Keiko works",
+  "codingWorkbench.setupHint.choose-repository.body":
+    "Pick the repository or folder Keiko should work in.",
+  "codingWorkbench.setupHint.action.choose-model": "Set up a model",
+  "codingWorkbench.setupHint.action.activate-model": "Activate a model",
+  "codingWorkbench.setupHint.action.choose-repository": "Choose a repository",
+  "codingWorkbench.composer.model.setup.choose-model": "Choose a model",
+  "codingWorkbench.composer.model.setup.activate-model": "Activate a model",
   "codingWorkbench.modelActivation.settings": "Details in Settings > Models",
   "codingWorkbench.toolCheck.action": "Check tool calling",
   "codingWorkbench.modelSource.gateway": "Keiko Gateway",

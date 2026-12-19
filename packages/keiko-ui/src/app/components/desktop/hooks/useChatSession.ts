@@ -1,6 +1,7 @@
 "use client";
 
 import { notifyCompletedChatMemoryChanges } from "@/lib/memory-vault-view-changes";
+import { isMemoryInterfaceOffered } from "../windows/interfaceOffer";
 import type { LiveCodingSessionMemoryHold } from "@/lib/live-coding-session";
 import {
   applyChatReadConsent,
@@ -3899,7 +3900,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       project: { readonly path: string },
       surface?: ConversationMemoryCaptureSurfaceWire,
     ): ConversationMemoryRequestWire => ({
-      enabled: memoryEnabled,
+      // While the interface hides MemoriaViva (#4846) no turn asks for memory: a person could
+      // neither see it working nor switch it off.
+      enabled: memoryEnabled && isMemoryInterfaceOffered(),
       budgetTokens: memoryBudgetTokens,
       mode: memoryMode,
       ...(surface === undefined ? {} : { surface }),

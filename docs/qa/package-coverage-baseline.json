@@ -138,7 +138,7 @@
       }
     },
     "keiko-local-knowledge": {
-      "files": 157,
+      "files": 161,
       "uncoveredFiles": 0,
       "uncoveredLines": 692,
       "totalLines": 13095,
@@ -162,7 +162,7 @@
       }
     },
     "keiko-memory-capture": {
-      "files": 23,
+      "files": 22,
       "uncoveredFiles": 0,
       "uncoveredLines": 27,
       "totalLines": 1549,
@@ -198,7 +198,7 @@
       }
     },
     "keiko-memory-retrieval": {
-      "files": 17,
+      "files": 16,
       "uncoveredFiles": 0,
       "uncoveredLines": 10,
       "totalLines": 569,
@@ -270,7 +270,7 @@
       }
     },
     "keiko-security": {
-      "files": 61,
+      "files": 62,
       "uncoveredFiles": 2,
       "uncoveredLines": 260,
       "totalLines": 4923,
@@ -282,7 +282,7 @@
       }
     },
     "keiko-server": {
-      "files": 1321,
+      "files": 1327,
       "uncoveredFiles": 1,
       "uncoveredLines": 6338,
       "totalLines": 113259,
@@ -318,7 +318,7 @@
       }
     },
     "keiko-ui": {
-      "files": 878,
+      "files": 890,
       "uncoveredFiles": 4,
       "uncoveredLines": 2939,
       "totalLines": 58777,

@@ -963,6 +963,20 @@ export async function deactivateChatModel(modelId: string): Promise<ChatModelDea
   });
 }
 
+/** The coding model the person chose last, kept by the server for every browser (#4849). */
+export async function fetchCodingModelChoice(): Promise<string | null> {
+  const body = await fetchJson<{ readonly modelId: unknown }>("/api/coding-workbench/model-choice");
+  return typeof body.modelId === "string" ? body.modelId : null;
+}
+
+/** Saves a person's explicit pick of a coding model on the server (#4849). */
+export async function saveCodingModelChoice(modelId: string): Promise<void> {
+  await fetchJson<{ readonly modelId: string }>("/api/coding-workbench/model-choice", {
+    method: "PUT",
+    body: JSON.stringify({ modelId }),
+  });
+}
+
 export type VerifiedGatewayCapabilityFields = Partial<
   Pick<
     ModelCapability,

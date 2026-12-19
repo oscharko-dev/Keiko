@@ -1014,7 +1014,9 @@ async function expectJiraPodSection(page: Page, healthy: boolean, width: number)
     const empty = section.getByText("No Jira Pods yet.", { exact: true });
     await expect(empty).toBeVisible();
     await expect
-      .poll(() => empty.evaluate((element) => Math.round(element.getBoundingClientRect().height)))
+      // The layout height: on a narrow viewport the workspace scene zooms out (#4756), which scales
+      // the painted box but not the row's own layout.
+      .poll(() => empty.evaluate((element) => (element as HTMLElement).offsetHeight))
       .toBe(54);
     expect(
       await toolbar.evaluate((element) => {

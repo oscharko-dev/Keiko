@@ -14,11 +14,14 @@ The committed performance evidence documents live in `docs/release/`:
 
 ## When evidence must be regenerated
 
-Never on a pull request (ADR-0139 D10, amended by #4808). Committed evidence is judged after
+Never on an ordinary pull request (ADR-0139 D10, amended by #4808). Committed evidence is judged after
 integration: `prepack` runs the integrity and toolchain checks for every target
 (`check:perf-evidence:editor`, `check:perf-evidence:workspace`,
 `check:perf-evidence:coding-runtime`, `check:tool-catalog-performance`) when the release tarball is
-staged and blocks the release on drift, and `nightly-perf-evidence` reports drift first. The integrity check validates
+staged and blocks the release on drift, and `nightly-perf-evidence` reports drift first. The
+release-cut pull request (the one that changes the root package version) runs the same checks and
+fails on them before the tag; any other pull request gets a warning annotation only
+(`scripts/check-release-pr-evidence.mjs`, ADR-0139 amendment 2026-12-18). The integrity check validates
 canonical structure, budgets, stamps, the pinned-baseline anchor, and the measurement-toolchain
 digest, and deliberately does **not** require the recorded source tree, lockfile, or working tree to
 match HEAD. Per-PR performance protection comes from the deterministic bundle gates
@@ -473,6 +476,26 @@ request as the new evidence:
    `npm run check:perf-evidence:coding-runtime -- --enforce-source-freshness`, in one quiet window.
 3. Compare every new ceiling with the old one in the table below. A ceiling that rose is explained
    (environment, not code) or the change under review is profiled before the move is accepted.
+
+**A ceiling that only the host moved (owner decision, 2026-12-18, #4852).** When a ceiling fails
+while the code is not slower, a paired baseline settles the change without a separate owner
+decision; it falls under the owner's standing release mandate. The baseline must hold all of this:
+
+1. The previous release and the head under review are measured alternately, at least three times
+   each, on the same host, in the same session, with the same measuring functions.
+2. The host is quiet before and during the runs: no model loaded, no virtual machine or container
+   doing work, no benchmark queue.
+3. At least one run of the previous release itself exceeds the old ceiling.
+4. The head's median is within 2 % of the previous release's, and the mean of the head's p95 values
+   is not above the mean of the previous release's p95 values. Equal medians alone do not settle it:
+   a worse tail is a regression.
+
+The new ceiling is the highest p95 of all paired runs, rounded up to the next 100 ms, and never above
+the fresh calibration ceiling. After the shrink-only `--recalibrate`, only that metric's value in
+`maximumP95Ms` of `scripts/coding-runtime-performance-budget.json` changes; the judge reads that file.
+The pull request records the old and new ceilings, the measured p95, both paired series and the host
+state in a dated entry below, like the other entries. Every other ceiling stays unchanged, and a head
+that fails these conditions is a regression to profile, never a ceiling to move.
 
 **Reference re-established, 2026-10-07 (owner decision, PR #3876).** The functional test support
 (`productionOpenCodeBackend.functional/_support.ts`, a ruler input) moved to the replacement edit

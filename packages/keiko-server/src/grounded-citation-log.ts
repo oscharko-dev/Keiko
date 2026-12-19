@@ -32,7 +32,11 @@ import {
 } from "./grounded-faithfulness.js";
 import { isNoEvidenceAnswerText } from "@oscharko-dev/keiko-contracts/runtime/no-evidence-answer";
 import { getServerLogger } from "./observability/index.js";
+import type { ConversationGroundedAnswer } from "@oscharko-dev/keiko-local-knowledge";
 import { hasCitationRepairProse } from "./grounded-citation-repair.js";
+
+// The runner's closed vocabulary, so the logged outcome cannot drift from the one it reports.
+type FollowUpSearchOutcome = NonNullable<ConversationGroundedAnswer["followUpSearch"]>["outcome"];
 
 export type CitationReconciliationOutcome =
   "cited" | "cited-with-dangling" | "dangling-only" | "uncited" | "refusal" | "assessment-only";
@@ -96,6 +100,25 @@ const SEARCH_CITATIONS_RECONCILED_OPERATION = defineActivityLogOperation({
     scopeIdentitySha256: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
     queryIdentitySha256: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
     followUpPass: { type: "integer", dataClass: "count", required: false },
+    followUpSearchCount: { type: "integer", dataClass: "count", required: false },
+    // Coverage-weighted keyword ranking of a Knowledge Pod answer (#4798): keyword candidates,
+    // and how many of them covered only part of the question. Counts only, never the terms.
+    lexicalCandidateCount: { type: "integer", dataClass: "count", required: false },
+    lexicalPartialCoverageCount: { type: "integer", dataClass: "count", required: false },
+    followUpSearchAddedReferenceCount: { type: "integer", dataClass: "count", required: false },
+    followUpSearchOutcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "not-used",
+        "answered-after-search",
+        "stopped-no-new-evidence",
+        "search-failed",
+        "search-rejected",
+        "unanswered",
+      ],
+    },
     insufficiencyDeclaredCount: { type: "integer", dataClass: "count", required: false },
     declaredInScopeCount: { type: "integer", dataClass: "count", required: false },
     declaredUnreadInScopeCount: { type: "integer", dataClass: "count", required: false },
@@ -135,6 +158,12 @@ export interface CitationReconciliationMetadata {
   readonly scopeIdentitySha256?: string | undefined;
   readonly queryIdentitySha256?: string | undefined;
   readonly followUpPass?: 0 | 1 | undefined;
+  /** Prompt-only follow-up searches of a Knowledge Pod answer (#4799); absent when not offered. */
+  readonly followUpSearchCount?: number | undefined;
+  readonly followUpSearchAddedReferenceCount?: number | undefined;
+  readonly followUpSearchOutcome?: FollowUpSearchOutcome | undefined;
+  readonly lexicalCandidateCount?: number | undefined;
+  readonly lexicalPartialCoverageCount?: number | undefined;
   readonly insufficiencyDeclaredCount?: number | undefined;
   readonly declaredInScopeCount?: number | undefined;
   readonly declaredUnreadInScopeCount?: number | undefined;
@@ -153,42 +182,34 @@ export function citationRepairLineCounts(
   return { repairLineCountBefore: count(original), repairLineCountAfter: count(proposed) };
 }
 
-function definedCitationMetadata(
-  metadata: CitationReconciliationMetadata,
-): Partial<ActivityLogFields<typeof SEARCH_CITATIONS_RECONCILED_OPERATION>> {
-  return {
-    ...(metadata.citationRepairDisposition === undefined
-      ? {}
-      : { citationRepairDisposition: metadata.citationRepairDisposition }),
-    ...(metadata.answerKind === undefined ? {} : { answerKind: metadata.answerKind }),
-    ...(metadata.citationBehaviour === undefined
-      ? {}
-      : { citationBehaviour: metadata.citationBehaviour }),
-    ...(metadata.scopeIdentitySha256 === undefined
-      ? {}
-      : { scopeIdentitySha256: metadata.scopeIdentitySha256 }),
-    ...(metadata.queryIdentitySha256 === undefined
-      ? {}
-      : { queryIdentitySha256: metadata.queryIdentitySha256 }),
-    ...citationCountMetadata(metadata),
-  };
-}
+const DEFINED_CITATION_METADATA_KEYS = [
+  "citationRepairDisposition",
+  "answerKind",
+  "citationBehaviour",
+  "scopeIdentitySha256",
+  "queryIdentitySha256",
+  "followUpSearchOutcome",
+] as const satisfies readonly (keyof CitationReconciliationMetadata)[];
 
 const CITATION_COUNT_KEYS = [
   "repairLineCountBefore",
   "repairLineCountAfter",
   "followUpPass",
+  "followUpSearchCount",
+  "followUpSearchAddedReferenceCount",
+  "lexicalCandidateCount",
+  "lexicalPartialCoverageCount",
   "insufficiencyDeclaredCount",
   "declaredInScopeCount",
   "declaredUnreadInScopeCount",
   "declaredNotInScopeCount",
 ] as const satisfies readonly (keyof CitationReconciliationMetadata)[];
 
-function citationCountMetadata(
+function definedCitationMetadata(
   metadata: CitationReconciliationMetadata,
 ): Partial<ActivityLogFields<typeof SEARCH_CITATIONS_RECONCILED_OPERATION>> {
   return Object.fromEntries(
-    CITATION_COUNT_KEYS.flatMap((key) =>
+    [...DEFINED_CITATION_METADATA_KEYS, ...CITATION_COUNT_KEYS].flatMap((key) =>
       metadata[key] === undefined ? [] : [[key, metadata[key]]],
     ),
   );

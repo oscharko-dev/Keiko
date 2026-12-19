@@ -54,7 +54,9 @@ import type {
   OutboundHttpEgressConfig,
   ProviderEndpointStyle,
   RealtimeAuthMode,
+  RerankApiDialect,
   RerankerConfig,
+  RetrievalModelsConfig,
   ToolCallingVerification,
   VoicePersona,
   VoicePersonaVoice,
@@ -2077,6 +2079,7 @@ function parseRerankerConfig(
   }
   const config: RerankerConfig = {
     modelId: rerankerModelId(block, env),
+    ...rerankerApi(block, env),
     baseUrl: rerankerBaseUrl(block, env, egress),
     apiKey,
     apiKeyHeaderName: rerankerHeaderName(block, env),
@@ -2085,6 +2088,24 @@ function parseRerankerConfig(
     ...(egress !== undefined ? { egress } : {}),
   };
   return config;
+}
+
+// The central embedding model must name a configured provider; a dangling id would silently fall
+// back to another model and re-point every pod, so it fails the configuration instead (#4821).
+function parseRetrievalModelsConfig(
+  raw: Record<string, unknown>,
+  providers: readonly ModelProviderConfig[],
+): { readonly retrieval?: RetrievalModelsConfig } {
+  if (raw.retrieval === undefined) return {};
+  if (!isRecord(raw.retrieval)) throw new ConfigInvalidError("retrieval must be an object");
+  const embeddingModelId = requireNonEmptyString(
+    raw.retrieval.embeddingModelId,
+    "retrieval.embeddingModelId",
+  );
+  if (!providers.some((provider) => provider.modelId === embeddingModelId)) {
+    throw new ConfigInvalidError("retrieval.embeddingModelId must name a configured provider");
+  }
+  return { retrieval: { embeddingModelId } };
 }
 
 function providerOriginMarks(
@@ -2107,6 +2128,13 @@ function providerCredentialOrigin(
       "gateway-connection",
     ]),
   };
+}
+
+function rerankerApi(block: Record<string, unknown>, env: EnvSource): Pick<RerankerConfig, "api"> {
+  const envValue = env.KEIKO_RERANKER_API;
+  const value = envValue !== undefined && envValue.length > 0 ? envValue : block.api;
+  if (value === undefined) return {};
+  return { api: requireEnum<RerankApiDialect>(value, "reranker.api", ["cohere", "tei"]) };
 }
 
 function rerankerCredentialOrigin(value: unknown): Pick<RerankerConfig, "credentialOrigin"> {
@@ -2439,6 +2467,7 @@ function buildGatewayConfig(
     ...(capabilities.length === 0 ? {} : { capabilities }),
     ...(grounding !== undefined ? { grounding } : {}),
     ...(reranker !== undefined ? { reranker } : {}),
+    ...parseRetrievalModelsConfig(raw, providers),
     ...(egress !== undefined ? { egress } : {}),
     ...(figma !== undefined ? { figma } : {}),
     ...(branding !== undefined ? { branding } : {}),

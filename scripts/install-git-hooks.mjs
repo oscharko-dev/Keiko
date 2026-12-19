@@ -2,7 +2,7 @@
 // Points this checkout's Git hooks at the repository-owned `.githooks` directory (ADR-0131
 // amendment 2026-11-21). The full SonarCloud analysis runs only after integration, so the
 // pre-push hook runs the local SonarJS scan of the changed files before a branch leaves the
-// machine. Run once per checkout: `node scripts/install-git-hooks.mjs`.
+// machine. Optional (amendment 2026-12-19): `node scripts/install-git-hooks.mjs`.
 
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";

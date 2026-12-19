@@ -238,7 +238,7 @@ import {
   type ServerDiagnosticSummary,
 } from "./diagnostics-log.js";
 import { evidenceRetentionObserver } from "./evidence-retention-log.js";
-import { newCorrelationId, UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import { correlationIdOrUnknown, newCorrelationId, UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { activityAwareWorkspaceLifecycle } from "./workspace-activity-purge.js";
 import { installWorkspaceWriteGuards } from "./workspace-write-guard.js";
 import {
@@ -281,7 +281,9 @@ import {
   recordWorkspaceRootDenied,
 } from "./workspace-root-denial-log.js";
 import { pathDenialCause, pathDenialReason } from "./files-deny.js";
-import { insideProgramFolder } from "./launch-directory.js";
+import { holdsKeikoDataFolder, insideProgramFolder } from "./launch-directory.js";
+import { containsPath } from "@oscharko-dev/keiko-git";
+import { announceKeikoDataFolders } from "./keiko-data-folders.js";
 import type { CodexSubscriptionProfileCoordinator } from "./coding-codex-subscription.js";
 import {
   assertUiDbOutsideProject,
@@ -2706,6 +2708,8 @@ const ENV_GROUNDING_OVERRIDES: Partial<GroundingLimits> = ((): Partial<Grounding
   if (hybridMaxCandidates !== undefined) partial.hybridMaxCandidates = hybridMaxCandidates;
   const hybridMaxExcerptBytes = parseEnvPositiveInt(env.KEIKO_GROUNDING_HYBRID_MAX_EXCERPT_BYTES);
   if (hybridMaxExcerptBytes !== undefined) partial.hybridMaxExcerptBytes = hybridMaxExcerptBytes;
+  const maxRerankCandidates = parseEnvPositiveInt(env.KEIKO_GROUNDING_MAX_RERANK_CANDIDATES);
+  if (maxRerankCandidates !== undefined) partial.maxRerankCandidates = maxRerankCandidates;
   return partial;
 })();
 
@@ -3903,6 +3907,17 @@ function seedInitialProject(
     return undefined;
   }
   assertUiDbOutsideProject(uiDbPath, normalizedPath);
+  // A launch folder that holds Keiko's own data (the npm folder, a source checkout, a start from the
+  // home folder, a project started with `keiko start`) is never made the default project by itself:
+  // Keiko starts without one and the person chooses where to work (#4847). The person may still
+  // choose that folder; only its `.keiko` stays refused.
+  if (holdsKeikoDataFolder(normalizedPath) || containsPath(normalizedPath, uiDbPath)) {
+    recordWorkspaceRootDenied(
+      { reason: "keiko-data-folder", failureKind: "DENIED", errorKind: "authority-denied" },
+      { correlationId },
+    );
+    return undefined;
+  }
   // A launch directory the read surface refuses (Keiko's own tool-state area) is no project: every
   // Git and Files read of it is denied, so offering it only starts the person on a refused folder.
   // It is the very predicate the Files and Git routes apply to a requested root (#4371). The
@@ -5108,6 +5123,10 @@ function runtimePathFields(options: BuildHandlerDepsOptions): {
     options.env,
     options.activityLog ?? processServerLogSink(),
   );
+  // Keiko's own data folders are never a workspace (#4847): the composition names the runtime state
+  // directory it actually uses, so a configured one is refused like the default. The UI database's
+  // folder is judged by `uiDbProjectOverlap` wherever a project is registered or seeded.
+  announceKeikoDataFolders([resolveRuntimeStateDir(options.env)]);
   return { resolvedUiDbPath, runtimeConfigPath: localGatewayConfigPath(resolvedUiDbPath) };
 }
 
@@ -6789,6 +6808,19 @@ function createUiCodingRuntimeProjectMemory(
     vault: memoryVault,
     evidenceStore: args.evidenceStore,
     redactString: args.redactString,
+    wordBackground: () => args.bundle.uiStore.messageWordCounts(),
+    reportWordBackgroundFailure: (error, runId) => {
+      emitServerDiagnostic(
+        args.options.diagnostics,
+        serverDiagnosticFromError({
+          correlationId: correlationIdOrUnknown(runId),
+          operation: "coding-runtime.memory-recall",
+          source: "server.deps.codingMemoryWordBackground",
+          error,
+          redact: () => "The message word counts could not be read; recall used no word evidence.",
+        }),
+      );
+    },
     isEnabled: () =>
       memoryEffectivelyEnabled({
         memoryOperatorSwitch: args.memoryOperatorSwitch,

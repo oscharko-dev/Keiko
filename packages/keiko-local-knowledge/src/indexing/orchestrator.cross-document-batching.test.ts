@@ -1,0 +1,493 @@
+// Cross-document embedding batches (#4780): many short documents share one embedding call, order
+// and per-document outcomes stay as before, and a document that cannot be embedded fails alone.
+
+import { describe, expect, it } from "vitest";
+
+import type { KnowledgeCapsuleId, KnowledgeSourceId } from "@oscharko-dev/keiko-contracts";
+import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
+import type {
+  OpenAIEmbeddingAdapter,
+  OpenAIEmbeddingBatchOutcome,
+  OpenAIEmbeddingOutcome,
+} from "@oscharko-dev/keiko-model-gateway";
+
+import { createCapsule } from "../capsule-lifecycle.js";
+import { DEFAULT_EMBEDDING, freshStore, sampleCapsuleInput } from "../_support.js";
+import { folderScope, memoryFs } from "../discovery/test-support.js";
+import { documentIdFor } from "../discovery/types.js";
+import type { KnowledgeLogEvent, KnowledgeLogSink } from "../knowledge-log.js";
+import { createDefaultParserRegistry } from "../parsers/index.js";
+import { addSourceToCapsule } from "../source-lifecycle.js";
+import { deterministicVector } from "./_support.js";
+import { selectJobById } from "./job-persist.js";
+import { EMBEDDING_GATEWAY_UNAVAILABLE_CODE, runIndexingJob } from "./orchestrator.js";
+import type { IndexingEvent, IndexingOptions } from "./types.js";
+import { countVectorsForCapsule, countVectorsForDocument } from "./vector-persist.js";
+
+const ROOT = "/srv/cross-document";
+const CAPSULE_ID = "cap-cross" as KnowledgeCapsuleId;
+const SOURCE_ID = "src-cross" as KnowledgeSourceId;
+
+function idOf(relativePath: string): string {
+  return documentIdFor({ capsuleId: CAPSULE_ID, sourceId: SOURCE_ID, relativePath });
+}
+const POISON = "POISONED-INPUT";
+
+interface Recorded {
+  readonly adapter: OpenAIEmbeddingAdapter;
+  /** Input counts of every embedding call, probes excluded. */
+  readonly calls: number[];
+}
+
+function isProbe(input: string): boolean {
+  return input === "ping" || input.startsWith("Keiko embedding space probe:");
+}
+
+function vectorFor(input: string): { readonly vector: Float32Array; readonly modelId: string } {
+  return {
+    vector: deterministicVector(input, DEFAULT_EMBEDDING.vectorDimensions),
+    modelId: DEFAULT_EMBEDDING.modelId,
+  };
+}
+
+// `failBatch` decides how a call that carries the given inputs fails; undefined answers it.
+function recordingAdapter(
+  failBatch: (inputs: readonly string[]) => OpenAIEmbeddingBatchOutcome | undefined = () =>
+    undefined,
+): Recorded {
+  const calls: number[] = [];
+  const adapter: OpenAIEmbeddingAdapter = {
+    endpoint: "https://example.test/v1",
+    apiKey: ["sk-", "test"].join(""),
+    request: (req): Promise<OpenAIEmbeddingOutcome> => {
+      if (!isProbe(req.input)) calls.push(1);
+      const failed = isProbe(req.input) ? undefined : failBatch([req.input]);
+      if (failed !== undefined && !failed.ok) return Promise.resolve(failed);
+      return Promise.resolve({ ok: true, value: vectorFor(req.input) });
+    },
+    requestBatch: (req): Promise<OpenAIEmbeddingBatchOutcome> => {
+      if (!req.inputs.every(isProbe)) calls.push(req.inputs.length);
+      const failed = req.inputs.every(isProbe) ? undefined : failBatch(req.inputs);
+      if (failed !== undefined) return Promise.resolve(failed);
+      return Promise.resolve({ ok: true, value: req.inputs.map(vectorFor) });
+    },
+  };
+  return { adapter, calls };
+}
+
+interface Run {
+  readonly events: readonly IndexingEvent[];
+  readonly logs: readonly KnowledgeLogEvent[];
+  readonly vectorCount: number;
+  readonly vectorsOf: (relativePath: string) => number;
+  readonly failedInJobRow: number;
+}
+
+interface RunShape {
+  /** Files indexed by a complete earlier run of the same pod. */
+  readonly previous?: Readonly<Record<string, string>>;
+  /** Closes the iterator right after the first event this returns true for. */
+  readonly closeAfter?: (event: IndexingEvent) => boolean;
+}
+
+async function collect(
+  stream: ReturnType<typeof runIndexingJob>,
+  closeAfter: (event: IndexingEvent) => boolean = () => false,
+): Promise<readonly IndexingEvent[]> {
+  const events: IndexingEvent[] = [];
+  for await (const event of stream) {
+    events.push(event);
+    if (closeAfter(event)) break;
+  }
+  return events;
+}
+
+async function indexFiles(
+  files: Readonly<Record<string, string>>,
+  adapter: OpenAIEmbeddingAdapter,
+  overrides: Partial<IndexingOptions> = {},
+  shape: RunShape = {},
+): Promise<Run> {
+  const { store, cleanup } = freshStore();
+  const capsuleId = CAPSULE_ID;
+  createCapsule(
+    store,
+    sampleCapsuleInput({
+      id: capsuleId,
+      embeddingModelIdentity: DEFAULT_EMBEDDING,
+      modelUsePolicy: standardPodModelUsePolicy(),
+    }),
+  );
+  addSourceToCapsule(store, capsuleId, {
+    id: SOURCE_ID,
+    displayName: "cross",
+    tags: [],
+    scope: folderScope(ROOT, { recursive: true }),
+  });
+  const logs: KnowledgeLogEvent[] = [];
+  const logSink: KnowledgeLogSink = { write: (event) => logs.push(event) };
+  const jobFor = (contents: Readonly<Record<string, string>>): ReturnType<typeof runIndexingJob> =>
+    runIndexingJob({
+      capsuleId,
+      parserRegistry: createDefaultParserRegistry(),
+      workspaceFs: memoryFs(
+        ROOT,
+        Object.entries(contents).map(([relativePath, content]) => ({ relativePath, content })),
+      ),
+      embeddingAdapter: adapter,
+      store,
+      logSink,
+      embedRetry: { maxRetries: 0, baseDelayMs: 0, sleep: () => Promise.resolve() },
+      ...overrides,
+    });
+  try {
+    if (shape.previous !== undefined) await collect(jobFor(shape.previous));
+    const events = await collect(jobFor(files), shape.closeAfter);
+    const db = store._internal.db;
+    const vectorsByPath = new Map(
+      Object.keys(files).map((relativePath) => [
+        relativePath,
+        countVectorsForDocument(
+          db,
+          capsuleId,
+          documentIdFor({ capsuleId, sourceId: SOURCE_ID, relativePath }),
+        ),
+      ]),
+    );
+    const jobId = events.find((event) => event.kind === "job-started")?.jobId;
+    const jobRow = jobId === undefined ? undefined : selectJobById(db, jobId);
+    return {
+      failedInJobRow: jobRow?.failed_documents ?? -1,
+      events,
+      logs,
+      vectorCount: countVectorsForCapsule(db, capsuleId),
+      vectorsOf: (relativePath) => vectorsByPath.get(relativePath) ?? 0,
+    };
+  } finally {
+    cleanup();
+  }
+}
+
+function shortFiles(count: number): Record<string, string> {
+  const files: Record<string, string> = {};
+  for (let i = 0; i < count; i += 1) {
+    files[`doc-${String(i).padStart(3, "0")}.txt`] = `Short abstract number ${String(i)}.`;
+  }
+  return files;
+}
+
+function embeddedIds(events: readonly IndexingEvent[]): readonly string[] {
+  return events.flatMap((event) => (event.kind === "document-embedded" ? [event.documentId] : []));
+}
+
+function startedLines(logs: readonly KnowledgeLogEvent[]): readonly KnowledgeLogEvent[] {
+  return logs.filter((event) => event.op === "indexing.document.embedding-started");
+}
+
+describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
+  it("embeds many short documents in shared calls and keeps their order", async () => {
+    const files = shortFiles(10);
+    const recorded = recordingAdapter();
+    const run = await indexFiles(files, recorded.adapter, { batchSize: 4 });
+
+    // 10 one-chunk documents at a batch of 4: calls of 4, 4 and 2, never one per document.
+    expect(recorded.calls).toEqual([4, 4, 2]);
+    expect(run.vectorCount).toBe(10);
+    expect(embeddedIds(run.events)).toEqual(Object.keys(files).sort().map(idOf));
+    const flushed = startedLines(run.logs);
+    expect(flushed).toHaveLength(10);
+    expect(flushed[0]?.extra).toMatchObject({
+      chunkCount: 1,
+      flushDocumentCount: 4,
+      flushChunkCount: 4,
+      isolationRetry: false,
+    });
+    expect(JSON.stringify(run.logs)).not.toContain("Short abstract");
+  });
+
+  it("never puts more than the batch size into one call", async () => {
+    const recorded = recordingAdapter();
+    await indexFiles(shortFiles(7), recorded.adapter, { batchSize: 3 });
+    expect(Math.max(...recorded.calls)).toBeLessThanOrEqual(3);
+    expect(recorded.calls.reduce((sum, size) => sum + size, 0)).toBe(7);
+  });
+
+  it("embeds a document larger than the batch on its own, as before", async () => {
+    const recorded = recordingAdapter();
+    const long = "Paragraph with several words in it.\n\n".repeat(400);
+    const run = await indexFiles(
+      { "a-long.txt": long, "b-short.txt": "One line." },
+      recorded.adapter,
+      {
+        batchSize: 4,
+      },
+    );
+    const longLine = startedLines(run.logs)[0];
+    expect(longLine?.extra?.flushDocumentCount).toBeUndefined();
+    expect(run.vectorsOf("a-long.txt")).toBeGreaterThan(4);
+    expect(run.vectorsOf("b-short.txt")).toBe(1);
+  });
+
+  it("fails only the document whose input is refused and stores the others", async () => {
+    const files = { ...shortFiles(3), "doc-poison.txt": `${POISON} abstract.` };
+    // A deterministic refusal of every call that carries the poisoned input.
+    const recorded = recordingAdapter((inputs) =>
+      inputs.some((input) => input.includes(POISON))
+        ? { ok: false, kind: "invalid-response" }
+        : undefined,
+    );
+    const run = await indexFiles(files, recorded.adapter, { batchSize: 8 });
+
+    const failed = run.events.filter((event) => event.kind === "document-failed");
+    expect(failed).toHaveLength(1);
+    expect(run.vectorsOf("doc-poison.txt")).toBe(0);
+    for (const path of Object.keys(shortFiles(3))) expect(run.vectorsOf(path)).toBe(1);
+    // One shared call failed; each of its four documents was then embedded alone.
+    expect(recorded.calls).toEqual([4, 1, 1, 1, 1]);
+    const retried = startedLines(run.logs).filter((line) => line.extra?.isolationRetry === true);
+    expect(retried).toHaveLength(4);
+  });
+
+  it("stops retrying documents alone once one retry proves the embedding identity wrong", async () => {
+    const calls: number[] = [];
+    // The shared call is refused deterministically; every single-input call then answers in a
+    // different vector space, which no further retry of this run can repair.
+    const drifted = DEFAULT_EMBEDDING.vectorDimensions + 1;
+    const adapter: OpenAIEmbeddingAdapter = {
+      ...recordingAdapter().adapter,
+      request: (req): Promise<OpenAIEmbeddingOutcome> => {
+        if (isProbe(req.input)) return Promise.resolve({ ok: true, value: vectorFor(req.input) });
+        calls.push(1);
+        const vector = deterministicVector(req.input, drifted);
+        return Promise.resolve({ ok: true, value: { vector, modelId: DEFAULT_EMBEDDING.modelId } });
+      },
+      requestBatch: (req): Promise<OpenAIEmbeddingBatchOutcome> => {
+        if (req.inputs.every(isProbe)) {
+          return Promise.resolve({ ok: true, value: req.inputs.map(vectorFor) });
+        }
+        calls.push(req.inputs.length);
+        if (req.inputs.length > 1) return Promise.resolve({ ok: false, kind: "invalid-response" });
+        const value = req.inputs.map((input) => ({
+          vector: deterministicVector(input, drifted),
+          modelId: DEFAULT_EMBEDDING.modelId,
+        }));
+        return Promise.resolve({ ok: true, value });
+      },
+    };
+    const run = await indexFiles(shortFiles(4), adapter, { batchSize: 8 });
+    expect(calls).toEqual([4, 1]);
+    expect(run.vectorCount).toBe(0);
+    const retried = startedLines(run.logs).filter((line) => line.extra?.isolationRetry === true);
+    expect(retried).toHaveLength(1);
+  });
+
+  it("starts no later flush group once an earlier group failed on the embedding identity", async () => {
+    const calls: string[] = [];
+    const drifted = DEFAULT_EMBEDDING.vectorDimensions + 1;
+    const answer = (input: string): { readonly vector: Float32Array; readonly modelId: string } =>
+      input.includes("DRIFT")
+        ? { vector: deterministicVector(input, drifted), modelId: DEFAULT_EMBEDDING.modelId }
+        : vectorFor(input);
+    const adapter: OpenAIEmbeddingAdapter = {
+      ...recordingAdapter().adapter,
+      request: (req): Promise<OpenAIEmbeddingOutcome> => {
+        if (!isProbe(req.input)) calls.push(req.input.includes("DRIFT") ? "drift" : "other");
+        return Promise.resolve({ ok: true, value: answer(req.input) });
+      },
+      requestBatch: (req): Promise<OpenAIEmbeddingBatchOutcome> => {
+        if (!req.inputs.every(isProbe)) {
+          calls.push(req.inputs.some((input) => input.includes("DRIFT")) ? "drift" : "other");
+        }
+        return Promise.resolve({ ok: true, value: req.inputs.map(answer) });
+      },
+    };
+    const long = "Paragraph with several words in it.\n\n".repeat(400);
+    // A one-chunk document and a document larger than one batch form two flush groups.
+    const run = await indexFiles({ "a-short.txt": "DRIFT line.", "b-long.txt": long }, adapter, {
+      batchSize: 4,
+    });
+    expect(calls).toEqual(["drift"]);
+    expect(run.vectorsOf("b-long.txt")).toBe(0);
+    const terminal = run.events.at(-1);
+    expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).toBe(
+      "INCOMPATIBLE_EMBEDDING_IDENTITY",
+    );
+  });
+
+  it("gives a waiting document its stored vectors back when the consumer closes the run", async () => {
+    const recorded = recordingAdapter();
+    const run = await indexFiles(
+      { "a.txt": "Changed text of the first document.", "b.txt": "Second document." },
+      recorded.adapter,
+      { batchSize: 8 },
+      {
+        previous: { "a.txt": "Original text of the first document." },
+        // a.txt is chunked and waits for its shared flush when b.txt is discovered.
+        closeAfter: (event) =>
+          event.kind === "document-discovered" && event.relativePath === "b.txt",
+      },
+    );
+    expect(run.events.some((event) => event.kind === "document-embedded")).toBe(false);
+    expect(run.vectorsOf("a.txt")).toBe(1);
+  });
+
+  it("fails every incomplete document of a transient outage without retrying them alone", async () => {
+    const recorded = recordingAdapter(() => ({ ok: false, kind: "timeout" }));
+    const run = await indexFiles(shortFiles(3), recorded.adapter, { batchSize: 8 });
+    const failed = run.events.filter((event) => event.kind === "document-failed");
+    expect(failed).toHaveLength(3);
+    expect(recorded.calls).toEqual([3]);
+    expect(startedLines(run.logs).some((line) => line.extra?.isolationRetry === true)).toBe(false);
+  });
+
+  it("embeds nothing more once the run is cancelled with documents still waiting", async () => {
+    const controller = new AbortController();
+    const recorded = recordingAdapter();
+    let chunked = 0;
+    const run = await indexFiles(shortFiles(3), recorded.adapter, {
+      batchSize: 8,
+      signal: controller.signal,
+      progress: (event) => {
+        if (event.kind === "document-chunked") chunked += 1;
+        if (chunked === 3) controller.abort();
+      },
+    });
+    expect(recorded.calls).toEqual([]);
+    expect(run.vectorCount).toBe(0);
+    expect(run.events.some((event) => event.kind === "document-embedded")).toBe(false);
+  });
+
+  // Audit of #4831: the breaker counted each document of one failed shared call, so a single
+  // outage-failed flush of five documents ended the run. It counts failed gateway calls.
+  it("counts one failed shared call once and settles every document when the breaker stops the run", async () => {
+    const recorded = recordingAdapter(() => ({ ok: false, kind: "timeout" }));
+    const run = await indexFiles(shortFiles(48), recorded.adapter, { batchSize: 8 });
+    // Five failed calls trip the breaker: every document of them is settled and reported before
+    // it ends the run, and no sixth call is made.
+    expect(recorded.calls).toEqual([8, 8, 8, 8, 8]);
+    expect(run.events.filter((event) => event.kind === "document-failed")).toHaveLength(40);
+    expect(run.failedInJobRow).toBe(40);
+    const terminal = run.events.at(-1);
+    expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).toBe(
+      EMBEDDING_GATEWAY_UNAVAILABLE_CODE,
+    );
+  });
+
+  // CodeRabbit on #4831: retries alone after a failed shared call were counted by the breaker only
+  // once the whole group settled, so a gateway outage during them still got one call per document.
+  it("stops retrying documents alone once the breaker's limit of failed calls is reached", async () => {
+    const recorded = recordingAdapter((inputs) => {
+      if (inputs.some((input) => input.includes(POISON)))
+        return { ok: false, kind: "invalid-response" };
+      if (inputs.length === 1) return { ok: false, kind: "timeout" };
+      return undefined;
+    });
+    const files: Record<string, string> = { "a-poison.txt": `${POISON} abstract.` };
+    for (let index = 0; index < 7; index += 1)
+      files[`b-${String(index)}.txt`] = `Text ${String(index)}.`;
+    const run = await indexFiles(files, recorded.adapter, { batchSize: 8 });
+    // The shared call, the poisoned document alone, then five failed calls trip the breaker.
+    expect(recorded.calls).toEqual([8, 1, 1, 1, 1, 1, 1]);
+    expect(run.events.filter((event) => event.kind === "document-failed")).toHaveLength(8);
+    const terminal = run.events.at(-1);
+    expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).toBe(
+      EMBEDDING_GATEWAY_UNAVAILABLE_CODE,
+    );
+  });
+
+  // CodeRabbit on #4831: a shared call the gateway answered with a deterministic rejection left the
+  // inherited outage streak standing, so one timed-out retry alone tripped the breaker.
+  it("resets the inherited outage streak when the gateway answers a shared call", async () => {
+    const recorded = recordingAdapter((inputs) => {
+      if (inputs.some((input) => input.includes(POISON)))
+        return { ok: false, kind: "invalid-response" };
+      if (inputs.some((input) => input.includes("Outage"))) return { ok: false, kind: "timeout" };
+      return undefined;
+    });
+    const files: Record<string, string> = {
+      "b-slow.txt": "Outage while alone.",
+      "c-poison.txt": `${POISON} abstract.`,
+    };
+    // Four shared calls that time out raise the run's streak to four, one below the limit.
+    for (let index = 0; index < 8; index += 1)
+      files[`a-${String(index)}.txt`] = `Outage ${String(index)}.`;
+    const run = await indexFiles(files, recorded.adapter, { batchSize: 2 });
+    // The answered shared call, the slow document alone (timed out), the poisoned one alone.
+    expect(recorded.calls.slice(-3)).toEqual([2, 1, 1]);
+    const terminal = run.events.at(-1);
+    expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).not.toBe(
+      EMBEDDING_GATEWAY_UNAVAILABLE_CODE,
+    );
+  });
+
+  // CodeRabbit on #4831: a document the failed shared call still answered in full settled after the
+  // retries alone of the documents before it and reset the breaker their timeouts had raised, so a
+  // gateway that stopped answering after that shared call never tripped it.
+  it("keeps retry failures that came after the shared call's answer", async () => {
+    const recorded = recordingAdapter((inputs) => {
+      if (inputs.some((input) => input.includes(POISON)))
+        return { ok: false, kind: "invalid-response" };
+      if (inputs.length === 1) return { ok: false, kind: "timeout" };
+      return undefined;
+    });
+    // One flush of 64 single-chunk documents near the chunk limit exceeds one request's token
+    // budget, so it takes two requests: the first carries the poisoned document, the second answers.
+    const body = (index: number): string =>
+      `Document ${String(index)}: ${Array.from({ length: 330 }, () => "alpha").join(" ")}`;
+    const files: Record<string, string> = { "a-00-poison.txt": `${POISON} ${body(0)}` };
+    for (let index = 1; index < 64; index += 1)
+      files[`a-${String(index).padStart(2, "0")}.txt`] = body(index);
+    const run = await indexFiles(files, recorded.adapter, { batchSize: 64 });
+    const [first, second] = recorded.calls;
+    expect(first).toBeGreaterThan(1);
+    expect((first ?? 0) + (second ?? 0)).toBe(64);
+    expect(run.vectorsOf("a-63.txt")).toBe(1);
+    const terminal = run.events.at(-1);
+    expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).toBe(
+      EMBEDDING_GATEWAY_UNAVAILABLE_CODE,
+    );
+  });
+
+  // Audit of #4831: a document cancelled while it was embedded alone after a failed shared call
+  // lost its stored vectors and kept no pre-run state.
+  it("gives a document cancelled during its retry alone its stored vectors back", async () => {
+    const controller = new AbortController();
+    const changed = "Changed text of the second document.";
+    const recorded = recordingAdapter((inputs) => {
+      if (inputs.some((input) => input.includes(POISON)))
+        return { ok: false, kind: "invalid-response" };
+      if (inputs.length === 1 && inputs[0]?.includes(changed) === true) {
+        // The run is cancelled while this call is answered: its vectors are never stored.
+        controller.abort();
+      }
+      return undefined;
+    });
+    const run = await indexFiles(
+      // The first document is stored by its retry alone, so the group is not cancelled whole.
+      { "0-good.txt": "First document.", "a-poison.txt": `${POISON} abstract.`, "b.txt": changed },
+      recorded.adapter,
+      { batchSize: 8, signal: controller.signal },
+      { previous: { "b.txt": "Original text of the second document." } },
+    );
+    expect(controller.signal.aborted).toBe(true);
+    expect(run.vectorsOf("0-good.txt")).toBe(1);
+    expect(
+      run.events.some(
+        (event) => event.kind === "document-failed" && event.relativePath === "b.txt",
+      ),
+    ).toBe(false);
+    expect(run.vectorsOf("b.txt")).toBe(1);
+  });
+
+  it("shares a call between documents with identical text and stores both", async () => {
+    const recorded = recordingAdapter();
+    const run = await indexFiles(
+      { "a.txt": "Same text in both.", "b.txt": "Same text in both." },
+      recorded.adapter,
+      { batchSize: 8 },
+    );
+    expect(run.vectorsOf("a.txt")).toBe(1);
+    expect(run.vectorsOf("b.txt")).toBe(1);
+    expect(recorded.calls).toEqual([1]);
+  });
+});

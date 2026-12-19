@@ -14,7 +14,8 @@ import { writeSseFrame } from "./sse-write.js";
 import { createCloneProgressReader, type CloneProgress } from "./gitCloneProgress.js";
 import { planCloneCredential, type CloneCredentialPlan } from "./gitCloneCredential.js";
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
-import { pathDeniedAsyncRecorded } from "./files-deny.js";
+import { pathDenialCauseAsync, pathDeniedAsyncRecorded } from "./files-deny.js";
+import { insideKeikoDataFolderAsync } from "./launch-directory.js";
 import { uiDbOverlapsProject, UiStoreError, validateProjectPath } from "./store/index.js";
 import { projectWithWorkspaceAvailability } from "./workspace-root-membership.js";
 import {
@@ -436,7 +437,7 @@ async function assertDestination(
   const taken = await destinationTaken(normalized, repositoryUrl, correlationId);
   if (taken !== null) return taken;
   const parent = dirname(normalized);
-  if (await pathDeniedAsyncRecorded(parent, correlationId)) {
+  if (await cloneParentDenied(parent, correlationId)) {
     return refusedClone(
       "DESTINATION_DENIED",
       "The destination parent is excluded from Keiko's safe repository surface.",
@@ -1276,3 +1277,18 @@ export function createCloneRepositoryHandler(
 }
 
 export const handleCloneRepository = createCloneRepositoryHandler();
+
+// A new repository may be cloned beside Keiko's own data: the home folder holds `~/.keiko`, and a
+// clone into `~/project` writes nothing of Keiko's. Only a parent that lies inside a data folder is
+// refused for that reason; every other denial of the parent stands (#4847).
+async function cloneParentDenied(
+  parent: string,
+  correlationId: string | undefined,
+): Promise<boolean> {
+  if (
+    (await pathDenialCauseAsync(parent)) === "keiko-data-folder" &&
+    !(await insideKeikoDataFolderAsync(parent))
+  )
+    return false;
+  return pathDeniedAsyncRecorded(parent, correlationId);
+}

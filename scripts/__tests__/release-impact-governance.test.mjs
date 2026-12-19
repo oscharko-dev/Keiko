@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   LEGACY_PORTABLE_TARGETS,
   PORTABLE_RELEASE_IMPACT_CONTRACT,
+  PORTABLE_RELEASE_TARGET_NAMES,
   PORTABLE_TARGET_NAMES,
 } from "../portable-runtime.mjs";
 
@@ -135,18 +136,18 @@ describe("release-impact portable staging contract", () => {
     ...overrides,
   });
 
-  it("refuses a current entry whose staging contract omits a portable target", () => {
-    // The v1.0.0 state before #3475: linux-x64 had joined the targets, the contract had not, both
+  it("refuses a current entry whose staging contract omits a released portable target", () => {
+    // The v1.0.0 state before #3475: a target had joined the release, the contract had not, both
     // release-impact gates passed, and staging refused it three steps into the tagged release.
     const result = validateReleaseImpactCatalog(
       catalog([
-        entry({ portableRuntimeArtifactContract: stagingContract([...LEGACY_PORTABLE_TARGETS]) }),
+        entry({ portableRuntimeArtifactContract: stagingContract(["windows-x64", "macos-arm64"]) }),
       ]),
       rootManifest(),
     );
 
     expect(messages(result)).toContain(
-      "portableRuntimeArtifactContract does not cover linux-x64, so a tagged release would refuse to stage it.",
+      `portableRuntimeArtifactContract does not cover ${PORTABLE_RELEASE_TARGET_NAMES.join(", ")}, so a tagged release would refuse to stage it.`,
     );
   });
 
@@ -187,7 +188,7 @@ describe("release-impact portable staging contract", () => {
     );
 
     expect(messages(result)).toContain(
-      `portableRuntimeArtifactContract does not cover ${PORTABLE_TARGET_NAMES.join(", ")}`,
+      `portableRuntimeArtifactContract does not cover ${PORTABLE_RELEASE_TARGET_NAMES.join(", ")}`,
     );
   });
 

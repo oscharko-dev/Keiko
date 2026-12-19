@@ -227,6 +227,45 @@ establishes:
 budget or raw-score comparison, and RRF rank contributions are otherwise unweighted. It does not mean
 every candidate within a single engine's lane is assumed equally confident.
 
+## Amendment (2026-12-17): lexical contributions weighted by question coverage
+
+Measurement on public retrieval controls (#4781, #4798, epic #4797) showed the Local Knowledge
+fusion ranking below dense search alone: a passage sharing one word of a long question, or holding
+an exact term but nothing else of the question, entered the lexical lane at full reciprocal-rank
+weight, and exact-only hits were ordered by text length.
+
+Each lexical candidate now carries its **coverage**, the share of the query's term groups it
+contains (`lexicalGroupCoverage`, measured on the same index terms the keyword index stores; a
+strict AND match covers every group by construction). The lexical lane is ordered by coverage first,
+and every lexical fusion increment is `lexicalFusionWeight(candidate) * coverage * rrf(rank)`. A
+candidate that covers nothing adds nothing and never enters fusion on its own. Exact-only hits no
+longer carry a length-derived score.
+
+This keeps the principle above: no new constant and no per-deployment weight. Dense and lexical
+lanes still fuse by rank; coverage only states how much of the question a lexical hit actually
+matched, so a weak coincidence cannot outrank a clearly better semantic hit, while a passage matching
+the whole question keeps full weight. Regression tests: `scoped-vector-search.test.ts` ("keeps a
+keyword-only passage that shares one word of a long question behind the best semantic hit", "orders
+exact-term passages by the share of the question they contain, not by their length") and the seeded
+property test `lexical-normalization.property.test.ts`.
+
+## Amendment (2026-12-17): one central embedding model, no cross-space pod fusion
+
+The owner decided that every Knowledge Pod question is answered with ONE central embedding model
+(#4821). Cross-space dense-lane fusion therefore no longer combines pods indexed with different
+models: when the caller names the central model (`centralEmbeddingModel`, which every server
+Knowledge Pod retrieval path passes), a pod of any other model is refused as a whole, keyword lane
+included, and reported `identity-incompatible`. Lane-local fusion remains for the one admitted
+embedding space. Callers that name no central model (offline evaluation) keep the earlier
+per-identity lanes. Regression tests: `scoped-vector-search.test.ts` ("one central embedding
+model (#4821)").
+
+The central model is the store's **active** model, recorded when the store is first asked (its
+pods' most common model, or the configured one while it holds no pods). A changed configuration
+names only the target: the pods are re-embedded into a shadow table while the old index answers,
+and one transaction cuts every chosen pod over and makes the target active, so no question ever
+combines the two spaces (`embedding-migration.ts`, `local-knowledge-embedding-migration.ts`).
+
 ## Related
 
 - [ADR-0034](ADR-0034-hybrid-multi-source-grounding.md): establishes the hybrid merge layer and

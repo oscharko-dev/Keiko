@@ -3353,6 +3353,17 @@ export type {
   LocalKnowledgeCapsuleSetsResponse,
   LocalKnowledgeCapsulesResponse,
 } from "./local-knowledge-pods.js";
+// Runtime values live at "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration".
+export {
+  type EmbeddingMigrationModel,
+  type EmbeddingMigrationPodRequest,
+  type EmbeddingMigrationPodStatus,
+  type EmbeddingMigrationRequestChoice,
+  type EmbeddingMigrationStartRequest,
+  type EmbeddingMigrationStartValidation,
+  type EmbeddingMigrationStatusResponse,
+  type EmbeddingMigrationWirePodState,
+} from "./local-knowledge-embedding-migration.js";
 export type {
   KNOWLEDGE_POD_SET_READINESS_REASON_CODES,
   KNOWLEDGE_POD_SUMMARY_SCHEMA_VERSION,

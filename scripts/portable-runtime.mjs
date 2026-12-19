@@ -97,6 +97,18 @@ export const PORTABLE_TARGET_NAMES = Object.freeze(
   PORTABLE_TARGETS.map((target) => target.platformTarget),
 );
 
+// The targets a stable release builds, publishes and offers to the updater. linux-x64 stays a known,
+// approved portable target (approvals, staging tools, the secure-read host qualification), but it is
+// no longer released (#4851, ADR-0183): no customer used it. Resuming Linux delivery means adding it
+// back here and restoring its release jobs.
+export const UNRELEASED_PORTABLE_TARGETS = Object.freeze(["linux-x64"]);
+export const PORTABLE_RELEASE_TARGETS = Object.freeze(
+  PORTABLE_TARGETS.filter((target) => !UNRELEASED_PORTABLE_TARGETS.includes(target.platformTarget)),
+);
+export const PORTABLE_RELEASE_TARGET_NAMES = Object.freeze(
+  PORTABLE_RELEASE_TARGETS.map((target) => target.platformTarget),
+);
+
 // The reviewed staging contract a release-impact entry must carry before a portable target may be
 // staged from it. It lives beside the target list so that one rule serves both callers: the staging
 // producer applies it when a tagged run stages a target, and check:release-impact applies it on the

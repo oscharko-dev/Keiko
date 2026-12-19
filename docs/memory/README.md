@@ -40,8 +40,9 @@ chat path (`chat-handlers.ts`, `grounded-qa.ts`), which only calls them
 
 If memory is on for the chat, the server reads every message for explicit statements
 (`captureMemoryActions` in `chat-handlers.ts`, `extractCandidatesFromUserText` in
-`keiko-memory-capture/src/capture.ts`). It tries five extractors in this order: forget, update,
-correction, remember and a narrow identity statement ("my name is …").
+`keiko-memory-capture/src/capture.ts`). It tries four extractors in this order: forget, update,
+correction and remember. A name or any other fact told in passing is the learning model's to
+understand (#4205 L3).
 
 A clear private "Merke dir" / "remember" can take effect in every mode while memory is enabled
 (`intent-explicit.ts`, `memory-explicit-statements.ts`). In Chat, "remember" defaults to the `user`
@@ -67,9 +68,8 @@ never learned. See [memoria-viva-learning-passes.md](memoria-viva-learning-passe
 ### 3. The model proposes, deterministic checks decide
 
 For each marked turn the learner model receives the person's message and the assistant's answer as
-context. Two more inputs go with them under conditions: the person's immediately preceding message,
-when that message was written with memory on and the current one opens with a pronoun that points
-back to it (`mayResolvePreviousTurn`); and the bodies of up to 8 stored facts most similar to the
+context. Two more inputs go with them: the person's immediately preceding message, when that
+message was written with memory on (context for every turn, never a source); and the bodies of up to 8 stored facts most similar to the
 message, taken from `accepted` records with sensitivity `public`
 (`gatherKnownFacts`, `MAX_KNOWN_FACTS_SHOWN`). The learner can be a different configured model than
 the chat's.
@@ -78,18 +78,32 @@ The learner returns every durable fact the message states, with no fixed number,
 verbatim evidence, a subject (`self` or `team`), a type and a relation to the facts already known (`memory-salience.ts`,
 `keiko-memory-capture/src/salience.ts`). Code then checks the person's own words:
 
-- `fact-admission.ts` admits a fact only if its evidence is verbatim, one clause, and states
-  something the person says about themself or their team. Otherwise it drops the fact with a
-  closed reason, for example `question`, `request`, `quoted`, `hypothetical`, `third-party`,
-  `not-entailed` or `personal-identifier` (`FACT_DROP_REASONS`).
+- `fact-admission.ts` checks structure only (#4205 L2): the evidence is the person's verbatim
+  words within one sentence and of bounded length, and holds no personal identifier of the secret
+  floor. What is stored is the model's statement of the fact; the person's whole clause around the
+  quote, found by marks alone, is kept as its evidence, and retrieval finds the fact by both
+  (`memoryWordsText`). Whether words are a question, a quotation, a hypothesis or about someone
+  else is the model's judgement; a choice becomes a decision only under the model's `self` or `team` label. Drops carry a closed
+  reason (`FACT_DROP_REASONS`). Where a sentence ends is read from marks, digits and letter case
+  alone (`sentences.ts`); a stop after a number of one or two digits ends a sentence, and only a
+  quote the model took across it reads it as a day ("bis zum 14. März"). A date stays in the
+  model's statement and never sets a learned fact's validity; when a fact holds until is the
+  model's to state (#4205 step 2).
 - `fact-relation.ts` decides whether a fact is `new`, confirms a stored fact, or supersedes one.
-  A model label alone never replaces a fact; the code must confirm the change. Only a learned fact
+  The model's checked label decides: the same words in the same order confirm, `update` and
+  `contradiction` replace the named fact and keep it as history, and `same` over other words is
+  stored beside it so no value is lost. No word of any language is compared. Only a learned fact
   in the `user` scope gives way to a newer learned fact. A fact the person stated outright, and
   every fact in another scope (a learned `project` fact too), is fixed: a learned fact that would
   replace it is stored as a `new` fact beside it (`memory-salience.ts`, `fixed`).
 
-These admission checks are being removed step by step; the model, not a fixed rule, is to decide
-what is worth remembering.
+Since #4205 L5 no MemoriaViva module reads a language through a word list, regular expression or
+per-language rule, except the secret floor (`secret-patterns.ts`) and explicit remember and forget
+(`intent-explicit.ts`, `memory-target-resolver.ts`) until step 7. The guard
+`scripts/__tests__/memoriaviva-word-list-guard.test.mjs` fails on any other. Consolidation reads no
+negation or "key is value" pattern: a contradiction is the model's to name when it learns the newer
+fact. The rule-override floor (a wish to drop the assistant's rules) is the security package's
+(`requestsRuleOverride`, ADR-0044); the model, not a fixed rule, is to decide what is worth remembering.
 
 ### 4. Content gates and acceptance
 
@@ -108,8 +122,8 @@ Refused in every mode (`memory-capture-policy.ts`, `capture-safety.ts`):
   outside the tenant (see **Embedding** below).
 
 These gates are patterns, not an understanding of the content, and the two paths differ. The learned
-path also drops statements about other people and personal identifiers by deterministic checks
-(`fact-admission.ts`); the deletion steps of #4205 remove those checks too. The explicit "remember"
+path also drops personal identifiers (`fact-admission.ts`); statements about other people are
+learned since #4205 L2. The explicit "remember"
 path has only the patterns above: a statement about a person, a customer number that no operator
 configured and a health statement are stored.
 
@@ -163,12 +177,14 @@ Every record has a status. The allowed moves are in `MEMORY_STATUS_TRANSITIONS`.
 A newer fact that replaces an older one inserts the new record, marks the old one `superseded`,
 closes its validity window and adds a `supersedes` edge, all in one transaction
 (`memory-learned-facts.ts`). Unattended learning can replace a learned `user`-scope fact (step 3).
-The window's **Correct** action also writes a successor and keeps the selected record as history.
+The window's **Correct** action also writes a successor and keeps the selected record as history. A corrected value was never true, so it is never given to a model as an earlier value of the fact (`CORRECTED_MEMORY_REASON`); a value it replaced in turn still is.
 Deleting the successor writes tombstones for its earlier wordings as well.
 
 Forgetting deletes the record from the vault. What remains there is a tombstone: a keyed hash of
-the body and, when the record had one, the record's existing embedding, sealed (`tombstones.ts`,
-`forgetter-surfaces.ts`). A tombstone left by unattended maintenance or retention
+the body, for a learned fact also of the person's words it rested on, and, when the record had one,
+the record's existing embedding, sealed (`tombstones.ts`, `forgetter-surfaces.ts`). The person's
+same words are therefore not learned again however the model states them (`memory-suppression.ts`);
+a rejected learned fact is matched the same way. When one clause of the person carried several facts, refusing one also keeps the others from being learned again from that same clause. A tombstone left by unattended maintenance or retention
 does not refuse the person's own later statement.
 
 Forgetting acts on the vault. The chat history is a separate store: the person's own message and the
@@ -210,7 +226,19 @@ in their original scopes until a person deletes them.
   records from each of the workspace, project, user and global scopes, keeps `accepted` records
   that are valid and above the stale-confidence threshold, and applies the strict relevance floor:
   a memory is kept only if its semantic score reaches the floor of the embedding model or it shares
-  an informative word with the question. Without a query signal nothing is recalled.
+  an informative word with the question: three letters or more, and not stated by more than half of
+  the memories weighed together (`commonWordsOf`; no stopword list of any language, see
+  [the standing profile](memoria-viva-standing-profile.md) for what that gives up). Without a query
+  signal nothing is recalled.
+- **Coding recall.** A Coding run's recall has no semantic score yet (#4859), so it also reads how
+  the person writes: a question word stated by at least 3 and more than one in ten of the person's
+  own Chat messages names no topic. The counts come from the local Chat word index
+  (`messageWordCounts`), which also holds the text of the documents attached to those messages;
+  they are read once per recall and only while Memory is on, and only counts leave the database.
+  A word is counted as the person wrote it (case folded, accents kept). With fewer than 50 of the
+  person's messages (`MIN_BACKGROUND_DOCUMENTS`), or when the counts cannot be read, a shared word
+  alone is no evidence and recall finds nothing on words. The recall's Activity Log line names which
+  case applied (`wordEvidence`: `read`, `too-small` or `unavailable`).
 - **Ranking.** The signals (semantic similarity, relevance, pin, correction, recency, confidence,
   importance, reinforcement, graph) are fused by reciprocal rank fusion, then the admitted
   memories are ranked again among themselves (`ranking.ts`). `memory-retrieval-signals.ts` builds
@@ -218,8 +246,8 @@ in their original scopes until a person deletes them.
 - **Limit and budget.** At most 6 recalled memories in Chat (`CHAT_MAX_RETRIEVED_MEMORIES`). The
   profile and the recalled memories share the chat's token budget (the UI default is 1,200 tokens;
   without a budget the server uses 1,500). Tokens are estimated as words times 1.3.
-- **Earlier values.** If the question asks about the past ("früher", "before", …), each memory
-  carries up to two values it replaced, labelled `earlier value, since replaced:`.
+- **Earlier values.** Each recalled memory carries up to two values it replaced, labelled
+  `earlier value, since replaced:`, for every question; no cue-word list decides it (#4205 L5).
 - **Embedding.** `memory-embedding.ts` embeds facts and queries with the configured embedding
   provider. Every memory embedding, a stored fact, an edited fact, a forget statement, a CLI
   backfill or a query, passes one egress rule right before it is sent (the CLI backfill applies the
@@ -298,8 +326,11 @@ case differences. An empty or invalid value disables memory and logs a warning w
 value; it is no decision to switch memory off, so learning that waits keeps waiting until the value
 is corrected, and only `off` suppresses it. What you write while the value is invalid is not
 learned. The Activity Log operation `memory.switch.operator.resolved` records the effective startup
-setting. With the variable unset or set to `on`, the person's **Allow memory** switch and the Chat's
-own setting still apply. **Allow memory** is off until it is switched on, and since 1.5.18 the
+setting. Since 1.5.19 an unset variable follows whether the release offers MemoriaViva at all
+(`isMemoriaVivaOffered()` in `keiko-contracts`, owner decision 2026-12-18, #4846): while MemoriaViva
+is hidden, an unset variable switches memory off on every path, even for a person who allowed it
+before, and stored memory stays untouched. Set to `on`, which is how labs and fixtures offer memory,
+the person's **Allow memory** switch and the Chat's own setting still apply. **Allow memory** is off until it is switched on, and since 1.5.18 the
 interface offers no way to switch it on: while memory is off, the rail button, the Chat controls and
 the MemoriaViva command are not shown. Someone whose memory is on keeps them and can switch it off.
 `PUT /api/memory/enablement` with an authorized app session still sets either state. So a new or
@@ -324,7 +355,7 @@ the first prompt returns its receipt. The Activity Log records memory admission 
 | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | `KEIKO_MEMORY_DIR`                                  | Vault directory (absolute path)                                                                                      | `<KEIKO_STATE_DIR>/memory`, else `~/.keiko/memory` |
 | `KEIKO_MEMORY_KEY`                                  | Vault key, base64 of 32 bytes; wins over Keychain and key file                                                       | unset                                              |
-| `KEIKO_MEMORY`                                      | Deployment-wide recall and learning ceiling. `off` and invalid values disable both.                                  | unset (permits the existing opt-in)                |
+| `KEIKO_MEMORY`                                      | Deployment-wide recall and learning ceiling. `off` and invalid values disable both.                                  | unset (off while MemoriaViva is hidden)            |
 | `KEIKO_MEMORY_LEARNING_IDLE_MS`                     | Pause before a learning pass, 0 to 3,600,000; invalid is ignored                                                     | 15000                                              |
 | `KEIKO_MEMORY_SALIENCE_MODEL_ID`                    | Model that extracts facts                                                                                            | the chat's selected model                          |
 | `KEIKO_MEMORY_FUSION`                               | `weighted-sum` replaces reciprocal rank fusion                                                                       | reciprocal rank fusion                             |

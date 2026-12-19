@@ -27,15 +27,20 @@ import {
   listKnowledgePodSummaries,
   listExtractionCheckpoints,
   listResumableDocuments,
+  adoptActiveCentralEmbedding,
+  readActiveCentralEmbedding,
   openKnowledgeStore,
   refreshRepositoryPod,
   removeSourceFromCapsule,
   runIndexingJob,
+  storedEmbeddingProviderMatches,
   updateSourceScopeInCapsule,
   updateCapsuleEmbeddingModelIdentity,
   updateCapsuleDetails,
   updateCapsuleState,
   type CapsuleDetailsPatch,
+  type CentralEmbeddingModel,
+  type KnowledgeStore,
   type OcrAdapter,
 } from "@oscharko-dev/keiko-local-knowledge";
 import type {
@@ -124,7 +129,6 @@ import {
   listConfiguredCapabilities,
   requestOpenAIEmbedding,
   requestOpenAIEmbeddingBatch,
-  selectConfiguredModel,
   verifyEmbeddingCapability,
   type GatewayConfig,
   type ModelProviderConfig,
@@ -146,7 +150,7 @@ const MAX_JOBS_PER_RESPONSE = 500;
 const LOCAL_KNOWLEDGE_STORE_UNAVAILABLE_MESSAGE =
   "Local knowledge storage is unavailable. Check the local runtime state and try again.";
 
-class InvalidRequest extends Error {
+export class InvalidRequest extends Error {
   public constructor(message: string) {
     super(message);
     this.name = "InvalidRequest";
@@ -218,7 +222,7 @@ async function readBody(req: IncomingMessage, correlationId?: string): Promise<s
   }
 }
 
-async function readJsonObject(
+export async function readJsonObject(
   req: IncomingMessage,
   correlationId?: string,
 ): Promise<Record<string, unknown>> {
@@ -269,7 +273,7 @@ function scopeToJson(scope: KnowledgeSourceScope): string {
 // mid-flight by a crash/restart is reconciled to a terminal state before the handler reads it.
 // Shares the store-open boilerplate + recovery body with the read path and the remediation path
 // (GEN-DUP-NEAR-001 / GEN-DUP-NEAR-006); the recover flag preserves the intentional split.
-function openStoreForDeps(deps: UiHandlerDeps): {
+export function openStoreForDeps(deps: UiHandlerDeps): {
   readonly store: ReturnType<typeof openKnowledgeStore>;
   readonly dbPath: string;
   close(): void;
@@ -292,6 +296,7 @@ function storageSizeBytes(dbPath: string): number {
 interface EmbeddingSelectionConfig {
   readonly providers: readonly { readonly modelId: string }[];
   readonly capabilities?: GatewayConfig["capabilities"];
+  readonly retrieval?: GatewayConfig["retrieval"];
 }
 
 function configuredCapabilityForModel(
@@ -432,13 +437,13 @@ async function resolveIndexingProviderForCapsule(
   return undefined;
 }
 
+// A full re-index moves a pod onto the store's active central embedding model (#4821), even when its
+// earlier model is still configured: retrieval answers only from pods of the active model.
 function forceReembedProviderForCapsule(
   deps: UiHandlerDeps,
-  capsule: KnowledgeCapsule,
+  store: KnowledgeStore,
 ): ModelProviderConfig | undefined {
-  const exact = configuredProviderForCapsule(deps, capsule);
-  if (exact !== undefined) return exact;
-  return configuredEmbeddingProviders(currentGatewayConfig(deps))[0];
+  return activeCentralEmbeddingProvider(currentGatewayConfig(deps), store);
 }
 
 async function verifiedForceReembedIdentity(
@@ -483,7 +488,7 @@ async function rebindCapsuleEmbeddingIdentityForForceReembed(
   | { readonly ok: true; readonly resolved: ResolvedCapsuleEmbeddingProvider }
   | { readonly ok: false; readonly message: string }
 > {
-  const provider = forceReembedProviderForCapsule(deps, capsule);
+  const provider = forceReembedProviderForCapsule(deps, store);
   if (provider === undefined) {
     return {
       ok: false,
@@ -499,12 +504,6 @@ async function rebindCapsuleEmbeddingIdentityForForceReembed(
 
 function providerPublicIdentity(provider: ModelProviderConfig | undefined): string | undefined {
   return provider === undefined ? undefined : embeddingProviderIdentity(provider);
-}
-
-function currentEmbeddingProvider(config: GatewayConfig): ModelProviderConfig | undefined {
-  const modelId = selectConfiguredModel(config, { kind: "embedding" });
-  if (modelId === undefined) return undefined;
-  return configuredEmbeddingProvider(config, modelId);
 }
 
 function baseEmbeddingCompatibilityFields(
@@ -540,6 +539,8 @@ const EMBEDDING_MODEL_NOT_EMBEDDING_MESSAGE =
   "The pinned model is configured, but it is not available as an embedding model.";
 const EMBEDDING_GATEWAY_CHANGED_MESSAGE =
   "The configured embedding gateway endpoint changed for this capsule. Run full re-embed for the current model.";
+const EMBEDDING_PINNED_MODEL_NOT_CENTRAL_MESSAGE =
+  "The capsule was indexed with an embedding model that is no longer the central one. Run full re-embed for the current model.";
 const EMBEDDING_COMPATIBLE_MESSAGE = "The pinned embedding model is configured for embeddings.";
 
 function embeddingCompatibilityResult(
@@ -586,6 +587,15 @@ function embeddingCompatibilityForPinnedProvider(
       EMBEDDING_GATEWAY_CHANGED_MESSAGE,
     );
   }
+  if (currentProvider !== undefined && currentProvider.modelId !== pinnedProvider.modelId) {
+    return embeddingCompatibilityResult(
+      capsule,
+      currentProvider,
+      "incompatible",
+      "pinned-model-not-central",
+      EMBEDDING_PINNED_MODEL_NOT_CENTRAL_MESSAGE,
+    );
+  }
   return embeddingCompatibilityResult(
     capsule,
     pinnedProvider,
@@ -625,6 +635,7 @@ function embeddingCompatibilityForConfiguredProviders(
 function embeddingCompatibility(
   deps: UiHandlerDeps,
   capsule: KnowledgeCapsule,
+  store: KnowledgeStore,
 ): CapsuleEmbeddingCompatibility {
   const config = currentGatewayConfig(deps);
   if (config === undefined) {
@@ -643,19 +654,20 @@ function embeddingCompatibility(
     config,
     capsule,
     pinnedProvider,
-    currentEmbeddingProvider(config),
+    activeCentralEmbeddingProvider(config, store),
   );
 }
 
 function vectorCompatibility(
   deps: UiHandlerDeps,
   capsule: KnowledgeCapsule,
+  store: KnowledgeStore,
 ): {
   readonly embeddingCompatibility: CapsuleEmbeddingCompatibility;
   readonly vectorCompatible: boolean;
   readonly staleReasons: readonly string[];
 } {
-  const compatibility = embeddingCompatibility(deps, capsule);
+  const compatibility = embeddingCompatibility(deps, capsule, store);
   const reasons: string[] = [];
   if (compatibility.status !== "compatible") reasons.push(compatibility.message);
   if (capsule.lifecycleState === "stale") {
@@ -1242,7 +1254,7 @@ function buildCapsuleHealth(
   const failedDocuments = countDocumentStatus(store, capsule.id, "failed");
   const skippedDocuments = countDocumentStatus(store, capsule.id, "skipped");
   const unsupportedDocuments = countDocumentStatus(store, capsule.id, "unsupported");
-  const compatibility = vectorCompatibility(deps, capsule);
+  const compatibility = vectorCompatibility(deps, capsule, store);
   const contextualHealth = contextualRetrievalHealth(deps, store, capsule);
   const contextualReasons = contextualRetrievalHealthReasons(deps, store, capsule);
   const indexedAt = lastIndexedAt(store, capsule.id);
@@ -1574,11 +1586,7 @@ function storedProviderMatchesConfiguredProvider(
   storedProvider: string,
   provider: ModelProviderConfig,
 ): boolean {
-  // Legacy capsules created before #192 audit fixes stored the generic "openai" label.
-  // Keep those usable; new capsules store a non-secret endpoint fingerprint so future
-  // gateway swaps mark them incompatible instead of mixing unrelated vector spaces.
-  if (!storedProvider.startsWith("openai-compatible:")) return true;
-  return storedProvider === embeddingProviderIdentity(provider);
+  return storedEmbeddingProviderMatches(storedProvider, embeddingProviderIdentity(provider));
 }
 
 // Issue #621 / #677: select the first provider whose resolved capability is embedding-capable.
@@ -1595,6 +1603,18 @@ export function selectEmbeddingModelId(
 // configured order breaking ties), so those surfaces can no longer bind different models on a
 // gateway that lists several embedding engines. Array.prototype.sort is stable, and only providers
 // whose resolved capability IS an embedding model take part: a chat model is never a fallback.
+// An explicitly configured central embedding model (#4821) ranks ahead of every cost class, the
+// same rule `selectConfiguredModel({ kind: "embedding" })` applies.
+function embeddingRank(
+  config: EmbeddingSelectionConfig,
+  modelId: string,
+  costClass: keyof typeof MODEL_COST_RANK,
+): number {
+  return config.retrieval?.embeddingModelId === modelId
+    ? Number.NEGATIVE_INFINITY
+    : MODEL_COST_RANK[costClass];
+}
+
 function preferredEmbeddingOrder<T extends { readonly modelId: string }>(
   config: EmbeddingSelectionConfig,
   providers: readonly T[],
@@ -1603,7 +1623,7 @@ function preferredEmbeddingOrder<T extends { readonly modelId: string }>(
     .flatMap((provider) => {
       const capability = configuredCapabilityForModel(config, provider.modelId);
       return capability?.kind === "embedding"
-        ? [{ provider, rank: MODEL_COST_RANK[capability.costClass] }]
+        ? [{ provider, rank: embeddingRank(config, provider.modelId, capability.costClass) }]
         : [];
     })
     .sort((left, right) => left.rank - right.rank)
@@ -1617,6 +1637,77 @@ export function configuredEmbeddingModelIds(
   return preferredEmbeddingOrder(config, config.providers).map((provider) => provider.modelId);
 }
 
+// The ONE embedding model every Knowledge Pod question is embedded with (#4821): the first of the
+// preferred order that also binds pod creation and full re-index. Retrieval refuses pods indexed
+// with any other model.
+export function centralEmbeddingModel(
+  config: GatewayConfig | undefined,
+): CentralEmbeddingModel | undefined {
+  const provider = configuredEmbeddingProviders(config)[0];
+  if (provider === undefined) return undefined;
+  return { modelId: provider.modelId, provider: embeddingProviderIdentity(provider) };
+}
+
+// The model every pod question is embedded with and every pod is guarded against (#4821): the
+// store's ACTIVE central model, adopted from the configuration the first time a store sees one. A
+// changed configuration names only the TARGET; the active model moves at a migration's cutover, so
+// old indexes keep answering meanwhile. When the active model is no longer a configured embedding
+// model it cannot embed a question, so the target becomes the guard and older pods are refused.
+export function activeCentralEmbeddingProvider(
+  config: GatewayConfig | undefined,
+  store: KnowledgeStore,
+): ModelProviderConfig | undefined {
+  const providers = configuredEmbeddingProviders(config);
+  const [target] = providers;
+  if (target === undefined) return undefined;
+  const active = adoptActiveCentralEmbedding(store, {
+    modelId: target.modelId,
+    provider: embeddingProviderIdentity(target),
+  });
+  return (
+    providers.find(
+      (provider) =>
+        provider.modelId === active.modelId &&
+        storedProviderMatchesConfiguredProvider(active.provider, provider),
+    ) ?? target
+  );
+}
+
+export function activeCentralEmbeddingModel(
+  config: GatewayConfig | undefined,
+  store: KnowledgeStore,
+): CentralEmbeddingModel | undefined {
+  const provider = activeCentralEmbeddingProvider(config, store);
+  if (provider === undefined) return undefined;
+  return { modelId: provider.modelId, provider: embeddingProviderIdentity(provider) };
+}
+
+const NO_EMBEDDING_FOR_NEW_PODS =
+  "No configured embedding-capable model is available for new capsules. Configure the Model Gateway first.";
+const ACTIVE_EMBEDDING_NOT_CONFIGURED =
+  "The embedding model your Knowledge Pods were indexed with is no longer configured. Finish the embedding-model change in the Knowledge Pods hub before you add a pod.";
+
+// A new pod binds the active central model only. While that model has left the configuration and the
+// change to the new one is not finished, a new pod is refused: binding it to the new model early
+// would split the pods across two embedding spaces until the change completes (#4821).
+export function newPodEmbeddingProvider(
+  config: GatewayConfig | undefined,
+  store: KnowledgeStore,
+):
+  | { readonly ok: true; readonly provider: ModelProviderConfig }
+  | { readonly ok: false; readonly result: RouteResult } {
+  const provider = activeCentralEmbeddingProvider(config, store);
+  if (provider === undefined) return { ok: false, result: conflict(NO_EMBEDDING_FOR_NEW_PODS) };
+  const active = readActiveCentralEmbedding(store);
+  const bound =
+    active === undefined ||
+    (active.modelId === provider.modelId &&
+      storedProviderMatchesConfiguredProvider(active.provider, provider));
+  return bound
+    ? { ok: true, provider }
+    : { ok: false, result: conflict(ACTIVE_EMBEDDING_NOT_CONFIGURED) };
+}
+
 export function configuredEmbeddingProviders(
   config: GatewayConfig | undefined,
 ): readonly ModelProviderConfig[] {
@@ -1628,7 +1719,7 @@ function createCapsuleStorageReference(capsuleId: string): string {
   return `capsules/${capsuleId}`;
 }
 
-async function verifiedNewCapsuleEmbeddingIdentity(
+export async function verifiedNewCapsuleEmbeddingIdentity(
   deps: UiHandlerDeps,
   provider: ModelProviderConfig,
 ): Promise<
@@ -1660,39 +1751,19 @@ async function verifiedNewCapsuleEmbeddingIdentity(
 // services immediately ingest content, so they verify the full identity before creating their pod.
 // Interactive local drafts use a provider-I/O-free provisional identity and run this verification
 // immediately before their first indexing job.
+// A new pod binds the ONE active central embedding model (#4821), proven by its own preflight. There
+// is no fallback to another configured embedding model: a pod bound to a model other than the
+// central one could never answer alongside the others, so an unhealthy central model refuses.
 export async function resolveNewCapsuleEmbeddingIdentity(
   deps: UiHandlerDeps,
+  store: KnowledgeStore,
 ): Promise<
   | { readonly ok: true; readonly identity: KnowledgeCapsule["embeddingModelIdentity"] }
   | { readonly ok: false; readonly result: RouteResult }
 > {
-  const config = currentGatewayConfig(deps);
-  const providers = configuredEmbeddingProviders(config);
-  if (providers.length === 0) {
-    return {
-      ok: false,
-      result: conflict(
-        "No configured embedding-capable model is available for new capsules. Configure the Model Gateway first.",
-      ),
-    };
-  }
-  let lastFailure: RouteResult | undefined;
-  for (const provider of providers) {
-    const verified = await verifiedNewCapsuleEmbeddingIdentity(deps, provider);
-    if (verified.ok) {
-      return verified;
-    }
-    lastFailure = verified.result;
-  }
-  if (lastFailure !== undefined) {
-    return { ok: false, result: lastFailure };
-  }
-  return {
-    ok: false,
-    result: conflict(
-      "No configured embedding-capable model is available for new capsules. Configure the Model Gateway first.",
-    ),
-  };
+  const chosen = newPodEmbeddingProvider(currentGatewayConfig(deps), store);
+  if (!chosen.ok) return chosen;
+  return verifiedNewCapsuleEmbeddingIdentity(deps, chosen.provider);
 }
 
 export function latestRunningJobId(
@@ -2479,7 +2550,9 @@ function evidenceSafeCapsuleSetDescription(description: string | undefined): {
     : {};
 }
 
-async function runHandler(worker: () => Promise<RouteResult> | RouteResult): Promise<RouteResult> {
+export async function runHandler(
+  worker: () => Promise<RouteResult> | RouteResult,
+): Promise<RouteResult> {
   try {
     return await worker();
   } catch (error) {
@@ -2779,12 +2852,9 @@ export async function handleCreateLocalKnowledgeCapsule(
     const input = parseCreateCapsuleInput(await readJsonObject(ctx.req, ctx.correlationId));
     const env = openStoreForDeps(deps);
     try {
-      const provider = configuredEmbeddingProviders(currentGatewayConfig(deps))[0];
-      if (provider === undefined) {
-        return conflict(
-          "No configured embedding-capable model is available for new capsules. Configure the Model Gateway first.",
-        );
-      }
+      const chosen = newPodEmbeddingProvider(currentGatewayConfig(deps), env.store);
+      if (!chosen.ok) return chosen.result;
+      const provider = chosen.provider;
       const capsuleId = randomUUID() as KnowledgeCapsule["id"];
       const capsule = createCapsule(
         env.store,
@@ -3009,7 +3079,7 @@ const INDEXING_CANCEL_ACCEPTED_OPERATION = defineActivityLogOperation({
 
 // The raw capsule id is a customer-chosen handle, so it is never written; the digest is one-way,
 // stable across every line of a run, and exempt from the opaque-token guard for exactly this use.
-function capsuleLogDigest(capsuleId: KnowledgeCapsule["id"]): string {
+export function capsuleLogDigest(capsuleId: KnowledgeCapsule["id"]): string {
   return createHash("sha256")
     .update(String(capsuleId))
     .digest("hex")

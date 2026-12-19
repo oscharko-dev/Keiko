@@ -34,12 +34,12 @@ place without managed setup (ADR-0121 D9).
 
 ## Platform Artifacts
 
-Every stable portable release that advertises portable delivery must provide exactly four
-first-class artifacts:
+Every stable portable release that advertises portable delivery must provide exactly three
+first-class artifacts. `linux-x64` is no longer released (ADR-0183 D2, #4851); releases before that
+change also carried `keiko-linux-x64.zip`.
 
 | Platform target | Download asset          | Primary launcher |
 | --------------- | ----------------------- | ---------------- |
-| `linux-x64`     | `keiko-linux-x64.zip`   | `Keiko`          |
 | `windows-x64`   | `keiko-windows-x64.zip` | `Keiko.exe`      |
 | `macos-arm64`   | `keiko-macos-arm64.zip` | `Keiko.app`      |
 | `macos-x64`     | `keiko-macos-x64.zip`   | `Keiko.app`      |
@@ -77,7 +77,6 @@ operator can verify a downloaded file independently of Keiko's own release tooli
 TAG=v<version>
 SIGNER=oscharko-dev/Keiko/.github/workflows/portable-assets.yml
 gh attestation verify keiko-windows-x64.zip --repo oscharko-dev/Keiko --signer-workflow "$SIGNER" --source-ref "refs/tags/$TAG"
-gh attestation verify keiko-linux-x64.zip --repo oscharko-dev/Keiko --signer-workflow "$SIGNER" --source-ref "refs/tags/$TAG"
 gh attestation verify keiko-windows-x64-setup.exe --repo oscharko-dev/Keiko --signer-workflow "$SIGNER" --source-ref "refs/tags/$TAG"
 gh attestation verify windows-x64-sbom.cdx.json --repo oscharko-dev/Keiko --signer-workflow "$SIGNER" --source-ref "refs/tags/$TAG"
 ```

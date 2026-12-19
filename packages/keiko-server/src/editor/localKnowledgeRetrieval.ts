@@ -16,6 +16,7 @@ import type { KnowledgeStore } from "@oscharko-dev/keiko-local-knowledge";
 import type { UiHandlerDeps } from "../deps.js";
 import type { RouteResult } from "../routes.js";
 import {
+  centralEmbeddingModelOption,
   createEmbeddingAdapter,
   scopeStateFailure,
   selectedCapsulesForScope,
@@ -66,7 +67,7 @@ export async function retrieveEditorLocalKnowledge(
     return { kind: "conflict", routeResult: adapter };
   }
   const retrieval = await runLocalKnowledgeRetrieval(
-    { store, embeddingAdapter: adapter, signal },
+    { store, embeddingAdapter: adapter, signal, ...centralEmbeddingModelOption(deps, store) },
     {
       text: queryText,
       ...(scope.kind === "capsule" ? { capsuleId: scope.capsuleId } : {}),

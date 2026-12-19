@@ -2731,6 +2731,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.processing.documents": "Dokumentübersicht lesen",
   "chat.processing.source": "Quelle lesen",
   "chat.processing.search": "Quelle durchsuchen",
+  "chat.processing.retrieve": "Dokumente durchsuchen",
   "chat.processing.folder": "Im Ordner nachsehen",
   "chat.processing.folderList": "Ordner ansehen",
   "chat.processing.folderSearch": "Ordner durchsuchen",
@@ -5769,6 +5770,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Derzeit ist kein dialogfähiges Modell verfügbar. Prüfe den Gateway- und Modellstatus in den Einstellungen.",
   "chat.noModelActivated":
     "Es ist noch kein Modell bereit. Öffne Einstellungen > Modelle und aktiviere ein Modell, dann kannst du chatten.",
+  "chat.setupHint.choose-model.title": "Richte ein Modell ein, um zu chatten",
+  "chat.setupHint.choose-model.body":
+    "Keiko braucht ein Modell aus deinem Gateway, bevor du chatten kannst. Füge eins unter Einstellungen > Modelle hinzu.",
+  "chat.setupHint.activate-model.title": "Aktiviere ein Modell, um zu chatten",
+  "chat.setupHint.action.choose-model": "Modell einrichten",
+  "chat.setupHint.action.activate-model": "Modell aktivieren",
   "chat.loadingGateway": "Verbindung zum Gateway wird hergestellt…",
   "chat.send.hint": "Gib eine Nachricht ein, um sie zu senden",
   "chat.send.label": "Nachricht senden",
@@ -7638,10 +7645,20 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "modelSpeed.level.fast": "Zügig",
   "modelSpeed.level.moderate": "Mäßig",
   "modelSpeed.level.slow": "Langsam",
-  "modelSpeed.rate": "{rate} Token/s",
   "modelSpeed.details": "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde.",
   "modelSpeed.detailsWithFirst":
-    "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde. Erster Text nach {firstToken}.",
+    "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde. Erste Ausgabe nach {firstToken}.",
+  "modelSpeed.gauge.title": "Modellgeschwindigkeit",
+  "modelSpeed.gauge.rate": "{rate} Token/s",
+  "modelSpeed.gauge.firstText": "Erste Ausgabe nach {time}",
+  "modelSpeed.gauge.bounds":
+    "Grün ab {fast} Token/s, Gelb ab {slow}, Rot unter {slow}. Geschätzt aus dem Text, den das Modell streamt.",
+  "modelSpeed.gauge.last": "Letzte Antwort: {rate} Token/s",
+  "modelSpeed.gauge.none": "Noch keine Antwort gemessen.",
+  "modelSpeed.gauge.live": "Live, während das Modell antwortet.",
+  "modelSpeed.gauge.restLabel":
+    "Modellgeschwindigkeit. Letzte Antwort: etwa {rate} Token pro Sekunde.",
+  "modelSpeed.gauge.noneLabel": "Modellgeschwindigkeit. Noch keine Antwort gemessen.",
   "modelWait.slow": "Das Modell antwortet gerade langsam. Keiko wartet weiter.",
   "modelWait.retrying": "Der Modelldienst ist gerade ausgelastet. Keiko versucht es weiter.",
   "modelWait.elapsed": "wartet seit {elapsed}",

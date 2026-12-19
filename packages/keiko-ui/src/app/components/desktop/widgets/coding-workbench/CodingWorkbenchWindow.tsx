@@ -1,5 +1,7 @@
 "use client";
 
+import { isMemoryInterfaceOffered } from "../../windows/interfaceOffer";
+import { ModelSpeedReadingProvider } from "../../model-speed/ModelSpeedReadingContext";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
@@ -274,13 +276,20 @@ import { failedCommandCount } from "./CodingWorkbenchToolDetail";
 import { feedRowKeys, JumpToLatest } from "./CodingWorkbenchJumpToLatest";
 import { answeredWithoutTools, heldChangesetCallId, runPhase } from "./codingWorkbenchRunFacts";
 import { useRestoredRunTimeline } from "./codingWorkbenchRestoredRun";
-import { offeredSavedCodingModel, rememberCodingModel } from "./codingModelPreference";
+import {
+  offeredSavedCodingModel,
+  rememberCodingModel,
+  useSavedCodingModel,
+} from "./codingModelPreference";
 import { CodingWorkbenchModelActivation } from "./CodingWorkbenchModelActivation";
 import {
   configuredCatalogModels,
   type WorkbenchModelReadiness,
 } from "./codingWorkbenchModelReadiness";
 import { useWorkbenchModelNotice } from "./useWorkbenchModelNotice";
+import { CodingWorkbenchSetupHint, openRepositoryPicker } from "./CodingWorkbenchSetupHint";
+import { WorkbenchModelSetupStepContext } from "./workbenchSetupStep";
+import { modelSetupStep, type SetupCondition } from "@/lib/setup-condition";
 import type { ModelActivation } from "@/lib/useModelActivation";
 import { agentSelectionLocked, reportAgentSelection } from "./codingWorkbenchAgent";
 import { useCodingWorkbenchIdentityEvidence } from "./useCodingWorkbenchIdentityEvidence";
@@ -1661,7 +1670,7 @@ export function CodingWorkbenchWindow({
     shownBranch: boundCheckoutBranch(activeWorkspace, repositoryRoot),
     taskPending: history.pending,
   });
-  const { alert, modelReadiness, modelActivation } = useWorkbenchModelNotice({
+  const { alert, modelReadiness, modelActivation, setup } = useWorkbenchModelNotice({
     checkoutBranchChangedTo: checkoutBranchMovedTo(shownAtRefusal, branchInventory),
     state,
     catalog: chatCatalog,
@@ -1702,45 +1711,48 @@ export function CodingWorkbenchWindow({
       openEditorFile={onOpenEditorFile}
     >
       <ActivityWaitingContext.Provider value={activityWaitingValue}>
-        <WorkbenchContent
-          history={history}
-          onOpenHistory={onOpenHistory}
-          onOpenWorkbench={onOpenWorkbench}
-          state={state}
-          actions={actions}
-          activeWorkspace={activeWorkspace}
-          selectedRoot={selectedRoot}
-          selectedBranch={selectedBranch}
-          taskIntent={taskIntent}
-          draftOwner={draftOwner}
-          draftPersistence={draftPersistence}
-          onTaskIntentChange={activeRunConflict.onTaskIntentChange}
-          activeRunElsewhere={activeRunConflict.visible}
-          taskSeedWaiting={taskSeedWaiting}
-          retryHandoffRunStatus={retryHandoffRunStatus}
-          focusRef={focusRef}
-          alert={alert}
-          modelReadiness={modelReadiness}
-          modelActivation={modelActivation}
-          onOpenSettings={onOpenSettings}
-          workbenchLabel={workbenchLabel}
-          onDecision={decideApproval}
-          research={research}
-          skills={skills}
-          codingModels={codingModels}
-          onSelectedModelChange={modelSelection.onChange}
-          authority={authority}
-          onOpenGit={onOpenGit}
-          onSelectRepository={onSelectRepository}
-          onSelectBranch={onSelectBranch}
-          location={location}
-          locationState={locationState}
-          onSelectLocation={onSelectLocation}
-          runWorkspace={runWorkspace}
-          repositoryRoot={repositoryRoot}
-          runIsActive={runIsActive}
-          taskBranchMove={taskBranchMove}
-        />
+        <ModelSpeedReadingProvider modelKey={state.selectedModelId}>
+          <WorkbenchContent
+            history={history}
+            onOpenHistory={onOpenHistory}
+            onOpenWorkbench={onOpenWorkbench}
+            state={state}
+            actions={actions}
+            activeWorkspace={activeWorkspace}
+            selectedRoot={selectedRoot}
+            selectedBranch={selectedBranch}
+            taskIntent={taskIntent}
+            draftOwner={draftOwner}
+            draftPersistence={draftPersistence}
+            onTaskIntentChange={activeRunConflict.onTaskIntentChange}
+            activeRunElsewhere={activeRunConflict.visible}
+            taskSeedWaiting={taskSeedWaiting}
+            retryHandoffRunStatus={retryHandoffRunStatus}
+            focusRef={focusRef}
+            alert={alert}
+            modelReadiness={modelReadiness}
+            modelActivation={modelActivation}
+            setup={setup}
+            onOpenSettings={onOpenSettings}
+            workbenchLabel={workbenchLabel}
+            onDecision={decideApproval}
+            research={research}
+            skills={skills}
+            codingModels={codingModels}
+            onSelectedModelChange={modelSelection.onChange}
+            authority={authority}
+            onOpenGit={onOpenGit}
+            onSelectRepository={onSelectRepository}
+            onSelectBranch={onSelectBranch}
+            location={location}
+            locationState={locationState}
+            onSelectLocation={onSelectLocation}
+            runWorkspace={runWorkspace}
+            repositoryRoot={repositoryRoot}
+            runIsActive={runIsActive}
+            taskBranchMove={taskBranchMove}
+          />
+        </ModelSpeedReadingProvider>
       </ActivityWaitingContext.Provider>
     </CodingWorkbenchOpenFileProvider>
   );
@@ -1851,14 +1863,12 @@ function useCodingModelSelection(
     !models.some((model) => model.id === state.selectedModelId);
   const catalogUnavailable = catalogEmpty || selectionPending;
   const selected = models.find((model) => model.id === state.selectedModelId);
+  const saved = useSavedCodingModel();
   useEffect(() => {
     if (state.runtimePreference !== "managed-gateway" || catalogUnavailable) return;
-    // #3873: the operator's saved choice while the gateway still offers it, else the default.
-    const next =
-      selected?.id ??
-      offeredSavedCodingModel(models)?.id ??
-      electedCodingDefault(models)?.id ??
-      null;
+    // #4849: nothing is elected before the server said which model the person chose last.
+    if (!saved.loaded) return;
+    const next = codingModelToHold(selected?.id, models, saved.modelId);
     if (next !== state.selectedModelId) {
       setHumanSelectedId(null);
       // The window's own choice, not a person's pick: it is read with `check=use` (#4351).
@@ -1868,6 +1878,8 @@ function useCodingModelSelection(
     actions,
     catalogUnavailable,
     models,
+    saved.loaded,
+    saved.modelId,
     selected?.id,
     state.runtimePreference,
     state.selectedModelId,
@@ -1881,6 +1893,21 @@ function useCodingModelSelection(
       rememberCodingModel(modelId);
     },
   };
+}
+
+// #3873: the held model, else the operator's saved choice while the gateway still offers it, else
+// the default.
+function codingModelToHold(
+  selectedId: string | undefined,
+  models: readonly ModelCapability[],
+  saved: string | null,
+): string | null {
+  return (
+    selectedId ??
+    offeredSavedCodingModel(models, saved)?.id ??
+    electedCodingDefault(models)?.id ??
+    null
+  );
 }
 
 function useCodingReasoningEffortSelection(
@@ -2051,6 +2078,8 @@ interface WorkbenchContentProps {
   readonly alert: string | null;
   /** The not-activated / failed-check fact about the Workbench's model, and the in-place action. */
   readonly modelReadiness: WorkbenchModelReadiness | null;
+  /** Whether a missing model or repository is a setup step or a failure (#4848). */
+  readonly setup: SetupCondition;
   readonly modelActivation: ModelActivation;
   readonly onOpenSettings: (() => void) | undefined;
   readonly workbenchLabel: string;
@@ -2454,35 +2483,48 @@ function EditorBridgeUnavailableNotice({ visible }: { readonly visible: boolean 
 function WorkbenchContent({ alert, workbenchLabel, ...columns }: WorkbenchContentProps): ReactNode {
   const { state } = columns;
   const recovery = recoveryForActiveWorkspace(state.run.value, columns.activeWorkspace);
+  const t = useCodingWorkbenchTranslate();
+  const shell = useRef<HTMLElement>(null);
+  const setupStep = modelSetupStep(columns.setup);
   return (
-    <section
-      className={styles.shell}
-      aria-label={workbenchLabel}
-      data-state={state.run.value?.state ?? "idle"}
-    >
-      <h2 className="sr-only">{workbenchLabel}</h2>
-      <CodingWorkbenchPairingHold unpaired={state.pairing === "unpaired"}>
-        <WorkbenchHeader columns={columns} />
-        <div className={styles.body}>
-          <WorkbenchAlert message={alert} failure={visibleAlertFailure(state)} />
-          <CodingWorkbenchModelActivation
-            readiness={columns.modelReadiness}
-            activation={columns.modelActivation}
-            onOpenSettings={columns.onOpenSettings}
-          />
-          <CodingWorkbenchToolCheck state={state} onCheck={columns.actions.setSelectedModel} />
-          <WorkbenchStatusNotice state={state} />
-          <WorkspaceHoldNotice
-            hold={columns.activeWorkspace.runHold}
-            refreshing={columns.activeWorkspace.loading}
-            refresh={columns.activeWorkspace.refresh}
-            recoveryVisible={recovery !== null && recovery.recoveryAcknowledged !== true}
-            openHistory={columns.onOpenHistory}
-          />
-          <WorkbenchColumns {...columns} />
-        </div>
-      </CodingWorkbenchPairingHold>
-    </section>
+    <WorkbenchModelSetupStepContext.Provider value={setupStep}>
+      <section
+        ref={shell}
+        className={styles.shell}
+        aria-label={workbenchLabel}
+        data-state={state.run.value?.state ?? "idle"}
+      >
+        <h2 className="sr-only">{workbenchLabel}</h2>
+        <CodingWorkbenchPairingHold unpaired={state.pairing === "unpaired"}>
+          <WorkbenchHeader columns={columns} />
+          <div className={styles.body}>
+            <WorkbenchAlert message={alert} failure={visibleAlertFailure(state)} />
+            <CodingWorkbenchSetupHint
+              setup={columns.setup}
+              readiness={columns.modelReadiness}
+              activation={columns.modelActivation}
+              onOpenSettings={columns.onOpenSettings}
+              onChooseRepository={(): void => openRepositoryPicker(shell, t)}
+            />
+            <CodingWorkbenchModelActivation
+              readiness={setupStep === null ? columns.modelReadiness : null}
+              activation={columns.modelActivation}
+              onOpenSettings={columns.onOpenSettings}
+            />
+            <CodingWorkbenchToolCheck state={state} onCheck={columns.actions.setSelectedModel} />
+            <WorkbenchStatusNotice state={state} />
+            <WorkspaceHoldNotice
+              hold={columns.activeWorkspace.runHold}
+              refreshing={columns.activeWorkspace.loading}
+              refresh={columns.activeWorkspace.refresh}
+              recoveryVisible={recovery !== null && recovery.recoveryAcknowledged !== true}
+              openHistory={columns.onOpenHistory}
+            />
+            <WorkbenchColumns {...columns} />
+          </div>
+        </CodingWorkbenchPairingHold>
+      </section>
+    </WorkbenchModelSetupStepContext.Provider>
   );
 }
 
@@ -2555,6 +2597,7 @@ function workbenchStartBlocker(
     locationState,
     taskBranchMove,
     modelReadiness,
+    setup,
   }: Pick<
     WorkbenchContentProps,
     | "state"
@@ -2563,6 +2606,7 @@ function workbenchStartBlocker(
     | "locationState"
     | "taskBranchMove"
     | "modelReadiness"
+    | "setup"
   >,
   t: CodingWorkbenchTranslate,
   showSetup: boolean,
@@ -2572,7 +2616,7 @@ function workbenchStartBlocker(
   if (!locationState.ready) return t(locationBlockerKey(locationState));
   if (taskBranchMove !== null)
     return t("codingWorkbench.composer.taskBranchMoved", { ...taskBranchMove });
-  return startBlockedReason(state, t, showSetup, authority.errorMessage, modelReadiness);
+  return startBlockedReason(state, t, showSetup, authority.errorMessage, modelReadiness, setup);
 }
 
 // The repository catalog reloads when the selected folder's workspace is found lost or back (#4491).
@@ -2846,8 +2890,9 @@ function WorkbenchColumns(
     expectedBranch,
     promptDelivery,
     // The global Memory switch is the only Memory control (owner decision 2026-12-14): a new run
-    // states memory on, and a Retry takes its run's own choice (`createRetryMutation`).
-    projectMemoryEnabled: true,
+    // states memory on, and a Retry takes its run's own choice (`createRetryMutation`). While the
+    // interface hides MemoriaViva (#4846) a new run states it off: nobody could see it working.
+    projectMemoryEnabled: isMemoryInterfaceOffered(),
     jiraPodId: connectors.jiraPodId,
     githubPodId: connectors.githubPodId,
     knowledgeScopes: connectors.knowledgeScopes,

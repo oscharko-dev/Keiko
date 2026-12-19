@@ -3110,6 +3110,15 @@ describe("handleGatewaySetup", () => {
     const config = requiredGatewayConfig(deps);
 
     const resaved = parseGatewayConfig(rawConfigFromCurrent(config, undefined));
+    // #4821: the operator's central embedding model survives every setup rewrite.
+    expect(
+      parseGatewayConfig(
+        rawConfigFromCurrent(
+          { ...config, retrieval: { embeddingModelId: "example-chat-model" } },
+          undefined,
+        ),
+      ).retrieval,
+    ).toEqual({ embeddingModelId: "example-chat-model" });
     expect(requiredProvider(resaved, "shared-stt").credentialOrigin).toBe("gateway-connection");
     expect(requiredProvider(resaved, "example-chat-model")).not.toHaveProperty("credentialOrigin");
 

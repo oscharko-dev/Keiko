@@ -111,7 +111,7 @@ knowledge_base:
   code_guidelines:
     enabled: true
     filePatterns:
-      - files: "AGENTS.md,CONTRIBUTING.md,docs/qa/review-standards.md"
+      - files: "AGENTS.md,CONTRIBUTING.md,docs/feature-contracts.md,docs/qa/review-standards.md"
         applyTo: "**"
       - files: "docs/qa/review-settlement.md,docs/qa/autonomous-quality-gates.md,docs/qa/external-quality-gates.md"
         applyTo: "**"

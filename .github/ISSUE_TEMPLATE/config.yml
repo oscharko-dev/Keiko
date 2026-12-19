@@ -3,9 +3,9 @@ contact_links:
   - name: Report a security vulnerability (private)
     url: https://github.com/oscharko-dev/Keiko/security/advisories/new
     about: Suspected vulnerability or data-loss issue? Report it privately, never in a public issue. See SECURITY.md.
-  - name: Ask a question or share an idea
+  - name: Ask a question
     url: https://github.com/oscharko-dev/Keiko/discussions
-    about: Questions about using Keiko and ideas that are not yet a planned task.
+    about: Questions about using Keiko. Feature requests are not accepted; see CONTRIBUTING.md.
   - name: Report a problem without a GitHub account
     url: https://github.com/oscharko-dev/Keiko/blob/dev/docs/user-finding-report.md
     about: Fill in the account-free form and send it through your Keiko support or pilot contact.

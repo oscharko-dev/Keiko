@@ -7,6 +7,12 @@ Amended by owner decision, 2026-09-18, to assign one portable build owner and re
 human publish authorization (#3548). D9 added by owner decision, 2026-09-18: the human
 authorization moves to the start, as one release button, and the publish starts by itself.
 
+Amended 2026-12-18 (#4851, [ADR-0183](ADR-0183-linux-desktop-community-tier.md) D2): `linux-x64` is
+no longer released. `stage-linux-production`, `qualify-linux-production` and `stage-linux-manual`
+are gone, so a rehearsal no longer signs a Linux receipt; the tag's release authority and
+approved-runtime-input checks run in the `release-inputs` job, whose success `assemble` needs. Text
+below that names the Linux jobs describes the design before this amendment.
+
 ## Amends
 
 - [ADR-0121](ADR-0121-portable-managed-install-and-release-asset-update-authority.md) D8: the
@@ -41,15 +47,15 @@ The release-candidate planner is the single decision owner for both tag creation
 It emits one of three portable build owners for the exact pushed SHA:
 
 - `stable-tag` when the version is approved and not yet published. The dev workflow does not stage
-  it; the exact tag push performs the one authoritative four-target build.
+  it; the exact tag push performs the one authoritative build of the released targets.
 - `dev-rehearsal` when the version is already published. This preserves full-chain regression
   coverage for ordinary post-release development without duplicating a release candidate build.
 - `none` when the version is unapproved, the SHA is stale, or another publish owns the tag.
 
-A `dev-rehearsal` runs the `stage`, `stage-linux-production`, `qualify-linux-production`, and
-`assemble` jobs with the stable steps: native staging with `--release`, the USearch, launch/setup,
-and secure-read smokes, Linux qualification, OIDC signing, sealing, offline re-verification on a
-fresh runner, the Windows setup companion build, assembly, and GitHub Attestations. The release tag
+A `dev-rehearsal` runs the `stage` and `assemble` jobs with the stable steps: native staging with
+`--release`, the USearch, launch/setup, and secure-read smokes, the Windows setup companion build,
+assembly, and GitHub Attestations. (Until #4851 it also ran the Linux qualification, OIDC signing,
+sealing and fresh-runner re-verification of the retired Linux jobs.) The release tag
 the assembly binds is derived from the committed version, `v<package.json version>`, never from the
 ref name.
 
@@ -79,11 +85,15 @@ upload stay with an explicit human dispatch on the tag.
 **Amendment (owner decision, 2026-12-17, #4810).** Both checks are pure functions of the one tree
 every staging leg builds, so each event judges them exactly once. A dev push leaves them to Core
 quality, which judged the same tree on its pull request. A stable tag is its own input and judges
-both in `stage-linux-production`'s tag authority step, whose success `assemble` needs. A manual
-dispatch runs `check:portable-approvals` once in `stage-linux-manual`. The Windows and macOS
-staging legs judge neither.
+both in the `release-inputs` job's tag authority step, whose success `assemble` needs. A manual
+dispatch runs `check:portable-approvals` once in the same job. The Windows and macOS staging legs
+judge neither. (Until #4851 the Linux release jobs carried these checks.)
 
 ### D4 — A rehearsal signs under its own identity
+
+Retired with the Linux archive (#4851): no release job signs a Linux receipt any more, and #4854
+removed the signing script, the rehearsal policy, its verifier and the fence test. The text below
+records the design while it was in force.
 
 The Linux receipt's Sigstore certificate names the workflow ref that signed it, so a rehearsal signs
 as `…/portable-assets.yml@refs/heads/dev`. `scripts/linux-portable-signing.mjs` verifies that
@@ -109,10 +119,13 @@ verifies as a release.
 Every deployment protection rule must pass before a job that references an environment gets a
 runner. A rehearsal entering `portable-release-signing` would stall once that environment receives a
 stable-tag deployment policy or the approval the signing contract describes, and it would run next
-to any credential provisioned there. The Linux production job therefore selects
-`portable-release-rehearsal` on `dev` and `portable-release-signing` on a tag. GitHub creates the
-rehearsal environment on its first reference, without protection rules or secrets. Independently of
-the environment, a step may read a secret only behind a reviewed stable-tag condition.
+to any credential provisioned there. Since #4851 the `release-inputs` job enters
+`portable-release-signing` on a stable tag push only; it does not run on `dev`, and `assemble`
+accepts its skip only there, so the rehearsal enters no environment. (Until #4851 the Linux
+production job selected `portable-release-rehearsal` on `dev` and `portable-release-signing` on a
+tag.) Independently of the environment, a step may read a secret only behind a reviewed stable-tag
+condition. Only that stable tag push records a GitHub Deployment; a dispatch and a rehearsal record none and
+never appear in the Deployments panel.
 
 ### D7 — Every job works on the commit that triggered the run
 
@@ -209,6 +222,9 @@ publishes; it only has to be verifiable by it.
   incomplete evidence all still need a new press. A re-run keeps the copied `authorize` job; if
   `authorize` itself never got a runner, it runs as `github-actions[bot]` and accepts only a commit an
   owner requested with the button, as for any dispatch by the automation.
+- **Proven macOS qualifications are reused.** The customer-shape journey and the macOS native
+  boundary that the pull request passed on the tag's tree are not executed again; ADR-0178 D7
+  defines the binding and its fail-closed fallback (#4804).
 - **A partial re-run publishes the staged tarball.** "Re-run failed jobs" copies every job that already
   succeeded into the new attempt with its original start and completion times, while the artifacts of
   that execution keep the earlier attempt in their names. The publisher therefore binds the staged
@@ -243,10 +259,11 @@ publishes; it only has to be verifiable by it.
 ## Consequences
 
 - A release-only defect surfaces on the `dev` push that introduces it, not in a tagged release.
-- Each releasable SHA costs one full four-platform tag build. It no longer also consumes a complete
-  dev rehearsal. Already-published versions retain one cancellable dev rehearsal per latest SHA.
-- Each rehearsal writes public Sigstore transparency-log entries for the Linux receipt and the GitHub
-  Attestations. They name the repository, `refs/heads/dev`, and the commit, which the public
+- Each releasable SHA costs one full tag build of every released platform. It no longer also
+  consumes a complete dev rehearsal. Already-published versions retain one cancellable dev rehearsal
+  per latest SHA.
+- Each rehearsal writes public Sigstore transparency-log entries for the GitHub Attestations (until
+  #4851 also for the Linux receipt). They name the repository, `refs/heads/dev`, and the commit, which the public
   repository already discloses, and they cannot be removed.
 - `portable-release-signing` can take a `v*` deployment policy and a required approval without
   affecting `dev`.
@@ -269,8 +286,7 @@ publishes; it only has to be verifiable by it.
 `scripts/__tests__/release-portable-assets-workflow.test.mjs` pins the trigger and concurrency, the
 single-owner gating, the tag-only authority, the signing-lane mapping, the environment split, the
 checkout binding, secret gating, the derived release tag, and the resolver's refusal of a rehearsal
-run and bundle. `scripts/__tests__/linux-qualification-rehearsal-fence.test.mjs` pins the consumers
-of the rehearsal policy. For D8 and D9, `release-candidate.test.mjs` proves every tag decision
+run and bundle. For D8 and D9, `release-candidate.test.mjs` proves every tag decision
 in-process, including the request and the held tag, and `release-automation.test.mjs` proves every
 start and authorization decision; `release-candidate-workflow.test.mjs` pins triggers, grants, the
 secrets and the step order of the candidate, the button and the event-driven start;

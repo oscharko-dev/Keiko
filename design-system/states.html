@@ -10,7 +10,7 @@
         document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
         var c = localStorage.getItem("keiko-ds-contrast");
         if (c === "more") document.documentElement.dataset.hc = "more";
-      } catch (e) {
+      } catch {
         // localStorage can throw when storage is disabled or restricted (private browsing,
         // blocked cookies); the hardcoded fallback below is the complete, correct handling —
         // there is no logging sink on a static doc page to report to.
@@ -283,8 +283,11 @@
           <div>
             Ship a component only when every checked cell is implemented and screenshotted in the
             seven canonical modes. Loading uses the skeleton tokens; error uses
-            <code>--feedback-danger</code>; syncing uses <code>--feedback-info</code>; conflict uses
-            <code>--feedback-warning</code> — always paired with an icon and a word.
+            <code>--feedback-danger</code> and means only a failure, data loss or a security risk;
+            syncing uses <code>--feedback-info</code>; conflict uses
+            <code>--feedback-warning</code> — always paired with an icon and a word. A blocked or
+            not-yet-set-up state is never an error: take its level from the
+            <a href="messages.html#mapping">severity mapping</a>.
           </div>
         </div>
       </section>

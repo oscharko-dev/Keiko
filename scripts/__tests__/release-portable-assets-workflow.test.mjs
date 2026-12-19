@@ -13,12 +13,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
 import {
-  importGraphReachesDist,
-  providesBuiltPackages,
-  repositoryScriptsIn,
-} from "./workflow-script-graph.mjs";
-
-import {
   PORTABLE_ASSETS_ARTIFACT_NAME,
   resolvePortableAssetsManifest,
   validatePortableAssetsRunSnapshot,
@@ -101,7 +95,7 @@ describe("Windows runtime helper workflow toolchain", () => {
 });
 
 describe("portable release-trust workflow", () => {
-  it("builds and natively smokes all four stable targets without Apple or Microsoft signing", () => {
+  it("builds and natively smokes the three stable targets without Apple or Microsoft signing", () => {
     const stage = workflowJob("stage");
     expect(stage.strategy.matrix.include).toEqual([
       { platform_target: "windows-x64", runner: "windows-2025" },
@@ -120,11 +114,8 @@ describe("portable release-trust workflow", () => {
     expect(namedStep(stage, "Build unsigned Windows setup companion").if).toBe(
       "runner.os == 'Windows'",
     );
-    const linux = workflowJob("stage-linux-production");
-    expect(linux["runs-on"]).toBe("ubuntu-latest");
-    expect(namedStep(linux, "Stage stable runtime for Keiko release trust").run).toContain(
-      "--release",
-    );
+    // #4851: linux-x64 is no longer built, qualified or released.
+    expect(portableWorkflow).not.toMatch(/--target linux-x64|portable-stage-linux-x64/u);
   });
 
   it("uses the pinned Windows toolchain before both stable and manual non-evaluation staging", () => {
@@ -163,46 +154,43 @@ describe("portable release-trust workflow", () => {
   // OpenCode's glob/grep tools run ripgrep (#3897). The stager refuses to build a payload without
   // the digest-verified binary, so every stage job must provision it first and prove the staged
   // copy runs before anything downstream trusts the artifact.
-  it.each([
-    ["stage", "${{ matrix.platform_target }}"],
-    ["stage-linux-manual", "linux-x64"],
-    ["stage-linux-production", "linux-x64"],
-  ])("provisions and functionally smokes the pinned ripgrep in %s", (jobName, target) => {
-    const steps = workflowJob(jobName).steps;
-    const indexOf = (name) => steps.findIndex((step) => step.name === name);
-    const provision = indexOf("Provision the pinned ripgrep runtime");
-    const prepare = indexOf("Prepare approved sidecar payloads");
-    const smoke = indexOf("Functionally smoke the staged ripgrep executable");
-    const usearchSmoke = indexOf("Functionally smoke the staged USearch addon");
-    const launchSmoke = indexOf("Smoke test the staged artifact");
-    expect(steps[provision].run).toBe("npm run provision:ripgrep");
-    expect(steps[provision].if).toBeUndefined();
-    expect(provision).toBeGreaterThan(-1);
-    expect(provision).toBeLessThan(prepare);
-    expect(steps[smoke].run).toBe(
-      `node scripts/smoke-portable-ripgrep.mjs .portable-runtime/staging/${target} ${target}`,
-    );
-    expect(steps[smoke].if).toBeUndefined();
-    expect(smoke).toBeGreaterThan(usearchSmoke);
-    expect(smoke).toBeLessThan(launchSmoke);
-    // The staging commands, whichever variant a trigger selects, all sit between the two.
-    const stages = steps
-      .map((step, index) => ({ step, index }))
-      .filter(({ step }) => step.run?.startsWith("node scripts/run-portable-assets-stage.mjs"));
-    expect(stages.length).toBeGreaterThan(0);
-    for (const { index } of stages) {
-      expect(index).toBeGreaterThan(provision);
-      expect(index).toBeLessThan(smoke);
-    }
-  });
+  it.each([["stage", "${{ matrix.platform_target }}"]])(
+    "provisions and functionally smokes the pinned ripgrep in %s",
+    (jobName, target) => {
+      const steps = workflowJob(jobName).steps;
+      const indexOf = (name) => steps.findIndex((step) => step.name === name);
+      const provision = indexOf("Provision the pinned ripgrep runtime");
+      const prepare = indexOf("Prepare approved sidecar payloads");
+      const smoke = indexOf("Functionally smoke the staged ripgrep executable");
+      const usearchSmoke = indexOf("Functionally smoke the staged USearch addon");
+      const launchSmoke = indexOf("Smoke test the staged artifact");
+      expect(steps[provision].run).toBe("npm run provision:ripgrep");
+      expect(steps[provision].if).toBeUndefined();
+      expect(provision).toBeGreaterThan(-1);
+      expect(provision).toBeLessThan(prepare);
+      expect(steps[smoke].run).toBe(
+        `node scripts/smoke-portable-ripgrep.mjs .portable-runtime/staging/${target} ${target}`,
+      );
+      expect(steps[smoke].if).toBeUndefined();
+      expect(smoke).toBeGreaterThan(usearchSmoke);
+      expect(smoke).toBeLessThan(launchSmoke);
+      // The staging commands, whichever variant a trigger selects, all sit between the two.
+      const stages = steps
+        .map((step, index) => ({ step, index }))
+        .filter(({ step }) => step.run?.startsWith("node scripts/run-portable-assets-stage.mjs"));
+      expect(stages.length).toBeGreaterThan(0);
+      for (const { index } of stages) {
+        expect(index).toBeGreaterThan(provision);
+        expect(index).toBeLessThan(smoke);
+      }
+    },
+  );
 
   it("keeps native signing optional and out of the release authority path", () => {
     expect(Object.keys(portableWorkflowDocument.jobs)).toEqual([
       "rehearsal-readiness",
       "stage",
-      "stage-linux-manual",
-      "stage-linux-production",
-      "qualify-linux-production",
+      "release-inputs",
       "assemble",
     ]);
     expect(portableWorkflow).not.toMatch(
@@ -212,10 +200,19 @@ describe("portable release-trust workflow", () => {
     expect(workflowJob("stage").permissions).toEqual({
       contents: "read",
     });
-    const linuxEnvironment = workflowJob("stage-linux-production").environment;
-    expect(valueForRef(linuxEnvironment, "refs/tags/v1.0.0")).toBe("portable-release-signing");
-    // A rehearsal must not wait on, or reach into, the signing environment.
-    expect(valueForRef(linuxEnvironment, "refs/heads/dev")).toBe("portable-release-rehearsal");
+    // The protected release environment still gates a stable tag build (#4851 moved it from the
+    // retired Linux release job to release-inputs, whose success assemble needs). A dispatch and a
+    // dev rehearsal never enter it, and no job but release-inputs references an environment.
+    const inputs = workflowJob("release-inputs");
+    expect(inputs.environment).toBe(
+      "${{ github.event_name == 'push' && 'portable-release-signing' || '' }}",
+    );
+    expect(inputs.if).not.toContain("refs/heads/dev");
+    for (const [name, job] of Object.entries(portableWorkflowDocument.jobs)) {
+      if (name !== "release-inputs") expect(job.environment, name).toBeUndefined();
+    }
+    expect(inputs.permissions).toEqual({ contents: "read" });
+    expect(JSON.stringify(inputs)).not.toMatch(/secrets\./u);
     // The planner reads the release state but has no write authority.
     const readiness = workflowJob("rehearsal-readiness");
     expect(readiness.environment).toBeUndefined();
@@ -225,9 +222,13 @@ describe("portable release-trust workflow", () => {
 
   it("assembles only a complete stable matrix and keeps attestations supplementary", () => {
     const assemble = workflowJob("assemble");
-    expect(assemble.needs).toEqual(["stage", "stage-linux-production", "qualify-linux-production"]);
+    expect(assemble.needs).toEqual(["stage", "release-inputs"]);
     expect(assemble.if).toContain("needs.stage.result == 'success'");
-    expect(assemble.if).toContain("needs.qualify-linux-production.result == 'success'");
+    // A stable tag assembles only after its release inputs were judged; a dev rehearsal leaves them
+    // to Core quality and may find the job skipped, never failed.
+    expect(assemble.if).toContain(
+      "(needs.release-inputs.result == 'success' || (github.ref == 'refs/heads/dev' && needs.release-inputs.result == 'skipped'))",
+    );
     expect(assemble.if).toContain("!contains(github.ref_name, '-')");
     expect(assemble.permissions).toEqual({
       attestations: "write",
@@ -238,7 +239,7 @@ describe("portable release-trust workflow", () => {
     expect(valueForRef(bundleName, "refs/tags/v1.0.0")).toBe(PORTABLE_ASSETS_ARTIFACT_NAME);
     expect(valueForRef(bundleName, "refs/heads/dev")).not.toBe(PORTABLE_ASSETS_ARTIFACT_NAME);
     expect(assemble.steps.filter((step) => step.uses?.startsWith("actions/attest@"))).toHaveLength(
-      6,
+      5,
     );
   });
 
@@ -260,51 +261,6 @@ describe("portable release-trust workflow", () => {
     expect(evaluation.run).toContain("--evaluation");
     expect(ordinary.if).toContain("!inputs.evaluation_build");
     expect(ordinary.run).not.toContain("--evaluation");
-    const linux = workflowJob("stage-linux-manual");
-    expect(namedStep(linux, "Stage unsigned evaluation runtime for manual smoke").run).toContain(
-      "--evaluation",
-    );
-    expect(linux.permissions).toEqual({ contents: "read" });
-  });
-
-  it("attests Linux only after exact runtime qualification and re-verifies without OIDC", () => {
-    const stage = workflowJob("stage-linux-production");
-    const fresh = workflowJob("qualify-linux-production");
-    const stepIndex = (job, name) => job.steps.findIndex((step) => step.name === name);
-    const qualify = stepIndex(stage, "Qualify the exact Linux runtime and namespace gateway");
-    const attest = stepIndex(stage, "Attest the exact qualification receipt with GitHub OIDC");
-    const finalize = stepIndex(stage, "Seal and verify the production Linux archive");
-    const upload = stepIndex(stage, "Upload verified Linux target artifact");
-
-    expect(stage.permissions["id-token"]).toBe("write");
-    expect(qualify).toBeGreaterThan(-1);
-    expect(qualify).toBeLessThan(attest);
-    expect(attest).toBeLessThan(finalize);
-    expect(finalize).toBeLessThan(upload);
-    expect(fresh.permissions).toEqual({ contents: "read" });
-    expect(JSON.stringify(fresh)).toContain("--verify-only true");
-  });
-
-  it("relaxes hosted-runner namespace isolation before every Linux qualification", () => {
-    // Both Linux jobs run the real namespace-gateway proof, which creates a network namespace.
-    // Ubuntu 24.04 blocks unprivileged user namespaces via AppArmor and the hosted image ships no
-    // iproute2, so without ./.github/actions/setup-sandbox-isolation the denied-egress child fails
-    // closed BEFORE printing its BLOCKED/TIMEOUT marker and the proof sees an empty stdout. That is
-    // how the v1.0.0 release failed on 2026-09-13: ci.yml calls this action in seven jobs and
-    // e2e-extended.yml in two, while portable-assets.yml called it in none.
-    const isolation = "./.github/actions/setup-sandbox-isolation";
-
-    for (const name of ["stage-linux-production", "qualify-linux-production"]) {
-      const job = workflowJob(name);
-      const isolationAt = job.steps.findIndex((step) => step.uses === isolation);
-      const qualifyAt = job.steps.findIndex((step) =>
-        String(step.run ?? "").includes("qualify-linux-runtime-release.mjs"),
-      );
-
-      expect(isolationAt, `${name} must set up sandbox isolation`).toBeGreaterThan(-1);
-      expect(qualifyAt, `${name} must run the namespace-gateway qualification`).toBeGreaterThan(-1);
-      expect(isolationAt, `${name} must isolate before it qualifies`).toBeLessThan(qualifyAt);
-    }
   });
 
   it("keeps the Linux-only isolation action out of the Windows and macOS matrix", () => {
@@ -313,7 +269,7 @@ describe("portable release-trust workflow", () => {
     // not an omission.
     const isolation = "./.github/actions/setup-sandbox-isolation";
 
-    for (const name of ["stage", "assemble"]) {
+    for (const name of Object.keys(portableWorkflowDocument.jobs)) {
       expect(
         workflowJob(name).steps.some((step) => step.uses === isolation),
         `${name} must not call the Linux-only isolation action`,
@@ -321,83 +277,11 @@ describe("portable release-trust workflow", () => {
     }
   });
 
-  it("builds workspace packages before any Linux step that loads built package output", () => {
-    // qualify-linux-production installs with --ignore-scripts and stages nothing, so no step of its
-    // own produces packages/*/dist — yet linux-portable-signing.mjs imports the built keiko-server
-    // production discovery module. The first ever run of that job, on the v1.0.0 release of
-    // 2026-09-13, died there with ERR_MODULE_NOT_FOUND after six earlier Linux repairs, while the
-    // plain-node load proof in linux-portable-signing.test.mjs stayed green: it runs in a checkout
-    // that already carries dist. This pin holds the job's provisioning, which that proof cannot see.
-    for (const name of ["stage-linux-production", "qualify-linux-production"]) {
-      const job = workflowJob(name);
-      const providerAt = job.steps.findIndex((step) => providesBuiltPackages(step.run));
-      job.steps.forEach((step, index) => {
-        for (const script of repositoryScriptsIn(String(step.run ?? ""))) {
-          if (!importGraphReachesDist(script)) continue;
-          expect(providerAt, `${name}: ${script} imports packages/*/dist`).toBeGreaterThan(-1);
-          expect(providerAt, `${name}: ${script} runs before the packages are built`).toBeLessThan(
-            index,
-          );
-        }
-      });
-    }
-  });
-
-  it("re-verifies the sealed Linux artifact only after building the packages it imports", () => {
-    // The named-step form of the incident above, and a check that the import walk still sees the
-    // dist import it was written for — a walker that goes blind would pass the pin over a broken job.
-    const steps = workflowJob("qualify-linux-production").steps.map((step) => step.name);
-    const buildAt = steps.indexOf("Build workspace packages");
-    const verifyAt = steps.indexOf(
-      "Re-verify the offline Sigstore bundle, archive, and production discovery",
-    );
-
-    expect(importGraphReachesDist("scripts/linux-portable-signing.mjs")).toBe(true);
-    expect(buildAt).toBeGreaterThan(-1);
-    expect(verifyAt).toBeGreaterThan(-1);
-    expect(buildAt).toBeLessThan(verifyAt);
-  });
-
-  it("hands the verified Linux tree to the fresh qualification with its file modes intact", () => {
-    // upload-artifact's zipped upload stores every file as 644 (its README: "Permission Loss"), so
-    // a job that downloads portable-stage-linux-x64 holds a native helper it cannot execute, and
-    // the two requalification steps that spawn it would die with EACCES. The action's documented
-    // remedy is a tar uploaded as-is (archive: false), which download-artifact hands back unchanged
-    // and tar -p unpacks with its modes. assemble keeps consuming the zipped portable-stage-* set.
-    const tarball = "linux-x64-qualification-tree.tar";
-    const stage = workflowJob("stage-linux-production");
-    const fresh = workflowJob("qualify-linux-production");
-    const runs = (step, text) => String(step.run ?? "").includes(text);
-
-    const packAt = stage.steps.findIndex((step) =>
-      runs(step, `-cpf "$RUNNER_TEMP/${tarball}" linux-x64`),
-    );
-    const packUpload = stage.steps[packAt + 1];
-    expect(packAt).toBeGreaterThan(-1);
-    expect(String(packUpload?.uses)).toMatch(/^actions\/upload-artifact@/u);
-    expect(packUpload?.with?.archive).toBe(false);
-    expect(String(packUpload?.with?.path).endsWith(`/${tarball}`)).toBe(true);
-    expect(tarball.startsWith("portable-stage-")).toBe(false);
-
-    const downloadAt = fresh.steps.findIndex(
-      (step) =>
-        /^actions\/download-artifact@/u.test(String(step.uses)) && step.with?.name === tarball,
-    );
-    const unpackAt = fresh.steps.findIndex((step) => runs(step, "-xpf") && runs(step, tarball));
-    const firstUse = fresh.steps.findIndex((step) =>
-      runs(step, ".portable-runtime/staging/linux-x64"),
-    );
-    expect(downloadAt).toBeGreaterThan(-1);
-    expect(unpackAt).toBeGreaterThan(downloadAt);
-    expect(firstUse).toBeGreaterThan(unpackAt);
-    expect(fresh.steps.some((step) => step.with?.name === "portable-stage-linux-x64")).toBe(false);
-  });
-
   it("bounds each artifact download attempt and makes the second attempt the last", () => {
     // ADR-0139 D6: actions/download-artifact retries only a stream that stays silent for 30
     // seconds. On 2026-12-10 a 958 MB tree that normally arrives in under a minute trickled for 23
     // minutes and the fresh qualification ran out of its budget, which turned dev red.
-    for (const id of ["qualify-linux-production", "assemble"]) {
+    for (const id of ["assemble"]) {
       const job = workflowJob(id);
       const downloads = job.steps.filter((step) =>
         /^actions\/download-artifact@/u.test(String(step.uses)),
@@ -555,8 +439,8 @@ describe("release workflow portable asset manifest resolution", () => {
 describe("jobs downstream of the rehearsal readiness on a tag push", () => {
   // rehearsal-readiness runs only on a dev push, so every tag push and every dispatch skips it. A job
   // condition without a status function gets GitHub's implicit success(), which counts that skipped
-  // ancestor as not successful: the first v1.0.1 tag build staged all four targets and then skipped
-  // the Linux qualification, the assembly and the publish handoff, and still concluded "success".
+  // ancestor as not successful: the first v1.0.1 tag build staged every target and then skipped a
+  // qualification, the assembly and the publish handoff, and still concluded "success".
   const jobs = portableWorkflowDocument.jobs;
   const needsOf = (id) => [jobs[id]?.needs ?? []].flat();
   const hasAncestor = (id, ancestor, seen = new Set()) =>
@@ -569,14 +453,7 @@ describe("jobs downstream of the rehearsal readiness on a tag push", () => {
   const downstream = Object.keys(jobs).filter((id) => hasAncestor(id, "rehearsal-readiness"));
 
   it("covers every job the release path needs after the readiness", () => {
-    expect(downstream).toEqual(
-      expect.arrayContaining([
-        "stage",
-        "stage-linux-production",
-        "qualify-linux-production",
-        "assemble",
-      ]),
-    );
+    expect(downstream).toEqual(expect.arrayContaining(["stage", "assemble"]));
   });
 
   it.each(downstream)("gives %s an explicit status function", (id) => {
@@ -612,7 +489,7 @@ describe("stable release rehearsal on dev", () => {
     expect(readiness.steps.find((step) => step.id === "plan")?.run).toBe(
       "node scripts/release-candidate.mjs --plan",
     );
-    for (const name of ["stage", "stage-linux-production"]) {
+    for (const name of ["stage"]) {
       const job = workflowJob(name);
       expect(jobNeeds(job), `${name} must wait for readiness`).toContain("rehearsal-readiness");
       expect(job.if, `${name} must survive a skipped readiness job`).toMatch(
@@ -623,7 +500,7 @@ describe("stable release rehearsal on dev", () => {
   });
 
   it("keeps tag identity on stable tags and leaves required checks to the publish handoff", () => {
-    for (const name of ["stage", "stage-linux-production"]) {
+    for (const name of ["stage", "release-inputs"]) {
       const job = workflowJob(name);
       const authority = namedStep(job, "Validate stable tag and governed release authority");
       expect(authority.if, `${name} authority`).toContain("startsWith(github.ref, 'refs/tags/v')");
@@ -632,30 +509,28 @@ describe("stable release rehearsal on dev", () => {
       expect(authority.run).not.toContain("verify-release-required-checks.mjs");
     }
     // #4810: both file checks are pure functions of the one tree every leg builds, so each event
-    // judges them exactly once, in its Linux job. A dev push leaves them to Core quality, which
-    // judged the pull-request-proven tree; a tag is its own input and judges them in
-    // stage-linux-production, whose success the assemble job needs.
+    // judges them exactly once. A dev push leaves them to Core quality, which judged the
+    // pull-request-proven tree; a tag is its own input and judges them in release-inputs, whose
+    // success the assemble job needs. That job held them inside the Linux release job until #4851.
     const runsOf = (job) => job.steps.map((step) => step.run ?? "").join("\n");
+    const inputs = workflowJob("release-inputs");
+    expect(inputs.if).toBe(
+      "${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) }}",
+    );
     for (const check of [
       "npm run check:release-required-workflows",
       "npm run check:portable-approvals",
     ]) {
       expect(runsOf(workflowJob("stage")), `stage legs: ${check}`).not.toContain(check);
-      const production = namedStep(
-        workflowJob("stage-linux-production"),
-        "Validate stable tag and governed release authority",
-      );
+      const production = namedStep(inputs, "Validate stable tag and governed release authority");
       expect(production.if).toBe("${{ startsWith(github.ref, 'refs/tags/v') }}");
       expect(production.run).toContain(check);
-      expect(
-        runsOf(workflowJob("stage-linux-production")).split(check).length - 1,
-        `stage-linux-production: ${check} once`,
-      ).toBe(1);
     }
-    expect(jobNeeds(workflowJob("assemble"))).toContain("stage-linux-production");
-    expect(
-      namedStep(workflowJob("stage-linux-manual"), "Validate approved runtime inputs").run,
-    ).toBe("npm run check:portable-approvals");
+    expect(runsOf(inputs).split("npm run check:release-required-workflows").length - 1).toBe(1);
+    expect(jobNeeds(workflowJob("assemble"))).toContain("release-inputs");
+    const dispatch = namedStep(inputs, "Validate approved runtime inputs");
+    expect(dispatch.if).toBe("${{ github.event_name == 'workflow_dispatch' }}");
+    expect(dispatch.run).toBe("npm run check:portable-approvals");
     const core = parse(readFileSync(".github/workflows/ci.yml", "utf8")).jobs[
       "core-quality"
     ].steps.map((step) => step.run);
@@ -663,22 +538,7 @@ describe("stable release rehearsal on dev", () => {
     expect(core).toContain("npm run check:portable-approvals");
   });
 
-  it("verifies a rehearsal in the rehearsal lane and a release in the release lane", () => {
-    for (const [jobName, stepName] of [
-      ["stage-linux-production", "Seal and verify the production Linux archive"],
-      [
-        "qualify-linux-production",
-        "Re-verify the offline Sigstore bundle, archive, and production discovery",
-      ],
-    ]) {
-      const step = namedStep(workflowJob(jobName), stepName);
-      expect(step.run, stepName).toContain('--lane "$SIGNING_LANE"');
-      expect(valueForRef(step.env.SIGNING_LANE, "refs/heads/dev")).toBe("rehearsal");
-      expect(valueForRef(step.env.SIGNING_LANE, "refs/tags/v1.0.0")).toBe("release");
-    }
-  });
-
-  it("builds, signs, and assembles exactly the commit that triggered the run", () => {
+  it("builds and assembles exactly the commit that triggered the run", () => {
     // An explicit ref makes actions/checkout fetch that ref's tip when the job starts; on
     // refs/heads/dev that can already be a newer push, while every artifact is bound to GITHUB_SHA.
     for (const [jobName, job] of Object.entries(portableWorkflowDocument.jobs)) {
@@ -686,7 +546,7 @@ describe("stable release rehearsal on dev", () => {
       expect(checkout, `${jobName} checkout`).toBeDefined();
       expect(checkout.with?.ref, `${jobName} must check out the event commit`).toBeUndefined();
     }
-    for (const jobName of ["stage", "stage-linux-production", "qualify-linux-production"]) {
+    for (const jobName of ["stage", "release-inputs"]) {
       const { steps } = workflowJob(jobName);
       const verify = steps.findIndex((step) => step.name === "Verify checked-out commit");
       expect(verify, `${jobName} verifies its commit`).toBeGreaterThan(0);
