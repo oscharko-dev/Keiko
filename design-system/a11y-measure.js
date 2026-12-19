@@ -24,8 +24,15 @@
   // Resolve ANY CSS colour string (oklch, oklab, color-mix, rgb…) to [r,g,b,a 0–255].
   function toRGBA(str) {
     ctx.clearRect(0, 0, 1, 1);
+    // Unsupported canvas colours leave fillStyle unchanged. Distinguish that
+    // from a real black token so the audit never silently measures a fallback.
     ctx.fillStyle = "#000";
-    ctx.fillStyle = str; // ignored if invalid → stays #000
+    ctx.fillStyle = str;
+    if (ctx.fillStyle === "#000000") {
+      ctx.fillStyle = "#fff";
+      ctx.fillStyle = str;
+      if (ctx.fillStyle === "#ffffff") return null;
+    }
     ctx.fillRect(0, 0, 1, 1);
     var d = ctx.getImageData(0, 0, 1, 1).data;
     return [d[0], d[1], d[2], d[3] / 255];
@@ -42,12 +49,13 @@
   }
   function lin(c) {
     c /= 255;
-    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
   }
   function lum(rgb) {
     return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
   }
   function ratio(fg, bg) {
+    if (fg === null || bg === null) return NaN;
     var a = lum(fg),
       b = lum(bg),
       hi = Math.max(a, b),
@@ -82,6 +90,13 @@
       "position:fixed;left:-9999px;top:0;width:0;height:0;pointer-events:none;color:" +
       UNRESOLVED_SENTINEL;
     probe = document.createElement("span");
+    // Even the reduced-motion duration of 0.001ms can leave WebKit reading
+    // the previous colour during this synchronous batch, including for a
+    // missing token. Neither the sentinel nor the probe may interpolate.
+    for (const node of [probeParent, probe]) {
+      node.style.setProperty("transition-property", "none", "important");
+      node.style.setProperty("animation-name", "none", "important");
+    }
     probeParent.appendChild(probe);
     document.body.appendChild(probeParent);
     return probe;
@@ -91,8 +106,9 @@
   function setMode(m) {
     if (m === "light" || m === "lightHC") root.setAttribute("data-theme", "light");
     else root.setAttribute("data-theme", "dark");
-    if (m === "darkHC" || m === "lightHC") root.setAttribute("data-hc", "more");
-    else root.removeAttribute("data-hc");
+    // The user's Auto preference still applies outside this synchronous read.
+    // An OS preference for more contrast must not mask failures in normal modes.
+    root.setAttribute("data-hc", m === "darkHC" || m === "lightHC" ? "more" : "audit-normal");
   }
   function snapshot() {
     return [root.getAttribute("data-theme"), root.getAttribute("data-hc")];
@@ -119,10 +135,12 @@
   // Public single-mode resolve (sets the mode on root, reads, restores).
   function resolve(expr, modeKey) {
     var s = snapshot();
-    setMode(modeKey);
-    var v = resolveLive(expr);
-    restore(s);
-    return v;
+    try {
+      setMode(modeKey);
+      return resolveLive(expr);
+    } finally {
+      restore(s);
+    }
   }
 
   // Composite translucent inputs over the selected base. An unresolved

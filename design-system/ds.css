@@ -7,6 +7,14 @@
 html[data-theme="dark"] {
   color-scheme: dark;
 }
+/* Paint ink, control edges and surfaces together. Keep ordinary hover and
+   progress transitions available outside a user-initiated palette switch. */
+html[data-palette-switch],
+html[data-palette-switch] *,
+html[data-palette-switch] *::before,
+html[data-palette-switch] *::after {
+  transition-property: none !important;
+}
 *,
 *::before,
 *::after {

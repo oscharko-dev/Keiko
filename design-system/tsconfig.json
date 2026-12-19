@@ -13,6 +13,7 @@
     "reference.d.ts",
     "reference.js",
     "reference.test.js",
+    "engines.test.js",
     "avatars.js",
     "inventory.js",
     "workspace.js",

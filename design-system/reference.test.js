@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { chromium } from "@playwright/test";
 import { createRequire } from "node:module";
 import postcss from "postcss";
+import { auditPalette } from "./audit-palette.js";
 
 const here = import.meta.dirname;
 /** @param {string} file */
@@ -13,6 +14,18 @@ const sheets = readdirSync(here).filter((name) => name.endsWith(".css"));
 const pages = readdirSync(here)
   .filter((name) => name.endsWith(".html"))
   .map((name) => name.slice(0, -5));
+
+test("the normal audit colours follow canonical tokens even under OS high contrast", async () => {
+  assert.equal(
+    read("audit-palette.css"),
+    await auditPalette(),
+    "Run node design-system/audit-palette.js",
+  );
+  for (const name of pages) {
+    const markup = read(name + ".html");
+    if (markup.includes("a11y-measure.js")) assert.ok(markup.includes("audit-palette.css"), name);
+  }
+});
 
 test("the catalogue distinguishes deployed names from reference-only proposals", () => {
   /** @type {{compileProductDesignTokens(root: string): string}} */
