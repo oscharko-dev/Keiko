@@ -1920,11 +1920,11 @@ function partlyReadWords(
 ): { readonly title: string; readonly description: string } {
   if (cause === "search-model") {
     return {
-      title: t("localKnowledge.detail.partial.searchModel.title"),
-      description:
+      title:
         failed === 1
-          ? t("localKnowledge.detail.partial.searchModel.description.one")
-          : t("localKnowledge.detail.partial.searchModel.description.many", { count: failed }),
+          ? t("localKnowledge.detail.partial.searchModel.title.one")
+          : t("localKnowledge.detail.partial.searchModel.title.many", { count: failed }),
+      description: t("localKnowledge.detail.partial.searchModel.description"),
     };
   }
   return {

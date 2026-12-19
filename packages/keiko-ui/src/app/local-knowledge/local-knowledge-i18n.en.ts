@@ -80,7 +80,7 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.pod.meta.partlyRead.many":
     "{done} of {total} processed · {count} documents could not be read",
   "localKnowledge.pod.meta.partlyReadSearchModel":
-    "{done} of {total} processed · the search model is not reachable",
+    "{done} of {total} processed · {count} not processed by the search model",
   "localKnowledge.pod.meta.failedSearchModel": "Stopped: the search model is not reachable",
   "localKnowledge.pod.meta.failed": "Stopped before it was finished",
   "localKnowledge.pod.meta.processedToday": "processed today, {time}",
@@ -181,11 +181,12 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.detail.tech.privacy.summary": "Index stays on this computer",
   "localKnowledge.detail.partial.title.one": "1 document could not be read",
   "localKnowledge.detail.partial.title.many": "{count} documents could not be read",
-  "localKnowledge.detail.partial.searchModel.title": "The search model is not reachable",
-  "localKnowledge.detail.partial.searchModel.description.one":
-    "1 document could not be made searchable yet. The other documents answer normally. Try again once the search model answers.",
-  "localKnowledge.detail.partial.searchModel.description.many":
-    "{count} documents could not be made searchable yet. The other documents answer normally. Try again once the search model answers.",
+  "localKnowledge.detail.partial.searchModel.title.one":
+    "The search model did not process 1 document",
+  "localKnowledge.detail.partial.searchModel.title.many":
+    "The search model did not process {count} documents",
+  "localKnowledge.detail.partial.searchModel.description":
+    "The files themselves are fine and the other documents answer normally. Try again once the search model answers.",
   "localKnowledge.detail.partial.description":
     "The other documents answer normally. File notes under Technical details say why.",
   "localKnowledge.disconnect.title": "Remove documents from pod",

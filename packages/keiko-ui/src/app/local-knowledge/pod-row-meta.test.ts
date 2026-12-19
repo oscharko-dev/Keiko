@@ -75,7 +75,7 @@ describe("rowRunMeta", () => {
         },
         de,
       ),
-    ).toBe("3 von 5 eingelesen · Das Suchmodell ist nicht erreichbar");
+    ).toBe("3 von 5 eingelesen · 2 vom Suchmodell nicht verarbeitet");
     expect(
       rowRunMeta(
         {

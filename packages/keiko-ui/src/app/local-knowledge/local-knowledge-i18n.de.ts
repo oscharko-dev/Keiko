@@ -82,7 +82,7 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.pod.meta.partlyRead.many":
     "{done} von {total} eingelesen · {count} Dokumente nicht lesbar",
   "localKnowledge.pod.meta.partlyReadSearchModel":
-    "{done} von {total} eingelesen · Das Suchmodell ist nicht erreichbar",
+    "{done} von {total} eingelesen · {count} vom Suchmodell nicht verarbeitet",
   "localKnowledge.pod.meta.failedSearchModel": "Gestoppt: Das Suchmodell ist nicht erreichbar",
   "localKnowledge.pod.meta.failed": "Vor dem Ende gestoppt",
   "localKnowledge.pod.meta.processedToday": "eingelesen heute, {time}",
@@ -184,11 +184,12 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.tech.privacy.summary": "Index bleibt auf diesem Computer",
   "localKnowledge.detail.partial.title.one": "1 Dokument konnte nicht gelesen werden",
   "localKnowledge.detail.partial.title.many": "{count} Dokumente konnten nicht gelesen werden",
-  "localKnowledge.detail.partial.searchModel.title": "Das Suchmodell ist nicht erreichbar",
-  "localKnowledge.detail.partial.searchModel.description.one":
-    "1 Dokument ist noch nicht durchsuchbar. Die übrigen Dokumente antworten normal. Versuche es erneut, sobald das Suchmodell antwortet.",
-  "localKnowledge.detail.partial.searchModel.description.many":
-    "{count} Dokumente sind noch nicht durchsuchbar. Die übrigen Dokumente antworten normal. Versuche es erneut, sobald das Suchmodell antwortet.",
+  "localKnowledge.detail.partial.searchModel.title.one":
+    "Das Suchmodell hat 1 Dokument nicht verarbeitet",
+  "localKnowledge.detail.partial.searchModel.title.many":
+    "Das Suchmodell hat {count} Dokumente nicht verarbeitet",
+  "localKnowledge.detail.partial.searchModel.description":
+    "Die Dateien selbst sind in Ordnung, die übrigen Dokumente antworten normal. Versuche es erneut, sobald das Suchmodell antwortet.",
   "localKnowledge.detail.partial.description":
     "Die übrigen Dokumente antworten normal. Die Dateihinweise unter Technische Details nennen den Grund.",
   "localKnowledge.disconnect.title": "Dokumente aus dem Pod entfernen",

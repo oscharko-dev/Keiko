@@ -280,6 +280,9 @@
   border-top: 0;
 }
 
+/* A section that renders nothing (Jira without pods) may stand first: the band after it is first. */
+.cmpFrame > :empty:first-child + * .cmpGroup:first-child,
+.cmpFrame > :empty:first-child + .cmpGroup,
 .cmpFrame > :first-child .cmpGroup:first-child,
 .cmpFrame > .cmpGroup:first-child {
   border-radius: calc(var(--cmp-frame-radius) - 1px) calc(var(--cmp-frame-radius) - 1px) 0 0;

@@ -489,12 +489,10 @@ describe("CapsuleDetail — partly read and search model hints", () => {
 
   it("names a search model outage as the cause instead of unreadable documents", async () => {
     render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(PARTLY_READ_SEARCH_MODEL)} />);
-    const title = await screen.findByText("The search model is not reachable");
+    const title = await screen.findByText("The search model did not process 2 documents");
     const hint = title.closest("[data-tone]");
     expect(hint).toHaveAttribute("data-tone", "warn");
-    expect(
-      within(hint as HTMLElement).getByText(/2 documents could not be made searchable yet\./u),
-    ).toBeVisible();
+    expect(within(hint as HTMLElement).getByText(/The files themselves are fine/u)).toBeVisible();
     expect(screen.queryByText("2 documents could not be read")).toBeNull();
     expect(within(hint as HTMLElement).getByRole("button", { name: "Try again" })).toBeVisible();
   });
