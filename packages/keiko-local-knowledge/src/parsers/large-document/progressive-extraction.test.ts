@@ -217,6 +217,52 @@ describe("runProgressiveExtraction", () => {
     }
   });
 
+  it("keeps reading a healthy document whose whole run is longer than the wall-clock bound", async () => {
+    // Owner decision 2026-11-24: a fixed bound that ends healthy work is a defect. Each window
+    // finishes well inside the bound, so the run must complete however long it takes in total.
+    const config = { totalPages: 6, pageChars: 5, pagesPerWindow: 1 };
+    const policy: LargeDocumentResourcePolicy = {
+      ...DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY,
+      maxWallClockMs: 1_000,
+    };
+    let clock = 0;
+    const tick = (): number => {
+      clock += 400;
+      return clock;
+    };
+    const summary = await runProgressiveExtraction(
+      syntheticProgressiveExtractor(config),
+      syntheticStreamingSource(config),
+      options({ now: tick }, policy),
+      collectingSink(),
+    );
+    expect(clock).toBeGreaterThan(policy.maxWallClockMs);
+    expect(summary.stopReason).toBe("completed");
+    expect(summary.coverage).toBe("complete");
+    expect(summary.pageCount).toBe(6);
+  });
+
+  it("still stops a window that makes no progress within the wall-clock bound", async () => {
+    const config = { totalPages: 6, pageChars: 5, pagesPerWindow: 1 };
+    const policy: LargeDocumentResourcePolicy = {
+      ...DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY,
+      maxWallClockMs: 1_000,
+    };
+    // start, then (check, flushed) per window: two quick windows, then a stalled third.
+    const times = [0, 100, 200, 300, 400, 5_000];
+    let call = 0;
+    const clock = (): number => times[Math.min(call++, times.length - 1)] ?? 0;
+    const summary = await runProgressiveExtraction(
+      syntheticProgressiveExtractor(config),
+      syntheticStreamingSource(config),
+      options({ now: clock }, policy),
+      collectingSink(),
+    );
+    expect(summary.stopReason).toBe("timeout");
+    expect(summary.coverage).toBe("partial");
+    expect(summary.pageCount).toBe(2);
+  });
+
   it("reports no coverage for an empty document", async () => {
     const config = { totalPages: 0, pageChars: 10, pagesPerWindow: 2 };
     const summary = await runProgressiveExtraction(

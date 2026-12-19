@@ -21,9 +21,11 @@ import type { KnowledgeStore } from "../store.js";
 
 import { runIndexingJob } from "./orchestrator.js";
 import type { OpenAIEmbeddingAdapter } from "@oscharko-dev/keiko-model-gateway";
+import { SELECT_BOUNDED_CHUNKS_SQL, boundedMaxChunks } from "./bounded-indexing.js";
+import { resolveChunkingOptions } from "../chunking/chunker.js";
 import { countVectorsForDocument } from "./vector-persist.js";
 import { selectExtractionCheckpoint } from "./checkpoint-persist.js";
-import { deterministicVector, happyAdapter } from "./_support.js";
+import { deterministicVector, happyAdapter, scriptedAdapter } from "./_support.js";
 import type { IndexingEvent, IndexingOptions } from "./types.js";
 
 const ROOT = "/srv/bounded";
@@ -285,5 +287,68 @@ describe("bounded large-document indexing", () => {
     expect(checkpoint?.phase).toBe("failed");
     expect(checkpoint?.embeddedChunkCursor).toBe(1);
     expect(checkpoint?.terminalDiagnostics[0]?.code).toBe("RESOURCE_POLICY_EXCEEDED");
+  });
+});
+
+describe("bounded large-document resume token", () => {
+  // A restart during one long document must leave a job that can resume from its checkpoint. The
+  // job row's resume token used to move only when a whole document finished, so a restart during
+  // a single large document recovered the job as failed ("cannot be resumed safely").
+  it("advances the job's resume token after every embedded batch, before the document ends", async () => {
+    const seen: (string | null)[] = [];
+    const adapter = scriptedAdapter({
+      responder: (req) => {
+        const row = store._internal.db
+          .prepare("SELECT resume_token FROM indexing_jobs WHERE capsule_id = :c")
+          .get({ c: capsuleId }) as { readonly resume_token: string | null } | undefined;
+        seen.push(row?.resume_token ?? null);
+        return {
+          ok: true,
+          value: {
+            vector: deterministicVector(req.input, DEFAULT_EMBEDDING.vectorDimensions),
+            modelId: DEFAULT_EMBEDDING.modelId,
+          },
+        };
+      },
+    });
+    const content = syntheticDoc(6, 12);
+    const events = await drain(runIndexingJob(options(content, { embeddingAdapter: adapter })));
+    expect(events.some((e) => e.kind === "job-failed")).toBe(false);
+    expect(seen.length).toBeGreaterThan(1);
+    expect(seen[0]).toBeNull();
+    // The last embed call happens before the document ends; a token is already durable by then.
+    expect(seen.at(-1)).not.toBeNull();
+  });
+});
+
+describe("boundedMaxChunks", () => {
+  it("takes the large-document policy bound, not the standard per-document default", () => {
+    expect(boundedMaxChunks(undefined, DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY)).toBe(
+      DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY.maxChunkCount,
+    );
+    expect(DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY.maxChunkCount).toBeGreaterThan(
+      resolveChunkingOptions(undefined).maxChunks,
+    );
+  });
+
+  it("keeps the standard default when no large-document policy applies", () => {
+    expect(boundedMaxChunks(undefined, undefined)).toBe(
+      resolveChunkingOptions(undefined).maxChunks,
+    );
+  });
+});
+
+describe("bounded embed batch query", () => {
+  // A 75,000-passage document cost about 22 s per batch when the missing-vector join read every
+  // vector of the pod per passage, which starved the server for hours. Each passage must find its
+  // vector through an index keyed by the chunk.
+  it("looks each passage's vector up by an index on the chunk, not by a scan of the pod", () => {
+    const plan = store._internal.db
+      .prepare(`EXPLAIN QUERY PLAN ${SELECT_BOUNDED_CHUNKS_SQL}`)
+      .all({ c: "capsule", d: "document", limit: 64 }) as unknown as readonly {
+      readonly detail: string;
+    }[];
+    const vectorStep = plan.map((row) => row.detail).find((detail) => detail.includes(" v "));
+    expect(vectorStep).toMatch(/chunk_id=\?/u);
   });
 });

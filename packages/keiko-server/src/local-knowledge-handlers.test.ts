@@ -1,5 +1,13 @@
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,6 +57,7 @@ import {
   handleDeleteLocalKnowledgeCapsule,
   handleCancelLocalKnowledgeCapsuleIndexing,
   handleConnectLocalKnowledgeCapsule,
+  typedFileAsFilesScope,
   handleCreateLocalKnowledgeCapsule,
   handleCreateLocalKnowledgeCapsuleSet,
   handleDeleteLocalKnowledgeCapsuleSet,
@@ -851,6 +860,126 @@ describe("local-knowledge handlers", () => {
     );
 
     expect(result.status, JSON.stringify(result.body)).toBe(201);
+  });
+
+  // The path entry says "Folder or file": a typed single file used to be refused with "Source path
+  // must be an existing directory." (Knowledge Pods 1.7.0 real-app check). It now connects as
+  // the same single-file scope the native Files… dialog sends.
+  describe("a typed path that names one file", () => {
+    const connectTyped = async (tmp: string, rootPath: string): Promise<RouteResult> =>
+      handleConnectLocalKnowledgeCapsule(
+        {
+          ...baseCtx(tmp, "POST", {
+            scope: { kind: "folder", rootPath, recursive: true },
+            displayName: "Docs",
+          }),
+          params: { capsuleId: "cap-1" },
+        },
+        depsFor(tmp),
+      );
+
+    const seeded = (): { tmp: string; docsRoot: string } => {
+      const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+      tempDirs.push(tmp);
+      seedStore(tmp).store.close();
+      const docsRoot = join(tmp, "docs");
+      mkdirSync(docsRoot, { recursive: true });
+      writeFileSync(join(docsRoot, "alpha.md"), "# Alpha\n", "utf8");
+      return { tmp, docsRoot };
+    };
+
+    it("connects as a single-file source in the file's folder", async () => {
+      const { tmp, docsRoot } = seeded();
+      const result = await connectTyped(tmp, join(docsRoot, "alpha.md"));
+      expect(result.status, JSON.stringify(result.body)).toBe(201);
+      const body = result.body as {
+        readonly sources: readonly { readonly scope: { kind: string; files?: string[] } }[];
+      };
+      expect(body.sources).toHaveLength(1);
+      expect(body.sources[0]?.scope.kind).toBe("files");
+      expect(body.sources[0]?.scope.files).toEqual(["alpha.md"]);
+    });
+
+    it("stores the name a picked file gets, not the file name with its dot turned into a space", async () => {
+      const { tmp, docsRoot } = seeded();
+      const result = await handleConnectLocalKnowledgeCapsule(
+        {
+          ...baseCtx(tmp, "POST", {
+            scope: { kind: "folder", rootPath: join(docsRoot, "alpha.md"), recursive: true },
+          }),
+          params: { capsuleId: "cap-1" },
+        },
+        depsFor(tmp),
+      );
+      expect(result.status, JSON.stringify(result.body)).toBe(201);
+      const body = result.body as { readonly sources: readonly { readonly displayName: string }[] };
+      expect(body.sources[0]?.displayName).toBe("docs");
+    });
+
+    it("refuses a credential file in an ordinary folder, typed or picked", async () => {
+      const { tmp, docsRoot } = seeded();
+      writeFileSync(join(docsRoot, ".env"), "TOKEN=x\n", "utf8");
+      const typed = await connectTyped(tmp, join(docsRoot, ".env"));
+      expect(typed.status).toBe(400);
+      expect(JSON.stringify(typed.body)).toContain("denied location");
+      const picked = await handleConnectLocalKnowledgeCapsule(
+        {
+          ...baseCtx(tmp, "POST", {
+            scope: { kind: "files", rootPath: docsRoot, files: ["alpha.md", ".env"] },
+            displayName: "Docs",
+          }),
+          params: { capsuleId: "cap-1" },
+        },
+        depsFor(tmp),
+      );
+      expect(picked.status).toBe(400);
+    });
+
+    it("leaves a missing path and a folder with globs to the folder rules", async () => {
+      const { tmp, docsRoot } = seeded();
+      expect((await connectTyped(tmp, join(docsRoot, "missing.md"))).status).toBe(400);
+      expect(
+        typedFileAsFilesScope({
+          kind: "folder",
+          rootPath: join(docsRoot, "alpha.md"),
+          recursive: true,
+          includeGlobs: ["*.md"],
+        }).kind,
+      ).toBe("folder");
+    });
+
+    it("is the same source as the native single-file pick, so it is not added twice", async () => {
+      const { tmp, docsRoot } = seeded();
+      expect((await connectTyped(tmp, join(docsRoot, "alpha.md"))).status).toBe(201);
+      const picked = await handleConnectLocalKnowledgeCapsule(
+        {
+          ...baseCtx(tmp, "POST", {
+            scope: { kind: "files", rootPath: docsRoot, files: ["alpha.md"] },
+            displayName: "Docs",
+          }),
+          params: { capsuleId: "cap-1" },
+        },
+        depsFor(tmp),
+      );
+      const body = picked.body as { readonly sources: readonly unknown[] };
+      expect(body.sources).toHaveLength(1);
+    });
+
+    it("still refuses a link to a file and an oversized file", async () => {
+      const { tmp, docsRoot } = seeded();
+      const outside = join(tmp, "outside.md");
+      writeFileSync(outside, "# Outside\n", "utf8");
+      symlinkSync(outside, join(docsRoot, "link.md"));
+      const linked = await connectTyped(tmp, join(docsRoot, "link.md"));
+      expect(linked.status).toBe(400);
+
+      const oversized = join(docsRoot, "oversized.bin");
+      writeFileSync(oversized, "");
+      truncateSync(oversized, DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY.maxRawFileBytes + 1);
+      const big = await connectTyped(tmp, oversized);
+      expect(big.status).toBe(400);
+      expect(JSON.stringify(big.body)).toContain("maximum indexable file size");
+    });
   });
 
   it("refuses a files-scope connect when one selected file exceeds the size ceiling", async () => {
@@ -4064,6 +4193,193 @@ describe("local-knowledge handlers", () => {
 
     expect(result.body).toMatchObject({
       health: { indexingRecovery: { jobId: "job-active", state: "active" } },
+    });
+  });
+
+  describe("pod list run summary (knowledge-pods.html#long)", () => {
+    const INSERT_JOB =
+      "INSERT INTO indexing_jobs (id, capsule_id, source_ids_json, started_at, finished_at, status, total_documents, processed_documents, failed_documents, skipped_documents, last_error_code, last_error_message, resume_token, cancellation_requested) VALUES (:id, :c, '[\"src-1\"]', :started, :finished, :status, 5, 4, 1, 0, :code, :message, :token, 0)";
+
+    async function listFor(tmp: string): Promise<Record<string, unknown> | undefined> {
+      const result = await handleListLocalKnowledgeCapsules(baseCtx(tmp, "GET"), depsFor(tmp));
+      expect(result.status).toBe(200);
+      const body = result.body as { readonly capsules: readonly Record<string, unknown>[] };
+      return body.capsules[0];
+    }
+
+    it("leaves the run out for a pod that was never processed", async () => {
+      const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+      tempDirs.push(tmp);
+      seedStore(tmp).store.close();
+
+      expect(await listFor(tmp)).not.toHaveProperty("latestRun");
+    });
+
+    it("projects the newest finished run body-free, without its message", async () => {
+      const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+      tempDirs.push(tmp);
+      const { store, capId } = seedStore(tmp);
+      const insert = store._internal.db.prepare(INSERT_JOB);
+      insert.run({
+        id: "job-old",
+        c: capId,
+        started: 5,
+        finished: 6,
+        status: "succeeded",
+        code: null,
+        message: null,
+        token: null,
+      });
+      insert.run({
+        id: "job-new",
+        c: capId,
+        started: 10,
+        finished: 40,
+        status: "failed",
+        code: "EMBEDDING_GATEWAY_UNAVAILABLE",
+        message: "secret /srv/path",
+        token: null,
+      });
+      store.close();
+
+      const entry = await listFor(tmp);
+      expect(entry?.latestRun).toEqual({
+        status: "failed",
+        startedAt: 10,
+        finishedAt: 40,
+        totalDocuments: 5,
+        processedDocuments: 4,
+        failedDocuments: 1,
+        skippedDocuments: 0,
+        lastErrorCode: "EMBEDDING_GATEWAY_UNAVAILABLE",
+        resumableDocuments: 0,
+      });
+      expect(JSON.stringify(entry)).not.toContain("/srv/path");
+    });
+
+    it("names the resume id of a run an abandoned-job recovery kept resumable (Interrupted)", async () => {
+      const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+      tempDirs.push(tmp);
+      const { store, capId } = seedStore(tmp);
+      store._internal.db
+        .prepare("UPDATE capsules SET lifecycle_state = 'indexing' WHERE id = :c")
+        .run({ c: capId });
+      store._internal.db.prepare(INSERT_JOB).run({
+        id: "job-running",
+        c: capId,
+        started: 10,
+        finished: null,
+        status: "running",
+        code: null,
+        message: null,
+        token: "doc-1#u0#c3",
+      });
+      store.close();
+
+      const entry = await listFor(tmp);
+      expect(entry?.latestRun).toMatchObject({ status: "running", resumeJobId: "job-running" });
+    });
+
+    it("keeps the resume id off a run that is alive in this process", async () => {
+      const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+      tempDirs.push(tmp);
+      const { store, capId } = seedStore(tmp);
+      store._internal.db.prepare(INSERT_JOB).run({
+        id: "job-active",
+        c: capId,
+        started: 10,
+        finished: null,
+        status: "running",
+        code: null,
+        message: null,
+        token: "doc-1#u0#c3",
+      });
+      store.close();
+      localKnowledgeIndexingRegistry.start(String(capId));
+      localKnowledgeIndexingRegistry.attachJobId(String(capId), "job-active");
+
+      const entry = await listFor(tmp);
+      expect(entry?.latestRun).toMatchObject({ status: "running" });
+      expect(entry?.latestRun).not.toHaveProperty("resumeJobId");
+    });
+
+    it("carries the step and counts of the large document a running run reads, never its name", async () => {
+      const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+      tempDirs.push(tmp);
+      const { store, capId } = seedStore(tmp);
+      store._internal.db.prepare(INSERT_JOB).run({
+        id: "job-active",
+        c: capId,
+        started: 10,
+        finished: null,
+        status: "running",
+        code: null,
+        message: null,
+        token: "doc-1#u0#c3",
+      });
+      upsertExtractionCheckpoint(store._internal.db, {
+        capsuleId: capId,
+        documentId: "doc-big" as DocumentId,
+        jobId: "job-active",
+        strategy: "progressive-pdf",
+        phase: "embedding",
+        pageCursor: 1240,
+        sectionCursor: 0,
+        objectCursor: 0,
+        extractedTextBytes: 10,
+        chunkCursor: 18_400,
+        embeddedChunkCursor: 11_420,
+        retryCount: 0,
+        coverage: "complete",
+        fingerprint: {
+          sourceContentHash: "h",
+          parserVersion: "p",
+          policyFingerprint: "f",
+          chunkingStrategyVersion: "c",
+          embeddingIdentity: {
+            provider: "p",
+            modelId: "m",
+            vectorDimensions: 3,
+            vectorMetric: "cosine",
+          },
+        },
+        terminalDiagnostics: [],
+        totalPages: 1240,
+        createdAt: 1,
+        updatedAt: 2,
+      });
+      store.close();
+      localKnowledgeIndexingRegistry.start(String(capId));
+      localKnowledgeIndexingRegistry.attachJobId(String(capId), "job-active");
+
+      const entry = await listFor(tmp);
+      expect((entry?.latestRun as Record<string, unknown>).largeDocument).toEqual({
+        documentId: "doc-big",
+        phase: "embedding",
+        processedPages: 1240,
+        totalPages: 1240,
+        chunkCount: 18_400,
+        embeddedChunkCount: 11_420,
+      });
+    });
+
+    it("drops an error code that is not a closed machine code", async () => {
+      const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+      tempDirs.push(tmp);
+      const { store, capId } = seedStore(tmp);
+      store._internal.db.prepare(INSERT_JOB).run({
+        id: "job-1",
+        c: capId,
+        started: 10,
+        finished: 20,
+        status: "failed",
+        code: "not a code: /tmp/x",
+        message: "m",
+        token: null,
+      });
+      store.close();
+
+      expect((await listFor(tmp))?.latestRun).not.toHaveProperty("lastErrorCode");
     });
   });
 

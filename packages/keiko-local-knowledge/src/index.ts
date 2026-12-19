@@ -179,13 +179,19 @@ export {
 } from "./bounded-ooxml-package.js";
 
 export {
+  BROAD_SOURCE_FILE_COUNT,
   DEFAULT_DISCOVERY_OPTIONS,
+  assessSourceBreadth,
   discoverAndExtract,
   documentIdFor,
   extensionOf,
   extractDocument,
   mediaTypeFor,
+  isBroadSourceLocation,
   walkSource,
+  type SourceBreadth,
+  type SourceBreadthOptions,
+  type SourceBreadthReason,
   type DiscoverAndExtractDeps,
   type DiscoverAndExtractParams,
   type DiscoveredFile,

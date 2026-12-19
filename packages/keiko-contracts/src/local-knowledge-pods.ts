@@ -42,6 +42,8 @@ import {
   type LocalKnowledgeValidation,
 } from "./local-knowledge-validation.js";
 import type { HtmlManualSourceKind } from "./html-manual-source.js";
+import type { IndexingJobStatus } from "./local-knowledge-records.js";
+import type { LargeDocumentJobProgress } from "./local-knowledge-large-document.js";
 import {
   validateManualRefreshChangeSummary,
   type ManualRefreshChangeSummary,
@@ -211,17 +213,68 @@ export interface KnowledgePodSummary {
   readonly connectorSource?: AtlassianConnectorPodSource;
 }
 
+/**
+ * The latest processing run of a pod, so a list row can say where it stands (running, paused,
+ * interrupted, partly read, failed, done) without opening the pod. Body-free: a status, counts,
+ * times and a closed error code; never a path, a file name or a message.
+ */
+export interface LocalKnowledgeCapsuleRunSummary {
+  readonly status: IndexingJobStatus;
+  readonly startedAt: number;
+  readonly finishedAt?: number;
+  readonly totalDocuments: number;
+  readonly processedDocuments: number;
+  readonly failedDocuments: number;
+  readonly skippedDocuments: number;
+  readonly lastErrorCode?: string;
+  /**
+   * Present only when the run stopped because Keiko was closed and the server can continue it from
+   * its checkpoint (`mode: "resume"` with this id). Its absence on a running row means it runs.
+   */
+  readonly resumeJobId?: string;
+  /** Documents whose place inside them is kept by a large-document checkpoint. */
+  readonly resumableDocuments: number;
+  /**
+   * The large document a running run is reading now: its step and counts only, so a list row can
+   * say about how long is left. Absent while no large document is under way.
+   */
+  readonly largeDocument?: LocalKnowledgeRunLargeDocument;
+}
+
+export type LocalKnowledgeRunLargeDocument = Pick<
+  LargeDocumentJobProgress,
+  "documentId" | "phase" | "processedPages" | "totalPages" | "chunkCount" | "embeddedChunkCount"
+>;
+
 export interface LocalKnowledgeCapsuleListEntry {
   readonly id: KnowledgeCapsuleId;
   readonly displayName: string;
   readonly lifecycleState: CapsuleLifecycleState;
   readonly sourceCount: number;
   readonly updatedAt: number;
+  /** Absent for a pod that was never processed. */
+  readonly latestRun?: LocalKnowledgeCapsuleRunSummary;
 }
 
 export interface LocalKnowledgeCapsulesResponse {
   readonly capsules: readonly LocalKnowledgeCapsuleListEntry[];
   readonly knowledgePods?: readonly KnowledgePodSummary[];
+}
+
+// A folder that needs the person's go-ahead before it joins a pod: the home folder, a folder directly
+// inside it (Desktop, Documents, …), a filesystem or volume root, or more files than a pod usually
+// needs. The connect route answers with this instead of adding the folder; the same request with
+// `confirmBroadFolder: true` adds it. Body-free: a closed reason and a count, never a path.
+export interface LocalKnowledgeSourceConfirmation {
+  readonly reason: "location" | "file-count";
+  /** Files the folder holds, counted up to the bound. */
+  readonly fileCount: number;
+  /** True when it holds more files than `fileCount`. */
+  readonly capped: boolean;
+}
+
+export interface LocalKnowledgeSourceConfirmationResponse {
+  readonly confirmationRequired: LocalKnowledgeSourceConfirmation;
 }
 
 export interface LocalKnowledgeCapsuleSetListEntry {
@@ -745,6 +798,12 @@ function isSafePodText(value: unknown, allowEmpty: boolean): value is string {
     !PROMPT_SCAFFOLD_RE.test(value)
   );
 }
+
+/**
+ * The name a source gets when its folder's own name is not safe to show (a host-like or path-like
+ * name). The interface reads it to tell such a fallback from a name the person typed.
+ */
+export const DERIVED_SOURCE_DISPLAY_NAME_FALLBACK = "Knowledge Source";
 
 export function isKnowledgePodEvidenceSafeText(value: unknown): value is string {
   return isSafePodText(value, false);

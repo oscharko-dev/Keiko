@@ -1,0 +1,2954 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Knowledge Pods · Keiko Design System</title>
+    <script>
+      try {
+        var t = localStorage.getItem("keiko-ds-theme");
+        document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
+        var c = localStorage.getItem("keiko-ds-contrast");
+        if (c === "more") document.documentElement.dataset.hc = "more";
+      } catch {
+        // localStorage can throw when storage is disabled or restricted (private browsing,
+        // blocked cookies); the hardcoded fallback below is the complete, correct handling —
+        // there is no logging sink on a static doc page to report to.
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+    <link rel="stylesheet" href="keiko-fonts.css" />
+    <link rel="stylesheet" href="keiko-tokens.css" />
+    <link rel="stylesheet" href="keiko-semantic-tokens.css" />
+    <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="components.css" />
+    <style>
+      /* Page-local specimen styles for the Knowledge Pods surface. They use the same tokens as
+         the product and the Settings > Models page (one row shape, one button size); the product
+         never imports this page. */
+      .kp-win {
+        max-width: 920px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--card);
+        box-shadow: var(--shadow-card);
+        overflow: hidden;
+        font: 13px/1.45 var(--font-ui);
+        color: var(--fg);
+      }
+      .kp-win--narrow {
+        max-width: 620px;
+      }
+      .kp-bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 36px;
+        padding: 0 12px;
+        border-bottom: 1px solid var(--line-soft);
+        font-weight: 600;
+        font-size: 12.5px;
+      }
+      .kp-bar .ico,
+      .kp-bar-ico {
+        color: var(--fg-muted);
+      }
+      .kp-bar .kp-win-ctl {
+        margin-left: auto;
+        display: flex;
+        gap: 12px;
+        color: var(--fg-faint);
+      }
+      .kp-body {
+        display: grid;
+        gap: 22px;
+        padding: 20px 22px 24px;
+      }
+      .kp-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+      }
+      .kp-title {
+        font-size: 18px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+      .kp-sub {
+        color: var(--fg-muted);
+        font-size: 12.5px;
+        margin-top: 2px;
+        max-width: 60ch;
+      }
+      .kp-sec {
+        display: grid;
+        gap: 8px;
+      }
+      .kp-sec-t {
+        font-weight: 600;
+        font-size: 13.5px;
+      }
+      .kp-sec-d {
+        color: var(--fg-muted);
+        font-size: 12.5px;
+        max-width: 64ch;
+      }
+      .kp-list {
+        border: 1px solid var(--line-soft);
+        border-radius: var(--radius-control);
+        background: var(--bg);
+      }
+      .kp-group {
+        padding: 9px 14px 7px;
+        font: 500 12px var(--font-sans);
+        color: var(--fg-muted);
+        background: var(--card);
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .kp-group:first-child {
+        border-radius: var(--radius-control) var(--radius-control) 0 0;
+      }
+      .kp-row {
+        display: grid;
+        grid-template-columns: 32px minmax(0, 1fr) 190px auto;
+        gap: 12px;
+        align-items: center;
+        min-height: 58px;
+        padding: 10px 14px;
+      }
+      .kp-row + .kp-row,
+      .kp-group + .kp-row,
+      .kp-row + .kp-group {
+        border-top: 1px solid var(--line-soft);
+      }
+      .kp-row--src {
+        grid-template-columns: 28px minmax(0, 1fr) auto auto;
+        min-height: 52px;
+      }
+      .kp-ico {
+        width: 32px;
+        height: 32px;
+        display: grid;
+        place-items: center;
+        border-radius: 8px;
+        background: var(--inset);
+        color: var(--fg-muted);
+      }
+      .kp-row--src .kp-ico {
+        width: 28px;
+        height: 28px;
+      }
+      .kp-ico img,
+      .kp-ico svg {
+        width: 16px;
+        height: 16px;
+        display: block;
+      }
+      .kp-ico--doc {
+        color: var(--text-accent);
+      }
+      .kp-bar-ico {
+        width: 14px;
+        height: 14px;
+        flex: none;
+      }
+      .kp-bul-mark {
+        width: 14px;
+        height: 14px;
+        margin-top: 2px;
+        color: var(--fg-muted);
+      }
+      .kp-ico--gh {
+        color: var(--fg);
+      }
+      .kp-name {
+        font-weight: 600;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .kp-meta {
+        color: var(--fg-muted);
+        font-size: 12px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .kp-meta i {
+        font-style: normal;
+        color: var(--fg-faint);
+        padding: 0 5px;
+      }
+      .kp-st {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12.5px;
+        color: var(--fg);
+        white-space: nowrap;
+      }
+      .kp-st .ico {
+        flex: none;
+      }
+      .kp-st--ok .ico {
+        color: var(--feedback-success);
+      }
+      .kp-st--run .ico {
+        color: var(--text-accent);
+      }
+      .kp-st--warn .ico {
+        color: var(--feedback-warning);
+      }
+      .kp-st--danger .ico {
+        color: var(--feedback-danger);
+      }
+      .kp-st--hint {
+        color: var(--fg-muted);
+      }
+      .kp-st--hint .ico {
+        color: var(--feedback-hint);
+      }
+      .kp-prog {
+        display: grid;
+        gap: 5px;
+      }
+      .kp-prog-bar {
+        height: 4px;
+        border-radius: 99px;
+        background: var(--inset);
+        overflow: hidden;
+      }
+      .kp-prog-bar span {
+        display: block;
+        height: 100%;
+        border-radius: 99px;
+        background: var(--text-accent);
+      }
+      .kp-run {
+        display: grid;
+        gap: 12px;
+        padding: 14px 16px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-control);
+        background: var(--card);
+      }
+      .kp-run-doc {
+        display: grid;
+        grid-template-columns: 16px minmax(0, 1fr) auto;
+        gap: 8px;
+        align-items: center;
+        color: var(--fg-muted);
+      }
+      .kp-run-doc .kp-name {
+        color: var(--fg);
+      }
+      .kp-steps {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 8px;
+      }
+      .kp-steps li {
+        display: grid;
+        grid-template-columns: 16px minmax(0, 1fr) auto;
+        gap: 8px;
+        align-items: center;
+        color: var(--fg-muted);
+      }
+      .kp-steps li.is-done .ico {
+        color: var(--text-accent);
+      }
+      .kp-steps li.is-now {
+        color: var(--fg);
+      }
+      .kp-steps li.is-now .ico {
+        color: var(--text-accent);
+      }
+      .kp-num {
+        font-variant-numeric: tabular-nums;
+        font-size: 12px;
+      }
+      .kp-step-bar {
+        grid-column: 2 / -1;
+      }
+      .kp-time {
+        color: var(--fg-muted);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+      .kp-doclist {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 6px;
+      }
+      .kp-doclist li {
+        display: grid;
+        grid-template-columns: 16px minmax(0, 1fr) auto;
+        gap: 8px;
+        align-items: center;
+        color: var(--fg-muted);
+        font-size: 12.5px;
+      }
+      .kp-doclist li.is-now {
+        color: var(--fg);
+      }
+      .kp-doclist .ico.is-ok,
+      .kp-doclist li.is-now .ico {
+        color: var(--text-accent);
+      }
+      .kp-dot {
+        width: 7px;
+        height: 7px;
+        margin-left: 3px;
+        border-radius: 99px;
+        border: 1.5px solid var(--fg-dim, var(--fg-muted));
+      }
+      .kp-row--lr {
+        grid-template-columns: 32px minmax(0, 1fr) 170px 172px;
+      }
+      .kp-row--lr .c-btn {
+        width: 100%;
+        justify-content: center;
+      }
+      .kp-row-bar {
+        margin-top: 6px;
+        max-width: 220px;
+      }
+      .kp-railrow {
+        display: grid;
+        grid-template-columns: 40px minmax(0, 1fr);
+        gap: 12px;
+        align-items: center;
+      }
+      .kp-rail {
+        position: relative;
+        width: 36px;
+        height: 36px;
+        display: grid;
+        place-items: center;
+        border-radius: 9px;
+        background: var(--inset);
+        color: var(--fg-muted);
+      }
+      .kp-rail .kp-bar-ico {
+        width: 18px;
+        height: 18px;
+      }
+      .kp-ring {
+        position: absolute;
+        right: 3px;
+        bottom: 3px;
+        width: 12px;
+        height: 12px;
+        transform: rotate(-90deg);
+      }
+      .kp-ring circle {
+        fill: none;
+        stroke-width: 2;
+      }
+      .kp-ring-bg {
+        stroke: var(--line);
+      }
+      .kp-ring-fg {
+        stroke: var(--text-accent);
+        stroke-dasharray: 28.9;
+        stroke-dashoffset: 13.9;
+        stroke-linecap: round;
+      }
+      .kp-full {
+        margin-top: 22px;
+      }
+      .kp-rules {
+        font-size: 13px;
+        padding: 18px 20px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-control);
+        background: var(--card);
+      }
+      .kp-rules h3 {
+        margin: 0 0 10px;
+        font-size: 14px;
+      }
+      .kp-rules ol {
+        margin: 0;
+        padding-left: 20px;
+        display: grid;
+        gap: 8px;
+        color: var(--fg-muted);
+      }
+      .kp-rules b {
+        color: var(--fg);
+      }
+      .kp-act {
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        gap: 6px;
+      }
+      .kp-act .c-btn--sm {
+        min-width: 172px;
+        justify-content: center;
+        white-space: nowrap;
+      }
+      .kp-act .c-iconbtn {
+        width: 30px;
+        height: 30px;
+      }
+      .kp-rel {
+        position: relative;
+      }
+      .kp-menu {
+        position: absolute;
+        right: 14px;
+        z-index: 2;
+        min-width: 250px;
+      }
+      .kp-menu .c-menu-item small {
+        display: block;
+        color: var(--fg-muted);
+        font-size: 11.5px;
+      }
+      .kp-menu .c-menu-item .kp-mi-ico {
+        width: 26px;
+        height: 26px;
+        display: grid;
+        place-items: center;
+        border-radius: 7px;
+        background: var(--inset);
+        flex: none;
+      }
+      .kp-menu .c-menu-item .kp-mi-ico img,
+      .kp-menu .c-menu-item .kp-mi-ico svg {
+        width: 15px;
+        height: 15px;
+      }
+      .kp-menu .kp-danger {
+        color: var(--feedback-danger);
+      }
+      .kp-podhead {
+        display: grid;
+        grid-template-columns: 40px minmax(0, 1fr) auto;
+        gap: 14px;
+        align-items: center;
+      }
+      .kp-podhead .kp-ico {
+        width: 40px;
+        height: 40px;
+        border-radius: 10px;
+      }
+      .kp-podhead .kp-ico svg {
+        width: 20px;
+        height: 20px;
+      }
+      .kp-back {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        color: var(--fg-muted);
+        font-size: 12.5px;
+      }
+      .kp-name-l {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 18px;
+        font-weight: 600;
+      }
+      .kp-name-l .ico {
+        color: var(--fg-faint);
+      }
+      .kp-empty {
+        display: grid;
+        justify-items: center;
+        gap: 10px;
+        padding: 30px 20px 28px;
+        border: 1px dashed var(--line);
+        border-radius: var(--radius-control);
+        text-align: center;
+      }
+      .kp-empty .kp-ico {
+        width: 44px;
+        height: 44px;
+        border-radius: 12px;
+      }
+      .kp-empty-t {
+        font-weight: 600;
+        font-size: 14px;
+      }
+      .kp-empty-d {
+        color: var(--fg-muted);
+        font-size: 12.5px;
+        max-width: 52ch;
+      }
+      .kp-empty .kp-btns {
+        display: flex;
+        gap: 8px;
+        margin-top: 4px;
+      }
+      .kp-types {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+        width: 100%;
+        max-width: 640px;
+        margin-top: 6px;
+      }
+      .kp-type {
+        display: grid;
+        gap: 6px;
+        justify-items: start;
+        padding: 14px;
+        border: 1px solid var(--line-soft);
+        border-radius: var(--radius-control);
+        background: var(--bg);
+        text-align: left;
+      }
+      .kp-type b {
+        font-size: 13px;
+      }
+      .kp-type span {
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+      .kp-disc {
+        border-top: 1px solid var(--line-soft);
+        padding-top: 14px;
+        display: grid;
+        gap: 12px;
+      }
+      .kp-disc-s {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-weight: 600;
+      }
+      .kp-disc-s small {
+        font-weight: 400;
+        color: var(--fg-muted);
+        font-size: 12px;
+        margin-left: 4px;
+      }
+      .kp-disc-s .ico {
+        color: var(--fg-muted);
+      }
+      .kp-tech {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+      }
+      .kp-kv {
+        padding: 11px 13px;
+        border: 1px solid var(--line-soft);
+        border-radius: var(--radius-control);
+        background: var(--bg);
+      }
+      .kp-kv span {
+        display: block;
+        color: var(--fg-muted);
+        font-size: 11.5px;
+      }
+      .kp-kv b {
+        display: block;
+        font-weight: 600;
+        font-size: 13px;
+        margin-top: 2px;
+        overflow-wrap: anywhere;
+      }
+      .kp-kv small {
+        color: var(--fg-muted);
+        font-size: 11.5px;
+      }
+      .kp-tech-rows {
+        display: grid;
+        gap: 0;
+        border: 1px solid var(--line-soft);
+        border-radius: var(--radius-control);
+        background: var(--bg);
+      }
+      .kp-tech-rows > div {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 13px;
+      }
+      .kp-tech-rows > div + div {
+        border-top: 1px solid var(--line-soft);
+      }
+      .kp-tech-rows span {
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+      .kp-dlg-wrap {
+        margin: 0;
+        padding: 24px;
+        border-radius: var(--radius);
+        background: var(--inset);
+        max-width: 620px;
+      }
+      .kp-dlg {
+        max-width: 500px;
+        border: 1px solid var(--popover-border);
+        border-radius: var(--radius-surface);
+        background: var(--popover-surface);
+        box-shadow: var(--popover-shadow);
+        padding: 20px 22px;
+        display: grid;
+        gap: 14px;
+        font: 13px/1.5 var(--font-ui);
+        color: var(--fg);
+      }
+      .kp-dlg h4 {
+        margin: 0;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        font-size: 15px;
+      }
+      .kp-dlg h4 .kp-ico {
+        width: 30px;
+        height: 30px;
+      }
+      .kp-dlg h4 .kp-ico--del {
+        color: var(--feedback-danger);
+        background: var(--message-danger-icon-surface);
+      }
+      .kp-dlg-lead {
+        color: var(--fg-muted);
+      }
+      .kp-cons {
+        display: grid;
+        gap: 9px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .kp-cons li {
+        display: grid;
+        grid-template-columns: 18px minmax(0, 1fr);
+        gap: 9px;
+        align-items: start;
+      }
+      .kp-cons li .ico {
+        margin-top: 2px;
+        color: var(--fg-muted);
+      }
+      .kp-cons li.kp-gone .ico {
+        color: var(--fg-muted);
+      }
+      .kp-cons li.kp-kept .ico {
+        color: var(--feedback-success);
+      }
+      .kp-dlg-f {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+      }
+      .kp-field {
+        display: grid;
+        gap: 6px;
+      }
+      .kp-field .kp-label {
+        font-weight: 600;
+        font-size: 12.5px;
+      }
+      .kp-input {
+        height: 34px;
+        display: flex;
+        align-items: center;
+        padding: 0 11px;
+        border: 1px solid var(--input-border);
+        border-radius: var(--radius-control);
+        background: var(--surface-primary);
+        color: var(--fg);
+      }
+      .kp-input--ph {
+        color: var(--fg-faint);
+      }
+      .kp-input--focus {
+        border-color: var(--text-accent);
+        box-shadow: 0 0 0 3px color-mix(in oklch, var(--text-accent) 22%, transparent);
+      }
+      .kp-help {
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+      .kp-help a,
+      .kp-link {
+        color: var(--text-accent);
+        text-decoration: none;
+      }
+      .kp-chat {
+        max-width: 620px;
+      }
+      .kp-chat .kp-body {
+        gap: 14px;
+      }
+      .kp-composer {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: var(--bg);
+        padding: 12px 12px 10px;
+        display: grid;
+        gap: 10px;
+      }
+      .kp-composer .ph {
+        color: var(--fg-faint);
+      }
+      .kp-composer-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .kp-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 28px;
+        padding: 0 10px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        font-size: 12.5px;
+        color: var(--fg);
+        background: var(--card);
+      }
+      .kp-chip .ico {
+        color: var(--fg-muted);
+      }
+      .kp-chip--on {
+        border-color: color-mix(in oklch, var(--text-accent) 50%, var(--line));
+      }
+      .kp-chip--on .ico {
+        color: var(--text-accent);
+      }
+      .kp-cap {
+        margin-top: 8px;
+        color: var(--fg-muted);
+        font-size: 12.5px;
+      }
+      .kp-cap b {
+        color: var(--fg);
+      }
+      .kp-pair {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 18px;
+        align-items: start;
+      }
+      .kp-flow {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 10px;
+      }
+      .kp-step {
+        padding: 14px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-control);
+        background: var(--card);
+        display: grid;
+        gap: 6px;
+        align-content: start;
+      }
+      .kp-step .n {
+        font: 600 10.5px var(--font-mono);
+        letter-spacing: 0.06em;
+        color: var(--text-accent);
+      }
+      .kp-step b {
+        font-size: 13.5px;
+      }
+      .kp-step span {
+        color: var(--fg-muted);
+        font-size: 12.5px;
+      }
+      .kp-dd {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+        margin-top: 16px;
+      }
+      .kp-dd .card {
+        padding: 16px 18px;
+      }
+      .kp-dd-tag {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font: 600 11px var(--font-mono);
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        margin-bottom: 8px;
+      }
+      .kp-dd-do .kp-dd-tag {
+        color: var(--feedback-success);
+      }
+      .kp-dd-dont .kp-dd-tag {
+        color: var(--fg-muted);
+      }
+      .kp-dd-row + .kp-dd-row {
+        border-top: 1px solid var(--line-soft);
+        margin-top: 10px;
+        padding-top: 10px;
+      }
+      .kp-dd-ex {
+        font-size: 13.5px;
+      }
+      .kp-dd-dont .kp-dd-ex {
+        text-decoration: line-through;
+        color: var(--fg-muted);
+      }
+      .kp-dd-why {
+        color: var(--fg-muted);
+        font-size: 12.5px;
+        margin-top: 2px;
+      }
+      .lang-switch {
+        display: inline-flex;
+        gap: 4px;
+        margin-top: 12px;
+        padding: 3px;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        background: var(--inset);
+      }
+      .lang-switch button {
+        border: 0;
+        padding: 4px 11px;
+        border-radius: 7px;
+        background: transparent;
+        color: var(--fg-muted);
+        font: 600 11.5px var(--font-mono);
+        cursor: pointer;
+      }
+      .lang-switch button[aria-pressed="true"] {
+        background: var(--card);
+        color: var(--fg);
+        box-shadow: var(--shadow-card);
+      }
+      .kp-rules td,
+      .kp-rules th {
+        text-align: left;
+        vertical-align: top;
+        padding: 8px 12px 8px 0;
+        border-bottom: 1px solid var(--line-soft);
+        font-size: 13px;
+      }
+      .kp-rules th {
+        color: var(--fg-faint);
+        font: 600 11px var(--font-mono);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+      .kp-rules td:first-child {
+        white-space: nowrap;
+      }
+      .kp-rules .old {
+        color: var(--fg-muted);
+      }
+      @media (max-width: 860px) {
+        .kp-row,
+        .kp-row--src {
+          grid-template-columns: 32px minmax(0, 1fr);
+        }
+        .kp-row > :nth-child(n + 3) {
+          grid-column: 2;
+        }
+        .kp-pair,
+        .kp-flow,
+        .kp-dd,
+        .kp-types,
+        .kp-tech {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+    </style>
+  </head>
+  <body class="ds">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <nav class="nav" data-ds-nav aria-label="Design system"></nav>
+    <script src="lift-glyphs.js"></script>
+    <script src="ds-nav.js"></script>
+
+    <!-- Brand marks, defined once. GitHub: Primer Octicons mark-github-16 (MIT, @primer/octicons
+         19.44.0), drawn in currentColor so it follows the text colour in light and dark. Jira:
+         the unmodified official tile from packages/keiko-ui/public/assets/brands (see its
+         README for source and trademark terms). -->
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="mark-github" viewBox="0 0 16 16">
+        <path
+          fill="currentColor"
+          d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"
+        />
+      </symbol>
+      <symbol id="mark-pod" viewBox="0 0 20 20">
+        <path
+          d="M5.2 1.8h9.6l4.6 8.2-4.6 8.2H5.2L.6 10z"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linejoin="round"
+        />
+      </symbol>
+      <symbol id="rail-knowledge" viewBox="0 0 24 24">
+        <g
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M4 19V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12" />
+          <path d="M4 19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2" />
+          <path d="M9 7v14M9 11h6" />
+        </g>
+      </symbol>
+      <symbol id="mark-pod-set" viewBox="0 0 20 20">
+        <g
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M5.4 1.3h9.2l4.5 4.3-4.5 4.3H5.4L.9 5.6z" />
+          <path d="M.9 10.3l4.5 4.2h9.2l4.5-4.2" />
+          <path d="M.9 14.5l4.5 4.2h9.2l4.5-4.2" />
+        </g>
+      </symbol>
+    </svg>
+
+    <main class="main" id="main">
+      <header class="phero">
+        <div class="ey">Patterns · Knowledge Pods</div>
+        <h1>Your knowledge, <span class="dim">ready to ask.</span></h1>
+        <p class="lead">
+          Knowledge Pods are made for domain experts, not for technicians. A person creates a pod,
+          adds documents or connects Jira or GitHub, and asks Keiko about it in a chat. The surface
+          shows only what that person needs: the pod, its state in plain words, the one next step,
+          and a quick, safe way to delete it. Everything technical stays one click away under
+          <b>Technical details</b>.
+        </p>
+        <div class="lang-switch" role="group" aria-label="Example language">
+          <button type="button" data-lang-set="en" aria-pressed="true">EN</button
+          ><button type="button" data-lang-set="de" aria-pressed="false">DE</button>
+        </div>
+      </header>
+
+      <!-- 01 PRINCIPLES -->
+      <section class="sec" id="principles">
+        <div class="sec-head">
+          <div class="num">01 — PRINCIPLES</div>
+          <h2>Six rules for this surface</h2>
+          <p>
+            Every Knowledge Pod screen follows these, in addition to the rules in design-agent.md.
+          </p>
+        </div>
+        <div class="card" style="padding: 6px 18px">
+          <table class="kp-rules" style="width: 100%">
+            <thead>
+              <tr>
+                <th>Rule</th>
+                <th>What it means</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><b>One name</b></td>
+                <td>
+                  The rail, the window and the help say <b>Knowledge Pods</b>. Never “Local
+                  knowledge” for the same place.
+                </td>
+              </tr>
+              <tr>
+                <td><b>One row</b></td>
+                <td>
+                  Document, Jira and GitHub pods and collections share one row shape, and so does
+                  any future kind: mark, name, one line of meta, state, one action, delete, more.
+                  Kinds differ only by mark and meta.
+                </td>
+              </tr>
+              <tr>
+                <td><b>Plain words</b></td>
+                <td>
+                  The words of the person's work: documents, folder, process, collection. Index,
+                  vectors, chunks, embeddings and jobs appear only under Technical details (<a
+                    class="kp-link"
+                    href="#words"
+                    >05</a
+                  >).
+                </td>
+              </tr>
+              <tr>
+                <td><b>One next step</b></td>
+                <td>
+                  Each state has exactly one action on the row. A pod that is ready offers
+                  <b>Use in chat</b>; a pod that is empty offers <b>Add documents</b>.
+                </td>
+              </tr>
+              <tr>
+                <td><b>Delete is visible</b></td>
+                <td>
+                  Every row and every pod page shows delete without opening a menu. It is quiet at
+                  rest and asks once, with the consequences in plain words (<a
+                    class="kp-link"
+                    href="#delete"
+                    >06</a
+                  >).
+                </td>
+              </tr>
+              <tr>
+                <td><b>Calm states</b></td>
+                <td>
+                  Green check for ready, amber for “you need to do something”, red only when
+                  something really failed. Setup and empty states are hints, never alarms (<a
+                    class="kp-link"
+                    href="messages.html#mapping"
+                    >messages.html#mapping</a
+                  >).
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 02 JOURNEY -->
+      <section class="sec" id="journey">
+        <div class="sec-head">
+          <div class="num">02 — JOURNEY</div>
+          <h2>Create, add, ask, keep, delete</h2>
+          <p>
+            Five steps from nothing to an answer with sources. A person never has to start a
+            technical step by hand: adding documents starts reading them in.
+          </p>
+        </div>
+        <div class="kp-flow">
+          <div class="kp-step">
+            <span class="n">1 · CREATE</span><b>Name the pod</b
+            ><span
+              >“Create pod” → Documents → a name. Jira and GitHub ask for their address and access
+              token instead.</span
+            >
+          </div>
+          <div class="kp-step">
+            <span class="n">2 · ADD</span><b>Add documents</b
+            ><span
+              >Choose a folder or files. Keiko reads them in at once and shows “4 of 6
+              documents”.</span
+            >
+          </div>
+          <div class="kp-step">
+            <span class="n">3 · ASK</span><b>Use in chat</b
+            ><span
+              >One button opens the chat with this pod as its source. Answers cite the
+              documents.</span
+            >
+          </div>
+          <div class="kp-step">
+            <span class="n">4 · KEEP</span><b>Keep it current</b
+            ><span
+              >Add or remove documents, process changes, rename. Amber states say what to do.</span
+            >
+          </div>
+          <div class="kp-step">
+            <span class="n">5 · DELETE</span><b>Delete it</b
+            ><span
+              >Trash on the row, one question, done. The files themselves are never touched.</span
+            >
+          </div>
+        </div>
+      </section>
+
+      <!-- 03 OVERVIEW -->
+      <section class="sec" id="overview">
+        <div class="sec-head">
+          <div class="num">03 — OVERVIEW</div>
+          <h2>All pods in one list</h2>
+          <p>
+            One window, one primary button, one list grouped by kind. A group appears only when it
+            has a pod. Each row shows its state in words and offers one next step, delete, and a
+            menu for everything else. The pod's name opens its page, by click or by Enter; dragging
+            the row places it on the canvas. Header and list share one width, so Create pod sits at
+            the list's right edge.
+          </p>
+        </div>
+        <figure class="kp-win mock" id="mock-overview" lang="en" aria-label="Knowledge Pods window">
+          <div class="kp-bar">
+            <svg class="kp-bar-ico" aria-hidden="true"><use href="#rail-knowledge" /></svg
+            ><span data-copy="win.pods">Knowledge Pods</span
+            ><span class="kp-win-ctl"
+              ><span class="ico" data-licon="min" data-size="13"></span
+              ><span class="ico" data-licon="max" data-size="13"></span
+              ><span class="ico" data-licon="close" data-size="13"></span
+            ></span>
+          </div>
+          <div class="kp-body">
+            <div class="kp-head">
+              <div>
+                <div class="kp-title" data-copy="win.pods">Knowledge Pods</div>
+                <div class="kp-sub" data-copy="ov.sub">
+                  Your documents and connected tools, ready for Keiko to answer from. Your documents
+                  stay on this computer.
+                </div>
+              </div>
+              <button class="c-btn c-btn--primary">
+                <span class="ico" data-licon="plus" data-size="14"></span
+                ><span data-copy="act.create">Create pod</span
+                ><span class="ico" data-licon="chevron" data-size="12"></span>
+              </button>
+            </div>
+            <div class="kp-list">
+              <div class="kp-group" data-copy="grp.docs">Documents</div>
+              <div class="kp-row">
+                <span class="kp-ico kp-ico--doc"
+                  ><svg aria-hidden="true"><use href="#mark-pod" /></svg
+                ></span>
+                <div>
+                  <div class="kp-name" data-copy="pod.credit">Credit guidelines</div>
+                  <div class="kp-meta" data-copy="pod.credit.meta">
+                    6 documents · processed today, 17:12
+                  </div>
+                </div>
+                <span class="kp-st kp-st--ok"
+                  ><span class="ico" data-licon="success" data-size="15"></span
+                  ><span data-copy="st.ready">Ready</span></span
+                >
+                <div class="kp-act">
+                  <button class="c-btn c-btn--sm" data-copy="act.use">Use in chat</button
+                  ><button
+                    class="c-iconbtn c-iconbtn--destructive"
+                    aria-label="Delete Credit guidelines"
+                    title="Delete"
+                  >
+                    <span class="ico" data-licon="trash" data-size="15"></span></button
+                  ><button class="c-iconbtn" aria-label="More for Credit guidelines">
+                    <span class="ico" data-licon="ellipsis" data-size="15"></span>
+                  </button>
+                </div>
+              </div>
+              <div class="kp-row">
+                <span class="kp-ico kp-ico--doc"
+                  ><svg aria-hidden="true"><use href="#mark-pod" /></svg
+                ></span>
+                <div class="kp-prog">
+                  <div class="kp-name" data-copy="pod.sepa">SEPA payments handbook</div>
+                  <div class="kp-meta" data-copy="pod.sepa.meta">Processing 4 of 9 documents</div>
+                  <div class="kp-prog-bar"><span style="width: 44%"></span></div>
+                </div>
+                <span class="kp-st kp-st--run"
+                  ><span class="ico" data-licon="clock" data-size="15"></span
+                  ><span data-copy="st.reading">Processing</span></span
+                >
+                <div class="kp-act">
+                  <button class="c-btn c-btn--sm" data-copy="act.pause">Pause</button
+                  ><button
+                    class="c-iconbtn c-iconbtn--destructive"
+                    aria-label="Delete SEPA payments handbook"
+                    title="Delete"
+                  >
+                    <span class="ico" data-licon="trash" data-size="15"></span></button
+                  ><button class="c-iconbtn" aria-label="More for SEPA payments handbook">
+                    <span class="ico" data-licon="ellipsis" data-size="15"></span>
+                  </button>
+                </div>
+              </div>
+              <div class="kp-row">
+                <span class="kp-ico kp-ico--doc"
+                  ><svg aria-hidden="true"><use href="#mark-pod" /></svg
+                ></span>
+                <div>
+                  <div class="kp-name" data-copy="pod.prod">Product sheets 2026</div>
+                  <div class="kp-meta" data-copy="pod.prod.meta">
+                    14 documents · search model changed
+                  </div>
+                </div>
+                <span class="kp-st kp-st--warn"
+                  ><span class="ico" data-licon="alert" data-size="15"></span
+                  ><span data-copy="st.reread">Needs processing</span></span
+                >
+                <div class="kp-act">
+                  <button class="c-btn c-btn--sm" data-copy="act.reread">Process now</button
+                  ><button
+                    class="c-iconbtn c-iconbtn--destructive"
+                    aria-label="Delete Product sheets 2026"
+                    title="Delete"
+                  >
+                    <span class="ico" data-licon="trash" data-size="15"></span></button
+                  ><button class="c-iconbtn" aria-label="More for Product sheets 2026">
+                    <span class="ico" data-licon="ellipsis" data-size="15"></span>
+                  </button>
+                </div>
+              </div>
+              <div class="kp-row">
+                <span class="kp-ico kp-ico--doc"
+                  ><svg aria-hidden="true"><use href="#mark-pod" /></svg
+                ></span>
+                <div>
+                  <div class="kp-name" data-copy="pod.contract">Contract templates</div>
+                  <div class="kp-meta" data-copy="pod.contract.meta">No documents yet</div>
+                </div>
+                <span class="kp-st kp-st--hint"
+                  ><span class="ico" data-licon="folder" data-size="15"></span
+                  ><span data-copy="st.empty">Empty</span></span
+                >
+                <div class="kp-act">
+                  <button class="c-btn c-btn--sm" data-copy="act.add">Add documents</button
+                  ><button
+                    class="c-iconbtn c-iconbtn--destructive"
+                    aria-label="Delete Contract templates"
+                    title="Delete"
+                  >
+                    <span class="ico" data-licon="trash" data-size="15"></span></button
+                  ><button class="c-iconbtn" aria-label="More for Contract templates">
+                    <span class="ico" data-licon="ellipsis" data-size="15"></span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="kp-group" data-copy="grp.jira">Jira</div>
+              <div class="kp-row">
+                <span class="kp-ico"
+                  ><img src="../packages/keiko-ui/public/assets/brands/jira.svg" alt="Jira"
+                /></span>
+                <div>
+                  <div class="kp-name" data-copy="pod.jira">Service desk</div>
+                  <div class="kp-meta" data-copy="pod.jira.meta">
+                    jira.bank.example · live, always current
+                  </div>
+                </div>
+                <span class="kp-st kp-st--ok"
+                  ><span class="ico" data-licon="success" data-size="15"></span
+                  ><span data-copy="st.connected">Connected</span></span
+                >
+                <div class="kp-act">
+                  <button class="c-btn c-btn--sm" data-copy="act.use">Use in chat</button
+                  ><button
+                    class="c-iconbtn c-iconbtn--destructive"
+                    aria-label="Delete Service desk"
+                    title="Delete"
+                  >
+                    <span class="ico" data-licon="trash" data-size="15"></span></button
+                  ><button class="c-iconbtn" aria-label="More for Service desk">
+                    <span class="ico" data-licon="ellipsis" data-size="15"></span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="kp-group" data-copy="grp.gh">GitHub</div>
+              <div class="kp-row">
+                <span class="kp-ico kp-ico--gh"
+                  ><svg aria-hidden="true"><use href="#mark-github" /></svg
+                ></span>
+                <div>
+                  <div class="kp-name" data-copy="pod.gh">Platform docs</div>
+                  <div class="kp-meta" data-copy="pod.gh.meta">
+                    3 repositories · live, always current
+                  </div>
+                </div>
+                <span class="kp-st kp-st--warn"
+                  ><span class="ico" data-licon="key" data-size="15"></span
+                  ><span data-copy="st.token">Renew access</span></span
+                >
+                <div class="kp-act">
+                  <button class="c-btn c-btn--sm" data-copy="act.token">Replace token</button
+                  ><button
+                    class="c-iconbtn c-iconbtn--destructive"
+                    aria-label="Delete Platform docs"
+                    title="Delete"
+                  >
+                    <span class="ico" data-licon="trash" data-size="15"></span></button
+                  ><button class="c-iconbtn" aria-label="More for Platform docs">
+                    <span class="ico" data-licon="ellipsis" data-size="15"></span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="kp-group" data-copy="grp.col">Collections</div>
+              <div class="kp-row">
+                <span class="kp-ico kp-ico--doc"
+                  ><svg aria-hidden="true"><use href="#mark-pod-set" /></svg
+                ></span>
+                <div>
+                  <div class="kp-name" data-copy="pod.col">Lending complete</div>
+                  <div class="kp-meta" data-copy="pod.col.meta">
+                    Credit guidelines + Product sheets 2026
+                  </div>
+                </div>
+                <span class="kp-st kp-st--ok"
+                  ><span class="ico" data-licon="success" data-size="15"></span
+                  ><span data-copy="st.ready">Ready</span></span
+                >
+                <div class="kp-act">
+                  <button class="c-btn c-btn--sm" data-copy="act.use">Use in chat</button
+                  ><button
+                    class="c-iconbtn c-iconbtn--destructive"
+                    aria-label="Delete Lending complete"
+                    title="Delete"
+                  >
+                    <span class="ico" data-licon="trash" data-size="15"></span></button
+                  ><button class="c-iconbtn" aria-label="More for Lending complete">
+                    <span class="ico" data-licon="ellipsis" data-size="15"></span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </figure>
+        <p class="kp-cap">
+          <b>Overview</b> · four document pods in their four everyday states, one Jira pod, one
+          GitHub pod that needs a new token (amber, not red: nothing failed), one collection. A new
+          kind of pod joins as its own group with its own mark; the product never shows a
+          placeholder for a kind that does not exist yet.
+        </p>
+      </section>
+
+      <!-- 04 CREATE -->
+      <section class="sec" id="create">
+        <div class="sec-head">
+          <div class="num">04 — CREATE</div>
+          <h2>One button, then the kind, then the name</h2>
+          <p>
+            <b>Create pod</b> opens a short menu of kinds, each with its mark and one line on what
+            it is for. Documents ask only for a name (owner decision 2026-11-04), then the pod page
+            opens with one step left: add documents. Collections move here from the old header
+            button.
+          </p>
+        </div>
+        <div class="kp-pair">
+          <div>
+            <div class="kp-win kp-win--narrow mock kp-rel" lang="en" style="min-height: 360px">
+              <div class="kp-body">
+                <div class="kp-head">
+                  <div class="kp-title" data-copy="win.pods">Knowledge Pods</div>
+                  <button class="c-btn c-btn--primary">
+                    <span class="ico" data-licon="plus" data-size="14"></span
+                    ><span data-copy="act.create">Create pod</span
+                    ><span class="ico" data-licon="chevron" data-size="12"></span>
+                  </button>
+                </div>
+              </div>
+              <div class="c-menu kp-menu" style="top: 64px">
+                <button class="c-menu-item">
+                  <span class="kp-mi-ico kp-ico--doc"
+                    ><svg aria-hidden="true"><use href="#mark-pod" /></svg></span
+                  ><span
+                    ><span data-copy="kind.docs">Documents</span
+                    ><small data-copy="kind.docs.d">Files and folders on this computer</small></span
+                  >
+                </button>
+                <button class="c-menu-item">
+                  <span class="kp-mi-ico"
+                    ><img src="../packages/keiko-ui/public/assets/brands/jira.svg" alt="" /></span
+                  ><span
+                    >Jira<small data-copy="kind.jira.d">Issues, live from your Jira</small></span
+                  >
+                </button>
+                <button class="c-menu-item">
+                  <span class="kp-mi-ico kp-ico--gh"
+                    ><svg aria-hidden="true"><use href="#mark-github" /></svg></span
+                  ><span
+                    >GitHub<small data-copy="kind.gh.d">Repositories, live from GitHub</small></span
+                  >
+                </button>
+                <div class="c-menu-sep"></div>
+                <button class="c-menu-item">
+                  <span class="kp-mi-ico kp-ico--doc"
+                    ><svg aria-hidden="true"><use href="#mark-pod-set" /></svg></span
+                  ><span
+                    ><span data-copy="kind.col">Collection</span
+                    ><small data-copy="kind.col.d">Ask several pods together</small></span
+                  >
+                </button>
+              </div>
+            </div>
+            <p class="kp-cap">
+              <b>Kinds</b> · brand marks only here and on rows, never as buttons.
+            </p>
+          </div>
+          <div>
+            <div class="kp-dlg-wrap mock" lang="en">
+              <div class="kp-dlg" role="dialog" aria-label="New Knowledge Pod">
+                <h4>
+                  <span class="kp-ico kp-ico--doc"
+                    ><svg aria-hidden="true"><use href="#mark-pod" /></svg></span
+                  ><span data-copy="dlg.new.t">New Knowledge Pod</span>
+                </h4>
+                <div class="kp-field">
+                  <span class="kp-label" data-copy="dlg.new.l">Name</span>
+                  <div class="kp-input kp-input--focus" data-copy="pod.credit">
+                    Credit guidelines
+                  </div>
+                  <div class="kp-help" data-copy="dlg.new.h">
+                    Next you choose the documents. You can rename the pod any time.
+                  </div>
+                </div>
+                <div class="kp-dlg-f">
+                  <button class="c-btn" data-copy="act.cancel">Cancel</button
+                  ><button class="c-btn c-btn--primary" data-copy="act.createPod">
+                    Create pod
+                  </button>
+                </div>
+              </div>
+            </div>
+            <p class="kp-cap"><b>Name first</b> · one field, focus in it, Enter creates.</p>
+          </div>
+        </div>
+
+        <div class="kp-pair" style="margin-top: 22px">
+          <div>
+            <div class="kp-win kp-win--narrow mock" lang="en">
+              <div class="kp-body">
+                <span class="kp-back"
+                  ><span
+                    class="ico"
+                    data-licon="chevron"
+                    data-size="12"
+                    style="transform: rotate(90deg)"
+                  ></span
+                  ><span data-copy="act.allPods">All pods</span></span
+                >
+                <div class="kp-podhead">
+                  <span class="kp-ico kp-ico--doc"
+                    ><svg aria-hidden="true"><use href="#mark-pod" /></svg
+                  ></span>
+                  <div>
+                    <div class="kp-name-l">
+                      <span data-copy="pod.credit">Credit guidelines</span
+                      ><span class="ico" data-licon="edit" data-size="13"></span>
+                    </div>
+                    <span class="kp-st kp-st--hint"
+                      ><span class="ico" data-licon="folder" data-size="14"></span
+                      ><span data-copy="pod.contract.meta">No documents yet</span></span
+                    >
+                  </div>
+                  <div class="kp-act">
+                    <button class="c-btn c-btn--sm c-btn--quiet-destructive" style="min-width: 0">
+                      <span class="ico" data-licon="trash" data-size="14"></span
+                      ><span data-copy="act.delete">Delete</span>
+                    </button>
+                  </div>
+                </div>
+                <div class="kp-empty">
+                  <span class="kp-ico"
+                    ><span class="ico" data-licon="files" data-size="20"></span
+                  ></span>
+                  <div class="kp-empty-t" data-copy="empty.add.t">
+                    Add the documents to ask about
+                  </div>
+                  <div class="kp-empty-d" data-copy="empty.add.d">
+                    PDF, Word, Excel, PowerPoint, text and more, up to 1 GB per file. Keiko
+                    processes them right away; your files stay where they are.
+                  </div>
+                  <div class="kp-btns">
+                    <button class="c-btn c-btn--primary">
+                      <span class="ico" data-licon="plus" data-size="14"></span
+                      ><span data-copy="act.addDocs">Add documents</span>
+                    </button>
+                  </div>
+                  <span class="kp-help" data-copy="empty.add.pick">Folders or single files</span>
+                  <span class="kp-help"
+                    ><span data-copy="empty.add.opt"
+                      >Options: only some file types, code repository</span
+                    >
+                    <span class="ico" data-licon="chevron" data-size="11"></span
+                  ></span>
+                </div>
+              </div>
+            </div>
+            <p class="kp-cap">
+              <b>Empty pod</b> · the hint is the page, with one Add documents button. It opens a
+              two-line menu, Folder… and Files…, on macOS and Windows alike: the combined macOS open
+              panel was withdrawn on 2026-12-19, because opened from Keiko's server it never took
+              the keyboard focus, files could not be picked and Open returned the shown folder. A
+              whole top-level folder (home, Desktop, Documents, a drive) or a folder with more than
+              500 files asks once before it is added: a neutral hint “„Desktop“ ist ein ganzer
+              Hauptordner · Er enthält 40 Dateien. Sollen alle in diesen Pod?” with Cancel (focused)
+              and Add all; never red, nothing failed. Change folder asks the same. Drag and drop is
+              not offered: a browser hands over file contents without their location, and a pod
+              reads documents where they are. Path entry appears only where no system dialog exists,
+              inside the same card: one field "Folder or file" with Add as the single step, while
+              only some documents, display name and code repository wait closed behind "More
+              options". No raw path or code example as a placeholder. On a pod that already has
+              documents it stays closed behind the one Add documents button and opens on demand. The
+              field takes a folder or one file: a typed file becomes the same single-file source the
+              Files… dialog makes, and a credential file (such as .env) is refused for both. A
+              single file is listed by its own name, with its folder and count as the second line; a
+              name the person gave it stays. While the field, the broad-folder question, a note or a
+              problem is open, the add area takes the full width under the Documents heading, so the
+              description beside the button never shrinks to a narrow column.
+            </p>
+          </div>
+          <div>
+            <div class="kp-win kp-win--narrow mock" lang="en">
+              <div class="kp-body">
+                <div class="kp-podhead">
+                  <span class="kp-ico kp-ico--doc"
+                    ><svg aria-hidden="true"><use href="#mark-pod" /></svg
+                  ></span>
+                  <div>
+                    <div class="kp-name-l">
+                      <span data-copy="pod.credit">Credit guidelines</span>
+                    </div>
+                    <span class="kp-st kp-st--run"
+                      ><span class="ico" data-licon="clock" data-size="14"></span
+                      ><span data-copy="st.reading.n">Processing 4 of 6 documents</span></span
+                    >
+                  </div>
+                  <div class="kp-act">
+                    <button class="c-btn c-btn--sm" style="min-width: 0" data-copy="act.pause">
+                      Pause
+                    </button>
+                  </div>
+                </div>
+                <div class="kp-prog-bar"><span style="width: 66%"></span></div>
+                <div class="kp-list">
+                  <div class="kp-row kp-row--src">
+                    <span class="kp-ico"
+                      ><span class="ico" data-licon="folder" data-size="15"></span
+                    ></span>
+                    <div>
+                      <div class="kp-name">Kreditrichtlinien</div>
+                      <div class="kp-meta" data-copy="src.meta.run">
+                        Fachunterlagen › Kreditrichtlinien · 6 documents
+                      </div>
+                    </div>
+                    <span class="kp-st kp-st--run"
+                      ><span class="ico" data-licon="clock" data-size="14"></span
+                      ><span data-copy="st.reading">Processing</span></span
+                    >
+                    <div class="kp-act"></div>
+                  </div>
+                </div>
+                <div class="kp-help" data-copy="run.note">
+                  You can close this window. Keiko keeps reading and the pod answers once it is
+                  ready.
+                </div>
+              </div>
+            </div>
+            <p class="kp-cap">
+              <b>Processing</b> · starts by itself after documents were added, and the person sees
+              the document count before it starts; Pause is always there. Progress counts real
+              documents, never an invented duration. Without an active search model nothing starts:
+              the page shows the calm hint “Activate a search model to process documents” with one
+              action to Settings › Models.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 04b LONG PROCESSING -->
+      <section class="sec" id="long">
+        <div class="sec-head">
+          <div class="num">04b — LONG PROCESSING</div>
+          <h2>Big files: what is happening, how far, how long</h2>
+          <p>
+            A 250&nbsp;MB to 1&nbsp;GB file takes a while. The pod page then shows the document that
+            is being read, its three steps in plain words, real counts, how long it has run and,
+            once the numbers are steady, about how long is left. Nothing blinks, nothing turns red
+            while it works, and the person can close the window and keep working.
+          </p>
+        </div>
+        <div class="kp-pair">
+          <div>
+            <div class="kp-win kp-win--narrow mock" lang="en" id="mock-long">
+              <div class="kp-body">
+                <div class="kp-podhead">
+                  <span class="kp-ico kp-ico--doc"
+                    ><svg aria-hidden="true"><use href="#mark-pod" /></svg
+                  ></span>
+                  <div>
+                    <div class="kp-name-l"><span data-copy="lr.pod">Annual reports</span></div>
+                    <span class="kp-st kp-st--run"
+                      ><span class="ico" data-licon="clock" data-size="14"></span
+                      ><span data-copy="lr.state">Processing 2 of 5 documents</span></span
+                    >
+                  </div>
+                  <div class="kp-act">
+                    <button class="c-btn c-btn--sm" style="min-width: 0" data-copy="act.pause">
+                      Pause
+                    </button>
+                  </div>
+                </div>
+                <div class="kp-prog-bar"><span style="width: 52%"></span></div>
+                <div class="kp-run">
+                  <div class="kp-run-doc">
+                    <span class="ico" data-licon="files" data-size="15"></span>
+                    <span class="kp-name" data-copy="lr.doc">Annual report 2025.pdf</span>
+                    <span class="kp-help">812 MB</span>
+                  </div>
+                  <ol class="kp-steps">
+                    <li class="is-done">
+                      <span class="ico" data-licon="check" data-size="13"></span>
+                      <span data-copy="lr.s1">Read text</span>
+                      <span class="kp-num" data-copy="lr.s1.v">1,240 pages</span>
+                    </li>
+                    <li class="is-done">
+                      <span class="ico" data-licon="check" data-size="13"></span>
+                      <span data-copy="lr.s2">Split into passages</span>
+                      <span class="kp-num" data-copy="lr.s2.v">18,400 passages</span>
+                    </li>
+                    <li class="is-now">
+                      <span class="ico" data-licon="clock" data-size="13"></span>
+                      <span data-copy="lr.s3">Make searchable</span>
+                      <span class="kp-num" data-copy="lr.s3.v">11,420 of 18,400 · 62 %</span>
+                      <div class="kp-prog-bar kp-step-bar"><span style="width: 62%"></span></div>
+                    </li>
+                  </ol>
+                  <div class="kp-time">
+                    <span data-copy="lr.time">Running for 18 min · about 25 min left</span>
+                  </div>
+                </div>
+                <ul class="kp-doclist">
+                  <li>
+                    <span class="ico is-ok" data-licon="check" data-size="13"></span
+                    ><span data-copy="lr.d1">Annual report 2023.pdf</span
+                    ><span class="kp-help" data-copy="lr.done">Done</span>
+                  </li>
+                  <li>
+                    <span class="ico is-ok" data-licon="check" data-size="13"></span
+                    ><span data-copy="lr.d2">Annual report 2024.pdf</span
+                    ><span class="kp-help" data-copy="lr.done">Done</span>
+                  </li>
+                  <li class="is-now">
+                    <span class="ico" data-licon="clock" data-size="13"></span
+                    ><span data-copy="lr.doc">Annual report 2025.pdf</span
+                    ><span class="kp-help" data-copy="lr.now">Now</span>
+                  </li>
+                  <li>
+                    <span class="kp-dot"></span
+                    ><span data-copy="lr.d4">Sustainability report 2025.pdf</span
+                    ><span class="kp-help" data-copy="lr.next">Next</span>
+                  </li>
+                  <li>
+                    <span class="kp-dot"></span><span data-copy="lr.d5">Risk report Q4.pdf</span
+                    ><span class="kp-help" data-copy="lr.next">Next</span>
+                  </li>
+                </ul>
+                <div class="kp-help" data-copy="lr.note">
+                  You can close this window and keep working. If Keiko is closed, you continue from
+                  this point next time. While it processes, this pod answers no questions yet.
+                </div>
+              </div>
+            </div>
+            <p class="kp-cap">
+              <b>One big file</b> · the top line counts documents, the card shows the one being
+              read. Its three steps are the indexer's real phases in plain words: Read text
+              (extracting, pages read), Split into passages (chunking), Make searchable (embedding,
+              passages done of all). A percentage appears only where the total is known.
+            </p>
+          </div>
+          <div class="kp-rules">
+            <h3>Rules for long runs</h3>
+            <ol>
+              <li>
+                <b>Only real numbers.</b> Documents done of all; for the big file its step and its
+                count. A run of one document says “Processing · 1 document” and has no documents
+                bar, which would stand at 0 % while the document's own steps advance. A percentage
+                only in Make searchable, where the total is known. Read text shows pages read
+                without a percentage until the indexer reports the page total.
+              </li>
+              <li>
+                <b>Time, honestly.</b> “Running for” always. “About … left” only in Make searchable,
+                after 2 minutes and 5 %, rounded (minutes, then quarter hours, then hours); hidden
+                again while the rate jumps by more than a third, or while the count stands still a
+                third longer than its usual pause. Passages are stored in batches, so the rate is
+                read between the moments the count advanced, never over a fixed clock window. Never
+                a seconds countdown.
+              </li>
+              <li>
+                <b>Calm for hours.</b> No spinner and no pulsing; the bar grows, numbers refresh at
+                most every 2 seconds, the accent green is the only colour while it works.
+              </li>
+              <li>
+                <b>Pause keeps the place.</b> Pause stops the run; Continue resumes from the last
+                saved point. Big files keep their page and passage; small files are read again.
+              </li>
+              <li>
+                <b>Leaving is fine.</b> The window may close; the rail ring shows the run. After a
+                restart the pod says Interrupted, amber because the person has a step, and offers
+                Continue.
+              </li>
+              <li>
+                <b>Slow is not broken.</b> A slow or busy search model is a calm wait with the speed
+                hint, following the slow-gateway decision (2026-12-12). Failed is only a run that
+                stopped; one document that cannot be read makes the pod Partly read, not Failed.
+              </li>
+              <li>
+                <b>Details stay behind.</b> Phase names, retries, text size and checkpoints live in
+                Technical details. Limits come from the policy: up to 1&nbsp;GB per file.
+              </li>
+            </ol>
+          </div>
+        </div>
+        <div class="kp-full">
+          <div class="kp-win mock" lang="en" id="mock-long-states">
+            <div class="kp-body">
+              <div class="kp-list">
+                <div class="kp-row kp-row--lr">
+                  <span class="kp-ico kp-ico--doc"
+                    ><svg aria-hidden="true"><use href="#mark-pod" /></svg
+                  ></span>
+                  <div>
+                    <div class="kp-name" data-copy="lr.pod">Annual reports</div>
+                    <div class="kp-meta" data-copy="lr.row.run">
+                      Document 3 of 5 · about 25 min left
+                    </div>
+                    <div class="kp-prog-bar kp-row-bar"><span style="width: 52%"></span></div>
+                  </div>
+                  <span class="kp-st kp-st--run"
+                    ><span class="ico" data-licon="clock" data-size="14"></span
+                    ><span data-copy="st.reading">Processing</span></span
+                  >
+                  <button class="c-btn c-btn--sm" data-copy="act.pause">Pause</button>
+                </div>
+                <div class="kp-row kp-row--lr">
+                  <span class="kp-ico kp-ico--doc"
+                    ><svg aria-hidden="true"><use href="#mark-pod" /></svg
+                  ></span>
+                  <div>
+                    <div class="kp-name" data-copy="lr.pod">Annual reports</div>
+                    <div class="kp-meta" data-copy="lr.row.wait">
+                      Search model answers slowly · Keiko keeps waiting
+                    </div>
+                  </div>
+                  <span class="kp-st kp-st--hint"
+                    ><span class="ico" data-licon="gauge" data-size="14"></span
+                    ><span data-copy="lr.st.wait">Waiting</span></span
+                  >
+                  <button class="c-btn c-btn--sm" data-copy="act.pause">Pause</button>
+                </div>
+                <div class="kp-row kp-row--lr">
+                  <span class="kp-ico kp-ico--doc"
+                    ><svg aria-hidden="true"><use href="#mark-pod" /></svg
+                  ></span>
+                  <div>
+                    <div class="kp-name" data-copy="lr.pod">Annual reports</div>
+                    <div class="kp-meta" data-copy="lr.row.paused">
+                      2 of 5 done · place in “Annual report 2025” kept
+                    </div>
+                  </div>
+                  <span class="kp-st kp-st--hint"
+                    ><span class="ico" data-licon="pause" data-size="14"></span
+                    ><span data-copy="lr.st.paused">Paused</span></span
+                  >
+                  <button class="c-btn c-btn--sm" data-copy="act.continue">Continue</button>
+                </div>
+                <div class="kp-row kp-row--lr">
+                  <span class="kp-ico kp-ico--doc"
+                    ><svg aria-hidden="true"><use href="#mark-pod" /></svg
+                  ></span>
+                  <div>
+                    <div class="kp-name" data-copy="lr.pod">Annual reports</div>
+                    <div class="kp-meta" data-copy="lr.row.int">Keiko was closed · place kept</div>
+                  </div>
+                  <span class="kp-st kp-st--warn"
+                    ><span class="ico" data-licon="alert" data-size="14"></span
+                    ><span data-copy="lr.st.int">Interrupted</span></span
+                  >
+                  <button class="c-btn c-btn--sm" data-copy="act.continue">Continue</button>
+                </div>
+                <div class="kp-row kp-row--lr">
+                  <span class="kp-ico kp-ico--doc"
+                    ><svg aria-hidden="true"><use href="#mark-pod" /></svg
+                  ></span>
+                  <div>
+                    <div class="kp-name" data-copy="lr.pod">Annual reports</div>
+                    <div class="kp-meta" data-copy="lr.row.part">
+                      4 of 5 processed · 1 document could not be read
+                    </div>
+                  </div>
+                  <span class="kp-st kp-st--warn"
+                    ><span class="ico" data-licon="alert" data-size="14"></span
+                    ><span data-copy="st.partial">Partly read</span></span
+                  >
+                  <button class="c-btn c-btn--sm" data-copy="act.show">Show</button>
+                </div>
+                <div class="kp-row kp-row--lr">
+                  <span class="kp-ico kp-ico--doc"
+                    ><svg aria-hidden="true"><use href="#mark-pod" /></svg
+                  ></span>
+                  <div>
+                    <div class="kp-name" data-copy="lr.pod">Annual reports</div>
+                    <div class="kp-meta" data-copy="lr.row.fail">
+                      Stopped: the search model is not reachable
+                    </div>
+                  </div>
+                  <span class="kp-st kp-st--danger"
+                    ><span class="ico" data-licon="error" data-size="14"></span
+                    ><span data-copy="st.failed">Failed</span></span
+                  >
+                  <button class="c-btn c-btn--sm" data-copy="act.retry">Try again</button>
+                </div>
+                <div class="kp-row kp-row--lr">
+                  <span class="kp-ico kp-ico--doc"
+                    ><svg aria-hidden="true"><use href="#mark-pod" /></svg
+                  ></span>
+                  <div>
+                    <div class="kp-name" data-copy="lr.pod">Annual reports</div>
+                    <div class="kp-meta" data-copy="lr.row.ready">
+                      5 documents · processed in 47 min
+                    </div>
+                  </div>
+                  <span class="kp-st kp-st--ok"
+                    ><span class="ico" data-licon="success" data-size="14"></span
+                    ><span data-copy="st.ready">Ready</span></span
+                  >
+                  <button class="c-btn c-btn--sm" data-copy="act.use">Use in chat</button>
+                </div>
+              </div>
+              <div class="kp-railrow">
+                <span class="kp-rail"
+                  ><svg class="kp-bar-ico" aria-hidden="true">
+                    <use href="#rail-knowledge" /></svg
+                  ><svg class="kp-ring" viewBox="0 0 12 12" aria-hidden="true">
+                    <circle cx="6" cy="6" r="4.6" class="kp-ring-bg" />
+                    <circle cx="6" cy="6" r="4.6" class="kp-ring-fg" /></svg
+                ></span>
+                <span class="kp-help" data-copy="lr.rail">
+                  Window closed: a small ring on Knowledge Pods in the left rail shows that a pod is
+                  still being processed; it goes away when every pod is ready.
+                </span>
+              </div>
+            </div>
+          </div>
+          <p class="kp-cap">
+            <b>The run over time</b> · the same row in its seven moments. Waiting on a slow search
+            model is a calm wait, never a failure, while the connection lives. Paused and
+            Interrupted keep their place and offer Continue. Red appears only when the run has
+            stopped and cannot go on by itself.
+          </p>
+        </div>
+      </section>
+
+      <!-- 05 POD PAGE -->
+      <section class="sec" id="pod">
+        <div class="sec-head">
+          <div class="num">05 — POD PAGE</div>
+          <h2>The pod, its documents, nothing else</h2>
+          <p>
+            The page answers three questions: is it ready, what is in it, what can I do. Use in chat
+            and Delete sit in the header. Documents are a list of folders and files. Technical
+            details are one closed section at the end.
+          </p>
+        </div>
+        <figure class="kp-win mock" id="mock-pod" lang="en" aria-label="Knowledge Pod page">
+          <div class="kp-bar">
+            <svg class="kp-bar-ico" aria-hidden="true"><use href="#rail-knowledge" /></svg
+            ><span data-copy="win.pods">Knowledge Pods</span
+            ><span class="kp-win-ctl"
+              ><span class="ico" data-licon="min" data-size="13"></span
+              ><span class="ico" data-licon="max" data-size="13"></span
+              ><span class="ico" data-licon="close" data-size="13"></span
+            ></span>
+          </div>
+          <div class="kp-body">
+            <span class="kp-back"
+              ><span
+                class="ico"
+                data-licon="chevron"
+                data-size="12"
+                style="transform: rotate(90deg)"
+              ></span
+              ><span data-copy="act.allPods">All pods</span></span
+            >
+            <div class="kp-podhead">
+              <span class="kp-ico kp-ico--doc"
+                ><svg aria-hidden="true"><use href="#mark-pod" /></svg
+              ></span>
+              <div>
+                <div class="kp-name-l">
+                  <span data-copy="pod.credit">Credit guidelines</span>
+                </div>
+                <span class="kp-st kp-st--ok"
+                  ><span class="ico" data-licon="success" data-size="14"></span
+                  ><span data-copy="pod.status.ready"
+                    >Ready · 7 documents · processed today, 17:12</span
+                  ></span
+                >
+              </div>
+              <div class="kp-act">
+                <button class="c-btn c-btn--primary c-btn--sm" data-copy="act.use">
+                  Use in chat</button
+                ><button class="c-btn c-btn--sm" style="min-width: 0">
+                  <span class="ico" data-licon="edit" data-size="14"></span
+                  ><span data-copy="act.rename">Rename</span></button
+                ><button class="c-btn c-btn--sm c-btn--quiet-destructive" style="min-width: 0">
+                  <span class="ico" data-licon="trash" data-size="14"></span
+                  ><span data-copy="act.delete">Delete</span></button
+                ><button class="c-iconbtn" aria-label="More">
+                  <span class="ico" data-licon="ellipsis" data-size="15"></span>
+                </button>
+              </div>
+            </div>
+
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt" data-copy="hint.unread.tt">2 documents could not be read</div>
+                <div class="c-msg-tx" data-copy="hint.unread.tx">
+                  Scan_2019.pdf is an image without text. Rates_old.xls is password-protected. The
+                  other documents answer normally.
+                </div>
+                <div class="c-msg-act">
+                  <button class="c-btn c-btn--sm" data-copy="act.retry">Try again</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="kp-sec">
+              <div
+                style="display: flex; justify-content: space-between; align-items: end; gap: 12px"
+              >
+                <div>
+                  <div class="kp-sec-t" data-copy="sec.docs">Documents</div>
+                  <div class="kp-sec-d" data-copy="sec.docs.d">
+                    Keiko answers from these folders and files. Changed files? Choose ⋯ › Process
+                    changes.
+                  </div>
+                </div>
+                <div class="kp-act">
+                  <button class="c-btn c-btn--sm" style="min-width: 0">
+                    <span class="ico" data-licon="plus" data-size="13"></span
+                    ><span data-copy="act.addDocs">Add documents</span>
+                  </button>
+                </div>
+              </div>
+              <div class="kp-list">
+                <div class="kp-row kp-row--src">
+                  <span class="kp-ico"
+                    ><span class="ico" data-licon="folder" data-size="15"></span
+                  ></span>
+                  <div>
+                    <div class="kp-name">Kreditrichtlinien</div>
+                    <div class="kp-meta" data-copy="src.meta.folder">
+                      Fachunterlagen › Kreditrichtlinien · 6 documents
+                    </div>
+                  </div>
+                  <span class="kp-st kp-st--ok"
+                    ><span class="ico" data-licon="success" data-size="14"></span
+                    ><span data-copy="st.read">Processed</span></span
+                  >
+                  <div class="kp-act">
+                    <button class="c-btn c-btn--sm" style="min-width: 0" data-copy="act.rebind">
+                      Choose folder again
+                    </button>
+                  </div>
+                </div>
+                <div class="kp-row kp-row--src">
+                  <span class="kp-ico"
+                    ><span class="ico" data-licon="files" data-size="15"></span
+                  ></span>
+                  <div>
+                    <div class="kp-name">Bonitaetspruefung_Anhang.pdf</div>
+                    <div class="kp-meta" data-copy="src.meta.file">
+                      Kreditakten › Anhänge · 1 document
+                    </div>
+                  </div>
+                  <span class="kp-st kp-st--ok"
+                    ><span class="ico" data-licon="success" data-size="14"></span
+                    ><span data-copy="st.read">Processed</span></span
+                  >
+                  <div class="kp-act">
+                    <button class="c-btn c-btn--sm" style="min-width: 0" data-copy="act.rebind">
+                      Choose folder again
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="kp-disc">
+              <div class="kp-disc-s">
+                <span class="ico" data-licon="chevronR" data-size="13"></span
+                ><span data-copy="tech.t">Technical details</span
+                ><small data-copy="tech.s">Search model, index, settings and history</small>
+              </div>
+            </div>
+          </div>
+        </figure>
+        <p class="kp-cap">
+          <b>Pod page, ready</b> · one partial problem shown as an amber hint with its reason in
+          words. Red appears only if processing failed as a whole. The header is one row of
+          same-sized buttons: Use in chat, Rename (its form opens on a line of its own below),
+          Delete, ⋯. Use in chat is the primary button only while the pod is Ready; while it is
+          processed, paused, failed or waits for a new search model it stays in place, quiet and
+          inactive, and its tooltip says why (“Available once processing is done. Until then this
+          pod answers no questions.”). Each source names its kind in words (Folder, Files, Code
+          repository) and the folder as parent › name; the full path is only its tooltip. Its counts
+          are plain text: processed always, skipped and not readable only when there are any, not
+          readable in amber with its icon, never red. A moved folder is fixed with Choose folder
+          again.
+        </p>
+
+        <div
+          class="kp-win mock"
+          id="mock-tech"
+          lang="en"
+          style="margin-top: 22px"
+          aria-label="Technical details, open"
+        >
+          <div class="kp-body" style="gap: 14px">
+            <div class="kp-disc-s">
+              <span class="ico" data-licon="chevron" data-size="13"></span
+              ><span data-copy="tech.t">Technical details</span
+              ><small data-copy="tech.s">Search model, index, settings and history</small>
+            </div>
+            <div class="kp-tech">
+              <div class="kp-kv">
+                <span data-copy="tech.model">Search model (embedding)</span><b>qwen3-embedding-8b</b
+                ><small data-copy="tech.model.s">Same as Settings › Models</small>
+              </div>
+              <div class="kp-kv">
+                <span data-copy="tech.passages">Passages with vectors</span><b>18 / 18</b
+                ><small data-copy="tech.passages.s">Index and vectors match</small>
+              </div>
+              <div class="kp-kv">
+                <span data-copy="tech.last">Last read-in</span
+                ><b data-copy="tech.last.v">Succeeded</b
+                ><small data-copy="tech.last.s">Today 17:12 · 0 failed · 0 skipped</small>
+              </div>
+            </div>
+            <div class="kp-tech-rows">
+              <div>
+                <b data-copy="tech.ctx">Context while processing</b
+                ><span data-copy="tech.ctx.v">Off · Gateway default model</span>
+              </div>
+              <div>
+                <b data-copy="tech.rebuild">Maintenance</b
+                ><span data-copy="tech.rebuild.v"
+                  >Rebuild vectors · Rebuild completely · Repair failed files</span
+                >
+              </div>
+              <div>
+                <b data-copy="tech.hist">Read-in history</b
+                ><span data-copy="tech.hist.v">3 runs</span>
+              </div>
+              <div>
+                <b data-copy="tech.diag">File notes</b><span data-copy="tech.diag.v">2 notes</span>
+              </div>
+              <div>
+                <b data-copy="tech.limits">Limits</b
+                ><span data-copy="tech.limits.v">1 GB per file · 1 h per document</span>
+              </div>
+              <div>
+                <b data-copy="tech.privacy">Privacy</b
+                ><span data-copy="tech.privacy.v">Stays on this computer</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="kp-cap">
+          <b>Technical details, open</b> · every expert function of today's page lives here, closed
+          by default; the page remembers the choice per person.
+        </p>
+      </section>
+
+      <!-- 06 STATES & WORDS -->
+      <section class="sec" id="states">
+        <div class="sec-head">
+          <div class="num">06 — STATES</div>
+          <h2>Eight states, one action each</h2>
+          <p>
+            A closed set. Each maps to one level of the severity map, one glyph and one row action.
+            The product computes the state once, from the pod's lifecycle and health, and every
+            surface reads it.
+          </p>
+        </div>
+        <div class="card" style="padding: 6px 18px">
+          <table class="kp-rules" style="width: 100%">
+            <thead>
+              <tr>
+                <th>State (EN / DE)</th>
+                <th>Level</th>
+                <th>Row action</th>
+                <th>When</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Empty / Leer</td>
+                <td>hint · <code>folder</code></td>
+                <td>Add documents</td>
+                <td>Created, no documents yet.</td>
+              </tr>
+              <tr>
+                <td>Processing / Wird eingelesen</td>
+                <td>accent · <code>clock</code> + progress</td>
+                <td>Pause</td>
+                <td>A read-in is running; meta counts documents.</td>
+              </tr>
+              <tr>
+                <td>Ready / Bereit</td>
+                <td>ok · <code>success</code></td>
+                <td>Use in chat</td>
+                <td>Everything processed and matching the search model.</td>
+              </tr>
+              <tr>
+                <td>Partly read / Teilweise eingelesen</td>
+                <td>warn · <code>alert</code></td>
+                <td>Use in chat (hint on the page)</td>
+                <td>Some files could not be read; the rest answers.</td>
+              </tr>
+              <tr>
+                <td>Process again / Neu einlesen</td>
+                <td>warn · <code>alert</code></td>
+                <td>Process now</td>
+                <td>
+                  The central search model changed (Settings › Models). The pod refuses questions
+                  until it is processed again, and says so in the chat. While a change of search
+                  model is under way, the action opens the RAG migration panel's per-pod choice
+                  (process, delete, leave); there is no second flow.
+                </td>
+              </tr>
+              <tr>
+                <td>Renew access / Zugriff erneuern</td>
+                <td>warn · <code>key</code></td>
+                <td>Replace token</td>
+                <td>Jira or GitHub token expired or lost a permission.</td>
+              </tr>
+              <tr>
+                <td>Needs your approval / Freigabe nötig</td>
+                <td>warn · <code>shieldCheck</code></td>
+                <td>Review</td>
+                <td>A Jira write waits for the person's approval (today's approvals panel).</td>
+              </tr>
+              <tr>
+                <td>Failed / Fehlgeschlagen</td>
+                <td>danger · <code>error</code></td>
+                <td>Try again</td>
+                <td>Processing stopped with an error and nothing usable was written.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="sub-head" id="words" style="margin-top: 26px"><h3>Words</h3></div>
+        <div class="card" style="padding: 6px 18px">
+          <table class="kp-rules" style="width: 100%">
+            <thead>
+              <tr>
+                <th>Today</th>
+                <th>Instead (EN)</th>
+                <th>Instead (DE)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="old">Local knowledge (rail, window)</td>
+                <td>Knowledge Pods</td>
+                <td>Knowledge Pods</td>
+              </tr>
+              <tr>
+                <td class="old">Index / Indexing / Index now</td>
+                <td>Process / Processing</td>
+                <td>Einlesen / Wird eingelesen</td>
+              </tr>
+              <tr>
+                <td class="old">Re-index (required)</td>
+                <td>Process again</td>
+                <td>Neu einlesen</td>
+              </tr>
+              <tr>
+                <td class="old">Knowledge source, source path</td>
+                <td>Documents, folder, files</td>
+                <td>Dokumente, Ordner, Dateien</td>
+              </tr>
+              <tr>
+                <td class="old">Disconnect (a source)</td>
+                <td>Remove from pod</td>
+                <td>Aus dem Pod entfernen</td>
+              </tr>
+              <tr>
+                <td class="old">Knowledge Pod Set</td>
+                <td>Collection</td>
+                <td>Sammlung</td>
+              </tr>
+              <tr>
+                <td class="old">Add to workspace</td>
+                <td>Use in chat; placing on the canvas stays (⋯ Place on canvas, drag)</td>
+                <td>Im Chat verwenden; ⋯ Im Arbeitsbereich platzieren</td>
+              </tr>
+              <tr>
+                <td class="old">Jira Live Pods</td>
+                <td>Jira</td>
+                <td>Jira</td>
+              </tr>
+              <tr>
+                <td class="old">Label, Base URL, API token</td>
+                <td>Name, Address, Access token</td>
+                <td>Name, Adresse, Zugriffstoken</td>
+              </tr>
+              <tr>
+                <td class="old">Embedding model, vectors, chunks</td>
+                <td>Search model, passages (Technical details only)</td>
+                <td>Suchmodell, Abschnitte (nur Technische Details)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="note" style="margin-top: 16px">
+          <span class="tag">Voice</span>
+          <div>
+            German copy addresses the person with <b>du</b>, like Settings › Models, the calm hints
+            and the RAG migration panel. The glossary changes every place that says the same thing
+            in the same change: the pod surfaces, the RAG migration panel
+            (<code>localKnowledge.migration.*</code>, “neu indexieren”) and the embedding role in
+            Settings › Models (“neu indiziert”). The technical words stay only under Technical
+            details.
+          </div>
+        </div>
+      </section>
+
+      <!-- 07 DELETE -->
+      <section class="sec" id="delete">
+        <div class="sec-head">
+          <div class="num">07 — DELETE</div>
+          <h2>Quick to find, asked once, honest about what goes</h2>
+          <p>
+            Deleting a pod is part of the work, not an emergency exit. The trash button sits on
+            every row and in every pod header. It is neutral at rest and turns red on hover and
+            focus. One dialog asks once and lists what is removed and what stays; no typing of the
+            name. Focus starts on Cancel, so Enter alone never deletes. The trash mark in the title
+            and the confirm button are the only red: deleting cannot be undone, which is the
+            data-loss level of the severity map. The consequence lines stay neutral. Each delete
+            button's accessible name includes the pod's name (“Delete Credit guidelines”); its
+            tooltip only repeats it. Deleting a pod that an open chat uses turns that chat's source
+            chip into the calm hint “Choose a source” on its next question; nothing breaks silently.
+          </p>
+        </div>
+        <div class="kp-pair">
+          <div>
+            <div class="kp-dlg-wrap mock" lang="en">
+              <div class="kp-dlg" role="alertdialog" aria-label="Delete Credit guidelines?">
+                <h4>
+                  <span class="kp-ico kp-ico--del"
+                    ><span class="ico" data-licon="trash" data-size="15"></span></span
+                  ><span data-copy="del.t">Delete “Credit guidelines”?</span>
+                </h4>
+                <ul class="kp-cons">
+                  <li class="kp-gone">
+                    <span class="ico" data-licon="close" data-size="14"></span
+                    ><span data-copy="del.gone"
+                      >Keiko forgets what it processed from 7 documents. To bring it back, you
+                      create the pod again and add the documents.</span
+                    >
+                  </li>
+                  <li class="kp-kept">
+                    <span class="ico" data-licon="success" data-size="14"></span
+                    ><span data-copy="del.kept"
+                      >Your files in Fachunterlagen › Kreditrichtlinien stay untouched.</span
+                    >
+                  </li>
+                  <li>
+                    <svg class="kp-bul-mark" aria-hidden="true"><use href="#mark-pod-set" /></svg
+                    ><span data-copy="del.col"
+                      >The collection “Lending complete” keeps its other pods.</span
+                    >
+                  </li>
+                </ul>
+                <div class="kp-help" data-copy="del.undo">This cannot be undone.</div>
+                <div class="kp-dlg-f">
+                  <button class="c-btn kp-focus" data-copy="act.cancel">Cancel</button
+                  ><button class="c-btn c-btn--danger" data-copy="act.deletePod">Delete pod</button>
+                </div>
+              </div>
+            </div>
+            <p class="kp-cap"><b>Document pod</b> · red only for the step that cannot be undone.</p>
+          </div>
+          <div>
+            <div class="kp-dlg-wrap mock" lang="en">
+              <div class="kp-dlg" role="alertdialog" aria-label="Delete Service desk?">
+                <h4>
+                  <span class="kp-ico kp-ico--del"
+                    ><span class="ico" data-licon="trash" data-size="15"></span></span
+                  ><span data-copy="del.jira.t">Delete “Service desk”?</span>
+                </h4>
+                <ul class="kp-cons">
+                  <li class="kp-gone">
+                    <span class="ico" data-licon="close" data-size="14"></span
+                    ><span data-copy="del.jira.gone"
+                      >Keiko removes the connection and the saved access token from this
+                      computer.</span
+                    >
+                  </li>
+                  <li class="kp-kept">
+                    <span class="ico" data-licon="success" data-size="14"></span
+                    ><span data-copy="del.jira.kept">Nothing changes in Jira itself.</span>
+                  </li>
+                </ul>
+                <div class="kp-dlg-f">
+                  <button class="c-btn kp-focus" data-copy="act.cancel">Cancel</button
+                  ><button class="c-btn c-btn--danger" data-copy="act.deletePod">Delete pod</button>
+                </div>
+              </div>
+            </div>
+            <p class="kp-cap">
+              <b>Jira or GitHub pod</b> · same dialog, the kind's own consequences.
+            </p>
+          </div>
+        </div>
+        <div class="kp-dd">
+          <div class="card kp-dd-do">
+            <div class="kp-dd-tag">
+              <span class="ico" data-licon="success" data-size="14"></span>Do
+            </div>
+            <div class="kp-dd-row">
+              <div class="kp-dd-ex">Trash on the row, one question, done</div>
+              <div class="kp-dd-why">
+                Two clicks from the list, and the dialog names what goes and what stays.
+              </div>
+            </div>
+            <div class="kp-dd-row">
+              <div class="kp-dd-ex">“Your files stay untouched.”</div>
+              <div class="kp-dd-why">
+                The fear behind every delete is answered in the dialog itself.
+              </div>
+            </div>
+          </div>
+          <div class="card kp-dd-dont">
+            <div class="kp-dd-tag">
+              <span class="ico" data-licon="close" data-size="14"></span>Don't
+            </div>
+            <div class="kp-dd-row">
+              <div class="kp-dd-ex">Delete inside “Maintenance and delete”, below the fold</div>
+              <div class="kp-dd-why">
+                Today's place: a disclosure on the pod page, next to rebuild jobs.
+              </div>
+            </div>
+            <div class="kp-dd-row">
+              <div class="kp-dd-ex">Type the pod name to confirm</div>
+              <div class="kp-dd-why">
+                A ritual for a reversible-by-recreating action; it slows the everyday case.
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 08 USE & RE-READ -->
+      <section class="sec" id="use">
+        <div class="sec-head">
+          <div class="num">08 — USE IN CHAT</div>
+          <h2>From the pod to the question in one click</h2>
+          <p>
+            <b>Use in chat</b> opens a <b>new</b> chat with this pod as its knowledge source and the
+            cursor in the input, so it never changes a conversation already in progress. At the
+            parallel-session limit the existing limit notice appears instead. Inside any chat the
+            source is a chip in the composer, next to the model chip, and can be changed there. A
+            pod that must be processed again can never answer silently: the chat says why and offers
+            the way forward.
+          </p>
+        </div>
+        <div class="kp-pair">
+          <div>
+            <div class="kp-win kp-chat mock" lang="en">
+              <div class="kp-bar">
+                <span class="ico" data-licon="compose" data-size="14"></span
+                ><span data-copy="win.chat">Chat</span>
+              </div>
+              <div class="kp-body">
+                <div style="min-height: 120px"></div>
+                <div class="kp-composer">
+                  <span class="ph" data-copy="chat.ph">Ask about Credit guidelines…</span>
+                  <div class="kp-composer-row">
+                    <span class="kp-chip"
+                      ><span class="ico" data-licon="llm" data-size="13"></span>qwen3-32b</span
+                    ><span class="kp-chip kp-chip--on"
+                      ><svg
+                        aria-hidden="true"
+                        width="13"
+                        height="13"
+                        style="color: var(--text-accent)"
+                      >
+                        <use href="#mark-pod" /></svg
+                      ><span data-copy="pod.credit">Credit guidelines</span
+                      ><span class="ico" data-licon="chevron" data-size="11"></span
+                    ></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <p class="kp-cap">
+              <b>Source chip</b> · one look with the model chip (components.html#composer).
+            </p>
+          </div>
+          <div>
+            <div class="kp-win kp-chat mock" lang="en">
+              <div class="kp-bar">
+                <span class="ico" data-licon="compose" data-size="14"></span
+                ><span data-copy="win.chat">Chat</span>
+              </div>
+              <div class="kp-body">
+                <div style="min-height: 52px"></div>
+                <div class="kp-composer">
+                  <span class="ph" data-copy="chat.ph2">Ask about Product sheets 2026…</span>
+                  <div class="kp-composer-row">
+                    <span class="kp-chip"
+                      ><span class="ico" data-licon="llm" data-size="13"></span>qwen3-32b</span
+                    ><span class="kp-chip"
+                      ><span
+                        class="ico"
+                        data-licon="alert"
+                        data-size="13"
+                        style="color: var(--feedback-warning)"
+                      ></span
+                      ><span data-copy="pod.prod">Product sheets 2026</span
+                      ><span class="ico" data-licon="chevron" data-size="11"></span
+                    ></span>
+                  </div>
+                </div>
+                <div class="c-msg c-msg--warn c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="alert" data-size="15"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <div class="c-msg-tt" data-copy="reread.tt">
+                      Process “Product sheets 2026” again to ask it
+                    </div>
+                    <div class="c-msg-tx" data-copy="reread.tx">
+                      The search model changed in Settings › Models. Until the pod is processed
+                      again, Keiko does not answer from it.
+                    </div>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm" data-copy="act.reread">Process now</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <p class="kp-cap">
+              <b>Pod needs processing</b> · a composer notice under the input; send stays disabled
+              for this source. The overview banner for a search-model change stays the RAG migration
+              panel.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 09 JIRA & GITHUB -->
+      <section class="sec" id="connect">
+        <div class="sec-head">
+          <div class="num">09 — JIRA &amp; GITHUB</div>
+          <h2>Connecting a tool in one dialog</h2>
+          <p>
+            The same dialog shell as a new document pod, with the kind's mark in the title. Three
+            fields in the order a person has them at hand; the token help is one link that opens the
+            steps in place. Keiko checks the connection when the person presses Connect; a failed
+            check is a field message, not a page banner.
+          </p>
+        </div>
+        <div class="kp-pair">
+          <div class="kp-dlg-wrap mock" lang="en">
+            <div class="kp-dlg" role="dialog" aria-label="Connect Jira">
+              <h4>
+                <span class="kp-ico"
+                  ><img
+                    src="../packages/keiko-ui/public/assets/brands/jira.svg"
+                    alt=""
+                    style="width: 16px; height: 16px" /></span
+                ><span data-copy="jira.t">Connect Jira</span>
+              </h4>
+              <div class="kp-field">
+                <span class="kp-label" data-copy="f.name">Name</span>
+                <div class="kp-input" data-copy="pod.jira">Service desk</div>
+              </div>
+              <div class="kp-field">
+                <span class="kp-label" data-copy="f.addr">Address</span>
+                <div class="kp-input">https://jira.bank.example</div>
+              </div>
+              <div class="kp-field">
+                <span class="kp-label" data-copy="f.token">Access token</span>
+                <div class="kp-input">••••••••••••••••••••</div>
+                <div class="kp-help">
+                  <span data-copy="f.token.h"
+                    >Stays on this computer and is never shown again.</span
+                  >
+                  <a href="#connect" data-copy="f.token.how">How do I get one?</a>
+                </div>
+              </div>
+              <div class="kp-dlg-f">
+                <button class="c-btn" data-copy="act.cancel">Cancel</button
+                ><button class="c-btn c-btn--primary" data-copy="act.connect">Connect</button>
+              </div>
+            </div>
+          </div>
+          <div class="kp-dlg-wrap mock" lang="en">
+            <div class="kp-dlg" role="dialog" aria-label="Connect GitHub">
+              <h4>
+                <span class="kp-ico kp-ico--gh"
+                  ><svg aria-hidden="true"><use href="#mark-github" /></svg></span
+                ><span data-copy="gh.t">Connect GitHub</span>
+              </h4>
+              <div class="kp-field">
+                <span class="kp-label" data-copy="f.name">Name</span>
+                <div class="kp-input" data-copy="pod.gh">Platform docs</div>
+              </div>
+              <div class="kp-field">
+                <span class="kp-label" data-copy="f.addr">Address</span>
+                <div class="kp-input">https://github.com</div>
+              </div>
+              <div class="kp-field">
+                <span class="kp-label" data-copy="f.token">Access token</span>
+                <div class="kp-input kp-input--ph" data-copy="f.token.ph">Fine-grained token</div>
+                <div class="kp-help">
+                  <span data-copy="f.token.h"
+                    >Stays on this computer and is never shown again.</span
+                  >
+                  <a href="#connect" data-copy="f.token.which">Which token do I need?</a>
+                </div>
+              </div>
+              <div class="kp-dlg-f">
+                <button class="c-btn" data-copy="act.cancel">Cancel</button
+                ><button class="c-btn c-btn--primary" data-copy="act.connectGh">
+                  Connect and choose repositories
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 10 MARKS -->
+      <section class="sec" id="marks">
+        <div class="sec-head">
+          <div class="num">10 — MARKS</div>
+          <h2>Brand marks, exact and calm</h2>
+          <p>
+            A mark says which kind a pod is. It sits 16 px inside the neutral 32 px icon box, on
+            rows, in the Create menu and in dialog titles; never as a button colour.
+          </p>
+        </div>
+        <div class="card" style="padding: 6px 18px">
+          <table class="kp-rules" style="width: 100%">
+            <thead>
+              <tr>
+                <th>Kind</th>
+                <th>Mark</th>
+                <th>Rule</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Documents</td>
+                <td>
+                  <span class="kp-ico kp-ico--doc"
+                    ><svg aria-hidden="true"><use href="#mark-pod" /></svg
+                  ></span>
+                </td>
+                <td>Keiko's pod hexagon (PodIcon), in the accent text colour.</td>
+              </tr>
+              <tr>
+                <td>Jira</td>
+                <td>
+                  <span class="kp-ico"
+                    ><img src="../packages/keiko-ui/public/assets/brands/jira.svg" alt="Jira"
+                  /></span>
+                </td>
+                <td>
+                  Atlassian's official tile, unmodified (assets/brands/README.md). Never recoloured
+                  or redrawn; it is the one place brand blue appears.
+                </td>
+              </tr>
+              <tr>
+                <td>GitHub</td>
+                <td>
+                  <span class="kp-ico kp-ico--gh"
+                    ><svg aria-hidden="true"><use href="#mark-github" /></svg
+                  ></span>
+                </td>
+                <td>
+                  The GitHub mark in <code>currentColor</code>: black on light, white on dark, as
+                  GitHub's logo guidance allows. Source: <code>@primer/octicons</code> 19.44.0
+                  <code>mark-github-16</code> (MIT). The product renders it as an inline SVG
+                  component, because <code>currentColor</code> does not reach through an
+                  <code>&lt;img&gt;</code>; today's <code>assets/icons/github.svg</code> has a fixed
+                  fill of #181616 and sits on <code>--surface-inset</code>, which is near-black in
+                  dark mode. A mark beside a visible kind name is <code>aria-hidden</code>; a mark
+                  without one carries the name as its accessible name.
+                </td>
+              </tr>
+              <tr>
+                <td>Collection</td>
+                <td>
+                  <span class="kp-ico kp-ico--doc"
+                    ><svg aria-hidden="true"><use href="#mark-pod-set" /></svg
+                  ></span>
+                </td>
+                <td>
+                  Three pod hexagons lying in a stack, in the pod mark's green: a collection is made
+                  of pods and reads as their family. Same width and shoulder as the pod mark; stroke
+                  1.7 so three layers stay apart at 16&nbsp;px. Round caps and joins, currentColor,
+                  no fill. Like the pod mark it is a product mark and carries no seam.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 11 REACHABLE -->
+      <section class="sec" id="reachable">
+        <div class="sec-head">
+          <div class="num">11 — EVERY FUNCTION STAYS REACHABLE</div>
+          <h2>Where today's functions go</h2>
+          <p>
+            Nothing is removed; things move. The product change verifies each line through the real
+            UI, end to end: create, add, process, use in chat, rename, processed again, delete, for
+            documents, Jira and GitHub.
+          </p>
+        </div>
+        <div class="card" style="padding: 6px 18px">
+          <table class="kp-rules" style="width: 100%">
+            <thead>
+              <tr>
+                <th>Today</th>
+                <th>New place</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="old">
+                  Header: Create Knowledge Pod / Create Set; section buttons Create Jira / GitHub
+                  pod
+                </td>
+                <td>One <b>Create pod</b> menu: Documents, Jira, GitHub, Collection</td>
+              </tr>
+              <tr>
+                <td class="old">
+                  Row: Index / Cancel / Add documents / Add to workspace / drag handle
+                </td>
+                <td>
+                  Row action by state (Add documents, Pause, Process now, Use in chat); drag from
+                  the row icon stays
+                </td>
+              </tr>
+              <tr>
+                <td class="old">Row menu: Details, Disconnect</td>
+                <td>
+                  Click the row = open; ⋯ Open, Rename, Add documents, Process changes, Add to
+                  collection
+                </td>
+              </tr>
+              <tr>
+                <td class="old">Pod page: Rename (+ description)</td>
+                <td>
+                  Rename in the header's action row, beside Use in chat and Delete; description in
+                  the same inline editor
+                </td>
+              </tr>
+              <tr>
+                <td class="old">
+                  Connect source: folder, files, path, display name, code repository, only some
+                  documents
+                </td>
+                <td>
+                  One Add documents button (a Folder… / Files… menu on macOS and Windows; a broad
+                  folder asks once with its file count); Options disclosure for file types and code
+                  repository; path entry only where no system dialog exists; display name from the
+                  folder, editable on the source row
+                </td>
+              </tr>
+              <tr>
+                <td class="old">Index now (after connecting)</td>
+                <td>Starts by itself after adding documents</td>
+              </tr>
+              <tr>
+                <td class="old">
+                  Maintenance: refresh changed, repair failed, re-embed, full rebuild
+                </td>
+                <td>
+                  ⋯ Process changes (header); Technical details › Maintenance for the other three
+                </td>
+              </tr>
+              <tr>
+                <td class="old">Maintenance: Delete (typed name)</td>
+                <td>Trash on row and pod header; one confirm dialog</td>
+              </tr>
+              <tr>
+                <td class="old">Source: disconnect, rebind, HTML manual refresh</td>
+                <td>
+                  Source row ⋯: Remove from pod, Choose new location, Check for a new manual version
+                </td>
+              </tr>
+              <tr>
+                <td class="old">Index status cards, discovery progress</td>
+                <td>Status line in the header; counts in Technical details</td>
+              </tr>
+              <tr>
+                <td class="old">Recovery: resume, large documents</td>
+                <td>Amber hint on the page with one action (Continue processing)</td>
+              </tr>
+              <tr>
+                <td class="old">
+                  Status, sources and diagnostics: embedding compatibility, contextual retrieval
+                  settings, overview, privacy, parser diagnostics, jobs
+                </td>
+                <td>Technical details (closed by default), same content</td>
+              </tr>
+              <tr>
+                <td class="old">
+                  Contextual retrieval settings (on/off, context model, fail when context cannot be
+                  made, limits) and their save
+                </td>
+                <td>Technical details › Context while processing, same editable controls</td>
+              </tr>
+              <tr>
+                <td class="old">
+                  Jira card: verify, rename, edit address, replace token, refresh, remove
+                </td>
+                <td>
+                  Row: state + one action (Replace token, Review); click opens the Jira pod page:
+                  Connection (address, token, Check connection, Rename); trash on row and page
+                </td>
+              </tr>
+              <tr>
+                <td class="old">
+                  Jira sync: scope (project keys, JQL, limits), start and cancel sync, progress,
+                  change summary
+                </td>
+                <td>Jira pod page › Scope and sync, same controls; progress in the row meta</td>
+              </tr>
+              <tr>
+                <td class="old">Jira write approvals: approve, reject, risk, reason, preview</td>
+                <td>
+                  Row state “Needs your approval” with action Review → Jira pod page › Approvals,
+                  same content and controls
+                </td>
+              </tr>
+              <tr>
+                <td class="old">
+                  GitHub card and editor: verify, repair, edit address, repositories, rotate token,
+                  token guidance, remove
+                </td>
+                <td>
+                  Click opens the GitHub pod page: Connection (address, token with “Which token do I
+                  need?”, Check connection, Repair), Repositories (the repository picker); trash on
+                  row and page. Deleting the last GitHub pod removes its connection, as today
+                </td>
+              </tr>
+              <tr>
+                <td class="old">Set: compose (name, members, limit), add to workspace, delete</td>
+                <td>
+                  Create pod › Collection opens today's compose dialog (name, pods, limit) in the
+                  new dialog shell; collection row: Use in chat, trash, ⋯ Edit pods, Place on canvas
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="note" style="margin-top: 16px">
+          <span class="tag">Product</span>
+          <div>
+            Adoption reuses what exists: the shared <code>Button</code> and
+            <code>ActionsMenu</code> (Settings › Models), <code>c-msg</code> hints, the composer
+            chip, and the RAG migration panel for a search-model change. A new pod is still created
+            only with the active central search model; there is no per-pod model choice. The new
+            behaviour (processing that starts by itself, Use in chat) ships its own body-free
+            Activity Log lines. Before merge every flow in this table runs end to end through the
+            real UI in Playwright, for documents, Jira and GitHub, so nothing is left unconnected.
+            Limits shown (1 GB per file, 1 h per document) come from the product's large-document
+            policy, never from copy.
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      // The specimens carry their product copy in English and German. ?lang=de opens them in
+      // German; the switch changes them in place.
+      (function () {
+        var COPY = {
+          de: {
+            "lr.pod": "Geschäftsberichte",
+            "st.partial": "Teilweise eingelesen",
+            "st.failed": "Fehlgeschlagen",
+            "lr.state": "Liest 2 von 5 Dokumenten ein",
+            "lr.doc": "Geschäftsbericht 2025.pdf",
+            "lr.s1": "Text lesen",
+            "lr.s1.v": "1.240 Seiten",
+            "lr.s2": "In Abschnitte teilen",
+            "lr.s2.v": "18.400 Abschnitte",
+            "lr.s3": "Durchsuchbar machen",
+            "lr.s3.v": "11.420 von 18.400 · 62 %",
+            "lr.time": "Läuft seit 18 Min. · noch etwa 25 Min.",
+            "lr.d1": "Geschäftsbericht 2023.pdf",
+            "lr.d2": "Geschäftsbericht 2024.pdf",
+            "lr.d4": "Nachhaltigkeitsbericht 2025.pdf",
+            "lr.d5": "Risikobericht Q4.pdf",
+            "lr.done": "Fertig",
+            "lr.now": "Jetzt",
+            "lr.next": "Danach",
+            "lr.note":
+              "Du kannst das Fenster schließen und weiterarbeiten. Wird Keiko beendet, machst du beim nächsten Mal an dieser Stelle weiter. Solange eingelesen wird, beantwortet dieser Pod noch keine Fragen.",
+            "lr.row.run": "Dokument 3 von 5 · noch etwa 25 Min.",
+            "lr.row.wait": "Suchmodell antwortet langsam · Keiko wartet weiter",
+            "lr.st.wait": "Wartet",
+            "lr.row.paused": "2 von 5 fertig · Stelle in „Geschäftsbericht 2025“ gemerkt",
+            "lr.st.paused": "Angehalten",
+            "lr.row.int": "Keiko wurde beendet · Stelle gemerkt",
+            "lr.st.int": "Unterbrochen",
+            "lr.row.part": "4 von 5 eingelesen · 1 Dokument nicht lesbar",
+            "lr.row.fail": "Gestoppt: Das Suchmodell ist nicht erreichbar",
+            "lr.row.ready": "5 Dokumente · eingelesen in 47 Min.",
+            "lr.rail":
+              "Fenster geschlossen: Ein kleiner Ring an „Knowledge Pods“ in der linken Leiste zeigt, dass noch eingelesen wird. Er verschwindet, wenn alle Pods bereit sind.",
+            "act.continue": "Weiterlesen",
+            "act.show": "Ansehen",
+            "win.pods": "Knowledge Pods",
+            "win.chat": "Chat",
+            "ov.sub":
+              "Deine Dokumente und verbundenen Tools, bereit für Keikos Antworten. Deine Dokumente bleiben auf diesem Computer.",
+            "act.create": "Pod erstellen",
+            "act.createPod": "Pod erstellen",
+            "grp.docs": "Dokumente",
+            "grp.jira": "Jira",
+            "grp.gh": "GitHub",
+            "grp.col": "Sammlungen",
+            "pod.credit": "Kreditrichtlinien",
+            "pod.credit.meta": "6 Dokumente · eingelesen heute, 17:12",
+            "pod.sepa": "SEPA-Prozesshandbuch",
+            "pod.sepa.meta": "Liest 4 von 9 Dokumenten ein",
+            "pod.prod": "Produktblätter 2026",
+            "pod.prod.meta": "14 Dokumente · Suchmodell geändert",
+            "pod.contract": "Vertragsvorlagen",
+            "pod.contract.meta": "Noch keine Dokumente",
+            "pod.jira": "Service-Desk",
+            "pod.jira.meta": "jira.bank.example · live, immer aktuell",
+            "pod.gh": "Plattform-Doku",
+            "pod.gh.meta": "3 Repositories · live, immer aktuell",
+            "pod.col": "Kredit komplett",
+            "pod.col.meta": "Kreditrichtlinien + Produktblätter 2026",
+            "st.ready": "Bereit",
+            "st.reading": "Wird eingelesen",
+            "st.reading.n": "Liest 4 von 6 Dokumenten ein",
+            "st.reread": "Neu einlesen nötig",
+            "st.empty": "Leer",
+            "st.connected": "Verbunden",
+            "st.token": "Zugriff erneuern",
+            "st.read": "Eingelesen",
+            "act.use": "Im Chat verwenden",
+            "act.rename": "Umbenennen",
+            "act.rebind": "Ordner neu wählen",
+            "act.pause": "Anhalten",
+            "act.reread": "Jetzt einlesen",
+            "act.add": "Dokumente hinzufügen",
+            "act.addDocs": "Dokumente hinzufügen",
+            "act.token": "Token ersetzen",
+            "act.cancel": "Abbrechen",
+            "act.delete": "Löschen",
+            "act.deletePod": "Pod löschen",
+            "act.allPods": "Alle Pods",
+            "act.retry": "Erneut versuchen",
+            "act.connect": "Verbinden",
+            "act.connectGh": "Verbinden und Repositories wählen",
+            "kind.docs": "Dokumente",
+            "kind.docs.d": "Dateien und Ordner auf diesem Computer",
+            "kind.jira.d": "Vorgänge, live aus deinem Jira",
+            "kind.gh.d": "Repositories, live aus GitHub",
+            "kind.col": "Sammlung",
+            "kind.col.d": "Mehrere Pods gemeinsam fragen",
+            "dlg.new.t": "Neuer Knowledge Pod",
+            "dlg.new.l": "Name",
+            "dlg.new.h": "Danach wählst du die Dokumente. Umbenennen kannst du jederzeit.",
+            "empty.add.t": "Füge die Dokumente hinzu, zu denen du fragen willst",
+            "empty.add.d":
+              "PDF, Word, Excel, PowerPoint, Text und mehr, bis 1 GB je Datei. Keiko liest sie sofort ein; deine Dateien bleiben, wo sie sind.",
+            "empty.add.pick": "Ordner oder einzelne Dateien",
+            "empty.add.opt": "Optionen: nur bestimmte Dateitypen, Code-Repository",
+            "src.meta.run": "Fachunterlagen › Kreditrichtlinien · 6 Dokumente",
+            "src.meta.folder": "Fachunterlagen › Kreditrichtlinien · 6 Dokumente",
+            "src.meta.file": "Kreditakten › Anhänge · 1 Dokument",
+            "run.note":
+              "Du kannst das Fenster schließen. Keiko liest weiter ein, und der Pod antwortet, sobald er bereit ist.",
+            "pod.status.ready": "Bereit · 7 Dokumente · eingelesen heute, 17:12",
+            "hint.unread.tt": "2 Dokumente konnten nicht gelesen werden",
+            "hint.unread.tx":
+              "Scan_2019.pdf ist ein Bild ohne Text. Konditionen_alt.xls ist passwortgeschützt. Die übrigen Dokumente antworten normal.",
+            "sec.docs": "Dokumente",
+            "sec.docs.d":
+              "Keiko antwortet aus diesen Ordnern und Dateien. Dateien geändert? Wähle ⋯ › Änderungen einlesen.",
+            "tech.t": "Technische Details",
+            "tech.s": "Suchmodell, Index, Einstellungen und Verlauf",
+            "tech.model": "Suchmodell (Embedding)",
+            "tech.model.s": "Wie in Einstellungen › Modelle",
+            "tech.passages": "Abschnitte mit Vektoren",
+            "tech.passages.s": "Index und Vektoren passen zusammen",
+            "tech.last": "Letztes Einlesen",
+            "tech.last.v": "Erfolgreich",
+            "tech.last.s": "Heute 17:12 · 0 fehlgeschlagen · 0 übersprungen",
+            "tech.ctx": "Kontext beim Einlesen",
+            "tech.ctx.v": "Aus · Standardmodell des Gateways",
+            "tech.rebuild": "Wartung",
+            "tech.rebuild.v":
+              "Vektoren neu erstellen · Komplett neu aufbauen · Fehlgeschlagene reparieren",
+            "tech.hist": "Verlauf",
+            "tech.hist.v": "3 Läufe",
+            "tech.diag": "Dateihinweise",
+            "tech.diag.v": "2 Hinweise",
+            "tech.limits": "Grenzen",
+            "tech.limits.v": "1 GB je Datei · 1 h je Dokument",
+            "tech.privacy": "Datenschutz",
+            "tech.privacy.v": "Bleibt auf diesem Computer",
+            "del.t": "„Kreditrichtlinien“ löschen?",
+            "del.gone":
+              "Keiko vergisst, was es aus 7 Dokumenten eingelesen hat. Um den Pod zurückzuholen, legst du ihn neu an und fügst die Dokumente wieder hinzu.",
+            "del.kept": "Deine Dateien in Fachunterlagen › Kreditrichtlinien bleiben unverändert.",
+            "del.col": "Die Sammlung „Kredit komplett“ behält ihre anderen Pods.",
+            "del.undo": "Das lässt sich nicht rückgängig machen.",
+            "del.jira.t": "„Service-Desk“ löschen?",
+            "del.jira.gone":
+              "Keiko entfernt die Verbindung und das gespeicherte Zugriffstoken von diesem Computer.",
+            "del.jira.kept": "In Jira selbst ändert sich nichts.",
+            "chat.ph": "Frag etwas zu „Kreditrichtlinien“ …",
+            "chat.ph2": "Frag etwas zu „Produktblätter 2026“ …",
+            "reread.tt": "Lies „Produktblätter 2026“ neu ein, um ihn zu fragen",
+            "reread.tx":
+              "Das Suchmodell wurde unter Einstellungen › Modelle geändert. Bis der Pod neu eingelesen ist, antwortet Keiko nicht aus ihm.",
+            "jira.t": "Jira verbinden",
+            "gh.t": "GitHub verbinden",
+            "f.name": "Name",
+            "f.addr": "Adresse",
+            "f.token": "Zugriffstoken",
+            "f.token.h": "Bleibt auf diesem Computer und wird nie wieder angezeigt.",
+            "f.token.how": "Wie bekomme ich eins?",
+            "f.token.which": "Welches Token brauche ich?",
+            "f.token.ph": "Fein granuliertes Token",
+          },
+        };
+        var nodes = Array.prototype.slice.call(document.querySelectorAll("[data-copy]"));
+        nodes.forEach(function (n) {
+          n.dataset.en = n.textContent.replace(/\s+/g, " ").trim();
+        });
+        var mocks = Array.prototype.slice.call(document.querySelectorAll(".mock"));
+        var buttons = Array.prototype.slice.call(document.querySelectorAll("[data-lang-set]"));
+        function apply(lang) {
+          var table = COPY[lang];
+          nodes.forEach(function (n) {
+            n.textContent = table ? table[n.dataset.copy] || n.dataset.en : n.dataset.en;
+          });
+          mocks.forEach(function (m) {
+            m.setAttribute("lang", table ? lang : "en");
+          });
+          buttons.forEach(function (b) {
+            b.setAttribute("aria-pressed", String(b.dataset.langSet === (table ? lang : "en")));
+          });
+        }
+        buttons.forEach(function (b) {
+          b.addEventListener("click", function () {
+            apply(b.dataset.langSet);
+          });
+        });
+        apply(new URLSearchParams(location.search).get("lang") === "de" ? "de" : "en");
+      })();
+    </script>
+    <script src="theme-control.js"></script>
+  </body>
+</html>

@@ -26,6 +26,7 @@ import {
 import {
   checkpointToProgress,
   isResumableCheckpoint,
+  listLargeDocumentCheckpoints,
   listResumableDocuments,
   resolveExtractionResume,
 } from "./checkpoint-resume.js";
@@ -271,6 +272,42 @@ describe("resume projections", () => {
     expect(progress.resumable).toBe(true);
     expect(progress.safeDisplayName).toBe("report.pdf");
   });
+
+  // A small document read whole rests at "extracted" for good. It once showed as a large document
+  // with a "resume" button and "place kept" in its pod row although nothing could be resumed.
+  it("never lists a standard-path document as large or resumable, in any phase", () => {
+    for (const phase of ["extracted", "embedding", "cancelled"] as const) {
+      expect(
+        isResumableCheckpoint(
+          checkpoint(fixture.capsuleId, "d" as DocumentId, { phase, strategy: "standard-buffer" }),
+        ),
+      ).toBe(false);
+    }
+    upsertExtractionCheckpoint(
+      fixture.store._internal.db,
+      checkpoint(fixture.capsuleId, "small" as DocumentId, {
+        phase: "extracted",
+        strategy: "standard-buffer",
+      }),
+    );
+    upsertExtractionCheckpoint(
+      fixture.store._internal.db,
+      checkpoint(fixture.capsuleId, "large" as DocumentId, { phase: "embedding" }),
+    );
+    upsertExtractionCheckpoint(
+      fixture.store._internal.db,
+      checkpoint(fixture.capsuleId, "huge" as DocumentId, {
+        phase: "failed",
+        strategy: "oversized",
+      }),
+    );
+    expect(listResumableDocuments(fixture.store, fixture.capsuleId)).toEqual(["large"]);
+    expect(
+      listLargeDocumentCheckpoints(fixture.store, fixture.capsuleId)
+        .map((entry) => entry.documentId)
+        .sort(),
+    ).toEqual(["huge", "large"]);
+  });
 });
 
 describe("learned page furniture in a checkpoint", () => {
@@ -327,5 +364,67 @@ describe("learned page furniture in a checkpoint", () => {
     write(most);
 
     expect(read()).toEqual(most);
+  });
+});
+
+describe("total page count in a checkpoint", () => {
+  const DOC_A = "doc-1" as DocumentId;
+  let fx: Fixture;
+  const readRecord = (): ExtractionCheckpointRecord | undefined =>
+    selectExtractionCheckpoint(fx.store._internal.db, fx.capsuleId, DOC_A);
+
+  beforeEach(() => {
+    fx = buildFixture();
+  });
+  afterEach(() => {
+    fx.cleanup();
+  });
+
+  it("round-trips the real page count and projects it as progress", () => {
+    upsertExtractionCheckpoint(
+      fx.store._internal.db,
+      checkpoint(fx.capsuleId, DOC_A, { pageCursor: 32, totalPages: 1240 }),
+    );
+
+    const record = readRecord();
+    expect(record?.totalPages).toBe(1240);
+    expect(record === undefined ? undefined : checkpointToProgress(record, "r.pdf")).toMatchObject({
+      processedPages: 32,
+      totalPages: 1240,
+    });
+  });
+
+  it("reads a row written before the count was stored as a count not known yet", () => {
+    upsertExtractionCheckpoint(fx.store._internal.db, checkpoint(fx.capsuleId, DOC_A));
+    fx.store._internal.db.prepare("UPDATE extraction_checkpoints SET total_pages = NULL").run();
+
+    const record = readRecord();
+    expect(record).toBeDefined();
+    expect(record !== undefined && "totalPages" in record).toBe(false);
+    const progress = record === undefined ? undefined : checkpointToProgress(record, "r.pdf");
+    expect(progress !== undefined && "totalPages" in progress).toBe(false);
+  });
+
+  it("never stores a fraction as a page count", () => {
+    upsertExtractionCheckpoint(
+      fx.store._internal.db,
+      checkpoint(fx.capsuleId, DOC_A, { totalPages: 2.5 }),
+    );
+    expect(readRecord()?.totalPages).toBeUndefined();
+  });
+
+  it.each([
+    ["zero", 0],
+    ["a negative count", -3],
+  ])("never stores or reads %s as a page count", (_name, value) => {
+    upsertExtractionCheckpoint(
+      fx.store._internal.db,
+      checkpoint(fx.capsuleId, DOC_A, { totalPages: value }),
+    );
+    expect(readRecord()?.totalPages).toBeUndefined();
+    fx.store._internal.db
+      .prepare("UPDATE extraction_checkpoints SET total_pages = :v")
+      .run({ v: value });
+    expect(readRecord()?.totalPages).toBeUndefined();
   });
 });

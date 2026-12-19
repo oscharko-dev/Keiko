@@ -512,7 +512,75 @@ describe("extractDocument — progressive cancellation", () => {
       )
       .get({ c: capsuleId, d: String(documentId) }) as
       { phase: string; page_cursor: number; retry_count: number } | undefined;
-    expect(checkpoint).toMatchObject({ phase: "extracted", page_cursor: 2, retry_count: 1 });
+    // A paused run resumes without spending a retry; only a run that stopped mid-window does.
+    expect(checkpoint).toMatchObject({ phase: "extracted", page_cursor: 2, retry_count: 0 });
+  });
+
+  async function pauseThenResume(
+    phase: "cancelled" | "extracting",
+    retryCount: number,
+  ): Promise<{ readonly kind: string; readonly retry: number | undefined }> {
+    const content = syntheticDoc(2, 8);
+    const fs = memoryFs(ROOT, [{ relativePath: "big.synthetic", content }]);
+    const parserVersion = "pause-test@1";
+    const controller = new AbortController();
+    const params = {
+      capsuleId,
+      source,
+      file: { relativePath: "big.synthetic", sizeBytes: content.length },
+    };
+    const deps = { fs, store, parserRegistry: createDefaultParserRegistry() };
+    await extractDocument(
+      {
+        ...deps,
+        largeDocumentPolicy: policy({ maxRetryCount: 3 }),
+        progressiveExtractors: [
+          cancellingExtractor(controller, content.slice(0, 8), parserVersion),
+        ],
+      },
+      { ...params, parserOptions: buildParserOptions({ signal: controller.signal }) },
+    );
+    const documentId = documentIdFor({
+      capsuleId,
+      sourceId: source.id,
+      relativePath: "big.synthetic",
+    });
+    store._internal.db
+      .prepare(
+        "UPDATE extraction_checkpoints SET phase = :p, retry_count = :r WHERE capsule_id = :c AND document_id = :d",
+      )
+      .run({ p: phase, r: retryCount, c: capsuleId, d: String(documentId) });
+    const resumed = await extractDocument(
+      {
+        ...deps,
+        largeDocumentPolicy: policy({ maxRetryCount: 3 }),
+        progressiveExtractors: [
+          syntheticProgressiveExtractor(
+            { totalPages: 2, pageChars: 8, pagesPerWindow: 1 },
+            parserVersion,
+          ),
+        ],
+      },
+      params,
+    );
+    const row = store._internal.db
+      .prepare(
+        "SELECT retry_count FROM extraction_checkpoints WHERE capsule_id = :c AND document_id = :d",
+      )
+      .get({ c: capsuleId, d: String(documentId) }) as { retry_count: number } | undefined;
+    return { kind: resumed.outcome.kind, retry: row?.retry_count };
+  }
+
+  // A person paused a 146 MB report a fourth time and it ended as "failed": every pause had spent
+  // one of the three retries meant for a reader that crashes.
+  it("resumes a document paused more often than the retry bound allows", async () => {
+    await expect(pauseThenResume("cancelled", 3)).resolves.toEqual({ kind: "persisted", retry: 3 });
+  });
+
+  it("still ends a document whose reader stopped mid-window more often than the bound", async () => {
+    const result = await pauseThenResume("extracting", 3);
+    expect(result.kind).toBe("failed");
+    expect(result.retry).toBe(4);
   });
 });
 
@@ -650,7 +718,9 @@ describe("extractDocument — a PDF resumed from its checkpoint", () => {
     expect(storedPages(stopped)).toEqual(storedPages(whole));
     const { retry_count: retries, ...state } = checkpointRow(stopped);
     const { retry_count: noRetries, ...wholeState } = checkpointRow(whole);
-    expect(retries).toBe(1);
+    // The interruption was a cancel (a pause), which spends no retry; a crash still does (see
+    // "still ends a document whose reader stopped mid-window more often than the bound").
+    expect(retries).toBe(0);
     expect(noRetries).toBe(0);
     expect(state).toEqual(wholeState);
   });
@@ -662,6 +732,40 @@ describe("extractDocument — a PDF resumed from its checkpoint", () => {
 
     expect(JSON.parse(stored)).not.toEqual([]);
     expect(stored).not.toContain("Manual");
+  });
+
+  it("stores the real page count with the checkpoint, from the first window on and after a resume", async () => {
+    const totalPagesOf = (documentId: DocumentId): unknown =>
+      (
+        store._internal.db
+          .prepare(
+            "SELECT total_pages FROM extraction_checkpoints WHERE capsule_id = :c AND document_id = :d",
+          )
+          .get({ c: capsuleId, d: String(documentId) }) as { readonly total_pages: unknown }
+      ).total_pages;
+    const controller = new AbortController();
+    await extractWith(FILE, interruptedAfter(1, controller), controller.signal);
+    expect(checkpointRow(idOf(FILE)).page_cursor).toBe(3);
+    expect(totalPagesOf(idOf(FILE))).toBe(7);
+
+    await extractWith(FILE, pdfExtractor());
+    expect(totalPagesOf(idOf(FILE))).toBe(7);
+  });
+
+  it("leaves the page count unknown for an extractor that does not report it", async () => {
+    await extractWith("count-free.synthetic", {
+      ...pdfExtractor(),
+      extractWindows: async function* (sourceBytes, options) {
+        for await (const window of pdfExtractor().extractWindows(sourceBytes, options)) {
+          const { totalPages: _dropped, ...rest } = window;
+          yield rest;
+        }
+      },
+    });
+    const row = store._internal.db
+      .prepare("SELECT total_pages FROM extraction_checkpoints WHERE document_id = :d")
+      .get({ d: String(idOf("count-free.synthetic")) }) as { readonly total_pages: unknown };
+    expect(row.total_pages).toBeNull();
   });
 
   it("starts over when what it learned cannot be read", async () => {

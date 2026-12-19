@@ -2,10 +2,12 @@ import { readBoundedRequestBody, RequestBodyTooLargeError } from "./bounded-requ
 export { stripTrailingSlashes } from "./embedding-provider-identity.js";
 import { normalizedEndpointFingerprint } from "./embedding-provider-identity.js";
 import { createHash, randomUUID } from "node:crypto";
-import { statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import type { IncomingMessage } from "node:http";
 import {
+  assessSourceBreadth,
   addSourceToCapsule,
   checkpointToProgress,
   composeCapsules,
@@ -25,7 +27,7 @@ import {
   listCapsuleSources,
   listCapsules,
   listKnowledgePodSummaries,
-  listExtractionCheckpoints,
+  listLargeDocumentCheckpoints,
   listResumableDocuments,
   adoptActiveCentralEmbedding,
   readActiveCentralEmbedding,
@@ -64,6 +66,7 @@ import type {
   ParserDiagnostic,
   KnowledgeSourceScope,
   LocalKnowledgeCapsuleListEntry,
+  LocalKnowledgeSourceConfirmation,
   LocalKnowledgeCapsuleSetListEntry,
   KnowledgePodModelUsePolicy,
   KnowledgePodSummary,
@@ -87,6 +90,7 @@ import {
   type IndexingRecoveryCandidate,
 } from "./local-knowledge-store-open.js";
 import { runLocalTesseractCommand } from "./local-knowledge-ocr-runtime.js";
+import { capsuleRunSummary } from "./local-knowledge-run-summary.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import { correlationIdOrUnknown, newCorrelationId } from "./correlation.js";
 import { errorKindOf, getServerLogger, type ServerLogger } from "./observability/index.js";
@@ -99,6 +103,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 import {
+  DERIVED_SOURCE_DISPLAY_NAME_FALLBACK,
   isKnowledgePodEvidenceSafeText,
   validateKnowledgePodSummary,
 } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-pods";
@@ -1169,15 +1174,29 @@ function loadQualityWarnings(
   return rows.map((row) => row.message).filter((message) => isSafeQualityWarning(message));
 }
 
-function documentDisplayName(
+interface LargeDocumentIdentity {
+  readonly safeDisplayName: string;
+  readonly sizeBytes?: number;
+}
+
+// The name and the size the pod page shows for the document being read; both already belong to the
+// document row the detail projection exposes, and the size is a count.
+function largeDocumentIdentity(
   store: ReturnType<typeof openKnowledgeStore>,
   capsuleId: KnowledgeCapsuleId,
   documentId: DocumentId,
-): string {
+): LargeDocumentIdentity {
   const row = store._internal.db
-    .prepare("SELECT safe_display_name AS n FROM documents WHERE capsule_id = :c AND id = :d")
-    .get({ c: capsuleId, d: String(documentId) }) as { readonly n: string } | undefined;
-  return row?.n ?? String(documentId);
+    .prepare(
+      "SELECT safe_display_name AS n, size_bytes AS s FROM documents WHERE capsule_id = :c AND id = :d",
+    )
+    .get({ c: capsuleId, d: String(documentId) }) as
+    { readonly n: string; readonly s: number | null } | undefined;
+  if (row === undefined) return { safeDisplayName: String(documentId) };
+  return {
+    safeDisplayName: row.n,
+    ...(typeof row.s === "number" && row.s >= 0 ? { sizeBytes: row.s } : {}),
+  };
 }
 
 function buildLargeDocumentHealth(
@@ -1186,11 +1205,14 @@ function buildLargeDocumentHealth(
   policy: LargeDocumentResourcePolicy,
   capabilities: ExtractionCapabilityAvailability,
 ): CapsuleLargeDocumentHealth {
-  const progress: LargeDocumentJobProgress[] = listExtractionCheckpoints(
-    store._internal.db,
-    capsule.id,
-  ).map((checkpoint) =>
-    checkpointToProgress(checkpoint, documentDisplayName(store, capsule.id, checkpoint.documentId)),
+  const progress: LargeDocumentJobProgress[] = listLargeDocumentCheckpoints(store, capsule.id).map(
+    (checkpoint) => {
+      const identity = largeDocumentIdentity(store, capsule.id, checkpoint.documentId);
+      const progress = checkpointToProgress(checkpoint, identity.safeDisplayName);
+      return identity.sizeBytes === undefined
+        ? progress
+        : { ...progress, sizeBytes: identity.sizeBytes };
+    },
   );
   return {
     resourcePolicy: policy,
@@ -2276,6 +2298,7 @@ interface RunRepositoryPodIndexingJobInput {
   readonly ocrAdapter: OcrAdapter;
   readonly signal: AbortSignal;
   readonly resumedJobId?: string | undefined;
+  readonly force: boolean;
 }
 
 function supersedeResumedJob(
@@ -2310,6 +2333,7 @@ async function runRepositoryPodIndexingJob(
     ocrAdapter,
     signal,
     resumedJobId,
+    force,
   } = input;
   let terminal: IndexingTerminal | undefined;
   // The capsule setting is resolved through the SAME helper the folder path uses
@@ -2330,6 +2354,7 @@ async function runRepositoryPodIndexingJob(
     // the field incident this instrumentation exists for.
     logSink: processServerLogSink(),
     signal,
+    force,
     ...(contextualRetrieval === undefined ? {} : { contextualRetrieval }),
     onIndexEvent: (event) => {
       if (event.kind === "job-started") {
@@ -2442,6 +2467,7 @@ async function dispatchCapsuleIndexingJob(
       embeddingPreflightCacheScope,
       ocrAdapter,
       signal,
+      force: options.force,
       ...(options.resumeJob !== undefined ? { resumedJobId: options.resumeJob.id } : {}),
     });
   }
@@ -2582,13 +2608,17 @@ export async function handleListLocalKnowledgeCapsules(
   return runHandler(() => {
     const env = openStoreForDeps(deps);
     try {
-      const capsules = listCapsules(env.store).map((capsule) => ({
-        id: capsule.id,
-        displayName: capsule.displayName,
-        lifecycleState: capsule.lifecycleState,
-        sourceCount: capsule.sourceIds.length,
-        updatedAt: capsule.updatedAt,
-      }));
+      const capsules = listCapsules(env.store).map((capsule) => {
+        const latestRun = capsuleRunSummary(env.store, capsule.id);
+        return {
+          id: capsule.id,
+          displayName: capsule.displayName,
+          lifecycleState: capsule.lifecycleState,
+          sourceCount: capsule.sourceIds.length,
+          updatedAt: capsule.updatedAt,
+          ...(latestRun === undefined ? {} : { latestRun }),
+        };
+      });
       if (!shouldIncludeKnowledgePods(ctx)) return { status: 200, body: { capsules } };
       const knowledgePods = listValidatedKnowledgePodSummaries(env.store, "pod");
       return {
@@ -3465,7 +3495,6 @@ function connectScopeRootPath(scope: KnowledgeSourceScope): string {
 }
 
 const DERIVED_SOURCE_DISPLAY_NAME_MAX_CHARS = 100;
-const DERIVED_SOURCE_DISPLAY_NAME_FALLBACK = "Knowledge Source";
 const DOTTED_FOLDER_DISPLAY_LABEL_RE = /^\p{Lu}\p{Ll}{2,}\.\p{Lu}\p{Ll}{2,}$/u;
 
 function boundDerivedSourceDisplayName(value: string): string {
@@ -3492,6 +3521,7 @@ function derivedSourceDisplayName(scope: KnowledgeSourceScope): string {
 function parseConnectSourceInput(body: Record<string, unknown>): {
   readonly scope: KnowledgeSourceScope;
   readonly displayName: string;
+  readonly confirmBroadFolder: boolean;
 } {
   const scopeRaw = body.scope;
   if (typeof scopeRaw !== "object" || scopeRaw === null || Array.isArray(scopeRaw)) {
@@ -3503,15 +3533,90 @@ function parseConnectSourceInput(body: Record<string, unknown>): {
   return {
     scope,
     displayName: explicitDisplayName ?? derivedSourceDisplayName(scope),
+    confirmBroadFolder: body.confirmBroadFolder === true,
   };
 }
 
-function parseRebindSourceInput(body: Record<string, unknown>): string {
+function parseRebindSourceInput(body: Record<string, unknown>): {
+  readonly rootPath: string;
+  readonly confirmBroadFolder: boolean;
+} {
   const rootPath = body.rootPath;
   if (typeof rootPath !== "string" || rootPath.trim().length === 0) {
     throw new InvalidRequest('Field "rootPath" must be a non-empty string.');
   }
-  return rootPath.trim();
+  return { rootPath: rootPath.trim(), confirmBroadFolder: body.confirmBroadFolder === true };
+}
+
+const SOURCE_CONFIRMATION_OPERATION = defineActivityLogOperation({
+  ...INDEXING_OPERATION_BASE,
+  op: "local-knowledge.source.confirmation-required",
+  emitter: "local-knowledge-handlers.requireSourceConfirmation",
+  fields: {
+    capsuleIdDigest: INDEXING_CAPSULE_ID_DIGEST_FIELD,
+    route: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["connect", "rebind"],
+    },
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["location", "file-count"],
+    },
+    fileCount: { type: "integer", dataClass: "count", required: true },
+    capped: { type: "boolean", dataClass: "closed-enum", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["indexing-route"],
+  proofIds: ["local-knowledge.source.confirmation-required.line"],
+});
+
+// The source root reaching the gate is already canonical (realpath), so the home folder is too: a
+// symlinked home must still be recognised.
+function canonicalHomeDir(): string {
+  const home = homedir();
+  // A missing home keeps its spelling; the file-count bound still applies.
+  return existsSync(home) ? realpathSync(home) : home;
+}
+
+// The one gate every folder passes on its way into a pod (connect and rebind): a broad folder is
+// added only once the person saw how many files it holds. Returns the answer to send instead of
+// adding, or undefined when the folder may be added now.
+function requireSourceConfirmation(
+  ctx: RouteContext,
+  capsuleId: KnowledgeCapsule["id"],
+  scope: KnowledgeSourceScope,
+  input: { readonly route: "connect" | "rebind"; readonly confirmed: boolean },
+): RouteResult | undefined {
+  if (input.confirmed) return undefined;
+  const breadth = assessSourceBreadth(nodeWorkspaceFs, scope, { homeDir: canonicalHomeDir() });
+  if (!breadth.broad) return undefined;
+  getServerLogger().info(
+    activityLogEvent(
+      SOURCE_CONFIRMATION_OPERATION,
+      { correlationId: correlationIdOrUnknown(ctx.correlationId), status: 200 },
+      {
+        capsuleIdDigest: capsuleLogDigest(capsuleId),
+        route: input.route,
+        reason: breadth.reason,
+        fileCount: breadth.fileCount,
+        capped: breadth.capped,
+        completeness: "complete",
+        loss: "none",
+      },
+    ),
+  );
+  const confirmationRequired: LocalKnowledgeSourceConfirmation = {
+    reason: breadth.reason,
+    fileCount: breadth.fileCount,
+    capped: breadth.capped,
+  };
+  return { status: 200, body: { confirmationRequired } };
 }
 
 function rebindScopeRoot(scope: KnowledgeSourceScope, rootPath: string): KnowledgeSourceScope {
@@ -3557,6 +3662,37 @@ function assertFilesScopeSizeLimits(root: string, files: readonly string[]): voi
   }
 }
 
+// "Folder or file": a typed path that names one file (the Add documents path entry, where no
+// native dialog exists) becomes the same single-file scope the native Files… dialog produces, so
+// every guard below (denied paths, size ceiling, dedup) and the source's name treat both alike.
+// Anything else, including a path that does not exist, is left to the guard to refuse.
+export function typedFileAsFilesScope(scope: KnowledgeSourceScope): KnowledgeSourceScope {
+  if (scope.kind !== "folder") return scope;
+  if (scope.includeGlobs !== undefined || scope.excludeGlobs !== undefined) return scope;
+  // A missing or unreadable path stays a folder scope, and the guard refuses it with its own words.
+  if (!existsSync(scope.rootPath)) return scope;
+  // lstat: a link is never taken for a file here, so it cannot point past the denied paths.
+  if (!lstatSync(scope.rootPath).isFile()) return scope;
+  return { kind: "files", rootPath: dirname(scope.rootPath), files: [basename(scope.rootPath)] };
+}
+
+// The connect request after the guards: a typed file becomes a single-file scope and is named like
+// a picked one, from its scope, unless the person typed a name.
+function guardedConnectInput(input: ReturnType<typeof parseConnectSourceInput>): {
+  readonly guarded: KnowledgeSourceScope;
+  readonly displayName: string;
+  readonly confirmBroadFolder: boolean;
+} {
+  const typed = typedFileAsFilesScope(input.scope);
+  const derivedName = input.displayName === derivedSourceDisplayName(input.scope);
+  return {
+    guarded: guardConnectorSourcePath(typed),
+    displayName:
+      typed !== input.scope && derivedName ? derivedSourceDisplayName(typed) : input.displayName,
+    confirmBroadFolder: input.confirmBroadFolder,
+  };
+}
+
 // Canonicalize (realpath) then refuse denied locations and non-directory roots BEFORE
 // touching the store. realpath resolves symlinks so a link into ~/.ssh cannot slip past.
 function guardConnectorSourcePath(scope: KnowledgeSourceScope): KnowledgeSourceScope {
@@ -3575,6 +3711,11 @@ function guardConnectorSourcePath(scope: KnowledgeSourceScope): KnowledgeSourceS
     throw new InvalidRequest("Source path must be an existing directory.");
   }
   if (canonical.kind === "files") {
+    // Each picked or typed file passes the same deny list as the folder, so a credential file in
+    // an ordinary folder is refused here instead of becoming a source that never reads.
+    if (canonical.files.some((file) => isDenied(join(root, file)))) {
+      throw new InvalidRequest("Source path is in a denied location and cannot be indexed.");
+    }
     assertFilesScopeSizeLimits(root, canonical.files);
   }
   return canonical;
@@ -3631,16 +3772,20 @@ export async function handleConnectLocalKnowledgeCapsule(
 ): Promise<RouteResult> {
   return runHandler(async () => {
     const capsuleId = parseCapsuleId(ctx);
-    const { scope, displayName } = parseConnectSourceInput(
-      await readJsonObject(ctx.req, ctx.correlationId),
+    const { guarded, displayName, confirmBroadFolder } = guardedConnectInput(
+      parseConnectSourceInput(await readJsonObject(ctx.req, ctx.correlationId)),
     );
-    const guarded = guardConnectorSourcePath(scope);
     const env = openStoreForDeps(deps);
     try {
       const capsule = getCapsule(env.store, capsuleId);
       if (capsule === undefined) {
         return notFound(`Capsule not found: ${capsuleId}`);
       }
+      const confirmation = requireSourceConfirmation(ctx, capsule.id, guarded, {
+        route: "connect",
+        confirmed: confirmBroadFolder,
+      });
+      if (confirmation !== undefined) return confirmation;
       // Idempotent connect: re-connecting an identical scope (double-click, trailing-slash or
       // symlink-alias spelling of the same folder) must not create a second source row — a
       // duplicate would double-index every document and double every grounded citation.
@@ -3700,7 +3845,9 @@ export async function handleRebindLocalKnowledgeCapsuleSource(
   return runHandler(async () => {
     const capsuleId = parseCapsuleId(ctx);
     const sourceId = parseSourceId(ctx);
-    const rootPath = parseRebindSourceInput(await readJsonObject(ctx.req, ctx.correlationId));
+    const { rootPath, confirmBroadFolder } = parseRebindSourceInput(
+      await readJsonObject(ctx.req, ctx.correlationId),
+    );
     const guardedScopeInput = (source: KnowledgeSource): KnowledgeSourceScope =>
       guardConnectorSourcePath(rebindScopeRoot(source.scope, rootPath));
     const env = openStoreForDeps(deps);
@@ -3719,6 +3866,11 @@ export async function handleRebindLocalKnowledgeCapsuleSource(
         return notFound(`Source not found: ${String(sourceId)}`);
       }
       const guarded = guardedScopeInput(source);
+      const confirmation = requireSourceConfirmation(ctx, capsule.id, guarded, {
+        route: "rebind",
+        confirmed: confirmBroadFolder,
+      });
+      if (confirmation !== undefined) return confirmation;
       const targetIdentity = scopeIdentity(guarded);
       const duplicate = sources.some(
         (entry) => entry.id !== sourceId && scopeIdentity(entry.scope) === targetIdentity,

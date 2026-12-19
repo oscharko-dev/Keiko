@@ -1657,7 +1657,6 @@ describe("runIndexingJob — embedding capability preflight", () => {
     });
 
     await drain(runIndexingJob(buildOptions(fixture, { embeddingAdapter: adapter, force: true })));
-
     expect(moved).toBe(true);
     const duplicates = db
       .prepare(
@@ -2698,6 +2697,132 @@ describe("runIndexingJob — document snapshot restore atomicity", () => {
 });
 
 // ─── F2: cached capsule sources (no N+1 listCapsuleSources) ──────────────────
+describe("runIndexingJob — a discarded update leaves no trace (#4885 FU-1219-11)", () => {
+  const ORIGINAL = "Original contract text with clause T123 and its terms. ".repeat(60);
+  const UPDATE = "Second UPDATE text that must never be served. ".repeat(1200);
+
+  function embedOk(input: string): OpenAIEmbeddingOutcome {
+    return {
+      ok: true,
+      value: {
+        vector: deterministicVector(input, DEFAULT_EMBEDDING.vectorDimensions),
+        modelId: DEFAULT_EMBEDDING.modelId,
+      },
+    };
+  }
+
+  function extractionState(fixture: Fixture, documentId: string): unknown {
+    const db = fixture.store._internal.db;
+    const scope = { c: fixture.capsuleId, d: documentId };
+    const rows = (table: string): unknown =>
+      db
+        .prepare(`SELECT * FROM ${table} WHERE capsule_id = :c AND document_id = :d ORDER BY rowid`)
+        .all(scope);
+    const document = db
+      .prepare(
+        "SELECT content_hash, size_bytes, parser_id, blob_ref FROM documents WHERE capsule_id = :c AND id = :d",
+      )
+      .get(scope);
+    return {
+      texts: rows("document_texts"),
+      pages: rows("pages"),
+      sections: rows("sections"),
+      vectors: rows("vectors"),
+      document,
+    };
+  }
+
+  function documentStatus(fixture: Fixture, documentId: string): unknown {
+    return fixture.store._internal.db
+      .prepare("SELECT status FROM documents WHERE capsule_id = :c AND id = :d")
+      .get({ c: fixture.capsuleId, d: documentId });
+  }
+
+  async function indexedFixture(): Promise<{ fixture: Fixture; documentId: string }> {
+    const fixture = buildFixture({ "alpha.md": ORIGINAL });
+    await drain(runIndexingJob(buildOptions(fixture)));
+    const documentId = String(
+      documentIdFor({
+        capsuleId: fixture.capsuleId,
+        sourceId: fixture.sourceId,
+        relativePath: "alpha.md",
+      }),
+    );
+    return { fixture, documentId };
+  }
+
+  const changedFs = (): WorkspaceFs =>
+    memoryFs(ROOT, [{ relativePath: "alpha.md", content: UPDATE }]);
+
+  it("puts the previous text back and marks the document failed when its update fails", async () => {
+    const { fixture, documentId } = await indexedFixture();
+    try {
+      const before = extractionState(fixture, documentId);
+      const failing = scriptedAdapter({
+        responder: (request) =>
+          isEmbeddingCapabilityProbe(request.input)
+            ? embedOk(request.input)
+            : { ok: false, kind: "invalid-response" },
+      });
+      const logged: KnowledgeLogEvent[] = [];
+      await drain(
+        runIndexingJob(
+          buildOptions(fixture, {
+            embeddingAdapter: failing,
+            workspaceFs: changedFs(),
+            logSink: {
+              write: (event): void => {
+                logged.push(event);
+              },
+            },
+            idSource: () => "job-restore-failed",
+          }),
+        ),
+      );
+      expect(extractionState(fixture, documentId)).toStrictEqual(before);
+      expect(documentStatus(fixture, documentId)).toEqual({ status: "failed" });
+      const restored = logged.find((event) => event.op === "indexing.document.restored");
+      expect(restored?.correlationId).toBe("job-restore-failed");
+      expect(restored?.extra).toMatchObject({
+        reason: "failed",
+        outcome: "restored",
+        documentStatus: "failed",
+      });
+      expect(Number(restored?.extra?.restoredVectorCount)).toBeGreaterThan(0);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it("puts the previous text and status back when its update is cancelled", async () => {
+    const { fixture, documentId } = await indexedFixture();
+    try {
+      const before = extractionState(fixture, documentId);
+      const controller = new AbortController();
+      const cancelling = scriptedAdapter({
+        responder: (request) => {
+          if (!isEmbeddingCapabilityProbe(request.input)) controller.abort();
+          return embedOk(request.input);
+        },
+      });
+      const events = await drain(
+        runIndexingJob(
+          buildOptions(fixture, {
+            embeddingAdapter: cancelling,
+            workspaceFs: changedFs(),
+            signal: controller.signal,
+          }),
+        ),
+      );
+      expect(events.at(-1)?.kind).toBe("job-cancelled");
+      expect(extractionState(fixture, documentId)).toStrictEqual(before);
+      expect(documentStatus(fixture, documentId)).toEqual({ status: "extracted" });
+    } finally {
+      fixture.cleanup();
+    }
+  });
+});
+
 describe("runIndexingJob — capsule-sources query budget", () => {
   let fixture: Fixture;
 
