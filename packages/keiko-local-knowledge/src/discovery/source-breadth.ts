@@ -80,7 +80,7 @@ function budgetedFs(fs: WorkspaceFs, budget: number, stop: AbortController): Wor
   let reads = 0;
   return {
     ...fs,
-    readDir: (path, maxEntries) => {
+    readDir: (path, maxEntries): ReturnType<WorkspaceFs["readDir"]> => {
       reads += 1;
       if (reads > budget) stop.abort();
       return fs.readDir(path, maxEntries);
