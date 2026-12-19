@@ -12,7 +12,6 @@ import {
   type McpSettingsUpdate,
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { bffFetchJson, isDeniedError } from "@/lib/http";
-import { withMcpSettingsChange, writeMcpSettings } from "@/lib/mcp-settings-catalog";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
@@ -20,6 +19,7 @@ import {
   codingAppSessionPairingSettled,
   useCodingAppSessionRedemptions,
 } from "@/lib/coding-app-session-client";
+import { withMcpSettingsChange, writeMcpSettings } from "../../useMcpServerChoices";
 
 export const MCP_SETTINGS_PATH = "/api/mcp/servers";
 export const EMPTY_MCP_FORM = {

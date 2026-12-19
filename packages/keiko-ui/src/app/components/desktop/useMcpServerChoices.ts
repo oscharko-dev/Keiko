@@ -15,14 +15,47 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import { bffFetchJson } from "@/lib/http";
 import {
-  initialMcpSettingsMutationState,
-  mcpSettingsMutationState,
-  subscribeToMcpSettingsChanges,
-} from "@/lib/mcp-settings-catalog";
-import {
   codingAppSessionPairingSettled,
   useCodingAppSessionRedemptions,
 } from "@/lib/coding-app-session-client";
+
+const initialMutationState = { pending: 0 };
+let mutationState = initialMutationState;
+const listeners = new Set<() => void>();
+
+function subscribeToMcpSettingsChanges(listener: () => void): () => void {
+  listeners.add(listener);
+  return (): void => {
+    listeners.delete(listener);
+  };
+}
+
+function mcpSettingsMutationState(): Readonly<typeof initialMutationState> {
+  return mutationState;
+}
+
+function initialMcpSettingsMutationState(): Readonly<typeof initialMutationState> {
+  return initialMutationState;
+}
+
+function changePending(by: number): void {
+  mutationState = { pending: mutationState.pending + by };
+  for (const listener of listeners) listener();
+}
+
+/** Every choice read must start after the last in-flight Settings write has settled. */
+export async function withMcpSettingsChange<T>(change: () => Promise<T>): Promise<T> {
+  changePending(1);
+  try {
+    return await change();
+  } finally {
+    changePending(-1);
+  }
+}
+
+export function writeMcpSettings<T>(path: string, init: RequestInit): Promise<T> {
+  return withMcpSettingsChange(() => bffFetchJson<T>(path, init));
+}
 
 /** One enabled Settings server, with connection health and mapped-runtime eligibility. */
 export interface McpServerChoice {

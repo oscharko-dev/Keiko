@@ -10,8 +10,8 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { ApiError } from "@/lib/api";
 import { bffFetchJson } from "@/lib/http";
-import { writeMcpSettings } from "@/lib/mcp-settings-catalog";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { writeMcpSettings } from "../../useMcpServerChoices";
 import { useSettingsTranslate as useTranslate, type SettingsMessageKey } from "./settings-i18n";
 import styles from "./McpSettingsPanel.module.css";
 
